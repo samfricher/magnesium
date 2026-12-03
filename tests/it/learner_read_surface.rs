@@ -23,8 +23,14 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
     .unwrap();
     c.execute("INSERT INTO memory_observations VALUES('m','o')", [])
         .unwrap();
-    let mut client =
-        McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "read-surface")]);
+    let mut client = McpClient::spawn_with_env(
+        &e,
+        true,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "read-surface"),
+            ("MAGNESIUM_SURFACE", "window"),
+        ],
+    );
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();

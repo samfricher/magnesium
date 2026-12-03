@@ -17,6 +17,7 @@ mod pass_receipts;
 mod practice;
 mod progress;
 mod readings;
+mod record;
 mod request;
 mod retrieval;
 mod sittings;

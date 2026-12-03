@@ -732,6 +732,10 @@ const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
         include_str!("../../claude-plugin/agents/planner.md"),
     ),
     (
+        "agents/marker.md",
+        include_str!("../../claude-plugin/agents/marker.md"),
+    ),
+    (
         "skills/checks/SKILL.md",
         include_str!("../../claude-plugin/skills/checks/SKILL.md"),
     ),

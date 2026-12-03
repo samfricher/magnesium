@@ -1191,3 +1191,55 @@ fn text_view(value: &Value) -> String {
     }
     text
 }
+
+pub(crate) struct RecordTarget {
+    pub(crate) slug: String,
+    pub(crate) label: String,
+    pub(crate) at: Option<String>,
+    pub(crate) next_block: Option<(i64, String)>,
+}
+
+pub(crate) struct RecordView {
+    pub(crate) items: BTreeMap<String, String>,
+    pub(crate) targets: Vec<RecordTarget>,
+}
+
+pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
+    let store = MapStore::open_existing(workspace).ok()??;
+    let map = Map::load(&store.conn).ok()?;
+    let items = map
+        .items
+        .iter()
+        .map(|item| (item.id.clone(), item.title.clone()))
+        .collect();
+    let targets = map
+        .targets
+        .iter()
+        .map(|target| RecordTarget {
+            slug: target.slug.clone(),
+            label: target.label.clone(),
+            at: target.at.clone(),
+            next_block: map
+                .blocks
+                .get(&target.slug)
+                .and_then(|blocks| blocks.iter().find(|b| b.done.is_none()))
+                .map(|b| (b.n, b.title.clone())),
+        })
+        .collect();
+    Some(RecordView { items, targets })
+}
+
+pub(crate) fn cut_from_lesson(
+    workspace: &Workspace,
+    target: &str,
+    item: &str,
+    reason: &str,
+) -> Result<(), String> {
+    let request: CourseMapRequest = serde_json::from_value(json!({
+        "action": "write",
+        "target": target,
+        "scope": [{"ref": item, "state": "cut", "reason": reason, "confirmed": true}],
+    }))
+    .map_err(|e| e.to_string())?;
+    handle(workspace.root(), request).map(|_| ())
+}

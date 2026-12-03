@@ -134,23 +134,16 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
         "user-prompt-submit",
         prompt("study", "p-3", "/magnesium:learn teach me week 3", &e),
     ));
-    assert!(on.contains("native_capture.ticket="), "{on}");
-    assert!(on.contains("Magnesium is on in this session"), "{on}");
-    let mut client = off_client(&e, "study");
-    let started = client.call_value(
-        2,
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"Week 3"}}),
-    );
-    assert_eq!(started["update_status"], "committed", "{started}");
-    client.close_cleanly();
+    assert!(on.contains("A lesson is active: call turn"), "{on}");
+    assert!(!on.contains("native_capture.ticket="), "{on}");
+    assert_eq!(learner_events(&e), 1);
     let kept = printed(&run_hook_off(
         &e,
         "user-prompt-submit",
         prompt("study", "p-4", "is it the sample mean?", &e),
     ));
     assert!(kept.contains("current event e-"), "{kept}");
-    assert_eq!(learner_events(&e), 1);
+    assert_eq!(learner_events(&e), 2);
     for source in ["compact", "resume"] {
         let notice = printed(&run_hook_off(
             &e,
@@ -165,7 +158,7 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
         prompt("study", "p-5", "and the variance?", &e),
     ));
     assert!(again.contains("current event e-"), "{again}");
-    assert_eq!(learner_events(&e), 2);
+    assert_eq!(learner_events(&e), 3);
     assert_eq!(
         printed(&run_hook_off(
             &e,
@@ -174,26 +167,31 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
         )),
         ""
     );
-    assert_eq!(learner_events(&e), 2);
+    assert_eq!(learner_events(&e), 3);
 }
 
 #[test]
 fn the_other_study_commands_turn_a_session_on_too() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    for (session, command) in [
-        ("papers", "/magnesium:papers I have a midterm Monday"),
-        ("checks", "/magnesium:checks"),
+    for (session, command, said) in [
+        (
+            "papers",
+            "/magnesium:papers I have a midterm Monday",
+            "A lesson is active: call turn",
+        ),
+        (
+            "checks",
+            "/magnesium:checks",
+            "Magnesium is on in this session",
+        ),
     ] {
         let on = printed(&run_hook_off(
             &e,
             "user-prompt-submit",
             prompt(session, "p-1", command, &e),
         ));
-        assert!(
-            on.contains("Magnesium is on in this session"),
-            "{command}: {on}"
-        );
+        assert!(on.contains(said), "{command}: {on}");
     }
 }
 

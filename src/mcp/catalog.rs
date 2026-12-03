@@ -11,6 +11,18 @@ pub(crate) const CANONICAL_OPERATIONS: [&str; 6] = [
     "course_map",
 ];
 pub(crate) const REPLY_TOOL: &str = "reply";
+pub(crate) const TERMINAL_TOOLS: [&str; 2] = ["turn", "record"];
+pub(crate) const WINDOW_ONLY: [&str; 1] = ["memory"];
+pub(crate) const CALLABLE_OPERATIONS: [&str; 8] = [
+    "context",
+    "memory",
+    "learning_step",
+    "search_sources",
+    "sources",
+    "course_map",
+    "turn",
+    "record",
+];
 pub(crate) const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
@@ -22,6 +34,8 @@ pub(crate) fn tool_definitions_for(window: bool) -> Vec<Tool> {
     CANONICAL_OPERATIONS
         .iter()
         .copied()
+        .filter(|name| window || !WINDOW_ONLY.contains(name))
+        .chain(TERMINAL_TOOLS.iter().copied().filter(|_| !window))
         .chain(window.then_some(REPLY_TOOL))
         .filter_map(|name| tool_for(name, window))
         .collect()
@@ -59,6 +73,14 @@ fn tool_for(name: &str, window: bool) -> Option<Tool> {
             "The course map: every item the material sets apart (a slide section, a listed exercise, a past-paper question, a section of a reading), the use links between them, and, for a test or goal, its scope, schedule, carried ideas and cuts. inventory lists the folder's files and which need reading by eye; add_files puts files on the map with the sections the runtime reads from their headings; write adds items, links, facts, scope, blocks, carried ideas and traces in one atomic call; read states coverage for a target (items never asked, items no planned task asks), or one file or item; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due. Item ids come back from add_files and write; use them exactly. After a write the runtime rewrites Study/<target>/map.md and plan.md; never edit those files by hand.",
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
+        "turn" if !window => (
+            "Record this turn, once per learner message, before you reply. Say what the learner's message was (message); when it answers a task, the answer: each item it touches with your mark and a short note on what was missed, the help given before it, the learner's sureness, whether the source was open, and the test it came from when it is a real test mark; and what your reply will do (reply): the items it explains, hints at or works, and the task it sets, with its items. The runtime keeps the learner's words exactly, decides whether each answer is a pass, and returns what the record holds for the items touched: read it before you reply. Send learner_text, their message exactly, only when no hook captured it. A second marking, from the marker agent, is sent alone as second_mark.",
+            generated_schema::<crate::record::TurnRequest>(),
+        ),
+        "record" if !window => (
+            "Look up what happened before, in the learner's own words and yours. search finds messages and notes by words (all of them must appear); read gives a run of messages from an event id, or the latest; query runs one read-only SQL SELECT over the record (tables turns, touches, tasks, task_items, answers, answer_items, second_marks, notes, choices, wishes under record., and learning_events for the verbatim log). Use it when the facts turn gives you are not enough: what they said about a topic, how an earlier answer went, what was set last time.",
+            generated_schema::<crate::record::RecordRequest>(),
+        ),
         _ => return None,
     };
     let description = if name == "learning_step" {
@@ -71,7 +93,10 @@ fn tool_for(name: &str, window: bool) -> Option<Tool> {
     };
     let tool = Tool::new(name.to_owned(), description, schema).annotate(
         ToolAnnotations::new()
-            .read_only(!matches!(name, "learning_step" | "course_map" | REPLY_TOOL))
+            .read_only(!matches!(
+                name,
+                "learning_step" | "course_map" | "turn" | REPLY_TOOL
+            ))
             .destructive(false),
     );
     Some(tool)

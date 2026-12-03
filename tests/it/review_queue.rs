@@ -165,7 +165,14 @@ fn generation(f: &Fixture) -> (i64, i64) {
 fn mcp_advertises_reviews_and_records_the_exact_current_packet_without_state_mutation() {
     let f = fixture(3);
     let before = learner_state(&f);
-    let mut client = McpClient::spawn_with_env(&f.e, true, &[("CLAUDE_CODE_SESSION_ID", THREAD)]);
+    let mut client = McpClient::spawn_with_env(
+        &f.e,
+        true,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", THREAD),
+            ("MAGNESIUM_SURFACE", "window"),
+        ],
+    );
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
     let memory = listed["result"]["tools"]
