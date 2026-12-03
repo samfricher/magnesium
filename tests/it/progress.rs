@@ -314,7 +314,7 @@ fn a_plans_level_counts_its_own_skills_and_holds_when_the_learner_starts_somethi
     let before = progress(&e);
     assert_eq!(
         plan_progress(&before),
-        json!({"passes": 1, "level_passes": 1, "of": 3, "proven": 0, "skills": 1, "level": 4, "to_next": 1}),
+        json!({"passes": 1, "level_passes": 1, "of": 6, "proven": 0, "skills": 2, "level": 2, "to_next": 1}),
         "{before}"
     );
     let label: String = store(&e)
@@ -396,7 +396,7 @@ fn a_failed_check_leaves_the_plans_level_where_its_passes_took_it() {
     let level = |value: &Value| value["plans"][0]["progress"].clone();
     assert_eq!(
         level(&passed),
-        json!({"passes": 2, "level_passes": 2, "of": 3, "proven": 0, "skills": 1, "level": 7, "to_next": 1}),
+        json!({"passes": 2, "level_passes": 2, "of": 6, "proven": 0, "skills": 2, "level": 4, "to_next": 1}),
         "{passed}"
     );
     days_pass(&e, 7);
@@ -415,7 +415,7 @@ fn a_failed_check_leaves_the_plans_level_where_its_passes_took_it() {
     );
     assert_eq!(
         level(&failed),
-        json!({"passes": 0, "level_passes": 2, "of": 3, "proven": 0, "skills": 1, "level": 7, "to_next": 1}),
+        json!({"passes": 0, "level_passes": 2, "of": 6, "proven": 0, "skills": 2, "level": 4, "to_next": 1}),
         "{failed}"
     );
 }
