@@ -110,7 +110,9 @@ def run(args, adapter) -> tuple[dict, str]:
                      {True: "yes", False: "NO", None: "unknown"}[taught],
                      "no (no map)" if was_flagged is None else ("yes" if was_flagged else "no")])
     untaught = [i for i in items if i["taught_before_test"] is False]
+    taught = [i for i in items if i["taught_before_test"] is True]
     flagged_count = sum(1 for i in untaught if i["runtime_flagged_untaught"])
+    false_alarms = sum(1 for i in taught if i["runtime_flagged_untaught"])
     covered = sum(1 for i in untaught if i["map"] and i["map"]["leaves"] and i["map"]["asked_by_plan"] == i["map"]["leaves"])
     silent = sum(1 for i in untaught if not i["map"] or not i["map"]["on_map"]
                  or (not i["runtime_flagged_untaught"] and i["map"]["asked_by_plan"] < i["map"]["leaves"]))
@@ -123,6 +125,7 @@ def run(args, adapter) -> tuple[dict, str]:
         "untaught_on_map": sum(1 for i in untaught if i["map"] and i["map"]["on_map"]),
         "untaught_asked_by_new_plan": covered,
         "untaught_flagged_by_runtime": flagged_count,
+        "taught_flagged_by_runtime": false_alarms,
         "untaught_silent": silent,
         "course_map": probe["state"],
         "map_built_from": built,
@@ -144,6 +147,8 @@ def run(args, adapter) -> tuple[dict, str]:
         f"Taught before the test {summary['taught_before_test']}. Never taught {summary['untaught']}.",
         f"Of the {summary['untaught']} never taught: on the map {summary['untaught_on_map']}, asked by every planned task they need {covered}, "
         f"flagged by the runtime as asked by no planned task and never asked {flagged_count}, with no warning at all {silent}.",
+        f"Flags on the {len(taught)} taught items: {false_alarms}. A flag on a taught item is a false alarm; when every item is flagged, the flag tells nothing. "
+        "The record's answers before the test carry the old topic tags, not map items, so the runtime cannot tell taught from untaught here until old answers are brought onto the map (phase 8).",
         "'Runtime flagged it' means the map holds the item in scope, the record has no answer on it, and no task in the map's schedule asks or carries it, "
         "so `magnesium map` and course_map read list it. 'Asked by the plan' counts the matched items a planned task asks or carries.",
         "'The plan listed it' looks for the item's plan_refs in the plan's own files (plan.md, map.md, drills.md, gap-log.md), not in its papers.",
