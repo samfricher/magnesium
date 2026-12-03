@@ -95,6 +95,8 @@ pub(crate) struct Map {
     pub(crate) traces: Vec<Trace>,
 }
 
+pub(crate) const TAKES_OUT: usize = 6;
+
 fn strings(text: String) -> Vec<String> {
     serde_json::from_str::<Vec<String>>(&text).unwrap_or_default()
 }
@@ -314,6 +316,58 @@ impl Map {
             return item.title.clone();
         }
         format!("{word} {reference}: {}", item.title)
+    }
+
+    pub(crate) fn takes_out(&self, reference: &str) -> Vec<String> {
+        let mut titles: Vec<String> = Vec::new();
+        let candidates: Vec<&str> = match self.file(reference) {
+            Some(file) => {
+                let mut level: Vec<&Item> = self
+                    .items
+                    .iter()
+                    .filter(|i| i.file.as_deref() == Some(file.code.as_str()) && i.parent.is_none())
+                    .collect();
+                while let [only] = level.as_slice() {
+                    let below: Vec<&Item> = self
+                        .children
+                        .get(&only.id)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| self.item(c))
+                        .collect();
+                    if below.is_empty() {
+                        break;
+                    }
+                    level = below;
+                }
+                level.into_iter().map(|i| i.title.as_str()).collect()
+            }
+            None => self
+                .item(reference)
+                .map(|item| {
+                    std::iter::once(item.title.as_str())
+                        .chain(
+                            self.children
+                                .get(reference)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|c| self.item(c))
+                                .map(|c| c.title.as_str()),
+                        )
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        for title in candidates {
+            let title = title.trim();
+            if !title.is_empty() && !titles.iter().any(|t| t.eq_ignore_ascii_case(title)) {
+                titles.push(title.to_owned());
+            }
+            if titles.len() == TAKES_OUT {
+                break;
+            }
+        }
+        titles
     }
 
     pub(crate) fn is_leaf(&self, id: &str) -> bool {

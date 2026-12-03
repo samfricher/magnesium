@@ -6,6 +6,7 @@ mod captured_turn_lifecycle;
 mod checkpoint_recovery;
 mod closing;
 mod conversation_handoff;
+mod course_map;
 mod digest;
 mod distribution;
 mod export;

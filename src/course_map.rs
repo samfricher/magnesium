@@ -321,7 +321,62 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
     value["no_knowledge_type"] = json!(untyped);
     value["cut"] = json!(scoped.cut.iter().filter(|id| map.is_leaf(id)).count());
     value["unconfirmed_cuts"] = json!(scoped.cuts.iter().filter(|c| !c.confirmed).count());
+    value["blocks_short_of_time"] = json!(short_blocks(map, evidence, slug).1.len());
     value
+}
+
+const TASK_MINUTES_WITH_NO_PACE: f64 = 8.0;
+const HOURS_AT_MOST: i64 = 12;
+
+fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>) {
+    let per_task = evidence
+        .pace()
+        .map_or(TASK_MINUTES_WITH_NO_PACE, |(minutes, _)| minutes)
+        * 4.0
+        / 3.0;
+    let short = map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none() && !b.tasks.is_empty())
+        .filter_map(|b| {
+            let needs = (b.tasks.len() as f64 * per_task).round() as i64;
+            let minutes = b.minutes.unwrap_or(0);
+            ((minutes as f64) < needs as f64 * 0.8).then(|| {
+                json!({"n": b.n, "title": b.title, "tasks": b.tasks.len(), "minutes": minutes, "needs_about": needs})
+            })
+        })
+        .collect();
+    ((per_task * 10.0).round() / 10.0, short)
+}
+
+fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
+    let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
+    for row in scoped.cuts.iter().filter(|c| !c.confirmed) {
+        let reason = row.reason.clone().unwrap_or_default();
+        let at = match groups.iter().position(|(r, _, _)| *r == reason) {
+            Some(at) => at,
+            None => {
+                groups.push((reason, 0, Vec::new()));
+                groups.len() - 1
+            }
+        };
+        let titles = map.takes_out(&row.reference);
+        let group = &mut groups[at];
+        group.1 += 1;
+        if !titles.is_empty() && group.2.len() < LISTED {
+            let name = map
+                .file(&row.reference)
+                .map(|f| f.path.clone())
+                .unwrap_or_else(|| map.title(&row.reference));
+            group.2.push(format!("{name}: {}", titles.join("; ")));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(reason, count, takes_out)| json!({"reason": reason, "cuts": count, "takes_out": takes_out}))
+        .collect()
 }
 
 fn overview(map: &Map, evidence: &Evidence) -> Value {
@@ -554,6 +609,37 @@ fn target_view(
         value["copies_with_sections"] = json!({
             "files": copies,
             "note": "Files in scope that have no sections of their own, beside a copy whose headings the runtime read. Use the copy, so its sections come from the file.",
+        });
+    }
+    let to_agree = cuts_to_agree(map, &scoped);
+    if !to_agree.is_empty() {
+        value["cuts_to_agree"] = json!({
+            "groups": to_agree,
+            "note": "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it.",
+        });
+    }
+    if target.hours.is_none()
+        && let Some(days) = days_left(target.at.as_deref(), today()).filter(|d| *d > 0)
+    {
+        value["hours_default"] = json!({
+            "hours": days.min(HOURS_AT_MOST),
+            "note": "No hours are written for this target. With none from the learner, plan for one hour a day from today to the day before the test, at most twelve, write it as the hours, and say it was assumed.",
+        });
+    }
+    if !blocks.is_empty() {
+        let (per_task, short) = short_blocks(map, evidence, slug);
+        let planned_minutes: i64 = blocks
+            .iter()
+            .filter(|b| b.done.is_none())
+            .filter_map(|b| b.minutes)
+            .sum();
+        value["time_check"] = json!({
+            "minutes_a_task": per_task,
+            "from": if evidence.pace().is_some() { "the learner's pace, plus a third for marking and repair" } else { "eight minutes, plus a third for marking and repair, as the record has no pace yet" },
+            "planned_minutes": planned_minutes,
+            "hours_minutes": target.hours.map(|h| (h * 60.0).round() as i64),
+            "blocks_short": short,
+            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then cut by content. planned_minutes must fit the hours.",
         });
     }
     match evidence.pace() {

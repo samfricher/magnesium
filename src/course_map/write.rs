@@ -1153,6 +1153,58 @@ fn scope_refs(
     ))
 }
 
+fn sectioned_copy(
+    tx: &Transaction<'_>,
+    source: &Source<'_>,
+    code: &str,
+) -> Result<Option<(String, String)>, String> {
+    if !source.index.is_file() {
+        return Ok(None);
+    }
+    let Some(path) = tx
+        .query_row("SELECT path FROM files WHERE code = ?1", [code], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(fail)?
+    else {
+        return Ok(None);
+    };
+    let sectioned: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM items WHERE file = ?1 AND origin = 'extracted')",
+            [code],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if sectioned {
+        return Ok(None);
+    }
+    let here = Path::new(&path);
+    let (Some(folder), Some(stem)) = (here.parent(), here.file_stem()) else {
+        return Ok(None);
+    };
+    let Ok(entries) = std::fs::read_dir(source.root.join(folder)) else {
+        return Ok(None);
+    };
+    let mut names = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| Path::new(name).file_stem() == Some(stem) && folder.join(name) != here)
+        .collect::<Vec<_>>();
+    names.sort();
+    for name in names {
+        let relative = folder.join(&name);
+        let found = crate::retrieval::sections_at(source.index, &relative).map_err(fail)?;
+        if found.is_some_and(|(row, sections)| {
+            row.exclusion_reason.is_none() && !sections.sections.is_empty()
+        }) {
+            return Ok(Some((relative.to_string_lossy().into_owned(), path)));
+        }
+    }
+    Ok(None)
+}
+
 fn apply_scope(
     tx: &Transaction<'_>,
     source: &Source<'_>,
@@ -1173,6 +1225,16 @@ fn apply_scope(
         for reference in refs {
             match row.state {
                 ScopeState::In => {
+                    let reference = match sectioned_copy(tx, source, &reference)? {
+                        Some((copy, original)) => {
+                            let code = add_file(tx, source, &copy, None, report)?;
+                            report.warnings.push(format!(
+                                "{original} has no section titles the runtime could read, and {copy} beside it does: {copy} is in scope in its place"
+                            ));
+                            code
+                        }
+                        None => reference,
+                    };
                     position += 1;
                     tx.execute(
                         "INSERT INTO scope(target, ref, state, position) VALUES (?1, ?2, 'in', ?3)

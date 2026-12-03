@@ -204,9 +204,19 @@ pub(crate) fn map_page(
                 .map(|i| format!("`{}` {}", i.id, i.title))
                 .or_else(|| map.file(&row.reference).map(|f| format!("`{}`", f.path)))
                 .unwrap_or_else(|| row.reference.clone());
+            let topics = if row.confirmed {
+                String::new()
+            } else {
+                let titles = map.takes_out(&row.reference);
+                if titles.is_empty() {
+                    String::new()
+                } else {
+                    format!(" It takes out: {}.", titles.join("; "))
+                }
+            };
             let _ = writeln!(
                 text,
-                "- {what}: {}. {}",
+                "- {what}: {}.{topics} {}",
                 row.reason.as_deref().unwrap_or(""),
                 if row.confirmed {
                     "Agreed with you."
@@ -417,9 +427,19 @@ pub(crate) fn plan_page(
                 .map(|i| format!("`{}` {}", i.id, i.title))
                 .or_else(|| map.file(&row.reference).map(|f| format!("`{}`", f.path)))
                 .unwrap_or_else(|| row.reference.clone());
+            let topics = if row.confirmed {
+                String::new()
+            } else {
+                let titles = map.takes_out(&row.reference);
+                if titles.is_empty() {
+                    String::new()
+                } else {
+                    format!(" It takes out: {}.", titles.join("; "))
+                }
+            };
             let _ = writeln!(
                 text,
-                "- {what}: {}. {}",
+                "- {what}: {}.{topics} {}",
                 row.reason.as_deref().unwrap_or(""),
                 if row.confirmed {
                     "Agreed with you."

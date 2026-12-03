@@ -948,3 +948,64 @@ fn an_items_knowledge_type_is_kept_and_counted_until_every_item_has_one() {
     );
     assert!(bad.is_err());
 }
+
+#[test]
+fn a_cut_names_the_headings_it_takes_out() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+            "scope": [{"ref": "lec08", "state": "cut", "reason": "no time for lecture 8"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.takes_out("lec08"),
+        vec!["Language models", "LSTM", "Text generation"]
+    );
+    let language = map
+        .items
+        .iter()
+        .find(|i| i.title == "Language models")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        map.takes_out(&language),
+        vec![
+            "Language models",
+            "RNN for language modelling",
+            "Teacher forcing"
+        ]
+    );
+    let page =
+        super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(
+        page.contains("It takes out: Language models; LSTM; Text generation."),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_block_with_more_tasks_than_its_minutes_allow_is_named() {
+    let (mut store, folder) = course();
+    let tasks = (1..=6)
+        .map(|n| json!({"kind": "task", "title": format!("drill {n}"), "ref": format!("d{n}")}))
+        .collect::<Vec<_>>();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "items": tasks,
+            "blocks": [
+                {"title": "Packed", "tasks": ["task.d1", "task.d2", "task.d3", "task.d4", "task.d5", "task.d6"], "minutes": 30},
+                {"title": "Room", "tasks": ["task.d1", "task.d2"], "minutes": 25}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let (per_task, short) = super::short_blocks(&map, &Evidence::default(), "m");
+    assert_eq!(per_task, 10.7);
+    assert_eq!(short.len(), 1, "{short:?}");
+    assert_eq!(short[0]["title"], "Packed");
+    assert_eq!(short[0]["needs_about"], 64);
+}
