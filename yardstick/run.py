@@ -46,6 +46,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--host", help="turn-cost transcript mode: only the fixture's transcripts from this host (window or claude-code)")
     p.add_argument("--turn-timeout", type=float, default=1800, help="seconds to wait for one live reply")
     p.add_argument("--plan", help="plan-build score mode: score this plan folder instead of the fixture's plans")
+    p.add_argument("--map-view", help="plan-build score mode with --plan: the course map JSON saved beside that plan, so a block's tasks count by their kind")
     p.add_argument("--planning", default="lesson", choices=["lesson", "own-run"], help="plan-build: where planning happens")
     p.add_argument("--judge", action="store_true", help="plan-build score mode: also run the judged counts")
     p.add_argument("--keep-plan", action="store_true", help="plan-build live: keep the fixture's own plan folder in the copy")

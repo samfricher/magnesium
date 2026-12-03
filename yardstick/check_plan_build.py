@@ -44,7 +44,7 @@ def marker_for(judge: Judge | None, lists: dict, runs: int = MARKING_RUNS):
     if judge is None:
         return None
     section_ids = [s["id"] for s in (lists.get("order") or {}).get("sections", [])]
-    listed_ids = [n for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True) for n in planscore.names(e)]
+    listed_ids = [e["id"] for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True)]
 
     def one(folder, units):
         prompt = planscore.block_prompt(folder, lists, units)
@@ -74,16 +74,16 @@ def key_for(fixture: Fixture, name: str) -> list[dict] | None:
         return None
     lists = fixture.lists() or {}
     section_ids = [s["id"] for s in (lists.get("order") or {}).get("sections", [])]
-    listed_ids = [n for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True) for n in planscore.names(e)]
+    listed_ids = [e["id"] for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True)]
     return [planscore.clean(m, section_ids, listed_ids) for m in load(path)["blocks"]]
 
 
-def scored(folder: Path, fixture: Fixture, name: str, lists: dict, judge: Judge | None) -> dict:
-    result = planscore.score(folder, lists, judge_for(judge), marker_for(judge, lists))
+def scored(folder: Path, fixture: Fixture, name: str, lists: dict, judge: Judge | None, view: dict | None = None) -> dict:
+    result = planscore.score(folder, lists, judge_for(judge), marker_for(judge, lists), view)
     key = key_for(fixture, name)
     if key is not None:
         sections = (lists.get("order") or {}).get("sections", [])
-        listed_ids = [n for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True) for n in planscore.names(e)]
+        listed_ids = [e["id"] for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True)]
         result["key_shape"] = planscore.shape(key, sections, listed_ids)
         if result.get("blocks"):
             result["agreement"] = planscore.agree(key, result["blocks"])
@@ -294,7 +294,7 @@ def build(args, adapter, fixture: Fixture, judge: Judge | None, place, suffix: s
             shutil.rmtree(saved)
         shutil.copytree(source, saved)
         if fixture.lists():
-            scores[key] = scored(source, fixture, f"built{suffix}", fixture.lists(), judge)
+            scores[key] = scored(source, fixture, f"built{suffix}", fixture.lists(), judge, view)
     return {"removed_before_build": removed, "index_settled_first": settled, "plan_found_in": where, "request": request_for(fixture, adapter),
             "planning": trace, "map": map_size(view),
             "place": str(place.root),
@@ -360,7 +360,7 @@ def measured(args, adapter, fixture: Fixture, lists: dict, judge: Judge | None) 
             lines.append(f"{fixture.name} has no plans to score.")
         scores = {}
         for name, folder in plans.items():
-            scores[name] = scored(folder, fixture, name, lists, judge)
+            scores[name] = scored(folder, fixture, name, lists, judge, load(Path(args.map_view)) if getattr(args, "map_view", None) else None)
             lines += [f"Plan: {name} ({folder.name})", table(["Count", "Value", "How"], planscore.counts_text(scores[name]))] + shape_lines(scores[name]) + [""]
         result["scores"] = scores
         lines.insert(0, f"Check 5, plan build, scorer: {fixture.name}.\n")
