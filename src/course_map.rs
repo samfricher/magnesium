@@ -350,6 +350,82 @@ fn item_line(map: &Map, evidence: &Evidence, id: &str) -> Value {
     })
 }
 
+fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, Vec<Value>) {
+    let index = source_index_path(workspace.root());
+    let Ok(files) = crate::retrieval::indexed_files(&index) else {
+        return (Vec::new(), Vec::new());
+    };
+    let rows = map.scope.get(slug).cloned().unwrap_or_default();
+    let mut scoped_paths = std::collections::BTreeSet::new();
+    let mut cut_paths = std::collections::BTreeSet::new();
+    for row in &rows {
+        let path = map
+            .file(&row.reference)
+            .map(|f| f.path.clone())
+            .or_else(|| {
+                map.item(&row.reference)
+                    .and_then(|i| i.file.as_deref())
+                    .and_then(|f| map.file(f))
+                    .map(|f| f.path.clone())
+            });
+        if let Some(path) = path {
+            if row.state == "cut" {
+                cut_paths.insert(path);
+            } else {
+                scoped_paths.insert(path);
+            }
+        }
+    }
+    let parent = |path: &str| {
+        Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let stem = |path: &str| {
+        Path::new(path)
+            .with_extension("")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let folders: std::collections::BTreeSet<String> =
+        scoped_paths.iter().map(|p| parent(p)).collect();
+    let readable = |f: &crate::retrieval::IndexedFile| {
+        matches!(f.source_kind.as_str(), "text" | "pdf")
+            && f.index_status == "indexed"
+            && f.has_text
+            && !page_code(&f.path)
+    };
+    let beside = files
+        .iter()
+        .filter(|f| readable(f) && folders.contains(&parent(&f.path)))
+        .filter(|f| !scoped_paths.contains(&f.path) && !cut_paths.contains(&f.path))
+        .filter(|f| !scoped_paths.iter().any(|s| stem(s) == stem(&f.path)))
+        .map(|f| f.path.clone())
+        .collect::<Vec<_>>();
+    let titled: BTreeMap<String, (String, usize)> = files
+        .iter()
+        .filter(|f| readable(f) && f.titled > 0)
+        .map(|f| (stem(&f.path), (f.path.clone(), f.titled)))
+        .collect();
+    let copies = scoped_paths
+        .iter()
+        .filter(|path| {
+            !map.items.iter().any(|i| {
+                i.origin == "extracted"
+                    && i.file.as_deref().and_then(|f| map.file(f)).is_some_and(|f| &f.path == *path)
+            })
+        })
+        .filter_map(|path| {
+            titled
+                .get(&stem(path))
+                .filter(|(copy, _)| copy != path)
+                .map(|(copy, sections)| json!({"in_scope": path, "copy": copy, "sections": sections}))
+        })
+        .collect::<Vec<_>>();
+    (beside, copies)
+}
+
 fn target_view(
     workspace: &Workspace,
     map: &Map,
@@ -466,6 +542,20 @@ fn target_view(
     value["sections_note"] = json!(
         "A section's share of the test comes from the instructor's own material: half from its slides or pages, half from the listed exercises that sit in it or use it. Past papers give no weight. no_use_links marks a section that neither it nor anything inside it links to what it uses."
     );
+    let (beside, copies) = folder_facts(workspace, map, slug);
+    if !beside.is_empty() {
+        value["beside_scope"] = json!({
+            "count": beside.len(),
+            "files": beside.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
+            "note": "Readable files in the same folders as the scope that are neither in it nor cut. Leaving one out is a cut nobody named: put each in, or cut it with its content and reason.",
+        });
+    }
+    if !copies.is_empty() {
+        value["copies_with_sections"] = json!({
+            "files": copies,
+            "note": "Files in scope that have no sections of their own, beside a copy whose headings the runtime read. Use the copy, so its sections come from the file.",
+        });
+    }
     match evidence.pace() {
         Some((minutes, answers)) => {
             value["pace"] = json!({"minutes_per_answer": minutes, "from_gaps": answers, "note": "the median time between this learner's marked answers, from the record"});
