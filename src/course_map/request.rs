@@ -44,7 +44,7 @@ impl ItemKind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CourseMapRequest {
     #[schemars(
-        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items it uses that were never asked, have no blank-page pass, or are due."
+        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due."
     )]
     pub(crate) action: MapAction,
     #[serde(default)]
@@ -52,6 +52,11 @@ pub(crate) struct CourseMapRequest {
         description = "The test or goal this is for: a short slug such as test-2 or ch4-logs, the folder name under Study/."
     )]
     pub(crate) target: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "write: the map revision your change was made on, from read. The write is refused if the map has changed since, so a re-plan never overwrites work recorded meanwhile."
+    )]
+    pub(crate) base_revision: Option<i64>,
     #[serde(default)]
     #[schemars(description = "inventory: list the files under this folder one by one.")]
     pub(crate) path_prefix: Option<String>,

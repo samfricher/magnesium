@@ -39,11 +39,16 @@ fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
         .ok_or_else(|| "no Magnesium study folder here; run `magnesium init` first".to_owned())
 }
 
-fn sha(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub(crate) struct Written {
+    page: String,
+    backup: Option<String>,
 }
 
 fn write_page(
@@ -52,7 +57,7 @@ fn write_page(
     slug: &str,
     name: &str,
     text: &str,
-) -> Result<String, String> {
+) -> Result<Written, String> {
     let relative = format!("Study/{slug}/{name}");
     let path = workspace.root().join(&relative);
     reject_symlink_components(&path, workspace.root()).map_err(|e| e.to_string())?;
@@ -60,7 +65,7 @@ fn write_page(
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let current = match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() => std::fs::read_to_string(&path).ok(),
+        Ok(meta) if meta.is_file() => Some(std::fs::read(&path).map_err(|e| e.to_string())?),
         Ok(_) => {
             return Err(format!(
                 "{relative} is not a regular file, so Magnesium did not write it"
@@ -68,10 +73,14 @@ fn write_page(
         }
         Err(_) => None,
     };
-    if current.as_deref() == Some(text) {
-        store.remember_page(&relative, &sha(text))?;
-        return Ok(relative);
+    if current.as_deref() == Some(text.as_bytes()) {
+        store.remember_page(&relative, &sha(text.as_bytes()))?;
+        return Ok(Written {
+            page: relative,
+            backup: None,
+        });
     }
+    let mut kept = None;
     if let Some(current) = &current
         && store.page_hash(&relative)?.as_deref() != Some(sha(current).as_str())
     {
@@ -89,12 +98,20 @@ fn write_page(
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         reject_symlink_components(&backup, workspace.control()).map_err(|e| e.to_string())?;
-        crate::workspace::write_private_atomic(&backup, current.as_bytes())
-            .map_err(|e| e.to_string())?;
+        crate::workspace::write_private_atomic(&backup, current).map_err(|e| e.to_string())?;
+        kept = Some(
+            backup
+                .strip_prefix(workspace.root())
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| backup.display().to_string()),
+        );
     }
     crate::workspace::write_user_owned_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-    store.remember_page(&relative, &sha(text))?;
-    Ok(relative)
+    store.remember_page(&relative, &sha(text.as_bytes()))?;
+    Ok(Written {
+        page: relative,
+        backup: kept,
+    })
 }
 
 fn write_pages(
@@ -115,7 +132,15 @@ fn write_pages(
             ("plan.md", render::plan_page(map, evidence, target, today())),
         ] {
             match write_page(workspace, store, slug, name, &text) {
-                Ok(page) => pages.push(page),
+                Ok(written) => {
+                    if let Some(backup) = written.backup {
+                        problems.push(format!(
+                            "{} was edited outside Magnesium or written by hand, so it was saved to {backup} before Magnesium wrote it from the map",
+                            written.page
+                        ));
+                    }
+                    pages.push(written.page);
+                }
                 Err(error) => {
                     problems.push(format!("Study/{slug}/{name} was not written: {error}"))
                 }
@@ -123,6 +148,77 @@ fn write_pages(
         }
     }
     (pages, problems)
+}
+
+fn carry_hand_plan(
+    workspace: &Workspace,
+    store: &MapStore,
+    request: &mut CourseMapRequest,
+) -> Result<Option<Value>, String> {
+    let Some(slug) = request.target.as_deref().map(valid_slug).transpose()? else {
+        return Ok(None);
+    };
+    let known: bool = store
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM targets WHERE slug = ?1)",
+            [&slug],
+            |r| r.get(0),
+        )
+        .map_err(store::fail)?;
+    let relative = format!("Study/{slug}/plan.md");
+    if known || store.page_hash(&relative)?.is_some() {
+        return Ok(None);
+    }
+    let path = workspace.root().join(&relative);
+    reject_symlink_components(&path, workspace.root()).map_err(|e| e.to_string())?;
+    let Some(text) = crate::digest::read_small(&path) else {
+        return Ok(None);
+    };
+    let facts_table = crate::digest::Table::parse(crate::digest::section(&text, "Facts"));
+    let fact = |name: &str| {
+        facts_table
+            .rows
+            .iter()
+            .find(|row| {
+                facts_table
+                    .cell(row, "Item")
+                    .is_some_and(|c| c.eq_ignore_ascii_case(name))
+            })
+            .and_then(|row| facts_table.cell(row, "Value"))
+            .filter(|value| !crate::digest::is_placeholder(value))
+            .map(str::to_owned)
+    };
+    let sessions = crate::digest::section(&text, "Sessions")
+        .text
+        .lines()
+        .map(|line| line.trim().trim_start_matches(['-', '*']).trim())
+        .filter(|line| line.starts_with("If "))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut carried = Vec::new();
+    let facts = request.facts.get_or_insert_with(Default::default);
+    if facts.label.is_none()
+        && let Some(label) = fact("Target")
+    {
+        facts.label = Some(label);
+        carried.push("its title");
+    }
+    if facts.at.is_none()
+        && let Some(date) = fact("When").as_deref().and_then(crate::digest::first_date)
+    {
+        facts.at = Some(date.to_string());
+        carried.push("the test date");
+    }
+    if facts.sessions.is_none() && !sessions.is_empty() {
+        facts.sessions = Some(sessions);
+        carried.push("its session lines");
+    }
+    Ok(Some(json!({
+        "page": relative,
+        "carried": carried,
+        "note": "This target had a plan.md written before the course map. Magnesium kept what is listed here, saved the old page under .magnesium/backups/map/, and writes plan.md from the map from now on. Its blocks, gap tags and graph.yaml are not carried: tell the learner, and plan them again on the map.",
+    })))
 }
 
 fn evidence_for(workspace: &Workspace) -> Evidence {
@@ -144,6 +240,8 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 index: &index,
                 now_ms: now_ms(),
             };
+            let mut request = request;
+            let carried = carry_hand_plan(&workspace, &store, &mut request)?;
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
             tx.commit().map_err(store::fail)?;
@@ -161,6 +259,9 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             }
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
+            }
+            if let Some(carried) = carried {
+                value["carried_from_hand_plan"] = carried;
             }
             value["pages"] = json!(pages);
             Ok(value)
@@ -547,7 +648,7 @@ fn reach(
     });
     Ok(json!({
         "reach": rows,
-        "note": "For each candidate, the items it uses (its use links and the items inside it): how many were never asked, have no blank-page pass, or are due. Counts only, sorted by their sum; nothing is weighted and nothing passes along a link.",
+        "note": "For each candidate: inside is how many items it holds; uses is how many items outside it are linked as used by it or by the items inside it, and of those, how many were never asked, have no blank-page pass, or are due. Counts only, sorted by their sum; nothing is weighted and nothing passes along a link.",
     }))
 }
 
@@ -734,6 +835,23 @@ pub(crate) fn scoped_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<
         return Default::default();
     };
     map.in_scope(slug).items.into_iter().collect()
+}
+
+pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
+    let Ok(Some(workspace)) = Workspace::discover(root) else {
+        return Default::default();
+    };
+    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
+        return Default::default();
+    };
+    let Ok(map) = Map::load(&store.conn) else {
+        return Default::default();
+    };
+    map.in_scope(slug)
+        .items
+        .into_iter()
+        .filter(|id| map.is_leaf(id))
+        .collect()
 }
 
 pub(crate) fn item_known(workspace_root: &Path, id: &str) -> bool {

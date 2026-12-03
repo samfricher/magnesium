@@ -233,7 +233,7 @@ fn heading_path(stack: &[(usize, String)]) -> Option<String> {
         bounded_text(
             &stack
                 .iter()
-                .map(|(_, text)| text.as_str())
+                .map(|(_, text)| text.replace(" > ", " › "))
                 .collect::<Vec<_>>()
                 .join(" > "),
             MAX_STRUCTURAL_PATH_BYTES,

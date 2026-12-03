@@ -311,7 +311,12 @@ pub(crate) fn page_titles(layout: &PdfLayout, page_count: usize) -> Vec<Option<S
             {
                 path.push(title.clone());
             }
-            (!path.is_empty()).then(|| path.join(" > "))
+            (!path.is_empty()).then(|| {
+                path.iter()
+                    .map(|title| title.replace(" > ", " › "))
+                    .collect::<Vec<_>>()
+                    .join(" > ")
+            })
         })
         .collect()
 }

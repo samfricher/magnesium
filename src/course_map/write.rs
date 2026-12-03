@@ -248,15 +248,14 @@ fn refresh_file(
     path: &str,
     report: &mut Report,
 ) -> Result<(), String> {
-    let (readable, sha, items): (bool, Option<String>, i64) = tx
+    let mapped: Option<String> = tx
         .query_row(
-            "SELECT readable = 1, content_sha256, (SELECT count(*) FROM items WHERE file = ?1)
-             FROM files WHERE code = ?1",
+            "SELECT content_sha256 FROM files WHERE code = ?1",
             [code],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| r.get(0),
         )
         .map_err(fail)?;
-    if (readable && sha.is_some()) || items > 0 || !source.index.is_file() {
+    if !source.index.is_file() {
         return Ok(());
     }
     let Some(relative) = relative_path(path) else {
@@ -269,7 +268,7 @@ fn refresh_file(
     };
     let now_readable =
         row.index_status == "indexed" && matches!(row.source_kind.as_str(), "text" | "pdf");
-    if !now_readable {
+    if !now_readable || row.content_sha256.is_none() || row.content_sha256 == mapped {
         return Ok(());
     }
     let kind = if row.source_kind == "pdf" {
@@ -282,19 +281,33 @@ fn refresh_file(
         params![code, row.content_sha256, kind],
     )
     .map_err(fail)?;
-    let count = insert_sections(
+    let earlier = extracted_paths(tx, code)?;
+    let before: BTreeSet<String> = earlier.values().flatten().cloned().collect();
+    let (made, kept) = sync_sections(
         tx,
         code,
         row.content_sha256.as_deref(),
         &sections.sections,
         source.now_ms,
+        earlier,
     )?;
-    report.files_added.push(json!({
-        "path": path,
-        "code": code,
-        "sections": count,
-        "note": "indexed since it was added: sections from the file's own headings",
-    }));
+    renumber_file(tx, code)?;
+    let kept: BTreeSet<String> = kept.into_iter().collect();
+    let gone = before.difference(&kept).cloned().collect::<Vec<_>>();
+    let note = if mapped.is_none() {
+        "indexed since it was added: sections from the file's own headings".to_owned()
+    } else {
+        format!(
+            "the file changed since it was mapped: {} sections kept their ids, {made} are new, {} are no longer in it. Read the items you added to it by eye again.",
+            kept.len(),
+            gone.len()
+        )
+    };
+    let mut value = json!({"path": path, "code": code, "sections": made, "note": note});
+    if !gone.is_empty() {
+        value["no_longer_in_file"] = json!(gone);
+    }
+    report.files_added.push(value);
     Ok(())
 }
 
@@ -321,6 +334,39 @@ pub(crate) fn add_file(
     };
     if found.is_none() && !absolute.is_file() {
         return Err(format!("no file {path:?} in this study folder"));
+    }
+    let private = match &found {
+        Some((row, _)) => matches!(
+            row.exclusion_reason.as_deref(),
+            Some(
+                "sensitive"
+                    | "sensitive_content"
+                    | "sensitive_extracted"
+                    | "magnesiumignore"
+                    | "symlink"
+                    | "private_export"
+            )
+        ),
+        None => crate::retrieval::source_exclusion(source.root, &relative)
+            .map_err(fail)?
+            .is_some_and(|reason| {
+                use crate::retrieval::ExclusionReason as Why;
+                matches!(
+                    reason,
+                    Why::Sensitive(_)
+                        | Why::Magnesiumignore
+                        | Why::PrivateExport
+                        | Why::Symlink
+                        | Why::EscapesWorkspace
+                        | Why::BuiltIn
+                        | Why::NestedRepository
+                )
+            }),
+    };
+    if private {
+        return Err(format!(
+            "{path:?} is left out of reading for privacy or by the folder's ignore list, so Magnesium does not put it on the map"
+        ));
     }
     let wanted = match code {
         Some(code) => valid_code(code).ok_or_else(|| {
@@ -363,13 +409,7 @@ pub(crate) fn add_file(
     Ok(code)
 }
 
-pub(crate) fn insert_sections(
-    tx: &Transaction<'_>,
-    code: &str,
-    sha: Option<&str>,
-    sections: &[crate::retrieval::SectionFact],
-    now_ms: i64,
-) -> Result<usize, String> {
+fn section_paths(sections: &[crate::retrieval::SectionFact]) -> Vec<Vec<String>> {
     let mut paths: Vec<Vec<String>> = sections.iter().map(|s| heading_parts(&s.heading)).collect();
     let shared_root = paths.len() > 1
         && paths.iter().all(|p| p.len() > 1)
@@ -379,11 +419,35 @@ pub(crate) fn insert_sections(
             parts.remove(0);
         }
     }
+    paths
+}
+
+pub(crate) fn insert_sections(
+    tx: &Transaction<'_>,
+    code: &str,
+    sha: Option<&str>,
+    sections: &[crate::retrieval::SectionFact],
+    now_ms: i64,
+) -> Result<usize, String> {
+    let (made, _) = sync_sections(tx, code, sha, sections, now_ms, BTreeMap::new())?;
+    Ok(made)
+}
+
+fn sync_sections(
+    tx: &Transaction<'_>,
+    code: &str,
+    sha: Option<&str>,
+    sections: &[crate::retrieval::SectionFact],
+    now_ms: i64,
+    mut reuse: BTreeMap<Vec<String>, Vec<String>>,
+) -> Result<(usize, Vec<String>), String> {
+    let paths = section_paths(sections);
     let mut open: Vec<(String, String)> = Vec::new();
     let mut spans: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     let mut position = 0i64;
     let mut next = 0u32;
     let mut made = 0usize;
+    let mut kept = Vec::new();
     for (section, parts) in sections.iter().zip(&paths) {
         let shared = open
             .iter()
@@ -392,22 +456,45 @@ pub(crate) fn insert_sections(
             .count();
         open.truncate(shared);
         for part in &parts[shared..] {
-            let id = loop {
-                next += 1;
-                let candidate = format!("{code}.{next}");
-                if !id_taken(tx, &candidate)? {
-                    break candidate;
-                }
-            };
             position += 1;
             let parent = open.last().map(|(_, id)| id.clone());
-            tx.execute(
-                "INSERT INTO items(id, file, parent, kind, origin, title, anchor_start, anchor_end, position, content_sha256, added_ms)
-                 VALUES (?1, ?2, ?3, 'section', 'extracted', ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![id, code, parent, part, section.start, section.end, position, sha, now_ms],
-            )
-            .map_err(fail)?;
-            made += 1;
+            let mut key: Vec<String> = open.iter().map(|(title, _)| title.clone()).collect();
+            key.push(part.clone());
+            let earlier = reuse.get_mut(&key).and_then(|ids| {
+                if ids.is_empty() {
+                    None
+                } else {
+                    Some(ids.remove(0))
+                }
+            });
+            let id = match earlier {
+                Some(id) => {
+                    tx.execute(
+                        "UPDATE items SET parent = ?2, position = ?3, content_sha256 = ?4 WHERE id = ?1",
+                        params![id, parent, position, sha],
+                    )
+                    .map_err(fail)?;
+                    kept.push(id.clone());
+                    id
+                }
+                None => {
+                    let id = loop {
+                        next += 1;
+                        let candidate = format!("{code}.{next}");
+                        if !id_taken(tx, &candidate)? {
+                            break candidate;
+                        }
+                    };
+                    tx.execute(
+                        "INSERT INTO items(id, file, parent, kind, origin, title, anchor_start, anchor_end, position, content_sha256, added_ms)
+                         VALUES (?1, ?2, ?3, 'section', 'extracted', ?4, ?5, ?6, ?7, ?8, ?9)",
+                        params![id, code, parent, part, section.start, section.end, position, sha, now_ms],
+                    )
+                    .map_err(fail)?;
+                    made += 1;
+                    id
+                }
+            };
             open.push((part.clone(), id));
         }
         for (_, id) in &open {
@@ -425,7 +512,110 @@ pub(crate) fn insert_sections(
         )
         .map_err(fail)?;
     }
-    Ok(made)
+    for id in reuse.values().flatten() {
+        position += 1;
+        tx.execute(
+            "UPDATE items SET position = ?2 WHERE id = ?1",
+            params![id, position],
+        )
+        .map_err(fail)?;
+    }
+    Ok((made, kept))
+}
+
+fn extracted_paths(
+    tx: &Transaction<'_>,
+    code: &str,
+) -> Result<BTreeMap<Vec<String>, Vec<String>>, String> {
+    let rows = {
+        let mut statement = tx
+            .prepare("SELECT id, parent, title FROM items WHERE file = ?1 AND origin = 'extracted' ORDER BY position, id")
+            .map_err(fail)?;
+        statement
+            .query_map([code], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(fail)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?
+    };
+    let by_id: BTreeMap<&str, (&Option<String>, &str)> = rows
+        .iter()
+        .map(|(id, parent, title)| (id.as_str(), (parent, title.as_str())))
+        .collect();
+    let mut paths: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
+    for (id, _, _) in &rows {
+        let mut chain = Vec::new();
+        let mut at = Some(id.as_str());
+        while let Some(current) = at {
+            let Some((parent, title)) = by_id.get(current) else {
+                break;
+            };
+            chain.push((*title).to_owned());
+            at = parent.as_deref();
+            if chain.len() > 32 {
+                break;
+            }
+        }
+        chain.reverse();
+        paths.entry(chain).or_default().push(id.clone());
+    }
+    Ok(paths)
+}
+
+fn renumber_file(tx: &Transaction<'_>, code: &str) -> Result<(), String> {
+    let rows = {
+        let mut statement = tx
+            .prepare("SELECT id, parent, origin = 'extracted', position FROM items WHERE file = ?1")
+            .map_err(fail)?;
+        statement
+            .query_map([code], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(fail)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?
+    };
+    let ids: BTreeSet<&str> = rows.iter().map(|(id, ..)| id.as_str()).collect();
+    let mut children: BTreeMap<Option<&str>, Vec<(bool, i64, &str)>> = BTreeMap::new();
+    for (id, parent, extracted, position) in &rows {
+        let parent = parent.as_deref().filter(|p| ids.contains(p));
+        children
+            .entry(parent)
+            .or_default()
+            .push((!*extracted, *position, id.as_str()));
+    }
+    for list in children.values_mut() {
+        list.sort();
+    }
+    let mut order = Vec::new();
+    let mut stack: Vec<&str> = children
+        .get(&None)
+        .map(|l| l.iter().rev().map(|(_, _, id)| *id).collect())
+        .unwrap_or_default();
+    while let Some(id) = stack.pop() {
+        order.push(id.to_owned());
+        if let Some(list) = children.get(&Some(id)) {
+            stack.extend(list.iter().rev().map(|(_, _, id)| *id));
+        }
+    }
+    for (n, id) in order.iter().enumerate() {
+        tx.execute(
+            "UPDATE items SET position = ?2 WHERE id = ?1",
+            params![id, (n + 1) as i64],
+        )
+        .map_err(fail)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn add_folder(
@@ -669,8 +859,51 @@ fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<
     }
 }
 
-fn change_item(tx: &Transaction<'_>, id: &str, item: &ItemWrite) -> Result<(), String> {
+fn has_answers(root: &Path, id: &str) -> bool {
+    let store = root
+        .join(crate::workspace::CONTROL_DIR)
+        .join("state.sqlite");
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM attempts WHERE label_key = ?1)",
+        [id],
+        |r| r.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
+fn change_item(
+    tx: &Transaction<'_>,
+    source: &Source<'_>,
+    id: &str,
+    item: &ItemWrite,
+) -> Result<(), String> {
     let id = need_item(tx, id)?;
+    if let Some(title) = item.title.as_deref().map(|t| clean_text(t, MAX_TITLE)) {
+        let (current, origin): (String, String) = tx
+            .query_row(
+                "SELECT title, origin FROM items WHERE id = ?1",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(fail)?;
+        if !title.is_empty() && title != current {
+            if origin == "extracted" {
+                return Err(format!(
+                    "{id} takes its title from the file's own heading; add an item inside it instead"
+                ));
+            }
+            if has_answers(source.root, &id) {
+                return Err(format!(
+                    "{id} already has answers recorded against it, so its title stays; add a new item for the new meaning"
+                ));
+            }
+        }
+    }
     if let Some(kind) = item.kind {
         tx.execute(
             "UPDATE items SET kind = ?2 WHERE id = ?1",
@@ -999,8 +1232,32 @@ fn valid_day(text: &str) -> Result<String, String> {
         .map_err(|_| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
-fn set_blocks(tx: &Transaction<'_>, slug: &str, blocks: &[BlockWrite]) -> Result<(), String> {
+fn set_blocks(
+    tx: &Transaction<'_>,
+    slug: &str,
+    blocks: &[BlockWrite],
+    report: &mut Report,
+) -> Result<(), String> {
     need_target(tx, slug)?;
+    let earlier = {
+        let mut statement = tx
+            .prepare("SELECT title, tasks, done, spent FROM blocks WHERE target = ?1 AND done IS NOT NULL")
+            .map_err(fail)?;
+        statement
+            .query_map([slug], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    serde_json::from_str::<Vec<String>>(&r.get::<_, String>(1)?)
+                        .unwrap_or_default(),
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            })
+            .map_err(fail)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?
+    };
+    let mut kept = vec![false; earlier.len()];
     tx.execute("DELETE FROM blocks WHERE target = ?1", [slug])
         .map_err(fail)?;
     for (n, block) in blocks.iter().enumerate() {
@@ -1019,7 +1276,24 @@ fn set_blocks(tx: &Transaction<'_>, slug: &str, blocks: &[BlockWrite]) -> Result
                 "opens_with {opens:?} is not one of test, worked, question, teach, paper"
             ));
         }
-        let done = block.done.as_deref().map(valid_day).transpose()?;
+        let tasks = ids(tx, &block.tasks)?;
+        let mut done = block.done.as_deref().map(valid_day).transpose()?;
+        let mut spent = block.spent.map(i64::from);
+        if done.is_none()
+            && let Some(at) =
+                earlier
+                    .iter()
+                    .enumerate()
+                    .position(|(at, (old_title, old_tasks, _, _))| {
+                        !kept[at]
+                            && (old_title.eq_ignore_ascii_case(&title)
+                                || (!old_tasks.is_empty() && *old_tasks == tasks))
+                    })
+        {
+            kept[at] = true;
+            done = Some(earlier[at].2.clone());
+            spent = spent.or(earlier[at].3);
+        }
         tx.execute(
             "INSERT INTO blocks(target, n, title, sections, tasks, minutes, opens_with, note, done, spent)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -1028,15 +1302,22 @@ fn set_blocks(tx: &Transaction<'_>, slug: &str, blocks: &[BlockWrite]) -> Result
                 (n + 1) as i64,
                 title,
                 json!(ids(tx, &block.sections)?).to_string(),
-                json!(ids(tx, &block.tasks)?).to_string(),
+                json!(tasks).to_string(),
                 block.minutes,
                 opens,
                 block.note.as_deref().map(|n| clean_text(n, MAX_NOTE)),
                 done,
-                block.spent,
+                spent,
             ],
         )
         .map_err(fail)?;
+    }
+    for (at, (title, _, done, _)) in earlier.iter().enumerate() {
+        if !kept[at] {
+            report.warnings.push(format!(
+                "the block \"{title}\", done {done}, is not in the new schedule; its work stays in the record"
+            ));
+        }
     }
     Ok(())
 }
@@ -1127,6 +1408,16 @@ pub(crate) fn apply(
     request: &CourseMapRequest,
 ) -> Result<(Report, i64), String> {
     let mut report = Report::default();
+    if let Some(base) = request.base_revision {
+        let now: i64 = tx
+            .query_row("SELECT revision FROM meta", [], |r| r.get(0))
+            .map_err(fail)?;
+        if base != now {
+            return Err(format!(
+                "conflict: the map is at revision {now}, not {base}; read it again and write your change on top of it"
+            ));
+        }
+    }
     let slug = request.target.as_deref().map(valid_slug).transpose()?;
     if request.items.len() > MAX_ITEMS_PER_WRITE {
         return Err(format!("at most {MAX_ITEMS_PER_WRITE} items in one write"));
@@ -1147,7 +1438,7 @@ pub(crate) fn apply(
     }
     for (n, item) in request.items.iter().enumerate() {
         let done = match item.id.as_deref() {
-            Some(id) => change_item(tx, id, item).map(|_| report.items_changed += 1),
+            Some(id) => change_item(tx, source, id, item).map(|_| report.items_changed += 1),
             None => add_item(tx, source, item, &mut report).map(|_| ()),
         };
         done.map_err(|e| format!("items[{n}]: {e}"))?;
@@ -1191,7 +1482,7 @@ pub(crate) fn apply(
             apply_scope(tx, source, slug, &request.scope, &mut report)?;
         }
         if let Some(blocks) = &request.blocks {
-            set_blocks(tx, slug, blocks).map_err(|e| format!("blocks: {e}"))?;
+            set_blocks(tx, slug, blocks, &mut report).map_err(|e| format!("blocks: {e}"))?;
             report.blocks = Some(blocks.len());
         }
         for done in &request.blocks_done {
@@ -1218,4 +1509,24 @@ pub(crate) fn apply(
     }
     let revision = bump(tx)?;
     Ok((report, revision))
+}
+
+#[cfg(test)]
+pub(crate) fn extracted_paths_for_test(
+    tx: &Transaction<'_>,
+    code: &str,
+) -> BTreeMap<Vec<String>, Vec<String>> {
+    extracted_paths(tx, code).unwrap()
+}
+
+#[cfg(test)]
+pub(crate) fn sync_sections_for_test(
+    tx: &Transaction<'_>,
+    code: &str,
+    sections: &[crate::retrieval::SectionFact],
+    earlier: &mut BTreeMap<Vec<String>, Vec<String>>,
+) -> (usize, Vec<String>) {
+    let result = sync_sections(tx, code, None, sections, 1, std::mem::take(earlier)).unwrap();
+    renumber_file(tx, code).unwrap();
+    result
 }
