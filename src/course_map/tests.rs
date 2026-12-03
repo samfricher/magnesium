@@ -1011,6 +1011,42 @@ fn a_block_with_more_tasks_than_its_minutes_allow_is_named() {
 }
 
 #[test]
+fn a_listed_exercise_no_block_sets_is_named_until_it_is_set_carried_by_a_listed_one_or_cut() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"},
+            {"kind": "task", "title": "drill one", "ref": "d1"},
+            {"kind": "task", "title": "drill two", "ref": "d2"}],
+        "scope": [{"ref": "week8-list", "state": "in"}],
+        "blocks": [
+            {"title": "Generation", "tasks": ["week8-list.1", "task.d1"], "minutes": 25},
+            {"title": "Gates", "tasks": ["task.d2"], "minutes": 15}],
+        "carried": [{"idea": "week8-list.2", "by": "task.d2"}]}))
+    .unwrap();
+    let left = |store: &MapStore| super::listed_not_set(&Map::load(&store.conn).unwrap(), "m");
+    assert_eq!(
+        left(&store),
+        (
+            vec!["week8-list.2".to_owned(), "week8-list.3".to_owned()],
+            vec!["task.d1".to_owned(), "task.d2".to_owned()]
+        )
+    );
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+        "carried": [{"idea": "week8-list.2", "by": "week8-list.1"}],
+        "scope": [{"ref": "week8-list", "state": "in"},
+                  {"ref": "week8-list.3", "state": "cut", "reason": "no time for forced inputs"}]}),
+    )
+    .unwrap();
+    assert_eq!(left(&store).0, Vec::<String>::new());
+}
+
+#[test]
 fn hours_with_no_words_from_the_learner_are_refused() {
     let mut store = MapStore::in_memory().unwrap();
     let source = Source {
