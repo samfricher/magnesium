@@ -216,6 +216,11 @@ pub(crate) struct TargetFacts {
     #[schemars(description = "Hours the learner has before it.")]
     pub(crate) hours: Option<f64>,
     #[serde(default)]
+    #[schemars(
+        description = "With hours: the learner's own words about the time they have, quoted, such as \"about two hours a night\". Hours come only from the learner; without these words a write of hours is refused, and read gives hours_default."
+    )]
+    pub(crate) hours_said: Option<String>,
+    #[serde(default)]
     #[schemars(description = "For a goal with no test: what the learner wants to be able to do.")]
     pub(crate) goal: Option<String>,
     #[serde(default)]

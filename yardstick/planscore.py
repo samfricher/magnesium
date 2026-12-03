@@ -206,7 +206,7 @@ def map_posed(view: dict | None, exercises: list[dict]) -> dict[str, str]:
     for n, block in enumerate(view.get("schedule") or [], 1):
         for task in block.get("tasks") or []:
             item = items.get(task) or {}
-            if item.get("kind") != "exercise":
+            if item.get("kind") not in ("exercise", "question"):
                 continue
             for e in exercises:
                 if any(id_pattern(name).search(item.get("title") or "") for name in names(e)):

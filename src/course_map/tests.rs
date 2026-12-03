@@ -312,7 +312,7 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
         &mut store,
         &folder,
         json!({"action": "write", "target": "midterm-2",
-               "facts": {"label": "Midterm 2", "at": "2026-11-20 16:00", "length_minutes": 50, "hours": 6,
+               "facts": {"label": "Midterm 2", "at": "2026-11-20 16:00", "length_minutes": 50, "hours": 6, "hours_said": "six hours this week",
                          "sessions": ["If it is Monday to Friday at 08:00, then I work the next block at my desk.", "If I miss a morning, then I work it after dinner."]},
                "scope": [{"ref": "lec08", "state": "in"}],
                "blocks": [{"title": "Language models", "sections": ["lec08.1"], "minutes": 30}]}),
@@ -788,7 +788,7 @@ fn a_write_made_on_an_older_revision_is_refused() {
     write(
         &mut store,
         &folder,
-        json!({"action": "write", "target": "m", "base_revision": revision, "facts": {"hours": 4}}),
+        json!({"action": "write", "target": "m", "base_revision": revision, "facts": {"hours": 4, "hours_said": "four hours"}}),
     )
     .unwrap();
     let stale = write(
@@ -1008,4 +1008,24 @@ fn a_block_with_more_tasks_than_its_minutes_allow_is_named() {
     assert_eq!(short.len(), 1, "{short:?}");
     assert_eq!(short[0]["title"], "Packed");
     assert_eq!(short[0]["needs_about"], 64);
+}
+
+#[test]
+fn hours_with_no_words_from_the_learner_are_refused() {
+    let mut store = MapStore::in_memory().unwrap();
+    let source = Source {
+        root: std::path::Path::new("/nowhere"),
+        index: std::path::Path::new("/nowhere/index.sqlite"),
+        now_ms: 0,
+    };
+    let request: CourseMapRequest = serde_json::from_value(json!({
+        "action": "write", "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00", "hours": 6}
+    }))
+    .unwrap();
+    let tx = store.write().unwrap();
+    let Err(refused) = apply(&tx, &source, &request) else {
+        panic!("hours with no words were written");
+    };
+    assert!(refused.contains("hours_said"), "{refused}");
 }

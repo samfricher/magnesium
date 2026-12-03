@@ -12,7 +12,7 @@ The planning run builds the course map and the plan, in a run of its own, so thi
 - when and where they practise;
 - anything they have already agreed or refused.
 
-Before you start it, ask only for what the learner's message and the folder do not show, each with a default they can skip. When they give no hours, the planning run assumes one hour a day and asks about it, so never work hours out of a session length you suggested. Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question. Write the answer with course_map write facts sessions. Each session is one line, "If it is <days> at <HH:MM>, then I <what> <where>.", with a 24-hour start time. Leave out "<days> at" for every day. Then add one backup line that starts "If I miss".
+Before you start it, ask only for what the learner's message and the folder do not show, each with a default they can skip. Never write hours yourself, and when they give none, give none in the brief: the planning run assumes one hour a day and asks about it. Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question. Write the answer with course_map write facts sessions. Each session is one line, "If it is <days> at <HH:MM>, then I <what> <where>.", with a 24-hour start time. Leave out "<days> at" for every day. Then add one backup line that starts "If I miss".
 
 When no subagent tool is available, load stage planning yourself and follow it here.
 

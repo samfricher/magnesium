@@ -1051,6 +1051,13 @@ fn set_facts(
         if !hours.is_finite() || hours < 0.0 {
             return Err("hours must be a positive number".into());
         }
+        if facts
+            .hours_said
+            .as_deref()
+            .is_none_or(|said| said.trim().is_empty())
+        {
+            return Err("hours come only from the learner: quote their words about the time they have in hours_said, such as \"about two hours a night\". When they gave none, leave hours out: read gives hours_default, one hour a day.".into());
+        }
         tx.execute(
             "UPDATE targets SET hours = ?2 WHERE slug = ?1",
             params![slug, hours],

@@ -48,7 +48,7 @@ fn a_file_with_no_headings_is_scoped_by_its_sectioned_copy_and_a_cut_names_what_
     map(
         &e,
         json!({"action": "write", "target": "m", "items": tasks,
-               "facts": {"hours": 2},
+               "facts": {"hours": 2, "hours_said": "two hours"},
                "blocks": [{"title": "Lecture 8", "tasks": ["task.d1", "task.d2", "task.d3", "task.d4", "task.d5", "task.d6"], "minutes": 30}],
                "scope": [{"ref": "Materials/lecture-08.md", "state": "cut", "reason": "no time for lecture 8"}]}),
     );

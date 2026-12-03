@@ -801,7 +801,7 @@ fn served_papers_build_asks_when_and_where_the_learner_will_practise() {
     let papers = served("papers");
     for required in [
         "Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question.",
-        "never work hours out of a session length you suggested",
+        "Never write hours yourself, and when they give none, give none in the brief",
         write.as_str(),
     ] {
         assert!(papers.contains(required), "{host}/papers: {required}");

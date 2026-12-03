@@ -81,6 +81,12 @@ class Mechanical(unittest.TestCase):
         self.assertIsNone(posed["A3Q5"])
         self.assertEqual(result["listed_elsewhere"], ["A3Q2"])
 
+    def test_a_map_task_of_kind_question_named_by_a_listed_exercise_is_posed(self):
+        view = {"items": [{"id": "t2.q3", "kind": "question", "title": "T2 Q3: S K K reduces to I"}],
+                "schedule": [{"n": 2, "tasks": ["t2.q3"]}]}
+        self.assertEqual(planscore.map_posed(view, [{"id": "T2Q3", "aliases": ["T2 Q3"]}]),
+                         {"T2Q3": "course map: block 2, t2.q3"})
+
     def test_a_coverage_row_orders_nothing(self):
         folder = plan("| # | Block | Duration |\n|---|---|---|\n| 1 | slides 1 to 10, every section | 5 min |\n| 2 | Section B | 5 min |\n| 3 | Section A | 5 min |\n")
         self.assertEqual(count(planscore.score(folder, LISTS), "sections_in_lecture_order")["order_seen"], ["B", "A"])
@@ -226,3 +232,4 @@ class Helpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
