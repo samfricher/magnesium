@@ -158,3 +158,17 @@ class MapView(unittest.TestCase):
     def test_no_view_when_several_other_targets_could_be_meant(self):
         today, _ = self.views({"one": {"items": [{"id": "a"}]}, "two": {"items": [{"id": "b"}]}})
         self.assertIsNone(today.map_view(None, "Study/midterm"))
+
+
+class TurnRequest(unittest.TestCase):
+    def test_an_answer_carries_its_marks_and_the_task_names_the_next_item(self):
+        step = {"learner": "-3*4 = -12", "tutor": "Not quite.", "task": "Find Var(-3X).",
+                "attempt": {"label": "Variance shortcut", "first_try": "declined", "help": "hint", "confidence": "unsure"}}
+        request = adapter.turn_request(step, {"attempt": {"label": "Linear change"}}, 3, "Variance")
+        self.assertEqual(request["message"], "answer")
+        self.assertEqual(request["answer"], {"items": [{"item": "variance-shortcut", "mark": "blank"}], "help": "hint", "confidence": "unsure"})
+        self.assertEqual(request["reply"]["task"], {"ref": "t3", "items": ["linear-change"], "posed": "as_source"})
+
+    def test_a_question_with_no_task_is_talk_with_no_reply_record(self):
+        request = adapter.turn_request({"learner": "Why doesn't the 32 matter?", "tutor": "It shifts."}, None, 6, "Variance")
+        self.assertEqual(request, {"message": "talk"})

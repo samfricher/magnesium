@@ -337,16 +337,11 @@ pub(crate) fn decide(
         },
         Some(at) => Outcome {
             outcome: "awaiting_second",
-            why: format!(
-                "from a blank page, last shown or asked {}; a second marking settles the pass",
-                day(at)
-            ),
+            why: format!("from a blank page, last shown or asked {}", day(at)),
         },
         None => Outcome {
             outcome: "awaiting_second",
-            why:
-                "from a blank page, never shown or asked before; a second marking settles the pass"
-                    .into(),
+            why: "from a blank page, never shown or asked before".into(),
         },
     }
 }

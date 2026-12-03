@@ -8,7 +8,8 @@ use crate::course_map::RecordView;
 
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
-pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. It marks the answer again from the record alone; a later turn's result says whether the pass stands.";
+pub(crate) const SECOND_NOTE: &str =
+    "Start the magnesium:marker agent in the background with this answer id, then reply as usual.";
 
 fn rows<T>(
     conn: &Connection,

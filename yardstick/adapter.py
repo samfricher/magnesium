@@ -556,7 +556,7 @@ class Channel:
         except json.JSONDecodeError:
             value = {"text": content}
         pretty = len(json.dumps(value, indent=2, ensure_ascii=False)) if isinstance(value, dict) else len(content)
-        self.calls.append(Call(tool=tool, chars=len(content), pretty_chars=pretty, marked=marked, record=tool == "learning_step", error=error,
+        self.calls.append(Call(tool=tool, chars=len(content), pretty_chars=pretty, marked=marked, record=tool in ("learning_step", "turn"), error=error,
                                note=content[:300] if error else ""))
         if error:
             raise RuntimeError(f"{tool} failed: {content[:1500]}")
@@ -581,7 +581,65 @@ def observation(ref: str, event: str, turn: dict) -> dict:
 
 
 
-ADAPTERS = {"today": Today}
+MARKS = {"right": "right", "partly": "partly", "wrong": "wrong", "declined": "blank"}
+
+
+def item_of(label: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") or "goal"
+
+
+def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
+    attempt = step.get("attempt")
+    if attempt:
+        answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none")}
+        if attempt.get("confidence"):
+            answer["confidence"] = attempt["confidence"]
+        request = {"message": "answer", "answer": answer}
+    elif "explain" in step["learner"].lower():
+        request = {"message": "explain"}
+    else:
+        request = {"message": "talk"}
+    reply = {}
+    if step.get("explains"):
+        reply["explained"] = [item_of(label) for label in step["explains"]]
+    if step.get("task"):
+        label = ((following or {}).get("attempt") or {}).get("label") or goal
+        reply["task"] = {"ref": f"t{n}", "items": [item_of(label)], "posed": step.get("posed", "as_source")}
+    if reply:
+        request["reply"] = reply
+    return request
+
+
+class TurnAdapter(Today):
+    name = "turn"
+
+    def scripted_lesson(self, place: Place, script: dict, conversation: str = "scripted") -> list[Turn]:
+        place.surface = None
+        return asyncio.run(self._turns(place, script, conversation))
+
+    async def _turns(self, place: Place, script: dict, conversation: str) -> list[Turn]:
+        turns: list[Turn] = []
+        self.hook(place, "session-start", conversation, source="startup")
+        steps = script["turns"]
+        async with self.channel(place, conversation) as channel:
+            for n, step in enumerate(steps):
+                prompt_id = f"p{n}"
+                turn = Turn(text=step["learner"])
+                context = self.hook(place, "user-prompt-submit", conversation, prompt_id=prompt_id, prompt=step["learner"])
+                turn.hook_chars += len(context)
+                channel.calls = turn.calls
+                if n == 0:
+                    for stage in script.get("stages", ["teach_and_practice"]):
+                        await channel.call("context", {"action": "instructions", "host": "claude", "stage": stage})
+                following = steps[n + 1] if n + 1 < len(steps) else None
+                request = turn_request(step, following, n, script["goal"])
+                await channel.call("turn", request, marked=bool(step.get("attempt")))
+                self.hook(place, "stop", conversation, prompt_id=prompt_id, stop_hook_active=False, last_assistant_message=step["tutor"])
+                turns.append(turn)
+        return turns
+
+
+ADAPTERS = {"today": Today, "turn": TurnAdapter}
 
 
 def make(name: str, binary: Path, plugin: Path | None, work: Path):
