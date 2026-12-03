@@ -409,8 +409,7 @@ def facts(store: Path, zone_name: str | None = None, progress: dict | None = Non
                 + f"; first {stamp(answers[0]['answered_at_ms'], zone)[:16]}, last {stamp(last['answered_at_ms'], zone)[:16]} ({last['mark']})")
         skill = passes.get(label)
         if skill:
-            line += (f"; runtime passes {skill.get('passes', 0)} of 3" + (f", last pass {skill['last_pass_on']}" if skill.get("last_pass_on") else "")
-                     + (f", next due {skill['next_on']}" if skill.get("next_on") else ""))
+            line += f"; runtime passes {skill.get('passes', 0)} of 3" + (f", last pass {skill['last_pass_on']}" if skill.get("last_pass_on") else "")
         if papers:
             line += "; papers: " + ", ".join(papers)
         lines.append(line + ". Answers: " + seq + ".")

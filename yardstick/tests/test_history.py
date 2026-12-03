@@ -139,7 +139,8 @@ class Facts(Built):
                                           "next_on": "2026-03-09"}]}, "plans": []}
         text = history_record.facts(self.store, ZONE, progress)
         line = next(l for l in text.splitlines() if l.startswith("- Bayes' rule with a tree:"))
-        self.assertIn("runtime passes 1 of 3, last pass 2026-03-02, next due 2026-03-09", line)
+        self.assertIn("runtime passes 1 of 3, last pass 2026-03-02", line)
+        self.assertNotIn("2026-03-09", line)
 
 
 def fake_history():
