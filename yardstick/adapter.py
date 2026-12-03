@@ -247,9 +247,14 @@ class Today:
 
     def map_view(self, place: Place, target: str | None) -> dict | None:
         slug = self.slug(target)
-        if not slug:
+        value = self.cli_json(place, "map", "--target", slug, "--json") if slug else None
+        if value and value.get("map") != "none" and value.get("items"):
+            return value
+        listed = self.cli_json(place, "map", "--json") or {}
+        others = [t.get("target") for t in listed.get("targets") or [] if t.get("target") and t.get("target") != slug]
+        if len(others) != 1:
             return None
-        value = self.cli_json(place, "map", "--target", slug, "--json")
+        value = self.cli_json(place, "map", "--target", others[0], "--json")
         if not value or value.get("map") == "none" or not value.get("items"):
             return None
         return value

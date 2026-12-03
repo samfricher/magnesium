@@ -130,3 +130,31 @@ class Common(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MapView(unittest.TestCase):
+    def views(self, maps: dict):
+        today = adapter.Today.__new__(adapter.Today)
+        asked = []
+
+        def cli_json(place, *args):
+            asked.append(args)
+            if "--target" in args:
+                return maps.get(args[args.index("--target") + 1])
+            return {"targets": [{"target": slug} for slug in maps]}
+
+        today.cli_json = cli_json
+        return today, asked
+
+    def test_the_fixture_slug_is_used_when_the_map_has_it(self):
+        today, _ = self.views({"midterm": {"items": [{"id": "a"}], "schedule": [1]}})
+        self.assertEqual(today.map_view(None, "Study/midterm")["schedule"], [1])
+
+    def test_a_planner_slug_is_used_when_it_is_the_only_target(self):
+        today, asked = self.views({"csc324-midterm": {"items": [{"id": "a"}], "schedule": [1]}})
+        self.assertEqual(today.map_view(None, "Study/midterm")["schedule"], [1])
+        self.assertIn(("map", "--json"), asked)
+
+    def test_no_view_when_several_other_targets_could_be_meant(self):
+        today, _ = self.views({"one": {"items": [{"id": "a"}]}, "two": {"items": [{"id": "b"}]}})
+        self.assertIsNone(today.map_view(None, "Study/midterm"))

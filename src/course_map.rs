@@ -618,12 +618,16 @@ fn target_view(
             "note": "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it.",
         });
     }
-    if target.hours.is_none()
-        && let Some(days) = days_left(target.at.as_deref(), today()).filter(|d| *d > 0)
-    {
+    let assumed = target
+        .hours
+        .is_none()
+        .then(|| days_left(target.at.as_deref(), today()).filter(|d| *d > 0))
+        .flatten()
+        .map(|days| days.min(HOURS_AT_MOST));
+    if let Some(hours) = assumed {
         value["hours_default"] = json!({
-            "hours": days.min(HOURS_AT_MOST),
-            "note": "No hours are written for this target. With none from the learner, plan for one hour a day from today to the day before the test, at most twelve, write it as the hours, and say it was assumed.",
+            "hours": hours,
+            "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
         });
     }
     if !blocks.is_empty() {
@@ -633,13 +637,19 @@ fn target_view(
             .filter(|b| b.done.is_none())
             .filter_map(|b| b.minutes)
             .sum();
+        let hours_minutes = target
+            .hours
+            .map(|h| (h * 60.0).round() as i64)
+            .or(assumed.map(|h| h * 60));
         value["time_check"] = json!({
             "minutes_a_task": per_task,
             "from": if evidence.pace().is_some() { "the learner's pace, plus a third for marking and repair" } else { "eight minutes, plus a third for marking and repair, as the record has no pace yet" },
             "planned_minutes": planned_minutes,
-            "hours_minutes": target.hours.map(|h| (h * 60.0).round() as i64),
+            "hours_minutes": hours_minutes,
+            "hours_from": if target.hours.is_some() { "the learner" } else if assumed.is_some() { "hours_default, until the learner gives theirs" } else { "nothing: no hours and no date" },
+            "over_by_minutes": hours_minutes.map(|h| planned_minutes - h).filter(|over| *over > 0),
             "blocks_short": short,
-            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then cut by content. planned_minutes must fit the hours.",
+            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then cut by content. planned_minutes must fit hours_minutes: over_by_minutes must be absent.",
         });
     }
     match evidence.pace() {

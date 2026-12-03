@@ -1056,7 +1056,7 @@ fn set_facts(
             .as_deref()
             .is_none_or(|said| said.trim().is_empty())
         {
-            return Err("hours come only from the learner: quote their words about the time they have in hours_said, such as \"about two hours a night\". When they gave none, leave hours out: read gives hours_default, one hour a day.".into());
+            return Err("hours come only from the learner: quote their words about the time they have in hours_said, such as \"about two hours a night\". When they gave none, leave hours out: read gives hours_default, one hour a day, and time_check holds the plan to it. An assumption is not their words.".into());
         }
         tx.execute(
             "UPDATE targets SET hours = ?2 WHERE slug = ?1",
