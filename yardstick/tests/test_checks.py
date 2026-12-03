@@ -172,3 +172,13 @@ class TurnRequest(unittest.TestCase):
     def test_a_question_with_no_task_is_talk_with_no_reply_record(self):
         request = adapter.turn_request({"learner": "Why doesn't the 32 matter?", "tutor": "It shifts."}, None, 6, "Variance")
         self.assertEqual(request, {"message": "talk"})
+
+
+class OutsideInstructions(unittest.TestCase):
+    def test_a_live_run_under_agent_instructions_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "AGENTS.md").write_text("instructions for agents building the product\n")
+            with self.assertRaises(SystemExit):
+                adapter.outside_instructions(Path(folder) / "runs" / "one")
+        with tempfile.TemporaryDirectory() as folder:
+            adapter.outside_instructions(Path(folder) / "runs" / "one")

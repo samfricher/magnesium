@@ -58,6 +58,13 @@ def sign_out(home: Path):
         link.unlink()
 
 
+def outside_instructions(root: Path):
+    for folder in Path(root).resolve().parents:
+        for name in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"):
+            if (folder / name).exists():
+                raise SystemExit(f"Live runs must work outside any folder with agent instructions; {folder / name} would load into the lesson. Pass --work outside it.")
+
+
 @dataclass
 class Place:
     root: Path
@@ -122,6 +129,8 @@ class Today:
 
     def place(self, source: Path | None, name: str, live: bool = False, surface: str | None = None) -> Place:
         root = self.work / name
+        if live:
+            outside_instructions(root)
         if root.exists():
             shutil.rmtree(root)
         folder = root / "folder"

@@ -58,6 +58,7 @@ class Conversation:
         self.init: dict | None = None
         self.counter = 0
         self.background: set[str] = set()
+        self.ended = False
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._read_err, daemon=True).start()
         self._write({"type": "control_request", "request_id": self._id(), "request": {"subtype": "initialize", "hooks": None}})
@@ -102,9 +103,12 @@ class Conversation:
         return self._collect(timeout)
 
     def wait_background(self, timeout: float = 3600, quiet: float = 180) -> Reply | None:
-        if not self.background:
+        if not self.background and not self.ended:
             return None
-        return self._collect(timeout, quiet_after_background=quiet)
+        self.ended = False
+        reply = self._collect(timeout, quiet_after_background=quiet)
+        self.ended = False
+        return reply
 
     def _collect(self, timeout: float, quiet_after_background: float | None = None) -> Reply:
         reply = Reply()
@@ -134,6 +138,11 @@ class Conversation:
             kind = value.get("type")
             if kind == "system" and value.get("subtype") == "background_tasks_changed":
                 self.background = {str(t.get("task_id")) for t in value.get("tasks") or []}
+            if kind == "system" and value.get("subtype") in ("task_updated", "task_notification"):
+                status = (value.get("patch") or {}).get("status") or value.get("status")
+                if status in ("completed", "failed", "killed", "stopped"):
+                    self.background.discard(str(value.get("task_id")))
+                    self.ended = True
             if kind == "system" and value.get("subtype") == "init":
                 self.init = value
                 self.session_id = value.get("session_id") or self.session_id
@@ -154,7 +163,7 @@ class Conversation:
                             part.get("text", "") for part in content or [] if isinstance(part, dict))
                         reply.results.append({"id": block.get("tool_use_id"), "chars": len(body), "error": bool(block.get("is_error"))})
             elif kind == "result":
-                if quiet_after_background is not None and self.background:
+                if quiet_after_background is not None:
                     add_usage(reply.usage, value.get("usage") or {})
                     reply.cost_usd += float(value.get("total_cost_usd") or 0)
                     continue
