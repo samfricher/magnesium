@@ -165,6 +165,19 @@ def command(arm: str, model: str, effort: str, system: str, config: Path) -> lis
     return args
 
 
+def final_text(stream: Path, fallback: str) -> str:
+    found = None
+    if stream.is_file():
+        for line in stream.read_text(encoding="utf-8").splitlines():
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if value.get("type") == "result" and isinstance(value.get("result"), str):
+                found = value["result"]
+    return (found if found is not None else fallback).strip()
+
+
 def arm_tool(name: str) -> bool:
     return name.startswith("mcp__magnesium__") or name.startswith("mcp__record__")
 
@@ -193,7 +206,7 @@ def answer(args, history: History, adapter, setup: dict, question: dict, arm: st
     sizes = {r["id"]: r for r in reply.results}
     tools = [{"name": t["name"], "input": t["input"], "chars": (sizes.get(t["id"]) or {}).get("chars", 0),
               "error": (sizes.get(t["id"]) or {}).get("error", False)} for t in reply.tools]
-    return {"question": question["id"], "arm": arm, "model": model, "answer": reply.text.strip(), "tools": tools,
+    return {"question": question["id"], "arm": arm, "model": model, "answer": final_text(root / "stream.jsonl", reply.text), "tools": tools,
             "arm_calls": sum(1 for t in tools if arm_tool(t["name"])), "calls": len(tools),
             "chars_back": sum(t["chars"] for t in tools), "seconds": round(reply.seconds, 1),
             "wall_seconds": round(time.monotonic() - started, 1), "usage": reply.usage,
@@ -207,9 +220,12 @@ def judge_prompt(question: dict, text: str) -> str:
         "You grade one answer to a question about a learner's own study history. The reference answer was written from the "
         "transcripts of his lessons and is correct. Grade only against the reference and its key points, never against your own "
         "knowledge of the subject.\n"
-        "right: every key point is present and correct, and nothing in the answer contradicts the reference.\n"
-        "partly: some key points are present and correct but others are missing or wrong, or the answer adds a claim that "
-        "contradicts a detail of the reference while getting the main point right.\n"
+        "A key point counts as present when the answer conveys its substance in any words. Times count when the day and the "
+        "rough time of day match, and when the question does not ask when, the right day is enough. Exact minutes, quotation "
+        "against paraphrase, framing, emphasis, hedging and the order the answer tells things in never lower a verdict.\n"
+        "right: every key point is present, and nothing in the answer contradicts the reference.\n"
+        "partly: the main point (the first key point) is present, but another key point is missing or wrong, or the answer "
+        "contradicts a detail of the reference.\n"
         "wrong: the main point is missing or contradicts the reference, or the answer says the record does not hold it.\n"
         "Detail beyond the reference does not count against an answer unless it contradicts the reference. Give the verdict and "
         "a one-line reason naming what is missing or wrong.\n\n"

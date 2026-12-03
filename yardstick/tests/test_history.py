@@ -254,6 +254,15 @@ class Results(unittest.TestCase):
         self.assertEqual(check_history.judged(run, fake_history().questions[0], judge)["verdict"], "wrong")
         self.assertEqual(judge.calls, 0)
 
+    def test_the_answer_is_the_final_result_not_the_narration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stream = Path(folder) / "stream.jsonl"
+            stream.write_text("\n".join(json.dumps(v) for v in (
+                {"type": "assistant", "message": {"content": [{"type": "text", "text": "Searching first."}]}},
+                {"type": "result", "result": "  The answer.  "})) + "\nnot json\n")
+            self.assertEqual(check_history.final_text(stream, "Searching first.The answer."), "The answer.")
+            self.assertEqual(check_history.final_text(Path(folder) / "none.jsonl", " kept "), "kept")
+
     def test_an_unknown_verdict_counts_as_wrong(self):
         run = check_history.judged(run_of("d1", "log", "m", None), fake_history().questions[0], FakeJudge({"verdict": "maybe"}))
         self.assertEqual(run["verdict"], "wrong")
