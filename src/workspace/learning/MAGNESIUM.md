@@ -12,7 +12,7 @@ When an inactive native hook supplies a transient capture ticket, include `nativ
 
 ## When the turn tool is offered
 
-In a terminal conversation `turn` and `record` replace every recording step in these instructions: no session start or resume, observations, attempts, event_dispositions, checkpoints, memory edits or memory tool. Call turn once per learner message, before you reply: what the message was, your marks for an answer by the map's item ids, and what your reply explains and sets. If the notice carries a native_capture ticket, pass it with learner_text, the message exactly; that opens the lesson. Read what turn returns before you reply, and search further back with `record`. When it says a second marking is due, start the magnesium:marker agent in the background with the answer id. learning_step here only ends a sitting or asks for just the checks.
+In a terminal conversation `turn` and `record` replace every recording step in these instructions: no session start or resume, observations, attempts, event_dispositions, checkpoints, memory edits or memory tool. Call turn once per learner message, before you reply: what the message was, your marks for an answer by item id, and what your reply explains and sets. If the notice carries a native_capture ticket, pass it with learner_text, the message exactly; that opens the lesson. Read what turn returns before you reply, and search further back with `record`. When it says a second marking is due, start the magnesium:marker agent in the background with the answer id. learning_step here only ends a sitting or asks for just the checks.
 
 ## Core rules
 

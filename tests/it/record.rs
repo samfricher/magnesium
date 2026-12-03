@@ -103,6 +103,19 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         .unwrap();
     assert_eq!(linked, 2);
 
+    let shown = v2::tool(
+        &e,
+        "claude",
+        "marker",
+        "turn",
+        json!({"second_mark": {"answer": answer}}),
+    );
+    assert_eq!(shown["learner"], "x equals two, I'm sure", "{shown}");
+    assert_eq!(shown["task"], "Here is drill one: solve it.", "{shown}");
+    assert_eq!(shown["items"][0]["item"], "task.d1", "{shown}");
+    assert!(!shown.to_string().contains("Right. Next"), "{shown}");
+    assert!(!shown.to_string().contains("\"right\""), "{shown}");
+
     let settled = v2::tool(
         &e,
         "claude",

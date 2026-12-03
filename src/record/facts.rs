@@ -8,8 +8,7 @@ use crate::course_map::RecordView;
 
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
-pub(crate) const SECOND_NOTE: &str =
-    "Start the magnesium:marker agent in the background with this answer id, then reply as usual.";
+pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
 
 fn rows<T>(
     conn: &Connection,
@@ -87,7 +86,7 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
     for (kind, test, mark, outcome, at) in rows(
         conn,
         "SELECT a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
-           FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+           FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE i.item = ?1 ORDER BY a.answer_no",
         [item],
         |r| {
@@ -258,7 +257,7 @@ fn answers_only(conn: &Connection, since: i64) -> bool {
 fn awaiting(conn: &Connection) -> Vec<String> {
     rows(
         conn,
-        "SELECT a.answer_id, group_concat(i.item, ', ') FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+        "SELECT a.answer_id, group_concat(i.item, ', ') FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE i.outcome = 'awaiting_second' GROUP BY a.answer_no ORDER BY a.answer_no DESC LIMIT 4",
         [],
         |r| Ok(format!("{} ({})", r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
@@ -269,7 +268,7 @@ fn settled_since(conn: &Connection, since: i64) -> Vec<String> {
     rows(
         conn,
         "SELECT a.answer_id, i.item, i.outcome, i.why FROM second_marks s
-           JOIN answer_items i ON i.answer_no = s.answer_no AND i.item = s.item
+           JOIN marks i ON i.answer_no = s.answer_no AND i.item = s.item
            JOIN answers a ON a.answer_no = s.answer_no
           WHERE s.at_ms > ?1 ORDER BY s.at_ms LIMIT 8",
         [since],
@@ -279,7 +278,7 @@ fn settled_since(conn: &Connection, since: i64) -> Vec<String> {
             Ok(if outcome == "pass" {
                 format!("{item} ({answer}): the pass stands")
             } else {
-                format!("{item} ({answer}): {why}; tell the learner")
+                format!("{item} ({answer}): {why}; if your mark was wrong, send correct for it")
             })
         },
     )
@@ -320,6 +319,8 @@ fn target_line(view: Option<&RecordView>, target: Option<&str>, now_ms: i64) -> 
     Some(line)
 }
 
+pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
+
 pub(crate) fn state_lines(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -329,6 +330,9 @@ pub(crate) fn state_lines(
     let since = sitting_start(conn, now_ms);
     let mut lines = Vec::new();
     lines.extend(target_line(view, target, now_ms));
+    if view.is_none_or(|v| v.items.is_empty()) {
+        lines.push(OWN_IDS.into());
+    }
     if let Some(task) = open_task(conn) {
         lines.push(format!("Open task: {task}."));
     }
@@ -405,6 +409,7 @@ pub(crate) fn result(
                 ))
                 .collect::<Vec<_>>()
         );
+        out["answer"] = json!(answer);
         if marks.iter().any(|(_, _, o)| o.outcome == "awaiting_second") {
             out["second_marking"] = json!({"answer": answer, "note": SECOND_NOTE});
         }
@@ -425,6 +430,31 @@ pub(crate) fn result(
         if let Some(task) = &reply.task {
             named.extend(task.items.iter().cloned());
         }
+    }
+    if !committed.corrected.is_empty() {
+        out["corrected"] = json!(
+            committed
+                .corrected
+                .iter()
+                .map(|c| format!(
+                    "{} in {} now {}: {}, {}",
+                    c.item,
+                    c.answer,
+                    wire::<Mark>(&c.mark),
+                    outcome_words(c.outcome.outcome),
+                    c.outcome.why
+                ))
+                .collect::<Vec<_>>()
+        );
+        if let Some(c) = committed
+            .corrected
+            .iter()
+            .find(|c| c.outcome.outcome == "awaiting_second")
+            && out.get("second_marking").is_none()
+        {
+            out["second_marking"] = json!({"answer": c.answer, "note": SECOND_NOTE});
+        }
+        named.extend(committed.corrected.iter().map(|c| c.item.clone()));
     }
     if let Some(task) = open_task(conn) {
         out["open_task"] = json!(task);

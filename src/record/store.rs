@@ -167,6 +167,31 @@ CREATE TRIGGER IF NOT EXISTS threads_kept BEFORE DELETE ON threads
 BEGIN SELECT RAISE(ABORT, 'the record keeps every conversation'); END;
 CREATE TRIGGER IF NOT EXISTS threads_written_once BEFORE UPDATE ON threads
 BEGIN SELECT RAISE(ABORT, 'a conversation is opened once'); END;
+
+CREATE TABLE IF NOT EXISTS corrections(
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
+  why TEXT NOT NULL,
+  note TEXT,
+  at_ms INTEGER NOT NULL,
+  PRIMARY KEY(answer_no, item)
+);
+CREATE TRIGGER IF NOT EXISTS corrections_kept BEFORE DELETE ON corrections
+BEGIN SELECT RAISE(ABORT, 'the record keeps every correction'); END;
+CREATE TRIGGER IF NOT EXISTS corrections_settled_once BEFORE UPDATE ON corrections
+WHEN OLD.outcome <> 'awaiting_second' OR NEW.outcome NOT IN ('pass','disputed')
+  OR NEW.mark IS NOT OLD.mark OR NEW.item IS NOT OLD.item OR NEW.answer_no IS NOT OLD.answer_no
+  OR NEW.turn_no IS NOT OLD.turn_no OR NEW.note IS NOT OLD.note OR NEW.at_ms IS NOT OLD.at_ms
+BEGIN SELECT RAISE(ABORT, 'a correction is written once; only a second marking settles it'); END;
+
+CREATE VIEW IF NOT EXISTS marks AS
+SELECT i.answer_no AS answer_no, i.item AS item,
+       coalesce(c.mark, i.mark) AS mark, coalesce(c.outcome, i.outcome) AS outcome,
+       coalesce(c.why, i.why) AS why, i.mark AS first_mark, c.turn_no AS corrected_turn
+  FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item;
 "#;
 
 pub(crate) fn fail(error: impl std::fmt::Display) -> String {

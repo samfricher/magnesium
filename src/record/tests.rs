@@ -243,3 +243,163 @@ fn an_excerpt_cuts_at_characters_whatever_the_case_folding() {
     let piece = super::search::excerpt("İİİİ rank", "İ");
     assert!(piece.starts_with('İ'), "{piece}");
 }
+
+#[test]
+fn with_no_course_map_the_tutor_names_items_itself() {
+    let unnamed: TurnRequest = serde_json::from_value(
+        json!({"message": "answer", "answer": {"items": [], "help": "none"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        turn::check_shape(&unnamed),
+        Err(turn::NAME_ITEMS.to_owned())
+    );
+    let own: TurnRequest = serde_json::from_value(right("variance-definition")).unwrap();
+    let empty = std::collections::BTreeMap::new();
+    let mut mapped = std::collections::BTreeMap::new();
+    mapped.insert("l4.3".to_owned(), "Variance".to_owned());
+    let check = |items| {
+        turn::check_items(
+            &own,
+            &turn::Validation {
+                items,
+                targets: &[],
+            },
+        )
+    };
+    assert!(check(None).is_ok());
+    assert!(check(Some(&empty)).is_ok());
+    assert!(check(Some(&mapped)).is_err());
+    let conn = store::in_memory().unwrap();
+    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon());
+    assert!(lines.iter().any(|line| line == super::facts::OWN_IDS));
+}
+
+fn fresh(item: &str) -> Value {
+    json!({"message": "answer", "answer": {"items": [{"item": item, "mark": "right"}], "help": "none", "posed": "as_source"}})
+}
+
+fn correct(answer: &str, item: &str, mark: &str) -> Value {
+    json!({"message": "talk", "correct": [{"answer": answer, "item": item, "mark": mark, "note": "the sum was 34, not 35"}]})
+}
+
+fn marks_of(conn: &Connection, answer: &str, item: &str) -> (String, String) {
+    conn.query_row(
+        "SELECT m.mark, m.outcome FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+          WHERE a.answer_id = ?1 AND m.item = ?2",
+        [answer, item],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+fn second(conn: &mut Connection, answer: &str, item: &str, mark: turn::Mark, at: i64) -> Value {
+    turn::settle(
+        conn,
+        &SecondMark {
+            answer: answer.into(),
+            items: vec![SecondItem {
+                item: item.into(),
+                mark,
+            }],
+        },
+        at,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
+    let mut conn = store::in_memory().unwrap();
+    let answered = say(&mut conn, 1, fresh("mean"), noon());
+    let answer = answered.answer.as_ref().unwrap().0.clone();
+    second(
+        &mut conn,
+        &answer,
+        "mean",
+        turn::Mark::Right,
+        noon() + MINUTE,
+    );
+    assert_eq!(marks_of(&conn, &answer, "mean").1, "pass");
+    let corrected = say(
+        &mut conn,
+        2,
+        correct(&answer, "mean", "partly"),
+        noon() + 5 * MINUTE,
+    );
+    assert_eq!(corrected.corrected[0].outcome.outcome, "missed");
+    assert_eq!(
+        marks_of(&conn, &answer, "mean"),
+        ("partly".to_owned(), "missed".to_owned())
+    );
+    let first: String = conn
+        .query_row(
+            "SELECT mark FROM answer_items WHERE item = 'mean'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(first, "right");
+    let request: TurnRequest = serde_json::from_value(correct(&answer, "mean", "wrong")).unwrap();
+    let again = turn::write(
+        &mut conn,
+        "claude:lesson",
+        &request,
+        None,
+        "t3",
+        Some("e3"),
+        false,
+        noon() + 6 * MINUTE,
+    );
+    assert!(again.is_err_and(|e| e.contains("corrected once already")));
+    assert!(
+        conn.execute("UPDATE corrections SET mark = 'right'", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("UPDATE corrections SET outcome = 'pass'", [])
+            .is_err()
+    );
+    assert!(conn.execute("DELETE FROM corrections", []).is_err());
+}
+
+#[test]
+fn a_wrong_mark_corrected_to_right_waits_for_a_second_marking_or_meets_the_one_given() {
+    let mut conn = store::in_memory().unwrap();
+    let missed = say(
+        &mut conn,
+        1,
+        json!({"message": "answer", "answer": {"items": [{"item": "a", "mark": "wrong"}, {"item": "b", "mark": "partly"}], "help": "none", "posed": "as_source"}}),
+        noon(),
+    );
+    let answer = missed.answer.as_ref().unwrap().0.clone();
+    let corrected = say(
+        &mut conn,
+        2,
+        correct(&answer, "a", "right"),
+        noon() + MINUTE,
+    );
+    assert_eq!(corrected.corrected[0].outcome.outcome, "awaiting_second");
+    let settled = second(
+        &mut conn,
+        &answer,
+        "a",
+        turn::Mark::Right,
+        noon() + 2 * MINUTE,
+    );
+    assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
+    assert_eq!(marks_of(&conn, &answer, "a").1, "pass");
+
+    let mut conn = store::in_memory().unwrap();
+    let answered = say(&mut conn, 1, fresh("c"), noon());
+    let answer = answered.answer.as_ref().unwrap().0.clone();
+    second(&mut conn, &answer, "c", turn::Mark::Partly, noon() + MINUTE);
+    assert_eq!(marks_of(&conn, &answer, "c").1, "disputed");
+    let agreed = say(
+        &mut conn,
+        2,
+        correct(&answer, "c", "partly"),
+        noon() + 2 * MINUTE,
+    );
+    assert_eq!(agreed.corrected[0].outcome.outcome, "missed");
+}
