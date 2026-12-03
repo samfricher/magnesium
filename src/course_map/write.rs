@@ -841,9 +841,9 @@ fn add_item(
         .filter(|n| !n.is_empty());
     let (start, end) = anchors(item.anchor_start, item.anchor_end)?;
     tx.execute(
-        "INSERT INTO items(id, file, parent, kind, origin, title, ref, note, anchor_start, anchor_end, position, content_sha256, added_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        params![id, file, parent, kind.as_str(), origin, title, reference, note, start, end, position, sha, source.now_ms],
+        "INSERT INTO items(id, file, parent, kind, origin, title, ref, knowledge_type, note, anchor_start, anchor_end, position, content_sha256, added_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![id, file, parent, kind.as_str(), origin, title, reference, item.knowledge_type.map(|k| k.as_str()), note, start, end, position, sha, source.now_ms],
     )
     .map_err(fail)?;
     report.items_added.push(json!({"id": id, "title": title}));
@@ -908,6 +908,13 @@ fn change_item(
         tx.execute(
             "UPDATE items SET kind = ?2 WHERE id = ?1",
             params![id, kind.as_str()],
+        )
+        .map_err(fail)?;
+    }
+    if let Some(knowledge) = item.knowledge_type {
+        tx.execute(
+            "UPDATE items SET knowledge_type = ?2 WHERE id = ?1",
+            params![id, knowledge.as_str()],
         )
         .map_err(fail)?;
     }

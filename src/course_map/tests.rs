@@ -882,3 +882,69 @@ fn a_file_left_out_for_privacy_is_not_put_on_the_map_even_by_path() {
     )
     .unwrap();
 }
+
+#[test]
+fn a_sections_weight_comes_from_its_headings_and_the_listed_exercises_that_use_it() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"}],
+        "links": [
+            {"item": "week8-list.1", "uses": ["lec08.6"]},
+            {"item": "week8-list.2", "uses": ["lec08.5"]},
+            {"item": "week8-list.3", "uses": ["lec08.3", "lec08.6"]}],
+        "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}]}))
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let weights = super::facts::weights(&map, "m")
+        .into_iter()
+        .map(|w| (w.id, w.material, w.listed, w.share))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        weights,
+        vec![
+            ("lec08.1".to_owned(), 3, 1, 37.5),
+            ("lec08.4".to_owned(), 2, 1, 29.2),
+            ("lec08.6".to_owned(), 1, 2, 33.3),
+        ]
+    );
+}
+
+#[test]
+fn the_learners_pace_is_the_median_gap_between_marked_answers() {
+    let mut evidence = Evidence::default();
+    assert_eq!(evidence.pace(), None);
+    let minute = 60_000;
+    evidence.answered_at = vec![
+        0,
+        4 * minute,
+        10 * minute,
+        16 * minute,
+        30 * minute,
+        37 * minute,
+        500 * minute,
+    ];
+    assert_eq!(evidence.pace(), Some((6.0, 5)));
+}
+
+#[test]
+fn an_items_knowledge_type_is_kept_and_counted_until_every_item_has_one() {
+    let (mut store, folder) = course();
+    let first = write(&mut store, &folder, json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}],
+        "items": [{"id": "lec08.5", "knowledge_type": "causal"}, {"id": "lec08.6", "knowledge_type": "skill"}]}))
+    .unwrap();
+    assert_eq!(first["items_changed"], 2);
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.item("lec08.5").unwrap().knowledge_type.as_deref(),
+        Some("causal")
+    );
+    let page = super::render::map_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(page.contains("`lec08.5` LSTM Math (causal)"), "{page}");
+    let bad = serde_json::from_value::<CourseMapRequest>(
+        json!({"action": "write", "items": [{"id": "lec08.2", "knowledge_type": "vibe"}]}),
+    );
+    assert!(bad.is_err());
+}

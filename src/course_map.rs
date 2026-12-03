@@ -306,14 +306,19 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
     let plan = planned(map, slug);
     let mut counts = Counts::default();
     let mut no_task = 0;
+    let mut untyped = 0;
     for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
         counts.add(evidence, id);
         if !plan.asked(id) {
             no_task += 1;
         }
+        if map.item(id).is_some_and(|i| i.knowledge_type.is_none()) {
+            untyped += 1;
+        }
     }
     let mut value = counts.to_json();
     value["asked_by_no_planned_task"] = json!(no_task);
+    value["no_knowledge_type"] = json!(untyped);
     value["cut"] = json!(scoped.cut.iter().filter(|id| map.is_leaf(id)).count());
     value["unconfirmed_cuts"] = json!(scoped.cuts.iter().filter(|c| !c.confirmed).count());
     value
@@ -430,6 +435,45 @@ fn target_view(
         "cuts": cuts,
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
     });
+    let weights = facts::weights(map, slug);
+    value["sections"] = json!(
+        weights
+            .iter()
+            .take(if full { usize::MAX } else { 60 })
+            .map(|w| {
+                let item = map.item(&w.id).expect("weighted sections are on the map");
+                let mut row = json!({
+                    "id": w.id,
+                    "title": item.title,
+                    w.unit: w.material,
+                    "listed_exercises": w.listed,
+                    "share_percent": w.share,
+                });
+                if map.uses.get(&w.id).is_none_or(Vec::is_empty) {
+                    let mut inside = Vec::new();
+                    map.descendants(&w.id, &mut inside);
+                    if !inside
+                        .iter()
+                        .any(|i| map.uses.get(i).is_some_and(|u| !u.is_empty()))
+                    {
+                        row["no_use_links"] = json!(true);
+                    }
+                }
+                row
+            })
+            .collect::<Vec<_>>()
+    );
+    value["sections_note"] = json!(
+        "A section's share of the test comes from the instructor's own material: half from its slides or pages, half from the listed exercises that sit in it or use it. Past papers give no weight. no_use_links marks a section that neither it nor anything inside it links to what it uses."
+    );
+    match evidence.pace() {
+        Some((minutes, answers)) => {
+            value["pace"] = json!({"minutes_per_answer": minutes, "from_gaps": answers, "note": "the median time between this learner's marked answers, from the record"});
+        }
+        None => {
+            value["pace"] = json!({"minutes_per_answer": null, "note": "too few marked answers in the record to know this learner's pace yet"});
+        }
+    }
     let listed = if full { usize::MAX } else { LISTED };
     value["never_asked"] = json!(
         never
@@ -458,6 +502,7 @@ fn target_view(
                 "title": item.title,
                 "kind": item.kind,
                 "origin": item.origin,
+                "knowledge_type": item.knowledge_type,
                 "parent": item.parent,
                 "file": item.file.as_deref().and_then(|f| map.file(f)).map(|f| f.path.clone()),
                 "anchor_start": item.start,
@@ -565,6 +610,7 @@ fn item_view(
         "title": item.title,
         "kind": item.kind,
         "origin": item.origin,
+        "knowledge_type": item.knowledge_type,
         "file": item.file.as_deref().and_then(|f| map.file(f)).map(|f| f.path.clone()),
         "anchor_start": item.start,
         "anchor_end": item.end,

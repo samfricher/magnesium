@@ -14,6 +14,24 @@ pub(crate) enum MapAction {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum KnowledgeType {
+    Fact,
+    Skill,
+    Causal,
+}
+
+impl KnowledgeType {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Fact => "fact",
+            Self::Skill => "skill",
+            Self::Causal => "causal",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ItemKind {
     Section,
     Idea,
@@ -152,6 +170,11 @@ pub(crate) struct ItemWrite {
         description = "The id's last part, such as 6.63 for an exercise or q2 for a question. Left out, a number."
     )]
     pub(crate) r#ref: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "What knowing it is: fact (recalled as stated: a definition, a value, a name), skill (choosing and carrying out a method), or causal (a model of why or how something works, used to explain or predict). It decides how the item is practised and what counts as proof."
+    )]
+    pub(crate) knowledge_type: Option<KnowledgeType>,
     #[serde(default)]
     #[schemars(description = "One line on what it asks or shows.")]
     pub(crate) note: Option<String>,

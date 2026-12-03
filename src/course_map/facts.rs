@@ -24,6 +24,7 @@ pub(crate) struct Item {
     pub(crate) origin: String,
     pub(crate) title: String,
     pub(crate) reference: Option<String>,
+    pub(crate) knowledge_type: Option<String>,
     pub(crate) note: Option<String>,
     pub(crate) start: Option<u32>,
     pub(crate) end: Option<u32>,
@@ -124,7 +125,7 @@ impl Map {
         let mut statement = conn
             .prepare(
                 "SELECT items.id, items.file, items.parent, items.kind, items.origin, items.title, items.note,
-                        items.anchor_start, items.anchor_end, items.content_sha256, items.ref
+                        items.anchor_start, items.anchor_end, items.content_sha256, items.ref, items.knowledge_type
                  FROM items LEFT JOIN files ON files.code = items.file
                  ORDER BY files.path IS NULL, files.path, items.position, items.id",
             )
@@ -143,6 +144,7 @@ impl Map {
                     end: r.get(8)?,
                     sha: r.get(9)?,
                     reference: r.get(10)?,
+                    knowledge_type: r.get(11)?,
                 })
             })
             .map_err(fail)?
@@ -342,7 +344,7 @@ impl Map {
             .unwrap_or_else(|| id.to_owned())
     }
 
-    fn descendants(&self, id: &str, out: &mut Vec<String>) {
+    pub(crate) fn descendants(&self, id: &str, out: &mut Vec<String>) {
         for child in self.children.get(id).into_iter().flatten() {
             out.push(child.clone());
             self.descendants(child, out);
@@ -440,6 +442,7 @@ pub(crate) struct Evidence {
     pub(crate) by_label: BTreeMap<String, Record>,
     pub(crate) due: BTreeSet<String>,
     pub(crate) read: bool,
+    pub(crate) answered_at: Vec<i64>,
 }
 
 impl Evidence {
@@ -466,6 +469,7 @@ impl Evidence {
         }) {
             evidence.read = true;
             for (label, kind, mark, help, cold, at) in rows.flatten() {
+                evidence.answered_at.push(at);
                 let mut keys = vec![label];
                 let kind = crate::learner::label_key(&kind);
                 if !kind.is_empty() && !keys.contains(&kind) {
@@ -494,6 +498,27 @@ impl Evidence {
             }
         }
         evidence
+    }
+
+    pub(crate) fn pace(&self) -> Option<(f64, usize)> {
+        let mut times = self.answered_at.clone();
+        times.sort_unstable();
+        let mut gaps = times
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]) as f64 / 60_000.0)
+            .filter(|minutes| *minutes > 0.5 && *minutes <= 90.0)
+            .collect::<Vec<_>>();
+        if gaps.len() < 5 {
+            return None;
+        }
+        gaps.sort_by(|a, b| a.total_cmp(b));
+        let middle = gaps.len() / 2;
+        let median = if gaps.len() % 2 == 0 {
+            (gaps[middle - 1] + gaps[middle]) / 2.0
+        } else {
+            gaps[middle]
+        };
+        Some(((median * 10.0).round() / 10.0, gaps.len()))
     }
 
     pub(crate) fn of(&self, id: &str) -> Record {
@@ -638,4 +663,97 @@ pub(crate) fn reach_of(map: &Map, evidence: &Evidence, id: &str) -> Value {
 pub(crate) fn days_left(at: Option<&str>, today: NaiveDate) -> Option<i64> {
     let date = NaiveDate::parse_from_str(at?.get(..10)?, "%Y-%m-%d").ok()?;
     Some((date - today).num_days())
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Weight {
+    pub(crate) id: String,
+    pub(crate) material: u32,
+    pub(crate) unit: &'static str,
+    pub(crate) listed: usize,
+    pub(crate) share: f64,
+}
+
+pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
+    let scoped = map.in_scope(slug);
+    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
+    let tops = scoped
+        .items
+        .iter()
+        .filter(|id| {
+            let item = &map.items[map.index[*id]];
+            matches!(item.kind.as_str(), "section" | "reading" | "idea")
+                && item.parent.as_ref().is_none_or(|p| !in_scope.contains(p))
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let exercises = scoped
+        .items
+        .iter()
+        .filter(|id| map.items[map.index[*id]].kind == "exercise")
+        .collect::<Vec<_>>();
+    let mut rows = tops
+        .iter()
+        .map(|id| {
+            let item = &map.items[map.index[id]];
+            let mut inside = vec![id.clone()];
+            map.descendants(id, &mut inside);
+            let inside_set: BTreeSet<&String> = inside.iter().collect();
+            let pages = item
+                .file
+                .as_deref()
+                .and_then(|f| map.file(f))
+                .is_some_and(|f| f.path.to_lowercase().ends_with(".pdf"));
+            let (material, unit) = if pages {
+                (
+                    item.end
+                        .zip(item.start)
+                        .map_or(1, |(end, start)| end.saturating_sub(start) + 1),
+                    "pages",
+                )
+            } else {
+                (
+                    inside
+                        .iter()
+                        .filter(|i| map.items[map.index[*i]].origin == "extracted")
+                        .count()
+                        .max(1) as u32,
+                    "headings",
+                )
+            };
+            let listed = exercises
+                .iter()
+                .filter(|exercise| {
+                    inside_set.contains(*exercise)
+                        || map
+                            .uses
+                            .get(**exercise)
+                            .is_some_and(|used| used.iter().any(|u| inside_set.contains(u)))
+                })
+                .count();
+            Weight {
+                id: id.clone(),
+                material,
+                unit,
+                listed,
+                share: 0.0,
+            }
+        })
+        .collect::<Vec<_>>();
+    let material_total: f64 = rows.iter().map(|r| f64::from(r.material)).sum();
+    let listed_total: f64 = rows.iter().map(|r| r.listed as f64).sum();
+    for row in &mut rows {
+        let by_material = if material_total > 0.0 {
+            f64::from(row.material) / material_total
+        } else {
+            0.0
+        };
+        let share = if listed_total > 0.0 {
+            (by_material + row.listed as f64 / listed_total) / 2.0
+        } else {
+            by_material
+        };
+        row.share = (share * 1000.0).round() / 10.0;
+    }
+    rows
 }
