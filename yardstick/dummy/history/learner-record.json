@@ -1,0 +1,57 @@
+{
+  "chats": [
+    {
+      "id": "0d0d0d01-1111-4111-8111-000000000001",
+      "lesson": "s-dummy-quiz",
+      "goal": "Conditional probability and Bayes' rule for Friday's quiz",
+      "turns": [
+        {"at": "2026-03-02T19:02:00", "speaker": "learner", "text": "I have a quiz on conditional probability on Friday. I only have about 40 minutes a night this week."},
+        {"at": "2026-03-02T19:03:00", "speaker": "tutor", "text": "Then each sitting stays under 40 minutes. First one: P(A and B) = 0.12 and P(B) = 0.4. What is P(A | B)?"},
+        {"at": "2026-03-02T19:06:00", "speaker": "learner", "text": "0.12 times 0.4 = 0.048"},
+        {"at": "2026-03-02T19:07:00", "speaker": "tutor", "text": "Not quite: you multiplied. P(A | B) = P(A and B) / P(B) = 0.12 / 0.4 = 0.3. Divide by the probability of what you know happened."},
+        {"at": "2026-03-02T19:10:00", "speaker": "learner", "text": "Honestly Bayes' rule feels like flipping the fraction at random."},
+        {"at": "2026-03-02T19:12:00", "speaker": "tutor", "text": "Try a tree instead of the formula. 1% of people have the disease, the test catches 90% of them, and 5% of healthy people test positive. What fraction of positives are sick?"},
+        {"at": "2026-03-02T19:20:00", "speaker": "learner", "text": "Sick and positive is 0.01 x 0.9 = 0.009, healthy and positive is 0.99 x 0.05 = 0.0495, so 0.009 / 0.0585 is about 0.154."},
+        {"at": "2026-03-02T19:21:00", "speaker": "tutor", "text": "Right, and you set the tree up without help."}
+      ]
+    },
+    {
+      "id": "0d0d0d02-2222-4222-8222-000000000002",
+      "lesson": "s-dummy-redo",
+      "goal": "Redo conditional probability from a joint",
+      "turns": [
+        {"at": "2026-03-04T18:30:00", "speaker": "learner", "text": "Back. Can we redo the conditional one?"},
+        {"at": "2026-03-04T18:31:00", "speaker": "tutor", "text": "P(A and B) = 0.2 and P(B) = 0.5. What is P(A | B)?"},
+        {"at": "2026-03-04T18:33:00", "speaker": "learner", "text": "0.1"},
+        {"at": "2026-03-04T18:34:00", "speaker": "tutor", "text": "That is the product again. Hint: divide the joint by P(B)."},
+        {"at": "2026-03-04T18:40:00", "speaker": "learner", "text": "OK, 0.2 / 0.5 = 0.4. I keep doing that."},
+        {"at": "2026-03-04T18:41:00", "speaker": "tutor", "text": "Right after the hint. A cold one tomorrow."},
+        {"at": "2026-03-05T21:00:00", "speaker": "learner", "text": "Ready for the cold one."},
+        {"at": "2026-03-05T21:01:00", "speaker": "tutor", "text": "P(A and B) = 0.06 and P(B) = 0.3. What is P(A | B)?"},
+        {"at": "2026-03-05T21:03:00", "speaker": "learner", "text": "0.06 / 0.3 = 0.2"},
+        {"at": "2026-03-05T21:04:00", "speaker": "tutor", "text": "Right, cold and with no help."}
+      ]
+    }
+  ],
+  "attempts": [
+    {"turn": 3, "label": "conditional probability from a joint", "question": "P(A and B) = 0.12, P(B) = 0.4: find P(A | B)", "mark": "wrong", "help": "none", "cold": true},
+    {"turn": 7, "label": "Bayes' rule with a tree", "question": "Screening test: 1% sick, 90% caught, 5% false positives: P(sick | positive)", "mark": "right", "help": "none", "cold": false},
+    {"turn": 11, "label": "conditional probability from a joint", "question": "P(A and B) = 0.2, P(B) = 0.5: find P(A | B)", "mark": "wrong", "help": "none", "cold": true},
+    {"turn": 13, "label": "conditional probability from a joint", "question": "P(A and B) = 0.2, P(B) = 0.5: find P(A | B)", "mark": "right", "help": "hint", "cold": false},
+    {"turn": 17, "label": "conditional probability from a joint", "question": "P(A and B) = 0.06, P(B) = 0.3: find P(A | B)", "mark": "right", "help": "none", "cold": true}
+  ],
+  "memories": [
+    {"at": "2026-03-02T19:05:00", "title": "Quiz and time this week", "scope": "Conditional probability quiz, Friday 2026-03-06",
+     "summary": "Quiz on Friday; about 40 minutes a night this week.",
+     "state_text": "2026-03-02: the learner has a conditional-probability quiz on Friday 2026-03-06 and about 40 minutes a night to study this week.",
+     "topics": ["planning"], "cues": ["quiz", "time"]},
+    {"at": "2026-03-02T19:08:00", "title": "Conditional probability from a joint", "scope": "P(A | B) from P(A and B) and P(B)",
+     "summary": "Multiplied instead of dividing.",
+     "state_text": "2026-03-02: multiplied P(A and B) by P(B) instead of dividing (0.048 for 0.3). Shown the division.",
+     "topics": ["conditional probability"], "cues": ["multiplied instead of dividing"]},
+    {"at": "2026-03-02T19:22:00", "title": "Bayes' rule", "scope": "Bayes' rule and probability trees",
+     "summary": "Distrusts the formula; sets up a tree unaided.",
+     "state_text": "2026-03-02: said Bayes' rule feels like flipping the fraction at random. Set up a tree for a screening question without help and got about 0.154.",
+     "topics": ["bayes"], "cues": ["flipping the fraction", "tree"]}
+  ]
+}

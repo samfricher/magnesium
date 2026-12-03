@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import adapter as adapters
 import check_coverage
 import check_evidence
+import check_history
 import check_plan_build
 import check_scenes
 import check_turn_cost
@@ -21,12 +22,13 @@ CHECKS = {
     "turn-cost": check_turn_cost,
     "scenes": check_scenes,
     "plan-build": check_plan_build,
+    "history": check_history,
 }
-LIVE = {"scenes", "plan-build"}
+LIVE = {"scenes", "plan-build", "history"}
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="yardstick/run.py", description="Measure Magnesium with the same five checks every phase.")
+    p = argparse.ArgumentParser(prog="yardstick/run.py", description="Measure Magnesium with the same checks every phase.")
     p.add_argument("check", choices=sorted(CHECKS))
     p.add_argument("--fixture", type=Path, help="a fixture folder with fixture.json")
     p.add_argument("--binary", type=Path, required=True, help="the magnesium binary to measure")
@@ -34,15 +36,15 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--out", type=Path, default=default_out(), help="where results are written")
     p.add_argument("--work", type=Path, help="where scratch run folders go (default: a runs folder beside --out)")
     p.add_argument("--adapter", default="today", choices=sorted(adapters.ADAPTERS), help="how the checks reach the runtime")
-    p.add_argument("--model", default="claude-sonnet-5-5")
+    p.add_argument("--model", default="claude-sonnet-5-5", help="history: one model or several, comma-separated")
     p.add_argument("--effort", default="medium")
     p.add_argument("--mode", default=None, help="turn-cost: transcript or scripted; plan-build: score or live")
     p.add_argument("--transcript", help="turn-cost transcript mode: a lesson .jsonl, instead of the fixture's transcripts")
     p.add_argument("--days", nargs="*", help="turn-cost transcript mode: only these days (YYYY-MM-DD)")
     p.add_argument("--runs", type=int, default=3, help="scenes: runs per scene")
     p.add_argument("--scene", nargs="*", help="scenes: only these scene ids")
-    p.add_argument("--parallel", type=int, default=3, help="scenes: live runs at a time")
-    p.add_argument("--rejudge", type=Path, help="scenes: apply the current rules to the runs saved in this result file, with no new live runs")
+    p.add_argument("--parallel", type=int, default=3, help="scenes and history: live runs at a time")
+    p.add_argument("--rejudge", type=Path, help="scenes and history: judge the runs saved in this result file again, with no new live runs")
     p.add_argument("--host", help="turn-cost transcript mode: only the fixture's transcripts from this host (window or claude-code)")
     p.add_argument("--turn-timeout", type=float, default=1800, help="seconds to wait for one live reply")
     p.add_argument("--plan", help="plan-build score mode: score this plan folder instead of the fixture's plans")
@@ -54,6 +56,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--settle-index", action="store_true", help="plan-build live: let the source index finish before Claude Code starts")
     p.add_argument("--max-turns", type=int, default=8, help="plan-build live: most learner messages before the build is scored as it stands")
     p.add_argument("--map-from", help="coverage: a study folder whose .magnesium/map.sqlite a planning run built, to measure instead of a runtime-only map")
+    p.add_argument("--arms", nargs="*", choices=list(check_history.ARMS), help="history: only these arms")
+    p.add_argument("--question", nargs="*", help="history: only these question ids")
+    p.add_argument("--judge-model", default="claude-sonnet-5-5", help="history: the model that judges each answer")
     p.add_argument("--refresh-attempts", action="store_true", help="evidence: rewrite the fixture's attempts.json from a replay of its scripted record")
     return p
 
@@ -68,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("plan-build --mode is score or live")
     if not args.fixture and not (args.check == "turn-cost" and args.transcript):
         raise SystemExit("--fixture is needed")
-    if "fable" in args.model.lower():
+    if "fable" in args.model.lower() or "fable" in args.judge_model.lower():
         raise SystemExit("Live runs never use a Fable model")
     args.out = args.out.resolve()
     work = (args.work or args.out.parent / "runs").resolve()

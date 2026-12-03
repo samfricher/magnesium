@@ -1,6 +1,6 @@
 # Yardstick
 
-The yardstick measures Magnesium with five checks. It runs on the code as it is today, so every later change can be judged by the same numbers.
+The yardstick measures Magnesium with six checks. It runs on the code as it is today, so every later change can be judged by the same numbers.
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
 
@@ -19,6 +19,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `turn-cost` | How many tool calls per learner message, and how much text comes back per call? | no |
 | `scenes` | Seven short lessons from real sessions, three runs each. Does the tutor do the right thing? | yes |
 | `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
+| `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
 
 Examples, from the repository root:
 
@@ -30,6 +31,7 @@ python3 yardstick/run.py turn-cost --mode scripted --fixture yardstick/dummy/cou
 python3 yardstick/run.py scenes --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary target/release/magnesium --judge
 python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
 ```
 
 ## What each check prints
@@ -47,6 +49,15 @@ python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal -
 With `--judge` it also marks the plan's schedule block by block, by the codebook in `plan-blocks.md`: for each block, whether it was already done, which sections it works, what kind of work it opens with (a paper the tutor wrote, the instructor's own paper, teaching first, a test first, marking, work picked by lost marks, redos), which listed exercises it sets or carries, and whether it holds a problem the learner has not seen. The marking runs three times and the majority is kept. The shape is added up from those marks: sections worked, sections in lecture order, sections that open with a test, sections with an unseen problem, listed exercises set or carried, whether a paper the tutor wrote comes before any section, whether the instructor's own paper is sat, and how many blocks are picked by lost marks. The table shows where the three runs differed. When the fixture names a `plan_key` folder, a hand-marked key for a plan is shown beside the judged shape, with the agreement field by field and every block where they differ. One more judged call says whether ideas with no question of their own name the problem that carries them, and whether every cut is named by its content.
 
 `--mode live` starts Magnesium on a copy of the fixture's folder, without the fixture's own plan, asks for a plan as a learner would, records minutes, tokens and the first searches, and scores the result, always with the judge. `--builds N` runs N separate builds, `--parallel` at a time, and adds a table of their shapes side by side. `--settle-index` lets Magnesium's source index finish before Claude Code starts, so a build can be judged apart from how fast the folder is read. `--planning own-run` is the later design, where planning runs outside the lesson. It is not built yet, and the check says so.
+
+**History.** Each question in the fixture's `history.json` is answered by a fresh Claude Code run that has only one arm's access, the question, and the date as of the question:
+
+- `memories`: Magnesium's `memory` tool (search, browse, read), served by the measured binary on a copy of the record, with every other Magnesium tool and every built-in tool turned off.
+- `log`: three read-only tools over the verbatim turns, served by `history_record.py` from a database built from the record's `learning_events` with no memory tables in it: `search_record` (full-text search, every word first, then any word), `read_turns` (a run of turns as written) and `query_record` (one SQL SELECT; writes are refused by an authorizer).
+- `facts`: no tools. The prompt holds the per-item facts the runtime keeps: for each label, how often it was asked and how it was marked, help, cold answers, blank-page passes, first and last dates, papers, each answer in turn, and the passes `magnesium progress --json` counts. The tutor's notes about an item are not facts and are left out.
+- `log+facts`: the log tools and the facts together.
+
+A second model judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
 
 ## Live runs
 
@@ -68,12 +79,13 @@ plans-key/     a hand-marked key for a plan, one <plan>.json each, named by fixt
 lists/         exercises.json, slide-ideas.json, added-items.json, order.json
 ```
 
-A fixture can also hold `record.json` (a scripted record that `evidence` replays to get Magnesium's labels), `lesson-script.json` (for scripted turn cost) and `scenes.json`.
+A fixture can also hold `record.json` (a scripted record that `evidence` replays to get Magnesium's labels), `lesson-script.json` (for scripted turn cost), `scenes.json`, and `history.json` with a `store/` folder holding copies of `state.sqlite`, `sittings.sqlite` and `config.toml` (for history).
 
-Two invented fixtures are committed:
+Three invented fixtures are committed:
 
 - `dummy/course`: a small probability course with slides, a weekly exercise list, one old test, a plan in today's shape, the plan an outside agent would have written, a scripted record and an invented two-day lesson transcript.
 - `dummy/goal`: one textbook chapter and a goal, with no course, no instructor, no test and no past paper.
+- `dummy/history`: four history questions and an invented learner record (two lessons, attempts, three memories) in `learner-record.json`, which the check turns into a store with `magnesium init`, the rows, and `magnesium memory reindex`.
 
 Fixtures made from a real learner's record stay out of the repository.
 
