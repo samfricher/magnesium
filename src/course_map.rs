@@ -7,7 +7,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -351,6 +351,38 @@ fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>)
     ((per_task * 10.0).round() / 10.0, short)
 }
 
+fn listed_not_set(map: &Map, slug: &str) -> (Vec<String>, Vec<String>) {
+    let blocks = map.blocks.get(slug).map(Vec::as_slice).unwrap_or_default();
+    let set: BTreeSet<&String> = blocks.iter().flat_map(|b| b.tasks.iter()).collect();
+    let kind = |id: &str| map.item(id).map(|i| i.kind.as_str());
+    let carried: BTreeSet<&String> = map
+        .carried
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|c| set.contains(&c.by) && kind(&c.by) != Some("task"))
+        .map(|c| &c.idea)
+        .collect();
+    let left = map
+        .in_scope(slug)
+        .items
+        .into_iter()
+        .filter(|id| kind(id) == Some("exercise"))
+        .filter(|id| !set.contains(id) && !carried.contains(id))
+        .collect();
+    let mut drills = Vec::new();
+    for task in blocks
+        .iter()
+        .filter(|b| b.done.is_none())
+        .flat_map(|b| b.tasks.iter())
+    {
+        if kind(task) == Some("task") && !drills.contains(task) {
+            drills.push(task.clone());
+        }
+    }
+    (left, drills)
+}
+
 fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
     let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
     for row in scoped.cuts.iter().filter(|c| !c.confirmed) {
@@ -649,8 +681,18 @@ fn target_view(
             "hours_from": if target.hours.is_some() { "the learner" } else if assumed.is_some() { "hours_default, until the learner gives theirs" } else { "nothing: no hours and no date" },
             "over_by_minutes": hours_minutes.map(|h| planned_minutes - h).filter(|over| *over > 0),
             "blocks_short": short,
-            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then cut by content. planned_minutes must fit hours_minutes: over_by_minutes must be absent.",
+            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then your own drills, then cut by content. planned_minutes must fit hours_minutes: over_by_minutes must be absent.",
         });
+        let (left, drills) = listed_not_set(map, slug);
+        if !left.is_empty() {
+            let listed = if full { usize::MAX } else { LISTED };
+            value["time_check"]["listed_not_set"] = json!({
+                "count": left.len(),
+                "exercises": left.iter().take(listed).map(|id| item_line(map, evidence, id)).collect::<Vec<_>>(),
+                "drills_set": drills,
+                "note": "Listed exercises in scope that no block sets and no listed exercise or past question carries. The instructor's listed exercises come before your own drills: set each one, in a drill's place when time is short, or cut it by name. A drill takes a block's minutes only once listed_not_set is absent.",
+            });
+        }
     }
     match evidence.pace() {
         Some((minutes, answers)) => {
