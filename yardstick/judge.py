@@ -30,6 +30,7 @@ class Judge:
         self.usage: dict = {}
         self.calls = 0
         self.seconds = 0.0
+        self.cost_usd = 0.0
 
     def env(self) -> dict:
         return {"HOME": str(self.home), "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("LOGNAME", ""),
@@ -40,6 +41,7 @@ class Judge:
         with self.lock:
             self.calls += 1
             self.seconds += result["seconds"]
+            self.cost_usd += result.get("cost_usd", 0.0)
             add_usage(self.usage, result["usage"])
         return result["answer"] or {}
 
@@ -56,4 +58,4 @@ class Judge:
         sign_out(self.home)
 
     def cost(self) -> dict:
-        return {"calls": self.calls, "seconds": round(self.seconds, 1), "usage": self.usage}
+        return {"calls": self.calls, "seconds": round(self.seconds, 1), "usage": self.usage, "cost_usd": round(self.cost_usd, 2)}

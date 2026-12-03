@@ -254,6 +254,20 @@ def one(args, history, adapter, setup, question, arm, model, base, judge, lock, 
     return run
 
 
+BELOW_MEMORIES = ("observations", "history", "pending_work")
+
+
+def below_memories(run: dict) -> bool:
+    for tool in run["tools"]:
+        if tool["name"] != "mcp__magnesium__memory":
+            continue
+        if tool["input"].get("action") in BELOW_MEMORIES:
+            return True
+        if any(isinstance(ref, dict) and ref.get("kind") in ("observation", "event") for ref in tool["input"].get("refs") or []):
+            return True
+    return False
+
+
 def mean(values: list[float]) -> float:
     return round(sum(values) / len(values), 1) if values else 0.0
 
@@ -317,6 +331,8 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
     calls = Counter(t["input"].get("action", "?") for r in runs if r["arm"] == "memories" for t in r["tools"]
                     if t["name"] == "mcp__magnesium__memory")
     record_calls = Counter(t["name"].split("__")[-1] for r in runs for t in r["tools"] if t["name"].startswith("mcp__record__"))
+    below = {m: (sum(1 for r in runs if r["model"] == m and r["arm"] == "memories" and below_memories(r)),
+                 sum(1 for r in runs if r["model"] == m and r["arm"] == "memories")) for m in models}
     cost = round(sum(r["cost_usd"] for r in runs), 2)
     header = ["Model", "Arm", "R/P/W", "Score", "Mean s", "Mean calls", "Mean tokens", "Cost"]
     order = " ".join(f"{m.split('-')[1][0].upper()}:{a}" for m in models for a in arms)
@@ -339,8 +355,11 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
         table(["Q", "Kind", "Held", "Verdicts", "Question"], grid, {4: 70}),
         "",
         f"Memory tool actions: {dict(calls) or 'none'}. Record tool calls: {dict(record_calls) or 'none'}.",
+        "Memories answers that read below the written memories (observations, history, pending work, or an observation or "
+        "event by id): " + ", ".join(f"{m} {n} of {total}" for m, (n, total) in below.items() if total) + ".",
         ("Rejudged from saved answers. " if rejudged else "") + f"Minutes: {minutes} wall clock. Answer cost: ${cost}. "
-        f"Judge: {judge.model} at {judge.effort}, {judge.calls} calls, {sum(judge.usage.values()):,} tokens.",
+        f"Judge: {judge.model} at {judge.effort}, {judge.calls} calls, {sum(judge.usage.values()):,} tokens, "
+        f"${getattr(judge, 'cost_usd', 0.0):.2f}.",
     ]
     if setup:
         lines.append(f"Log: {setup['log_shape']['turns']} turns from {setup['log_shape']['first']} to {setup['log_shape']['last']}; "
@@ -348,6 +367,7 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
     result = {"check": "history", "fixture": history.fixture.name, "course": history.course, "as_of": history.as_of,
               "models": models, "arms": arms, "effort": None, "summary": rows, "subsets": subsets, "minutes": minutes,
               "cost_usd": cost, "judge": judge.cost(), "memory_actions": dict(calls), "record_calls": dict(record_calls),
+              "memories_below": {m: list(v) for m, v in below.items()},
               "log_shape": (setup or {}).get("log_shape"), "facts": (setup or {}).get("facts"),
               "questions": questions, "runs": runs}
     return result, "\n".join(lines)

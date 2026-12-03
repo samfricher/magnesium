@@ -241,6 +241,16 @@ class Results(unittest.TestCase):
         self.assertEqual(result["record_calls"], {"search_record": 32})
         self.assertEqual(result["summary"][0]["score"], 1.0)
 
+    def test_reading_observations_or_events_counts_as_below_the_memories(self):
+        memory = "mcp__magnesium__memory"
+        run = dict(run_of("d1", "memories", "m", "right", calls=0), tools=[{"name": memory, "input": {"action": "search"}}])
+        self.assertFalse(check_history.below_memories(run))
+        run["tools"].append({"name": memory, "input": {"action": "read", "refs": [{"kind": "current_memory", "id": "x"}]}})
+        self.assertFalse(check_history.below_memories(run))
+        run["tools"].append({"name": memory, "input": {"action": "read", "refs": [{"kind": "event", "id": "e"}]}})
+        self.assertTrue(check_history.below_memories(run))
+        self.assertTrue(check_history.below_memories(dict(run, tools=[{"name": memory, "input": {"action": "observations"}}])))
+
     def test_judge_sees_reference_and_answer(self):
         question = fake_history().questions[0]
         judge = FakeJudge({"verdict": "partly", "reason": "missing the cold redo"})
