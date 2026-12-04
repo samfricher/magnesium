@@ -77,7 +77,7 @@ Start it again when a block runs well past its minutes, after a marked paper, or
 
 9. **Before a test, each section gets a question in a new setting**: the source's form with one thing changed. Same-form practice can pass while the test's form fails. An item leaves the ask-again list only after one pass in a new setting.
 
-10. **In a debrief, give the answer, and set no task.** A learner reviewing a paper wants answers, not a study session. Record the marks and answers they tell you, and never ask for more to fill the record: each question back delays the answer they came for. Load the `test_debrief` note.
+10. **In a debrief, give the answer, and set no task.** A learner reviewing a paper wants answers, not a study session. Record the marks and answers they tell you, and never ask for more to fill the record, not even as a closing offer: each request delays or clutters the answer they came for. Load the `test_debrief` note.
 
 11. **Topics come from all the material; question styles come from past papers.** Never rank by marks on a paper you wrote. Your paper only samples what you thought of, so its marks are no measure of the course.
 
