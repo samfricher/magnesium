@@ -1065,3 +1065,77 @@ fn hours_with_no_words_from_the_learner_are_refused() {
     };
     assert!(refused.contains("hours_said"), "{refused}");
 }
+
+#[test]
+fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut() {
+    let folder = workspace_folder(&[
+        "Slides/lecture-08.md",
+        "Slides/notes.md",
+        "Slides/week8-list.png",
+        "Slides/week9-list.png",
+        "Slides/board.heic",
+        "Slides/talk.mp4",
+        "Tutorials/week1-list.png",
+    ]);
+    std::fs::write(
+        folder.root.join("Slides/lecture-08.md"),
+        "# Recurrent networks\n\n## Gates\n\nbody\n",
+    )
+    .unwrap();
+    let index = crate::workspace::source_index_path(&folder.root);
+    std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+    drop(
+        crate::retrieval::initialize_index(
+            &index,
+            std::time::Duration::from_secs(5),
+            &crate::retrieval::OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
+        .unwrap();
+    let map = |value: serde_json::Value| super::handle(&folder.root, request(value)).unwrap();
+    let beside = || {
+        let read = map(json!({"action": "read", "target": "m"}));
+        read["beside_scope"]["files"]
+            .as_array()
+            .map(|files| {
+                files
+                    .iter()
+                    .map(|f| f.as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_else(Vec::<String>::new)
+    };
+    map(json!({"action": "write", "target": "m",
+        "facts": {"label": "Midterm"},
+        "files": [{"path": "Slides/lecture-08.md"}, {"path": "Slides/week8-list.png"}],
+        "items": [{"file": "Slides/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "1", "parent": "lecture-08.2"}]}));
+    map(json!({"action": "write", "target": "m",
+        "scope": [{"ref": "lecture-08.2", "state": "in"}]}));
+    assert_eq!(
+        beside(),
+        vec![
+            "Slides/board.heic",
+            "Slides/notes.md",
+            "Slides/week9-list.png"
+        ]
+    );
+    map(json!({"action": "write", "target": "m",
+        "files": [{"path": "Slides/week9-list.png"}]}));
+    assert_eq!(
+        beside(),
+        vec![
+            "Slides/board.heic",
+            "Slides/notes.md",
+            "Slides/week9-list.png"
+        ]
+    );
+    map(json!({"action": "write", "target": "m",
+        "files": [{"path": "Slides/board.heic"}, {"path": "Slides/notes.md"}],
+        "scope": [{"ref": "lecture-08.2", "state": "in"},
+                  {"ref": "week9-list", "state": "in"},
+                  {"ref": "board", "state": "cut", "reason": "a photo of the week 1 board: test 1 material"},
+                  {"ref": "notes", "state": "cut", "reason": "the learner's own notes on week 1"}]}));
+    assert_eq!(beside(), Vec::<String>::new());
+}

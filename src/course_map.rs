@@ -477,16 +477,36 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, V
     };
     let folders: std::collections::BTreeSet<String> =
         scoped_paths.iter().map(|p| parent(p)).collect();
+    let scoped = map.in_scope(slug);
+    let decided: BTreeSet<String> = scoped
+        .items
+        .iter()
+        .chain(&scoped.cut)
+        .filter_map(|id| map.item(id)?.file.as_deref())
+        .filter_map(|code| map.file(code))
+        .map(|f| f.path.clone())
+        .chain(scoped_paths.iter().cloned())
+        .chain(cut_paths.iter().cloned())
+        .collect();
     let readable = |f: &crate::retrieval::IndexedFile| {
         matches!(f.source_kind.as_str(), "text" | "pdf")
             && f.index_status == "indexed"
             && f.has_text
             && !page_code(&f.path)
     };
+    let by_eye = |f: &crate::retrieval::IndexedFile| {
+        !readable(f)
+            && matches!(kind_of(f), "image" | "document" | "pdf" | "text")
+            && matches!(
+                f.exclusion_reason.as_deref(),
+                None | Some("unsupported" | "too_large")
+            )
+            && !page_code(&f.path)
+    };
     let beside = files
         .iter()
-        .filter(|f| readable(f) && folders.contains(&parent(&f.path)))
-        .filter(|f| !scoped_paths.contains(&f.path) && !cut_paths.contains(&f.path))
+        .filter(|f| (readable(f) || by_eye(f)) && folders.contains(&parent(&f.path)))
+        .filter(|f| !decided.contains(&f.path))
         .filter(|f| !scoped_paths.iter().any(|s| stem(s) == stem(&f.path)))
         .map(|f| f.path.clone())
         .collect::<Vec<_>>();
@@ -634,7 +654,7 @@ fn target_view(
         value["beside_scope"] = json!({
             "count": beside.len(),
             "files": beside.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
-            "note": "Readable files in the same folders as the scope that are neither in it nor cut. Leaving one out is a cut nobody named: put each in, or cut it with its content and reason.",
+            "note": "Files in the same folders as the scope that are neither in it nor cut, images and scans among them. Leaving one out is a cut nobody named: read each, by eye where the runtime cannot, then put it in, or cut it with its content and reason.",
         });
     }
     if !copies.is_empty() {
