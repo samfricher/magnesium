@@ -1144,7 +1144,7 @@ fn settled_outcome(mark: &str, second: &str) -> Outcome {
 pub(crate) const AMENDED: &str =
     "Added to the turn for the learner's latest message: this reply's items and its task.";
 
-pub(crate) const NO_REPLY: &str = "This turn records no reply yet. Once you know what your reply explains and the task it sets, send turn again with only reply, before you write it.";
+pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with only reply, before you write it.";
 
 pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself, then send second_mark again with your marks.";
 
