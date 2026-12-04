@@ -353,18 +353,15 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
     let (turns, task_turn, touches, amendments): (i64, i64, i64, i64) = db
         .query_row(
             "SELECT (SELECT count(*) FROM turns), (SELECT turn_no FROM tasks WHERE ref = 'mean.q1'),
-                    (SELECT count(*) FROM touches), (SELECT count(*) FROM reply_amendments)",
+                    (SELECT count(*) FROM touches), (SELECT count(*) FROM amendments)",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .unwrap();
     assert_eq!((turns, task_turn, touches, amendments), (1, 1, 1, 1));
-    for sql in [
-        "DELETE FROM reply_amendments",
-        "UPDATE reply_amendments SET at_ms = 0",
-    ] {
+    for sql in ["DELETE FROM amendments", "UPDATE amendments SET at_ms = 0"] {
         let error = db.execute(sql, []).unwrap_err().to_string();
-        assert!(error.contains("reply amendment"), "{sql}: {error}");
+        assert!(error.contains("amendment"), "{sql}: {error}");
     }
     drop(db);
 
@@ -392,6 +389,128 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
     );
     assert!(next.get("amended").is_none(), "{next}");
     assert_ne!(next["turn"], first["turn"], "{next}");
+}
+
+#[test]
+fn marks_decided_after_the_first_turn_call_join_that_message_until_the_reply_is_sent() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let returned = "/magnesium:learn I sat the mock on paper. Q1: 5 S. Q2: 1 U";
+    prompt(&e, "p1", returned);
+    let first = turn(&e, json!({"message": "answer"}));
+    assert!(first["guidance"].is_string(), "{first}");
+    assert!(first.get("recorded").is_none(), "{first}");
+
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "learner_text": returned, "answers": [
+            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed", "posed": "as_source"},
+            {"ref": "q2", "items": [{"item": "median", "mark": "wrong", "note": "took the middle value before sorting"}], "help": "none", "confidence": "unsure", "source": "closed", "posed": "as_source"}
+        ], "reply": {"explained": ["median"], "task": {"ref": "median.q1", "items": ["median"], "posed": "new_setting"}}}),
+    );
+    assert_eq!(marked["turn"], first["turn"], "{marked}");
+    assert!(marked["amended"].is_string(), "{marked}");
+    assert!(marked.get("guidance").is_none(), "{marked}");
+    assert!(marked.get("state").is_none(), "{marked}");
+    assert!(marked.get("learner").is_none(), "{marked}");
+    let recorded = marked["recorded"].to_string();
+    for line in [
+        "q1: mean right (sure): a pass if a second marking agrees",
+        "q2: median wrong (unsure): not a pass, wrong",
+    ] {
+        assert!(recorded.contains(line), "{line}: {recorded}");
+    }
+    let q1 = marked["answers"][0]["answer"].as_str().unwrap().to_owned();
+    assert_eq!(marked["second_marking"]["answer"], q1.as_str(), "{marked}");
+    assert!(
+        marked["open_task"]
+            .as_str()
+            .is_some_and(|t| t.contains("median.q1")),
+        "{marked}"
+    );
+
+    let twice = refused(
+        &e,
+        json!({"answers": [{"ref": "q3", "items": [{"item": "mode", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
+    );
+    assert!(twice.contains("recorded already"), "{twice}");
+    assert!(twice.contains("correct"), "{twice}");
+
+    let packet = v2::tool(
+        &e,
+        "claude",
+        "marker",
+        "turn",
+        json!({"second_mark": {"answer": q1, "items": []}}),
+    );
+    assert!(
+        packet["learner"]
+            .as_str()
+            .is_some_and(|t| t.contains("Q1: 5 S. Q2: 1 U")),
+        "{packet}"
+    );
+    assert_eq!(packet["answers"].as_array().unwrap().len(), 1, "{packet}");
+    stop(
+        &e,
+        "p1",
+        "Q2 broke at sorting. The median of 7, 3, 5 after sorting?",
+    );
+
+    let late = refused(
+        &e,
+        json!({"answers": [{"ref": "q3", "items": [{"item": "mode", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
+    );
+    assert!(late.contains("no learner message was captured"), "{late}");
+
+    let db = record(&e);
+    let (turns, amendments, task_turn): (i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM turns), (SELECT count(*) FROM amendments),
+                    (SELECT turn_no FROM tasks WHERE ref = 'median.q1')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((turns, amendments, task_turn), (1, 1, 1));
+    let answers = {
+        let mut statement = db
+            .prepare(
+                "SELECT a.ref, a.turn_no, a.at_ms = t.at_ms, a.day = t.day, t.message, t.learner_reported
+                   FROM answers a JOIN turns t ON t.turn_no = a.turn_no ORDER BY a.answer_no",
+            )
+            .unwrap();
+        statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, bool>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, bool>(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    assert_eq!(
+        answers,
+        vec![
+            ("q1".into(), 1, true, true, "answer".into(), false),
+            ("q2".into(), 1, true, true, "answer".into(), false),
+        ]
+    );
+    drop(db);
+    let state = Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap();
+    let said: i64 = state
+        .query_row(
+            "SELECT count(*) FROM learning_events WHERE speaker = 'learner'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(said, 1);
 }
 
 #[test]

@@ -8,12 +8,12 @@ The learner sat a paper away from the chat and returned it whole. Its value is a
 - For a part that lost marks, give the item where its first consequential error lies, which can be an item the question uses. Write one line on what broke, in plain words: did not know it, too slow, notation or a missing step, arithmetic, or misread.
 - Nothing passes along a use link. A right answer on a question is evidence for the parts it actually asked.
 
-Record the marking in this message's `turn`, with one entry in `answers` for each question, or for each part when the learner wrote a letter for each part:
+Record the marking in this message's `turn` before you reply, all in one call. If you called it before marking, send the marks in a second call: they are added to the same message. Give one entry in `answers` for each question, or for each part when the learner wrote a letter for each part:
 - `ref`: the question's id on the map, such as `task.mocka.q3`, or its number on the paper;
 - each item it asked, with its mark; when two parts of one entry asked the same item, the lower mark, with the note naming the part;
 - `confidence`: the S, U or G they wrote beside it, as sure, unsure or guess; leave it out where they wrote none;
 - `help` as the learner reports it for that question, and `source` closed unless they looked something up for it;
-- `posed` only where a question was posed differently from the paper's task, such as one in a new setting.
+- `posed` only where a question was posed differently from the paper's task, such as one in a new setting, or on every entry when the paper was never set as a task.
 
 An item two questions asked gets its mark in each. A miss on either keeps it on the ask-again list, so never merge two questions into one entry.
 

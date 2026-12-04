@@ -1,5 +1,5 @@
 use super::store;
-use super::turn::{self, Committed, SecondItem, SecondMark, TurnRequest};
+use super::turn::{self, Committed, Row, SecondItem, SecondMark, TurnRequest};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -16,17 +16,15 @@ fn noon() -> i64 {
 
 fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    turn::write(
-        conn,
-        "claude:lesson",
-        &request,
-        Some("m".into()),
-        &format!("t{n}"),
-        Some(&format!("e{n}")),
-        false,
-        at,
-    )
-    .unwrap()
+    let id = format!("t{n}");
+    let event = format!("e{n}");
+    let row = Row::New {
+        id: &id,
+        target: Some("m".into()),
+        learner_event: Some(&event),
+        reported: false,
+    };
+    turn::write(conn, "claude:lesson", &request, row, at).unwrap()
 }
 
 fn outcome(committed: &Committed, item: &str) -> &'static str {
@@ -341,14 +339,17 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
         .unwrap();
     assert_eq!(first, "right");
     let request: TurnRequest = serde_json::from_value(correct(&answer, "mean", "wrong")).unwrap();
+    let row = Row::New {
+        id: "t3",
+        target: None,
+        learner_event: Some("e3"),
+        reported: false,
+    };
     let again = turn::write(
         &mut conn,
         "claude:lesson",
         &request,
-        None,
-        "t3",
-        Some("e3"),
-        false,
+        row,
         noon() + 6 * MINUTE,
     );
     assert!(again.is_err_and(|e| e.contains("corrected once already")));
@@ -581,15 +582,18 @@ fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tas
         json!({"message": "talk", "opening": [{"ref": "o1", "items": ["x"], "text": "Find it.", "key": "It is 4."}]}),
     );
     assert!(super::turn::check_shape(&refused.unwrap()).is_err());
-    let ended = say(
-        &mut conn,
-        3,
-        json!({"message": "talk", "end_sitting": true,
-               "opening": [{"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]}),
+    let ending = json!({"message": "talk", "end_sitting": true,
+               "opening": [{"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]});
+    let ended = say(&mut conn, 3, ending.clone(), noon() + 2 * MINUTE);
+    let ended_request: TurnRequest = serde_json::from_value(ending).unwrap();
+    let ended_result = super::facts::result(
+        &conn,
+        None,
+        "claude:lesson",
+        &ended,
+        &ended_request,
         noon() + 2 * MINUTE,
     );
-    let ended_result =
-        super::facts::result(&conn, None, "claude:lesson", &ended, noon() + 2 * MINUTE);
     assert!(
         ended_result["sitting_ended"]
             .as_str()
@@ -600,7 +604,8 @@ fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tas
     let later = noon() + 40 * MINUTE;
     let next = say(&mut conn, 4, json!({"message": "talk"}), later);
     assert_eq!(super::facts::sitting_start(&conn, later), later);
-    let result = super::facts::result(&conn, None, "claude:lesson", &next, later);
+    let talk: TurnRequest = serde_json::from_value(json!({"message": "talk"})).unwrap();
+    let result = super::facts::result(&conn, None, "claude:lesson", &next, &talk, later);
     let state = result["state"].to_string();
     assert!(
         state.contains("Find E(X) for the new die.") && state.contains("E(X) = 3.5"),
