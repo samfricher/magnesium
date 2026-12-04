@@ -35,6 +35,34 @@
       "sha256": "d65893949475e4fc8efc86f19bf43539467976a36c36493fbf7a38ebef3c45d0"
     },
     {
+      "path": "lesson.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "lesson",
+      "sha256": "ad4dcb0f3eaa9b6691fa46654f52bc4e339a5e7b0bac3a5e6565bd31eb35c765"
+    },
+    {
+      "path": "notes/paper-build.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "paper-build",
+      "sha256": "eed515c5e8c498939135795d161a0f5f8ccb776f19143d689907174c1eb3481e"
+    },
+    {
+      "path": "notes/paper-marking.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "paper-marking",
+      "sha256": "bba5b4739d76d8e919e2d04ca68e54984f49b28459a9b4e9dc9e76eab050c328"
+    },
+    {
+      "path": "notes/test-debrief.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "test-debrief",
+      "sha256": "60a9115b57fe0e98796231317a4f80be8b57cdf14579a03bc0f33d280476db61"
+    },
+    {
       "path": "workflows/orient-and-probe.md",
       "role": "workflow",
       "required_for_activation": true,

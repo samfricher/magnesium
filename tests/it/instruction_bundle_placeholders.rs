@@ -12,6 +12,25 @@ const FILES: &[(&str, &str, Option<&str>, Option<&str>)] = &[
     ("contracts/state-and-evidence.md", "contract", None, None),
     ("contracts/source-use.md", "contract", None, None),
     ("contracts/tool-recipes.md", "contract", None, None),
+    ("lesson.md", "workflow", Some("lesson"), None),
+    (
+        "notes/paper-build.md",
+        "workflow",
+        Some("paper-build"),
+        None,
+    ),
+    (
+        "notes/paper-marking.md",
+        "workflow",
+        Some("paper-marking"),
+        None,
+    ),
+    (
+        "notes/test-debrief.md",
+        "workflow",
+        Some("test-debrief"),
+        None,
+    ),
     (
         "workflows/orient-and-probe.md",
         "workflow",

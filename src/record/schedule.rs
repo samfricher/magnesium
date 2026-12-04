@@ -22,6 +22,8 @@ enum Kind {
 }
 
 struct Event {
+    at: i64,
+    turn: i64,
     day: NaiveDate,
     kind: Kind,
     new_setting: bool,
@@ -108,9 +110,9 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, today: NaiveDate) -> Optio
 fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(
-        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day
+        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.answer_no",
+          WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.turn_no, a.answer_no",
     ) else {
         return out;
     };
@@ -123,9 +125,13 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             r.get::<_, String>(4)?,
             r.get::<_, String>(5)?,
             r.get::<_, String>(6)?,
+            r.get::<_, i64>(7)?,
+            r.get::<_, i64>(8)?,
         ))
     });
-    for (item, kind, mark, outcome, posed, help, day) in rows.into_iter().flatten().flatten() {
+    for (item, kind, mark, outcome, posed, help, day, at, turn) in
+        rows.into_iter().flatten().flatten()
+    {
         let Some(day) = day_of(&day) else { continue };
         let (kind, new_setting) = if kind == "test" {
             if mark == "right" {
@@ -141,11 +147,16 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             }
         };
         out.entry(item).or_default().push(Event {
+            at,
+            turn,
             day,
             kind,
             new_setting,
             score: score(&mark, &help),
         });
+    }
+    for list in out.values_mut() {
+        list.sort_by_key(|e| (e.at, e.turn, e.kind == Kind::Reset));
     }
     out
 }
@@ -564,6 +575,51 @@ pub(crate) fn sitting_lines(
         ));
     }
     lines
+}
+
+pub(crate) fn due_fact(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+    sitting_start: i64,
+    now_ms: i64,
+    checks_only: bool,
+) -> Option<String> {
+    let found =
+        target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
+    let schedule = compute(conn, found, sitting_start, now_ms);
+    if !schedule.items.values().any(|p| p.on_list()) {
+        return None;
+    }
+    let sitting = schedule.sitting(
+        found,
+        view.map(|v| &v.sections),
+        pace(conn, now_ms),
+        checks_only,
+    );
+    let mut parts = Vec::new();
+    if !sitting.checks.is_empty() {
+        parts.push(format!(
+            "{} to ask on their own (about {} min each)",
+            sitting.checks.len(),
+            sitting.per_check
+        ));
+    }
+    if !sitting.carried.is_empty() {
+        parts.push(format!(
+            "{} inside the plan's next tasks",
+            sitting.carried.len()
+        ));
+    }
+    if !sitting.later.is_empty() {
+        parts.push(format!("{} waiting for time", sitting.later.len()));
+    }
+    let elapsed = (now_ms - sitting_start).max(0) / 60_000;
+    let clock = format!("Sitting: {elapsed} min of about {}.", sitting.minutes);
+    if parts.is_empty() {
+        return Some(format!(" No check is due. {clock}"));
+    }
+    Some(format!(" Checks due: {}. {clock}", parts.join(", ")))
 }
 
 pub(crate) fn closing(

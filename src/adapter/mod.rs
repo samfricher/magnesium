@@ -659,7 +659,7 @@ fn dispatch_inner(
     }
     if operation == "turn" && !crate::mcp::catalog::window_surface() {
         let request: crate::record::TurnRequest = serde_json::from_value(request)
-            .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answer\": {{...}}, \"reply\": {{...}}}}"))?;
+            .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answers\": [{{...}}], \"reply\": {{...}}}}"))?;
         let host = native_host.unwrap_or_else(tool_host);
         return crate::record::handle_turn(cwd, &host, request);
     }
@@ -927,6 +927,12 @@ fn hook_notice(
     let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
     let by_turn =
         !crate::mcp::catalog::window_surface() && crate::record::thread_uses_turn(workspace, host);
+    if by_turn && active {
+        return Ok(turn_notice(
+            hook,
+            sitting.into_iter().map(str::to_owned).collect(),
+        ));
+    }
     let (generation,pending,unbound):(i64,i64,i64)=store.conn.query_row("SELECT memory_generation,(SELECT count(*) FROM learning_events WHERE host_kind=?1 AND host_thread_id=?2 AND processing='pending'),(SELECT count(*) FROM learning_events WHERE session_id IS NULL AND processing='pending') FROM workspace_meta",rusqlite::params![host.host_kind,host.host_thread_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
     let state = format!(
         "Magnesium learner-model/v2; generation {generation}; pending {pending}; unbound {unbound}; learning {active}; current event {}.",
@@ -934,15 +940,7 @@ fn hook_notice(
     );
     let mut clauses: Vec<(Clause, Cow<'static, str>)> = Vec::new();
     if active {
-        clauses.push((
-            Clause::Required,
-            if by_turn {
-                TURN_GUIDANCE
-            } else {
-                CLAUDE_LESSON_GUIDANCE
-            }
-            .into(),
-        ));
+        clauses.push((Clause::Required, CLAUDE_LESSON_GUIDANCE.into()));
         if hook == (NoticeHook::SessionStart { core_rules: false }) {
             clauses.push((Clause::Required, CLAUDE_RELOAD_GUIDANCE.into()));
         }
@@ -1007,6 +1005,8 @@ const CLAUDE_LESSON_GUIDANCE: &str =
     " A lesson is active: interpret this learner turn with learning_step.";
 const JUST_CHECKS_BY_TURN: &str = " The learner asks for just the checks that are due: send just_checks with this turn and pose only what its checks list.";
 const TURN_GUIDANCE: &str = " A lesson is active: call turn once for this learner message, before you reply, and read what it returns.";
+const TURN_GUIDANCE_AT_START: &str = " A lesson is active: call turn once for each learner message, before you reply, and read what it returns.";
+const LESSON_RELOAD: &str = " If the lesson's guidance, which the first turn result of this conversation returned, is no longer in the conversation, as after a compaction, load it with context(action:\"instructions\", host:\"claude\", stage:\"lesson\") before you reply.";
 const CLAUDE_RELOAD_GUIDANCE: &str = " After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md and load the current stage's instructions first.";
 const CLAUDE_START_GUIDANCE: &str = " Magnesium is on in this session and no lesson is open here: when the learner wants to study, start or resume one as the instructions say. For practice papers for an exam, the learner types /magnesium:papers.";
 const NATIVE_TICKET_FALLBACK: &str =
@@ -1056,16 +1056,16 @@ pub(crate) fn host_user_prompt_submit(
             let _ = sittings.ask_checks_only(&workspace, Some(&context.host_thread_id), now);
         }
     }
+    let map = sitting_begins
+        .then(|| crate::course_map::notice_clause(&workspace))
+        .flatten();
     let mut sitting = if by_turn {
-        crate::just_checks::asked_in_words(text).then(|| JUST_CHECKS_BY_TURN.to_owned())
+        None
     } else {
         crate::sittings::notice_clause(&workspace, Some(&context.host_thread_id))
     };
-    if sitting_begins && let Some(map) = crate::course_map::notice_clause(&workspace) {
-        sitting = Some(sitting.unwrap_or_default() + &map);
-    }
-    if by_turn && let Some(task) = crate::record::open_task_line(&workspace) {
-        sitting = Some(task + &sitting.unwrap_or_default());
+    if !by_turn && let Some(map) = &map {
+        sitting = Some(sitting.unwrap_or_default() + map);
     }
     if !active {
         match native_capture::issue(
@@ -1108,6 +1108,21 @@ pub(crate) fn host_user_prompt_submit(
     } else {
         vec![]
     };
+    if by_turn && active {
+        let checks_only = crate::just_checks::asked_in_words(text);
+        let mut clauses: Vec<String> = checks_only
+            .then(|| JUST_CHECKS_BY_TURN.to_owned())
+            .into_iter()
+            .collect();
+        clauses.extend(crate::record::turn_facts(
+            &workspace,
+            &context,
+            crate::learner::store::now_ms(),
+            checks_only,
+        ));
+        clauses.extend(map);
+        return Ok(Some(turn_notice(NoticeHook::UserPromptSubmit, clauses)));
+    }
     Ok(Some(hook_notice(
         &workspace,
         &store,
@@ -1117,6 +1132,23 @@ pub(crate) fn host_user_prompt_submit(
         sitting.as_deref(),
         None,
     )?))
+}
+fn turn_notice(hook: NoticeHook, clauses: Vec<String>) -> String {
+    let limit = hook.additional_context_limit();
+    let mut notice = String::from("Magnesium.");
+    match hook {
+        NoticeHook::UserPromptSubmit => notice.push_str(TURN_GUIDANCE),
+        NoticeHook::SessionStart { .. } => {
+            notice.push_str(TURN_GUIDANCE_AT_START);
+            notice.push_str(LESSON_RELOAD);
+        }
+    }
+    for clause in clauses {
+        if notice.len() + clause.len() <= limit {
+            notice.push_str(&clause);
+        }
+    }
+    notice
 }
 fn native_ticket_notice(ticket: &str, unbound: i64) -> String {
     let count = if unbound > 9999 {

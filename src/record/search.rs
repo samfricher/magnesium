@@ -221,6 +221,19 @@ pub(super) fn answer_packet(
     Ok((task.map(cut), cut(said)))
 }
 
+pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
+    open_log(workspace)
+        .ok()?
+        .query_row(
+            "SELECT text FROM learning_events WHERE event_id = ?1",
+            [event],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+}
+
 fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
     let count = request.count.unwrap_or(8).clamp(1, 20) as i64;
     let conn = open_log(workspace)?;

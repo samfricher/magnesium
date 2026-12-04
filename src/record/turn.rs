@@ -94,7 +94,7 @@ pub(crate) struct TurnRequest {
     pub(crate) target: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "What the learner's message was: answer (an answer to a task), question (a question of their own), explain (a request for an explanation or a worked solution) or talk (anything else). With answer set, it is answer."
+        description = "What the learner's message was: answer (an answer to a task), question (a question of their own), explain (a request for an explanation or a worked solution) or talk (anything else). With answers set, it is answer."
     )]
     pub(crate) message: Option<Message>,
     #[serde(default)]
@@ -108,11 +108,13 @@ pub(crate) struct TurnRequest {
     )]
     pub(crate) ticket: Option<String>,
     #[serde(default)]
-    #[schemars(description = "When the learner's message answers a task: its marks.")]
-    pub(crate) answer: Option<AnswerRecord>,
+    #[schemars(
+        description = "When the learner's message answers a task: its marks, as one entry. When it answers several at once, such as a paper returned whole or a real test's marks, one entry for each question, each with its ref, its own marks, help, confidence and source. Marks decided after this message's first turn call go in a later call, before the reply is sent: they are added to the same message, once."
+    )]
+    pub(crate) answers: Vec<AnswerRecord>,
     #[serde(default)]
     #[schemars(
-        description = "What the reply you are about to send does: the items it explains, hints at or shows worked, and the task it sets."
+        description = "What the reply you are about to send does: the items it explains, hints at or shows worked, and the task it sets. Decided after this message's first turn call, it goes in a later call, before the reply is sent, and is added to the same message."
     )]
     pub(crate) reply: Option<ReplyRecord>,
     #[serde(default)]
@@ -186,22 +188,27 @@ pub(crate) struct Correction {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRecord {
+    #[serde(rename = "ref", default)]
+    #[schemars(
+        description = "The question this entry answers: the course map's item id for it, such as task.mocka.q3 for a paper's question on the map, or its number on the paper, such as q3. Needed on each entry when there are several, each different. Leave it out for an answer to the open task."
+    )]
+    pub(crate) reference: Option<String>,
     #[schemars(
         description = "Each item the answer had to use, with its mark: right, partly, wrong, or blank when that part was not attempted. Use the map's item ids, or your own short ids while there is no map."
     )]
     pub(crate) items: Vec<ItemMark>,
     #[schemars(
-        description = "The most help given on this task before the answer: none, hint, step (a step of this task worked for them) or solution. A worked example of another problem is not help on this one."
+        description = "The most help given on this question before the answer: none, hint, step (a step of this task worked for them) or solution. A worked example of another problem is not help on this one."
     )]
     pub(crate) help: Help,
     #[serde(default)]
     #[schemars(
-        description = "The learner's own sure, unsure or guess, given before they saw the mark. Leave it out when they gave none."
+        description = "The learner's own sure, unsure or guess for this question, given before they saw the mark, such as the S, U or G they wrote beside it on a paper. Leave it out when they gave none."
     )]
     pub(crate) confidence: Option<Sureness>,
     #[serde(default)]
     #[schemars(
-        description = "closed, open or peeked: whether the source was open while they answered, only where you saw it."
+        description = "closed, open or peeked: whether the source was open while they answered this question, only where you saw it or they said."
     )]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
@@ -214,7 +221,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) test: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Only when no task is open: how the task was posed. step_supplied (it gave a step it tests), as_source (as the material poses it) or new_setting (the source's form with one thing changed)."
+        description = "How this question was posed, when no task is open or it differs from the open task's: step_supplied (it gave a step it tests), as_source (as the material poses it) or new_setting (the source's form with one thing changed)."
     )]
     pub(crate) posed: Option<Posed>,
 }
@@ -408,6 +415,7 @@ pub(crate) fn decide(
 
 struct OpenTask {
     task_no: i64,
+    reference: String,
     posed: Posed,
 }
 
@@ -419,14 +427,16 @@ fn posed_from(text: &str) -> Posed {
     }
 }
 
-fn open_task(tx: &Connection) -> Result<Option<OpenTask>, String> {
+fn open_task(tx: &Connection, turn_no: i64) -> Result<Option<OpenTask>, String> {
     tx.query_row(
-        "SELECT task_no, posed FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
-        [],
+        "SELECT task_no, ref, posed FROM tasks WHERE turn_no < ?1 AND (closed_turn IS NULL OR closed_turn = ?1)
+          ORDER BY task_no DESC LIMIT 1",
+        [turn_no],
         |r| {
             Ok(OpenTask {
                 task_no: r.get(0)?,
-                posed: posed_from(&r.get::<_, String>(1)?),
+                reference: r.get(1)?,
+                posed: posed_from(&r.get::<_, String>(2)?),
             })
         },
     )
@@ -561,6 +571,16 @@ pub(crate) struct Validation<'a> {
     pub(crate) targets: &'a [String],
 }
 
+const ANSWERS_AT_MOST: usize = 40;
+
+fn question_of(answer: &AnswerRecord) -> Option<&str> {
+    answer
+        .reference
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+}
+
 pub(super) const NAME_ITEMS: &str = "turn: an answer names each item it used, with its mark: a course map item id, or with no course map yet a short id of your own for the idea, such as variance-definition. Send this turn again with them: an answer sent as talk is not recorded.";
 
 pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Result<(), String> {
@@ -568,7 +588,7 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         return Ok(());
     };
     let mut named = Vec::new();
-    if let Some(answer) = &request.answer {
+    for answer in &request.answers {
         named.extend(answer.items.iter().map(|i| i.item.as_str()));
     }
     if let Some(reply) = &request.reply {
@@ -627,7 +647,29 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
             ));
         }
     }
-    if let Some(answer) = &request.answer {
+    if request.answers.len() > ANSWERS_AT_MOST {
+        return Err(format!(
+            "turn: at most {ANSWERS_AT_MOST} answers in one turn"
+        ));
+    }
+    let several = request.answers.len() > 1;
+    let mut questions = BTreeSet::new();
+    for answer in &request.answers {
+        let question = question_of(answer);
+        if several && question.is_none() {
+            return Err("turn: with several answers, each names its question in ref, such as q3 or the map's task.mocka.q3".into());
+        }
+        if let Some(question) = question {
+            if question.len() > 200 {
+                return Err("turn: a ref is a question's id, at most 200 bytes".into());
+            }
+            if !questions.insert(question) {
+                return Err(format!(
+                    "turn: {question} is answered twice in one turn; give each question one entry, with the lower mark where two parts asked the same item"
+                ));
+            }
+        }
+        let place = question.map(|q| format!(" in {q}")).unwrap_or_default();
         if answer.items.is_empty() {
             return Err(NAME_ITEMS.into());
         }
@@ -639,7 +681,10 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
         let mut seen = BTreeSet::new();
         for item in &answer.items {
             if !seen.insert(item.item.as_str()) {
-                return Err(format!("turn: {} is marked twice in one answer", item.item));
+                return Err(format!(
+                    "turn: {} is marked twice{place} in one answer",
+                    item.item
+                ));
             }
             if let Some(note) = &item.note
                 && note.len() > 400
@@ -708,77 +753,180 @@ pub(crate) struct Corrected {
     pub(crate) outcome: Outcome,
 }
 
+pub(crate) struct Answered {
+    pub(crate) id: String,
+    pub(crate) question: Option<String>,
+    pub(crate) help: Help,
+    pub(crate) confidence: Option<Sureness>,
+    pub(crate) marks: Vec<Marked>,
+}
+
 pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) turn_no: i64,
     pub(crate) turn_id: String,
     pub(crate) first: bool,
+    pub(crate) amended: bool,
     pub(crate) reported: bool,
-    pub(crate) answer: Option<(String, Vec<Marked>)>,
+    pub(crate) answers: Vec<Answered>,
     pub(crate) cuts: Vec<(String, Option<String>, Option<String>)>,
     pub(crate) target: Option<String>,
     pub(crate) warnings: Vec<String>,
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(crate) enum Row<'a> {
+    New {
+        id: &'a str,
+        target: Option<String>,
+        learner_event: Option<&'a str>,
+        reported: bool,
+    },
+    Unsent(Unsent),
+}
+
+pub(crate) struct Unsent {
+    turn_no: i64,
+    turn_id: String,
+    target: Option<String>,
+    at_ms: i64,
+    day: String,
+    learner_event: Option<String>,
+}
+
+const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event FROM turns
+  WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
+    AND reply_event IS NULL AND learner_reported = 0";
+
+fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
+    conn.query_row(UNSENT, [thread], |r| {
+        Ok(Unsent {
+            turn_no: r.get(0)?,
+            turn_id: r.get(1)?,
+            target: r.get(2)?,
+            at_ms: r.get(3)?,
+            day: r.get(4)?,
+            learner_event: r.get(5)?,
+        })
+    })
+    .optional()
+    .map_err(fail)
+}
+
 pub(crate) fn write(
     conn: &mut Connection,
     thread: &str,
     request: &TurnRequest,
-    target: Option<String>,
-    turn_id: &str,
-    learner_event: Option<&str>,
-    reported: bool,
+    row: Row<'_>,
     now_ms: i64,
 ) -> Result<Committed, String> {
-    let day = crate::sittings::local_day(now_ms).to_string();
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
-    let first: bool = !tx
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
-            [thread],
-            |r| r.get(0),
-        )
-        .map_err(fail)?;
-    let message = if request.answer.is_some() {
-        Message::Answer
-    } else {
-        request.message.unwrap_or(Message::Talk)
-    };
-    tx.execute(
-        "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_event, learner_reported, record_json)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            turn_id,
-            thread,
+    let amended = matches!(row, Row::Unsent(_));
+    let (turn_no, turn_id, target, first, reported, at_ms, day) = match row {
+        Row::New {
+            id,
             target,
-            now_ms,
-            day,
-            wire(&message),
             learner_event,
             reported,
-            serde_json::to_string(request).map_err(fail)?
-        ],
-    )
-    .map_err(fail)?;
-    let turn_no = tx.last_insert_rowid();
+        } => {
+            let day = crate::sittings::local_day(now_ms).to_string();
+            let first: bool = !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
+                    [thread],
+                    |r| r.get(0),
+                )
+                .map_err(fail)?;
+            let message = if !request.answers.is_empty() {
+                Message::Answer
+            } else {
+                request.message.unwrap_or(Message::Talk)
+            };
+            tx.execute(
+                "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_event, learner_reported, record_json)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    id,
+                    thread,
+                    target,
+                    now_ms,
+                    day,
+                    wire(&message),
+                    learner_event,
+                    reported,
+                    serde_json::to_string(request).map_err(fail)?
+                ],
+            )
+            .map_err(fail)?;
+            let turn_no = tx.last_insert_rowid();
+            (turn_no, id.to_owned(), target, first, reported, now_ms, day)
+        }
+        Row::Unsent(unsent) => {
+            let still = unsent_turn(&tx, thread)?.is_some_and(|t| t.turn_no == unsent.turn_no);
+            if !still {
+                return Err("turn: the reply to the learner's latest message was sent while this call ran, so nothing more can be added to it".into());
+            }
+            if !request.answers.is_empty() {
+                let recorded: Vec<String> = tx
+                    .prepare("SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no")
+                    .and_then(|mut statement| {
+                        statement
+                            .query_map([unsent.turn_no], |r| r.get(0))?
+                            .collect::<Result<_, _>>()
+                    })
+                    .map_err(fail)?;
+                if !recorded.is_empty() {
+                    return Err(format!(
+                        "turn: the marks for the learner's latest message are recorded already, in {}: a message's answers go in one call. Change a mark with correct.",
+                        recorded.join(", ")
+                    ));
+                }
+            }
+            tx.execute(
+                "INSERT INTO amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
+                params![
+                    unsent.turn_no,
+                    now_ms,
+                    serde_json::to_string(request).map_err(fail)?
+                ],
+            )
+            .map_err(fail)?;
+            (
+                unsent.turn_no,
+                unsent.turn_id,
+                unsent.target,
+                false,
+                false,
+                unsent.at_ms,
+                unsent.day,
+            )
+        }
+    };
     let mut warnings = Vec::new();
-    let mut answered = None;
-    let open = open_task(&tx)?;
-    if let Some(answer) = &request.answer {
+    let mut answered = Vec::new();
+    let open = open_task(&tx, turn_no)?;
+    let task_no = open.as_ref().map(|t| t.task_no);
+    let single = request.answers.len() == 1;
+    for answer in &request.answers {
+        let question = question_of(answer).map(str::to_owned).or_else(|| {
+            open.as_ref()
+                .filter(|_| single)
+                .map(|t| t.reference.clone())
+        });
         let posed = match (&open, answer.posed) {
             (_, Some(posed)) => posed,
             (Some(task), None) => task.posed,
             (None, None) if answer.kind == AnswerKind::Test => Posed::AsSource,
             (None, None) => {
-                return Err("turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into());
+                return Err(match question_of(answer) {
+                    Some(q) => format!("turn: no task is open, so say how {q} was posed: posed step_supplied, as_source or new_setting"),
+                    None => "turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into(),
+                });
             }
         };
-        let task_no = open.as_ref().map(|t| t.task_no);
         let answer_id = new_id("a")?;
         tx.execute(
-            "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 answer_id,
                 turn_no,
@@ -789,8 +937,9 @@ pub(crate) fn write(
                 wire(&answer.help),
                 answer.confidence.as_ref().map(wire),
                 answer.source.as_ref().map(wire),
-                now_ms,
-                day
+                at_ms,
+                day,
+                question
             ],
         )
         .map_err(fail)?;
@@ -798,7 +947,7 @@ pub(crate) fn write(
         let mut marks = Vec::new();
         for item in &answer.items {
             let shown = last_shown(&tx, &item.item, turn_no, task_no)?;
-            let outcome = decide(item.mark, answer, posed, shown, now_ms);
+            let outcome = decide(item.mark, answer, posed, shown, at_ms);
             tx.execute(
                 "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?1, ?2, ?3, ?4, ?5)",
                 params![answer_no, item.item, wire(&item.mark), outcome.outcome, outcome.why],
@@ -825,50 +974,23 @@ pub(crate) fn write(
             }
             marks.push((item.item.clone(), item.mark, outcome));
         }
-        if let Some(task) = task_no {
-            tx.execute(
-                "UPDATE tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
-                params![task, turn_no],
-            )
-            .map_err(fail)?;
-        }
-        answered = Some((answer_id, marks));
+        answered.push(Answered {
+            id: answer_id,
+            question,
+            help: answer.help,
+            confidence: answer.confidence,
+            marks,
+        });
+    }
+    if let Some(task) = task_no.filter(|_| !answered.is_empty()) {
+        tx.execute(
+            "UPDATE tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
+            params![task, turn_no],
+        )
+        .map_err(fail)?;
     }
     if let Some(reply) = &request.reply {
-        for (how, items) in [
-            ("explained", &reply.explained),
-            ("hinted", &reply.hinted),
-            ("worked", &reply.worked),
-            ("read", &reply.read),
-        ] {
-            for item in items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
-                    params![turn_no, item, how],
-                )
-                .map_err(fail)?;
-            }
-        }
-        if let Some(task) = &reply.task {
-            tx.execute(
-                "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
-                params![turn_no],
-            )
-            .map_err(fail)?;
-            tx.execute(
-                "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
-                params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
-            )
-            .map_err(fail)?;
-            let task_no = tx.last_insert_rowid();
-            for item in &task.items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
-                    params![task_no, item],
-                )
-                .map_err(fail)?;
-            }
-        }
+        write_reply(&tx, thread, turn_no, reply)?;
     }
     if let Some(on) = request.answers_only {
         tx.execute(
@@ -924,14 +1046,70 @@ pub(crate) fn write(
     Ok(Committed {
         corrected,
         turn_no,
-        turn_id: turn_id.to_owned(),
+        turn_id,
         first,
+        amended,
         reported,
-        answer: answered,
+        answers: answered,
         cuts,
         target,
         warnings,
     })
+}
+
+fn write_reply(
+    tx: &Connection,
+    thread: &str,
+    turn_no: i64,
+    reply: &ReplyRecord,
+) -> Result<(), String> {
+    for (how, items) in [
+        ("explained", &reply.explained),
+        ("hinted", &reply.hinted),
+        ("worked", &reply.worked),
+        ("read", &reply.read),
+    ] {
+        for item in items {
+            tx.execute(
+                "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
+                params![turn_no, item, how],
+            )
+            .map_err(fail)?;
+        }
+    }
+    if let Some(task) = &reply.task {
+        tx.execute(
+            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
+            params![turn_no],
+        )
+        .map_err(fail)?;
+        tx.execute(
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
+        )
+        .map_err(fail)?;
+        let task_no = tx.last_insert_rowid();
+        for item in &task.items {
+            tx.execute(
+                "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
+                params![task_no, item],
+            )
+            .map_err(fail)?;
+        }
+    }
+    Ok(())
+}
+
+fn adds_to_message(request: &TurnRequest) -> bool {
+    (request.reply.is_some() || !request.answers.is_empty())
+        && request.ticket.is_none()
+        && request.answers_only.is_none()
+        && request.leave.is_empty()
+        && request.correct.is_empty()
+        && request.second_mark.is_none()
+        && !request.end_sitting
+        && !request.just_checks
+        && request.opening.is_empty()
 }
 
 fn unwire<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -1016,6 +1194,7 @@ fn apply_correction(
         Some(None) => {}
     }
     let record = AnswerRecord {
+        reference: None,
         items: Vec::new(),
         help: unwire(&help)?,
         confidence: None,
@@ -1081,12 +1260,17 @@ fn settled_outcome(mark: &str, second: &str) -> Outcome {
     }
 }
 
-pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself, then send second_mark again with your marks.";
+pub(crate) const AMENDED: &str =
+    "Added to the turn for the learner's latest message, whose reply is not sent yet.";
+
+pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
+
+pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself. Then send second_mark once for each entry in answers: its answer id and your marks for its items.";
 
 fn packet(workspace: &Workspace, conn: &Connection, answer: &str) -> Result<Value, String> {
-    let (answer_no, event): (i64, Option<String>) = conn
+    let (turn_no, event): (i64, Option<String>) = conn
         .query_row(
-            "SELECT a.answer_no, t.learner_event FROM answers a JOIN turns t ON t.turn_no = a.turn_no
+            "SELECT a.turn_no, t.learner_event FROM answers a JOIN turns t ON t.turn_no = a.turn_no
               WHERE a.answer_id = ?1",
             [answer],
             |r| Ok((r.get(0)?, r.get(1)?)),
@@ -1095,33 +1279,55 @@ fn packet(workspace: &Workspace, conn: &Connection, answer: &str) -> Result<Valu
         .map_err(fail)?
         .ok_or_else(|| format!("turn: no answer {answer}"))?;
     let mut statement = conn
-        .prepare("SELECT item FROM marks WHERE answer_no = ?1 AND outcome = 'awaiting_second' ORDER BY item")
+        .prepare(
+            "SELECT a.answer_id, a.ref, i.item FROM marks i JOIN answers a ON a.answer_no = i.answer_no
+              WHERE a.turn_no = ?1 AND i.outcome = 'awaiting_second' ORDER BY a.answer_no, i.item",
+        )
         .map_err(fail)?;
-    let items = statement
-        .query_map([answer_no], |r| r.get::<_, String>(0))
+    let waiting = statement
+        .query_map([turn_no], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
         .map_err(fail)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(fail)?;
-    if items.is_empty() {
+    if waiting.is_empty() {
         return Ok(
-            json!({"answer": answer, "note": "Nothing in this answer waits for a second marking. Stop."}),
+            json!({"answer": answer, "note": "Nothing in this answer or the message it came in waits for a second marking. Stop."}),
         );
     }
     let event =
         event.ok_or_else(|| format!("turn: answer {answer} has no learner message kept"))?;
     let (task, said) = super::search::answer_packet(workspace, &event)?;
     let view = crate::course_map::record_view(workspace);
-    let items = items
-        .into_iter()
-        .map(
-            |item| match view.as_ref().and_then(|v| v.items.get(&item)) {
-                Some(title) => json!({"item": item, "title": title}),
-                None => json!({"item": item}),
-            },
-        )
-        .collect::<Vec<_>>();
+    let title = |id: &str| view.as_ref().and_then(|v| v.items.get(id)).cloned();
+    let mut answers: Vec<Value> = Vec::new();
+    for (id, question, item) in waiting {
+        let item = match title(&item) {
+            Some(title) => json!({"item": item, "title": title}),
+            None => json!({"item": item}),
+        };
+        if let Some(entry) = answers.last_mut().filter(|e| e["answer"] == id) {
+            if let Some(items) = entry["items"].as_array_mut() {
+                items.push(item);
+            }
+            continue;
+        }
+        let mut entry = json!({"answer": id, "items": [item]});
+        if let Some(question) = question {
+            entry["question"] = json!(match title(&question) {
+                Some(title) => format!("{question} ({title})"),
+                None => question,
+            });
+        }
+        answers.push(entry);
+    }
     Ok(
-        json!({"answer": answer, "task": task, "learner": said, "items": items, "note": PACKET_NOTE}),
+        json!({"answer": answer, "task": task, "learner": said, "answers": answers, "note": PACKET_NOTE}),
     )
 }
 
@@ -1188,65 +1394,112 @@ pub(crate) fn bridge(
     learner: &LearnerStore,
     host: &HostContext,
     committed: &Committed,
-    request: &TurnRequest,
     captured: &Captured,
     question: Option<&str>,
 ) -> Result<(), String> {
     let Some(event) = captured.event.as_deref() else {
         return Ok(());
     };
-    let mut dispositions = captured
-        .others
+    let marked = committed
+        .answers
         .iter()
-        .map(|e| json!({"event_id": e, "outcome": "no_change"}))
+        .flat_map(|answer| answer.marks.iter().map(move |marked| (answer, marked)))
+        .filter(|(_, (_, _, outcome))| outcome.outcome != "test")
         .collect::<Vec<_>>();
-    let attempts = |cold_allowed: bool| -> Vec<Value> {
-        committed
-            .answer
-            .iter()
-            .flat_map(|(_, marks)| marks.iter())
-            .filter(|(_, _, outcome)| outcome.outcome != "test")
-            .map(|(item, mark, outcome)| {
-                let mut attempt = json!({
-                    "label": item,
-                    "question": question.unwrap_or("the task set"),
-                    "first_try": match mark { Mark::Blank => "wrong".to_owned(), other => wire(other) },
-                    "help": request.answer.as_ref().map(|a| wire(&a.help)).unwrap_or_else(|| "none".into()),
-                    "cold": cold_allowed && matches!(outcome.outcome, "awaiting_second" | "pass"),
-                });
-                if let Some(confidence) = request.answer.as_ref().and_then(|a| a.confidence) {
-                    attempt["confidence"] = json!(wire(&confidence));
-                }
-                attempt
-            })
-            .collect()
+    let mut dispositions = Vec::new();
+    if !committed.amended {
+        dispositions.extend(
+            captured
+                .others
+                .iter()
+                .map(|e| json!({"event_id": e, "outcome": "no_change"})),
+        );
+        dispositions.push(json!({"event_id": event,
+                                 "outcome": if marked.is_empty() { "no_change" } else { "processed" }}));
+    }
+    let base = match committed.answers.first() {
+        Some(answer) if committed.amended => format!("turn-{}-{}", committed.turn_id, answer.id),
+        _ => format!("turn-{}", committed.turn_id),
     };
-    let send = |cold_allowed: bool, dispositions: &mut Vec<Value>| {
-        let attempts = attempts(cold_allowed);
-        let mut payload = json!({"schema": crate::learner::SCHEMA, "action": "update",
-                                 "request_id": format!("turn-{}{}", committed.turn_id, if cold_allowed { "" } else { "-warm" })});
-        if attempts.is_empty() {
-            dispositions.push(json!({"event_id": event, "outcome": "no_change"}));
-        } else {
-            payload["observations"] = json!([{
-                "client_ref": "answer", "kind": "learner_work",
-                "description": format!("Answer to {}", question.unwrap_or("the task set")),
-                "events": [{"event_id": event, "role": "learner_response"}],
-                "attempts": attempts,
-            }]);
-            dispositions.push(json!({"event_id": event, "outcome": "processed"}));
+    let send = |request_id: String, observations: Vec<Value>, dispositions: Vec<Value>| {
+        let mut payload =
+            json!({"schema": crate::learner::SCHEMA, "action": "update", "request_id": request_id});
+        if !observations.is_empty() {
+            payload["observations"] = json!(observations);
         }
-        payload["event_dispositions"] = json!(dispositions);
+        if !dispositions.is_empty() {
+            payload["event_dispositions"] = json!(dispositions);
+        }
         learner
             .update_with_native_capture(host, payload, None)
             .map(|_| ())
             .map_err(|e| e.to_string())
     };
-    let mut first = dispositions.clone();
-    match send(true, &mut first) {
-        Ok(()) => Ok(()),
-        Err(_) => send(false, &mut dispositions),
+    if marked.is_empty() {
+        if dispositions.is_empty() {
+            return Ok(());
+        }
+        return send(base, vec![], dispositions);
     }
+    let answered_at: i64 = learner
+        .conn
+        .query_row(
+            "SELECT COALESCE(occurred_at_ms, captured_at_ms) FROM learning_events WHERE event_id = ?1",
+            [event],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    let mut kept = 0;
+    for (n, batch) in marked
+        .chunks(crate::learner::limits::OBSERVATIONS_PER_BATCH)
+        .enumerate()
+    {
+        let mut observations = Vec::new();
+        for (answer, (item, mark, outcome)) in batch {
+            let asked = answer
+                .question
+                .as_deref()
+                .or(question)
+                .unwrap_or("the task set");
+            let cold = matches!(outcome.outcome, "awaiting_second" | "pass")
+                && crate::learner::update::observations::earlier_today(
+                    &learner.conn,
+                    item,
+                    answered_at,
+                    &BTreeSet::new(),
+                )
+                .map_err(|e| e.to_string())?
+                .is_none();
+            let mut attempt = json!({
+                "label": item,
+                "question": asked,
+                "first_try": match mark { Mark::Blank => "wrong".to_owned(), other => wire(other) },
+                "help": wire(&answer.help),
+                "cold": cold,
+            });
+            if let Some(confidence) = answer.confidence {
+                attempt["confidence"] = json!(wire(&confidence));
+            }
+            observations.push(json!({
+                "client_ref": format!("answer-{}", observations.len()), "kind": "learner_work",
+                "description": format!("Answer to {asked}"),
+                "events": [{"event_id": event, "role": "learner_response"}],
+                "attempt": attempt,
+            }));
+        }
+        let request_id = match n {
+            0 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        if let Err(error) = send(request_id, observations, std::mem::take(&mut dispositions)) {
+            return Err(match kept {
+                0 => error,
+                kept => format!("{error} ({kept} of {} marks were kept)", marked.len()),
+            });
+        }
+        kept += batch.len();
+    }
+    Ok(())
 }
 
 pub(crate) fn commit(
@@ -1259,7 +1512,7 @@ pub(crate) fn commit(
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;
     if let Some(second) = &request.second_mark {
-        let alone = request.answer.is_none()
+        let alone = request.answers.is_empty()
             && request.reply.is_none()
             && request.leave.is_empty()
             && request.correct.is_empty()
@@ -1288,10 +1541,19 @@ pub(crate) fn commit(
     check_items(&request, &valid)?;
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
-    let turn_id = new_id("t")?;
     let used = used_events(&conn, &thread)?;
-    let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
-    let question = request.answer.as_ref().and_then(|_| {
+    let unsent = if adds_to_message(&request)
+        && !pending_events(&learner, host)?
+            .iter()
+            .any(|e| !used.contains(e))
+    {
+        unsent_turn(&conn, &thread)?
+    } else {
+        None
+    };
+    let question = if request.answers.is_empty() {
+        None
+    } else {
         conn.query_row(
             "SELECT ref FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
             [],
@@ -1300,25 +1562,31 @@ pub(crate) fn commit(
         .optional()
         .ok()
         .flatten()
-    });
-    let mut committed = write(
-        &mut conn,
-        &thread,
-        &request,
-        target,
-        &turn_id,
-        captured.event.as_deref(),
-        captured.reported,
-        now_ms,
-    )?;
-    if let Err(error) = bridge(
-        &learner,
-        host,
-        &committed,
-        &request,
-        &captured,
-        question.as_deref(),
-    ) {
+    };
+    let (mut committed, captured) = match unsent {
+        Some(unsent) => {
+            let captured = Captured {
+                event: unsent.learner_event.clone(),
+                others: vec![],
+                reported: false,
+            };
+            let committed = write(&mut conn, &thread, &request, Row::Unsent(unsent), now_ms)?;
+            (committed, captured)
+        }
+        None => {
+            let turn_id = new_id("t")?;
+            let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
+            let row = Row::New {
+                id: &turn_id,
+                target,
+                learner_event: captured.event.as_deref(),
+                reported: captured.reported,
+            };
+            let committed = write(&mut conn, &thread, &request, row, now_ms)?;
+            (committed, captured)
+        }
+    };
+    if let Err(error) = bridge(&learner, host, &committed, &captured, question.as_deref()) {
         committed.warnings.push(format!(
             "the lesson's older record did not take this turn: {error}"
         ));
@@ -1349,7 +1617,26 @@ pub(crate) fn commit(
             )),
         }
     }
-    let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, now_ms);
+    let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, &request, now_ms);
+    if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
+        && committed.answers.is_empty()
+        && let Some(words) = super::open_task_words(workspace, &conn)
+    {
+        lines.push(json!(words));
+    }
+    if committed.first {
+        match crate::workspace::instruction_bundle::lesson_guidance(workspace.control()) {
+            Ok(text) => out["guidance"] = json!(text),
+            Err(error) => {
+                out["guidance"] = json!(format!(
+                    "The lesson's instructions did not load ({error}). Load them with context(action:\"instructions\", host:\"claude\", stage:\"lesson\")."
+                ))
+            }
+        }
+    }
+    if request.reply.is_none() && !request.end_sitting {
+        out["reply"] = json!(NO_REPLY);
+    }
     if closing == Some(true) {
         out["closing"] = json!(
             "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line."
