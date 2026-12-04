@@ -139,8 +139,17 @@ pub(crate) fn map_page(
         });
         let indent = "  ".repeat(depth);
         let mut line = format!("{indent}- `{}` {}", item.id, map.title(&item.id));
-        if item.kind != "section" {
-            let _ = write!(line, " ({})", item.kind);
+        match (item.kind.as_str(), item.knowledge_type.as_deref()) {
+            ("section", None) => {}
+            ("section", Some(knowledge)) => {
+                let _ = write!(line, " ({knowledge})");
+            }
+            (kind, None) => {
+                let _ = write!(line, " ({kind})");
+            }
+            (kind, Some(knowledge)) => {
+                let _ = write!(line, " ({kind}, {knowledge})");
+            }
         }
         if let (Some(start), Some(end)) = (item.start, item.end) {
             let unit = map
@@ -195,9 +204,19 @@ pub(crate) fn map_page(
                 .map(|i| format!("`{}` {}", i.id, i.title))
                 .or_else(|| map.file(&row.reference).map(|f| format!("`{}`", f.path)))
                 .unwrap_or_else(|| row.reference.clone());
+            let topics = if row.confirmed {
+                String::new()
+            } else {
+                let titles = map.takes_out(&row.reference);
+                if titles.is_empty() {
+                    String::new()
+                } else {
+                    format!(" It takes out: {}.", titles.join("; "))
+                }
+            };
             let _ = writeln!(
                 text,
-                "- {what}: {}. {}",
+                "- {what}: {}.{topics} {}",
                 row.reason.as_deref().unwrap_or(""),
                 if row.confirmed {
                     "Agreed with you."
@@ -408,15 +427,44 @@ pub(crate) fn plan_page(
                 .map(|i| format!("`{}` {}", i.id, i.title))
                 .or_else(|| map.file(&row.reference).map(|f| format!("`{}`", f.path)))
                 .unwrap_or_else(|| row.reference.clone());
+            let topics = if row.confirmed {
+                String::new()
+            } else {
+                let titles = map.takes_out(&row.reference);
+                if titles.is_empty() {
+                    String::new()
+                } else {
+                    format!(" It takes out: {}.", titles.join("; "))
+                }
+            };
             let _ = writeln!(
                 text,
-                "- {what}: {}. {}",
+                "- {what}: {}.{topics} {}",
                 row.reason.as_deref().unwrap_or(""),
                 if row.confirmed {
                     "Agreed with you."
                 } else {
                     "Not yet agreed with you."
                 }
+            );
+        }
+    }
+    let weights = super::facts::weights(map, &target.slug);
+    if !weights.is_empty() {
+        let _ = writeln!(
+            text,
+            "\n## Weight of each section\n\nFrom the instructor's own material: half from its slides or pages, half from the listed exercises in it or using it.\n\n| Section | Slides or pages | Listed exercises | Share of the test |\n|---|---|---|---|"
+        );
+        for w in &weights {
+            let _ = writeln!(
+                text,
+                "| `{}` {} | {} {} | {} | {}% |",
+                w.id,
+                cell(&map.title(&w.id)),
+                w.material,
+                w.unit,
+                w.listed,
+                w.share
             );
         }
     }

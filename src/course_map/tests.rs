@@ -312,7 +312,7 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
         &mut store,
         &folder,
         json!({"action": "write", "target": "midterm-2",
-               "facts": {"label": "Midterm 2", "at": "2026-11-20 16:00", "length_minutes": 50, "hours": 6,
+               "facts": {"label": "Midterm 2", "at": "2026-11-20 16:00", "length_minutes": 50, "hours": 6, "hours_said": "six hours this week",
                          "sessions": ["If it is Monday to Friday at 08:00, then I work the next block at my desk.", "If I miss a morning, then I work it after dinner."]},
                "scope": [{"ref": "lec08", "state": "in"}],
                "blocks": [{"title": "Language models", "sections": ["lec08.1"], "minutes": 30}]}),
@@ -349,9 +349,18 @@ fn a_hand_edit_of_a_page_is_kept_as_a_backup_before_it_is_replaced() {
         .unwrap();
     let store = MapStore::open(&workspace).unwrap();
     let first = super::write_page(&workspace, &store, "t", "plan.md", "one\n").unwrap();
-    assert_eq!(first, "Study/t/plan.md");
+    assert_eq!(
+        (first.page.as_str(), first.backup),
+        ("Study/t/plan.md", None)
+    );
     std::fs::write(folder.root.join("Study/t/plan.md"), "edited by hand\n").unwrap();
-    super::write_page(&workspace, &store, "t", "plan.md", "two\n").unwrap();
+    let second = super::write_page(&workspace, &store, "t", "plan.md", "two\n").unwrap();
+    assert!(
+        second
+            .backup
+            .unwrap()
+            .starts_with(".magnesium/backups/map/t-plan-")
+    );
     assert_eq!(
         std::fs::read_to_string(folder.root.join("Study/t/plan.md")).unwrap(),
         "two\n"
@@ -692,4 +701,367 @@ fn a_backup_is_never_written_through_a_symlinked_backups_folder() {
     assert!(super::write_page(&workspace, &store, "t", "plan.md", "two\n").is_err());
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     let _ = std::fs::remove_dir_all(outside);
+}
+
+#[test]
+fn a_page_that_is_not_utf8_is_backed_up_byte_for_byte_before_it_is_replaced() {
+    let folder = workspace_folder(&[]);
+    let workspace = crate::workspace::Workspace::discover(&folder.root)
+        .unwrap()
+        .unwrap();
+    let store = MapStore::open(&workspace).unwrap();
+    std::fs::create_dir_all(folder.root.join("Study/t")).unwrap();
+    let odd = vec![0xff, 0xfe, b'p', b'l', b'a', b'n'];
+    std::fs::write(folder.root.join("Study/t/plan.md"), &odd).unwrap();
+    let written = super::write_page(&workspace, &store, "t", "plan.md", "new\n").unwrap();
+    let backup = folder.root.join(written.backup.unwrap());
+    assert_eq!(std::fs::read(backup).unwrap(), odd);
+}
+
+#[test]
+fn the_first_write_for_a_target_keeps_a_hand_kept_plans_title_date_and_sessions() {
+    let folder = workspace_folder(&[]);
+    std::fs::create_dir_all(folder.root.join("Study/midterm-1")).unwrap();
+    std::fs::write(
+        folder.root.join("Study/midterm-1/plan.md"),
+        "# Midterm 1: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 1 |\n| When | 2999-01-02 (Sat) 09:00 |\n\n## 7. Sessions\n\n- If it is Monday at 08:00, then I work at my desk.\n- If I miss it, then I work after dinner.\n",
+    )
+    .unwrap();
+    let value = super::handle(
+        &folder.root,
+        request(json!({"action": "write", "target": "midterm-1", "items": [{"kind": "idea", "title": "x"}]})),
+    )
+    .unwrap();
+    assert_eq!(
+        value["carried_from_hand_plan"]["carried"],
+        json!(["its title", "the test date", "its session lines"]),
+        "{value}"
+    );
+    assert!(
+        value["page_warnings"]
+            .to_string()
+            .contains("saved to .magnesium/backups/map/"),
+        "{value}"
+    );
+    let page = std::fs::read_to_string(folder.root.join("Study/midterm-1/plan.md")).unwrap();
+    assert!(page.contains("| When | 2999-01-02 (Wed) |"), "{page}");
+    assert!(
+        page.contains("- If it is Monday at 08:00, then I work at my desk."),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_new_schedule_keeps_the_done_marks_of_blocks_it_still_has() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m", "items": [{"kind": "task", "title": "a", "ref": "a"}],
+        "blocks": [{"title": "Language models", "tasks": ["task.a"]}, {"title": "LSTM"}]}))
+    .unwrap();
+    write(&mut store, &folder, json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20", "spent": 35}]})).unwrap();
+    let report = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+        "blocks": [{"title": "LSTM"}, {"title": "language models", "tasks": ["task.a"]}]}),
+    )
+    .unwrap();
+    assert!(report.get("warnings").is_none(), "{report}");
+    let map = Map::load(&store.conn).unwrap();
+    let blocks = &map.blocks["m"];
+    assert_eq!(
+        (blocks[1].done.as_deref(), blocks[1].spent),
+        (Some("2026-11-20"), Some(35))
+    );
+    assert_eq!(blocks[0].done, None);
+}
+
+#[test]
+fn a_write_made_on_an_older_revision_is_refused() {
+    let (mut store, folder) = course();
+    let first = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "facts": {"label": "M"}}),
+    )
+    .unwrap();
+    let revision = first["revision"].as_i64().unwrap();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "base_revision": revision, "facts": {"hours": 4, "hours_said": "four hours"}}),
+    )
+    .unwrap();
+    let stale = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "base_revision": revision, "blocks": []}),
+    );
+    assert!(stale.unwrap_err().starts_with("conflict"));
+}
+
+#[test]
+fn an_extracted_section_keeps_its_files_heading_as_its_title() {
+    let (mut store, folder) = course();
+    let refused = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"id": "lec08.6", "title": "Sampling"}]}),
+    );
+    assert!(refused.unwrap_err().contains("heading"));
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"kind": "idea", "title": "first words", "ref": "w"}]}),
+    )
+    .unwrap();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"id": "outline.w", "title": "better words"}]}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_changed_file_keeps_its_section_ids_and_adds_new_headings() {
+    let (mut store, _folder) = course();
+    let tx = store.write().unwrap();
+    let mut earlier = super::write::extracted_paths_for_test(&tx, "lec08");
+    let before = earlier.clone();
+    let (made, kept) = super::write::sync_sections_for_test(
+        &tx,
+        "lec08",
+        &[
+            section(
+                "Lecture 8 > Language models > RNN for language modelling",
+                10,
+                40,
+            ),
+            section("Lecture 8 > Language models > Teacher forcing", 41, 60),
+            section("Lecture 8 > GRU", 61, 70),
+            section("Lecture 8 > Text generation", 91, 120),
+        ],
+        &mut earlier,
+    );
+    tx.commit().unwrap();
+    assert_eq!(made, 1);
+    assert!(
+        kept.contains(&"lec08.6".to_owned()) && kept.contains(&"lec08.3".to_owned()),
+        "{kept:?} {before:?}"
+    );
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.item("lec08.7").unwrap().title, "GRU");
+    let order = map
+        .items
+        .iter()
+        .filter(|i| i.file.as_deref() == Some("lec08"))
+        .map(|i| i.id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        order,
+        vec![
+            "lec08.1", "lec08.2", "lec08.3", "lec08.7", "lec08.6", "lec08.4", "lec08.5"
+        ]
+    );
+}
+
+#[test]
+fn a_file_left_out_for_privacy_is_not_put_on_the_map_even_by_path() {
+    let folder = workspace_folder(&["Materials/api-key.txt", "Materials/notes.md"]);
+    let mut store = MapStore::in_memory().unwrap();
+    let refused = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "files": [{"path": "Materials/api-key.txt"}]}),
+    );
+    assert!(refused.unwrap_err().contains("privacy"));
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "files": [{"path": "Materials/notes.md"}]}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_sections_weight_comes_from_its_headings_and_the_listed_exercises_that_use_it() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"}],
+        "links": [
+            {"item": "week8-list.1", "uses": ["lec08.6"]},
+            {"item": "week8-list.2", "uses": ["lec08.5"]},
+            {"item": "week8-list.3", "uses": ["lec08.3", "lec08.6"]}],
+        "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}]}))
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let weights = super::facts::weights(&map, "m")
+        .into_iter()
+        .map(|w| (w.id, w.material, w.listed, w.share))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        weights,
+        vec![
+            ("lec08.1".to_owned(), 3, 1, 37.5),
+            ("lec08.4".to_owned(), 2, 1, 29.2),
+            ("lec08.6".to_owned(), 1, 2, 33.3),
+        ]
+    );
+}
+
+#[test]
+fn the_learners_pace_is_the_median_gap_between_marked_answers() {
+    let mut evidence = Evidence::default();
+    assert_eq!(evidence.pace(), None);
+    let minute = 60_000;
+    evidence.answered_at = vec![
+        0,
+        4 * minute,
+        10 * minute,
+        16 * minute,
+        30 * minute,
+        37 * minute,
+        500 * minute,
+    ];
+    assert_eq!(evidence.pace(), Some((6.0, 5)));
+}
+
+#[test]
+fn an_items_knowledge_type_is_kept_and_counted_until_every_item_has_one() {
+    let (mut store, folder) = course();
+    let first = write(&mut store, &folder, json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}],
+        "items": [{"id": "lec08.5", "knowledge_type": "causal"}, {"id": "lec08.6", "knowledge_type": "skill"}]}))
+    .unwrap();
+    assert_eq!(first["items_changed"], 2);
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.item("lec08.5").unwrap().knowledge_type.as_deref(),
+        Some("causal")
+    );
+    let page = super::render::map_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(page.contains("`lec08.5` LSTM Math (causal)"), "{page}");
+    let bad = serde_json::from_value::<CourseMapRequest>(
+        json!({"action": "write", "items": [{"id": "lec08.2", "knowledge_type": "vibe"}]}),
+    );
+    assert!(bad.is_err());
+}
+
+#[test]
+fn a_cut_names_the_headings_it_takes_out() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+            "scope": [{"ref": "lec08", "state": "cut", "reason": "no time for lecture 8"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.takes_out("lec08"),
+        vec!["Language models", "LSTM", "Text generation"]
+    );
+    let language = map
+        .items
+        .iter()
+        .find(|i| i.title == "Language models")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        map.takes_out(&language),
+        vec![
+            "Language models",
+            "RNN for language modelling",
+            "Teacher forcing"
+        ]
+    );
+    let page =
+        super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(
+        page.contains("It takes out: Language models; LSTM; Text generation."),
+        "{page}"
+    );
+}
+
+#[test]
+fn a_block_with_more_tasks_than_its_minutes_allow_is_named() {
+    let (mut store, folder) = course();
+    let tasks = (1..=6)
+        .map(|n| json!({"kind": "task", "title": format!("drill {n}"), "ref": format!("d{n}")}))
+        .collect::<Vec<_>>();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "items": tasks,
+            "blocks": [
+                {"title": "Packed", "tasks": ["task.d1", "task.d2", "task.d3", "task.d4", "task.d5", "task.d6"], "minutes": 30},
+                {"title": "Room", "tasks": ["task.d1", "task.d2"], "minutes": 25}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let (per_task, short) = super::short_blocks(&map, &Evidence::default(), "m");
+    assert_eq!(per_task, 10.7);
+    assert_eq!(short.len(), 1, "{short:?}");
+    assert_eq!(short[0]["title"], "Packed");
+    assert_eq!(short[0]["needs_about"], 64);
+}
+
+#[test]
+fn a_listed_exercise_no_block_sets_is_named_until_it_is_set_carried_by_a_listed_one_or_cut() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"},
+            {"kind": "task", "title": "drill one", "ref": "d1"},
+            {"kind": "task", "title": "drill two", "ref": "d2"}],
+        "scope": [{"ref": "week8-list", "state": "in"}],
+        "blocks": [
+            {"title": "Generation", "tasks": ["week8-list.1", "task.d1"], "minutes": 25},
+            {"title": "Gates", "tasks": ["task.d2"], "minutes": 15}],
+        "carried": [{"idea": "week8-list.2", "by": "task.d2"}]}))
+    .unwrap();
+    let left = |store: &MapStore| super::listed_not_set(&Map::load(&store.conn).unwrap(), "m");
+    assert_eq!(
+        left(&store),
+        (
+            vec!["week8-list.2".to_owned(), "week8-list.3".to_owned()],
+            vec!["task.d1".to_owned(), "task.d2".to_owned()]
+        )
+    );
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+        "carried": [{"idea": "week8-list.2", "by": "week8-list.1"}],
+        "scope": [{"ref": "week8-list", "state": "in"},
+                  {"ref": "week8-list.3", "state": "cut", "reason": "no time for forced inputs"}]}),
+    )
+    .unwrap();
+    assert_eq!(left(&store).0, Vec::<String>::new());
+}
+
+#[test]
+fn hours_with_no_words_from_the_learner_are_refused() {
+    let mut store = MapStore::in_memory().unwrap();
+    let source = Source {
+        root: std::path::Path::new("/nowhere"),
+        index: std::path::Path::new("/nowhere/index.sqlite"),
+        now_ms: 0,
+    };
+    let request: CourseMapRequest = serde_json::from_value(json!({
+        "action": "write", "target": "m",
+        "facts": {"label": "Midterm", "at": "2999-01-02 09:00", "hours": 6}
+    }))
+    .unwrap();
+    let tx = store.write().unwrap();
+    let Err(refused) = apply(&tx, &source, &request) else {
+        panic!("hours with no words were written");
+    };
+    assert!(refused.contains("hours_said"), "{refused}");
 }

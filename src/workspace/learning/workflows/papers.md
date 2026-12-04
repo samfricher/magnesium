@@ -8,10 +8,11 @@ The planning run builds the course map and the plan, in a run of its own, so thi
 
 - the target slug;
 - the learner's own words about the test or goal (what, when, how long, aids);
-- the hours they have, and when and where they practise;
+- the hours they have, in their own words, or none when they gave none;
+- when and where they practise;
 - anything they have already agreed or refused.
 
-Before you start it, ask only for what the learner's message and the folder do not show, each with a default they can skip. Also ask when and where they will practise, and what they will do if they miss a session. Suggest a default that fits their hours and commitments. They may take it or skip the question. Write the answer with course_map write facts sessions. Each session is one line, "If it is <days> at <HH:MM>, then I <what> <where>.", with a 24-hour start time. Leave out "<days> at" for every day. Then add one backup line that starts "If I miss".
+Before you start it, ask only for what the learner's message and the folder do not show, each with a default they can skip. Never write hours yourself, and when they give none, give none in the brief: the planning run assumes one hour a day and asks about it. Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question. Write the answer with course_map write facts sessions. Each session is one line, "If it is <days> at <HH:MM>, then I <what> <where>.", with a 24-hour start time. Leave out "<days> at" for every day. Then add one backup line that starts "If I miss".
 
 When no subagent tool is available, load stage planning yourself and follow it here.
 
@@ -19,7 +20,7 @@ While it runs, tell the learner in one line that the plan is being built from th
 
 When it returns:
 
-1. Ask the questions its report lists: each cut to agree, and each assumed fact.
+1. Ask the questions its report lists: each cut to agree, by the topics it takes out, and each assumed fact.
 2. Record each answer with course_map write: a cut agreed (scope state confirm), a cut refused (scope state in), and new facts.
 3. Say the plan's shape in a few lines: where it starts, and how much it covers.
 4. Begin block 1.

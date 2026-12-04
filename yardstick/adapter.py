@@ -247,9 +247,14 @@ class Today:
 
     def map_view(self, place: Place, target: str | None) -> dict | None:
         slug = self.slug(target)
-        if not slug:
+        value = self.cli_json(place, "map", "--target", slug, "--json") if slug else None
+        if value and value.get("map") != "none" and value.get("items"):
+            return value
+        listed = self.cli_json(place, "map", "--json") or {}
+        others = [t.get("target") for t in listed.get("targets") or [] if t.get("target") and t.get("target") != slug]
+        if len(others) != 1:
             return None
-        value = self.cli_json(place, "map", "--target", slug, "--json")
+        value = self.cli_json(place, "map", "--target", others[0], "--json")
         if not value or value.get("map") == "none" or not value.get("items"):
             return None
         return value
@@ -282,10 +287,22 @@ class Today:
             if not quoted or "whole" in where.lower():
                 found.extend(in_file)
                 continue
+            exact = []
             for item in in_file:
                 title = (item.get("title") or "").lower()
                 if any(q == title or (len(q) > 6 and q in title) for q in quoted):
-                    found.append(item)
+                    exact.append(item)
+            if not exact:
+                raw = re.findall(r"'([^']+)'", where)
+                acronyms = {w for q in raw for w in re.findall(r"\b[A-Z][A-Z0-9]{1,}\b", q)}
+                words = {w.lower() for q in raw for w in re.findall(r"[A-Za-z][A-Za-z-]{5,}", q)}
+                for item in in_file:
+                    title = item.get("title") or ""
+                    lowered = title.lower()
+                    if any(re.search(rf"\b{re.escape(a)}\b", title) for a in acronyms) \
+                            or sum(1 for w in words if w in lowered) >= 2:
+                        exact.append(dict(item, matched_by="words"))
+            found.extend(exact)
         seen, out = set(), []
         for item in found:
             if item["id"] not in seen:
@@ -307,6 +324,7 @@ class Today:
                 "asked_by_plan": sum(1 for m in leaves if m.get("asked_by_plan")),
                 "leaves": len(leaves),
                 "items": [m["id"] for m in matched][:12],
+                "matched_by_words": sum(1 for m in matched if m.get("matched_by") == "words"),
                 "flagged": bool(leaves) and any(m.get("record") == "never asked" and not m.get("asked_by_plan") for m in leaves),
             }
         return out

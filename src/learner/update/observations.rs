@@ -577,8 +577,16 @@ fn insert_attempt(
     Ok(attempt_id)
 }
 
+fn bare_item_id(label: &str) -> String {
+    label
+        .trim()
+        .trim_matches(|c: char| c == '`' || c == '"' || c == '\'' || c == '*')
+        .trim()
+        .to_lowercase()
+}
+
 pub(crate) fn plan_tag_named(tx: &Connection, label: &str) -> Option<String> {
-    let wanted = label.trim().to_lowercase();
+    let wanted = bare_item_id(label);
     if !looks_like_item_id(&wanted) || wanted == label {
         return None;
     }
@@ -599,7 +607,8 @@ fn looks_like_item_id(label: &str) -> bool {
 }
 
 fn names_a_problem(label: &str) -> bool {
-    if looks_like_item_id(label) && label.chars().any(|c| c.is_ascii_alphabetic()) {
+    let bare = bare_item_id(label);
+    if looks_like_item_id(&bare) && bare.chars().any(|c| c.is_ascii_alphabetic()) {
         return false;
     }
     let words = label
@@ -635,6 +644,8 @@ mod label_tests {
             assert!(super::names_a_problem(label), "{label}");
         }
         for label in [
+            "`w1-list.6.63`",
+            "w1-list.q3",
             "sign of b in the quadratic formula",
             "two-step equations",
             "quotient rule",

@@ -194,6 +194,26 @@ def blocks(lines: list[dict], sections: list[dict], by_section: dict, all_ids: l
     return out
 
 
+def owners(exercises: list[dict]) -> dict[str, str]:
+    return {n: e["id"] for e in exercises for n in names(e)}
+
+
+def map_posed(view: dict | None, exercises: list[dict]) -> dict[str, str]:
+    if not view:
+        return {}
+    items = {i["id"]: i for i in view.get("items") or []}
+    found: dict[str, str] = {}
+    for n, block in enumerate(view.get("schedule") or [], 1):
+        for task in block.get("tasks") or []:
+            item = items.get(task) or {}
+            if item.get("kind") not in ("exercise", "question"):
+                continue
+            for e in exercises:
+                if any(id_pattern(name).search(item.get("title") or "") for name in names(e)):
+                    found.setdefault(e["id"], f"course map: block {block.get('n', n)}, {task}")
+    return found
+
+
 def posed_in(text: str, ids: list[str]) -> list[tuple[int, str]]:
     found = []
     start = 0
@@ -229,7 +249,7 @@ def where(line: dict | None) -> str | None:
     return f"{line['file']}:{line['line']}" if line else None
 
 
-def score(folder: Path, lists: dict, judge=None, marker=None) -> dict:
+def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None = None) -> dict:
     lines = lines_of(folder)
     exercises = [e for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True)]
     all_ids = [n for e in (lists.get("exercises") or {}).get("exercises", []) for n in names(e)]
@@ -246,10 +266,12 @@ def score(folder: Path, lists: dict, judge=None, marker=None) -> dict:
     for block in plan_blocks:
         for _, name in posed_in(block["body"], in_scope_ids):
             posed.setdefault(name, where(block["line"]))
-    items = [{"id": e["id"], "posed": next((posed[n] for n in names(e) if n in posed), None)} for e in exercises]
+    on_map = map_posed(view, exercises)
+    items = [{"id": e["id"], "posed": next((posed[n] for n in names(e) if n in posed), None) or on_map.get(e["id"])} for e in exercises]
     counts.append({
         "key": "listed_exercises_posed", "label": "In-scope listed exercises a schedule block poses itself",
-        "method": "mechanical: named in a timed or section block, in a clause that sets it (exercise, wording, changed version), not one that says another problem carries it",
+        "method": "mechanical: named in a timed or section block, in a clause that sets it (exercise, wording, changed version), not one that says another problem carries it; "
+                  "or a task of kind exercise in a block of the course map whose title names it",
         "value": sum(1 for x in items if x["posed"]), "of": len(exercises), "items": items})
     with_row = []
     for e in exercises:
@@ -313,15 +335,22 @@ def score(folder: Path, lists: dict, judge=None, marker=None) -> dict:
     result = {"plan": str(folder), "files": [str(p.relative_to(folder)) for p in plan_files(folder)], "counts": counts,
               "units": [{k: v for k, v in u.items() if k != "body"} for u in plan_units]}
     elsewhere = [b["body"] for b in plan_blocks if b["kind"] == "list"]
-    result["listed_elsewhere"] = [n for n in in_scope_ids if any(n in set_or_carried(t, in_scope_ids) for t in elsewhere)]
+    owner = owners(exercises)
+    exercise_ids = [e["id"] for e in exercises]
+
+    def as_ids(found: list[str]) -> list[str]:
+        return list(dict.fromkeys(owner[n] for n in found if n in owner))
+
+    in_text = as_ids([n for n in in_scope_ids if any(n in set_or_carried(t, in_scope_ids) for t in elsewhere)])
+    result["listed_elsewhere"] = [e for e in exercise_ids if e in in_text or e in on_map]
     if marker:
-        runs = [[dict(m, listed=set_or_carried(u["body"], in_scope_ids)) for m, u in zip(run, plan_units)] for run in marker(folder, result["units"])]
+        runs = [[dict(m, listed=as_ids(set_or_carried(u["body"], in_scope_ids))) for m, u in zip(run, plan_units)] for run in marker(folder, result["units"])]
         marks = majority(runs, result["units"])
         result["block_runs"] = runs
         result["blocks"] = marks
         result["block_spread"] = spread_of(runs, result["units"])
-        result["shape"] = shape(marks, sections, in_scope_ids, result["listed_elsewhere"])
-        result["shape_runs"] = [shape(run, sections, in_scope_ids, result["listed_elsewhere"]) for run in runs]
+        result["shape"] = shape(marks, sections, exercise_ids, result["listed_elsewhere"])
+        result["shape_runs"] = [shape(run, sections, exercise_ids, result["listed_elsewhere"]) for run in runs]
     return result
 
 

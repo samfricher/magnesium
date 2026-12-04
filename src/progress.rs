@@ -288,8 +288,8 @@ fn level(passes: u64, of: u64) -> (u64, u64) {
     (level, to_next)
 }
 
-fn total<'a>(skills: impl Iterator<Item = &'a Skill>) -> Value {
-    let (mut passes, mut held, mut count, mut proven) = (0u64, 0u64, 0u64, 0u64);
+fn total<'a>(skills: impl Iterator<Item = &'a Skill>, unanswered: u64) -> Value {
+    let (mut passes, mut held, mut count, mut proven) = (0u64, 0u64, unanswered, 0u64);
     for skill in skills {
         let now = skill.passes.clamp(0, PASSES_TO_CLOSE);
         passes += now as u64;
@@ -627,16 +627,23 @@ pub(crate) fn progress(workspace: &Workspace, now_ms: i64) -> Result<Value, Stri
     };
     let mut in_a_plan: BTreeSet<String> = BTreeSet::new();
     let mut by_plan: BTreeMap<String, Option<Vec<Skill>>> = BTreeMap::new();
+    let mut unanswered: BTreeMap<String, u64> = BTreeMap::new();
     for plan in plans(workspace.root()) {
+        let mut keys = BTreeSet::new();
         let skills = plan_skills(&snapshot_of, &record, &plan).map(|skills| {
             skills
                 .into_iter()
                 .map(|(key, skill)| {
+                    keys.insert(key.clone());
                     in_a_plan.insert(key);
                     skill
                 })
                 .collect()
         });
+        let open = crate::course_map::scoped_leaf_ids(workspace.root(), &plan)
+            .difference(&keys)
+            .count() as u64;
+        unanswered.insert(plan.clone(), open);
         by_plan.insert(plan, skills);
     }
     let other = other_skills(&record, &in_a_plan);
@@ -661,7 +668,7 @@ pub(crate) fn progress(workspace: &Workspace, now_ms: i64) -> Result<Value, Stri
                 "plan": plan,
                 "from": "record",
                 "skills": skills.iter().map(Skill::to_json).collect::<Vec<_>>(),
-                "progress": total(skills.iter()),
+                "progress": total(skills.iter(), unanswered.get(plan).copied().unwrap_or(0)),
             }),
         })
         .collect();
@@ -948,7 +955,7 @@ mod tests {
             ..Skill::default()
         };
         let all: Vec<Skill> = vec![proven; 30];
-        let whole = total(all.iter());
+        let whole = total(all.iter(), 0);
         assert_eq!(whole["level"], 10);
         assert_eq!(whole["proven"], 30);
         let untested = Skill::default();
@@ -957,7 +964,7 @@ mod tests {
             .cloned()
             .chain(std::iter::repeat_n(untested, 20))
             .collect();
-        let partly = total(part.iter());
+        let partly = total(part.iter(), 0);
         assert_eq!(
             (partly["passes"].as_u64(), partly["of"].as_u64()),
             (Some(30), Some(90))
@@ -1038,7 +1045,7 @@ mod tests {
         );
         let failed = from_items("units", &[&item], &[], day("2026-11-13"));
         assert_eq!((failed.passes, failed.earlier_passes), (0, 2));
-        let whole = total(std::iter::once(&failed));
+        let whole = total(std::iter::once(&failed), 0);
         assert_eq!(whole["passes"], 0, "{whole}");
         assert_eq!(whole["proven"], 0, "{whole}");
         assert_eq!(
@@ -1110,7 +1117,7 @@ mod tests {
             answer("2026-11-08", "wrong"),
         ]);
         assert_eq!(missed.passes, 0);
-        let whole = total(std::iter::once(&missed));
+        let whole = total(std::iter::once(&missed), 0);
         assert_eq!(
             (whole["passes"].as_u64(), whole["level"].as_u64()),
             (Some(0), Some(7)),

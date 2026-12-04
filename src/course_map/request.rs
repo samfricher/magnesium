@@ -14,6 +14,24 @@ pub(crate) enum MapAction {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum KnowledgeType {
+    Fact,
+    Skill,
+    Causal,
+}
+
+impl KnowledgeType {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Fact => "fact",
+            Self::Skill => "skill",
+            Self::Causal => "causal",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum ItemKind {
     Section,
     Idea,
@@ -44,7 +62,7 @@ impl ItemKind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CourseMapRequest {
     #[schemars(
-        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items it uses that were never asked, have no blank-page pass, or are due."
+        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due."
     )]
     pub(crate) action: MapAction,
     #[serde(default)]
@@ -52,6 +70,11 @@ pub(crate) struct CourseMapRequest {
         description = "The test or goal this is for: a short slug such as test-2 or ch4-logs, the folder name under Study/."
     )]
     pub(crate) target: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "write: the map revision your change was made on, from read. The write is refused if the map has changed since, so a re-plan never overwrites work recorded meanwhile."
+    )]
+    pub(crate) base_revision: Option<i64>,
     #[serde(default)]
     #[schemars(description = "inventory: list the files under this folder one by one.")]
     pub(crate) path_prefix: Option<String>,
@@ -148,6 +171,11 @@ pub(crate) struct ItemWrite {
     )]
     pub(crate) r#ref: Option<String>,
     #[serde(default)]
+    #[schemars(
+        description = "What knowing it is: fact (recalled as stated: a definition, a value, a name), skill (choosing and carrying out a method), or causal (a model of why or how something works, used to explain or predict). It decides how the item is practised and what counts as proof."
+    )]
+    pub(crate) knowledge_type: Option<KnowledgeType>,
+    #[serde(default)]
     #[schemars(description = "One line on what it asks or shows.")]
     pub(crate) note: Option<String>,
     #[serde(default)]
@@ -187,6 +215,11 @@ pub(crate) struct TargetFacts {
     #[serde(default)]
     #[schemars(description = "Hours the learner has before it.")]
     pub(crate) hours: Option<f64>,
+    #[serde(default)]
+    #[schemars(
+        description = "With hours: the learner's own words about the time they have, quoted, such as \"about two hours a night\". Hours come only from the learner; without these words a write of hours is refused, and read gives hours_default."
+    )]
+    pub(crate) hours_said: Option<String>,
     #[serde(default)]
     #[schemars(description = "For a goal with no test: what the learner wants to be able to do.")]
     pub(crate) goal: Option<String>,

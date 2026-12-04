@@ -7,7 +7,7 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -39,11 +39,16 @@ fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
         .ok_or_else(|| "no Magnesium study folder here; run `magnesium init` first".to_owned())
 }
 
-fn sha(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+pub(crate) struct Written {
+    page: String,
+    backup: Option<String>,
 }
 
 fn write_page(
@@ -52,7 +57,7 @@ fn write_page(
     slug: &str,
     name: &str,
     text: &str,
-) -> Result<String, String> {
+) -> Result<Written, String> {
     let relative = format!("Study/{slug}/{name}");
     let path = workspace.root().join(&relative);
     reject_symlink_components(&path, workspace.root()).map_err(|e| e.to_string())?;
@@ -60,7 +65,7 @@ fn write_page(
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let current = match std::fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() => std::fs::read_to_string(&path).ok(),
+        Ok(meta) if meta.is_file() => Some(std::fs::read(&path).map_err(|e| e.to_string())?),
         Ok(_) => {
             return Err(format!(
                 "{relative} is not a regular file, so Magnesium did not write it"
@@ -68,10 +73,14 @@ fn write_page(
         }
         Err(_) => None,
     };
-    if current.as_deref() == Some(text) {
-        store.remember_page(&relative, &sha(text))?;
-        return Ok(relative);
+    if current.as_deref() == Some(text.as_bytes()) {
+        store.remember_page(&relative, &sha(text.as_bytes()))?;
+        return Ok(Written {
+            page: relative,
+            backup: None,
+        });
     }
+    let mut kept = None;
     if let Some(current) = &current
         && store.page_hash(&relative)?.as_deref() != Some(sha(current).as_str())
     {
@@ -89,12 +98,20 @@ fn write_page(
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         reject_symlink_components(&backup, workspace.control()).map_err(|e| e.to_string())?;
-        crate::workspace::write_private_atomic(&backup, current.as_bytes())
-            .map_err(|e| e.to_string())?;
+        crate::workspace::write_private_atomic(&backup, current).map_err(|e| e.to_string())?;
+        kept = Some(
+            backup
+                .strip_prefix(workspace.root())
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| backup.display().to_string()),
+        );
     }
     crate::workspace::write_user_owned_atomic(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-    store.remember_page(&relative, &sha(text))?;
-    Ok(relative)
+    store.remember_page(&relative, &sha(text.as_bytes()))?;
+    Ok(Written {
+        page: relative,
+        backup: kept,
+    })
 }
 
 fn write_pages(
@@ -115,7 +132,15 @@ fn write_pages(
             ("plan.md", render::plan_page(map, evidence, target, today())),
         ] {
             match write_page(workspace, store, slug, name, &text) {
-                Ok(page) => pages.push(page),
+                Ok(written) => {
+                    if let Some(backup) = written.backup {
+                        problems.push(format!(
+                            "{} was edited outside Magnesium or written by hand, so it was saved to {backup} before Magnesium wrote it from the map",
+                            written.page
+                        ));
+                    }
+                    pages.push(written.page);
+                }
                 Err(error) => {
                     problems.push(format!("Study/{slug}/{name} was not written: {error}"))
                 }
@@ -123,6 +148,77 @@ fn write_pages(
         }
     }
     (pages, problems)
+}
+
+fn carry_hand_plan(
+    workspace: &Workspace,
+    store: &MapStore,
+    request: &mut CourseMapRequest,
+) -> Result<Option<Value>, String> {
+    let Some(slug) = request.target.as_deref().map(valid_slug).transpose()? else {
+        return Ok(None);
+    };
+    let known: bool = store
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM targets WHERE slug = ?1)",
+            [&slug],
+            |r| r.get(0),
+        )
+        .map_err(store::fail)?;
+    let relative = format!("Study/{slug}/plan.md");
+    if known || store.page_hash(&relative)?.is_some() {
+        return Ok(None);
+    }
+    let path = workspace.root().join(&relative);
+    reject_symlink_components(&path, workspace.root()).map_err(|e| e.to_string())?;
+    let Some(text) = crate::digest::read_small(&path) else {
+        return Ok(None);
+    };
+    let facts_table = crate::digest::Table::parse(crate::digest::section(&text, "Facts"));
+    let fact = |name: &str| {
+        facts_table
+            .rows
+            .iter()
+            .find(|row| {
+                facts_table
+                    .cell(row, "Item")
+                    .is_some_and(|c| c.eq_ignore_ascii_case(name))
+            })
+            .and_then(|row| facts_table.cell(row, "Value"))
+            .filter(|value| !crate::digest::is_placeholder(value))
+            .map(str::to_owned)
+    };
+    let sessions = crate::digest::section(&text, "Sessions")
+        .text
+        .lines()
+        .map(|line| line.trim().trim_start_matches(['-', '*']).trim())
+        .filter(|line| line.starts_with("If "))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let mut carried = Vec::new();
+    let facts = request.facts.get_or_insert_with(Default::default);
+    if facts.label.is_none()
+        && let Some(label) = fact("Target")
+    {
+        facts.label = Some(label);
+        carried.push("its title");
+    }
+    if facts.at.is_none()
+        && let Some(date) = fact("When").as_deref().and_then(crate::digest::first_date)
+    {
+        facts.at = Some(date.to_string());
+        carried.push("the test date");
+    }
+    if facts.sessions.is_none() && !sessions.is_empty() {
+        facts.sessions = Some(sessions);
+        carried.push("its session lines");
+    }
+    Ok(Some(json!({
+        "page": relative,
+        "carried": carried,
+        "note": "This target had a plan.md written before the course map. Magnesium kept what is listed here, saved the old page under .magnesium/backups/map/, and writes plan.md from the map from now on. Its blocks, gap tags and graph.yaml are not carried: tell the learner, and plan them again on the map.",
+    })))
 }
 
 fn evidence_for(workspace: &Workspace) -> Evidence {
@@ -144,6 +240,8 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 index: &index,
                 now_ms: now_ms(),
             };
+            let mut request = request;
+            let carried = carry_hand_plan(&workspace, &store, &mut request)?;
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
             tx.commit().map_err(store::fail)?;
@@ -161,6 +259,9 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             }
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
+            }
+            if let Some(carried) = carried {
+                value["carried_from_hand_plan"] = carried;
             }
             value["pages"] = json!(pages);
             Ok(value)
@@ -205,17 +306,109 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
     let plan = planned(map, slug);
     let mut counts = Counts::default();
     let mut no_task = 0;
+    let mut untyped = 0;
     for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
         counts.add(evidence, id);
         if !plan.asked(id) {
             no_task += 1;
         }
+        if map.item(id).is_some_and(|i| i.knowledge_type.is_none()) {
+            untyped += 1;
+        }
     }
     let mut value = counts.to_json();
     value["asked_by_no_planned_task"] = json!(no_task);
+    value["no_knowledge_type"] = json!(untyped);
     value["cut"] = json!(scoped.cut.iter().filter(|id| map.is_leaf(id)).count());
     value["unconfirmed_cuts"] = json!(scoped.cuts.iter().filter(|c| !c.confirmed).count());
+    value["blocks_short_of_time"] = json!(short_blocks(map, evidence, slug).1.len());
     value
+}
+
+const TASK_MINUTES_WITH_NO_PACE: f64 = 8.0;
+const HOURS_AT_MOST: i64 = 12;
+
+fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>) {
+    let per_task = evidence
+        .pace()
+        .map_or(TASK_MINUTES_WITH_NO_PACE, |(minutes, _)| minutes)
+        * 4.0
+        / 3.0;
+    let short = map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none() && !b.tasks.is_empty())
+        .filter_map(|b| {
+            let needs = (b.tasks.len() as f64 * per_task).round() as i64;
+            let minutes = b.minutes.unwrap_or(0);
+            ((minutes as f64) < needs as f64 * 0.8).then(|| {
+                json!({"n": b.n, "title": b.title, "tasks": b.tasks.len(), "minutes": minutes, "needs_about": needs})
+            })
+        })
+        .collect();
+    ((per_task * 10.0).round() / 10.0, short)
+}
+
+fn listed_not_set(map: &Map, slug: &str) -> (Vec<String>, Vec<String>) {
+    let blocks = map.blocks.get(slug).map(Vec::as_slice).unwrap_or_default();
+    let set: BTreeSet<&String> = blocks.iter().flat_map(|b| b.tasks.iter()).collect();
+    let kind = |id: &str| map.item(id).map(|i| i.kind.as_str());
+    let carried: BTreeSet<&String> = map
+        .carried
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|c| set.contains(&c.by) && kind(&c.by) != Some("task"))
+        .map(|c| &c.idea)
+        .collect();
+    let left = map
+        .in_scope(slug)
+        .items
+        .into_iter()
+        .filter(|id| kind(id) == Some("exercise"))
+        .filter(|id| !set.contains(id) && !carried.contains(id))
+        .collect();
+    let mut drills = Vec::new();
+    for task in blocks
+        .iter()
+        .filter(|b| b.done.is_none())
+        .flat_map(|b| b.tasks.iter())
+    {
+        if kind(task) == Some("task") && !drills.contains(task) {
+            drills.push(task.clone());
+        }
+    }
+    (left, drills)
+}
+
+fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
+    let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
+    for row in scoped.cuts.iter().filter(|c| !c.confirmed) {
+        let reason = row.reason.clone().unwrap_or_default();
+        let at = match groups.iter().position(|(r, _, _)| *r == reason) {
+            Some(at) => at,
+            None => {
+                groups.push((reason, 0, Vec::new()));
+                groups.len() - 1
+            }
+        };
+        let titles = map.takes_out(&row.reference);
+        let group = &mut groups[at];
+        group.1 += 1;
+        if !titles.is_empty() && group.2.len() < LISTED {
+            let name = map
+                .file(&row.reference)
+                .map(|f| f.path.clone())
+                .unwrap_or_else(|| map.title(&row.reference));
+            group.2.push(format!("{name}: {}", titles.join("; ")));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(reason, count, takes_out)| json!({"reason": reason, "cuts": count, "takes_out": takes_out}))
+        .collect()
 }
 
 fn overview(map: &Map, evidence: &Evidence) -> Value {
@@ -242,6 +435,82 @@ fn item_line(map: &Map, evidence: &Evidence, id: &str) -> Value {
         "kind": item.map(|i| i.kind.clone()),
         "record": evidence.phrase(id),
     })
+}
+
+fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, Vec<Value>) {
+    let index = source_index_path(workspace.root());
+    let Ok(files) = crate::retrieval::indexed_files(&index) else {
+        return (Vec::new(), Vec::new());
+    };
+    let rows = map.scope.get(slug).cloned().unwrap_or_default();
+    let mut scoped_paths = std::collections::BTreeSet::new();
+    let mut cut_paths = std::collections::BTreeSet::new();
+    for row in &rows {
+        let path = map
+            .file(&row.reference)
+            .map(|f| f.path.clone())
+            .or_else(|| {
+                map.item(&row.reference)
+                    .and_then(|i| i.file.as_deref())
+                    .and_then(|f| map.file(f))
+                    .map(|f| f.path.clone())
+            });
+        if let Some(path) = path {
+            if row.state == "cut" {
+                cut_paths.insert(path);
+            } else {
+                scoped_paths.insert(path);
+            }
+        }
+    }
+    let parent = |path: &str| {
+        Path::new(path)
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let stem = |path: &str| {
+        Path::new(path)
+            .with_extension("")
+            .to_string_lossy()
+            .into_owned()
+    };
+    let folders: std::collections::BTreeSet<String> =
+        scoped_paths.iter().map(|p| parent(p)).collect();
+    let readable = |f: &crate::retrieval::IndexedFile| {
+        matches!(f.source_kind.as_str(), "text" | "pdf")
+            && f.index_status == "indexed"
+            && f.has_text
+            && !page_code(&f.path)
+    };
+    let beside = files
+        .iter()
+        .filter(|f| readable(f) && folders.contains(&parent(&f.path)))
+        .filter(|f| !scoped_paths.contains(&f.path) && !cut_paths.contains(&f.path))
+        .filter(|f| !scoped_paths.iter().any(|s| stem(s) == stem(&f.path)))
+        .map(|f| f.path.clone())
+        .collect::<Vec<_>>();
+    let titled: BTreeMap<String, (String, usize)> = files
+        .iter()
+        .filter(|f| readable(f) && f.titled > 0)
+        .map(|f| (stem(&f.path), (f.path.clone(), f.titled)))
+        .collect();
+    let copies = scoped_paths
+        .iter()
+        .filter(|path| {
+            !map.items.iter().any(|i| {
+                i.origin == "extracted"
+                    && i.file.as_deref().and_then(|f| map.file(f)).is_some_and(|f| &f.path == *path)
+            })
+        })
+        .filter_map(|path| {
+            titled
+                .get(&stem(path))
+                .filter(|(copy, _)| copy != path)
+                .map(|(copy, sections)| json!({"in_scope": path, "copy": copy, "sections": sections}))
+        })
+        .collect::<Vec<_>>();
+    (beside, copies)
 }
 
 fn target_view(
@@ -329,6 +598,110 @@ fn target_view(
         "cuts": cuts,
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
     });
+    let weights = facts::weights(map, slug);
+    value["sections"] = json!(
+        weights
+            .iter()
+            .take(if full { usize::MAX } else { 60 })
+            .map(|w| {
+                let item = map.item(&w.id).expect("weighted sections are on the map");
+                let mut row = json!({
+                    "id": w.id,
+                    "title": item.title,
+                    w.unit: w.material,
+                    "listed_exercises": w.listed,
+                    "share_percent": w.share,
+                });
+                if map.uses.get(&w.id).is_none_or(Vec::is_empty) {
+                    let mut inside = Vec::new();
+                    map.descendants(&w.id, &mut inside);
+                    if !inside
+                        .iter()
+                        .any(|i| map.uses.get(i).is_some_and(|u| !u.is_empty()))
+                    {
+                        row["no_use_links"] = json!(true);
+                    }
+                }
+                row
+            })
+            .collect::<Vec<_>>()
+    );
+    value["sections_note"] = json!(
+        "A section's share of the test comes from the instructor's own material: half from its slides or pages, half from the listed exercises that sit in it or use it. Past papers give no weight. no_use_links marks a section that neither it nor anything inside it links to what it uses."
+    );
+    let (beside, copies) = folder_facts(workspace, map, slug);
+    if !beside.is_empty() {
+        value["beside_scope"] = json!({
+            "count": beside.len(),
+            "files": beside.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
+            "note": "Readable files in the same folders as the scope that are neither in it nor cut. Leaving one out is a cut nobody named: put each in, or cut it with its content and reason.",
+        });
+    }
+    if !copies.is_empty() {
+        value["copies_with_sections"] = json!({
+            "files": copies,
+            "note": "Files in scope that have no sections of their own, beside a copy whose headings the runtime read. Use the copy, so its sections come from the file.",
+        });
+    }
+    let to_agree = cuts_to_agree(map, &scoped);
+    if !to_agree.is_empty() {
+        value["cuts_to_agree"] = json!({
+            "groups": to_agree,
+            "note": "Each cut the learner has not agreed, grouped by its reason, with the headings of what it takes out. Ask about a cut by these topics, not by a count of files: a topic that no in-scope item teaches is lost with it.",
+        });
+    }
+    let assumed = target
+        .hours
+        .is_none()
+        .then(|| days_left(target.at.as_deref(), today()).filter(|d| *d > 0))
+        .flatten()
+        .map(|days| days.min(HOURS_AT_MOST));
+    if let Some(hours) = assumed {
+        value["hours_default"] = json!({
+            "hours": hours,
+            "note": "No hours from the learner, so plan for these: one hour a day from today to the day before the test, at most twelve. Leave hours unwritten and ask the learner for theirs; time_check holds the plan to these until they answer.",
+        });
+    }
+    if !blocks.is_empty() {
+        let (per_task, short) = short_blocks(map, evidence, slug);
+        let planned_minutes: i64 = blocks
+            .iter()
+            .filter(|b| b.done.is_none())
+            .filter_map(|b| b.minutes)
+            .sum();
+        let hours_minutes = target
+            .hours
+            .map(|h| (h * 60.0).round() as i64)
+            .or(assumed.map(|h| h * 60));
+        value["time_check"] = json!({
+            "minutes_a_task": per_task,
+            "from": if evidence.pace().is_some() { "the learner's pace, plus a third for marking and repair" } else { "eight minutes, plus a third for marking and repair, as the record has no pace yet" },
+            "planned_minutes": planned_minutes,
+            "hours_minutes": hours_minutes,
+            "hours_from": if target.hours.is_some() { "the learner" } else if assumed.is_some() { "hours_default, until the learner gives theirs" } else { "nothing: no hours and no date" },
+            "over_by_minutes": hours_minutes.map(|h| planned_minutes - h).filter(|over| *over > 0),
+            "blocks_short": short,
+            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or cut tasks a larger problem already carries, then your own drills, then cut by content. planned_minutes must fit hours_minutes: over_by_minutes must be absent.",
+        });
+        let (left, drills) = listed_not_set(map, slug);
+        if !left.is_empty() {
+            let listed = if full { usize::MAX } else { LISTED };
+            value["time_check"]["listed_not_set"] = json!({
+                "count": left.len(),
+                "exercises": left.iter().take(listed).map(|id| item_line(map, evidence, id)).collect::<Vec<_>>(),
+                "drills_set": drills,
+                "note": "Listed exercises in scope that no block sets and no listed exercise or past question carries. The instructor's listed exercises come before your own drills: set each one, in a drill's place when time is short, or cut it by name. A drill takes a block's minutes only once listed_not_set is absent.",
+            });
+        }
+    }
+    match evidence.pace() {
+        Some((minutes, answers)) => {
+            value["pace"] = json!({"minutes_per_answer": minutes, "from_gaps": answers, "note": "the median time between this learner's marked answers, from the record"});
+        }
+        None => {
+            value["pace"] = json!({"minutes_per_answer": null, "note": "too few marked answers in the record to know this learner's pace yet"});
+        }
+    }
     let listed = if full { usize::MAX } else { LISTED };
     value["never_asked"] = json!(
         never
@@ -357,6 +730,7 @@ fn target_view(
                 "title": item.title,
                 "kind": item.kind,
                 "origin": item.origin,
+                "knowledge_type": item.knowledge_type,
                 "parent": item.parent,
                 "file": item.file.as_deref().and_then(|f| map.file(f)).map(|f| f.path.clone()),
                 "anchor_start": item.start,
@@ -464,6 +838,7 @@ fn item_view(
         "title": item.title,
         "kind": item.kind,
         "origin": item.origin,
+        "knowledge_type": item.knowledge_type,
         "file": item.file.as_deref().and_then(|f| map.file(f)).map(|f| f.path.clone()),
         "anchor_start": item.start,
         "anchor_end": item.end,
@@ -547,7 +922,7 @@ fn reach(
     });
     Ok(json!({
         "reach": rows,
-        "note": "For each candidate, the items it uses (its use links and the items inside it): how many were never asked, have no blank-page pass, or are due. Counts only, sorted by their sum; nothing is weighted and nothing passes along a link.",
+        "note": "For each candidate: inside is how many items it holds; uses is how many items outside it are linked as used by it or by the items inside it, and of those, how many were never asked, have no blank-page pass, or are due. Counts only, sorted by their sum; nothing is weighted and nothing passes along a link.",
     }))
 }
 
@@ -734,6 +1109,23 @@ pub(crate) fn scoped_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<
         return Default::default();
     };
     map.in_scope(slug).items.into_iter().collect()
+}
+
+pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
+    let Ok(Some(workspace)) = Workspace::discover(root) else {
+        return Default::default();
+    };
+    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
+        return Default::default();
+    };
+    let Ok(map) = Map::load(&store.conn) else {
+        return Default::default();
+    };
+    map.in_scope(slug)
+        .items
+        .into_iter()
+        .filter(|id| map.is_leaf(id))
+        .collect()
 }
 
 pub(crate) fn item_known(workspace_root: &Path, id: &str) -> bool {

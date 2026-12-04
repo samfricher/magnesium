@@ -800,7 +800,8 @@ fn served_papers_build_asks_when_and_where_the_learner_will_practise() {
     let write = format!("Write the answer with course_map write facts sessions. {line_form}");
     let papers = served("papers");
     for required in [
-        "Also ask when and where they will practise, and what they will do if they miss a session. Suggest a default that fits their hours and commitments. They may take it or skip the question.",
+        "Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question.",
+        "Never write hours yourself, and when they give none, give none in the brief",
         write.as_str(),
     ] {
         assert!(papers.contains(required), "{host}/papers: {required}");
