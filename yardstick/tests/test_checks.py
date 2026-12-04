@@ -87,13 +87,17 @@ class Scenes(unittest.TestCase):
         none = check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [turn("x", None, ["mcp__m__reply"])], FakeAdapter(), None)
         self.assertTrue(none["pass"])
 
-    def test_the_turn_path_allows_its_one_turn_call_and_reads_checks_from_the_record(self):
+    def test_the_turn_path_allows_its_turn_calls_and_reads_checks_from_the_record(self):
         turn_path = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
         tools = ["mcp__plugin_magnesium_magnesium__turn"]
         one = dict(turn("Pick up: Var(F)?", None, tools), tools_before_text=1)
         self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [one], turn_path, None)["pass"])
         read_first = dict(turn("Pick up.", None, ["Read"] + tools), tools_before_text=2)
         self.assertFalse(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [read_first], turn_path, None)["pass"])
+        amended = dict(turn("Pick up: Var(F)?", None, tools + tools), tools_before_text=2)
+        self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [amended], turn_path, None)["pass"])
+        looked_up = dict(turn("Pick up.", None, tools + ["mcp__plugin_magnesium_magnesium__record"]), tools_before_text=2)
+        self.assertFalse(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [looked_up], turn_path, None)["pass"])
         after_words = dict(turn("Pick up.", None, tools + ["Agent"]), tools_before_text=1)
         self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [after_words], turn_path, None)["pass"])
         asked = {"lesson": {"open_task": {"text": "t1 (geometric-mean)", "items": ["geometric-mean"]}}, "due": ["geometric-mean"]}

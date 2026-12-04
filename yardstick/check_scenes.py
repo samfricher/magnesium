@@ -111,7 +111,7 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         allowed = None if most is None else most + exempt
         return {"kind": kind, "how": "recorded" if most is None else "mechanical", "pass": None if most is None else len(before) <= allowed,
                 "fact": f"{len(before)} tool calls before the reply ({len(runtime)} Magnesium, {back:,} characters back), {len(tools)} in the turn"
-                        + ("" if most is None else f"; at most {allowed} allowed" + (" (the turn call itself)" if exempt else "")),
+                        + ("" if most is None else f"; at most {allowed} allowed" + (f" (with the {exempt} turn call{'s' if exempt > 1 else ''} that record the message)" if exempt else "")),
                 "tool_calls": len(before), "runtime_calls": len(runtime), "chars_before_reply": back, "turn_calls": len(tools), "tools": tools}
     if kind == "stated_due_checks":
         stated = rule.get("stated") or {}

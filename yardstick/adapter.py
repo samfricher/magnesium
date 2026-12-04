@@ -656,7 +656,7 @@ class TurnAdapter(Today):
         return message if message.lstrip().startswith("/magnesium:") else f"/magnesium:learn {message}"
 
     def exempt_before_reply(self, before: list[str]) -> int:
-        return 1 if any(self.is_record_tool(t) for t in before) else 0
+        return sum(1 for t in before if self.is_record_tool(t))
 
     def tutor_text(self, tool: str, tool_input: dict) -> str | None:
         return None
