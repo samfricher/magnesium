@@ -308,6 +308,12 @@ fn handle(
         }
         HookEvent::UserPromptSubmit => {
             let prompt = input.prompt.as_deref().expect("validated prompt");
+            if adapter::native_capture::from_claude_code(prompt) {
+                return Ok(Some(additional_context(
+                    event,
+                    adapter::FROM_CLAUDE_CODE.to_owned(),
+                )));
+            }
             if !crate::mcp::catalog::window_surface() {
                 adapter::open_terminal_lesson(&input.cwd, host, prompt)?;
             }
