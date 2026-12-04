@@ -34,7 +34,7 @@ When the learner names a test or goal, or asks to re-plan, the plan is built out
 - when and where they practise;
 - what they have already agreed or refused.
 
-First ask only what their message and the folder do not show, each with a default they can skip. Never invent hours.
+Start it at once with what you know; never wait for answers first. In the same reply, ask only what their message and the folder do not show, each with a default they can skip, and when they asked to learn something, teach it while the plan is built. Never invent hours. A plan waiting on questions costs the sitting it was meant to shape.
 
 When the agent returns:
 1. Ask the questions its report lists: each cut, by the topics it takes out, and each assumed fact.
