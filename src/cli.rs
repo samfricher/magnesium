@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command as ClapCommand, value_parser};
 
-const PUBLIC_COMMANDS: [(&str, &str); 14] = [
+const PUBLIC_COMMANDS: [(&str, &str); 15] = [
     ("init", "Initialize Magnesium in a workspace"),
     (
         "update",
@@ -28,6 +28,10 @@ const PUBLIC_COMMANDS: [(&str, &str); 14] = [
     (
         "map",
         "Show the course map for a test or goal: every item in scope, what each uses, and what was never asked",
+    ),
+    (
+        "schedule",
+        "Show the ask-again list for a test or goal: what is due, each item's estimate, and the ranking by gain per minute",
     ),
     (
         "closing",
@@ -124,6 +128,26 @@ pub(crate) fn command() -> ClapCommand {
                         Arg::new("write-pages")
                             .long("write-pages")
                             .help("Write map.md and plan.md again from the map before printing")
+                            .action(ArgAction::SetTrue),
+                    )
+            } else if name == "schedule" {
+                subcommand
+                    .arg(
+                        Arg::new("target")
+                            .long("target")
+                            .value_name("TARGET")
+                            .help("The test or goal, by its folder name under Study/; without it, the one the last turn used"),
+                    )
+                    .arg(
+                        Arg::new("as-of")
+                            .long("as-of")
+                            .value_name("TIME")
+                            .help("Work the schedule out as it stood at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), from the record up to then"),
+                    )
+                    .arg(
+                        Arg::new("json")
+                            .long("json")
+                            .help("Print the schedule as JSON, with every item, instead of text")
                             .action(ArgAction::SetTrue),
                     )
             } else if name == "lesson" {

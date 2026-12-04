@@ -61,6 +61,11 @@ pub fn run() -> ExitCode {
             matches.get_flag("json"),
             matches.get_flag("write-pages"),
         ),
+        Some(("schedule", matches)) => record::print_schedule(
+            matches.get_one::<String>("target").map(String::as_str),
+            matches.get_one::<String>("as-of").map(String::as_str),
+            matches.get_flag("json"),
+        ),
         Some(("closing", matches)) => closing::print_closing(matches.get_flag("json")),
         Some(("searchable", matches)) => {
             let paths: Vec<PathBuf> = matches

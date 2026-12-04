@@ -248,6 +248,9 @@ fn load_answered(workspace: &Workspace) -> Result<Vec<Answered>, String> {
 }
 
 pub(crate) fn closing(workspace: &Workspace, now: i64) -> Result<Option<Closing>, String> {
+    if let Some(found) = crate::record::closing(workspace, now) {
+        return Ok(Some(found));
+    }
     let progress = crate::progress::record(workspace, now)?;
     if progress["upgrade_needed"] == true {
         return Ok(None);

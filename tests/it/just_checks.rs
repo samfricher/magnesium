@@ -98,11 +98,11 @@ fn three_checks_due(e: &TestEnvironment) {
 }
 
 #[test]
-fn the_plugin_command_poses_the_due_checks_alone_and_the_last_answer_ends_the_sitting() {
+fn asking_for_just_the_checks_poses_the_due_checks_alone_and_the_last_answer_ends_the_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
 
-    let notice = prompt(&e, "p-1", "/magnesium:checks");
+    let notice = prompt(&e, "p-1", "just the checks");
     assert!(
         notice.contains(" Sitting of quick checks alone: 3 left."),
         "{notice}"
@@ -250,7 +250,7 @@ fn alone_rows(e: &TestEnvironment) -> i64 {
 fn asking_for_a_lesson_part_way_makes_it_an_ordinary_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
-    prompt(&e, "p-1", "/magnesium:checks");
+    prompt(&e, "p-1", "just the checks");
     let event = event_of(&prompt(&e, "p-2", "-5"));
     answer(&e, "right", &event, LABELS[0], "right");
     stop(&e, "p-2", "Right. Quick check 2: what are its units?");
@@ -289,7 +289,7 @@ fn asking_for_a_lesson_part_way_makes_it_an_ordinary_sitting() {
 fn a_second_conversation_in_the_folder_goes_on_as_in_any_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
-    let notice = prompt(&e, "p-1", "/magnesium:checks");
+    let notice = prompt(&e, "p-1", "just the checks");
     assert!(notice.contains("quick checks alone: 3 left"), "{notice}");
     let notice = prompt_in(&e, "conv-2", "q-1", "teach me the slope");
     assert!(!notice.contains("quick checks alone"), "{notice}");

@@ -135,6 +135,39 @@ pub(crate) struct TurnRequest {
         description = "Only from the marker agent, alone: an answer id with no items shows the task and the answer to mark; with items, its own marks for that answer."
     )]
     pub(crate) second_mark: Option<SecondMark>,
+    #[serde(default)]
+    #[schemars(
+        description = "true when the learner ends this sitting, such as \"done for now\". Send opening with it."
+    )]
+    pub(crate) end_sitting: bool,
+    #[serde(default)]
+    #[schemars(
+        description = "true when the learner asks for only the checks that are due, such as /magnesium:checks or \"just the checks\". The result's checks then list every due check for the whole sitting."
+    )]
+    pub(crate) just_checks: bool,
+    #[serde(default)]
+    #[schemars(
+        description = "With end_sitting: the next sitting's opening tasks, written now so each key exists before the answer. One per item due at the next sitting: those this sitting did not reach and those missed today. A task may carry several due items; pose each whole."
+    )]
+    pub(crate) opening: Vec<Opening>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Opening {
+    #[serde(rename = "ref")]
+    #[schemars(
+        description = "The task's own reference: a listed exercise's number, a drill's id, or a short name."
+    )]
+    pub(crate) reference: String,
+    #[schemars(description = "The items it asks the learner to use, by item id.")]
+    pub(crate) items: Vec<String>,
+    #[schemars(description = "The task exactly as it will be posed.")]
+    pub(crate) text: String,
+    #[schemars(
+        description = "Its answer: each step and the result, enough to mark every item against."
+    )]
+    pub(crate) key: String,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -568,6 +601,32 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
     {
         return Err("turn: a correction names the answer id and the item".into());
     }
+    if !request.opening.is_empty() && !request.end_sitting {
+        return Err(
+            "turn: opening tasks are written with end_sitting, when the learner ends the sitting"
+                .into(),
+        );
+    }
+    if request.opening.len() > 12 {
+        return Err("turn: at most 12 opening tasks".into());
+    }
+    for opening in &request.opening {
+        if opening.reference.trim().is_empty() || opening.items.is_empty() {
+            return Err("turn: an opening task has a ref and the items it asks".into());
+        }
+        if opening.text.trim().is_empty() || opening.key.trim().is_empty() {
+            return Err(format!(
+                "turn: opening task {} needs its text and its key",
+                opening.reference
+            ));
+        }
+        if opening.text.len() > 2000 || opening.key.len() > 4000 {
+            return Err(format!(
+                "turn: opening task {} is longer than a task (2000 bytes) or its key longer than 4000",
+                opening.reference
+            ));
+        }
+    }
     if let Some(answer) = &request.answer {
         if answer.items.is_empty() {
             return Err(NAME_ITEMS.into());
@@ -839,6 +898,28 @@ pub(crate) fn write(
         .iter()
         .map(|correction| apply_correction(&tx, correction, turn_no, now_ms))
         .collect::<Result<Vec<_>, _>>()?;
+    if request.end_sitting {
+        tx.execute(
+            "INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?1, ?2)",
+            params![turn_no, now_ms],
+        )
+        .map_err(fail)?;
+        for opening in &request.opening {
+            tx.execute(
+                "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    turn_no,
+                    target,
+                    opening.reference.trim(),
+                    serde_json::to_string(&opening.items).map_err(fail)?,
+                    opening.text.trim(),
+                    opening.key.trim(),
+                    now_ms
+                ],
+            )
+            .map_err(fail)?;
+        }
+    }
     tx.commit().map_err(fail)?;
     Ok(Committed {
         corrected,
@@ -1182,6 +1263,8 @@ pub(crate) fn commit(
             && request.reply.is_none()
             && request.leave.is_empty()
             && request.correct.is_empty()
+            && !request.end_sitting
+            && !request.just_checks
             && request.answers_only.is_none()
             && request.learner_text.is_none()
             && request.ticket.is_none();
@@ -1257,11 +1340,20 @@ pub(crate) fn commit(
                 .push(format!("{item} was not cut from the plan: {error}"));
         }
     }
-    Ok(facts::result(
-        &conn,
-        view.as_ref(),
-        &thread,
-        &committed,
-        now_ms,
-    ))
+    let mut closing = None;
+    if request.end_sitting {
+        match crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms) {
+            Ok((_, shown)) => closing = Some(shown.is_some()),
+            Err(error) => committed.warnings.push(format!(
+                "the sitting's summary for the learner was not made: {error}"
+            )),
+        }
+    }
+    let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, now_ms);
+    if closing == Some(true) {
+        out["closing"] = json!(
+            "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line."
+        );
+    }
+    Ok(out)
 }

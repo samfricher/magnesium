@@ -1,4 +1,5 @@
 use crate::support::{TestEnvironment, run_hook_off, v2};
+use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -179,4 +180,131 @@ fn ordinary_text_in_a_session_never_turned_on_is_not_recorded() {
     assert_eq!(v2::count(&e, "learning_events"), 0);
     assert_eq!(v2::count(&e, "host_bindings"), 0);
     assert!(!e.workspace.join(".magnesium/record.sqlite").exists());
+}
+
+#[test]
+fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_closes_on_the_record() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What would you like to study?");
+    let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let day = chrono::Local
+        .timestamp_millis_opt(earlier)
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let conn = record(&e);
+        for (n, item) in ["sign-of-b", "units-of-a-rate"].iter().enumerate() {
+            let at = earlier + n as i64 * 60_000;
+            conn.execute(
+                "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
+                rusqlite::params![format!("earlier-{n}"), at, day],
+            )
+            .unwrap();
+            let turn_no = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day) VALUES(?1, ?2, 'practice', 'as_source', 'none', ?3, ?4)",
+                rusqlite::params![format!("earlier-a-{n}"), turn_no, at, day],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?1, ?2, 'wrong', 'missed', 'wrong')",
+                rusqlite::params![conn.last_insert_rowid(), item],
+            )
+            .unwrap();
+        }
+    }
+
+    let notice = prompt(&e, "p1", "/magnesium:checks");
+    assert!(notice.contains("call turn once"), "{notice}");
+    assert!(
+        notice.contains("send just_checks with this turn"),
+        "{notice}"
+    );
+    assert!(!notice.contains("quick checks"), "{notice}");
+    let opened = turn(&e, json!({"message": "talk", "just_checks": true}));
+    let checks = opened["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(checks.starts_with("Just the checks: 2 due"), "{checks}");
+    assert!(
+        checks.contains("sign-of-b") && checks.contains("units-of-a-rate"),
+        "{checks}"
+    );
+    assert!(!checks.contains("Not this sitting"), "{checks}");
+    assert!(
+        !opened.to_string().contains("Ask-again list:"),
+        "one list, not two: {opened}"
+    );
+    let refused = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "learning_step",
+        json!({"schema": "learner-model/v2", "action": "just_checks"}),
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("records with turn")
+            || String::from_utf8_lossy(&refused.stderr).contains("records with turn"),
+        "{refused:?}"
+    );
+    stop(&e, "p1", "Quick check 1: what is b in 3x² − 5x + 1 = 0?");
+
+    prompt(&e, "p2", "-5, sure");
+    let answered = turn(
+        &e,
+        json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "posed": "new_setting", "confidence": "sure", "source": "closed"}}),
+    );
+    let answer = answered["second_marking"]["answer"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    v2::tool(
+        &e,
+        "claude",
+        "marker",
+        "turn",
+        json!({"second_mark": {"answer": answer, "items": [{"item": "sign-of-b", "mark": "right"}]}}),
+    );
+    stop(
+        &e,
+        "p2",
+        "Right. Quick check 2: what are the units of a rate?",
+    );
+
+    prompt(&e, "p3", "skip it, I'm done");
+    let ended = turn(&e, json!({"message": "talk", "end_sitting": true}));
+    assert!(
+        ended["sitting_ended"]
+            .as_str()
+            .unwrap()
+            .contains("units-of-a-rate"),
+        "{ended}"
+    );
+    assert!(
+        ended["closing"]
+            .as_str()
+            .unwrap()
+            .contains("Do not say it yourself"),
+        "{ended}"
+    );
+    let input = json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": "p3", "stop_hook_active": false, "last_assistant_message": "Good place to stop."});
+    let output = run_hook_off(&e, "stop", input);
+    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let lines = shown["systemMessage"].as_str().unwrap();
+    assert!(
+        lines.starts_with("Earned today: a pass on sign-of-b."),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("Can count from tomorrow: sign-of-b."),
+        "{lines}"
+    );
 }

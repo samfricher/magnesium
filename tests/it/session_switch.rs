@@ -183,7 +183,7 @@ fn the_other_study_commands_turn_a_session_on_too() {
         (
             "checks",
             "/magnesium:checks",
-            "Magnesium is on in this session",
+            "A lesson is active: call turn once for this learner message, before you reply, and read what it returns. The learner asks for just the checks that are due: send just_checks",
         ),
     ] {
         let on = printed(&run_hook_off(

@@ -246,6 +246,15 @@ pub(crate) fn dispatch_with_host(
     let caller = native_host
         .clone()
         .or_else(|| host::process_host_identity().map(|host| host_context(&host)));
+    if operation == "learning_step"
+        && (crate::closing::is_end_request(&request) || crate::just_checks::is_request(&request))
+        && !crate::mcp::catalog::window_surface()
+        && let Some(host) = caller.as_ref()
+        && let Ok(Some(workspace)) = Workspace::discover(cwd)
+        && crate::record::thread_uses_turn(&workspace, host)
+    {
+        return Err(crate::record::RECORDED_BY_TURN.into());
+    }
     if operation == "learning_step" && crate::closing::is_end_request(&request) {
         return crate::closing::end_from_tool(cwd, caller.as_ref());
     }
@@ -996,6 +1005,7 @@ fn fit(mut state: String, mut clauses: Vec<(Clause, Cow<'static, str>)>, limit: 
 }
 const CLAUDE_LESSON_GUIDANCE: &str =
     " A lesson is active: interpret this learner turn with learning_step.";
+const JUST_CHECKS_BY_TURN: &str = " The learner asks for just the checks that are due: send just_checks with this turn and pose only what its checks list.";
 const TURN_GUIDANCE: &str = " A lesson is active: call turn once for this learner message, before you reply, and read what it returns.";
 const CLAUDE_RELOAD_GUIDANCE: &str = " After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md and load the current stage's instructions first.";
 const CLAUDE_START_GUIDANCE: &str = " Magnesium is on in this session and no lesson is open here: when the learner wants to study, start or resume one as the instructions say. For practice papers for an exam, the learner types /magnesium:papers.";
@@ -1033,6 +1043,8 @@ pub(crate) fn host_user_prompt_submit(
         occurred_at_ms: None,
     };
     let (_, active) = store.binding(&context).map_err(|e| e.to_string())?;
+    let by_turn = !crate::mcp::catalog::window_surface()
+        && crate::record::thread_uses_turn(&workspace, &context);
     let mut sitting_begins = false;
     if let Ok(mut sittings) = crate::sittings::Sittings::open(&workspace) {
         let now = crate::sittings::now_ms();
@@ -1040,18 +1052,19 @@ pub(crate) fn host_user_prompt_submit(
             .note_learner_message(&workspace, now)
             .unwrap_or(false);
         let _ = sittings.reopen();
-        if crate::just_checks::asked_in_words(text) {
+        if !by_turn && crate::just_checks::asked_in_words(text) {
             let _ = sittings.ask_checks_only(&workspace, Some(&context.host_thread_id), now);
         }
     }
-    let mut sitting = crate::sittings::notice_clause(&workspace, Some(&context.host_thread_id));
+    let mut sitting = if by_turn {
+        crate::just_checks::asked_in_words(text).then(|| JUST_CHECKS_BY_TURN.to_owned())
+    } else {
+        crate::sittings::notice_clause(&workspace, Some(&context.host_thread_id))
+    };
     if sitting_begins && let Some(map) = crate::course_map::notice_clause(&workspace) {
         sitting = Some(sitting.unwrap_or_default() + &map);
     }
-    if !crate::mcp::catalog::window_surface()
-        && crate::record::thread_uses_turn(&workspace, &context)
-        && let Some(task) = crate::record::open_task_line(&workspace)
-    {
+    if by_turn && let Some(task) = crate::record::open_task_line(&workspace) {
         sitting = Some(task + &sitting.unwrap_or_default());
     }
     if !active {
@@ -1308,7 +1321,7 @@ pub(crate) fn host_response_stop_with_delivery(
     }
     Ok(())
 }
-const LESSON_COMMANDS: [&str; 2] = ["/magnesium:learn", "/magnesium:papers"];
+const LESSON_COMMANDS: [&str; 3] = ["/magnesium:learn", "/magnesium:papers", "/magnesium:checks"];
 pub(crate) fn open_terminal_lesson(
     cwd: &Path,
     host: &HostIdentity,

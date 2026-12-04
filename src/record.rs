@@ -1,4 +1,5 @@
 mod facts;
+mod schedule;
 mod search;
 pub(crate) mod store;
 mod turn;
@@ -56,7 +57,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         return None;
     }
     let view = crate::course_map::record_view(workspace);
-    let lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms);
+    let lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms, true);
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -117,7 +118,22 @@ pub(crate) fn open_lesson(
     turn::bind(learner, host, &request_id)
 }
 
-pub(crate) const RECORDED_BY_TURN: &str = "This conversation records with turn: send this learner message's answer, marks, help and the task your reply sets in one turn call, before you reply. learning_step here only ends a sitting or asks for just the checks.";
+pub(crate) const RECORDED_BY_TURN: &str = "This conversation records with turn: send this learner message's answer, marks, help and the task your reply sets in one turn call, before you reply. To end the sitting or take just the checks, send end_sitting or just_checks with that turn; learning_step is not used here.";
+
+pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
+    let conn = store::open_read(workspace).ok()??;
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
+            [now_ms],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()?
+        .flatten();
+    let view = crate::course_map::record_view(workspace);
+    schedule::closing(&conn, view.as_ref(), target.as_deref(), now_ms)
+}
 
 pub(crate) fn records_by_turn(request: &Value) -> bool {
     [
@@ -129,4 +145,60 @@ pub(crate) fn records_by_turn(request: &Value) -> bool {
     ]
     .iter()
     .any(|field| request.get(*field).is_some_and(|v| !v.is_null()))
+}
+
+pub(crate) fn print_schedule(
+    target: Option<&str>,
+    as_of: Option<&str>,
+    as_json: bool,
+) -> std::process::ExitCode {
+    let result = (|| -> Result<Value, String> {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let workspace = workspace_at(&cwd)?;
+        let now_ms = match as_of {
+            Some(text) => chrono::DateTime::parse_from_rfc3339(text)
+                .map_err(|e| format!("--as-of {text}: {e}"))?
+                .timestamp_millis(),
+            None => crate::learner::store::now_ms(),
+        };
+        let Some(conn) = store::open_read(&workspace)? else {
+            return Ok(serde_json::json!({"record": "none"}));
+        };
+        let target = match target {
+            Some(slug) => Some(slug.to_owned()),
+            None => conn
+                .query_row(
+                    "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
+                    [now_ms],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()
+                .map_err(store::fail)?
+                .flatten(),
+        };
+        let view = crate::course_map::record_view(&workspace);
+        Ok(schedule::to_json(
+            &conn,
+            view.as_ref(),
+            target.as_deref(),
+            now_ms,
+        ))
+    })();
+    match result {
+        Ok(value) if as_json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        Ok(value) => {
+            println!("{}", schedule::text(&value));
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium schedule: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
