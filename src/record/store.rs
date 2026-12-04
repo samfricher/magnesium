@@ -187,6 +187,30 @@ WHEN OLD.outcome <> 'awaiting_second' OR NEW.outcome NOT IN ('pass','disputed')
   OR NEW.turn_no IS NOT OLD.turn_no OR NEW.note IS NOT OLD.note OR NEW.at_ms IS NOT OLD.at_ms
 BEGIN SELECT RAISE(ABORT, 'a correction is written once; only a second marking settles it'); END;
 
+CREATE TABLE IF NOT EXISTS sitting_ends(
+  turn_no INTEGER PRIMARY KEY REFERENCES turns(turn_no),
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS sitting_ends_kept BEFORE DELETE ON sitting_ends
+BEGIN SELECT RAISE(ABORT, 'the record keeps every sitting end'); END;
+CREATE TRIGGER IF NOT EXISTS sitting_ends_written_once BEFORE UPDATE ON sitting_ends
+BEGIN SELECT RAISE(ABORT, 'a sitting end is written once'); END;
+
+CREATE TABLE IF NOT EXISTS openings(
+  opening_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  target TEXT,
+  ref TEXT NOT NULL,
+  items_json TEXT NOT NULL CHECK (json_valid(items_json) AND json_type(items_json) = 'array'),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  key TEXT NOT NULL CHECK (length(trim(key)) > 0),
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS openings_kept BEFORE DELETE ON openings
+BEGIN SELECT RAISE(ABORT, 'the record keeps every opening task'); END;
+CREATE TRIGGER IF NOT EXISTS openings_written_once BEFORE UPDATE ON openings
+BEGIN SELECT RAISE(ABORT, 'an opening task is written once'); END;
+
 CREATE VIEW IF NOT EXISTS marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
        coalesce(c.mark, i.mark) AS mark, coalesce(c.outcome, i.outcome) AS outcome,

@@ -271,7 +271,7 @@ fn with_no_course_map_the_tutor_names_items_itself() {
     assert!(check(Some(&empty)).is_ok());
     assert!(check(Some(&mapped)).is_err());
     let conn = store::in_memory().unwrap();
-    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon());
+    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon(), true);
     assert!(lines.iter().any(|line| line == super::facts::OWN_IDS));
 }
 
@@ -402,4 +402,208 @@ fn a_wrong_mark_corrected_to_right_waits_for_a_second_marking_or_meets_the_one_g
         noon() + 2 * MINUTE,
     );
     assert_eq!(agreed.corrected[0].outcome.outcome, "missed");
+}
+
+fn wrong(item: &str) -> Value {
+    json!({"message": "answer", "answer": {"items": [{"item": item, "mark": "wrong"}], "help": "none"}})
+}
+
+fn target(
+    test_in_days: i64,
+    minutes: Option<i64>,
+    tasks: Vec<(&str, Vec<&str>)>,
+) -> crate::course_map::RecordTarget {
+    let test = crate::sittings::local_day(noon()) + chrono::Duration::days(test_in_days);
+    crate::course_map::RecordTarget {
+        slug: "m".into(),
+        label: "Midterm".into(),
+        at: Some(format!("{test} 09:00")),
+        next_block: minutes.map(|_| (1, "Block one".into())),
+        next_minutes: minutes,
+        next_tasks: tasks
+            .into_iter()
+            .map(|(t, covers)| {
+                (
+                    t.to_owned(),
+                    covers.into_iter().map(str::to_owned).collect(),
+                )
+            })
+            .collect(),
+        hours: None,
+        cut: Default::default(),
+    }
+}
+
+fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str) {
+    *n += 1;
+    say(
+        conn,
+        *n,
+        json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": posed}}}),
+        at,
+    );
+    *n += 1;
+    let answered = say(conn, *n, right(item), at + MINUTE);
+    let answer = answered.answer.as_ref().unwrap().0.clone();
+    second(conn, &answer, item, turn::Mark::Right, at + 2 * MINUTE);
+}
+
+#[test]
+fn with_three_days_left_and_thirty_items_due_the_opener_fits_its_minutes_and_names_the_rest() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    for i in 0..30 {
+        let item = format!("i{i:02}");
+        let at = noon() + i * 9 * MINUTE;
+        n += 1;
+        say(&mut conn, n, set(&item, &format!("d{i}")), at);
+        n += 1;
+        say(&mut conn, n, wrong(&item), at + MINUTE);
+    }
+    let now = noon() + DAY;
+    let goal = target(
+        4,
+        Some(60),
+        vec![
+            ("task.d1", vec!["task.d1", "i00", "i01"]),
+            ("task.d2", vec!["task.d2", "i02"]),
+        ],
+    );
+    let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
+    assert_eq!(schedule.due().len(), 30);
+    let sitting = schedule.sitting(Some(&goal), None, super::schedule::pace(&conn, now), false);
+    assert_eq!((sitting.minutes, sitting.check_minutes), (60, 20));
+    assert_eq!(sitting.carried.len(), 3, "{:?}", sitting.carried);
+    assert_eq!(sitting.checks.len(), 1, "{:?}", sitting.checks);
+    assert_eq!(sitting.later.len(), 26);
+    let lines = super::schedule::sitting_lines(&conn, None, Some("m"), now, now, false);
+    assert!(
+        lines.iter().any(|l| l.starts_with("Not this sitting")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_due_item_answered_inside_a_larger_task_earns_its_pass_with_no_question_of_its_own() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    let before = super::schedule::compute(&conn, None, noon() + DAY, noon() + DAY);
+    assert!(before.items["x"].due_on(before.today));
+    say(
+        &mut conn,
+        3,
+        json!({"message": "talk", "reply": {"task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
+        noon() + DAY,
+    );
+    let answered = say(
+        &mut conn,
+        4,
+        json!({"message": "answer", "answer": {"items": [{"item": "x", "mark": "right"}, {"item": "y", "mark": "partly"}], "help": "none"}}),
+        noon() + DAY + 9 * MINUTE,
+    );
+    let answer = answered.answer.as_ref().unwrap().0.clone();
+    second(
+        &mut conn,
+        &answer,
+        "x",
+        turn::Mark::Right,
+        noon() + DAY + 10 * MINUTE,
+    );
+    let after = super::schedule::compute(
+        &conn,
+        None,
+        noon() + DAY + 11 * MINUTE,
+        noon() + DAY + 11 * MINUTE,
+    );
+    let x = &after.items["x"];
+    assert_eq!(x.passes.len(), 1);
+    assert!(!x.due_on(after.today));
+    assert!(after.items["y"].on_list());
+}
+
+#[test]
+fn an_item_leaves_after_passes_on_three_days_one_of_them_in_a_new_setting() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    n += 2;
+    for day in 1..=3 {
+        pass_on(&mut conn, &mut n, "x", noon() + day * DAY, "as_source");
+    }
+    let now = noon() + 3 * DAY + 5 * MINUTE;
+    let three = super::schedule::compute(&conn, None, now, now);
+    assert_eq!(three.items["x"].passes.len(), 3);
+    assert!(three.items["x"].new_setting_needed);
+    assert!(three.items["x"].on_list());
+    assert!(
+        three.items["x"]
+            .estimate
+            .is_some_and(|p| p > 0.0 && p < 1.0)
+    );
+    pass_on(&mut conn, &mut n, "x", noon() + 6 * DAY, "new_setting");
+    let now = noon() + 6 * DAY + 5 * MINUTE;
+    let left = super::schedule::compute(&conn, None, now, now);
+    assert!(left.items["x"].left);
+    assert!(
+        super::schedule::status(&left.items["x"], left.today)
+            .unwrap()
+            .starts_with("off the ask-again list")
+    );
+}
+
+#[test]
+fn with_the_test_close_an_item_leaves_on_as_many_passes_as_the_days_allow() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 2;
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    let goal = target(2, None, vec![]);
+    let due =
+        super::schedule::compute(&conn, Some(&goal), noon() + 2 * MINUTE, noon() + 2 * MINUTE);
+    assert_eq!(
+        due.items["x"].due,
+        Some(due.today + chrono::Duration::days(1))
+    );
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
+    let now = noon() + DAY + 5 * MINUTE;
+    let after = super::schedule::compute(&conn, Some(&goal), now, now);
+    assert!(after.items["x"].left, "{:?}", after.items["x"]);
+}
+
+#[test]
+fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tasks() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    let refused: Result<TurnRequest, _> = serde_json::from_value(
+        json!({"message": "talk", "opening": [{"ref": "o1", "items": ["x"], "text": "Find it.", "key": "It is 4."}]}),
+    );
+    assert!(super::turn::check_shape(&refused.unwrap()).is_err());
+    let ended = say(
+        &mut conn,
+        3,
+        json!({"message": "talk", "end_sitting": true,
+               "opening": [{"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]}),
+        noon() + 2 * MINUTE,
+    );
+    let ended_result =
+        super::facts::result(&conn, None, "claude:lesson", &ended, noon() + 2 * MINUTE);
+    assert!(
+        ended_result["sitting_ended"]
+            .as_str()
+            .unwrap()
+            .contains("1 opening tasks kept"),
+        "{ended_result}"
+    );
+    let later = noon() + 40 * MINUTE;
+    let next = say(&mut conn, 4, json!({"message": "talk"}), later);
+    assert_eq!(super::facts::sitting_start(&conn, later), later);
+    let result = super::facts::result(&conn, None, "claude:lesson", &next, later);
+    let state = result["state"].to_string();
+    assert!(
+        state.contains("Find E(X) for the new die.") && state.contains("E(X) = 3.5"),
+        "{state}"
+    );
 }

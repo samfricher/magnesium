@@ -28,14 +28,15 @@ fn rows<T>(
 pub(crate) fn sitting_start(conn: &Connection, now_ms: i64) -> i64 {
     let times = rows(
         conn,
-        "SELECT at_ms FROM turns WHERE at_ms <= ?1 ORDER BY at_ms DESC LIMIT 2000",
+        "SELECT t.at_ms, EXISTS(SELECT 1 FROM sitting_ends e WHERE e.turn_no = t.turn_no)
+           FROM turns t WHERE t.at_ms <= ?1 ORDER BY t.at_ms DESC LIMIT 2000",
         [now_ms],
-        |r| r.get::<_, i64>(0),
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
     );
     let mut start = now_ms;
     let mut previous = now_ms;
-    for at in times {
-        if previous - at >= SITTING_GAP_MS {
+    for (at, ended) in times {
+        if previous - at >= SITTING_GAP_MS || (ended && at < now_ms) {
             break;
         }
         start = at;
@@ -319,6 +320,58 @@ fn target_line(view: Option<&RecordView>, target: Option<&str>, now_ms: i64) -> 
     Some(line)
 }
 
+fn opening_lines(conn: &Connection, since: i64) -> Vec<String> {
+    let Ok(Some((turn_no, at))) = conn
+        .query_row(
+            "SELECT turn_no, at_ms FROM sitting_ends WHERE at_ms < ?1 ORDER BY at_ms DESC LIMIT 1",
+            [since],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()
+    else {
+        return Vec::new();
+    };
+    let between: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM turns WHERE at_ms > ?1 AND at_ms < ?2",
+            params![at, since],
+            |r| r.get(0),
+        )
+        .unwrap_or(1);
+    if between > 0 {
+        return Vec::new();
+    }
+    let tasks = rows(
+        conn,
+        "SELECT ref, items_json, text, key FROM openings WHERE turn_no = ?1 ORDER BY opening_no",
+        [turn_no],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        },
+    );
+    if tasks.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!(
+        "Opening tasks, written when the last sitting ended ({}): pose them first, in order, each whole, and mark against its key.",
+        when(at, since)
+    )];
+    for (n, (reference, items, text, key)) in tasks.iter().enumerate() {
+        let items: Vec<String> = serde_json::from_str(items).unwrap_or_default();
+        lines.push(format!(
+            "{}. {reference} ({}): {text} Key: {key}",
+            n + 1,
+            items.join(", ")
+        ));
+    }
+    lines
+}
+
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
 
 pub(crate) fn state_lines(
@@ -326,6 +379,7 @@ pub(crate) fn state_lines(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
+    with_schedule: bool,
 ) -> Vec<String> {
     let since = sitting_start(conn, now_ms);
     let mut lines = Vec::new();
@@ -333,6 +387,7 @@ pub(crate) fn state_lines(
     if view.is_none_or(|v| v.items.is_empty()) {
         lines.push(OWN_IDS.into());
     }
+    lines.extend(opening_lines(conn, since));
     if let Some(task) = open_task(conn) {
         lines.push(format!("Open task: {task}."));
     }
@@ -364,6 +419,11 @@ pub(crate) fn state_lines(
         for item in worked {
             lines.push(format!("- {item}: {}", phrase(conn, &item, now_ms)));
         }
+    }
+    if with_schedule {
+        lines.extend(super::schedule::sitting_lines(
+            conn, view, target, since, now_ms, false,
+        ));
     }
     let aside = rows(
         conn,
@@ -459,10 +519,22 @@ pub(crate) fn result(
     if let Some(task) = open_task(conn) {
         out["open_task"] = json!(task);
     }
+    let found = committed
+        .target
+        .as_deref()
+        .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
+    let schedule = super::schedule::compute(conn, found, since, now_ms);
     let mut seen = BTreeSet::new();
     let mut items = serde_json::Map::new();
     for item in named.into_iter().filter(|i| seen.insert(i.clone())).take(4) {
         let mut text = phrase(conn, &item, now_ms);
+        if let Some(status) = schedule
+            .items
+            .get(&item)
+            .and_then(|plan| super::schedule::status(plan, schedule.today))
+        {
+            text = format!("{text}; {status}");
+        }
         if let Some(sitting) = this_sitting(conn, &item, since) {
             text = format!("{text}; {sitting}");
         }
@@ -487,14 +559,70 @@ pub(crate) fn result(
     if !settled.is_empty() {
         out["second_markings"] = json!(settled);
     }
+    if request.as_ref().is_some_and(|r| r.end_sitting) {
+        let kept: Vec<String> = rows(
+            conn,
+            "SELECT items_json FROM openings WHERE turn_no = ?1",
+            [committed.turn_no],
+            |r| r.get::<_, String>(0),
+        );
+        let covered: BTreeSet<String> = kept
+            .iter()
+            .flat_map(|items| serde_json::from_str::<Vec<String>>(items).unwrap_or_default())
+            .collect();
+        let tomorrow = schedule.today + chrono::Duration::days(1);
+        let missing: Vec<String> = schedule
+            .items
+            .values()
+            .filter(|p| p.on_list() && p.due.is_some_and(|d| d <= tomorrow))
+            .filter(|p| !covered.contains(&p.item))
+            .map(|p| p.item.clone())
+            .take(12)
+            .collect();
+        let mut text = format!(
+            "Sitting ended. {} opening tasks kept for the next sitting.",
+            kept.len()
+        );
+        if !missing.is_empty() {
+            text.push_str(&format!(
+                " Due then with no opening task, so the next sitting lists them to pose on the spot: {}.",
+                missing.join(", ")
+            ));
+        }
+        out["sitting_ended"] = json!(text);
+    }
     if committed.reported {
         out["learner"] = json!("no hook captured this message; it is kept as you reported it");
     }
     if !committed.warnings.is_empty() {
         out["warnings"] = json!(committed.warnings);
     }
-    if committed.first {
-        out["state"] = json!(state_lines(conn, view, committed.target.as_deref(), now_ms));
+    let in_sitting: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM turns WHERE at_ms >= ?1",
+            [since],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let just_checks = request.as_ref().is_some_and(|r| r.just_checks);
+    if just_checks {
+        out["checks"] = json!(super::schedule::sitting_lines(
+            conn,
+            view,
+            committed.target.as_deref(),
+            since,
+            now_ms,
+            true,
+        ));
+    }
+    if committed.first || in_sitting <= 1 {
+        out["state"] = json!(state_lines(
+            conn,
+            view,
+            committed.target.as_deref(),
+            now_ms,
+            !just_checks,
+        ));
     }
     out
 }

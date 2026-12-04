@@ -1239,36 +1239,86 @@ pub(crate) struct RecordTarget {
     pub(crate) label: String,
     pub(crate) at: Option<String>,
     pub(crate) next_block: Option<(i64, String)>,
+    pub(crate) next_minutes: Option<i64>,
+    pub(crate) next_tasks: Vec<(String, Vec<String>)>,
+    pub(crate) hours: Option<f64>,
+    pub(crate) cut: BTreeSet<String>,
 }
 
 pub(crate) struct RecordView {
     pub(crate) items: BTreeMap<String, String>,
+    pub(crate) sections: BTreeMap<String, String>,
     pub(crate) targets: Vec<RecordTarget>,
 }
 
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
     let store = MapStore::open_existing(workspace).ok()??;
     let map = Map::load(&store.conn).ok()?;
+    Some(view_of(&map))
+}
+
+fn view_of(map: &Map) -> RecordView {
     let items = map
         .items
         .iter()
         .map(|item| (item.id.clone(), item.title.clone()))
         .collect();
+    let sections = map
+        .items
+        .iter()
+        .map(|item| {
+            let mut top = item.id.clone();
+            let mut seen = BTreeSet::new();
+            while let Some(parent) = map.item(&top).and_then(|i| i.parent.clone()) {
+                if !seen.insert(parent.clone()) {
+                    break;
+                }
+                top = parent;
+            }
+            (item.id.clone(), top)
+        })
+        .collect();
     let targets = map
         .targets
         .iter()
-        .map(|target| RecordTarget {
-            slug: target.slug.clone(),
-            label: target.label.clone(),
-            at: target.at.clone(),
-            next_block: map
+        .map(|target| {
+            let next = map
                 .blocks
                 .get(&target.slug)
-                .and_then(|blocks| blocks.iter().find(|b| b.done.is_none()))
-                .map(|b| (b.n, b.title.clone())),
+                .and_then(|blocks| blocks.iter().find(|b| b.done.is_none()));
+            let next_tasks = next
+                .map(|b| {
+                    b.tasks
+                        .iter()
+                        .map(|task| {
+                            let mut covers = vec![task.clone()];
+                            for used in map.uses.get(task).into_iter().flatten() {
+                                if !covers.contains(used) {
+                                    covers.push(used.clone());
+                                }
+                            }
+                            (task.clone(), covers)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            RecordTarget {
+                slug: target.slug.clone(),
+                label: target.label.clone(),
+                at: target.at.clone(),
+                next_block: next.map(|b| (b.n, b.title.clone())),
+                next_minutes: next.and_then(|b| b.minutes),
+                next_tasks,
+                hours: target.hours,
+                cut: map.in_scope(&target.slug).cut.into_iter().collect(),
+            }
         })
         .collect();
-    Some(RecordView { items, targets })
+    RecordView {
+        items,
+        sections,
+        targets,
+    }
 }
 
 pub(crate) fn cut_from_lesson(
