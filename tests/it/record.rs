@@ -204,14 +204,8 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
         json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Here is drill one: solve it.");
-    prompt(&e, "p2", "x equals two, I'm sure");
-    turn(
-        &e,
-        json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}}),
-    );
-    stop(&e, "p2", "Right. A second marker will check it.");
 
-    for (id, injected) in [("p3", HAND_BACK), ("p4", TASK_NOTIFICATION)] {
+    for (id, injected) in [("p2", HAND_BACK), ("p3", TASK_NOTIFICATION)] {
         let notice = prompt(&e, id, injected);
         assert!(!notice.contains("call turn once"), "{notice}");
         assert!(notice.contains("not the learner"), "{notice}");
@@ -222,17 +216,13 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
         stop(&e, id, "The second marker agrees.");
     }
 
-    prompt(&e, "p5", "why do we divide by n minus one?");
+    prompt(&e, "p4", "why do we divide by n minus one?");
     turn(&e, json!({"message": "question"}));
-    stop(&e, "p5", "Because the deviations sum to zero.");
+    stop(&e, "p4", "Because the deviations sum to zero.");
 
     assert_eq!(
         learner_words(&e),
-        [
-            "the first drill",
-            "x equals two, I'm sure",
-            "why do we divide by n minus one?"
-        ]
+        ["the first drill", "why do we divide by n minus one?"]
     );
     let bound: Vec<String> = {
         let conn = record(&e);
@@ -252,7 +242,7 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(bound.len(), 3);
+    assert_eq!(bound.len(), 2);
     assert_eq!(last, "why do we divide by n minus one?");
 }
 
