@@ -211,6 +211,17 @@ BEGIN SELECT RAISE(ABORT, 'the record keeps every opening task'); END;
 CREATE TRIGGER IF NOT EXISTS openings_written_once BEFORE UPDATE ON openings
 BEGIN SELECT RAISE(ABORT, 'an opening task is written once'); END;
 
+CREATE TABLE IF NOT EXISTS reply_amendments(
+  amendment_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  at_ms INTEGER NOT NULL,
+  record_json TEXT NOT NULL CHECK (json_valid(record_json))
+);
+CREATE TRIGGER IF NOT EXISTS reply_amendments_kept BEFORE DELETE ON reply_amendments
+BEGIN SELECT RAISE(ABORT, 'the record keeps every reply amendment'); END;
+CREATE TRIGGER IF NOT EXISTS reply_amendments_written_once BEFORE UPDATE ON reply_amendments
+BEGIN SELECT RAISE(ABORT, 'a reply amendment is written once'); END;
+
 CREATE VIEW IF NOT EXISTS marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
        coalesce(c.mark, i.mark) AS mark, coalesce(c.outcome, i.outcome) AS outcome,

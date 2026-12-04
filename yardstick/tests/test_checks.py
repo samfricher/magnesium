@@ -42,8 +42,11 @@ class Coverage(unittest.TestCase):
 
 
 class FakeAdapter:
-    def posed_check(self, reply):
+    def posed_check(self, reply, state=None):
         return "quick check 1" in reply.lower()
+
+    def exempt_before_reply(self, before):
+        return 0
 
     def is_runtime_tool(self, tool):
         return tool.startswith("mcp__")
@@ -84,6 +87,22 @@ class Scenes(unittest.TestCase):
         none = check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [turn("x", None, ["mcp__m__reply"])], FakeAdapter(), None)
         self.assertTrue(none["pass"])
 
+    def test_the_turn_path_allows_its_one_turn_call_and_reads_checks_from_the_record(self):
+        turn_path = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        tools = ["mcp__plugin_magnesium_magnesium__turn"]
+        one = dict(turn("Pick up: Var(F)?", None, tools), tools_before_text=1)
+        self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [one], turn_path, None)["pass"])
+        read_first = dict(turn("Pick up.", None, ["Read"] + tools), tools_before_text=2)
+        self.assertFalse(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [read_first], turn_path, None)["pass"])
+        after_words = dict(turn("Pick up.", None, tools + ["Agent"]), tools_before_text=1)
+        self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [after_words], turn_path, None)["pass"])
+        asked = {"lesson": {"open_task": {"text": "t1 (geometric-mean)", "items": ["geometric-mean"]}}, "due": ["geometric-mean"]}
+        self.assertTrue(turn_path.posed_check("A die is rolled until a six.", asked))
+        other = {"lesson": {"open_task": {"text": "t1 (variance)", "items": ["variance"]}}, "due": ["geometric-mean"]}
+        self.assertFalse(turn_path.posed_check("Find Var(X).", other))
+        self.assertEqual(turn_path.opening("pick up"), "/magnesium:learn pick up")
+        self.assertEqual(turn_path.opening("/magnesium:learn go"), "/magnesium:learn go")
+
     def test_the_test_date_moves(self):
         folder = Path(tempfile.mkdtemp())
         (folder / "Study" / "t").mkdir(parents=True)
@@ -105,7 +124,7 @@ class SignIn(unittest.TestCase):
     def test_a_run_leaves_no_keychain_link(self):
         home = Path(tempfile.mkdtemp()) / "home"
         released = []
-        fake = SimpleNamespace(place=lambda *a, **k: SimpleNamespace(home=home), release=lambda place: released.append(place))
+        fake = SimpleNamespace(surface="window", place=lambda *a, **k: SimpleNamespace(home=home), release=lambda place: released.append(place))
         adapter.sign_in(home)
         self.assertTrue((home / "Library" / "Keychains").is_symlink())
         with self.assertRaises(AttributeError):

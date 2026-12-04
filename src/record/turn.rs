@@ -835,40 +835,7 @@ pub(crate) fn write(
         answered = Some((answer_id, marks));
     }
     if let Some(reply) = &request.reply {
-        for (how, items) in [
-            ("explained", &reply.explained),
-            ("hinted", &reply.hinted),
-            ("worked", &reply.worked),
-            ("read", &reply.read),
-        ] {
-            for item in items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
-                    params![turn_no, item, how],
-                )
-                .map_err(fail)?;
-            }
-        }
-        if let Some(task) = &reply.task {
-            tx.execute(
-                "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
-                params![turn_no],
-            )
-            .map_err(fail)?;
-            tx.execute(
-                "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
-                params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
-            )
-            .map_err(fail)?;
-            let task_no = tx.last_insert_rowid();
-            for item in &task.items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
-                    params![task_no, item],
-                )
-                .map_err(fail)?;
-            }
-        }
+        write_reply(&tx, thread, turn_no, reply)?;
     }
     if let Some(on) = request.answers_only {
         tx.execute(
@@ -932,6 +899,102 @@ pub(crate) fn write(
         target,
         warnings,
     })
+}
+
+fn write_reply(
+    tx: &Connection,
+    thread: &str,
+    turn_no: i64,
+    reply: &ReplyRecord,
+) -> Result<(), String> {
+    for (how, items) in [
+        ("explained", &reply.explained),
+        ("hinted", &reply.hinted),
+        ("worked", &reply.worked),
+        ("read", &reply.read),
+    ] {
+        for item in items {
+            tx.execute(
+                "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
+                params![turn_no, item, how],
+            )
+            .map_err(fail)?;
+        }
+    }
+    if let Some(task) = &reply.task {
+        tx.execute(
+            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
+            params![turn_no],
+        )
+        .map_err(fail)?;
+        tx.execute(
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
+        )
+        .map_err(fail)?;
+        let task_no = tx.last_insert_rowid();
+        for item in &task.items {
+            tx.execute(
+                "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
+                params![task_no, item],
+            )
+            .map_err(fail)?;
+        }
+    }
+    Ok(())
+}
+
+fn reply_only(request: &TurnRequest) -> bool {
+    request.reply.is_some()
+        && request.answer.is_none()
+        && request.ticket.is_none()
+        && request.answers_only.is_none()
+        && request.leave.is_empty()
+        && request.correct.is_empty()
+        && request.second_mark.is_none()
+        && !request.end_sitting
+        && !request.just_checks
+        && request.opening.is_empty()
+}
+
+fn amend(
+    conn: &mut Connection,
+    thread: &str,
+    request: &TurnRequest,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<String>, String> {
+    let Some(reply) = &request.reply else {
+        return Ok(None);
+    };
+    let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
+    let latest: Option<(i64, String, Option<String>, Option<String>, bool)> = tx
+        .query_row(
+            "SELECT turn_no, turn_id, target, reply_event, learner_reported FROM turns
+              WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    let Some((turn_no, turn_id, latest_target, reply_event, reported)) = latest else {
+        return Ok(None);
+    };
+    if reply_event.is_some() || reported || latest_target.as_deref() != target {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO reply_amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
+        params![
+            turn_no,
+            now_ms,
+            serde_json::to_string(request).map_err(fail)?
+        ],
+    )
+    .map_err(fail)?;
+    write_reply(&tx, thread, turn_no, reply)?;
+    tx.commit().map_err(fail)?;
+    Ok(Some(turn_id))
 }
 
 fn unwire<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -1080,6 +1143,10 @@ fn settled_outcome(mark: &str, second: &str) -> Outcome {
         }
     }
 }
+
+pub(crate) const AMENDED: &str = "Added to the turn for the learner's latest message: this reply's items and its task.";
+
+pub(crate) const NO_REPLY: &str = "This turn records no reply yet. Once you know what your reply explains and the task it sets, send turn again with only reply, before you write it.";
 
 pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself, then send second_mark again with your marks.";
 
@@ -1288,8 +1355,20 @@ pub(crate) fn commit(
     check_items(&request, &valid)?;
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
-    let turn_id = new_id("t")?;
     let used = used_events(&conn, &thread)?;
+    if reply_only(&request)
+        && !pending_events(&learner, host)?
+            .iter()
+            .any(|e| !used.contains(e))
+        && let Some(turn_id) = amend(&mut conn, &thread, &request, target.as_deref(), now_ms)?
+    {
+        let mut out = json!({"turn": turn_id, "amended": AMENDED});
+        if let Some(task) = facts::open_task(&conn) {
+            out["open_task"] = json!(task);
+        }
+        return Ok(out);
+    }
+    let turn_id = new_id("t")?;
     let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
     let question = request.answer.as_ref().and_then(|_| {
         conn.query_row(
@@ -1365,6 +1444,9 @@ pub(crate) fn commit(
                 ))
             }
         }
+    }
+    if request.reply.is_none() && !request.end_sitting {
+        out["reply"] = json!(NO_REPLY);
     }
     if closing == Some(true) {
         out["closing"] = json!(

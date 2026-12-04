@@ -245,6 +245,76 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
 }
 
 #[test]
+fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_reply_is_sent() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p1", "/magnesium:learn I have a test tomorrow");
+    let first = turn(&e, json!({"message": "talk"}));
+    assert!(first["guidance"].is_string(), "{first}");
+    assert!(first["reply"].is_string(), "{first}");
+    let amended = turn(
+        &e,
+        json!({"message": "talk", "learner_text": "I have a test tomorrow", "reply": {"explained": ["mean"], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    assert_eq!(amended["turn"], first["turn"], "{amended}");
+    assert!(amended["amended"].is_string(), "{amended}");
+    assert!(
+        amended["open_task"]
+            .as_str()
+            .is_some_and(|t| t.contains("mean.q1")),
+        "{amended}"
+    );
+    assert!(amended.get("guidance").is_none(), "{amended}");
+    stop(&e, "p1", "Find the mean of 2, 4, 9.");
+
+    let db = record(&e);
+    let (turns, task_turn, touches, amendments): (i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM turns), (SELECT turn_no FROM tasks WHERE ref = 'mean.q1'),
+                    (SELECT count(*) FROM touches), (SELECT count(*) FROM reply_amendments)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((turns, task_turn, touches, amendments), (1, 1, 1, 1));
+    for sql in [
+        "DELETE FROM reply_amendments",
+        "UPDATE reply_amendments SET at_ms = 0",
+    ] {
+        let error = db.execute(sql, []).unwrap_err().to_string();
+        assert!(error.contains("reply amendment"), "{sql}: {error}");
+    }
+    drop(db);
+
+    let late = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "turn",
+        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    let said = String::from_utf8_lossy(&late.stdout).to_string()
+        + &String::from_utf8_lossy(&late.stderr);
+    assert!(said.contains("no learner message was captured"), "{said}");
+    let open: String = record(&e)
+        .query_row(
+            "SELECT ref FROM tasks WHERE closed_turn IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(open, "mean.q1");
+
+    prompt(&e, "p2", "is it 5?");
+    let next = turn(
+        &e,
+        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "new_setting"}}}),
+    );
+    assert!(next.get("amended").is_none(), "{next}");
+    assert_ne!(next["turn"], first["turn"], "{next}");
+}
+
+#[test]
 fn ordinary_text_in_a_session_never_turned_on_is_not_recorded() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);

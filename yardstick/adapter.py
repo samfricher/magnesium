@@ -109,6 +109,9 @@ class Turn:
 class Today:
     name = "today"
     description = "main as it stands: CLI, hooks and MCP tools, several calls per learner message"
+    surface: str | None = "window"
+    appended: str | None = DRAWS
+    planning_tools = ["Agent"]
 
     def __init__(self, binary: Path, plugin: Path | None, work: Path):
         self.source_binary = Path(binary).resolve()
@@ -485,17 +488,25 @@ class Today:
             "permissions": {"deny": deny, "allow": allow},
             "enableAllProjectMcpServers": False,
         }
-        tools = LESSON_TOOLS + (["Agent"] if planning == "own-run" else [])
-        args = ["--setting-sources", "project,local", "--tools", ",".join(tools), "--append-system-prompt", DRAWS,
-                "--permission-mode", "auto", "--model", model, "--effort", effort]
+        tools = LESSON_TOOLS + (self.planning_tools if planning == "own-run" else [])
+        args = ["--setting-sources", "project,local", "--tools", ",".join(tools)]
+        if self.appended:
+            args += ["--append-system-prompt", self.appended]
+        args += ["--permission-mode", "auto", "--model", model, "--effort", effort]
         plugin = self.plugin or (place.home / "Library/Application Support/magnesium/claude-plugin")
         args += ["--plugin-dir", str(plugin), "--settings", json.dumps(settings)]
         return args
 
     def live(self, place: Place, model: str, effort: str, log: Path, planning: str = "lesson") -> "claude_code.Conversation":
-        place.surface = "window"
+        place.surface = self.surface
         env = place.env(ENABLE_CLAUDEAI_MCP_SERVERS="false", PWD=str(place.folder))
         return claude_code.Conversation(cwd=place.folder, env=env, args=self.lesson_command(place, model, effort, planning), log=log)
+
+    def opening(self, message: str) -> str:
+        return message
+
+    def exempt_before_reply(self, before: list[str]) -> int:
+        return 0
 
     def start_line(self, goal: str) -> str:
         return f"/magnesium:learn {goal.strip()}"
@@ -528,7 +539,7 @@ class Today:
             return False
         return any(o.get("attempt") or o.get("attempts") for o in tool_input.get("observations") or [])
 
-    def posed_check(self, reply: str) -> bool:
+    def posed_check(self, reply: str, state: dict | None = None) -> bool:
         return re.search(r"quick check \d+(?!\d)", reply.lower()) is not None
 
 
@@ -570,6 +581,14 @@ class Channel:
         if error:
             raise RuntimeError(f"{tool} failed: {content[:1500]}")
         return value
+
+
+def record_schema() -> str:
+    text = (REPO / "src" / "record" / "store.rs").read_text()
+    found = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', text, re.S)
+    if not found:
+        raise SystemExit("could not read the record schema from src/record/store.rs")
+    return found.group(1)
 
 
 def when(turn: dict, base: datetime | None = None) -> int:
@@ -621,6 +640,119 @@ def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
 
 class TurnAdapter(Today):
     name = "turn"
+    description = "the turn path in a terminal lesson: one turn call per learner message, guidance in its first result"
+    surface = None
+    appended = None
+    planning_tools = []
+
+    def lesson_command(self, place: Place, model: str, effort: str, planning: str = "lesson") -> list[str]:
+        args = super().lesson_command(place, model, effort, planning)
+        tools = args.index("--tools") + 1
+        if "Agent" not in args[tools].split(","):
+            args[tools] += ",Agent"
+        return args
+
+    def opening(self, message: str) -> str:
+        return message if message.lstrip().startswith("/magnesium:") else f"/magnesium:learn {message}"
+
+    def exempt_before_reply(self, before: list[str]) -> int:
+        return 1 if any(self.is_record_tool(t) for t in before) else 0
+
+    def tutor_text(self, tool: str, tool_input: dict) -> str | None:
+        return None
+
+    def is_reply_tool(self, tool: str) -> bool:
+        return False
+
+    def is_record_tool(self, tool: str) -> bool:
+        return tool in (TOOL_PREFIX + "turn", "turn")
+
+    def carries_mark(self, tool: str, tool_input: dict) -> bool:
+        return self.is_record_tool(tool) and bool(tool_input.get("answer"))
+
+    def record_path(self, place: Place) -> Path:
+        return place.folder / ".magnesium" / "record.sqlite"
+
+    def schedule(self, place: Place) -> dict:
+        return self.cli_json(place, "schedule", "--json") or {}
+
+    def due_now(self, place: Place) -> list[str]:
+        value = self.schedule(place)
+        today = value.get("today") or ""
+        return [row["item"] for row in value.get("items") or [] if row.get("due") and row["due"] <= today]
+
+    def progress(self, place: Place) -> dict:
+        return {"due": self.due_now(place)}
+
+    def last_learner_message_at(self, place: Place, at_ms: int):
+        store = place.folder / ".magnesium" / "sittings.sqlite"
+        if not store.is_file():
+            return
+        with closing(sqlite3.connect(store)) as db, db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone():
+                db.execute("UPDATE meta SET last_learner_ms = ?", (at_ms,))
+
+    def lesson(self, place: Place, conversation: str | None = None) -> dict | None:
+        path = self.record_path(place)
+        task = None
+        if path.is_file():
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as db:
+                row = db.execute(
+                    "SELECT k.task_no, k.ref, k.posed, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no "
+                    "WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1").fetchone()
+                if row:
+                    items = [r[0] for r in db.execute("SELECT item FROM task_items WHERE task_no = ? ORDER BY item", (row[0],))]
+                    task = {"text": f"{row[1]} ({', '.join(items)}), posed {row[2]}", "ref": row[1], "items": items,
+                            "posed_at_ms": row[3]}
+        return {"lesson": {"open_task": task}, "due": self.due_now(place)}
+
+    def posed_check(self, reply: str, state: dict | None = None) -> bool:
+        task = ((state or {}).get("lesson") or {}).get("open_task") or {}
+        return bool(set(task.get("items") or []) & set((state or {}).get("due") or []))
+
+    def seed(self, place: Place, turns: list[dict], conversation: str = "seed", end_sitting: bool = False,
+             base: datetime | None = None) -> list[dict]:
+        path = self.record_path(place)
+        fresh = not path.exists()
+        done = []
+        with closing(sqlite3.connect(path)) as db, db:
+            if fresh:
+                db.executescript(record_schema())
+            for n, turn in enumerate(turns):
+                stamp = when(turn, base)
+                day = datetime.fromtimestamp(stamp / 1000).date().isoformat()
+                attempt = turn.get("attempt")
+                cursor = db.execute(
+                    "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_reported, record_json) "
+                    "VALUES(?, ?, NULL, ?, ?, ?, 1, '{}')",
+                    (f"{conversation}-{n}", conversation, stamp, day, "answer" if attempt else "talk"))
+                turn_no = cursor.lastrowid
+                if attempt:
+                    help_given = attempt.get("help", "none")
+                    mark = MARKS[attempt["first_try"]]
+                    cursor = db.execute(
+                        "INSERT INTO answers(answer_id, turn_no, kind, posed, help, confidence, source, at_ms, day) "
+                        "VALUES(?, ?, 'practice', 'as_source', ?, ?, 'closed', ?, ?)",
+                        (f"{conversation}-a{n}", turn_no, help_given, attempt.get("confidence"), stamp, day))
+                    answer_no = cursor.lastrowid
+                    item = item_of(attempt["label"])
+                    if help_given != "none":
+                        outcome, why = "helped", f"help given: {help_given}"
+                    elif mark != "right":
+                        outcome, why = "missed", mark
+                    elif attempt.get("cold"):
+                        outcome, why = "pass", "from a blank page"
+                    else:
+                        outcome, why = "practised", "not on a later day"
+                    db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?, ?, ?, ?, ?)",
+                               (answer_no, item, mark, outcome, why))
+                    if mark != "right" and turn.get("shows"):
+                        db.execute("INSERT INTO notes(answer_no, item, text) VALUES(?, ?, ?)", (answer_no, item, turn["shows"]))
+                done.append({"turn": n, "turn_no": turn_no, "at_ms": stamp})
+            if end_sitting and done:
+                db.execute("INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?, ?)", (done[-1]["turn_no"], done[-1]["at_ms"]))
+        path.chmod(0o600)
+        return done
 
     def scripted_lesson(self, place: Place, script: dict, conversation: str = "scripted") -> list[Turn]:
         place.surface = None
@@ -637,15 +769,27 @@ class TurnAdapter(Today):
                 context = self.hook(place, "user-prompt-submit", conversation, prompt_id=prompt_id, prompt=step["learner"])
                 turn.hook_chars += len(context)
                 channel.calls = turn.calls
-                if n == 0:
-                    for stage in script.get("stages", ["teach_and_practice"]):
-                        await channel.call("context", {"action": "instructions", "host": "claude", "stage": stage})
                 following = steps[n + 1] if n + 1 < len(steps) else None
                 request = turn_request(step, following, n, script["goal"])
                 await channel.call("turn", request, marked=bool(step.get("attempt")))
                 self.hook(place, "stop", conversation, prompt_id=prompt_id, stop_hook_active=False, last_assistant_message=step["tutor"])
                 turns.append(turn)
+        await self._second_marks(place)
         return turns
+
+    async def _second_marks(self, place: Place) -> None:
+        with closing(sqlite3.connect(self.record_path(place))) as db:
+            waiting = db.execute(
+                "SELECT a.answer_id, i.item, i.mark FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no "
+                "WHERE i.outcome = 'awaiting_second' ORDER BY a.answer_no, i.item").fetchall()
+        answers: dict[str, list[dict]] = {}
+        for answer, item, mark in waiting:
+            answers.setdefault(answer, []).append({"item": item, "mark": mark})
+        if not answers:
+            return
+        async with self.channel(place, "marker") as marker:
+            for answer, items in answers.items():
+                await marker.call("turn", {"second_mark": {"answer": answer, "items": items}})
 
 
 ADAPTERS = {"today": Today, "turn": TurnAdapter}

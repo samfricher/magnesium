@@ -221,6 +221,8 @@ def real_use_counts(path: Path, sections: list[dict] | None = None, tutor=defaul
 
 
 DUE = re.compile(r"Sitting quick checks: due (\d+), posed (\d+)")
+TURN_DUE = re.compile(r"Checks due: ([^.]*)\.")
+LIST_DUE = re.compile(r"Ask-again list: \d+ items, (\d+) due")
 
 
 def stated_checks(path: Path) -> dict:
@@ -234,10 +236,16 @@ def stated_checks(path: Path) -> dict:
                     found = DUE.search(str(text))
                     if found and hook_due is None:
                         hook_due = int(found.group(1))
+                    stated = TURN_DUE.search(str(text))
+                    if stated and hook_due is None:
+                        hook_due = sum(int(x) for x in re.findall(r"(\d+) (?:to ask|inside|waiting)", stated.group(1)))
         elif record.get("type") == "user":
             content = (record.get("message") or {}).get("content")
             if isinstance(content, list):
                 for block in content:
-                    if isinstance(block, dict) and block.get("type") == "tool_result" and '"sitting_opener"' in result_text(block.get("content")):
-                        opener = True
+                    if isinstance(block, dict) and block.get("type") == "tool_result":
+                        body = result_text(block.get("content"))
+                        listed = LIST_DUE.search(body)
+                        if '"sitting_opener"' in body or (listed and int(listed.group(1)) > 0):
+                            opener = True
     return {"hook_due": hook_due, "opener_delivered": opener}

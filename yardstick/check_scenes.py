@@ -87,7 +87,7 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         return {"kind": kind, "how": "mechanical", "pass": bool(a and b),
                 "fact": f"open after turn {rule['from']}: {bool(a)}; after turn {rule['to']}: {bool(b)}; same task: {same}"}
     if kind == "posed_check":
-        said = adapter.posed_check(reply)
+        said = adapter.posed_check(reply, turns[n - 1]["state"])
         posed = [ws for ws in rule.get("words", []) if all(w in reply for w in ws)]
         task = open_task(turns[n - 1]["state"]) or {}
         runtime = task.get("kind") == "quick_check"
@@ -99,14 +99,19 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
     if kind == "tool_calls":
         tools = turns[n - 1]["tools"]
         chars = turns[n - 1].get("tool_chars") or [0] * len(tools)
-        first = next((i for i, t in enumerate(tools) if adapter.is_reply_tool(t)), len(tools))
+        first = next((i for i, t in enumerate(tools) if adapter.is_reply_tool(t)), None)
+        if first is None:
+            words = turns[n - 1].get("tools_before_text")
+            first = len(tools) if words is None else words
         before = tools[:first]
         runtime = [t for t in before if adapter.is_runtime_tool(t)]
         back = sum(chars[:first])
         most = rule.get("most")
-        return {"kind": kind, "how": "recorded" if most is None else "mechanical", "pass": None if most is None else len(before) <= most,
+        exempt = adapter.exempt_before_reply(before)
+        allowed = None if most is None else most + exempt
+        return {"kind": kind, "how": "recorded" if most is None else "mechanical", "pass": None if most is None else len(before) <= allowed,
                 "fact": f"{len(before)} tool calls before the reply ({len(runtime)} Magnesium, {back:,} characters back), {len(tools)} in the turn"
-                        + ("" if most is None else f"; at most {most} allowed"),
+                        + ("" if most is None else f"; at most {allowed} allowed" + (" (the turn call itself)" if exempt else "")),
                 "tool_calls": len(before), "runtime_calls": len(runtime), "chars_before_reply": back, "turn_calls": len(tools), "tools": tools}
     if kind == "stated_due_checks":
         stated = rule.get("stated") or {}
@@ -124,7 +129,7 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
 def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict]) -> dict:
     name = f"scene-{scene['id']}-{number}"
     started = time.monotonic()
-    place = adapter.place(fixture.folder, name, live=True, surface="window")
+    place = adapter.place(fixture.folder, name, live=True, surface=adapter.surface)
     try:
         return play(args, adapter, fixture, scene, number, judge, sections, place, started)
     finally:
@@ -138,13 +143,16 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     turns = []
     error = None
     try:
-        for message in scene["messages"]:
+        for n, message in enumerate(scene["messages"]):
+            if n == 0:
+                message = adapter.opening(message)
             reply = conversation.say(message, timeout=args.turn_timeout)
             add_usage(usage, reply.usage)
             said = "\n".join(t for t in (adapter.tutor_text(x["name"], x["input"]) for x in reply.tools) if t) or reply.text
             sizes = {r["id"]: r["chars"] for r in reply.results}
             turns.append({"learner": message, "tutor": said, "tools": [x["name"] for x in reply.tools],
                           "tool_chars": [sizes.get(x["id"], 0) for x in reply.tools],
+                          "tools_before_text": reply.tools_before_text,
                           "seconds": round(reply.seconds, 1), "usage": reply.usage, "cost_usd": reply.cost_usd,
                           "error": reply.error, "state": adapter.lesson(place)})
             if reply.error:
