@@ -530,10 +530,14 @@ pub(crate) fn result(
     view: Option<&RecordView>,
     thread: &str,
     committed: &Committed,
+    request: &super::turn::TurnRequest,
     now_ms: i64,
 ) -> Value {
     let since = sitting_start(conn, now_ms);
     let mut out = json!({"turn": committed.turn_id});
+    if committed.amended {
+        out["amended"] = json!(super::turn::AMENDED);
+    }
     let mut named = Vec::new();
     if !committed.answers.is_empty() {
         let several = committed.answers.len() > 1;
@@ -577,15 +581,7 @@ pub(crate) fn result(
             out["second_marking"] = json!({"answer": waiting.id, "note": SECOND_NOTE});
         }
     }
-    let request: Option<super::turn::TurnRequest> = conn
-        .query_row(
-            "SELECT record_json FROM turns WHERE turn_no = ?1",
-            [committed.turn_no],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok());
-    if let Some(reply) = request.as_ref().and_then(|r| r.reply.as_ref()) {
+    if let Some(reply) = &request.reply {
         for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
             named.extend(list.iter().cloned());
         }
@@ -661,7 +657,7 @@ pub(crate) fn result(
     if !settled.is_empty() {
         out["second_markings"] = json!(settled);
     }
-    if request.as_ref().is_some_and(|r| r.end_sitting) {
+    if request.end_sitting {
         let kept: Vec<String> = rows(
             conn,
             "SELECT items_json FROM openings WHERE turn_no = ?1",
@@ -706,7 +702,7 @@ pub(crate) fn result(
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let just_checks = request.as_ref().is_some_and(|r| r.just_checks);
+    let just_checks = request.just_checks;
     if just_checks {
         out["checks"] = json!(super::schedule::sitting_lines(
             conn,
@@ -717,7 +713,7 @@ pub(crate) fn result(
             true,
         ));
     }
-    if committed.first || in_sitting <= 1 {
+    if !committed.amended && (committed.first || in_sitting <= 1) {
         out["state"] = json!(state_lines(
             conn,
             view,
