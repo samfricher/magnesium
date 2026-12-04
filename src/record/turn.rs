@@ -790,9 +790,10 @@ pub(crate) struct Unsent {
     target: Option<String>,
     at_ms: i64,
     day: String,
+    learner_event: Option<String>,
 }
 
-const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day FROM turns
+const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event FROM turns
   WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
     AND reply_event IS NULL AND learner_reported = 0";
 
@@ -804,6 +805,7 @@ fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String
             target: r.get(2)?,
             at_ms: r.get(3)?,
             day: r.get(4)?,
+            learner_event: r.get(5)?,
         })
     })
     .optional()
@@ -1398,58 +1400,106 @@ pub(crate) fn bridge(
     let Some(event) = captured.event.as_deref() else {
         return Ok(());
     };
-    let mut dispositions = captured
-        .others
+    let marked = committed
+        .answers
         .iter()
-        .map(|e| json!({"event_id": e, "outcome": "no_change"}))
+        .flat_map(|answer| answer.marks.iter().map(move |marked| (answer, marked)))
+        .filter(|(_, (_, _, outcome))| outcome.outcome != "test")
         .collect::<Vec<_>>();
-    let attempts = |cold_allowed: bool| -> Vec<Value> {
-        committed
-            .answers
-            .iter()
-            .flat_map(|answer| answer.marks.iter().map(move |marked| (answer, marked)))
-            .filter(|(_, (_, _, outcome))| outcome.outcome != "test")
-            .map(|(answer, (item, mark, outcome))| {
-                let mut attempt = json!({
-                    "label": item,
-                    "question": answer.question.as_deref().or(question).unwrap_or("the task set"),
-                    "first_try": match mark { Mark::Blank => "wrong".to_owned(), other => wire(other) },
-                    "help": wire(&answer.help),
-                    "cold": cold_allowed && matches!(outcome.outcome, "awaiting_second" | "pass"),
-                });
-                if let Some(confidence) = answer.confidence {
-                    attempt["confidence"] = json!(wire(&confidence));
-                }
-                attempt
-            })
-            .collect()
+    let mut dispositions = Vec::new();
+    if !committed.amended {
+        dispositions.extend(
+            captured
+                .others
+                .iter()
+                .map(|e| json!({"event_id": e, "outcome": "no_change"})),
+        );
+        dispositions.push(json!({"event_id": event,
+                                 "outcome": if marked.is_empty() { "no_change" } else { "processed" }}));
+    }
+    let base = match committed.answers.first() {
+        Some(answer) if committed.amended => format!("turn-{}-{}", committed.turn_id, answer.id),
+        _ => format!("turn-{}", committed.turn_id),
     };
-    let send = |cold_allowed: bool, dispositions: &mut Vec<Value>| {
-        let attempts = attempts(cold_allowed);
-        let mut payload = json!({"schema": crate::learner::SCHEMA, "action": "update",
-                                 "request_id": format!("turn-{}{}", committed.turn_id, if cold_allowed { "" } else { "-warm" })});
-        if attempts.is_empty() {
-            dispositions.push(json!({"event_id": event, "outcome": "no_change"}));
-        } else {
-            payload["observations"] = json!([{
-                "client_ref": "answer", "kind": "learner_work",
-                "description": format!("Answer to {}", question.unwrap_or("the task set")),
-                "events": [{"event_id": event, "role": "learner_response"}],
-                "attempts": attempts,
-            }]);
-            dispositions.push(json!({"event_id": event, "outcome": "processed"}));
+    let send = |request_id: String, observations: Vec<Value>, dispositions: Vec<Value>| {
+        let mut payload =
+            json!({"schema": crate::learner::SCHEMA, "action": "update", "request_id": request_id});
+        if !observations.is_empty() {
+            payload["observations"] = json!(observations);
         }
-        payload["event_dispositions"] = json!(dispositions);
+        if !dispositions.is_empty() {
+            payload["event_dispositions"] = json!(dispositions);
+        }
         learner
             .update_with_native_capture(host, payload, None)
             .map(|_| ())
             .map_err(|e| e.to_string())
     };
-    let mut first = dispositions.clone();
-    match send(true, &mut first) {
-        Ok(()) => Ok(()),
-        Err(_) => send(false, &mut dispositions),
+    if marked.is_empty() {
+        if dispositions.is_empty() {
+            return Ok(());
+        }
+        return send(base, vec![], dispositions);
     }
+    let answered_at: i64 = learner
+        .conn
+        .query_row(
+            "SELECT COALESCE(occurred_at_ms, captured_at_ms) FROM learning_events WHERE event_id = ?1",
+            [event],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    let mut kept = 0;
+    for (n, batch) in marked
+        .chunks(crate::learner::limits::OBSERVATIONS_PER_BATCH)
+        .enumerate()
+    {
+        let mut observations = Vec::new();
+        for (answer, (item, mark, outcome)) in batch {
+            let asked = answer
+                .question
+                .as_deref()
+                .or(question)
+                .unwrap_or("the task set");
+            let cold = matches!(outcome.outcome, "awaiting_second" | "pass")
+                && crate::learner::update::observations::earlier_today(
+                    &learner.conn,
+                    item,
+                    answered_at,
+                    &BTreeSet::new(),
+                )
+                .map_err(|e| e.to_string())?
+                .is_none();
+            let mut attempt = json!({
+                "label": item,
+                "question": asked,
+                "first_try": match mark { Mark::Blank => "wrong".to_owned(), other => wire(other) },
+                "help": wire(&answer.help),
+                "cold": cold,
+            });
+            if let Some(confidence) = answer.confidence {
+                attempt["confidence"] = json!(wire(&confidence));
+            }
+            observations.push(json!({
+                "client_ref": format!("answer-{}", observations.len()), "kind": "learner_work",
+                "description": format!("Answer to {asked}"),
+                "events": [{"event_id": event, "role": "learner_response"}],
+                "attempt": attempt,
+            }));
+        }
+        let request_id = match n {
+            0 => base.clone(),
+            n => format!("{base}-{n}"),
+        };
+        if let Err(error) = send(request_id, observations, std::mem::take(&mut dispositions)) {
+            return Err(match kept {
+                0 => error,
+                kept => format!("{error} ({kept} of {} marks were kept)", marked.len()),
+            });
+        }
+        kept += batch.len();
+    }
+    Ok(())
 }
 
 pub(crate) fn commit(
@@ -1501,38 +1551,46 @@ pub(crate) fn commit(
     } else {
         None
     };
-    let mut committed = match unsent {
-        Some(unsent) => write(&mut conn, &thread, &request, Row::Unsent(unsent), now_ms)?,
+    let question = if request.answers.is_empty() {
+        None
+    } else {
+        conn.query_row(
+            "SELECT ref FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    };
+    let (mut committed, captured) = match unsent {
+        Some(unsent) => {
+            let captured = Captured {
+                event: unsent.learner_event.clone(),
+                others: vec![],
+                reported: false,
+            };
+            let committed = write(&mut conn, &thread, &request, Row::Unsent(unsent), now_ms)?;
+            (committed, captured)
+        }
         None => {
             let turn_id = new_id("t")?;
             let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
-            let question = if request.answers.is_empty() {
-                None
-            } else {
-                conn.query_row(
-                    "SELECT ref FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
-                    [],
-                    |r| r.get::<_, String>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-            };
             let row = Row::New {
                 id: &turn_id,
                 target,
                 learner_event: captured.event.as_deref(),
                 reported: captured.reported,
             };
-            let mut committed = write(&mut conn, &thread, &request, row, now_ms)?;
-            if let Err(error) = bridge(&learner, host, &committed, &captured, question.as_deref()) {
-                committed.warnings.push(format!(
-                    "the lesson's older record did not take this turn: {error}"
-                ));
-            }
-            committed
+            let committed = write(&mut conn, &thread, &request, row, now_ms)?;
+            (committed, captured)
         }
     };
+    if let Err(error) = bridge(&learner, host, &committed, &captured, question.as_deref()) {
+        committed.warnings.push(format!(
+            "the lesson's older record did not take this turn: {error}"
+        ));
+    }
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
             committed.warnings.push(format!(

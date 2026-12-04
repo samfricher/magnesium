@@ -475,7 +475,7 @@ pub(crate) fn check_kind(path: &str, kind: &str, host: &HostContext) -> Result<(
     Ok(())
 }
 
-fn earlier_today(
+pub(crate) fn earlier_today(
     tx: &Connection,
     label: &str,
     answered_at: i64,

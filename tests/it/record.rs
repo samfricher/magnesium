@@ -911,3 +911,113 @@ fn a_record_made_before_answers_named_their_question_takes_them_and_stays_append
         assert!(error.contains("answer"), "{sql}: {error}");
     }
 }
+
+fn older_attempts(e: &TestEnvironment) -> Vec<Value> {
+    let output = e.command().args(["attempts", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    value["attempts"].as_array().unwrap().clone()
+}
+
+fn older_line(attempt: &Value) -> String {
+    format!(
+        "{}: {} {} {}{} ({})",
+        attempt["question"].as_str().unwrap(),
+        attempt["label"].as_str().unwrap(),
+        attempt["mark"].as_str().unwrap(),
+        attempt["help"].as_str().unwrap(),
+        if attempt["cold"] == true { " cold" } else { "" },
+        attempt["confidence"].as_str().unwrap_or("-"),
+    )
+}
+
+#[test]
+fn every_mark_in_a_turn_lesson_reaches_the_older_record_item_by_item_with_no_warning() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p0", "/magnesium:learn the drills");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["mean", "mode"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p0", "Drill one: the mean and mode of 2, 4, 4, 10.");
+
+    prompt(&e, "p1", "5 and 2, sure");
+    let single = turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "partly", "note": "took the smallest value"}], "help": "none", "confidence": "sure", "source": "closed"}]}),
+    );
+    assert!(single.get("warnings").is_none(), "{single}");
+    stop(&e, "p1", "The mean is right. Look at the mode again.");
+
+    prompt(&e, "p2", "Mock B is back, nine questions marked on paper");
+    let first = turn(&e, json!({"message": "answer"}));
+    assert!(first.get("warnings").is_none(), "{first}");
+    let marks = [
+        "right", "wrong", "partly", "blank", "right", "right", "wrong", "right", "right",
+    ];
+    let answers = (1..=9)
+        .map(|n| {
+            let other = if n == 9 { "a1".to_owned() } else { format!("b{n}") };
+            json!({"ref": format!("q{n}"), "items": [{"item": format!("a{n}"), "mark": marks[n - 1]}, {"item": other, "mark": "right"}],
+                   "help": if n == 2 { "hint" } else { "none" }, "confidence": "unsure", "source": "closed", "posed": "as_source"})
+        })
+        .collect::<Vec<_>>();
+    let added = turn(&e, json!({"message": "answer", "answers": answers}));
+    assert!(added["amended"].is_string(), "{added}");
+    assert!(added.get("warnings").is_none(), "{added}");
+
+    let older = older_attempts(&e);
+    let mut expected = vec![
+        "d1: mean right none cold (sure)".to_owned(),
+        "d1: mode partly none (sure)".to_owned(),
+    ];
+    for n in 1..=9 {
+        let mark = match marks[n - 1] {
+            "blank" => "wrong",
+            other => other,
+        };
+        let help = if n == 2 { "hint" } else { "none" };
+        let cold = |right: bool| if right && n != 2 { " cold" } else { "" };
+        expected.push(format!(
+            "q{n}: a{n} {mark} {help}{} (unsure)",
+            cold(mark == "right")
+        ));
+        expected.push(match n {
+            9 => "q9: a1 right none (unsure)".to_owned(),
+            _ => format!("q{n}: b{n} right {help}{} (unsure)", cold(true)),
+        });
+    }
+    assert_eq!(
+        older.iter().map(older_line).collect::<Vec<_>>(),
+        expected,
+        "an item marked in an earlier request of the same turn is not cold again"
+    );
+
+    let db = record(&e);
+    let (marked, paper_event): (i64, String) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM answer_items),
+                    (SELECT learner_event FROM turns ORDER BY turn_no DESC LIMIT 1)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(marked as usize, older.len());
+    assert!(
+        older[2..]
+            .iter()
+            .all(|a| a["response_event_id"] == paper_event.as_str()),
+        "the marks added later cite the paper's message: {older:?}"
+    );
+    drop(db);
+    let state = Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap();
+    let open: i64 = state
+        .query_row(
+            "SELECT count(*) FROM learning_events WHERE speaker = 'learner' AND processing = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(open, 0, "each learner message is closed once");
+}
