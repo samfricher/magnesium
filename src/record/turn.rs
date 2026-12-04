@@ -961,7 +961,6 @@ fn amend(
     conn: &mut Connection,
     thread: &str,
     request: &TurnRequest,
-    target: Option<&str>,
     now_ms: i64,
 ) -> Result<Option<String>, String> {
     let Some(reply) = &request.reply else {
@@ -972,8 +971,8 @@ fn amend(
         .query_row(
             "SELECT turn_no, turn_id FROM turns
               WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
-                AND reply_event IS NULL AND learner_reported = 0 AND target IS ?2",
-            params![thread, target],
+                AND reply_event IS NULL AND learner_reported = 0",
+            [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -1359,7 +1358,7 @@ pub(crate) fn commit(
         && !pending_events(&learner, host)?
             .iter()
             .any(|e| !used.contains(e))
-        && let Some(turn_id) = amend(&mut conn, &thread, &request, target.as_deref(), now_ms)?
+        && let Some(turn_id) = amend(&mut conn, &thread, &request, now_ms)?
     {
         let mut out = json!({"turn": turn_id, "amended": AMENDED});
         if let Some(task) = facts::open_task(&conn) {

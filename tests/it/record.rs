@@ -254,7 +254,7 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
     assert!(first["reply"].is_string(), "{first}");
     let amended = turn(
         &e,
-        json!({"message": "talk", "learner_text": "I have a test tomorrow", "reply": {"explained": ["mean"], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+        json!({"message": "talk", "target": "test-1", "learner_text": "I have a test tomorrow", "reply": {"explained": ["mean"], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
     );
     assert_eq!(amended["turn"], first["turn"], "{amended}");
     assert!(amended["amended"].is_string(), "{amended}");
