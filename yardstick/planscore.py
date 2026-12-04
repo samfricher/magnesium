@@ -214,6 +214,26 @@ def map_posed(view: dict | None, exercises: list[dict]) -> dict[str, str]:
     return found
 
 
+def map_carried(view: dict | None, exercises: list[dict]) -> dict[str, str]:
+    if not view:
+        return {}
+    items = {i["id"]: i for i in view.get("items") or []}
+    scheduled = {task: block.get("n", n) for n, block in enumerate(view.get("schedule") or [], 1)
+                 if not block.get("done") for task in block.get("tasks") or []}
+    ids = [name for e in exercises for name in names(e)]
+    found: dict[str, str] = {}
+    for row in view.get("carried") or []:
+        by, idea = row.get("by"), items.get(row.get("idea")) or {}
+        if by not in scheduled:
+            continue
+        title = idea.get("title") or ""
+        for e in exercises:
+            if any(id_pattern(name).search(title) and (idea.get("kind") in ("exercise", "question") or names_exercise(title, name, ids))
+                   for name in names(e)):
+                found.setdefault(e["id"], f"course map: carried by {by}, block {scheduled[by]}")
+    return found
+
+
 def posed_in(text: str, ids: list[str]) -> list[tuple[int, str]]:
     found = []
     start = 0
@@ -342,7 +362,9 @@ def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None 
         return list(dict.fromkeys(owner[n] for n in found if n in owner))
 
     in_text = as_ids([n for n in in_scope_ids if any(n in set_or_carried(t, in_scope_ids) for t in elsewhere)])
-    result["listed_elsewhere"] = [e for e in exercise_ids if e in in_text or e in on_map]
+    carried_on_map = map_carried(view, exercises)
+    result["listed_carried_on_map"] = carried_on_map
+    result["listed_elsewhere"] = [e for e in exercise_ids if e in in_text or e in on_map or e in carried_on_map]
     if marker:
         runs = [[dict(m, listed=as_ids(set_or_carried(u["body"], in_scope_ids))) for m, u in zip(run, plan_units)] for run in marker(folder, result["units"])]
         marks = majority(runs, result["units"])

@@ -87,6 +87,27 @@ class Mechanical(unittest.TestCase):
         self.assertEqual(planscore.map_posed(view, [{"id": "T2Q3", "aliases": ["T2 Q3"]}]),
                          {"T2Q3": "course map: block 2, t2.q3"})
 
+    def test_a_carried_row_on_the_map_counts_when_a_block_sets_its_carrier(self):
+        lists = dict(LISTS, exercises={"exercises": [{"id": "2.1", "section": "A", "in_scope": True},
+                                                     {"id": "2.5", "section": "B", "in_scope": True},
+                                                     {"id": "2.9", "section": "B", "in_scope": True}]})
+        view = {"schedule": [{"n": 1, "tasks": ["w1.2.5", "drills.d1"]}, {"n": 2, "tasks": ["w1.2.7"], "done": "2026-12-01"}],
+                "items": [{"id": "w1.2.5", "kind": "exercise", "title": "Ex 2.5 two samples"},
+                          {"id": "w1.2.7", "kind": "exercise", "title": "Ex 2.7 three samples"},
+                          {"id": "drills.d1", "kind": "task", "title": "d1 new setting"},
+                          {"id": "s.2.1", "kind": "section", "title": "Exercise 2.1"},
+                          {"id": "s.2.9", "kind": "section", "title": "Exercise 2.9"},
+                          {"id": "s.def", "kind": "section", "title": "Definition 2.9"}],
+                "carried": [{"by": "w1.2.5", "idea": "s.2.1"}, {"by": "drills.d1", "idea": "s.def"}, {"by": "w1.2.7", "idea": "s.2.9"},
+                            {"by": "w9.9", "idea": "s.2.9"}]}
+        self.assertEqual(planscore.map_carried(view, lists["exercises"]["exercises"]),
+                         {"2.1": "course map: carried by w1.2.5, block 1"})
+        folder = plan("| # | Block | Tasks | Minutes |\n|---|---|---|---|\n| 1 | Section B | `w1.2.5` Ex 2.5 two samples | 20 |\n")
+        result = planscore.score(folder, lists, view=view)
+        self.assertEqual(result["listed_elsewhere"], ["2.1", "2.5"])
+        posed = {x["id"]: x["posed"] for x in count(result, "listed_exercises_posed")["items"]}
+        self.assertIsNone(posed["2.1"])
+
     def test_a_coverage_row_orders_nothing(self):
         folder = plan("| # | Block | Duration |\n|---|---|---|\n| 1 | slides 1 to 10, every section | 5 min |\n| 2 | Section B | 5 min |\n| 3 | Section A | 5 min |\n")
         self.assertEqual(count(planscore.score(folder, LISTS), "sections_in_lecture_order")["order_seen"], ["B", "A"])
