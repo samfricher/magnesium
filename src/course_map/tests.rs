@@ -1097,7 +1097,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
     let map = |value: serde_json::Value| super::handle(&folder.root, request(value)).unwrap();
     let listed = |key: &str| {
         let read = map(json!({"action": "read", "target": "m"}));
-        read["beside_scope"][key]
+        read[key]["files"]
             .as_array()
             .map(|files| {
                 files
@@ -1107,7 +1107,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
             })
             .unwrap_or_else(Vec::<String>::new)
     };
-    let beside = || listed("files");
+    let beside = || listed("beside_scope");
     map(json!({"action": "write", "target": "m",
         "facts": {"label": "Midterm"},
         "files": [{"path": "Slides/lecture-08.md"}, {"path": "Slides/week8-list.png"}],
@@ -1143,5 +1143,8 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
     map(json!({"action": "write", "target": "m",
         "items": [{"file": "Slides/board.heic", "kind": "exercise", "title": "inverse transform of a uniform", "ref": "b1"}]}));
     let read = map(json!({"action": "read", "target": "m"}));
-    assert!(read.get("beside_scope").is_none(), "{read}");
+    assert!(
+        read.get("beside_scope").is_none() && read.get("cut_unread").is_none(),
+        "{read}"
+    );
 }

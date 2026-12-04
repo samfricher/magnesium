@@ -693,19 +693,19 @@ fn target_view(
         copies,
     } = folder_facts(workspace, map, slug);
     let shown = if full { usize::MAX } else { LISTED };
-    if !beside.is_empty() || !cut_unread.is_empty() {
+    if !beside.is_empty() {
         value["beside_scope"] = json!({
             "count": beside.len(),
             "files": beside.iter().take(shown).collect::<Vec<_>>(),
             "note": "Files in the same folders as the scope that are neither in it nor cut, images and scans among them. Leaving one out is a cut nobody named: read each, by eye where the runtime cannot, then put it in, or cut it with its content and reason.",
         });
-        if !cut_unread.is_empty() {
-            value["beside_scope"]["cut_unread"] =
-                json!(cut_unread.iter().take(shown).collect::<Vec<_>>());
-            value["beside_scope"]["cut_unread_note"] = json!(
-                "Images and scans cut with nothing from them on the map. A file's name is not its content: open each, add an item for what it holds, then keep the cut or put it in."
-            );
-        }
+    }
+    if !cut_unread.is_empty() {
+        value["cut_unread"] = json!({
+            "count": cut_unread.len(),
+            "files": cut_unread.iter().take(shown).collect::<Vec<_>>(),
+            "note": "Images and scans you cut with nothing from them on the map. A file's name is not its content: open each, add an item for what it holds, then keep the cut or put it in. The plan is not done while this list is here.",
+        });
     }
     if !copies.is_empty() {
         value["copies_with_sections"] = json!({
