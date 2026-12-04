@@ -1067,7 +1067,7 @@ fn hours_with_no_words_from_the_learner_are_refused() {
 }
 
 #[test]
-fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut() {
+fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read() {
     let folder = workspace_folder(&[
         "Slides/lecture-08.md",
         "Slides/notes.md",
@@ -1095,9 +1095,9 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut() {
     crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
         .unwrap();
     let map = |value: serde_json::Value| super::handle(&folder.root, request(value)).unwrap();
-    let beside = || {
+    let listed = |key: &str| {
         let read = map(json!({"action": "read", "target": "m"}));
-        read["beside_scope"]["files"]
+        read["beside_scope"][key]
             .as_array()
             .map(|files| {
                 files
@@ -1107,6 +1107,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut() {
             })
             .unwrap_or_else(Vec::<String>::new)
     };
+    let beside = || listed("files");
     map(json!({"action": "write", "target": "m",
         "facts": {"label": "Midterm"},
         "files": [{"path": "Slides/lecture-08.md"}, {"path": "Slides/week8-list.png"}],
@@ -1138,4 +1139,9 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut() {
                   {"ref": "board", "state": "cut", "reason": "a photo of the week 1 board: test 1 material"},
                   {"ref": "notes", "state": "cut", "reason": "the learner's own notes on week 1"}]}));
     assert_eq!(beside(), Vec::<String>::new());
+    assert_eq!(listed("cut_unread"), vec!["Slides/board.heic"]);
+    map(json!({"action": "write", "target": "m",
+        "items": [{"file": "Slides/board.heic", "kind": "exercise", "title": "inverse transform of a uniform", "ref": "b1"}]}));
+    let read = map(json!({"action": "read", "target": "m"}));
+    assert!(read.get("beside_scope").is_none(), "{read}");
 }

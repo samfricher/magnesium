@@ -437,10 +437,20 @@ fn item_line(map: &Map, evidence: &Evidence, id: &str) -> Value {
     })
 }
 
-fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, Vec<Value>) {
+struct Beside {
+    files: Vec<String>,
+    cut_unread: Vec<String>,
+    copies: Vec<Value>,
+}
+
+fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> Beside {
     let index = source_index_path(workspace.root());
     let Ok(files) = crate::retrieval::indexed_files(&index) else {
-        return (Vec::new(), Vec::new());
+        return Beside {
+            files: Vec::new(),
+            cut_unread: Vec::new(),
+            copies: Vec::new(),
+        };
     };
     let rows = map.scope.get(slug).cloned().unwrap_or_default();
     let mut scoped_paths = std::collections::BTreeSet::new();
@@ -478,15 +488,30 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, V
     let folders: std::collections::BTreeSet<String> =
         scoped_paths.iter().map(|p| parent(p)).collect();
     let scoped = map.in_scope(slug);
-    let decided: BTreeSet<String> = scoped
+    let path_of = |id: &String| {
+        map.item(id)?
+            .file
+            .as_deref()
+            .and_then(|code| map.file(code))
+            .map(|f| f.path.clone())
+    };
+    let put_in: BTreeSet<String> = scoped
         .items
         .iter()
-        .chain(&scoped.cut)
-        .filter_map(|id| map.item(id)?.file.as_deref())
-        .filter_map(|code| map.file(code))
-        .map(|f| f.path.clone())
+        .filter_map(path_of)
         .chain(scoped_paths.iter().cloned())
+        .collect();
+    let cut: BTreeSet<String> = scoped
+        .cut
+        .iter()
+        .filter_map(path_of)
         .chain(cut_paths.iter().cloned())
+        .collect();
+    let with_items: BTreeSet<&str> = map
+        .items
+        .iter()
+        .filter_map(|i| map.file(i.file.as_deref()?))
+        .map(|f| f.path.as_str())
         .collect();
     let readable = |f: &crate::retrieval::IndexedFile| {
         matches!(f.source_kind.as_str(), "text" | "pdf")
@@ -503,11 +528,20 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, V
             )
             && !page_code(&f.path)
     };
-    let beside = files
+    let undecided = files
         .iter()
         .filter(|f| (readable(f) || by_eye(f)) && folders.contains(&parent(&f.path)))
-        .filter(|f| !decided.contains(&f.path))
+        .filter(|f| !put_in.contains(&f.path))
         .filter(|f| !scoped_paths.iter().any(|s| stem(s) == stem(&f.path)))
+        .collect::<Vec<_>>();
+    let beside = undecided
+        .iter()
+        .filter(|f| !cut.contains(&f.path))
+        .map(|f| f.path.clone())
+        .collect::<Vec<_>>();
+    let cut_unread = undecided
+        .iter()
+        .filter(|f| by_eye(f) && cut.contains(&f.path) && !with_items.contains(f.path.as_str()))
         .map(|f| f.path.clone())
         .collect::<Vec<_>>();
     let titled: BTreeMap<String, (String, usize)> = files
@@ -530,7 +564,11 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> (Vec<String>, V
                 .map(|(copy, sections)| json!({"in_scope": path, "copy": copy, "sections": sections}))
         })
         .collect::<Vec<_>>();
-    (beside, copies)
+    Beside {
+        files: beside,
+        cut_unread,
+        copies,
+    }
 }
 
 fn target_view(
@@ -649,13 +687,25 @@ fn target_view(
     value["sections_note"] = json!(
         "A section's share of the test comes from the instructor's own material: half from its slides or pages, half from the listed exercises that sit in it or use it. Past papers give no weight. no_use_links marks a section that neither it nor anything inside it links to what it uses."
     );
-    let (beside, copies) = folder_facts(workspace, map, slug);
-    if !beside.is_empty() {
+    let Beside {
+        files: beside,
+        cut_unread,
+        copies,
+    } = folder_facts(workspace, map, slug);
+    let shown = if full { usize::MAX } else { LISTED };
+    if !beside.is_empty() || !cut_unread.is_empty() {
         value["beside_scope"] = json!({
             "count": beside.len(),
-            "files": beside.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
+            "files": beside.iter().take(shown).collect::<Vec<_>>(),
             "note": "Files in the same folders as the scope that are neither in it nor cut, images and scans among them. Leaving one out is a cut nobody named: read each, by eye where the runtime cannot, then put it in, or cut it with its content and reason.",
         });
+        if !cut_unread.is_empty() {
+            value["beside_scope"]["cut_unread"] =
+                json!(cut_unread.iter().take(shown).collect::<Vec<_>>());
+            value["beside_scope"]["cut_unread_note"] = json!(
+                "Images and scans cut with nothing from them on the map. A file's name is not its content: open each, add an item for what it holds, then keep the cut or put it in."
+            );
+        }
     }
     if !copies.is_empty() {
         value["copies_with_sections"] = json!({
