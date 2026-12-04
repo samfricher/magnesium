@@ -658,7 +658,7 @@ fn dispatch_inner(
     }
     if operation == "turn" {
         let request: crate::record::TurnRequest = serde_json::from_value(request)
-            .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answer\": {{...}}, \"reply\": {{...}}}}"))?;
+            .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answers\": [{{...}}], \"reply\": {{...}}}}"))?;
         let host = native_host.unwrap_or_else(tool_host);
         return crate::record::handle_turn(cwd, &host, request);
     }

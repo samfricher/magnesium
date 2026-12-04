@@ -68,7 +68,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     assert!(notice.contains("Open task: task.d1"), "{notice}");
     let answered = turn(
         &e,
-        json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}]}),
     );
     assert!(answered.get("guidance").is_none(), "{answered}");
     let answer = answered["second_marking"]["answer"]
@@ -118,7 +118,14 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     );
     assert_eq!(shown["learner"], "x equals two, I'm sure", "{shown}");
     assert_eq!(shown["task"], "Here is drill one: solve it.", "{shown}");
-    assert_eq!(shown["items"][0]["item"], "task.d1", "{shown}");
+    assert_eq!(
+        shown["answers"][0]["items"][0]["item"], "task.d1",
+        "{shown}"
+    );
+    assert_eq!(
+        shown["answers"][0]["question"], "task.d1 (drill one)",
+        "{shown}"
+    );
     assert!(!shown.to_string().contains("Right. Next"), "{shown}");
     assert!(!shown.to_string().contains("\"right\""), "{shown}");
 
@@ -480,7 +487,7 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     prompt(&e, "p2", "-5, sure");
     let answered = turn(
         &e,
-        json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "posed": "new_setting", "confidence": "sure", "source": "closed"}}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "posed": "new_setting", "confidence": "sure", "source": "closed"}]}),
     );
     let answer = answered["second_marking"]["answer"]
         .as_str()
@@ -668,4 +675,336 @@ fn a_turn_sent_again_for_the_same_message_is_kept_once_and_a_repeated_message_is
     assert!(repeated.get("replayed").is_none(), "{repeated}");
     assert_ne!(repeated["turn"], first["turn"], "{repeated}");
     assert_eq!((count("turns"), count("answers")), (3, 2));
+}
+
+fn refused(e: &TestEnvironment, request: Value) -> String {
+    let output = v2::tool_output(e, "claude", THREAD, "turn", request);
+    String::from_utf8_lossy(&output.stdout).to_string() + &String::from_utf8_lossy(&output.stderr)
+}
+
+fn taught_yesterday(e: &TestEnvironment, items: &[&str]) {
+    let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let day = chrono::Local
+        .timestamp_millis_opt(at)
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string();
+    let conn = record(e);
+    conn.execute(
+        "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES('yesterday', 'earlier', ?1, ?2, 'explain', '{}')",
+        rusqlite::params![at, day],
+    )
+    .unwrap();
+    let turn_no = conn.last_insert_rowid();
+    for item in items {
+        conn.execute(
+            "INSERT INTO touches(turn_no, item, how) VALUES(?1, ?2, 'explained')",
+            rusqlite::params![turn_no, item],
+        )
+        .unwrap();
+    }
+}
+
+fn schedule(e: &TestEnvironment) -> Value {
+    let output = e.command().args(["schedule", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn pass_days(schedule: &Value, item: &str) -> usize {
+    schedule["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["item"] == item)
+        .unwrap_or_else(|| panic!("{item} not in {schedule}"))["pass_days"]
+        .as_array()
+        .unwrap()
+        .len()
+}
+
+#[test]
+fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confidence() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p0", "/magnesium:papers");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "Which paper?");
+    taught_yesterday(&e, &["mean", "mode", "median", "variance"]);
+
+    prompt(&e, "p1", "mock A please");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "mocka", "items": ["mean", "mode", "median", "variance"], "posed": "as_source"}}}),
+    );
+    stop(
+        &e,
+        "p1",
+        "Mock A. Q1: mean and mode of 2, 4, 4, 10. Q2: variance of 1, 3. Q3: median of 5, 1, 9. Q4: mean and median of 1, 2, 6. Write S, U or G after each.",
+    );
+
+    let returned = "Q1: 5, 4 S. Q2: 2 S. Q3: 1 U. Q4: 4, 2 G";
+    prompt(&e, "p2", returned);
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": [
+            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"},
+            {"ref": "q2", "items": [{"item": "variance", "mark": "wrong", "note": "divided by n, not n - 1"}], "help": "none", "confidence": "sure", "source": "closed"},
+            {"ref": "q3", "items": [{"item": "median", "mark": "wrong", "note": "took the middle value before sorting"}], "help": "none", "confidence": "unsure", "source": "closed"},
+            {"ref": "q4", "items": [{"item": "mean", "mark": "wrong", "note": "added to 8"}, {"item": "median", "mark": "right"}], "help": "none", "confidence": "guess", "source": "closed", "posed": "new_setting"}
+        ]}),
+    );
+    let ids = marked["answers"].as_array().unwrap();
+    assert_eq!(ids.len(), 4, "{marked}");
+    assert!(marked.get("answer").is_none(), "{marked}");
+    let id = |question: &str| -> String {
+        ids.iter().find(|a| a["ref"] == question).unwrap()["answer"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let recorded = marked["recorded"].to_string();
+    for line in [
+        "q2: variance wrong (sure): not a pass, wrong",
+        "q3: median wrong (unsure): not a pass, wrong",
+        "q1: mean right (sure): a pass if a second marking agrees",
+        "q4: mean wrong (guess): not a pass, wrong",
+    ] {
+        assert!(recorded.contains(line), "{line}: {recorded}");
+    }
+    assert_eq!(marked["second_marking"]["answer"], id("q1"), "{marked}");
+    assert!(marked.get("open_task").is_none(), "{marked}");
+    stop(
+        &e,
+        "p2",
+        "Q2 first: you were sure, so let's look at why it broke.",
+    );
+
+    let db = record(&e);
+    let rows = {
+        let mut statement = db
+            .prepare(
+                "SELECT a.ref, a.confidence, a.posed, a.turn_no, a.task_no, t.learner_event IS NOT NULL
+                   FROM answers a JOIN turns t ON t.turn_no = a.turn_no ORDER BY a.answer_no",
+            )
+            .unwrap();
+        statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, bool>(5)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let questions = rows
+        .iter()
+        .map(|(q, c, p, ..)| format!("{q} {c} {p}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        questions,
+        [
+            "q1 sure as_source",
+            "q2 sure as_source",
+            "q3 unsure as_source",
+            "q4 guess new_setting"
+        ]
+    );
+    assert!(
+        rows.iter()
+            .all(|r| (r.3, r.4, r.5) == (rows[0].3, rows[0].4, true)),
+        "one turn, one task, the learner's message kept: {rows:?}"
+    );
+    let (turns, closed_once, mean_marks): (i64, i64, String) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM turns WHERE thread <> 'earlier'),
+                    (SELECT count(*) FROM tasks WHERE ref = 'mocka' AND closed_turn IS NOT NULL),
+                    (SELECT group_concat(mark || ' ' || outcome, ', ') FROM answer_items WHERE item = 'mean')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(turns, 3);
+    assert_eq!(closed_once, 1);
+    assert_eq!(mean_marks, "right awaiting_second, wrong missed");
+    drop(db);
+
+    let shown = v2::tool(
+        &e,
+        "claude",
+        "marker",
+        "turn",
+        json!({"second_mark": {"answer": id("q1")}}),
+    );
+    assert_eq!(shown["learner"], returned, "{shown}");
+    assert!(
+        shown["task"].as_str().unwrap().starts_with("Mock A."),
+        "{shown}"
+    );
+    let waiting = shown["answers"].as_array().unwrap();
+    assert_eq!(
+        waiting.len(),
+        2,
+        "q1 and q4 wait, q2 and q3 were missed: {shown}"
+    );
+    assert_eq!(waiting[0]["question"], "q1", "{shown}");
+    assert_eq!(waiting[0]["items"].as_array().unwrap().len(), 2, "{shown}");
+    assert_eq!(waiting[1]["question"], "q4", "{shown}");
+    assert_eq!(waiting[1]["items"][0]["item"], "median", "{shown}");
+    assert!(!shown.to_string().contains("\"right\""), "{shown}");
+    for (question, items) in [
+        (
+            "q1",
+            json!([{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "right"}]),
+        ),
+        ("q4", json!([{"item": "median", "mark": "right"}])),
+    ] {
+        let settled = v2::tool(
+            &e,
+            "claude",
+            "marker",
+            "turn",
+            json!({"second_mark": {"answer": id(question), "items": items}}),
+        );
+        assert!(
+            settled["settled"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["outcome"] == "pass"),
+            "{settled}"
+        );
+    }
+    let done = v2::tool(
+        &e,
+        "claude",
+        "marker",
+        "turn",
+        json!({"second_mark": {"answer": id("q4")}}),
+    );
+    assert!(done["note"].as_str().unwrap().contains("Nothing"), "{done}");
+
+    let schedule = schedule(&e);
+    assert_eq!(pass_days(&schedule, "mode"), 1, "{schedule}");
+    assert_eq!(
+        pass_days(&schedule, "mean"),
+        0,
+        "missed on q4 after a pass on q1: {schedule}"
+    );
+    assert_eq!(
+        pass_days(&schedule, "median"),
+        0,
+        "missed on q3 before a pass on q4, in the same paper: {schedule}"
+    );
+    assert_eq!(pass_days(&schedule, "variance"), 0, "{schedule}");
+}
+
+#[test]
+fn several_answers_each_name_their_question_once() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p1", "/magnesium:papers");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "mocka", "items": ["mean", "median"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Mock A: two questions.");
+    prompt(&e, "p2", "Q1: 5 S. Q2: 3 U");
+    let mean = json!({"item": "mean", "mark": "right"});
+    for (answers, says) in [
+        (
+            json!([{"items": [mean], "help": "none"}, {"ref": "q2", "items": [mean], "help": "none"}]),
+            "each names its question in ref",
+        ),
+        (
+            json!([{"ref": "q1", "items": [mean], "help": "none"}, {"ref": " q1 ", "items": [mean], "help": "none"}]),
+            "q1 is answered twice in one turn",
+        ),
+        (
+            json!([{"ref": "q1", "items": [mean], "help": "none"}, {"ref": "q2", "items": [mean, mean], "help": "none"}]),
+            "mean is marked twice in q2",
+        ),
+        (
+            json!([{"ref": "q1", "items": [mean], "help": "none", "kind": "test"}]),
+            "name the test",
+        ),
+    ] {
+        let said = refused(&e, json!({"message": "answer", "answers": answers}));
+        assert!(said.contains(says), "{says}: {said}");
+    }
+    let turns: i64 = record(&e)
+        .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(turns, 0);
+
+    let one = turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [mean], "help": "none", "confidence": "sure"}]}),
+    );
+    assert!(one["answer"].is_string(), "{one}");
+    assert!(one.get("answers").is_none(), "{one}");
+    assert!(
+        one["recorded"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("mean right (sure): "),
+        "{one}"
+    );
+    let question: String = record(&e)
+        .query_row("SELECT ref FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(question, "mocka", "a lone answer is to the open task");
+}
+
+#[test]
+fn a_record_made_before_answers_named_their_question_takes_them_and_stays_append_only() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What shall we study?");
+    {
+        let conn = record(&e);
+        conn.execute_batch(
+            "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json)
+               VALUES('old', 'earlier', 1, '2026-11-30', 'answer', '{}');
+             INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
+               VALUES('a-old', last_insert_rowid(), 'practice', 'as_source', 'none', 1, '2026-11-30');
+             ALTER TABLE answers DROP COLUMN ref;",
+        )
+        .unwrap();
+        assert!(conn.prepare("SELECT ref FROM answers").is_err());
+    }
+    prompt(&e, "p1", "/magnesium:learn Q1: 5. Q2: 3");
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": [
+            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}], "help": "none", "posed": "as_source"},
+            {"ref": "q2", "items": [{"item": "median", "mark": "partly"}], "help": "hint", "posed": "as_source"}
+        ]}),
+    );
+    assert_eq!(marked["answers"].as_array().unwrap().len(), 2, "{marked}");
+    let db = record(&e);
+    let questions: String = db
+        .query_row(
+            "SELECT group_concat(coalesce(ref, '-'), ' ') FROM answers ORDER BY answer_no",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(questions, "- q1 q2");
+    for sql in [
+        "UPDATE answers SET ref = 'q9' WHERE answer_id = 'a-old'",
+        "UPDATE answers SET ref = NULL WHERE ref = 'q1'",
+        "DELETE FROM answers WHERE ref = 'q2'",
+    ] {
+        let error = db.execute(sql, []).unwrap_err().to_string();
+        assert!(error.contains("answer"), "{sql}: {error}");
+    }
 }

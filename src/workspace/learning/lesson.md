@@ -12,7 +12,7 @@ The runtime owns `.magnesium/`, and it writes `Study/<target>/plan.md` and `map.
 
 ## The record: one `turn` per learner message
 
-Call `turn` once for each learner message, before you reply. Send what the message was, your marks if it answered a task, and what your reply will explain, hint at, show worked, have them read, and the task it sets. Read the result before you reply. Its field descriptions give the details.
+Call `turn` once for each learner message, before you reply. Send what the message was, your marks for each task it answered, and what your reply will explain, hint at, show worked, have them read, and the task it sets. Read the result before you reply. Its field descriptions give the details.
 
 - **A reply decided after the call.** On a conversation's first message you call `turn` before you have read this, and on any message you may call it before you know what the reply will do. Then send `turn` again with only `reply` before you write the reply; it is added to the same message. A task the record does not hold is never counted or asked again. Once the reply is sent, it cannot be added.
 
