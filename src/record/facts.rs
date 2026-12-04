@@ -374,6 +374,83 @@ fn opening_lines(conn: &Connection, since: i64) -> Vec<String> {
 
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
 
+pub(crate) fn turn_facts(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: &str,
+    now_ms: i64,
+    checks_only: bool,
+) -> Vec<String> {
+    let since = sitting_start(conn, now_ms);
+    let mut facts = Vec::new();
+    if let Some(task) = open_task(conn) {
+        facts.push(format!(" Open task: {}.", clip(&task, 200)));
+    }
+    let only = answers_only(conn, since);
+    if only {
+        facts.push(" Answers only: on.".into());
+    }
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    facts.extend(super::schedule::due_fact(
+        conn,
+        view,
+        target.as_deref(),
+        since,
+        now_ms,
+        checks_only,
+    ));
+    if !only {
+        let quiet = rows(
+            conn,
+            "SELECT EXISTS(SELECT 1 FROM tasks k WHERE k.turn_no = t.turn_no)
+               FROM turns t WHERE t.thread = ?1 AND t.at_ms >= ?2 ORDER BY t.turn_no DESC",
+            params![thread, since],
+            |r| r.get::<_, bool>(0),
+        )
+        .into_iter()
+        .take_while(|set| !set)
+        .count();
+        if quiet >= 3 {
+            facts.push(format!(" Your last {quiet} replies set no task."));
+        }
+    }
+    let in_hand: Option<(i64, i64)> = conn
+        .query_row(
+            "WITH open AS (SELECT item FROM task_items WHERE task_no =
+                 (SELECT task_no FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1))
+             SELECT min(t.at_ms), count(*) FROM turns t
+              WHERE t.at_ms >= ?1 AND (
+                    EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item IN open)
+                 OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
+                            WHERE a.turn_no = t.turn_no AND i.item IN open)
+                 OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
+                            WHERE k.turn_no = t.turn_no AND i.item IN open))",
+            [since],
+            |r| Ok(r.get::<_, Option<i64>>(0)?.map(|first| (first, r.get::<_, i64>(1).unwrap_or(0)))),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    if let Some((first, turns)) = in_hand {
+        facts.push(format!(
+            " On the open task's items this sitting: {} min over {turns} {}.",
+            (now_ms - first).max(0) / 60_000,
+            if turns == 1 { "turn" } else { "turns" }
+        ));
+    }
+    facts
+}
+
 pub(crate) fn state_lines(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -403,7 +480,8 @@ pub(crate) fn state_lines(
         .unwrap_or(0);
     if turns > 0 {
         lines.push(format!(
-            "This sitting: {turns} turns since {}.",
+            "This sitting: {turns} {} since {}.",
+            if turns == 1 { "turn" } else { "turns" },
             clock(since)
         ));
         let worked = rows(

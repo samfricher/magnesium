@@ -34,6 +34,10 @@ pub(crate) enum InstructionStage {
     Papers,
     PapersLoop,
     Planning,
+    Lesson,
+    PaperBuild,
+    PaperMarking,
+    TestDebrief,
 }
 
 impl InstructionStage {
@@ -48,6 +52,10 @@ impl InstructionStage {
             Self::Papers => "papers",
             Self::PapersLoop => "papers-loop",
             Self::Planning => "planning",
+            Self::Lesson => "lesson",
+            Self::PaperBuild => "paper-build",
+            Self::PaperMarking => "paper-marking",
+            Self::TestDebrief => "test-debrief",
         }
     }
 
@@ -919,6 +927,18 @@ pub(crate) fn load(
     }
 }
 
+pub(crate) fn lesson_guidance(control: &Path) -> Result<String, String> {
+    load_inner(
+        control,
+        InstructionStage::Lesson,
+        InstructionHost::Claude,
+        None,
+        "instruction_only",
+    )
+    .map(|load| load.text)
+    .map_err(|error| error.to_string())
+}
+
 fn load_inner(
     control: &Path,
     stage: InstructionStage,
@@ -952,15 +972,18 @@ fn render(
     validation: ValidationWork,
     immutable_bytes_reused: bool,
 ) -> Result<InstructionLoad, BundleError> {
-    let mut files = if stage == InstructionStage::Planning {
-        vec![host.asset(), stage.workflow()]
-    } else {
-        vec![
+    let mut files = match stage {
+        InstructionStage::Planning => vec![host.asset(), stage.workflow()],
+        InstructionStage::Lesson
+        | InstructionStage::PaperBuild
+        | InstructionStage::PaperMarking
+        | InstructionStage::TestDebrief => vec![stage.workflow()],
+        _ => vec![
             "MAGNESIUM.md",
             "teaching-policy.md",
             host.asset(),
             stage.workflow(),
-        ]
+        ],
     };
     if let Some(operation) = operation {
         files.push(operation.asset());

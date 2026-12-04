@@ -53,6 +53,10 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     );
     assert!(first.get("learner").is_none(), "{first}");
     assert!(first["state"].is_array(), "{first}");
+    let guidance = first["guidance"].as_str().unwrap();
+    assert!(guidance.starts_with("# Lesson"), "{first}");
+    assert!(guidance.contains("## How to teach, and why"), "{first}");
+    assert!(!guidance.contains("learning_step"), "{first}");
     assert!(
         first["open_task"].as_str().unwrap().starts_with("task.d1"),
         "{first}"
@@ -66,6 +70,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         &e,
         json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}}),
     );
+    assert!(answered.get("guidance").is_none(), "{answered}");
     let answer = answered["second_marking"]["answer"]
         .as_str()
         .unwrap()
@@ -172,6 +177,74 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
 }
 
 #[test]
+fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let notice = prompt(&e, "p1", "/magnesium:learn explain the mean to me");
+    for rule in [
+        "200 words",
+        "one task",
+        "Previous reply",
+        "learner-model/v2",
+        "INSTRUCTIONS.md",
+        "learning_step",
+    ] {
+        assert!(!notice.contains(rule), "{rule}: {notice}");
+    }
+    turn(
+        &e,
+        json!({"message": "explain", "reply": {"explained": ["mean"]}}),
+    );
+    stop(&e, "p1", "The mean is the balance point.");
+    for (id, said) in [("p2", "and the median?"), ("p3", "and the mode?")] {
+        prompt(&e, id, said);
+        turn(
+            &e,
+            json!({"message": "question", "reply": {"explained": ["mean"]}}),
+        );
+        stop(&e, id, "An explanation.");
+    }
+    let notice = prompt(&e, "p4", "ok, what next");
+    assert!(
+        notice.contains("Your last 3 replies set no task."),
+        "{notice}"
+    );
+    assert!(notice.len() <= 512, "{notice}");
+    turn(
+        &e,
+        json!({"message": "talk", "answers_only": true, "reply": {"explained": ["mean"]}}),
+    );
+    stop(&e, "p4", "Answers only, then.");
+    let notice = prompt(&e, "p5", "and the range?");
+    assert!(notice.contains("Answers only: on."), "{notice}");
+    assert!(!notice.contains("set no task"), "{notice}");
+    turn(
+        &e,
+        json!({"message": "talk", "answers_only": false, "reply": {"task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p5", "Find the mean of 2, 4, 9.");
+    let notice = prompt(&e, "p6", "is it 5?");
+    assert!(notice.contains("Open task: mean.q1 (mean)"), "{notice}");
+    assert!(
+        notice.contains("On the open task's items this sitting: 0 min over 5 turns."),
+        "{notice}"
+    );
+
+    prompt_in(&e, "bus", "b1", "/magnesium:learn pick up where I left off");
+    let picked = v2::tool(&e, "claude", "bus", "turn", json!({"message": "talk"}));
+    assert!(picked["guidance"].is_string(), "{picked}");
+    assert!(
+        picked["state"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line
+                == "The reply that set the open task ended: \"Find the mean of 2, 4, 9.\""),
+        "{picked}"
+    );
+}
+
+#[test]
 fn ordinary_text_in_a_session_never_turned_on_is_not_recorded() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -225,6 +298,10 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         "{notice}"
     );
     assert!(!notice.contains("quick checks"), "{notice}");
+    assert!(
+        notice.contains("Checks due: 2 to ask on their own"),
+        "{notice}"
+    );
     let opened = turn(&e, json!({"message": "talk", "just_checks": true}));
     let checks = opened["checks"]
         .as_array()

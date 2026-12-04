@@ -57,8 +57,34 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         return None;
     }
     let view = crate::course_map::record_view(workspace);
-    let lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms, true);
+    let mut lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms, true);
+    lines.extend(open_task_words(workspace, &conn));
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+const TASK_WORDS: usize = 600;
+
+fn open_task_words(workspace: &Workspace, conn: &rusqlite::Connection) -> Option<String> {
+    let event: String = conn
+        .query_row(
+            "SELECT t.reply_event FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()?;
+    let text = search::event_text(workspace, &event)?;
+    let chars: Vec<char> = text.trim().chars().collect();
+    let kept: String = chars[chars.len().saturating_sub(TASK_WORDS)..]
+        .iter()
+        .collect();
+    let cut = if chars.len() > TASK_WORDS { "…" } else { "" };
+    Some(format!(
+        "The reply that set the open task ended: \"{cut}{kept}\""
+    ))
 }
 
 pub(crate) fn link_reply(
@@ -79,9 +105,23 @@ pub(crate) fn link_reply(
     Ok(())
 }
 
-pub(crate) fn open_task_line(workspace: &Workspace) -> Option<String> {
-    let conn = store::open_read(workspace).ok()??;
-    facts::open_task(&conn).map(|task| format!(" Open task: {task}."))
+pub(crate) fn turn_facts(
+    workspace: &Workspace,
+    host: &HostContext,
+    now_ms: i64,
+    checks_only: bool,
+) -> Vec<String> {
+    let Some(conn) = store::open_read(workspace).ok().flatten() else {
+        return Vec::new();
+    };
+    let view = crate::course_map::record_view(workspace);
+    facts::turn_facts(
+        &conn,
+        view.as_ref(),
+        &turn::thread_key(host),
+        now_ms,
+        checks_only,
+    )
 }
 
 pub(crate) fn thread_uses_turn(workspace: &Workspace, host: &HostContext) -> bool {

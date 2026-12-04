@@ -1350,6 +1350,22 @@ pub(crate) fn commit(
         }
     }
     let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, now_ms);
+    if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
+        && committed.answer.is_none()
+        && let Some(words) = super::open_task_words(workspace, &conn)
+    {
+        lines.push(json!(words));
+    }
+    if committed.first {
+        match crate::workspace::instruction_bundle::lesson_guidance(workspace.control()) {
+            Ok(text) => out["guidance"] = json!(text),
+            Err(error) => {
+                out["guidance"] = json!(format!(
+                    "The lesson's instructions did not load ({error}). Load them with context(action:\"instructions\", host:\"claude\", stage:\"lesson\")."
+                ))
+            }
+        }
+    }
     if closing == Some(true) {
         out["closing"] = json!(
             "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line."
