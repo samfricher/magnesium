@@ -175,10 +175,21 @@ fn the_reply_tool_is_offered_only_in_a_session_the_window_starts() {
     };
     assert_eq!(
         names(false),
-        CANONICAL_OPERATIONS.map(String::from).to_vec()
+        [
+            "context",
+            "learning_step",
+            "search_sources",
+            "sources",
+            "course_map",
+            "turn",
+            "record"
+        ]
+        .map(String::from)
+        .to_vec()
     );
     let window = names(true);
     assert_eq!(window.len(), CANONICAL_OPERATIONS.len() + 1);
+    assert!(!window.iter().any(|name| name == "turn" || name == "record"));
     assert_eq!(window.last().map(String::as_str), Some(REPLY_TOOL));
     let reply = tool_for(REPLY_TOOL, true).unwrap();
     let schema = serde_json::to_value(&reply.input_schema).unwrap();

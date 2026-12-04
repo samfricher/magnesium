@@ -648,6 +648,19 @@ fn dispatch_inner(
             .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\", ...}}"))?;
         return crate::course_map::handle(cwd, request);
     }
+    if operation == "turn" && !crate::mcp::catalog::window_surface() {
+        let request: crate::record::TurnRequest = serde_json::from_value(request)
+            .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answer\": {{...}}, \"reply\": {{...}}}}"))?;
+        let host = native_host.unwrap_or_else(tool_host);
+        return crate::record::handle_turn(cwd, &host, request);
+    }
+    if operation == "record" && !crate::mcp::catalog::window_surface() {
+        let request: crate::record::RecordRequest =
+            serde_json::from_value(request).map_err(|e| {
+                format!("{e}. record takes {{\"action\": \"search\" | \"read\" | \"query\", ...}}")
+            })?;
+        return crate::record::handle_record(cwd, request);
+    }
     if operation == "sources" {
         return handle_sources(
             cwd,
@@ -679,6 +692,12 @@ fn dispatch_inner(
         return Ok(json!({"schema":crate::learner::SCHEMA,"active":false,"outcome":"inactive"}));
     };
     refuse_changed_conversation(resolved.workspace(), &host)?;
+    if operation == "learning_step"
+        && crate::record::records_by_turn(&request)
+        && crate::record::thread_uses_turn(resolved.workspace(), &host)
+    {
+        return Err(crate::record::RECORDED_BY_TURN.into());
+    }
     let store = open_store(resolved.workspace())?;
     match operation {
         "context" | "memory" => {
@@ -769,6 +788,7 @@ pub(crate) fn host_session_start(
     let store = open_store(&workspace)?;
     let host = host_context(host);
     let mut notice = hook_notice(
+        &workspace,
         &store,
         &host,
         None,
@@ -789,6 +809,24 @@ pub(crate) fn host_session_start(
     }
     if crate::mcp::catalog::window_surface() {
         notice.push_str(CLAUDE_WINDOW_REPLY_GUIDANCE);
+    } else if let Some(state) =
+        crate::record::state_text(&workspace, &host, crate::learner::store::now_ms())
+    {
+        let room = NoticeHook::SessionStart { core_rules: false }
+            .additional_context_limit()
+            .saturating_sub(notice.len() + 2);
+        let mut kept = String::new();
+        for line in state.lines() {
+            if kept.len() + line.len() + 1 > room {
+                break;
+            }
+            kept.push('\n');
+            kept.push_str(line);
+        }
+        if !kept.is_empty() {
+            notice.push('\n');
+            notice.push_str(&kept);
+        }
     }
     Ok(Some(notice))
 }
@@ -869,6 +907,7 @@ const GIVE_WAY_ORDER: [Clause; 5] = [
 ];
 const STATE_ADVICE: &str = " Read context.prepare on new conversation, compaction, changed goal or contradiction; learning_step revises memory without an assessment gate.";
 fn hook_notice(
+    workspace: &Workspace,
     store: &crate::learner::LearnerStore,
     host: &crate::learner::HostContext,
     event: Option<&str>,
@@ -877,6 +916,8 @@ fn hook_notice(
     closing: Option<&'static str>,
 ) -> Result<String, String> {
     let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
+    let by_turn =
+        !crate::mcp::catalog::window_surface() && crate::record::thread_uses_turn(workspace, host);
     let (generation,pending,unbound):(i64,i64,i64)=store.conn.query_row("SELECT memory_generation,(SELECT count(*) FROM learning_events WHERE host_kind=?1 AND host_thread_id=?2 AND processing='pending'),(SELECT count(*) FROM learning_events WHERE session_id IS NULL AND processing='pending') FROM workspace_meta",rusqlite::params![host.host_kind,host.host_thread_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
     let state = format!(
         "Magnesium learner-model/v2; generation {generation}; pending {pending}; unbound {unbound}; learning {active}; current event {}.",
@@ -884,7 +925,15 @@ fn hook_notice(
     );
     let mut clauses: Vec<(Clause, Cow<'static, str>)> = Vec::new();
     if active {
-        clauses.push((Clause::Required, CLAUDE_LESSON_GUIDANCE.into()));
+        clauses.push((
+            Clause::Required,
+            if by_turn {
+                TURN_GUIDANCE
+            } else {
+                CLAUDE_LESSON_GUIDANCE
+            }
+            .into(),
+        ));
         if hook == (NoticeHook::SessionStart { core_rules: false }) {
             clauses.push((Clause::Required, CLAUDE_RELOAD_GUIDANCE.into()));
         }
@@ -947,6 +996,7 @@ fn fit(mut state: String, mut clauses: Vec<(Clause, Cow<'static, str>)>, limit: 
 }
 const CLAUDE_LESSON_GUIDANCE: &str =
     " A lesson is active: interpret this learner turn with learning_step.";
+const TURN_GUIDANCE: &str = " A lesson is active: call turn once for this learner message, before you reply, and read what it returns.";
 const CLAUDE_RELOAD_GUIDANCE: &str = " After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md and load the current stage's instructions first.";
 const CLAUDE_START_GUIDANCE: &str = " Magnesium is on in this session and no lesson is open here: when the learner wants to study, start or resume one as the instructions say. For practice papers for an exam, the learner types /magnesium:papers.";
 const NATIVE_TICKET_FALLBACK: &str =
@@ -998,6 +1048,12 @@ pub(crate) fn host_user_prompt_submit(
     if sitting_begins && let Some(map) = crate::course_map::notice_clause(&workspace) {
         sitting = Some(sitting.unwrap_or_default() + &map);
     }
+    if !crate::mcp::catalog::window_surface()
+        && crate::record::thread_uses_turn(&workspace, &context)
+        && let Some(task) = crate::record::open_task_line(&workspace)
+    {
+        sitting = Some(task + &sitting.unwrap_or_default());
+    }
     if !active {
         match native_capture::issue(
             &workspace,
@@ -1020,6 +1076,7 @@ pub(crate) fn host_user_prompt_submit(
             }
             Err(_) => {
                 return Ok(Some(hook_notice(
+                    &workspace,
                     &store,
                     &context,
                     None,
@@ -1039,6 +1096,7 @@ pub(crate) fn host_user_prompt_submit(
         vec![]
     };
     Ok(Some(hook_notice(
+        &workspace,
         &store,
         &context,
         ids.first().map(String::as_str),
@@ -1239,11 +1297,65 @@ pub(crate) fn host_response_stop_with_delivery(
     };
     let (_, active) = store.binding(&context).map_err(|e| e.to_string())?;
     if active {
-        store
+        let ids = store
             .capture(&context, &[event], "host_observed", false)
             .map_err(|e| e.to_string())?;
+        if !crate::mcp::catalog::window_surface()
+            && let Some(id) = ids.first()
+        {
+            crate::record::link_reply(&workspace, &context, id)?;
+        }
     }
     Ok(())
+}
+const LESSON_COMMANDS: [&str; 2] = ["/magnesium:learn", "/magnesium:papers"];
+pub(crate) fn open_terminal_lesson(
+    cwd: &Path,
+    host: &HostIdentity,
+    prompt: &str,
+) -> Result<(), String> {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    check_workspace_binding(&workspace)?;
+    let context = host_context(host);
+    let typed = prompt.trim_start();
+    let opens = LESSON_COMMANDS.iter().any(|command| {
+        typed
+            .strip_prefix(command)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    });
+    if !opens && !crate::record::thread_uses_turn(&workspace, &context) {
+        return Ok(());
+    }
+    let store = open_store(&workspace)?;
+    crate::record::open_lesson(&workspace, &store, &context)
+}
+pub(crate) fn start_with_ticket(
+    workspace: &Workspace,
+    host: &crate::learner::HostContext,
+    store: &crate::learner::LearnerStore,
+    request_id: &str,
+    ticket: &str,
+    text: &str,
+) -> Result<Vec<String>, String> {
+    let request = serde_json::json!({
+        "schema": crate::learner::SCHEMA,
+        "action": "update",
+        "request_id": request_id,
+        "session": {"operation": "start", "client_ref": "lesson", "goal": "Lesson"},
+        "native_capture": {"ticket": ticket, "text": text},
+    });
+    let result = update(workspace, host, store, request)?;
+    if let Some(error) = result.get("error") {
+        return Err(error.to_string());
+    }
+    Ok(result["captured_event_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_owned))
+        .collect())
 }
 
 #[cfg(test)]

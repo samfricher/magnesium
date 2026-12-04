@@ -308,6 +308,9 @@ fn handle(
         }
         HookEvent::UserPromptSubmit => {
             let prompt = input.prompt.as_deref().expect("validated prompt");
+            if !crate::mcp::catalog::window_surface() {
+                adapter::open_terminal_lesson(&input.cwd, host, prompt)?;
+            }
             let context = if input.prompt_id.is_none() {
                 let ordinal =
                     adapter::host::allocate_native_ordinal(workspace, &host.stored_session_id())?;

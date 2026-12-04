@@ -30,6 +30,7 @@ mod plugin_install;
 mod practice;
 mod progress;
 mod readings;
+mod record;
 mod review_queue;
 mod searchable;
 mod security;

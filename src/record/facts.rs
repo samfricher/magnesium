@@ -1,0 +1,500 @@
+use std::collections::BTreeSet;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+
+use super::turn::{Committed, Mark, wire};
+use crate::course_map::RecordView;
+
+const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
+const LISTED: usize = 6;
+pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
+
+fn rows<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+    map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Vec<T> {
+    let Ok(mut statement) = conn.prepare(sql) else {
+        return Vec::new();
+    };
+    statement
+        .query_map(params, map)
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
+}
+
+pub(crate) fn sitting_start(conn: &Connection, now_ms: i64) -> i64 {
+    let times = rows(
+        conn,
+        "SELECT at_ms FROM turns WHERE at_ms <= ?1 ORDER BY at_ms DESC LIMIT 2000",
+        [now_ms],
+        |r| r.get::<_, i64>(0),
+    );
+    let mut start = now_ms;
+    let mut previous = now_ms;
+    for at in times {
+        if previous - at >= SITTING_GAP_MS {
+            break;
+        }
+        start = at;
+        previous = at;
+    }
+    start
+}
+
+fn clock(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms)
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn when(ms: i64, now_ms: i64) -> String {
+    let day = crate::sittings::local_day(ms);
+    let today = crate::sittings::local_day(now_ms);
+    match (today - day).num_days() {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        _ => day.to_string(),
+    }
+}
+
+fn clip(text: &str, chars: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= chars {
+        return text;
+    }
+    format!("{}…", text.chars().take(chars).collect::<String>())
+}
+
+#[derive(Default)]
+struct ItemRecord {
+    answers: usize,
+    passes: usize,
+    practised: usize,
+    awaiting: usize,
+    disputed: usize,
+    last_ms: Option<i64>,
+    tests: Vec<(String, String)>,
+    note: Option<String>,
+    choice: Option<(String, i64, Option<String>)>,
+}
+
+fn item_record(conn: &Connection, item: &str) -> ItemRecord {
+    let mut record = ItemRecord::default();
+    for (kind, test, mark, outcome, at) in rows(
+        conn,
+        "SELECT a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
+           FROM marks i JOIN answers a ON a.answer_no = i.answer_no
+          WHERE i.item = ?1 ORDER BY a.answer_no",
+        [item],
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, i64>(4)?,
+            ))
+        },
+    ) {
+        if kind == "test" {
+            record.tests.push((test, mark));
+            continue;
+        }
+        record.answers += 1;
+        match outcome.as_str() {
+            "pass" => record.passes += 1,
+            "practised" => record.practised += 1,
+            "awaiting_second" => record.awaiting += 1,
+            "disputed" => record.disputed += 1,
+            _ => {}
+        }
+        record.last_ms = Some(record.last_ms.map_or(at, |last| last.max(at)));
+    }
+    record.note = conn
+        .query_row(
+            "SELECT n.text FROM notes n JOIN answers a ON a.answer_no = n.answer_no
+              WHERE n.item = ?1 ORDER BY a.answer_no DESC LIMIT 1",
+            [item],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    record.choice = conn
+        .query_row(
+            "SELECT choice, at_ms, holds FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
+            [item],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    record
+}
+
+pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
+    let record = item_record(conn, item);
+    let mut parts = Vec::new();
+    if record.answers == 0 {
+        parts.push("never answered in practice".to_owned());
+    } else {
+        let answers = if record.answers == 1 {
+            "1 answer".to_owned()
+        } else {
+            format!("{} answers", record.answers)
+        };
+        let passes = match record.passes {
+            0 => "none from a blank page".to_owned(),
+            n => format!("{n} from a blank page"),
+        };
+        parts.push(format!("{answers}, {passes}"));
+        if record.practised > 0 {
+            parts.push(format!("{} practised the same day", record.practised));
+        }
+        if record.awaiting > 0 {
+            parts.push(format!("{} awaiting a second marking", record.awaiting));
+        }
+        if record.disputed > 0 {
+            parts.push(format!("{} disputed", record.disputed));
+        }
+        if let Some(last) = record.last_ms {
+            parts.push(format!("last {}", when(last, now_ms)));
+        }
+    }
+    for (test, mark) in &record.tests {
+        parts.push(format!("on {test}: {mark}"));
+    }
+    match &record.choice {
+        Some((choice, at, _)) if choice == "set_aside" => {
+            parts.push(format!("set aside {}", when(*at, now_ms)))
+        }
+        Some((choice, _, holds)) if choice == "cut" => parts.push(match holds {
+            Some(holds) => format!("cut from this test, keeps: {}", clip(holds, 80)),
+            None => "cut from this test".to_owned(),
+        }),
+        _ => {}
+    }
+    if let Some(note) = &record.note {
+        parts.push(format!("last note: {}", clip(note, 120)))
+    }
+    parts.join("; ")
+}
+
+fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<String> {
+    let turns = rows(
+        conn,
+        "SELECT t.at_ms, t.message FROM turns t
+          WHERE t.at_ms >= ?2 AND (
+                EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item = ?1)
+             OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
+                        WHERE a.turn_no = t.turn_no AND i.item = ?1)
+             OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
+                        WHERE k.turn_no = t.turn_no AND i.item = ?1))
+          ORDER BY t.at_ms",
+        params![item, since],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    );
+    let (first, last) = (turns.first()?.0, turns.last()?.0);
+    let explains = turns.iter().filter(|(_, m)| m == "explain").count();
+    let minutes = (last - first) / 60_000;
+    let mut text = format!(
+        "this sitting: {} {} over {minutes} min",
+        turns.len(),
+        if turns.len() == 1 { "turn" } else { "turns" }
+    );
+    if explains > 0 {
+        text.push_str(&format!(
+            ", {explains} {} asked for",
+            if explains == 1 {
+                "explanation"
+            } else {
+                "explanations"
+            }
+        ));
+    }
+    Some(text)
+}
+
+pub(crate) fn open_task(conn: &Connection) -> Option<String> {
+    let (task_no, reference, posed): (i64, String, String) = conn
+        .query_row(
+            "SELECT task_no, ref, posed FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    let items = rows(
+        conn,
+        "SELECT item FROM task_items WHERE task_no = ?1 ORDER BY item",
+        [task_no],
+        |r| r.get::<_, String>(0),
+    );
+    let posed = match posed.as_str() {
+        "step_supplied" => "with a step supplied",
+        "new_setting" => "in a new setting",
+        _ => "as the source poses it",
+    };
+    Some(format!("{reference} ({}), posed {posed}", items.join(", ")))
+}
+
+fn answers_only(conn: &Connection, since: i64) -> bool {
+    conn.query_row(
+        "SELECT state FROM wishes WHERE wish = 'answers_only' AND at_ms >= ?1 ORDER BY wish_no DESC LIMIT 1",
+        [since],
+        |r| r.get::<_, bool>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
+fn awaiting(conn: &Connection) -> Vec<String> {
+    rows(
+        conn,
+        "SELECT a.answer_id, group_concat(i.item, ', ') FROM marks i JOIN answers a ON a.answer_no = i.answer_no
+          WHERE i.outcome = 'awaiting_second' GROUP BY a.answer_no ORDER BY a.answer_no DESC LIMIT 4",
+        [],
+        |r| Ok(format!("{} ({})", r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+}
+
+fn settled_since(conn: &Connection, since: i64) -> Vec<String> {
+    rows(
+        conn,
+        "SELECT a.answer_id, i.item, i.outcome, i.why FROM second_marks s
+           JOIN marks i ON i.answer_no = s.answer_no AND i.item = s.item
+           JOIN answers a ON a.answer_no = s.answer_no
+          WHERE s.at_ms > ?1 ORDER BY s.at_ms LIMIT 8",
+        [since],
+        |r| {
+            let (answer, item, outcome, why): (String, String, String, String) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            Ok(if outcome == "pass" {
+                format!("{item} ({answer}): the pass stands")
+            } else {
+                format!("{item} ({answer}): {why}; if your mark was wrong, send correct for it")
+            })
+        },
+    )
+}
+
+fn outcome_words(outcome: &str) -> &'static str {
+    match outcome {
+        "pass" => "a pass",
+        "awaiting_second" => "a pass if a second marking agrees",
+        "practised" => "practised, not a pass",
+        "helped" => "helped, not a pass",
+        "missed" => "not a pass",
+        "disputed" => "disputed, not a pass",
+        _ => "a real test's mark",
+    }
+}
+
+fn target_line(view: Option<&RecordView>, target: Option<&str>, now_ms: i64) -> Option<String> {
+    let slug = target?;
+    let found = view.and_then(|v| v.targets.iter().find(|t| t.slug == slug));
+    let Some(found) = found else {
+        return Some(format!("Target: {slug}."));
+    };
+    let mut line = format!("Target: {} ({slug})", found.label);
+    if let Some(at) = &found.at {
+        let days = chrono::NaiveDate::parse_from_str(at.get(..10).unwrap_or(""), "%Y-%m-%d")
+            .ok()
+            .map(|day| (day - crate::sittings::local_day(now_ms)).num_days());
+        match days {
+            Some(days) if days >= 0 => line.push_str(&format!(", {at}, {days} days from today")),
+            _ => line.push_str(&format!(", {at}")),
+        }
+    }
+    line.push('.');
+    if let Some((n, title)) = &found.next_block {
+        line.push_str(&format!(" Next in the plan: block {n}, {title}."));
+    }
+    Some(line)
+}
+
+pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
+
+pub(crate) fn state_lines(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Vec<String> {
+    let since = sitting_start(conn, now_ms);
+    let mut lines = Vec::new();
+    lines.extend(target_line(view, target, now_ms));
+    if view.is_none_or(|v| v.items.is_empty()) {
+        lines.push(OWN_IDS.into());
+    }
+    if let Some(task) = open_task(conn) {
+        lines.push(format!("Open task: {task}."));
+    }
+    if answers_only(conn, since) {
+        lines.push("Answers only: on, until this sitting ends.".into());
+    }
+    let turns: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM turns WHERE at_ms >= ?1",
+            [since],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if turns > 0 {
+        lines.push(format!(
+            "This sitting: {turns} turns since {}.",
+            clock(since)
+        ));
+        let worked = rows(
+            conn,
+            "SELECT item FROM (
+               SELECT x.item AS item, t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no WHERE t.at_ms >= ?1
+               UNION ALL SELECT i.item, a.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no WHERE a.at_ms >= ?1
+               UNION ALL SELECT i.item, t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1)
+             GROUP BY item ORDER BY max(at) DESC LIMIT ?2",
+            params![since, LISTED as i64],
+            |r| r.get::<_, String>(0),
+        );
+        for item in worked {
+            lines.push(format!("- {item}: {}", phrase(conn, &item, now_ms)));
+        }
+    }
+    let aside = rows(
+        conn,
+        "SELECT c.item FROM choices c
+          WHERE c.choice = 'set_aside'
+            AND c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)
+          ORDER BY c.choice_no DESC LIMIT ?1",
+        [LISTED as i64],
+        |r| r.get::<_, String>(0),
+    );
+    if !aside.is_empty() {
+        lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
+    }
+    let waiting = awaiting(conn);
+    if !waiting.is_empty() {
+        lines.push(format!(
+            "Awaiting a second marking: {}.",
+            waiting.join("; ")
+        ));
+    }
+    lines
+}
+
+pub(crate) fn result(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: &str,
+    committed: &Committed,
+    now_ms: i64,
+) -> Value {
+    let since = sitting_start(conn, now_ms);
+    let mut out = json!({"turn": committed.turn_id});
+    let mut named = Vec::new();
+    if let Some((answer, marks)) = &committed.answer {
+        out["recorded"] = json!(
+            marks
+                .iter()
+                .map(|(item, mark, outcome)| format!(
+                    "{item} {}: {}, {}",
+                    wire::<Mark>(mark),
+                    outcome_words(outcome.outcome),
+                    outcome.why
+                ))
+                .collect::<Vec<_>>()
+        );
+        out["answer"] = json!(answer);
+        if marks.iter().any(|(_, _, o)| o.outcome == "awaiting_second") {
+            out["second_marking"] = json!({"answer": answer, "note": SECOND_NOTE});
+        }
+        named.extend(marks.iter().map(|(item, _, _)| item.clone()));
+    }
+    let request: Option<super::turn::TurnRequest> = conn
+        .query_row(
+            "SELECT record_json FROM turns WHERE turn_no = ?1",
+            [committed.turn_no],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok());
+    if let Some(reply) = request.as_ref().and_then(|r| r.reply.as_ref()) {
+        for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
+            named.extend(list.iter().cloned());
+        }
+        if let Some(task) = &reply.task {
+            named.extend(task.items.iter().cloned());
+        }
+    }
+    if !committed.corrected.is_empty() {
+        out["corrected"] = json!(
+            committed
+                .corrected
+                .iter()
+                .map(|c| format!(
+                    "{} in {} now {}: {}, {}",
+                    c.item,
+                    c.answer,
+                    wire::<Mark>(&c.mark),
+                    outcome_words(c.outcome.outcome),
+                    c.outcome.why
+                ))
+                .collect::<Vec<_>>()
+        );
+        if let Some(c) = committed
+            .corrected
+            .iter()
+            .find(|c| c.outcome.outcome == "awaiting_second")
+            && out.get("second_marking").is_none()
+        {
+            out["second_marking"] = json!({"answer": c.answer, "note": SECOND_NOTE});
+        }
+        named.extend(committed.corrected.iter().map(|c| c.item.clone()));
+    }
+    if let Some(task) = open_task(conn) {
+        out["open_task"] = json!(task);
+    }
+    let mut seen = BTreeSet::new();
+    let mut items = serde_json::Map::new();
+    for item in named.into_iter().filter(|i| seen.insert(i.clone())).take(4) {
+        let mut text = phrase(conn, &item, now_ms);
+        if let Some(sitting) = this_sitting(conn, &item, since) {
+            text = format!("{text}; {sitting}");
+        }
+        items.insert(item, json!(text));
+    }
+    if !items.is_empty() {
+        out["items"] = Value::Object(items);
+    }
+    if answers_only(conn, since) {
+        out["answers_only"] = json!(true);
+    }
+    let previous: Option<i64> = conn
+        .query_row(
+            "SELECT at_ms FROM turns WHERE thread = ?1 AND turn_no < ?2 ORDER BY turn_no DESC LIMIT 1",
+            params![thread, committed.turn_no],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let settled = settled_since(conn, previous.unwrap_or(since));
+    if !settled.is_empty() {
+        out["second_markings"] = json!(settled);
+    }
+    if committed.reported {
+        out["learner"] = json!("no hook captured this message; it is kept as you reported it");
+    }
+    if !committed.warnings.is_empty() {
+        out["warnings"] = json!(committed.warnings);
+    }
+    if committed.first {
+        out["state"] = json!(state_lines(conn, view, committed.target.as_deref(), now_ms));
+    }
+    out
+}

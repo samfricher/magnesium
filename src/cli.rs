@@ -219,7 +219,7 @@ pub(crate) fn command() -> ClapCommand {
                         .arg(
                             Arg::new("operation")
                                 .required(true)
-                                .value_parser(crate::mcp::catalog::CANONICAL_OPERATIONS),
+                                .value_parser(crate::mcp::catalog::CALLABLE_OPERATIONS),
                         )
                         .arg(
                             Arg::new("protocol-version")
