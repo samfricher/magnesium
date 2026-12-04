@@ -219,7 +219,7 @@
           },
           {
             "day": -1,
-            "time": "18:11",
+            "time": "18:13",
             "learner": "My answer for E[g(X)] applied to each value: not sure",
             "task_asked": "A short question on E[g(X)] applied to each value.",
             "shows": "Wrong first try.",
@@ -233,7 +233,7 @@
           },
           {
             "day": -1,
-            "time": "18:12",
+            "time": "18:16",
             "learner": "My answer for E[X squared] against the square of E[X]: not sure",
             "task_asked": "A short question on E[X squared] against the square of E[X].",
             "shows": "Wrong first try.",
@@ -247,7 +247,7 @@
           },
           {
             "day": -1,
-            "time": "18:13",
+            "time": "18:19",
             "learner": "My answer for linearity of expectation: not sure",
             "task_asked": "A short question on linearity of expectation.",
             "shows": "Wrong first try.",
@@ -261,7 +261,7 @@
           },
           {
             "day": -1,
-            "time": "18:14",
+            "time": "18:22",
             "learner": "My answer for expected fare by linearity: not sure",
             "task_asked": "A short question on expected fare by linearity.",
             "shows": "Wrong first try.",
@@ -275,7 +275,7 @@
           },
           {
             "day": -1,
-            "time": "18:15",
+            "time": "18:25",
             "learner": "My answer for variance from the definition: not sure",
             "task_asked": "A short question on variance from the definition.",
             "shows": "Wrong first try.",
@@ -289,7 +289,7 @@
           },
           {
             "day": -1,
-            "time": "18:16",
+            "time": "18:28",
             "learner": "My answer for variance shortcut: not sure",
             "task_asked": "A short question on variance shortcut.",
             "shows": "Wrong first try.",
@@ -303,7 +303,7 @@
           },
           {
             "day": -1,
-            "time": "18:17",
+            "time": "18:31",
             "learner": "My answer for variance of aX+b: not sure",
             "task_asked": "A short question on variance of aX+b.",
             "shows": "Wrong first try.",
@@ -317,7 +317,7 @@
           },
           {
             "day": -1,
-            "time": "18:18",
+            "time": "18:34",
             "learner": "My answer for why a shift adds no spread: not sure",
             "task_asked": "A short question on why a shift adds no spread.",
             "shows": "Wrong first try.",
@@ -331,7 +331,7 @@
           },
           {
             "day": -1,
-            "time": "18:19",
+            "time": "18:37",
             "learner": "My answer for standard deviation units: not sure",
             "task_asked": "A short question on standard deviation units.",
             "shows": "Wrong first try.",
@@ -345,7 +345,7 @@
           },
           {
             "day": -1,
-            "time": "18:20",
+            "time": "18:40",
             "learner": "My answer for standard deviation of aX+b: not sure",
             "task_asked": "A short question on standard deviation of aX+b.",
             "shows": "Wrong first try.",
@@ -359,7 +359,7 @@
           },
           {
             "day": -1,
-            "time": "18:21",
+            "time": "18:43",
             "learner": "My answer for Bernoulli mean and variance: not sure",
             "task_asked": "A short question on Bernoulli mean and variance.",
             "shows": "Wrong first try.",
@@ -373,7 +373,7 @@
           },
           {
             "day": -1,
-            "time": "18:22",
+            "time": "18:46",
             "learner": "My answer for binomial conditions: not sure",
             "task_asked": "A short question on binomial conditions.",
             "shows": "Wrong first try.",
@@ -387,7 +387,7 @@
           },
           {
             "day": -1,
-            "time": "18:23",
+            "time": "18:49",
             "learner": "My answer for binomial probability formula: not sure",
             "task_asked": "A short question on binomial probability formula.",
             "shows": "Wrong first try.",
@@ -401,7 +401,7 @@
           },
           {
             "day": -1,
-            "time": "18:24",
+            "time": "18:52",
             "learner": "My answer for binomial mean and variance: not sure",
             "task_asked": "A short question on binomial mean and variance.",
             "shows": "Wrong first try.",
@@ -415,7 +415,7 @@
           },
           {
             "day": -1,
-            "time": "18:25",
+            "time": "18:55",
             "learner": "My answer for geometric probability formula: not sure",
             "task_asked": "A short question on geometric probability formula.",
             "shows": "Wrong first try.",
@@ -429,7 +429,7 @@
           },
           {
             "day": -1,
-            "time": "18:26",
+            "time": "18:58",
             "learner": "My answer for geometric mean: not sure",
             "task_asked": "A short question on geometric mean.",
             "shows": "Wrong first try.",
@@ -443,7 +443,7 @@
           },
           {
             "day": -1,
-            "time": "18:27",
+            "time": "19:01",
             "learner": "My answer for memoryless property: not sure",
             "task_asked": "A short question on memoryless property.",
             "shows": "Wrong first try.",
@@ -457,7 +457,7 @@
           },
           {
             "day": -1,
-            "time": "18:28",
+            "time": "19:04",
             "learner": "My answer for binomial or geometric from the story: not sure",
             "task_asked": "A short question on binomial or geometric from the story.",
             "shows": "Wrong first try.",
@@ -471,7 +471,7 @@
           },
           {
             "day": -1,
-            "time": "18:29",
+            "time": "19:07",
             "learner": "My answer for indicator expectation equals probability: not sure",
             "task_asked": "A short question on indicator expectation equals probability.",
             "shows": "Wrong first try.",
@@ -485,7 +485,7 @@
           },
           {
             "day": -1,
-            "time": "18:30",
+            "time": "19:10",
             "learner": "My answer for expected count by indicators: not sure",
             "task_asked": "A short question on expected count by indicators.",
             "shows": "Wrong first try.",
@@ -499,7 +499,7 @@
           },
           {
             "day": -1,
-            "time": "18:31",
+            "time": "19:13",
             "learner": "My answer for indicators that are dependent: not sure",
             "task_asked": "A short question on indicators that are dependent.",
             "shows": "Wrong first try.",
@@ -513,7 +513,7 @@
           },
           {
             "day": -1,
-            "time": "18:32",
+            "time": "19:16",
             "learner": "My answer for hat matching expected count: not sure",
             "task_asked": "A short question on hat matching expected count.",
             "shows": "Wrong first try.",
@@ -527,7 +527,7 @@
           },
           {
             "day": -1,
-            "time": "18:33",
+            "time": "19:19",
             "learner": "My answer for expected hearts in a hand: not sure",
             "task_asked": "A short question on expected hearts in a hand.",
             "shows": "Wrong first try.",
@@ -541,7 +541,7 @@
           },
           {
             "day": -1,
-            "time": "18:34",
+            "time": "19:22",
             "learner": "My answer for variance of a sum of independent variables: not sure",
             "task_asked": "A short question on variance of a sum of independent variables.",
             "shows": "Wrong first try.",
@@ -555,7 +555,7 @@
           },
           {
             "day": -1,
-            "time": "18:35",
+            "time": "19:25",
             "learner": "My answer for variance of a difference: not sure",
             "task_asked": "A short question on variance of a difference.",
             "shows": "Wrong first try.",
@@ -569,7 +569,7 @@
           },
           {
             "day": -1,
-            "time": "18:36",
+            "time": "19:28",
             "learner": "My answer for probabilities that add to one: not sure",
             "task_asked": "A short question on probabilities that add to one.",
             "shows": "Wrong first try.",
@@ -583,7 +583,7 @@
           },
           {
             "day": -1,
-            "time": "18:37",
+            "time": "19:31",
             "learner": "My answer for expected value that is not a possible value: not sure",
             "task_asked": "A short question on expected value that is not a possible value.",
             "shows": "Wrong first try.",
@@ -597,7 +597,7 @@
           },
           {
             "day": -1,
-            "time": "18:38",
+            "time": "19:34",
             "learner": "My answer for mean of a fair die: not sure",
             "task_asked": "A short question on mean of a fair die.",
             "shows": "Wrong first try.",
@@ -611,7 +611,7 @@
           },
           {
             "day": -1,
-            "time": "18:39",
+            "time": "19:37",
             "learner": "My answer for variance of a fair die: not sure",
             "task_asked": "A short question on variance of a fair die.",
             "shows": "Wrong first try.",

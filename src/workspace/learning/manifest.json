@@ -30,6 +30,30 @@
       "required_for_activation": true
     },
     {
+      "path": "lesson.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "lesson"
+    },
+    {
+      "path": "notes/paper-build.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "paper-build"
+    },
+    {
+      "path": "notes/paper-marking.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "paper-marking"
+    },
+    {
+      "path": "notes/test-debrief.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "test-debrief"
+    },
+    {
       "path": "workflows/orient-and-probe.md",
       "role": "workflow",
       "required_for_activation": true,

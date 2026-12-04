@@ -8,7 +8,7 @@ use crate::course_map::RecordView;
 
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
-pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
+pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. It marks every answer in this message that waits. Its report needs no message to the learner: a disagreement comes back in a later turn.";
 
 fn rows<T>(
     conn: &Connection,
@@ -374,6 +374,83 @@ fn opening_lines(conn: &Connection, since: i64) -> Vec<String> {
 
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
 
+pub(crate) fn turn_facts(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: &str,
+    now_ms: i64,
+    checks_only: bool,
+) -> Vec<String> {
+    let since = sitting_start(conn, now_ms);
+    let mut facts = Vec::new();
+    if let Some(task) = open_task(conn) {
+        facts.push(format!(" Open task: {}.", clip(&task, 200)));
+    }
+    let only = answers_only(conn, since);
+    if only {
+        facts.push(" Answers only: on.".into());
+    }
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    facts.extend(super::schedule::due_fact(
+        conn,
+        view,
+        target.as_deref(),
+        since,
+        now_ms,
+        checks_only,
+    ));
+    if !only {
+        let quiet = rows(
+            conn,
+            "SELECT EXISTS(SELECT 1 FROM tasks k WHERE k.turn_no = t.turn_no)
+               FROM turns t WHERE t.thread = ?1 AND t.at_ms >= ?2 ORDER BY t.turn_no DESC",
+            params![thread, since],
+            |r| r.get::<_, bool>(0),
+        )
+        .into_iter()
+        .take_while(|set| !set)
+        .count();
+        if quiet >= 3 {
+            facts.push(format!(" Your last {quiet} replies set no task."));
+        }
+    }
+    let in_hand: Option<(i64, i64)> = conn
+        .query_row(
+            "WITH open AS (SELECT item FROM task_items WHERE task_no =
+                 (SELECT task_no FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1))
+             SELECT min(t.at_ms), count(*) FROM turns t
+              WHERE t.at_ms >= ?1 AND (
+                    EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item IN open)
+                 OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
+                            WHERE a.turn_no = t.turn_no AND i.item IN open)
+                 OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
+                            WHERE k.turn_no = t.turn_no AND i.item IN open))",
+            [since],
+            |r| Ok(r.get::<_, Option<i64>>(0)?.map(|first| (first, r.get::<_, i64>(1).unwrap_or(0)))),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    if let Some((first, turns)) = in_hand {
+        facts.push(format!(
+            " On the open task's items this sitting: {} min over {turns} {}.",
+            (now_ms - first).max(0) / 60_000,
+            if turns == 1 { "turn" } else { "turns" }
+        ));
+    }
+    facts
+}
+
 pub(crate) fn state_lines(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -403,7 +480,8 @@ pub(crate) fn state_lines(
         .unwrap_or(0);
     if turns > 0 {
         lines.push(format!(
-            "This sitting: {turns} turns since {}.",
+            "This sitting: {turns} {} since {}.",
+            if turns == 1 { "turn" } else { "turns" },
             clock(since)
         ));
         let worked = rows(
@@ -452,38 +530,58 @@ pub(crate) fn result(
     view: Option<&RecordView>,
     thread: &str,
     committed: &Committed,
+    request: &super::turn::TurnRequest,
     now_ms: i64,
 ) -> Value {
     let since = sitting_start(conn, now_ms);
     let mut out = json!({"turn": committed.turn_id});
+    if committed.amended {
+        out["amended"] = json!(super::turn::AMENDED);
+    }
     let mut named = Vec::new();
-    if let Some((answer, marks)) = &committed.answer {
-        out["recorded"] = json!(
-            marks
-                .iter()
-                .map(|(item, mark, outcome)| format!(
-                    "{item} {}: {}, {}",
+    if !committed.answers.is_empty() {
+        let several = committed.answers.len() > 1;
+        let mut recorded = Vec::new();
+        for answer in &committed.answers {
+            let head = match answer.question.as_deref().filter(|_| several) {
+                Some(question) => format!("{question}: "),
+                None => String::new(),
+            };
+            let sure = answer
+                .confidence
+                .map(|c| format!(" ({})", wire(&c)))
+                .unwrap_or_default();
+            for (item, mark, outcome) in &answer.marks {
+                recorded.push(format!(
+                    "{head}{item} {}{sure}: {}, {}",
                     wire::<Mark>(mark),
                     outcome_words(outcome.outcome),
                     outcome.why
-                ))
-                .collect::<Vec<_>>()
-        );
-        out["answer"] = json!(answer);
-        if marks.iter().any(|(_, _, o)| o.outcome == "awaiting_second") {
-            out["second_marking"] = json!({"answer": answer, "note": SECOND_NOTE});
+                ));
+                named.push(item.clone());
+            }
         }
-        named.extend(marks.iter().map(|(item, _, _)| item.clone()));
+        out["recorded"] = json!(recorded);
+        if several {
+            out["answers"] = json!(
+                committed
+                    .answers
+                    .iter()
+                    .map(|a| json!({"ref": a.question, "answer": a.id}))
+                    .collect::<Vec<_>>()
+            );
+        } else {
+            out["answer"] = json!(committed.answers[0].id);
+        }
+        if let Some(waiting) = committed.answers.iter().find(|a| {
+            a.marks
+                .iter()
+                .any(|(_, _, o)| o.outcome == "awaiting_second")
+        }) {
+            out["second_marking"] = json!({"answer": waiting.id, "note": SECOND_NOTE});
+        }
     }
-    let request: Option<super::turn::TurnRequest> = conn
-        .query_row(
-            "SELECT record_json FROM turns WHERE turn_no = ?1",
-            [committed.turn_no],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok());
-    if let Some(reply) = request.as_ref().and_then(|r| r.reply.as_ref()) {
+    if let Some(reply) = &request.reply {
         for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
             named.extend(list.iter().cloned());
         }
@@ -559,7 +657,7 @@ pub(crate) fn result(
     if !settled.is_empty() {
         out["second_markings"] = json!(settled);
     }
-    if request.as_ref().is_some_and(|r| r.end_sitting) {
+    if request.end_sitting {
         let kept: Vec<String> = rows(
             conn,
             "SELECT items_json FROM openings WHERE turn_no = ?1",
@@ -604,7 +702,7 @@ pub(crate) fn result(
             |r| r.get(0),
         )
         .unwrap_or(0);
-    let just_checks = request.as_ref().is_some_and(|r| r.just_checks);
+    let just_checks = request.just_checks;
     if just_checks {
         out["checks"] = json!(super::schedule::sitting_lines(
             conn,
@@ -615,7 +713,7 @@ pub(crate) fn result(
             true,
         ));
     }
-    if committed.first || in_sitting <= 1 {
+    if !committed.amended && (committed.first || in_sitting <= 1) {
         out["state"] = json!(state_lines(
             conn,
             view,

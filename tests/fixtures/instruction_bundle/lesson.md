@@ -1,0 +1,1 @@
+SYNTHETIC_FIXTURE: lesson.md
