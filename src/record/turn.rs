@@ -968,21 +968,19 @@ fn amend(
         return Ok(None);
     };
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
-    let latest: Option<(i64, String, Option<String>, Option<String>, bool)> = tx
+    let latest: Option<(i64, String)> = tx
         .query_row(
-            "SELECT turn_no, turn_id, target, reply_event, learner_reported FROM turns
-              WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
-            [thread],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            "SELECT turn_no, turn_id FROM turns
+              WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
+                AND reply_event IS NULL AND learner_reported = 0 AND target IS ?2",
+            params![thread, target],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(fail)?;
-    let Some((turn_no, turn_id, latest_target, reply_event, reported)) = latest else {
+    let Some((turn_no, turn_id)) = latest else {
         return Ok(None);
     };
-    if reply_event.is_some() || reported || latest_target.as_deref() != target {
-        return Ok(None);
-    }
     tx.execute(
         "INSERT INTO reply_amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
         params![
@@ -1144,7 +1142,8 @@ fn settled_outcome(mark: &str, second: &str) -> Outcome {
     }
 }
 
-pub(crate) const AMENDED: &str = "Added to the turn for the learner's latest message: this reply's items and its task.";
+pub(crate) const AMENDED: &str =
+    "Added to the turn for the learner's latest message: this reply's items and its task.";
 
 pub(crate) const NO_REPLY: &str = "This turn records no reply yet. Once you know what your reply explains and the task it sets, send turn again with only reply, before you write it.";
 

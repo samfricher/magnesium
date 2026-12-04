@@ -293,15 +293,13 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
         "turn",
         json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "as_source"}}}),
     );
-    let said = String::from_utf8_lossy(&late.stdout).to_string()
-        + &String::from_utf8_lossy(&late.stderr);
+    let said =
+        String::from_utf8_lossy(&late.stdout).to_string() + &String::from_utf8_lossy(&late.stderr);
     assert!(said.contains("no learner message was captured"), "{said}");
     let open: String = record(&e)
-        .query_row(
-            "SELECT ref FROM tasks WHERE closed_turn IS NULL",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT ref FROM tasks WHERE closed_turn IS NULL", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(open, "mean.q1");
 
