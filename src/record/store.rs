@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS answers(
   confidence TEXT CHECK (confidence IS NULL OR confidence IN ('sure','unsure','guess')),
   source TEXT CHECK (source IS NULL OR source IN ('closed','open','peeked')),
   at_ms INTEGER NOT NULL,
-  day TEXT NOT NULL
+  day TEXT NOT NULL,
+  ref TEXT
 );
 
 CREATE TABLE IF NOT EXISTS answer_items(
@@ -296,5 +297,17 @@ fn prepare(conn: Connection) -> Result<Connection, String> {
         .map_err(fail)?;
     crate::workspace::apply_sync_policy(&conn).map_err(fail)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
+    add_answer_ref(&conn)?;
     Ok(conn)
+}
+
+fn add_answer_ref(conn: &Connection) -> Result<(), String> {
+    if conn.prepare("SELECT ref FROM answers LIMIT 0").is_ok() {
+        return Ok(());
+    }
+    match conn.execute_batch("ALTER TABLE answers ADD COLUMN ref TEXT") {
+        Ok(()) => Ok(()),
+        Err(error) if error.to_string().contains("duplicate column name") => Ok(()),
+        Err(error) => Err(fail(error)),
+    }
 }

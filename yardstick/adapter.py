@@ -622,7 +622,7 @@ def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
         answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none")}
         if attempt.get("confidence"):
             answer["confidence"] = attempt["confidence"]
-        request = {"message": "answer", "answer": answer}
+        request = {"message": "answer", "answers": [answer]}
     elif "explain" in step["learner"].lower():
         request = {"message": "explain"}
     else:
@@ -668,7 +668,7 @@ class TurnAdapter(Today):
         return tool in (TOOL_PREFIX + "turn", "turn")
 
     def carries_mark(self, tool: str, tool_input: dict) -> bool:
-        return self.is_record_tool(tool) and bool(tool_input.get("answer"))
+        return self.is_record_tool(tool) and bool(tool_input.get("answers"))
 
     def record_path(self, place: Place) -> Path:
         return place.folder / ".magnesium" / "record.sqlite"

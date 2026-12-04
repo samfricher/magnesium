@@ -8,7 +8,7 @@ use crate::course_map::RecordView;
 
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
-pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
+pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. It marks every answer in this message that waits. Its report needs no message to the learner: a disagreement comes back in a later turn.";
 
 fn rows<T>(
     conn: &Connection,
@@ -535,23 +535,47 @@ pub(crate) fn result(
     let since = sitting_start(conn, now_ms);
     let mut out = json!({"turn": committed.turn_id});
     let mut named = Vec::new();
-    if let Some((answer, marks)) = &committed.answer {
-        out["recorded"] = json!(
-            marks
-                .iter()
-                .map(|(item, mark, outcome)| format!(
-                    "{item} {}: {}, {}",
+    if !committed.answers.is_empty() {
+        let several = committed.answers.len() > 1;
+        let mut recorded = Vec::new();
+        for answer in &committed.answers {
+            let head = match answer.question.as_deref().filter(|_| several) {
+                Some(question) => format!("{question}: "),
+                None => String::new(),
+            };
+            let sure = answer
+                .confidence
+                .map(|c| format!(" ({})", wire(&c)))
+                .unwrap_or_default();
+            for (item, mark, outcome) in &answer.marks {
+                recorded.push(format!(
+                    "{head}{item} {}{sure}: {}, {}",
                     wire::<Mark>(mark),
                     outcome_words(outcome.outcome),
                     outcome.why
-                ))
-                .collect::<Vec<_>>()
-        );
-        out["answer"] = json!(answer);
-        if marks.iter().any(|(_, _, o)| o.outcome == "awaiting_second") {
-            out["second_marking"] = json!({"answer": answer, "note": SECOND_NOTE});
+                ));
+                named.push(item.clone());
+            }
         }
-        named.extend(marks.iter().map(|(item, _, _)| item.clone()));
+        out["recorded"] = json!(recorded);
+        if several {
+            out["answers"] = json!(
+                committed
+                    .answers
+                    .iter()
+                    .map(|a| json!({"ref": a.question, "answer": a.id}))
+                    .collect::<Vec<_>>()
+            );
+        } else {
+            out["answer"] = json!(committed.answers[0].id);
+        }
+        if let Some(waiting) = committed.answers.iter().find(|a| {
+            a.marks
+                .iter()
+                .any(|(_, _, o)| o.outcome == "awaiting_second")
+        }) {
+            out["second_marking"] = json!({"answer": waiting.id, "note": SECOND_NOTE});
+        }
     }
     let request: Option<super::turn::TurnRequest> = conn
         .query_row(
