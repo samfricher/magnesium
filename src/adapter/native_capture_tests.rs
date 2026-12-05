@@ -240,3 +240,26 @@ fn complete_then_new_native_hook_can_start_a_new_session_in_same_thread() {
         *next_id
     );
 }
+
+#[test]
+fn a_prompt_that_is_one_claude_code_envelope_is_not_the_learners() {
+    let hand_back = "<agent-message from=\"af22bd5ce768077a6\">\n[Subagent hand-back] The report follows:\n  Second marking sent.\n</agent-message>";
+    let finished = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>\n";
+    let peer = "<cross-session-message from=\"local_1\" from-name=\"plan\">\nThe plan is ready.\n</cross-session-message>";
+    for sent in [hand_back, finished, peer] {
+        assert!(native_capture::from_claude_code(sent), "{sent}");
+    }
+    let typed = [
+        "x equals two, I'm sure",
+        "<table>\n<tr><td>1</td></tr>\n</table>",
+        "<pasted_content id=\"a1\">\nmy notes\n</pasted_content id=\"a1\">",
+        "<my-card>",
+        "<-a></-a>",
+        "what does <agent-message from=\"x\">hi</agent-message> mean?",
+        "<agent-message from=\"x\">\nhi\n</agent-message>\nwhy did it say that?",
+        "/magnesium:learn <task-notification>",
+    ];
+    for typed in typed {
+        assert!(!native_capture::from_claude_code(typed), "{typed}");
+    }
+}

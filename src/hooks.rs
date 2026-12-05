@@ -13,6 +13,8 @@ const MAX_HOOK_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 
 pub(crate) const RETIRED_EVENTS: [&str; 2] = ["pre-compact", "post-compact"];
 
+const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
+
 #[derive(Clone, Copy, Debug)]
 enum HookEvent {
     SessionStart,
@@ -297,6 +299,9 @@ fn handle(
         }
         HookEvent::UserPromptSubmit => {
             let prompt = input.prompt.as_deref().expect("validated prompt");
+            if adapter::native_capture::from_claude_code(prompt) {
+                return Ok(Some(additional_context(event, FROM_CLAUDE_CODE.to_owned())));
+            }
             adapter::open_lesson_on_prompt(&input.cwd, host, prompt)?;
             let context = if input.prompt_id.is_none() {
                 let ordinal =
