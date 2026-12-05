@@ -835,40 +835,7 @@ pub(crate) fn write(
         answered = Some((answer_id, marks));
     }
     if let Some(reply) = &request.reply {
-        for (how, items) in [
-            ("explained", &reply.explained),
-            ("hinted", &reply.hinted),
-            ("worked", &reply.worked),
-            ("read", &reply.read),
-        ] {
-            for item in items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
-                    params![turn_no, item, how],
-                )
-                .map_err(fail)?;
-            }
-        }
-        if let Some(task) = &reply.task {
-            tx.execute(
-                "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
-                params![turn_no],
-            )
-            .map_err(fail)?;
-            tx.execute(
-                "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
-                params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
-            )
-            .map_err(fail)?;
-            let task_no = tx.last_insert_rowid();
-            for item in &task.items {
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
-                    params![task_no, item],
-                )
-                .map_err(fail)?;
-            }
-        }
+        write_reply(&tx, thread, turn_no, reply)?;
     }
     if let Some(on) = request.answers_only {
         tx.execute(
@@ -932,6 +899,99 @@ pub(crate) fn write(
         target,
         warnings,
     })
+}
+
+fn write_reply(
+    tx: &Connection,
+    thread: &str,
+    turn_no: i64,
+    reply: &ReplyRecord,
+) -> Result<(), String> {
+    for (how, items) in [
+        ("explained", &reply.explained),
+        ("hinted", &reply.hinted),
+        ("worked", &reply.worked),
+        ("read", &reply.read),
+    ] {
+        for item in items {
+            tx.execute(
+                "INSERT OR IGNORE INTO touches(turn_no, item, how) VALUES(?1, ?2, ?3)",
+                params![turn_no, item, how],
+            )
+            .map_err(fail)?;
+        }
+    }
+    if let Some(task) = &reply.task {
+        tx.execute(
+            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
+            params![turn_no],
+        )
+        .map_err(fail)?;
+        tx.execute(
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
+        )
+        .map_err(fail)?;
+        let task_no = tx.last_insert_rowid();
+        for item in &task.items {
+            tx.execute(
+                "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
+                params![task_no, item],
+            )
+            .map_err(fail)?;
+        }
+    }
+    Ok(())
+}
+
+fn reply_only(request: &TurnRequest) -> bool {
+    request.reply.is_some()
+        && request.answer.is_none()
+        && request.ticket.is_none()
+        && request.answers_only.is_none()
+        && request.leave.is_empty()
+        && request.correct.is_empty()
+        && request.second_mark.is_none()
+        && !request.end_sitting
+        && !request.just_checks
+        && request.opening.is_empty()
+}
+
+fn amend(
+    conn: &mut Connection,
+    thread: &str,
+    request: &TurnRequest,
+    now_ms: i64,
+) -> Result<Option<String>, String> {
+    let Some(reply) = &request.reply else {
+        return Ok(None);
+    };
+    let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
+    let latest: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT turn_no, turn_id FROM turns
+              WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
+                AND reply_event IS NULL AND learner_reported = 0",
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    let Some((turn_no, turn_id)) = latest else {
+        return Ok(None);
+    };
+    tx.execute(
+        "INSERT INTO reply_amendments(turn_no, at_ms, record_json) VALUES(?1, ?2, ?3)",
+        params![
+            turn_no,
+            now_ms,
+            serde_json::to_string(request).map_err(fail)?
+        ],
+    )
+    .map_err(fail)?;
+    write_reply(&tx, thread, turn_no, reply)?;
+    tx.commit().map_err(fail)?;
+    Ok(Some(turn_id))
 }
 
 fn unwire<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
@@ -1080,6 +1140,11 @@ fn settled_outcome(mark: &str, second: &str) -> Outcome {
         }
     }
 }
+
+pub(crate) const AMENDED: &str =
+    "Added to the turn for the learner's latest message: this reply's items and its task.";
+
+pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with only reply, before you write it.";
 
 pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself, then send second_mark again with your marks.";
 
@@ -1288,8 +1353,20 @@ pub(crate) fn commit(
     check_items(&request, &valid)?;
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
-    let turn_id = new_id("t")?;
     let used = used_events(&conn, &thread)?;
+    if reply_only(&request)
+        && !pending_events(&learner, host)?
+            .iter()
+            .any(|e| !used.contains(e))
+        && let Some(turn_id) = amend(&mut conn, &thread, &request, now_ms)?
+    {
+        let mut out = json!({"turn": turn_id, "amended": AMENDED});
+        if let Some(task) = facts::open_task(&conn) {
+            out["open_task"] = json!(task);
+        }
+        return Ok(out);
+    }
+    let turn_id = new_id("t")?;
     let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
     let question = request.answer.as_ref().and_then(|_| {
         conn.query_row(
@@ -1350,6 +1427,25 @@ pub(crate) fn commit(
         }
     }
     let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, now_ms);
+    if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
+        && committed.answer.is_none()
+        && let Some(words) = super::open_task_words(workspace, &conn)
+    {
+        lines.push(json!(words));
+    }
+    if committed.first {
+        match crate::workspace::instruction_bundle::lesson_guidance(workspace.control()) {
+            Ok(text) => out["guidance"] = json!(text),
+            Err(error) => {
+                out["guidance"] = json!(format!(
+                    "The lesson's instructions did not load ({error}). Load them with context(action:\"instructions\", host:\"claude\", stage:\"lesson\")."
+                ))
+            }
+        }
+    }
+    if request.reply.is_none() && !request.end_sitting {
+        out["reply"] = json!(NO_REPLY);
+    }
     if closing == Some(true) {
         out["closing"] = json!(
             "Under your reply, Magnesium shows the learner what the record says they earned today and when each item can count next. Do not say it yourself. Set no task and ask no question: close in a line."

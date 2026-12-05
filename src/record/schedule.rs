@@ -566,6 +566,51 @@ pub(crate) fn sitting_lines(
     lines
 }
 
+pub(crate) fn due_fact(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+    sitting_start: i64,
+    now_ms: i64,
+    checks_only: bool,
+) -> Option<String> {
+    let found =
+        target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
+    let schedule = compute(conn, found, sitting_start, now_ms);
+    if !schedule.items.values().any(|p| p.on_list()) {
+        return None;
+    }
+    let sitting = schedule.sitting(
+        found,
+        view.map(|v| &v.sections),
+        pace(conn, now_ms),
+        checks_only,
+    );
+    let mut parts = Vec::new();
+    if !sitting.checks.is_empty() {
+        parts.push(format!(
+            "{} to ask on their own (about {} min each)",
+            sitting.checks.len(),
+            sitting.per_check
+        ));
+    }
+    if !sitting.carried.is_empty() {
+        parts.push(format!(
+            "{} inside the plan's next tasks",
+            sitting.carried.len()
+        ));
+    }
+    if !sitting.later.is_empty() {
+        parts.push(format!("{} waiting for time", sitting.later.len()));
+    }
+    let elapsed = (now_ms - sitting_start).max(0) / 60_000;
+    let clock = format!("Sitting: {elapsed} min of about {}.", sitting.minutes);
+    if parts.is_empty() {
+        return Some(format!(" No check is due. {clock}"));
+    }
+    Some(format!(" Checks due: {}. {clock}", parts.join(", ")))
+}
+
 pub(crate) fn closing(
     conn: &Connection,
     view: Option<&RecordView>,

@@ -53,6 +53,10 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     );
     assert!(first.get("learner").is_none(), "{first}");
     assert!(first["state"].is_array(), "{first}");
+    let guidance = first["guidance"].as_str().unwrap();
+    assert!(guidance.starts_with("# Lesson"), "{first}");
+    assert!(guidance.contains("## How to teach, and why"), "{first}");
+    assert!(!guidance.contains("learning_step"), "{first}");
     assert!(
         first["open_task"].as_str().unwrap().starts_with("task.d1"),
         "{first}"
@@ -66,6 +70,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         &e,
         json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}}),
     );
+    assert!(answered.get("guidance").is_none(), "{answered}");
     let answer = answered["second_marking"]["answer"]
         .as_str()
         .unwrap()
@@ -172,6 +177,142 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
 }
 
 #[test]
+fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let notice = prompt(&e, "p1", "/magnesium:learn explain the mean to me");
+    for rule in [
+        "200 words",
+        "one task",
+        "Previous reply",
+        "learner-model/v2",
+        "INSTRUCTIONS.md",
+        "learning_step",
+    ] {
+        assert!(!notice.contains(rule), "{rule}: {notice}");
+    }
+    turn(
+        &e,
+        json!({"message": "explain", "reply": {"explained": ["mean"]}}),
+    );
+    stop(&e, "p1", "The mean is the balance point.");
+    for (id, said) in [("p2", "and the median?"), ("p3", "and the mode?")] {
+        prompt(&e, id, said);
+        turn(
+            &e,
+            json!({"message": "question", "reply": {"explained": ["mean"]}}),
+        );
+        stop(&e, id, "An explanation.");
+    }
+    let notice = prompt(&e, "p4", "ok, what next");
+    assert!(
+        notice.contains("Your last 3 replies set no task."),
+        "{notice}"
+    );
+    assert!(notice.len() <= 512, "{notice}");
+    turn(
+        &e,
+        json!({"message": "talk", "answers_only": true, "reply": {"explained": ["mean"]}}),
+    );
+    stop(&e, "p4", "Answers only, then.");
+    let notice = prompt(&e, "p5", "and the range?");
+    assert!(notice.contains("Answers only: on."), "{notice}");
+    assert!(!notice.contains("set no task"), "{notice}");
+    turn(
+        &e,
+        json!({"message": "talk", "answers_only": false, "reply": {"task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p5", "Find the mean of 2, 4, 9.");
+    let notice = prompt(&e, "p6", "is it 5?");
+    assert!(notice.contains("Open task: mean.q1 (mean)"), "{notice}");
+    assert!(
+        notice.contains("On the open task's items this sitting: 0 min over 5 turns."),
+        "{notice}"
+    );
+
+    prompt_in(&e, "bus", "b1", "/magnesium:learn pick up where I left off");
+    let picked = v2::tool(&e, "claude", "bus", "turn", json!({"message": "talk"}));
+    assert!(picked["guidance"].is_string(), "{picked}");
+    assert!(
+        picked["state"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line
+                == "The reply that set the open task ended: \"Find the mean of 2, 4, 9.\""),
+        "{picked}"
+    );
+}
+
+#[test]
+fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_reply_is_sent() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p1", "/magnesium:learn I have a test tomorrow");
+    let first = turn(&e, json!({"message": "talk"}));
+    assert!(first["guidance"].is_string(), "{first}");
+    assert!(first["reply"].is_string(), "{first}");
+    let amended = turn(
+        &e,
+        json!({"message": "talk", "target": "test-1", "learner_text": "I have a test tomorrow", "reply": {"explained": ["mean"], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    assert_eq!(amended["turn"], first["turn"], "{amended}");
+    assert!(amended["amended"].is_string(), "{amended}");
+    assert!(
+        amended["open_task"]
+            .as_str()
+            .is_some_and(|t| t.contains("mean.q1")),
+        "{amended}"
+    );
+    assert!(amended.get("guidance").is_none(), "{amended}");
+    stop(&e, "p1", "Find the mean of 2, 4, 9.");
+
+    let db = record(&e);
+    let (turns, task_turn, touches, amendments): (i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM turns), (SELECT turn_no FROM tasks WHERE ref = 'mean.q1'),
+                    (SELECT count(*) FROM touches), (SELECT count(*) FROM reply_amendments)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((turns, task_turn, touches, amendments), (1, 1, 1, 1));
+    for sql in [
+        "DELETE FROM reply_amendments",
+        "UPDATE reply_amendments SET at_ms = 0",
+    ] {
+        let error = db.execute(sql, []).unwrap_err().to_string();
+        assert!(error.contains("reply amendment"), "{sql}: {error}");
+    }
+    drop(db);
+
+    let late = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "turn",
+        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "as_source"}}}),
+    );
+    let said =
+        String::from_utf8_lossy(&late.stdout).to_string() + &String::from_utf8_lossy(&late.stderr);
+    assert!(said.contains("no learner message was captured"), "{said}");
+    let open: String = record(&e)
+        .query_row("SELECT ref FROM tasks WHERE closed_turn IS NULL", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(open, "mean.q1");
+
+    prompt(&e, "p2", "is it 5?");
+    let next = turn(
+        &e,
+        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "new_setting"}}}),
+    );
+    assert!(next.get("amended").is_none(), "{next}");
+    assert_ne!(next["turn"], first["turn"], "{next}");
+}
+
+#[test]
 fn ordinary_text_in_a_session_never_turned_on_is_not_recorded() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -225,6 +366,10 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         "{notice}"
     );
     assert!(!notice.contains("quick checks"), "{notice}");
+    assert!(
+        notice.contains("Checks due: 2 to ask on their own"),
+        "{notice}"
+    );
     let opened = turn(&e, json!({"message": "talk", "just_checks": true}));
     let checks = opened["checks"]
         .as_array()

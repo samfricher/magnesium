@@ -142,7 +142,7 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
         "user-prompt-submit",
         prompt("study", "p-4", "is it the sample mean?", &e),
     ));
-    assert!(kept.contains("current event e-"), "{kept}");
+    assert!(kept.contains("A lesson is active: call turn"), "{kept}");
     assert_eq!(learner_events(&e), 2);
     for source in ["compact", "resume"] {
         let notice = printed(&run_hook_off(
@@ -151,13 +151,14 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
             session_start("study", source, &e),
         ));
         assert!(notice.contains("A lesson is active"), "{source}: {notice}");
+        assert!(notice.contains(r#"stage:\"lesson\""#), "{source}: {notice}");
     }
     let again = printed(&run_hook_off(
         &e,
         "user-prompt-submit",
         prompt("study", "p-5", "and the variance?", &e),
     ));
-    assert!(again.contains("current event e-"), "{again}");
+    assert!(again.contains("A lesson is active: call turn"), "{again}");
     assert_eq!(learner_events(&e), 3);
     assert_eq!(
         printed(&run_hook_off(

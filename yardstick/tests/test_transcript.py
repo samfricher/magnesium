@@ -102,3 +102,19 @@ class RealUseCounts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatedChecks(unittest.TestCase):
+    def hook(self, text):
+        return {"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [text]}}
+
+    def test_the_turn_path_states_due_checks_in_the_notice_and_the_first_turn(self):
+        path = write([
+            self.hook("Magnesium. A lesson is active. Checks due: 1 to ask on their own (about 4 min each), 2 inside the plan's next tasks. Sitting: 0 min of about 60."),
+            result("2026-12-04T10:00:00Z", "a", json.dumps({"state": ["Ask-again list: 5 items, 3 due. This sitting has about 60 minutes."]})),
+        ])
+        self.assertEqual(transcript.stated_checks(path), {"hook_due": 3, "opener_delivered": True})
+
+    def test_no_check_due_is_not_a_statement_of_checks(self):
+        path = write([self.hook("Magnesium. A lesson is active: call turn once.")])
+        self.assertEqual(transcript.stated_checks(path), {"hook_due": None, "opener_delivered": False})

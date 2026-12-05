@@ -33,6 +33,7 @@ class Reply:
     seconds: float = 0.0
     error: str | None = None
     session_id: str | None = None
+    tools_before_text: int | None = None
 
 
 def add_usage(total: dict, usage: dict):
@@ -154,6 +155,8 @@ class Conversation:
                         seen.add(block.get("id"))
                         reply.tools.append({"id": block.get("id"), "name": block.get("name"), "input": block.get("input") or {}})
                     elif block.get("type") == "text":
+                        if reply.tools_before_text is None and block.get("text", "").strip():
+                            reply.tools_before_text = len(reply.tools)
                         reply.text += block.get("text", "")
             elif kind == "user":
                 for block in (value.get("message") or {}).get("content") or []:

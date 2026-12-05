@@ -8,6 +8,10 @@ disable-model-invocation: true
 
 The learner turned Magnesium on for this session by typing `/magnesium:papers`. Any words after it are their request, such as a test to plan for or a loop verb.
 
+When the turn tool is offered, call turn for this message before anything else, with the target, and read what it returns. The first turn result in a conversation brings `guidance`: the lesson's instructions. Follow them, and load the note they name for the job: `paper_build`, `paper_marking` or `test_debrief`. A target the course map does not have yet gets its plan built first, as the guidance says. Below, Templates, Optional tools and the LaTeX build still apply; the gap log, drills and the gap-log upgrade do not, because the record keeps what to ask again.
+
+## Where turn is not offered
+
 Open the nearest initialized workspace `.magnesium/INSTRUCTIONS.md` with the Read tool, not a shell command. Load `context(action:"instructions",host:"claude",stage:"papers")` in build mode and for the verbs new mock, re-plan and rebuild, and `stage:"papers_loop"` for every other verb. Follow that stage; it holds the policy. Load the same call with `operation:"tool_recipes"`. Then, before you read materials or templates, start or resume the Magnesium session for the target, because native capture expires within minutes. Reload after context loss or a bundle change.
 
 During this Magnesium session, the prompt notice usually repeats the teaching rule and can say that the previous reply had 200 words or more. The rule is for teaching replies. A marking report or a plan change runs as long as this stage needs and needs no task, so ignore that feedback after one.

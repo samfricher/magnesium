@@ -10,10 +10,6 @@ The runtime owns `.magnesium/`, identities, scoped references, revisions, captur
 
 When an inactive native hook supplies a transient capture ticket, include `native_capture:{ticket:<unchanged ticket>,text:<exact current learner message>}` in an explicit session.start or session.resume update. Resume the same saved session when that is intended; a ticket does not require a new lesson. New unbound capture is associated only when the transition commits. Existing turn_ref is context and never reassigns its original event. Do not reuse another turn's ticket. If unavailable or rejected, preserve any fallback as model_reported; native provenance is not proof of correctness or independent work.
 
-## When the turn tool is offered
-
-In a terminal conversation `turn` and `record` replace every recording step in these instructions: no session start or resume, observations, attempts, event_dispositions, checkpoints, memory edits or memory tool. Call turn once per learner message, before you reply: what the message was, your marks for an answer by item id, and what your reply explains and sets. If the notice carries a native_capture ticket, pass it with learner_text, the message exactly; that opens the lesson. Read what turn returns before you reply, and search further back with `record`. When it says a second marking is due, start the magnesium:marker agent in the background with the answer id. When the learner stops for now, send end_sitting with the next sitting's opening tasks and keys. A sitting's first turn lists the checks due: ask them as it says and tell the learner what waits. For only the due checks, send just_checks, pose what it lists, then end the sitting. learning_step is not used here.
-
 ## Core rules
 
 These hold on every lesson turn unless a learner control overrides them.
