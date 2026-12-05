@@ -21,8 +21,21 @@ pub fn tool_output(
     tool: &str,
     request: Value,
 ) -> Output {
-    let mut child = environment
-        .command()
+    tool_output_with(environment, host, thread, tool, request, &[])
+}
+pub fn tool_output_with(
+    environment: &TestEnvironment,
+    host: &str,
+    thread: &str,
+    tool: &str,
+    request: Value,
+    variables: &[(&str, &str)],
+) -> Output {
+    let mut command = environment.command();
+    for (name, value) in variables {
+        command.env(name, value);
+    }
+    let mut child = command
         .env(host_env(host), thread)
         .args([
             "adapter",
@@ -97,18 +110,6 @@ pub fn count(environment: &TestEnvironment, table: &str) -> i64 {
     .unwrap()
     .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
     .unwrap()
-}
-pub fn action_schema<'a>(schema: &'a Value, action: &str) -> Option<&'a Value> {
-    if schema["properties"]["action"]["const"] == action {
-        return Some(schema);
-    }
-    match schema {
-        Value::Object(object) => object
-            .values()
-            .find_map(|child| action_schema(child, action)),
-        Value::Array(array) => array.iter().find_map(|child| action_schema(child, action)),
-        _ => None,
-    }
 }
 pub fn context(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");

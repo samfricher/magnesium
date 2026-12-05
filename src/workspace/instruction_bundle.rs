@@ -38,6 +38,8 @@ pub(crate) enum InstructionStage {
     PaperBuild,
     PaperMarking,
     TestDebrief,
+    Window,
+    WindowEngine,
 }
 
 impl InstructionStage {
@@ -56,6 +58,8 @@ impl InstructionStage {
             Self::PaperBuild => "paper-build",
             Self::PaperMarking => "paper-marking",
             Self::TestDebrief => "test-debrief",
+            Self::Window => "window",
+            Self::WindowEngine => "window-engine",
         }
     }
 
@@ -927,16 +931,15 @@ pub(crate) fn load(
     }
 }
 
-pub(crate) fn lesson_guidance(control: &Path) -> Result<String, String> {
-    load_inner(
-        control,
-        InstructionStage::Lesson,
-        InstructionHost::Claude,
-        None,
-        "instruction_only",
-    )
-    .map(|load| load.text)
-    .map_err(|error| error.to_string())
+pub(crate) fn lesson_guidance(control: &Path, window: bool) -> Result<String, String> {
+    let stage = if window {
+        InstructionStage::Window
+    } else {
+        InstructionStage::Lesson
+    };
+    load_inner(control, stage, InstructionHost::Claude, None, "instruction_only")
+        .map(|load| load.text)
+        .map_err(|error| error.to_string())
 }
 
 fn load_inner(
@@ -978,6 +981,12 @@ fn render(
         | InstructionStage::PaperBuild
         | InstructionStage::PaperMarking
         | InstructionStage::TestDebrief => vec![stage.workflow()],
+        InstructionStage::Window => vec![InstructionStage::Lesson.workflow(), stage.workflow()],
+        InstructionStage::WindowEngine => vec![
+            InstructionStage::Lesson.workflow(),
+            InstructionStage::Window.workflow(),
+            stage.workflow(),
+        ],
         _ => vec![
             "MAGNESIUM.md",
             "teaching-policy.md",

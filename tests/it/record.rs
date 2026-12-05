@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, run_hook_off, v2};
+use crate::support::{TestEnvironment, run_hook_in_window, run_hook_off, v2};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -451,5 +451,81 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     assert!(
         lines.contains("Can count from tomorrow: sign-of-b."),
         "{lines}"
+    );
+}
+
+#[test]
+fn a_lesson_in_the_window_records_with_turn_and_the_window_reads_its_open_task_from_the_reply() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}]}),
+    );
+    let window = [("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")];
+    let hook = |event: &str, input: Value| {
+        let output = run_hook_in_window(&e, event, input);
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
+    let notice = v2::context(&hook(
+        "user-prompt-submit",
+        json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit",
+               "prompt": "/magnesium:learn the first drill", "prompt_id": "p1"}),
+    ));
+    assert!(notice.contains("call turn once"), "{notice}");
+    let output = v2::tool_output_with(
+        &e,
+        "claude",
+        THREAD,
+        "turn",
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        &window,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let first: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(first.get("error").is_none(), "{first}");
+    assert!(first["guidance"].as_str().unwrap().starts_with("# Lesson"), "{first}");
+    let reply = "Drill one: solve x + 1 = 3.";
+    hook(
+        "stop",
+        json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": "p1",
+               "stop_hook_active": false, "last_assistant_message": reply}),
+    );
+    let linked: Option<String> = record(&e)
+        .query_row("SELECT reply_event FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert!(linked.is_some(), "the window's reply is linked to its turn");
+
+    let read = e
+        .command()
+        .args(["lesson", "--json", "--conversation", THREAD])
+        .output()
+        .unwrap();
+    assert!(read.status.success(), "{read:?}");
+    let lesson: Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(lesson["lesson"]["open_task"]["text"], reply, "{lesson}");
+    assert_eq!(lesson["lesson"]["open_task"]["kind"], "task", "{lesson}");
+
+    let refused = v2::tool_output_with(
+        &e,
+        "claude",
+        THREAD,
+        "learning_step",
+        json!({"schema": "learner-model/v2", "action": "end_sitting"}),
+        &window,
+    );
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&refused.stdout),
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(
+        said.contains("records with turn"),
+        "a window lesson on turn has no second way to record: {said}"
     );
 }

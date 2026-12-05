@@ -10,9 +10,8 @@ pub(crate) const CANONICAL_OPERATIONS: [&str; 6] = [
     "sources",
     "course_map",
 ];
-pub(crate) const REPLY_TOOL: &str = "reply";
-pub(crate) const TERMINAL_TOOLS: [&str; 2] = ["turn", "record"];
-pub(crate) const WINDOW_ONLY: [&str; 1] = ["memory"];
+pub(crate) const RECORD_TOOLS: [&str; 2] = ["turn", "record"];
+pub(crate) const UNLISTED: [&str; 1] = ["memory"];
 pub(crate) const CALLABLE_OPERATIONS: [&str; 8] = [
     "context",
     "memory",
@@ -28,27 +27,19 @@ pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
 }
 pub(crate) fn tool_definitions() -> Vec<Tool> {
-    tool_definitions_for(window_surface())
-}
-pub(crate) fn tool_definitions_for(window: bool) -> Vec<Tool> {
     CANONICAL_OPERATIONS
         .iter()
         .copied()
-        .filter(|name| window || !WINDOW_ONLY.contains(name))
-        .chain(TERMINAL_TOOLS.iter().copied().filter(|_| !window))
-        .chain(window.then_some(REPLY_TOOL))
-        .filter_map(|name| tool_for(name, window))
+        .filter(|name| !UNLISTED.contains(name))
+        .chain(RECORD_TOOLS)
+        .filter_map(tool_for)
         .collect()
 }
 pub(crate) fn get_tool(name: &str) -> Option<Tool> {
-    tool_for(name, window_surface())
+    tool_for(name)
 }
-fn tool_for(name: &str, window: bool) -> Option<Tool> {
+fn tool_for(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
-        REPLY_TOOL if window => (
-            "Show your reply to the learner. In this session the learner sees only what this tool sends, as you write it. Record the answer's observation and attempt first; then put the whole reply, task included, in text, as you would write it in chat. When a memory edit or a checkpoint is due, set save_after and send them in one learning_step after this call; otherwise the turn ends here. A reply that sets a task, or sets a new one, makes a checkpoint due: its pending_task has this call's event_id as proposal_event_ref and the task's words, copied exactly from text, as conditions. So write a task that stands alone: its words restate every number, name and condition the answer needs, and quote any part of the learner's answer they ask about, since the learner may have only those words in front of them. Write no other text. One call per turn.",
-            generated_schema::<crate::adapter::ReplyRequest>(),
-        ),
         "context" => (
             "Load Magnesium's teaching instructions, or read the learner's current state. It takes one of two shapes. An instruction load is {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":<stage>}, where stage is orient_and_probe, plan_and_route, teach_and_practice, interpret_and_repair, review_and_transfer, consolidate_and_resume, papers, papers_loop or planning (the planning run's guidance, served without the teaching rules); add \"operation\": state_and_evidence, source_use or tool_recipes to load that contract. A learner-state read is {\"schema\":\"learner-model/v2\",\"action\": status, prepare, session_choices or pending_events, ...}, with no host or stage. prepare returns the current memory descriptions for a goal; status gives the current session revision a checkpoint needs. A session start or resume through learning_step already returns prepare for its goal, so call prepare yourself only for another goal or after a compaction. Reading changes nothing: it does not resume, bind, assess or process a session.",
             generated_schema::<crate::adapter::ContextRequest>(),
@@ -73,11 +64,11 @@ fn tool_for(name: &str, window: bool) -> Option<Tool> {
             "The course map: every item the material sets apart (a slide section, a listed exercise, a past-paper question, a section of a reading), the use links between them, and, for a test or goal, its scope, schedule, carried ideas and cuts. inventory lists the folder's files and which need reading by eye; add_files puts files on the map with the sections the runtime reads from their headings; write adds items, links, facts, scope, blocks, carried ideas and traces in one atomic call; read states coverage for a target (items never asked, items no planned task asks), or one file or item; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due. Item ids come back from add_files and write; use them exactly. After a write the runtime rewrites Study/<target>/map.md and plan.md; never edit those files by hand.",
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
-        "turn" if !window => (
+        "turn" => (
             "Record this turn, once per learner message, before you reply. Say what the learner's message was (message); when it answers a task, the answer: each item it touches with your mark and a short note on what was missed, the help given before it, the learner's sureness, whether the source was open, and the test it came from when it is a real test mark; and what your reply will do (reply): the items it explains, hints at or works, and the task it sets, with its items. The runtime keeps the learner's words exactly, decides whether each answer is a pass, and returns what the record holds for the items touched: read it before you reply. Send learner_text, their message exactly, only when no hook captured it. When you decide what the reply does after the call, send turn again with only reply, before you write it: it is added to the same message. A second marking, from the marker agent, is sent alone as second_mark. The first call in a conversation also returns guidance: how to teach in this lesson. Follow it for the rest of the conversation.",
             generated_schema::<crate::record::TurnRequest>(),
         ),
-        "record" if !window => (
+        "record" => (
             "Look up what happened before, in the learner's own words and yours. search finds messages and notes by words (all of them must appear); read gives a run of messages from an event id, or the latest; query runs one read-only SQL SELECT over the record (tables turns, touches, tasks, task_items, answers, answer_items, second_marks, notes, choices, wishes under record., and learning_events for the verbatim log). Use it when the facts turn gives you are not enough: what they said about a topic, how an earlier answer went, what was set last time.",
             generated_schema::<crate::record::RecordRequest>(),
         ),
@@ -95,7 +86,7 @@ fn tool_for(name: &str, window: bool) -> Option<Tool> {
         ToolAnnotations::new()
             .read_only(!matches!(
                 name,
-                "learning_step" | "course_map" | "turn" | REPLY_TOOL
+                "learning_step" | "course_map" | "turn"
             ))
             .destructive(false),
     );

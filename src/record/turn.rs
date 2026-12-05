@@ -150,7 +150,25 @@ pub(crate) struct TurnRequest {
         description = "With end_sitting: the next sitting's opening tasks, written now so each key exists before the answer. One per item due at the next sitting: those this sitting did not reach and those missed today. A task may carry several due items; pose each whole."
     )]
     pub(crate) opening: Vec<Opening>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "In the study window, which has no Agent tool: the brief for a planning run, when the learner names a test or goal or asks to re-plan. The window starts the planner with it and brings back its report. It may be sent alone. Elsewhere, start the magnesium:planner agent yourself."
+    )]
+    pub(crate) plan: Option<PlanBrief>,
 }
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlanBrief {
+    #[schemars(description = "The target's slug, such as midterm-1: the folder name under Study/.")]
+    pub(crate) target: String,
+    #[schemars(
+        description = "The brief, in lines: the learner's own words about the test or goal (what, when, how long, aids), the hours they have in their words or none, when and where they practise, and what they have already agreed or refused."
+    )]
+    pub(crate) brief: String,
+}
+
+pub(crate) const PLANNER_BRIEF_BYTES: usize = 4000;
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -594,6 +612,22 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
 }
 
 pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
+    if let Some(plan) = &request.plan {
+        let slug = plan.target.trim();
+        if slug.is_empty()
+            || slug.len() > 64
+            || !slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err("turn: plan.target is the target's slug, such as midterm-1".into());
+        }
+        if plan.brief.trim().is_empty() || plan.brief.len() > PLANNER_BRIEF_BYTES {
+            return Err(format!(
+                "turn: plan.brief holds the brief, at most {PLANNER_BRIEF_BYTES} bytes"
+            ));
+        }
+    }
     if request
         .correct
         .iter()
@@ -942,6 +976,36 @@ fn write_reply(
         }
     }
     Ok(())
+}
+
+fn plan_only(request: &TurnRequest) -> bool {
+    request.plan.is_some()
+        && request.message.is_none()
+        && request.learner_text.is_none()
+        && request.reply.is_none()
+        && request.answer.is_none()
+        && request.ticket.is_none()
+        && request.answers_only.is_none()
+        && request.leave.is_empty()
+        && request.correct.is_empty()
+        && request.second_mark.is_none()
+        && !request.end_sitting
+        && !request.just_checks
+        && request.opening.is_empty()
+}
+
+pub(crate) const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
+pub(crate) const PLANNER_BY_TUTOR: &str =
+    "Start the magnesium:planner agent with this brief, then reply as usual.";
+
+fn planning(request: &TurnRequest) -> Option<Value> {
+    let plan = request.plan.as_ref()?;
+    let note = if crate::mcp::catalog::window_surface() {
+        PLANNER_BY_WINDOW
+    } else {
+        PLANNER_BY_TUTOR
+    };
+    Some(json!({"target": plan.target.trim(), "brief": plan.brief.trim(), "note": note}))
 }
 
 fn reply_only(request: &TurnRequest) -> bool {
@@ -1321,6 +1385,9 @@ pub(crate) fn commit(
     now_ms: i64,
 ) -> Result<Value, String> {
     check_shape(&request)?;
+    if plan_only(&request) {
+        return Ok(json!({"planning": planning(&request)}));
+    }
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;
     if let Some(second) = &request.second_mark {
@@ -1363,6 +1430,9 @@ pub(crate) fn commit(
         let mut out = json!({"turn": turn_id, "amended": AMENDED});
         if let Some(task) = facts::open_task(&conn) {
             out["open_task"] = json!(task);
+        }
+        if let Some(plan) = planning(&request) {
+            out["planning"] = plan;
         }
         return Ok(out);
     }
@@ -1434,7 +1504,10 @@ pub(crate) fn commit(
         lines.push(json!(words));
     }
     if committed.first {
-        match crate::workspace::instruction_bundle::lesson_guidance(workspace.control()) {
+        match crate::workspace::instruction_bundle::lesson_guidance(
+            workspace.control(),
+            crate::mcp::catalog::window_surface(),
+        ) {
             Ok(text) => out["guidance"] = json!(text),
             Err(error) => {
                 out["guidance"] = json!(format!(
@@ -1445,6 +1518,9 @@ pub(crate) fn commit(
     }
     if request.reply.is_none() && !request.end_sitting {
         out["reply"] = json!(NO_REPLY);
+    }
+    if let Some(plan) = planning(&request) {
+        out["planning"] = plan;
     }
     if closing == Some(true) {
         out["closing"] = json!(

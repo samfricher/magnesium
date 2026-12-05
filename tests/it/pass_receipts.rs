@@ -142,7 +142,7 @@ fn a_pass_after_a_miss_carries_its_receipt_to_the_window_and_the_terminal() {
 }
 
 #[test]
-fn the_reply_tools_end_of_turn_is_unchanged() {
+fn no_magnesium_tool_ends_the_turn() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     v2::start(&e, "claude", THREAD);
@@ -154,7 +154,7 @@ fn the_reply_tools_end_of_turn_is_unchanged() {
                 &json!({}),
                 surface
             ),
-            r#"{"continue":false,"suppressOutput":true}"#
+            ""
         );
     }
 }

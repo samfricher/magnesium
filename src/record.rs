@@ -10,13 +10,13 @@ mod tests;
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::learner::HostContext;
 use crate::workspace::Workspace;
 
 pub(crate) use search::RecordRequest;
-pub(crate) use turn::TurnRequest;
+pub(crate) use turn::{TurnRequest, thread_key};
 
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
     Workspace::discover(cwd)
@@ -85,6 +85,60 @@ fn open_task_words(workspace: &Workspace, conn: &rusqlite::Connection) -> Option
     Some(format!(
         "The reply that set the open task ended: \"{cut}{kept}\""
     ))
+}
+
+pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Option<Value> {
+    let conn = store::open_read(workspace).ok()??;
+    let thread: String = match thread {
+        Some(thread) => conn
+            .query_row(
+                "SELECT thread FROM threads WHERE thread = ?1
+                 UNION SELECT thread FROM turns WHERE thread = ?1 LIMIT 1",
+                [thread],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()??,
+        None => conn
+            .query_row(
+                "SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()??,
+    };
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns WHERE thread = ?1 AND target IS NOT NULL ORDER BY turn_no DESC LIMIT 1",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let task: Option<(Option<String>, i64)> = conn
+        .query_row(
+            "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let open_task = task.and_then(|(event, at_ms)| {
+        let text = search::event_text(workspace, &event?)?;
+        Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true}))
+    });
+    Some(json!({
+        "thread": thread,
+        "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
+        "status": "active",
+        "learning_on": true,
+        "steps": [],
+        "open_task": open_task,
+    }))
 }
 
 pub(crate) fn link_reply(

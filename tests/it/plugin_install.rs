@@ -73,7 +73,7 @@ fn claude_plugin_is_exact_and_native() {
             "SessionStart" => Some(json!("startup|resume|clear|compact")),
             "SessionEnd" => Some(json!("other|clear|resume")),
             "PostToolUse" => Some(json!(
-                "mcp__plugin_magnesium_magnesium__(reply|learning_step)"
+                "mcp__plugin_magnesium_magnesium__learning_step"
             )),
             _ => None,
         };

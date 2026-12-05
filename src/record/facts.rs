@@ -9,6 +9,15 @@ use crate::course_map::RecordView;
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
 pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
+pub(crate) const SECOND_BY_WINDOW: &str = "The window starts the second marking itself. Reply as usual: a disagreement comes back in a later turn.";
+
+fn second_note() -> &'static str {
+    if crate::mcp::catalog::window_surface() {
+        SECOND_BY_WINDOW
+    } else {
+        SECOND_NOTE
+    }
+}
 
 fn rows<T>(
     conn: &Connection,
@@ -549,7 +558,7 @@ pub(crate) fn result(
         );
         out["answer"] = json!(answer);
         if marks.iter().any(|(_, _, o)| o.outcome == "awaiting_second") {
-            out["second_marking"] = json!({"answer": answer, "note": SECOND_NOTE});
+            out["second_marking"] = json!({"answer": answer, "note": second_note()});
         }
         named.extend(marks.iter().map(|(item, _, _)| item.clone()));
     }
@@ -590,7 +599,7 @@ pub(crate) fn result(
             .find(|c| c.outcome.outcome == "awaiting_second")
             && out.get("second_marking").is_none()
         {
-            out["second_marking"] = json!({"answer": c.answer, "note": SECOND_NOTE});
+            out["second_marking"] = json!({"answer": c.answer, "note": second_note()});
         }
         named.extend(committed.corrected.iter().map(|c| c.item.clone()));
     }
