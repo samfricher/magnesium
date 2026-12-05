@@ -84,10 +84,7 @@ fn tool_for(name: &str) -> Option<Tool> {
     };
     let tool = Tool::new(name.to_owned(), description, schema).annotate(
         ToolAnnotations::new()
-            .read_only(!matches!(
-                name,
-                "learning_step" | "course_map" | "turn"
-            ))
+            .read_only(!matches!(name, "learning_step" | "course_map" | "turn"))
             .destructive(false),
     );
     Some(tool)

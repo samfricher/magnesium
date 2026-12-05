@@ -27,7 +27,7 @@ const INSTALL_PAGE: &str = "https://code.claude.com/docs/en/setup";
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
-const SURFACE: &str = "window";
+pub(crate) const SURFACE: &str = "window";
 pub const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
 
 pub const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
@@ -289,6 +289,36 @@ impl Harness for ClaudeCode {
             .take()
             .ok_or_else(|| AgentError("Claude Code gave no output pipe.".into()))?;
         let stderr = child.stderr.take();
+        let started = Instant::now();
+        let trace_path = env::var_os(TRACE_ENV).filter(|path| !path.is_empty());
+        let helpers = crate::runtime::program().and_then(|runtime| {
+            let version = crate::direct::runtime_version(&runtime)?;
+            let note = trace_path.clone().and_then(|path| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .ok()
+            });
+            let note = Arc::new(note.map(Mutex::new));
+            Some(crate::helpers::Helpers {
+                claude: program.clone(),
+                runtime,
+                version: version.split('+').next().unwrap_or_default().to_owned(),
+                folder: options.folder.clone(),
+                root: crate::direct::study_root(&options.folder),
+                payment: options.payment,
+                model: options.model.clone(),
+                effort: options.effort.clone(),
+                planning: Arc::new(AtomicBool::new(false)),
+                trace: Arc::new(move |text: &str| {
+                    if let Some(file) = note.as_ref() {
+                        let ms = started.elapsed().as_millis();
+                        let _ = writeln!(lock(file), "# {ms} {text}");
+                    }
+                }),
+            })
+        });
 
         let shared = Arc::new(Shared {
             sink,
@@ -325,9 +355,10 @@ impl Harness for ClaudeCode {
                         .ok()
                 })
                 .map(Mutex::new),
-            started: Instant::now(),
+            started,
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers,
             opening: Opening {
                 new: options.resume.is_none(),
                 effort: Mutex::new(options.effort.clone().filter(|_| options.resume.is_none())),
@@ -524,6 +555,7 @@ struct Shared {
     opening: Opening,
     asked: crate::models::Asked,
     failed_code: Mutex<Option<String>>,
+    helpers: Option<crate::helpers::Helpers>,
 }
 
 #[derive(Default)]
@@ -781,23 +813,58 @@ fn handle(shared: &Arc<Shared>, value: &Value) {
 }
 
 fn on_tool_results(shared: &Arc<Shared>, value: &Value) {
-    if value["message"]["content"]
+    let results: Vec<Value> = value["message"]["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|part| part["type"] == "tool_result")
-        .any(|part| says_sitting_ended(&part["content"]))
-    {
+        .flat_map(|part| tool_values(&part["content"]))
+        .collect();
+    if results.iter().any(says_sitting_ended) {
         shared.emit(AgentEvent::SittingEnded);
+    }
+    if let Some(helpers) = &shared.helpers {
+        for result in &results {
+            let deliverer = Arc::clone(shared);
+            helpers.after_turn(
+                result,
+                Arc::new(move |report: String| {
+                    if deliverer
+                        .write(&json!({
+                            "type": "user",
+                            "message": {"role": "user", "content": report},
+                            "parent_tool_use_id": null,
+                            "session_id": "default",
+                        }))
+                        .is_ok()
+                    {
+                        deliverer.awaiting.store(true, Ordering::SeqCst);
+                    }
+                }),
+            );
+        }
     }
 }
 
-fn says_sitting_ended(content: &Value) -> bool {
+fn tool_values(content: &Value) -> Vec<Value> {
     match content {
-        Value::String(text) => {
-            serde_json::from_str::<Value>(text).is_ok_and(|parsed| parsed["sitting_ended"] == true)
-        }
-        Value::Array(parts) => parts.iter().any(|part| says_sitting_ended(&part["text"])),
+        Value::String(text) => serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_object)
+            .into_iter()
+            .collect(),
+        Value::Array(parts) => parts
+            .iter()
+            .flat_map(|part| tool_values(&part["text"]))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn says_sitting_ended(result: &Value) -> bool {
+    match &result["sitting_ended"] {
+        Value::Bool(ended) => *ended,
+        Value::String(text) => !text.trim().is_empty(),
         _ => false,
     }
 }
@@ -1834,16 +1901,21 @@ mod tests {
 
     #[test]
     fn a_tool_result_that_says_a_sitting_ended_is_noticed() {
+        let ended = |content: Value| tool_values(&content).iter().any(says_sitting_ended);
         let text = |body: &str| json!([{"type": "text", "text": body}]);
-        assert!(says_sitting_ended(&text(
+        assert!(ended(text(
             r#"{"action":"end_sitting","sitting_ended":true}"#
         )));
-        assert!(says_sitting_ended(&json!(
+        assert!(ended(json!(
             r#"{"update_status":"committed","sitting_ended":true}"#
         )));
-        assert!(!says_sitting_ended(&text(r#"{"sitting_ended":false}"#)));
-        assert!(!says_sitting_ended(&text("the sitting_ended: true")));
-        assert!(!says_sitting_ended(&json!(null)));
+        assert!(ended(text(
+            r#"{"turn":"t-9","sitting_ended":"Sitting ended. 2 opening tasks kept for the next sitting."}"#
+        )));
+        assert!(!ended(text(r#"{"sitting_ended":false}"#)));
+        assert!(!ended(text(r#"{"sitting_ended":"  "}"#)));
+        assert!(!ended(text("the sitting_ended: true")));
+        assert!(!ended(json!(null)));
     }
 
     #[test]
@@ -2035,6 +2107,7 @@ mod tests {
             started: Instant::now(),
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers: None,
             opening: Opening::default(),
         });
         let mut conversation = ClaudeConversation {
@@ -2456,6 +2529,7 @@ mod tests {
             started: Instant::now(),
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers: None,
             opening: Opening::default(),
         });
         (shared, seen)

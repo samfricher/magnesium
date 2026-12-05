@@ -40,7 +40,6 @@ struct Buffer {
     last_ms: Option<i64>,
     sent: u64,
     ended_turns: u64,
-    route_for: Option<(String, i64)>,
     model: Option<String>,
     effort: Option<String>,
 }
@@ -50,7 +49,6 @@ struct Inner {
     conversation: Option<Box<dyn Conversation>>,
     buffer: Arc<Mutex<Buffer>>,
     engine: Engine,
-    papers_next: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -128,8 +126,6 @@ pub struct EngineChoice {
     pub conversation: Option<Engine>,
 }
 
-const PAPERS_OPEN_WITHIN: Duration = Duration::from_secs(60);
-
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -150,7 +146,6 @@ impl Manager {
                 conversation: None,
                 buffer: Arc::new(Mutex::new(Buffer::default())),
                 engine: Engine::Plugin,
-                papers_next: None,
             }),
             current: Arc::new(Mutex::new(0)),
             settling: Settling {
@@ -833,7 +828,6 @@ impl Manager {
                 } => {
                     let mut buffer = lock(&buffer);
                     buffer.ended_turns += 1;
-                    buffer.route_for = None;
                     let unfinished = std::mem::take(&mut buffer.writing);
                     if !unfinished.trim().is_empty() {
                         buffer.tutor.push(unfinished);
@@ -865,28 +859,12 @@ impl Manager {
                                 },
                             );
                             buffer.last_ms = Some(ms);
-                            buffer.route_for = Some((session.clone(), ms));
                             kept_turn = Some((session, ms));
                         }
                     }
                 }
                 AgentEvent::SittingEnded => lock(&settling.watch).sitting_ended = true,
                 AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += count,
-                AgentEvent::RouteRead { steps } => {
-                    let (target, page_on_it) = {
-                        let mut buffer = lock(&buffer);
-                        (buffer.route_for.take(), buffer.ended_turns >= buffer.sent)
-                    };
-                    if let Some((session, ms)) = target {
-                        let step = steps.as_ref().map(|steps| step_in_hand(steps));
-                        let began = store.note_step(&folder, &session, ms, step);
-                        if let Some(StepBegun { n, of, name }) = began {
-                            if live && page_on_it {
-                                also = Some(AgentEvent::StepBegun { n, of, name });
-                            }
-                        }
-                    }
-                }
                 AgentEvent::OpenTask { task, posed, .. } if live => {
                     let buffer = lock(&buffer);
                     if let (Some(session), Some(ms)) = (buffer.session.clone(), buffer.last_ms) {
@@ -901,7 +879,6 @@ impl Manager {
                     event,
                     AgentEvent::Models { .. }
                         | AgentEvent::SittingEnded
-                        | AgentEvent::RouteRead { .. }
                         | AgentEvent::QueuedDropped { .. }
                 ) {
                     out(event);
@@ -913,10 +890,7 @@ impl Manager {
             if live && ended {
                 settling.turn_running.store(false, Ordering::SeqCst);
                 let waiter = lock(&waiter).clone();
-                let task_of = match engine {
-                    Engine::Plugin => lock(&buffer).session.clone(),
-                    Engine::Direct => None,
-                };
+                let task_of = lock(&buffer).session.clone();
                 settle(
                     settling.clone(),
                     folder.clone(),
@@ -1007,13 +981,7 @@ impl Manager {
         }
         let mut inner = lock(&self.inner);
         let saved_state = self.store.folder(&folder);
-        let engine = if inner
-            .papers_next
-            .take()
-            .is_some_and(|handed_in| handed_in.elapsed() < PAPERS_OPEN_WITHIN)
-        {
-            Engine::Plugin
-        } else if let Some(engine) = session.and(saved_state.engine) {
+        let engine = if let Some(engine) = session.and(saved_state.engine) {
             engine
         } else {
             self.chosen()
@@ -1383,8 +1351,8 @@ impl Manager {
             sitting.minutes,
             copied.join(", ")
         );
-        lock(&self.inner).papers_next = Some(std::time::Instant::now());
-        Ok(Some((words.clone(), self.harness.papers(&words))))
+        let papers = self.harness_for(self.chosen()).papers(&words);
+        Ok(Some((words, papers)))
     }
 
     pub fn send_shown(&self, shown: &str, sent: &str) -> AgentResult<()> {

@@ -548,7 +548,7 @@ fn main() {
                     let _ = handle.emit("agent", event);
                 }),
             )
-            .with_direct(Arc::new(DirectTutor::new().with_store(store)));
+            .with_direct(Arc::new(DirectTutor::new()));
             app.manage(Shell { manager });
             let asker = app.handle().clone();
             std::thread::spawn(move || {

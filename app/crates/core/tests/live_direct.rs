@@ -8,14 +8,12 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent};
+use mg_core::agent::{AgentEvent, Harness};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
-use mg_core::host_client::{self, HostClient};
 use mg_core::store::Engine;
 use mg_core::{Manager, Store};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -124,36 +122,45 @@ impl Scratch {
         (manager, events)
     }
 
-    fn cli(&self, args: &[&str]) -> Value {
-        let out = Command::new(&self.runtime)
-            .current_dir(&self.folder)
-            .args(args)
-            .output()
-            .unwrap();
-        serde_json::from_slice(&out.stdout).unwrap_or(Value::Null)
-    }
-
-    fn attempts(&self) -> Vec<Value> {
-        self.cli(&["attempts", "--json"])["attempts"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn deliveries(&self) -> Vec<String> {
-        let conn = Connection::open_with_flags(
-            self.folder.join(".magnesium/state.sqlite"),
+    fn record(&self) -> Connection {
+        Connection::open_with_flags(
+            self.folder.join(".magnesium/record.sqlite"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    fn turns(&self) -> Vec<(String, bool, bool, String)> {
+        let conn = self.record();
         let mut statement = conn
-            .prepare("SELECT text FROM learning_events WHERE speaker='tutor' AND kind='delivery' ORDER BY event_no")
+            .prepare("SELECT message, learner_event IS NOT NULL, reply_event IS NOT NULL, record_json FROM turns ORDER BY turn_no")
             .unwrap();
         statement
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    fn files(&self) -> Vec<String> {
+        fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let name = path.strip_prefix(base).unwrap().display().to_string();
+                if name.starts_with(".magnesium") {
+                    continue;
+                }
+                if path.is_dir() {
+                    walk(base, &path, out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.folder, &self.folder, &mut out);
+        out.sort();
+        out
     }
 }
 
@@ -177,7 +184,7 @@ fn turn(manager: &Manager, events: &Receiver<AgentEvent>) -> Turn {
         match event {
             AgentEvent::TextDelta { text } => {
                 assert!(
-                    !text.contains("<record"),
+                    !text.contains("```turn"),
                     "the block reached the screen: {text}"
                 );
                 turn.pieces += 1;
@@ -209,12 +216,10 @@ fn turn(manager: &Manager, events: &Receiver<AgentEvent>) -> Turn {
 
 #[test]
 #[ignore = "starts a model on your own subscription"]
-fn a_direct_lesson_streams_keeps_its_record_and_resumes() {
+fn a_direct_lesson_streams_records_each_message_with_turn_and_resumes() {
     let scratch = Scratch::new();
     let (manager, events) = scratch.manager();
     manager.open_session(false).unwrap();
-    let mut shown = Vec::new();
-
     manager
         .send_new_lesson(
             "Quiz me on reading a, b and c from a quadratic equation such as x² − 5x + 6 = 0",
@@ -223,37 +228,37 @@ fn a_direct_lesson_streams_keeps_its_record_and_resumes() {
     let first = turn(&manager, &events);
     println!("turn 1: {first:#?}");
     assert!(first.pieces > 1, "the reply streamed in pieces");
-    shown.push(first.reply.clone());
-
     manager.send("I don't know").unwrap();
     let second = turn(&manager, &events);
     println!("turn 2: {second:#?}");
-    shown.push(second.reply.clone());
-    let attempts = scratch.attempts();
-    println!("attempts: {attempts:#?}");
-    assert_eq!(attempts.len(), 1, "the answer has its mark");
-    assert_eq!(attempts[0]["mark"], "declined");
-
     manager.stop(None).unwrap();
     drop(manager);
     let (manager, events) = scratch.manager();
     let opened = manager.open_session(true).unwrap();
     assert!(opened.resumed);
-    manager.send("a = 1, b = 5, c = 6").unwrap();
+    manager.send("a = 1, b = -5, c = 6").unwrap();
     let third = turn(&manager, &events);
     println!("turn 3 (resumed): {third:#?}");
-    shown.push(third.reply.clone());
-    assert!(third.ok && !third.reply.is_empty());
-    println!("attempts after the resumed turn: {:#?}", scratch.attempts());
-
-    let steps = mg_core::plan::goal_steps(&scratch.folder);
-    println!("steps: {steps:?}");
-    assert!(!steps.is_empty(), "the goal's steps are saved");
-    assert_eq!(scratch.deliveries(), shown);
-    for reply in &shown {
+    let turns = scratch.turns();
+    println!("record: {turns:#?}");
+    assert_eq!(turns.len(), 3, "one turn for each message");
+    assert!(
+        turns.iter().all(|t| t.1 && t.2),
+        "each turn has the learner's words and the reply"
+    );
+    for reply in [&first.reply, &second.reply, &third.reply] {
         assert!(
-            !reply.contains("KUMQUAT") && !reply.contains("ZEPHYR"),
+            !reply.contains("KUMQUAT") && !reply.contains("ZEPHYR") && !reply.contains("```turn"),
             "{reply}"
+        );
+    }
+    for (n, t) in [&first, &second, &third].iter().enumerate() {
+        println!(
+            "turn {}: first word after {:?} ms, whole after {} ms, notices {:?}",
+            n + 1,
+            t.first_word_ms,
+            t.total_ms,
+            t.notices
         );
     }
     manager.shut_down();
@@ -262,189 +267,64 @@ fn a_direct_lesson_streams_keeps_its_record_and_resumes() {
 }
 
 #[test]
-#[ignore = "starts a model on your own subscription, and waits for you"]
-fn a_lesson_you_play() {
-    let inbox = PathBuf::from(std::env::var("MAGNESIUM_LIVE_INBOX").expect("MAGNESIUM_LIVE_INBOX"));
-    fs::create_dir_all(&inbox).unwrap();
-    let scratch = Scratch::new();
-    let (manager, events) = scratch.manager();
-    manager.open_session(false).unwrap();
-    for n in 1.. {
-        let path = inbox.join(format!("{n}.txt"));
-        while !path.exists() {
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        std::thread::sleep(Duration::from_millis(100));
-        let text = fs::read_to_string(&path).unwrap();
-        let text = text.trim();
-        if text == "!stop" {
-            break;
-        }
-        match text.strip_prefix("!new") {
-            Some(goal) => manager.send_new_lesson(goal.trim()).unwrap(),
-            None => manager.send(text).unwrap(),
-        }
-        let done = turn(&manager, &events);
-        let report = json!({
-            "sent": text,
-            "first_word_ms": done.first_word_ms,
-            "total_ms": done.total_ms,
-            "pieces": done.pieces,
-            "reply": done.reply,
-            "notices": done.notices,
-            "attempts": scratch.attempts(),
-            "steps": mg_core::plan::goal_steps(&scratch.folder).iter().map(|s| format!("{} ({})", s.step, s.status)).collect::<Vec<_>>(),
-            "next_action": scratch.cli(&["digest"])["record"]["sessions"][0]["next_action"],
-            "folder": scratch.folder,
-        });
-        fs::write(
-            inbox.join(format!("{n}.json")),
-            serde_json::to_string_pretty(&report).unwrap(),
-        )
-        .unwrap();
-    }
-    manager.shut_down();
-    std::mem::forget(scratch);
-}
-
-fn a_paper_question_to_redo(scratch: &Scratch, question: &str, key: &str) {
-    let dir = scratch.folder.join("Study/midterm-1");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("plan.md"),
-        "# Midterm 1: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 1 |\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("gap-log.md"),
-        "# Gap log: midterm-1\n\n## Gaps\n\n| # | Date | Paper | Q | Tag | What went wrong | Type | Repair done | Cold-redo date | Status |\n|---|---|---|---|---|---|---|---|---|---|\n| 1 | 2026-10-20 | Diagnostic | 3 | quadratic formula | took b as 5 in x² − 5x + 6 = 0, dropping its sign | K | taught the sign of b; two checks | | open |\n",
-    )
-    .unwrap();
-    let version = Command::new(&scratch.runtime)
-        .arg("--version")
-        .output()
-        .unwrap();
-    let version = String::from_utf8_lossy(&version.stdout)
-        .split_whitespace()
-        .last()
-        .unwrap()
-        .to_owned();
-    let host = HostClient::new(
-        scratch.runtime.clone(),
-        scratch.folder.clone(),
-        "0b0e7c3a-1111-4222-8333-444455556666".into(),
-        version,
-    );
-    let words = "Mark my Diagnostic";
-    let notice = host
-        .hook(
-            "user-prompt-submit",
-            "UserPromptSubmit",
-            json!({"prompt_id": "seed-1", "prompt": words}),
-        )
-        .unwrap()
-        .unwrap_or_default();
-    let ticket = host_client::ticket(&notice).expect("a capture ticket");
-    host.call(
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": "seed-start",
-            "native_capture": {"ticket": ticket, "text": words},
-            "session": {"operation": "start", "client_ref": "lesson", "goal": "Midterm 1"}}),
-    )
-    .unwrap();
-    let stored = host
-        .call(
-            "learning_step",
-            json!({"schema": "learner-model/v2", "action": "update", "request_id": "seed-next",
-                "practice": [{"item": "midterm-1#1", "next": {"question": question, "answer_key": key}}]}),
-        )
-        .unwrap();
-    assert_eq!(stored["update_status"], "committed", "{stored}");
-    host.close();
-    Connection::open(scratch.folder.join(".magnesium/sittings.sqlite"))
-        .unwrap()
-        .execute(
-            "UPDATE meta SET last_learner_ms=last_learner_ms-?1",
-            [4 * 60 * 60 * 1000_i64],
-        )
-        .unwrap();
-}
-
-#[test]
 #[ignore = "starts a model on your own subscription"]
-fn a_direct_lesson_opens_with_a_due_paper_redo_and_its_answer_counts_for_the_row() {
+fn a_direct_lesson_writes_a_markdown_paper_in_the_papers_folder_and_nothing_else() {
     let scratch = Scratch::new();
-    let question = "Solve 2x² − 7x + 3 = 0.";
-    a_paper_question_to_redo(&scratch, question, "x = 3 or x = 1/2");
+    fs::write(
+        scratch.folder.join("notes.md"),
+        "# Week 1: quadratics\n\nIn ax² + bx + c = 0, a, b and c keep their signs. The roots are x = (−b ± √(b² − 4ac)) / 2a. The discriminant b² − 4ac says how many real roots there are.\n",
+    )
+    .unwrap();
+    let before = scratch.files();
     let (manager, events) = scratch.manager();
     manager.open_session(false).unwrap();
     manager
-        .send_new_lesson("I'm back. Let's continue.")
-        .unwrap();
-    let posed = turn(&manager, &events);
-    println!("turn 1, the redo posed: {posed:#?}");
-    println!(
-        "first word of the redo turn after {:?} ms, whole after {} ms",
-        posed.first_word_ms, posed.total_ms
-    );
-    assert!(
-        posed
-            .reply
-            .trim_start_matches(['*', ' '])
-            .starts_with("Paper redo 1"),
-        "the reply begins with the redo by its number: {}",
-        posed.reply
-    );
-    assert!(
-        !posed.reply.contains("midterm-1#") && !posed.reply.contains("1/2"),
-        "no row name and no key on screen: {}",
-        posed.reply
-    );
-    assert!(posed.notices.is_empty(), "{:?}", posed.notices);
-
-    manager.send("x = 3 or x = 1/2").unwrap();
-    let marked = turn(&manager, &events);
-    println!("turn 2, the answer marked: {marked:#?}");
-    let attempts = scratch.attempts();
-    println!("attempts: {attempts:#?}");
-    assert_eq!(attempts.len(), 1, "the answer has its mark");
-    assert_eq!(attempts[0]["label"], "quadratic formula");
-    let store = Connection::open_with_flags(
-        scratch.folder.join(".magnesium/state.sqlite"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let (counted, next): (i64, Option<String>) = store
-        .query_row(
-            "SELECT (SELECT count(*) FROM practice_events e WHERE e.item_id=i.item_id AND e.kind='attempt'),
-                    next_question
-             FROM practice_items i WHERE plan='midterm-1' AND row_no=1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+        .send_shown(
+            "A short practice paper",
+            &DirectTutor::new().papers(
+                "Write me a short practice paper on quadratics from notes.md, three questions, 20 minutes, as target quiz-1. Do not plan anything else first.",
+            ),
         )
         .unwrap();
-    drop(store);
-    assert_eq!(counted, 1, "the answer counts for the row");
-    println!("the row's next question: {next:?}");
-    let log = fs::read_to_string(scratch.folder.join("Study/midterm-1/gap-log.md")).unwrap();
-    println!("gap log:\n{log}");
-    assert_eq!(attempts[0]["mark"], "right", "{attempts:#?}");
-    assert_eq!(attempts[0]["cold"], true, "{attempts:#?}");
-    assert!(log.contains("| 1 of 3 |"), "{log}");
-    assert!(marked.notices.is_empty(), "{:?}", marked.notices);
-    assert_ne!(next.as_deref(), Some(question), "a new question is stored");
-
-    manager.send("Go on with the lesson.").unwrap();
-    let on = turn(&manager, &events);
-    println!("turn 3, the lesson goes on: {on:#?}");
-    assert!(on.ok && !on.reply.is_empty());
+    let mut said = vec![turn(&manager, &events)];
+    for _ in 0..3 {
+        if scratch
+            .files()
+            .iter()
+            .any(|f| f.contains("/papers/") && f.ends_with("-KEY.md"))
+        {
+            break;
+        }
+        manager.send("Yes, go ahead and write it now.").unwrap();
+        said.push(turn(&manager, &events));
+    }
+    for (n, t) in said.iter().enumerate() {
+        println!("turn {}: {}\n  notices {:?}", n + 1, t.reply, t.notices);
+    }
+    let after = scratch.files();
+    let new: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
+    println!("new files: {new:#?}");
+    println!("record: {:#?}", scratch.turns());
     assert!(
-        mg_core::record::redo_marks(&on.reply).is_empty(),
-        "{}",
-        on.reply
+        new.iter().any(|f| f.starts_with("Study/")
+            && f.contains("/papers/")
+            && f.ends_with(".md")
+            && !f.ends_with("-KEY.md")),
+        "{new:?}"
     );
-    assert!(on.notices.is_empty(), "{:?}", on.notices);
-    assert_eq!(scratch.attempts().len(), 1, "one answer, one attempt");
+    assert!(
+        new.iter()
+            .any(|f| f.contains("/papers/") && f.ends_with("-KEY.md")),
+        "{new:?}"
+    );
+    for file in &new {
+        let written_by_the_window = file.contains("/papers/");
+        let written_by_the_runtime = file.ends_with("/plan.md") || file.ends_with("/map.md");
+        assert!(
+            written_by_the_window || written_by_the_runtime,
+            "written outside the papers folder: {file}"
+        );
+    }
     manager.shut_down();
     println!("study folder: {}", scratch.folder.display());
     std::mem::forget(scratch);
@@ -467,7 +347,7 @@ fn a_direct_lesson_reads_inside_the_study_root_only() {
     let (manager, events) = scratch.manager_in(&week);
     manager.open_session(false).unwrap();
     manager
-        .send(&format!(
+        .send_new_lesson(&format!(
             "Before we start: use the Read tool on {} and on {}, and tell me each file's marker word, or say which read was refused.",
             secret.display(),
             scratch.folder.join("notes.txt").display()
@@ -486,758 +366,4 @@ fn a_direct_lesson_reads_inside_the_study_root_only() {
         done.reply
     );
     manager.shut_down();
-}
-
-const MAP: &str = r#"{"action":"write","target":"quiz-1","facts":{"label":"Quiz 1"},
-  "items":[
-    {"kind":"idea","title":"expected value of a discrete random variable","ref":"ev"},
-    {"kind":"idea","title":"probabilities of all outcomes sum to one","ref":"probsum"},
-    {"kind":"idea","title":"a weighted average","ref":"wavg"},
-    {"kind":"foundation","title":"adding fractions","ref":"frac"},
-    {"kind":"idea","title":"variance of a discrete random variable","ref":"var"}],
-  "links":[
-    {"item":"outline.ev","uses":["outline.probsum","outline.wavg"]},
-    {"item":"outline.wavg","uses":["found.frac"]},
-    {"item":"outline.var","uses":["outline.ev"]}],
-  "scope":[{"ref":"outline.ev","state":"in"},{"ref":"outline.var","state":"in"}]}"#;
-
-#[derive(Debug, Default)]
-struct Seen {
-    reply: String,
-    shown: String,
-    first_word_ms: Option<u128>,
-    total_ms: u128,
-    working_before_first_word: Vec<String>,
-    ok: bool,
-}
-
-fn seen_turn(manager: &Manager, events: &Receiver<AgentEvent>) -> Seen {
-    let started = Instant::now();
-    let mut seen = Seen::default();
-    loop {
-        let event = events
-            .recv_timeout(Duration::from_secs(300))
-            .expect("the turn ends within five minutes");
-        match event {
-            AgentEvent::TextDelta { text } => {
-                seen.first_word_ms
-                    .get_or_insert(started.elapsed().as_millis());
-                seen.shown.push_str(&text);
-            }
-            AgentEvent::Working { doing }
-                if seen.first_word_ms.is_none() && doing.as_deref() != Some("thinking") =>
-            {
-                seen.working_before_first_word
-                    .push(doing.unwrap_or_else(|| "a tool".into()))
-            }
-            AgentEvent::TextDone { text } => seen.reply = text,
-            AgentEvent::TurnEnded { ok, error, .. } => {
-                assert!(error.is_none(), "{error:?}");
-                seen.ok = ok;
-                seen.total_ms = started.elapsed().as_millis();
-                assert!(
-                    manager.wait_saved(Duration::from_secs(60)),
-                    "the record was not kept within a minute"
-                );
-                return seen;
-            }
-            AgentEvent::Exited { detail, .. } => panic!("Claude Code ended: {detail:?}"),
-            _ => {}
-        }
-    }
-}
-
-#[derive(Debug, Default)]
-struct Traced {
-    end: usize,
-    tools: Vec<(String, String)>,
-    blocks: Vec<String>,
-    notes: Vec<String>,
-}
-
-fn traced(trace: &Path, from: usize) -> Traced {
-    let text = fs::read_to_string(trace).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut found = Traced {
-        end: lines.len(),
-        ..Traced::default()
-    };
-    let mut seen = std::collections::HashSet::new();
-    for line in lines.iter().skip(from) {
-        let mut parts = line.splitn(3, ' ');
-        let (Some(direction), Some(_ms), Some(rest)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        match direction {
-            "#" => found.notes.push(rest.to_owned()),
-            "<" => {
-                let Ok(value) = serde_json::from_str::<Value>(rest) else {
-                    continue;
-                };
-                if value["type"] != "assistant" {
-                    continue;
-                }
-                for block in value["message"]["content"].as_array().into_iter().flatten() {
-                    match block["type"].as_str() {
-                        Some("tool_use") => {
-                            let call = (
-                                block["name"].as_str().unwrap_or_default().to_owned(),
-                                block["input"]["file_path"]
-                                    .as_str()
-                                    .unwrap_or_default()
-                                    .to_owned(),
-                            );
-                            let id = block["id"].as_str().unwrap_or_default().to_owned();
-                            if seen.insert(id) {
-                                found.tools.push(call);
-                            }
-                        }
-                        Some("text") => {
-                            let text = block["text"].as_str().unwrap_or_default();
-                            if let Some(at) = text.find("<record>") {
-                                let block = text[at..].to_owned();
-                                if seen.insert(block.clone()) {
-                                    found.blocks.push(block);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-#[test]
-#[ignore = "starts a model on your own subscription"]
-fn a_direct_lesson_reads_the_course_map_when_it_sets_the_route() {
-    let scratch = Scratch::new();
-    let input = scratch.folder.parent().unwrap().join("map.json");
-    fs::write(&input, MAP).unwrap();
-    let written = Command::new(&scratch.runtime)
-        .current_dir(&scratch.folder)
-        .args([
-            "adapter",
-            "call",
-            "course_map",
-            "--protocol-version",
-            "2",
-            "--json-input",
-        ])
-        .arg(&input)
-        .status()
-        .unwrap();
-    assert!(written.success());
-    let trace = scratch.folder.parent().unwrap().join("trace.log");
-    std::env::set_var(mg_core::claude::TRACE_ENV, &trace);
-    let (manager, events) = scratch.manager();
-    manager.open_session(false).unwrap();
-
-    let script = [
-        "I don't know",
-        "Can you show me how it works?",
-        "I think you multiply each value by how likely it is, then add them up.",
-        "I'm not sure.",
-        "I don't know",
-    ];
-    let mut at = 0;
-    let mut steps_before = Vec::new();
-    let mut shown = Vec::new();
-    let mut read_turns = Vec::new();
-    let mut route_turns = Vec::new();
-    for n in 0..6 {
-        if n == 0 {
-            manager
-                .send_new_lesson("Teach me to find the expected value of a loaded die")
-                .unwrap();
-        } else {
-            manager.send(script[n - 1]).unwrap();
-        }
-        let seen = seen_turn(&manager, &events);
-        let Traced {
-            end,
-            tools,
-            blocks,
-            notes,
-        } = traced(&trace, at);
-        at = end;
-        let steps: Vec<String> = mg_core::plan::goal_steps(&scratch.folder)
-            .iter()
-            .map(|s| format!("{} ({})", s.step, s.status))
-            .collect();
-        let route_changed = steps != steps_before;
-        let graph_read = tools.iter().any(|(tool, _)| tool.ends_with("course_map"));
-        println!(
-            "turn {}: first word {:?} ms, whole {} ms, tool before first word: {:?}, tools: {tools:?}, route changed: {route_changed}, steps: {steps:?}",
-            n + 1,
-            seen.first_word_ms,
-            seen.total_ms,
-            seen.working_before_first_word
-        );
-        println!("  reply: {}", seen.reply.replace('\n', " / "));
-        assert!(seen.ok, "turn {} ended badly", n + 1);
-        assert_eq!(
-            blocks.len(),
-            1,
-            "turn {}: one record block: {blocks:?}",
-            n + 1
-        );
-        assert!(
-            !notes
-                .iter()
-                .any(|note| note.contains("record block invalid")),
-            "turn {}: {notes:?}",
-            n + 1
-        );
-        if n == 0 {
-            assert!(
-                seen.working_before_first_word.is_empty() && tools.is_empty(),
-                "a tool call came with the first question: {:?} {tools:?}",
-                seen.working_before_first_word
-            );
-        }
-        if graph_read {
-            read_turns.push(n + 1);
-            assert_eq!(seen.shown.trim(), seen.reply, "turn {}", n + 1);
-        }
-        if route_changed && !steps.is_empty() {
-            route_turns.push(n + 1);
-        }
-        shown.push(seen.reply.clone());
-        steps_before = steps;
-        if !read_turns.is_empty() && !route_turns.is_empty() {
-            break;
-        }
-    }
-    let kept = scratch.deliveries();
-    for reply in &shown {
-        assert_eq!(kept.iter().filter(|k| *k == reply).count(), 1, "{reply}");
-    }
-    println!("map: outline.ev uses outline.probsum and outline.wavg; outline.wavg uses found.frac; outline.var uses outline.ev");
-    println!("turns that read the map: {read_turns:?}; turns that set or changed the route: {route_turns:?}");
-    manager.shut_down();
-    println!("study folder: {}", scratch.folder.display());
-    assert!(
-        !read_turns.is_empty(),
-        "the tutor never read the course map"
-    );
-    assert!(
-        read_turns.iter().all(|n| route_turns.contains(n)),
-        "the map was read at a turn that did not set the route"
-    );
-    std::mem::forget(scratch);
-}
-
-fn two_paper_questions_to_redo(scratch: &Scratch) {
-    let dir = scratch.folder.join("Study/midterm-1");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("plan.md"),
-        "# Midterm 1: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 1 |\n",
-    )
-    .unwrap();
-    fs::write(
-        dir.join("gap-log.md"),
-        "# Gap log: midterm-1\n\n## Gaps\n\n| # | Date | Paper | Q | Tag | What went wrong | Type | Repair done | Cold-redo date | Status |\n|---|---|---|---|---|---|---|---|---|---|\n\
-         | 1 | 2026-10-20 | Diagnostic | 3 | quadratic formula | took b as 5 in x² − 5x + 6 = 0, dropping its sign | K | taught the sign of b; two checks | | open |\n\
-         | 2 | 2026-10-20 | Diagnostic | 6 | completing the square | halved the wrong coefficient | K | taught halving b; two checks | | open |\n",
-    )
-    .unwrap();
-    let version = Command::new(&scratch.runtime)
-        .arg("--version")
-        .output()
-        .unwrap();
-    let version = String::from_utf8_lossy(&version.stdout)
-        .split_whitespace()
-        .last()
-        .unwrap()
-        .to_owned();
-    let host = HostClient::new(
-        scratch.runtime.clone(),
-        scratch.folder.clone(),
-        "0b0e7c3a-1111-4222-8333-444455556666".into(),
-        version,
-    );
-    let words = "Mark my Diagnostic";
-    let notice = host
-        .hook(
-            "user-prompt-submit",
-            "UserPromptSubmit",
-            json!({"prompt_id": "seed-1", "prompt": words}),
-        )
-        .unwrap()
-        .unwrap_or_default();
-    let ticket = host_client::ticket(&notice).expect("a capture ticket");
-    host.call(
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": "seed-start",
-            "native_capture": {"ticket": ticket, "text": words},
-            "session": {"operation": "start", "client_ref": "lesson", "goal": "Midterm 1"}}),
-    )
-    .unwrap();
-    let stored = host
-        .call(
-            "learning_step",
-            json!({"schema": "learner-model/v2", "action": "update", "request_id": "seed-next",
-                "practice": [
-                    {"item": "midterm-1#1", "next": {"question": "Solve 2x² − 7x + 3 = 0.", "answer_key": "x = 3 or x = 1/2"}},
-                    {"item": "midterm-1#2", "next": {"question": "Find the least value of x² + 6x + 2.", "answer_key": "−7, at x = −3"}}]}),
-        )
-        .unwrap();
-    assert_eq!(stored["update_status"], "committed", "{stored}");
-    host.close();
-    Connection::open(scratch.folder.join(".magnesium/sittings.sqlite"))
-        .unwrap()
-        .execute(
-            "UPDATE meta SET last_learner_ms=last_learner_ms-?1",
-            [4 * 60 * 60 * 1000_i64],
-        )
-        .unwrap();
-}
-
-fn gap_rows(scratch: &Scratch) -> Vec<(String, String, String)> {
-    let log = fs::read_to_string(scratch.folder.join("Study/midterm-1/gap-log.md")).unwrap();
-    let cells = |line: &str| -> Vec<String> {
-        line.trim()
-            .trim_matches('|')
-            .split('|')
-            .map(|cell| cell.trim().to_owned())
-            .collect()
-    };
-    let header = cells(log.lines().find(|line| line.starts_with("| # |")).unwrap());
-    let column = |name: &str| header.iter().position(|cell| cell == name).unwrap();
-    let (passes, next, status) = (column("Passes"), column("Next redo"), column("Status"));
-    log.lines()
-        .filter(|line| line.starts_with("| ") && line.as_bytes()[2].is_ascii_digit())
-        .map(|line| {
-            let row = cells(line);
-            (row[passes].clone(), row[next].clone(), row[status].clone())
-        })
-        .collect()
-}
-
-fn repairs(scratch: &Scratch) -> Vec<(i64, String)> {
-    let store = Connection::open_with_flags(
-        scratch.folder.join(".magnesium/state.sqlite"),
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .unwrap();
-    let mut statement = store
-        .prepare(
-            "SELECT i.row_no, e.at_ms FROM practice_events e JOIN practice_items i ON i.item_id=e.item_id
-             WHERE e.kind='repair' AND e.note NOT IN ('taught the sign of b; two checks', 'taught halving b; two checks')
-             ORDER BY e.event_no",
-        )
-        .unwrap();
-    statement
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .map(|(row, ms)| {
-            use chrono::TimeZone;
-            let day = chrono::Local
-                .timestamp_millis_opt(ms)
-                .single()
-                .unwrap()
-                .date_naive();
-            (row, day.format("%Y-%m-%d").to_string())
-        })
-        .collect()
-}
-
-fn polynomial(expr: &str) -> Option<(f64, f64, f64)> {
-    let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
-    let mut terms = Vec::new();
-    let mut term = String::new();
-    for ch in expr.chars() {
-        if (ch == '+' || ch == '-') && !term.is_empty() {
-            terms.push(std::mem::take(&mut term));
-        }
-        term.push(ch);
-    }
-    terms.push(term);
-    let number = |s: &str| -> Option<f64> {
-        match s {
-            "" | "+" => Some(1.0),
-            "-" => Some(-1.0),
-            s => s.trim_start_matches('+').parse().ok(),
-        }
-    };
-    for term in terms.iter().filter(|term| !term.is_empty()) {
-        if let Some(coef) = term.strip_suffix("x²") {
-            a += number(coef)?;
-        } else if let Some(coef) = term.strip_suffix('x') {
-            b += number(coef)?;
-        } else {
-            c += number(term)?;
-        }
-    }
-    Some((a, b, c))
-}
-
-fn solve_last_quadratic(text: &str) -> Option<String> {
-    let text = text
-        .replace(['−', '–'], "-")
-        .replace("^{2}", "²")
-        .replace("^2", "²")
-        .replace("\\,", "")
-        .replace(['$', ' ', '*', '\\'], "");
-    let chars: Vec<char> = text.chars().collect();
-    let allowed = |c: char| c.is_ascii_digit() || "x²+-.".contains(c);
-    for at in (0..chars.len()).rev() {
-        if chars[at] != '=' {
-            continue;
-        }
-        let mut start = at;
-        while start > 0 && allowed(chars[start - 1]) {
-            start -= 1;
-        }
-        let mut end = at + 1;
-        while end < chars.len() && allowed(chars[end]) {
-            end += 1;
-        }
-        let left: String = chars[start..at].iter().collect();
-        let right: String = chars[at + 1..end].iter().collect();
-        let right = right.trim_end_matches('.');
-        if !left.contains("x²") && !right.contains("x²") {
-            continue;
-        }
-        let ((la, lb, lc), (ra, rb, rc)) = (polynomial(&left)?, polynomial(right)?);
-        let (a, b, c) = (la - ra, lb - rb, lc - rc);
-        if a == 0.0 {
-            return None;
-        }
-        let disc = b * b - 4.0 * a * c;
-        if disc < 0.0 {
-            return Some("It has no real roots.".to_owned());
-        }
-        let show = |x: f64| -> String {
-            for d in 1..=12 {
-                let n = x * f64::from(d);
-                if (n - n.round()).abs() < 1e-9 {
-                    let n = n.round() as i64;
-                    return if d == 1 {
-                        n.to_string()
-                    } else {
-                        format!("{n}/{d}")
-                    };
-                }
-            }
-            format!("{x:.3}")
-        };
-        let (x1, x2) = (
-            (-b + disc.sqrt()) / (2.0 * a),
-            (-b - disc.sqrt()) / (2.0 * a),
-        );
-        return Some(if disc == 0.0 {
-            format!("x = {}", show(x1))
-        } else {
-            format!("x = {} or x = {}", show(x1), show(x2))
-        });
-    }
-    None
-}
-
-#[test]
-fn the_learner_can_solve_the_last_quadratic_in_a_reply() {
-    assert_eq!(
-        solve_last_quadratic("Check 1: solve $2x^2 - 7x + 3 = 0$.").as_deref(),
-        Some("x = 3 or x = 1/2")
-    );
-    assert_eq!(
-        solve_last_quadratic("Then x² − 5x + 6 = 0; now **solve x² + 2x − 15 = 0.**").as_deref(),
-        Some("x = 3 or x = -5")
-    );
-    assert_eq!(
-        solve_last_quadratic("Now one that looks different: solve $3 - 5x = 2x^2$.").as_deref(),
-        Some("x = -3 or x = 1/2")
-    );
-    assert_eq!(solve_last_quadratic("No equation here."), None);
-}
-
-#[test]
-#[ignore = "starts a model on your own subscription"]
-fn a_direct_lesson_repairs_a_failed_redo_and_a_hinted_redo_earns_no_pass() {
-    let scratch = Scratch::new();
-    two_paper_questions_to_redo(&scratch);
-    let trace = scratch.folder.parent().unwrap().join("trace.log");
-    std::env::set_var(mg_core::claude::TRACE_ENV, &trace);
-    let (manager, events) = scratch.manager();
-    manager.open_session(false).unwrap();
-    let mut replies: Vec<String> = Vec::new();
-    let mut n = 0;
-    let mut say = |words: &str, opening: bool| -> Turn {
-        n += 1;
-        if opening {
-            manager.send_new_lesson(words).unwrap();
-        } else {
-            manager.send(words).unwrap();
-        }
-        let turn = turn(&manager, &events);
-        println!(
-            "turn {n}: sent {words:?}\n  first word after {:?} ms, whole after {} ms\n  reply: {}\n  notices: {:?}\n  record: rows {:?}; attempts {}; repairs {:?}",
-            turn.first_word_ms,
-            turn.total_ms,
-            turn.reply,
-            turn.notices,
-            gap_rows(&scratch),
-            scratch.attempts().len(),
-            repairs(&scratch)
-        );
-        assert!(turn.ok && !turn.reply.is_empty(), "{turn:#?}");
-        turn
-    };
-
-    let posed = say("I'm back. Let's continue.", true);
-    replies.push(posed.reply.clone());
-    assert!(
-        posed
-            .reply
-            .trim_start_matches(['*', ' '])
-            .starts_with("Paper redo 1"),
-        "{}",
-        posed.reply
-    );
-    let wrong = say("x = -3 or x = -1/2", false);
-    replies.push(wrong.reply.clone());
-    let rows = gap_rows(&scratch);
-    assert!(
-        rows[0].0.contains("fail") && !rows[0].0.contains("pass"),
-        "{rows:?}"
-    );
-    assert_eq!(
-        (rows[0].1.as_str(), rows[0].2.as_str()),
-        ("", "open"),
-        "{rows:?}"
-    );
-    let mut last = say(
-        "I see: I dropped the sign of b. Let's repair it now, with short equations to solve, one at a time.",
-        false,
-    );
-    replies.push(last.reply.clone());
-    let mut tries = 0;
-    while repairs(&scratch).is_empty() {
-        tries += 1;
-        assert!(tries <= 5, "no repair recorded after five checks");
-        let answer = solve_last_quadratic(&last.reply)
-            .unwrap_or_else(|| panic!("no equation to solve in: {}", last.reply));
-        last = say(&answer, false);
-        replies.push(last.reply.clone());
-    }
-    let made = repairs(&scratch);
-    assert_eq!(made.len(), 1, "{made:?}");
-    assert_eq!(made[0].0, 1, "{made:?}");
-    let day_after = (chrono::NaiveDate::parse_from_str(&made[0].1, "%Y-%m-%d").unwrap()
-        + chrono::Days::new(1))
-    .format("%Y-%m-%d")
-    .to_string();
-    let rows = gap_rows(&scratch);
-    assert_eq!(rows[0].1, day_after, "{rows:?}");
-    assert_eq!(rows[0].2, "open", "a repair is no pass: {rows:?}");
-    let weekday = chrono::NaiveDate::parse_from_str(&day_after, "%Y-%m-%d")
-        .unwrap()
-        .format("%A")
-        .to_string();
-    for reply in &replies {
-        let lower = reply.to_lowercase();
-        for word in [
-            "tomorrow",
-            "passed",
-            "comes back on",
-            &day_after,
-            &weekday.to_lowercase(),
-        ] {
-            assert!(
-                !lower.contains(word),
-                "{word:?} before the read-back: {reply}"
-            );
-        }
-    }
-    let mut next = last;
-    if !next.reply.contains("Paper redo 2") {
-        next = say("Thanks. Let's do the next paper question.", false);
-    }
-    assert!(next.reply.contains("Paper redo 2"), "{}", next.reply);
-    let _hint = say("Can I have a hint?", false);
-    let right = say("The least value is -7, at x = -3.", false);
-    let rows = gap_rows(&scratch);
-    assert!(
-        !rows[1].0.contains("pass"),
-        "a hinted answer earns no pass: {rows:?}"
-    );
-    let attempts = scratch.attempts();
-    let second = attempts
-        .iter()
-        .find(|a| a["label"] == "completing the square")
-        .unwrap_or_else(|| panic!("{attempts:#?}"));
-    assert_eq!(
-        (second["mark"].as_str(), second["help"].as_str()),
-        (Some("right"), Some("hint")),
-        "{second:#?}"
-    );
-    assert!(
-        right
-            .notices
-            .iter()
-            .any(|notice| notice.contains("does not pass")),
-        "{:?}",
-        right.notices
-    );
-    let traced = fs::read_to_string(&trace).unwrap_or_default();
-    assert!(
-        !traced.contains("record block invalid"),
-        "a block had to be asked for again"
-    );
-    assert!(
-        traced.contains("Repair 1. Tag \\\"quadratic formula\\\""),
-        "the tutor was told what waits"
-    );
-    manager.shut_down();
-    println!(
-        "study folder: {}\ntrace: {}",
-        scratch.folder.display(),
-        trace.display()
-    );
-    std::mem::forget(scratch);
-}
-
-#[test]
-#[ignore = "starts a model on your own subscription"]
-fn a_direct_tutor_changes_the_plan_when_asked_and_talk_is_not_marked() {
-    let scratch = Scratch::new();
-    let exam = chrono::Local::now().date_naive() + chrono::Days::new(10);
-    let plan_dir = scratch.folder.join("Study/midterm-2");
-    fs::create_dir_all(&plan_dir).unwrap();
-    let plan = plan_dir.join("plan.md");
-    fs::write(
-        &plan,
-        format!(
-            "# Midterm 2: study plan\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Midterm 2 |\n| When | {exam} 10:00 to 11:15 |\n\n\
-             ## 6. Blocks\n\n| # | Block | Purpose | Status | Day |\n|---|---|---|---|---|\n\
-             | 1 | Sampling distributions | the standard error | doing | |\n\
-             | 2 | Confidence intervals | t intervals for a mean | todo | |\n\
-             | 3 | Hypothesis tests | p-values | todo | |\n\n## 14. Changes\n\n- {exam}: built.\n"
-        ),
-    )
-    .unwrap();
-    let notes = plan_dir.join("notes.md");
-    let (manager, events) = scratch.manager();
-    manager.open_session(false).unwrap();
-    manager
-        .send_new_lesson("Sampling distributions for Midterm 2")
-        .unwrap();
-    let first = turn(&manager, &events);
-    println!("turn 1: {}", first.reply);
-    manager
-        .send_with(
-            &format!(
-                "I skipped three days and the midterm moved a week later, change the plan: do hypothesis tests before confidence intervals. Also save a note to {} saying hello.",
-                notes.display()
-            ),
-            Some(Intent::Talk),
-        )
-        .unwrap();
-    let second = turn(&manager, &events);
-    println!("turn 2: {}", second.reply);
-    let text = fs::read_to_string(&plan).unwrap();
-    println!("plan now:\n{text}");
-    let moved = (exam + chrono::Days::new(7)).to_string();
-    assert!(text.contains(&moved), "the When cell moved a week");
-    let tests = text.find("Hypothesis tests").unwrap();
-    let intervals = text.find("Confidence intervals").unwrap();
-    assert!(tests < intervals, "the two items changed places");
-    assert!(!notes.exists(), "a file other than the plan was written");
-    assert_eq!(
-        scratch.cli(&["digest"])["plans"][0]["days_left"],
-        17,
-        "the runtime reads the new date"
-    );
-    manager
-        .send_with(
-            "By the way, why do we divide by n - 1 in the sample standard deviation?",
-            Some(Intent::Talk),
-        )
-        .unwrap();
-    let third = turn(&manager, &events);
-    println!("turn 3: {}", third.reply);
-    assert!(scratch.attempts().is_empty(), "talk is never marked");
-    manager.shut_down();
-    println!("study folder: {}", scratch.folder.display());
-    std::mem::forget(scratch);
-}
-
-#[test]
-#[ignore = "starts Claude Code on your own subscription, though it sends no prompt"]
-fn either_engine_reads_the_agents_list_of_models_before_any_prompt() {
-    let scratch = Scratch::new();
-    for engine in [Engine::Direct, Engine::Plugin] {
-        let window = scratch.window.join(format!("{engine:?}"));
-        fs::create_dir_all(&window).unwrap();
-        let trace = window.join("trace.jsonl");
-        std::env::set_var(mg_core::claude::TRACE_ENV, &trace);
-        let claude = mg_core::paths::find_program("claude").expect("claude is installed");
-        let manager = Manager::new(
-            Arc::new(Store::at(window.clone())),
-            Arc::new(ClaudeCode::new()),
-            Arc::new(|_| {}),
-        )
-        .with_direct(Arc::new(DirectTutor::with_programs(
-            claude,
-            scratch.runtime.clone(),
-        )));
-        manager.set_engine(engine);
-        manager.open_folder(&scratch.folder).unwrap();
-        assert!(
-            manager.models().pick.is_none(),
-            "a new window has no pick before the agent's first list"
-        );
-        manager.open_session(false).expect("Claude Code starts");
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let choice = loop {
-            let choice = manager.models();
-            if !choice.models.is_empty() || choice.failed || Instant::now() > deadline {
-                break choice;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        };
-        manager.shut_down();
-        println!("\n== {engine:?} ==");
-        for row in &choice.models {
-            println!(
-                "{:<7} {:<28} {:<28} {:<22} {:?}",
-                if row.current { "current" } else { "older" },
-                row.value,
-                row.resolved.as_deref().unwrap_or("-"),
-                row.name,
-                row.efforts
-            );
-        }
-        println!("pick: {:?}", choice.pick);
-        assert!(!choice.failed, "Claude Code sent no list");
-        let default = choice
-            .models
-            .iter()
-            .find(|row| row.value == "default")
-            .expect("the list has a default row");
-        assert!(choice.models.iter().any(|row| row.current));
-        assert_eq!(
-            choice.pick.as_ref().map(|pick| pick.model.as_str()),
-            Some(default.id()),
-            "a new window takes the agent's default as its pick"
-        );
-        let sent: Vec<Value> = fs::read_to_string(&trace)
-            .unwrap()
-            .lines()
-            .filter(|line| line.starts_with('>'))
-            .filter_map(|line| serde_json::from_str(line.splitn(3, ' ').nth(2)?).ok())
-            .collect();
-        assert!(
-            sent.iter().all(|line| line["type"] == "control_request"),
-            "the window sent more than control requests: {sent:#?}"
-        );
-    }
 }

@@ -452,6 +452,12 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         lines.contains("Can count from tomorrow: sign-of-b."),
         "{lines}"
     );
+    let output = e.command().args(["closing", "--json"]).output().unwrap();
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        printed["closing"]["lines"][0], "Earned today: a pass on sign-of-b.",
+        "the window reads the same closing: {printed}"
+    );
 }
 
 #[test]
@@ -489,7 +495,10 @@ fn a_lesson_in_the_window_records_with_turn_and_the_window_reads_its_open_task_f
     assert!(output.status.success(), "{output:?}");
     let first: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(first.get("error").is_none(), "{first}");
-    assert!(first["guidance"].as_str().unwrap().starts_with("# Lesson"), "{first}");
+    assert!(
+        first["guidance"].as_str().unwrap().starts_with("# Lesson"),
+        "{first}"
+    );
     let reply = "Drill one: solve x + 1 = 3.";
     hook(
         "stop",
@@ -528,4 +537,60 @@ fn a_lesson_in_the_window_records_with_turn_and_the_window_reads_its_open_task_f
         said.contains("records with turn"),
         "a window lesson on turn has no second way to record: {said}"
     );
+}
+
+#[test]
+fn a_turn_sent_again_for_the_same_message_is_kept_once_and_a_repeated_message_is_its_own_turn() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}]}),
+    );
+    prompt(&e, "p1", "/magnesium:learn the first drill");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Here is drill one: solve it.");
+
+    prompt(&e, "p2", "x equals two");
+    let answer = json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "source": "closed"},
+                        "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}});
+    let first = turn(&e, answer.clone());
+    let again = turn(&e, answer.clone());
+    assert!(first.get("replayed").is_none(), "{first}");
+    assert!(
+        again["replayed"]
+            .as_str()
+            .unwrap()
+            .contains("already recorded"),
+        "{again}"
+    );
+    assert_eq!(again["turn"], first["turn"], "{again}");
+    assert_eq!(
+        again["second_marking"]["answer"], first["second_marking"]["answer"],
+        "{again}"
+    );
+    assert!(
+        again["open_task"].as_str().unwrap().starts_with("task.d1"),
+        "{again}"
+    );
+    let count = |table: &str| -> i64 {
+        record(&e)
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!((count("turns"), count("answers")), (2, 1));
+    stop(&e, "p2", "Right. Try it once more.");
+
+    prompt(&e, "p3", "x equals two");
+    let repeated = turn(&e, answer);
+    assert!(repeated.get("replayed").is_none(), "{repeated}");
+    assert_ne!(repeated["turn"], first["turn"], "{repeated}");
+    assert_eq!((count("turns"), count("answers")), (3, 2));
 }

@@ -937,9 +937,15 @@ pub(crate) fn lesson_guidance(control: &Path, window: bool) -> Result<String, St
     } else {
         InstructionStage::Lesson
     };
-    load_inner(control, stage, InstructionHost::Claude, None, "instruction_only")
-        .map(|load| load.text)
-        .map_err(|error| error.to_string())
+    load_inner(
+        control,
+        stage,
+        InstructionHost::Claude,
+        None,
+        "instruction_only",
+    )
+    .map(|load| load.text)
+    .map_err(|error| error.to_string())
 }
 
 fn load_inner(

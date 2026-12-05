@@ -23,7 +23,3 @@ The window runs the two helpers itself, because it has no Agent tool to give you
 
 - **Second marking.** When a turn result says one is due, leave it: the window starts it.
 - **A plan.** Where the guidance says to start the planner, send the brief in `turn` as `plan` instead: the target's slug and the brief's lines. The window starts the planning run. Its report comes back to you as a message from the planner, not from the learner. Teach meanwhile.
-
-## Papers
-
-Write a practice paper and its key as Markdown in `Study/<target>/papers/`, as `<Name>.md` and `<Name>-KEY.md`. The window has no shell for a LaTeX build.

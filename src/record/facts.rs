@@ -11,7 +11,7 @@ const LISTED: usize = 6;
 pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. Its report needs no message to the learner: a disagreement comes back in a later turn.";
 pub(crate) const SECOND_BY_WINDOW: &str = "The window starts the second marking itself. Reply as usual: a disagreement comes back in a later turn.";
 
-fn second_note() -> &'static str {
+pub(crate) fn second_note() -> &'static str {
     if crate::mcp::catalog::window_surface() {
         SECOND_BY_WINDOW
     } else {

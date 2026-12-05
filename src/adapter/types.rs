@@ -49,4 +49,3 @@ pub(crate) struct SourcesRequest {
     #[serde(default)]
     pub(crate) anchor_end: Option<u32>,
 }
-

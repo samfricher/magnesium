@@ -10,7 +10,9 @@ use crate::workspace::{Workspace, reject_symlink_components};
 
 fn lesson(workspace: &Workspace, conversation: Option<&str>) -> Result<Option<Value>, String> {
     let host = conversation
-        .map(|native| HostIdentity::claude(native).map_err(|e| format!("not a conversation id: {e}")))
+        .map(|native| {
+            HostIdentity::claude(native).map_err(|e| format!("not a conversation id: {e}"))
+        })
         .transpose()?;
     let thread = host
         .as_ref()

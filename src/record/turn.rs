@@ -160,7 +160,9 @@ pub(crate) struct TurnRequest {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlanBrief {
-    #[schemars(description = "The target's slug, such as midterm-1: the folder name under Study/.")]
+    #[schemars(
+        description = "The target's slug, such as midterm-1: the folder name under Study/."
+    )]
     pub(crate) target: String,
     #[schemars(
         description = "The brief, in lines: the learner's own words about the test or goal (what, when, how long, aids), the hours they have in their words or none, when and where they practise, and what they have already agreed or refused."
@@ -1021,6 +1023,71 @@ fn reply_only(request: &TurnRequest) -> bool {
         && request.opening.is_empty()
 }
 
+pub(crate) const REPLAYED: &str =
+    "This turn was already recorded exactly as sent, and nothing was added. Do not send it again.";
+
+fn replay(
+    conn: &Connection,
+    learner: &LearnerStore,
+    host: &HostContext,
+    thread: &str,
+    used: &BTreeSet<String>,
+    request: &TurnRequest,
+) -> Result<Option<Value>, String> {
+    if pending_events(learner, host)?
+        .iter()
+        .any(|e| !used.contains(e))
+    {
+        return Ok(None);
+    }
+    let latest: Option<(i64, String, String)> = conn
+        .query_row(
+            "SELECT turn_no, turn_id, record_json FROM turns WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
+            [thread],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    let Some((turn_no, turn_id, kept)) = latest else {
+        return Ok(None);
+    };
+    let sent = serde_json::to_value(request).map_err(fail)?;
+    if serde_json::from_str::<Value>(&kept).ok() != Some(sent) {
+        return Ok(None);
+    }
+    let mut out = json!({"turn": turn_id, "replayed": REPLAYED});
+    let awaiting: Option<String> = conn
+        .query_row(
+            "SELECT a.answer_id FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
+              WHERE a.turn_no = ?1 AND i.outcome = 'awaiting_second' LIMIT 1",
+            [turn_no],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(fail)?;
+    if let Some(answer) = awaiting {
+        out["answer"] = json!(answer);
+        out["second_marking"] = json!({"answer": answer, "note": facts::second_note()});
+    }
+    let ended: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sitting_ends WHERE turn_no = ?1",
+            [turn_no],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if ended > 0 {
+        out["sitting_ended"] = json!("Sitting ended.");
+    }
+    if let Some(task) = facts::open_task(conn) {
+        out["open_task"] = json!(task);
+    }
+    if let Some(plan) = planning(request) {
+        out["planning"] = plan;
+    }
+    Ok(Some(out))
+}
+
 fn amend(
     conn: &mut Connection,
     thread: &str,
@@ -1421,6 +1488,9 @@ pub(crate) fn commit(
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
     let used = used_events(&conn, &thread)?;
+    if let Some(out) = replay(&conn, &learner, host, &thread, &used, &request)? {
+        return Ok(out);
+    }
     if reply_only(&request)
         && !pending_events(&learner, host)?
             .iter()

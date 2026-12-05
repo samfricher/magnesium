@@ -8,7 +8,6 @@ import threading
 import time
 
 FLAG = os.environ.get("HANG_FLAG", "")
-PRACTICE_FLAG = os.environ.get("HANG_PRACTICE_FLAG", "")
 DELAY_EACH = float(os.environ.get("DELAY_EACH", "0"))
 SECONDS = float(os.environ.get("HANG_SECONDS", "4"))
 child = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
@@ -38,13 +37,9 @@ for line in sys.stdin:
         if value.get("method") == "tools/call":
             calls.add(value.get("id"))
         arguments = params.get("arguments") or {}
-        step = value.get("method") == "tools/call" and params.get("name") == "learning_step"
-        flag = None
-        if step and arguments.get("observations") and FLAG and os.path.exists(FLAG):
-            flag = FLAG
-        elif (step and arguments.get("practice") and not arguments.get("observations")
-              and PRACTICE_FLAG and os.path.exists(PRACTICE_FLAG)):
-            flag = PRACTICE_FLAG
+        lesson_turn = (value.get("method") == "tools/call" and params.get("name") == "turn"
+                       and "answer" in arguments)
+        flag = FLAG if lesson_turn and FLAG and os.path.exists(FLAG) else None
         if flag:
             with open(flag, encoding="utf-8") as handle:
                 left = int(handle.read().strip() or "1") - 1
