@@ -189,6 +189,24 @@ pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str
 }
 pub(crate) const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
 
+pub(crate) fn from_claude_code(text: &str) -> bool {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    let end = rest
+        .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    let (name, after) = rest.split_at(end);
+    let envelope = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.contains('-')
+        && name.split('-').all(|part| !part.is_empty());
+    envelope
+        && after.starts_with(|c: char| c == '>' || c.is_whitespace())
+        && text.len() > name.len() + 2
+        && text.ends_with(&format!("</{name}>"))
+}
+
 fn without_talk_lead(text: &str) -> Option<&str> {
     let rest = text.trim_start().strip_prefix(TALK_LEAD)?;
     let words = rest.trim_start_matches([' ', '\t']);
