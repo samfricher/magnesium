@@ -45,27 +45,10 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
     ] {
         assert!(context_schema.contains(required), "missing {required}");
     }
-    let memory_schema = &tools.iter().find(|t| t["name"] == "memory").unwrap()["inputSchema"];
-    let read = action_schema(memory_schema, "read").expect("typed read variant");
-    let search = action_schema(memory_schema, "search").expect("typed search variant");
-    let observations =
-        action_schema(memory_schema, "observations").expect("typed observations variant");
-    assert_eq!(read["properties"]["refs"]["maxItems"], 32);
-    assert_eq!(search["properties"]["intents"]["maxItems"], 4);
-    assert_eq!(search["properties"]["literal_terms"]["maxItems"], 4);
-    for key in ["observation_id", "event_id", "cursor"] {
-        assert!(
-            observations["properties"].get(key).is_some(),
-            "missing observations.{key}"
-        );
-    }
     assert!(
-        action_schema(memory_schema, "history").unwrap()["properties"]
-            .get("intents")
-            .is_none()
+        !tools.iter().any(|t| t["name"] == "memory"),
+        "memory is answered when called, and listed on no surface"
     );
-    assert!(action_schema(memory_schema, "prepare").is_none());
-    assert!(action_schema(memory_schema, "pending_work").is_some());
     let instructions = client.call_value(
         3,
         "context",

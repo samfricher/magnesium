@@ -54,6 +54,18 @@
       "stage": "test-debrief"
     },
     {
+      "path": "notes/window.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "window"
+    },
+    {
+      "path": "notes/window-engine.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "window-engine"
+    },
+    {
       "path": "workflows/orient-and-probe.md",
       "role": "workflow",
       "required_for_activation": true,

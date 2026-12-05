@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -62,6 +63,33 @@ if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
     sys.exit(0)
 
+
+def helper_run():
+    prompt = sys.stdin.read()
+    system = flag_value("--system-prompt")
+    role = "marker" if system.startswith("You are Magnesium's second marker") else (
+        "planner" if system.startswith("You are Magnesium's planning run") else "other")
+    log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
+    if role == "planner":
+        target = re.search(r"Target: (\S+)", prompt)
+        said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
+    else:
+        said = "Second marking sent. It needs no message to the learner: end this turn without one."
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
+    sys.exit(0)
+
+
+def flag_value(name):
+    if name in args:
+        at = args.index(name)
+        if at + 1 < len(args):
+            return args[at + 1]
+    return ""
+
+
+if "-p" in args and "--input-format" not in args:
+    helper_run()
+
 session = None
 for arg in args:
     for flag in ("--resume=", "--session-id="):
@@ -70,6 +98,8 @@ for arg in args:
 if session is None or "--system-prompt" not in args:
     sys.stderr.write("stand-in model: a session id and a system prompt are needed\n")
     sys.exit(2)
+
+log("system", flag_value("--system-prompt"))
 
 init_sent = False
 
@@ -121,20 +151,6 @@ def result(text, subtype="success"):
     emit({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text,
           "session_id": session})
 
-
-def block(**record):
-    base = {"answer": None, "help": "none", "skill": "", "kind": None, "no_start": False,
-            "note": "", "task": None, "guess": False, "steps": None}
-    base.update(record)
-    return "\n\n<record>\n" + json.dumps(base, ensure_ascii=False) + "\n</record>"
-
-
-def flag_value(name):
-    if name in args:
-        at = args.index(name)
-        if at + 1 < len(args):
-            return args[at + 1]
-    return ""
 
 
 def rule_matches(rule, tool, path):
@@ -310,6 +326,80 @@ redos_listed = []
 repairs_listed = []
 
 
+TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
+SCRIPT = os.environ.get("STAND_IN_SCRIPT")
+KNOWN = {
+    FIRST: ("t-first", ["sign-of-b"], "as_source"),
+    SECOND: ("t-second", ["sign-of-b"], "new_setting"),
+    THIRD: ("t-formula", ["quadratic-formula"], "as_source"),
+    STATS_FIRST: ("t-standard-error", ["standard-error-of-a-mean"], "as_source"),
+    STATS_SECOND: ("t-margin", ["margin-of-error"], "as_source"),
+}
+REF_TEXT = {ref: text for text, (ref, _, _) in KNOWN.items()}
+MARKS = {"right": "right", "wrong": "wrong", "partly": "partly", "declined": "blank"}
+just_posed = [None]
+just_answered = [None]
+
+
+def slug(words):
+    return re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-") or "general"
+
+
+def task_of(text, skill=""):
+    if text in KNOWN:
+        ref, items, posed = KNOWN[text]
+    else:
+        ref = "t-" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+        items = [slug(skill)] if skill else ["general"]
+        posed = "as_source"
+    REF_TEXT[ref] = text
+    return {"ref": ref, "items": items, "posed": posed}
+
+
+def open_items(skill):
+    if open_task[0] in KNOWN:
+        return KNOWN[open_task[0]][1]
+    return [slug(skill)] if skill else ["general"]
+
+
+def fence(request):
+    return "\n\n```turn\n" + json.dumps(request, ensure_ascii=False) + "\n```"
+
+
+def block(**record):
+    request = {"message": "talk"}
+    answer = record.get("answer")
+    skill = record.get("skill") or ""
+    if answer:
+        request["message"] = "answer"
+        items = []
+        for item in open_items(skill):
+            entry = {"item": item, "mark": MARKS.get(answer, "wrong")}
+            if answer != "right" and record.get("note"):
+                entry["note"] = record["note"]
+            items.append(entry)
+        request["answer"] = {"items": items, "help": "none"}
+    elif record.get("help") == "hint":
+        request["message"] = "question"
+        request["reply"] = {"hinted": open_items(skill)}
+    if record.get("task"):
+        request.setdefault("reply", {})["task"] = task_of(record["task"], skill)
+    if record.get("sitting_ends"):
+        request["end_sitting"] = True
+    just_posed[0] = record.get("task")
+    just_answered[0] = answer
+    return fence(request)
+
+
+def scripted(learner):
+    with open(SCRIPT, encoding="utf-8") as handle:
+        steps = json.load(handle)
+    for step in steps:
+        if step["learner"] == learner:
+            return step["tutor"] + fence(step["turn"]), False
+    return "Go on." + fence({"message": "talk"}), False
+
+
 def reply_for(learner, state):
     listed = re.findall(r'^(\d+)\. Tag "', state, re.M)
     if listed:
@@ -317,13 +407,17 @@ def reply_for(learner, state):
     for number in re.findall(r'^Repair (\d+)\. Tag "', state, re.M):
         if int(number) not in repairs_listed:
             repairs_listed.append(int(number))
-    if "could not be read" in state:
-        delay = float(os.environ.get("STAND_IN_REPAIR_DELAY", "0"))
-        time.sleep(delay)
+    if not learner and "Write only the corrected turn block" in state:
         if "NEVERBLOCK" in last_learner[0]:
             return "I cannot.", False
-        return "<record>\n" + json.dumps({"answer": None, "help": "none", "task": None}) + "\n</record>", False
+        if "BADBLOCK" in last_learner[0]:
+            return fence({"message": "talk"}).strip(), False
+        return json.dumps({"message": "talk", "reply": {"task": task_of(FIRST)}}), False
     last_learner[0] = learner
+    if learner.startswith("<agent-message"):
+        return "Your plan is ready. How many hours a day can you study?", False
+    if SCRIPT:
+        return scripted(learner)
     for found in re.findall(r"- (m\d+): ", state):
         memory_ids.append(found)
     found = re.search(r"^Study plan: (Study/[^:\n]+/plan\.md): ", state, re.M)
@@ -341,10 +435,19 @@ def reply_for(learner, state):
                     if re.search(r"^\| *Target *\| *Midterm 2 *\|", handle.read(), re.M):
                         course[0] = "stats"
                 break
-    found = re.search(r"^Open task: (.+)$", state, re.M)
-    if found:
-        open_task[0] = None if found.group(1) == "none" else found.group(1)
+    found = re.search(r"^Open task: (\S+)", state, re.M)
+    if found and found.group(1).rstrip(".,") in REF_TEXT:
+        open_task[0] = REF_TEXT[found.group(1).rstrip(".,")]
     lower = learner.lower()
+    if "PLAN" in learner:
+        return "I am building your plan for the midterm now. Meanwhile: " + FIRST + fence({
+            "message": "talk",
+            "plan": {"target": "midterm-1", "brief": "Midterm 1 on Monday, 50 minutes, no aids. Hours: none given."},
+            "reply": {"task": task_of(FIRST)}}), False
+    if "BADBLOCK" in learner:
+        return "A reply with a block the record refuses." + fence({
+            "message": "talk", "plan": {"target": "Not A Slug", "brief": "x"},
+            "reply": {"task": task_of(FIRST)}}), False
     if "change the plan" in lower:
         said = change_plan()
         if said is None:
@@ -451,7 +554,8 @@ def reply_for(learner, state):
         if open_task[0] == STATS_SECOND and re.search(r"4\.1", learner):
             return "Right: 2.064 × 2 ≈ 4.13 minutes, so the interval is 47.9 to 56.1." + block(
                 answer="right", skill="margin of error", note="Multiplied t* by the standard error.", cold=True), False
-        if open_task[0] is None and ("Open task: none" in state or not re.search(r"\d", learner)):
+        if open_task[0] is None and (learner.startswith("/magnesium:") or "Open task: none" in state
+                                     or not re.search(r"\d", learner)):
             return f"Let's start with the standard error. {STATS_FIRST}" + block(
                 note="Lesson start.", task=STATS_FIRST, steps=STATS_STEPS), False
     if "Km = 2" in learner:
@@ -481,6 +585,10 @@ def reply_for(learner, state):
         return f"Not quite: b keeps its minus sign, so b = −5. Try this one: {SECOND}" + block(
             answer="wrong", skill="sign of b", kind="reading coefficients", note="Dropped the sign of b.",
             task=SECOND, memory={"skill": "sign of b", "text": "Drops the minus sign of b."}), False
+    if learner.startswith("/magnesium:"):
+        return f"Let's start. {FIRST}" + block(task=FIRST), False
+    if learner.startswith(TALK_LEAD):
+        return "We can talk about that: nothing here is marked." + block(), False
     return "Go on." + block(note="A comment."), False
 
 
@@ -496,8 +604,12 @@ memory_ids = []
 
 def turn(content):
     text = content if isinstance(content, str) else "".join(c.get("text", "") for c in content)
-    learner = re.search(r"<learner>\n?(.*?)\n?</learner>", text, re.S)
-    learner = learner.group(1) if learner else ""
+    found = re.search(r"<learner>\n?(.*?)\n?</learner>", text, re.S)
+    if found:
+        learner = found.group(1)
+    else:
+        found = re.search(r"(<agent-message.*</agent-message>)", text, re.S)
+        learner = found.group(1) if found else ""
     state = re.search(r"<lesson-state>\n?(.*?)\n?</lesson-state>", text, re.S)
     state = state.group(1) if state else ""
     log("message", {"learner": learner, "state": state})
@@ -520,18 +632,16 @@ def turn(content):
               "session_id": session})
         return
     last_kind[0] = None
+    just_posed[0] = None
+    just_answered[0] = None
+    asked_again = not learner and "Write only the corrected turn block" in state
     reply, slow = reply_for(learner, state)
-    posed = re.search(r"<record>\n(.*)\n</record>", reply, re.S)
-    if posed and "could not be read" not in state:
-        try:
-            record = json.loads(posed.group(1))
-            if record.get("task"):
-                open_task[0] = record["task"]
-            elif record.get("answer") and record.get("answer") != "declined":
-                open_task[0] = None
-        except ValueError:
-            pass
-    if last_kind[0] is None and "could not be read" not in state:
+    if not asked_again:
+        if just_posed[0]:
+            open_task[0] = just_posed[0]
+        elif just_answered[0] and just_answered[0] != "declined":
+            open_task[0] = None
+    if last_kind[0] is None and not asked_again:
         due_open[0] = bool(re.search(r"(Quick check|Paper redo) \d+:", reply))
         warned[0] = False
     mode = next((m for m in ("RESTART", "CUTSHORT") if m in learner), None)

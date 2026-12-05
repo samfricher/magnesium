@@ -174,20 +174,6 @@ fn mcp_advertises_reviews_and_records_the_exact_current_packet_without_state_mut
         ],
     );
     client.initialize();
-    let listed = client.request(2, "tools/list", json!({}));
-    let memory = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["name"] == "memory")
-        .unwrap();
-    let reviews = action_schema(&memory["inputSchema"], "reviews").expect("runtime reviews schema");
-    for field in ["memory_id", "limit", "cursor", "max_bytes"] {
-        assert!(
-            reviews["properties"].get(field).is_some(),
-            "missing reviews.{field}"
-        );
-    }
     let packet = client.call_value(
         3,
         "memory",

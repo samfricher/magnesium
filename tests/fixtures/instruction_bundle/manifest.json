@@ -63,6 +63,20 @@
       "sha256": "60a9115b57fe0e98796231317a4f80be8b57cdf14579a03bc0f33d280476db61"
     },
     {
+      "path": "notes/window.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "window",
+      "sha256": "2dfabf21614aacf935438175f2e73d194a626963c1e9dfdecfe127d323411f15"
+    },
+    {
+      "path": "notes/window-engine.md",
+      "role": "workflow",
+      "required_for_activation": true,
+      "stage": "window-engine",
+      "sha256": "0478ddc84e3d2b2de860b290c2a8adc40ec556567ced24ef5f79a1ffa8dba442"
+    },
+    {
       "path": "workflows/orient-and-probe.md",
       "role": "workflow",
       "required_for_activation": true,

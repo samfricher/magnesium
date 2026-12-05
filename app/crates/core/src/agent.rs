@@ -76,9 +76,6 @@ pub enum AgentEvent {
         of: usize,
         name: String,
     },
-    RouteRead {
-        steps: Option<Vec<crate::runtime::Step>>,
-    },
     QueuedDropped {
         count: u64,
     },

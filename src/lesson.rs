@@ -9,6 +9,17 @@ use crate::learner::LearnerStore;
 use crate::workspace::{Workspace, reject_symlink_components};
 
 fn lesson(workspace: &Workspace, conversation: Option<&str>) -> Result<Option<Value>, String> {
+    let host = conversation
+        .map(|native| {
+            HostIdentity::claude(native).map_err(|e| format!("not a conversation id: {e}"))
+        })
+        .transpose()?;
+    let thread = host
+        .as_ref()
+        .map(|host| crate::record::thread_key(&crate::adapter::host_context(host)));
+    if let Some(value) = crate::record::lesson_value(workspace, thread.as_deref()) {
+        return Ok(Some(value));
+    }
     let id = workspace.id().map_err(|e| e.to_string())?;
     reject_symlink_components(&workspace.store_path(), workspace.control())
         .map_err(|e| e.to_string())?;
@@ -20,13 +31,7 @@ fn lesson(workspace: &Workspace, conversation: Option<&str>) -> Result<Option<Va
         .conn
         .unchecked_transaction()
         .map_err(|e| e.to_string())?;
-    let thread = conversation
-        .map(|native| {
-            HostIdentity::claude(native)
-                .map(|host| host.stored_session_id())
-                .map_err(|e| format!("not a conversation id: {e}"))
-        })
-        .transpose()?;
+    let thread = host.map(|host| host.stored_session_id());
     let open_check = crate::sittings::Sittings::open_existing(workspace)?
         .map(|sittings| sittings.open_check())
         .transpose()?

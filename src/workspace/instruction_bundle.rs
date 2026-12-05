@@ -38,6 +38,8 @@ pub(crate) enum InstructionStage {
     PaperBuild,
     PaperMarking,
     TestDebrief,
+    Window,
+    WindowEngine,
 }
 
 impl InstructionStage {
@@ -56,6 +58,8 @@ impl InstructionStage {
             Self::PaperBuild => "paper-build",
             Self::PaperMarking => "paper-marking",
             Self::TestDebrief => "test-debrief",
+            Self::Window => "window",
+            Self::WindowEngine => "window-engine",
         }
     }
 
@@ -927,10 +931,15 @@ pub(crate) fn load(
     }
 }
 
-pub(crate) fn lesson_guidance(control: &Path) -> Result<String, String> {
+pub(crate) fn lesson_guidance(control: &Path, window: bool) -> Result<String, String> {
+    let stage = if window {
+        InstructionStage::Window
+    } else {
+        InstructionStage::Lesson
+    };
     load_inner(
         control,
-        InstructionStage::Lesson,
+        stage,
         InstructionHost::Claude,
         None,
         "instruction_only",
@@ -978,6 +987,12 @@ fn render(
         | InstructionStage::PaperBuild
         | InstructionStage::PaperMarking
         | InstructionStage::TestDebrief => vec![stage.workflow()],
+        InstructionStage::Window => vec![InstructionStage::Lesson.workflow(), stage.workflow()],
+        InstructionStage::WindowEngine => vec![
+            InstructionStage::Lesson.workflow(),
+            InstructionStage::Window.workflow(),
+            stage.workflow(),
+        ],
         _ => vec![
             "MAGNESIUM.md",
             "teaching-policy.md",
@@ -1017,6 +1032,14 @@ fn render(
         text.push_str(section);
         paths.push(path.to_owned());
     }
+    if stage == InstructionStage::WindowEngine {
+        let section = turn_block_schema();
+        if text.len().saturating_add(2 + section.len()) > RESPONSE_LIMIT {
+            return Err(BundleError::RequiredSetTooLarge);
+        }
+        text.push_str("\n\n");
+        text.push_str(&section);
+    }
     Ok(InstructionLoad {
         status: "served",
         bundle_version: bundle.version,
@@ -1031,6 +1054,21 @@ fn render(
         capability_tier: capability_tier.to_owned(),
         text,
     })
+}
+
+fn turn_block_schema() -> String {
+    let tool = crate::mcp::catalog::get_tool("turn").expect("the catalog defines turn");
+    let mut schema = (*tool.input_schema).clone();
+    schema.remove("$schema");
+    schema.remove("title");
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        fields.remove("learner_text");
+        fields.remove("ticket");
+    }
+    format!(
+        "## The block's schema\n\n```json\n{}\n```",
+        Value::Object(schema)
+    )
 }
 
 fn error_code(error: &BundleError) -> &'static str {

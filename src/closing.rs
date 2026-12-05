@@ -363,7 +363,6 @@ fn closing_value(workspace: &Workspace, now: i64) -> Result<Value, String> {
     if progress["upgrade_needed"] == true {
         return Ok(progress);
     }
-    let answers = load_answered(workspace)?;
     let today = local_day(now);
     let sitting = crate::sittings::now_state_read_only(workspace)
         .ok()
@@ -372,7 +371,7 @@ fn closing_value(workspace: &Workspace, now: i64) -> Result<Value, String> {
         "active": true,
         "today": today.to_string(),
         "sitting": sitting_json(sitting.as_ref()),
-        "closing": from_record(&progress, &answers, today).map(|closing| closing.to_json()),
+        "closing": closing(workspace, now)?.map(|closing| closing.to_json()),
     }))
 }
 

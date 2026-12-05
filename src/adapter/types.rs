@@ -49,16 +49,3 @@ pub(crate) struct SourcesRequest {
     #[serde(default)]
     pub(crate) anchor_end: Option<u32>,
 }
-
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-#[schemars(description = "The tutor's reply, sent through the window's `reply` tool.")]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReplyRequest {
-    #[schemars(description = "The whole reply, as it would be written in chat.")]
-    pub(crate) text: String,
-    #[schemars(
-        description = "True when a memory edit or a checkpoint is due after this answer. The\nturn then goes on to that one learning_step after the reply, instead\nof ending at the reply."
-    )]
-    #[serde(default)]
-    pub(crate) save_after: bool,
-}

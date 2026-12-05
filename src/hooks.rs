@@ -62,7 +62,6 @@ struct HookInput {
     stop_hook_active: Option<bool>,
     last_assistant_message: Option<String>,
     tool_name: Option<String>,
-    tool_input: Option<Value>,
     tool_response: Option<Value>,
 }
 
@@ -287,21 +286,11 @@ fn handle(
         adapter::host::turn_on(workspace, &host.stored_session_id())?;
     }
     if let HookEvent::PostToolUse = event {
-        let tool = input.tool_name.as_deref();
-        let ends = match tool_kind(tool) {
-            Some(MagnesiumTool::Reply) => !save_after(input.tool_input.as_ref()),
-            Some(MagnesiumTool::LearningStep) => {
-                adapter::replied_this_turn(&input.cwd, host)?
-                    && (committed(input.tool_response.as_ref())
-                        || adapter::refused_save_after_reply(&input.cwd, host)?)
-            }
-            None => false,
-        };
-        let receipt = (tool_kind(tool) == Some(MagnesiumTool::LearningStep)
+        let receipt = (is_learning_step(input.tool_name.as_deref())
             && committed(input.tool_response.as_ref()))
         .then(|| crate::pass_receipts::for_hook(workspace, input.tool_response.as_ref()))
         .flatten();
-        return Ok(with_message(ends.then(end_turn), receipt));
+        return Ok(receipt.map(|message| json!({"systemMessage": message})));
     }
     match event {
         HookEvent::SessionStart => {
@@ -313,9 +302,7 @@ fn handle(
             if adapter::native_capture::from_claude_code(prompt) {
                 return Ok(Some(additional_context(event, FROM_CLAUDE_CODE.to_owned())));
             }
-            if !crate::mcp::catalog::window_surface() {
-                adapter::open_terminal_lesson(&input.cwd, host, prompt)?;
-            }
+            adapter::open_lesson_on_prompt(&input.cwd, host, prompt)?;
             let context = if input.prompt_id.is_none() {
                 let ordinal =
                     adapter::host::allocate_native_ordinal(workspace, &host.stored_session_id())?;
@@ -355,28 +342,10 @@ fn handle(
     }
 }
 
-fn end_turn() -> Value {
-    json!({"continue": false, "suppressOutput": true})
-}
-
-#[derive(Debug, PartialEq)]
-enum MagnesiumTool {
-    Reply,
-    LearningStep,
-}
-
-fn tool_kind(tool: Option<&str>) -> Option<MagnesiumTool> {
-    let tool = tool?;
-    if !(tool.starts_with("mcp__") && tool.contains("magnesium")) {
-        return None;
-    }
-    if tool.ends_with(&format!("__{}", crate::mcp::catalog::REPLY_TOOL)) {
-        Some(MagnesiumTool::Reply)
-    } else if tool.ends_with("__learning_step") {
-        Some(MagnesiumTool::LearningStep)
-    } else {
-        None
-    }
+fn is_learning_step(tool: Option<&str>) -> bool {
+    tool.is_some_and(|tool| {
+        tool.starts_with("mcp__") && tool.contains("magnesium") && tool.ends_with("__learning_step")
+    })
 }
 
 fn committed(response: Option<&Value>) -> bool {
@@ -396,19 +365,6 @@ fn committed(response: Option<&Value>) -> bool {
         }
     }
     response.is_some_and(|response| walk(response, 0))
-}
-
-fn with_message(output: Option<Value>, message: Option<String>) -> Option<Value> {
-    let Some(message) = message else {
-        return output;
-    };
-    let mut output = output.unwrap_or_else(|| json!({}));
-    output["systemMessage"] = Value::String(message);
-    Some(output)
-}
-
-fn save_after(input: Option<&Value>) -> bool {
-    input.and_then(|input| input["save_after"].as_bool()) == Some(true)
 }
 
 fn additional_context(event: HookEvent, context: String) -> Value {
@@ -435,8 +391,8 @@ mod tests {
     use std::io::Cursor;
 
     use super::{
-        MAX_HOOK_INPUT_BYTES, MagnesiumTool, committed, end_turn, read_bounded_input, save_after,
-        tool_kind, validate_turn_identifier,
+        MAX_HOOK_INPUT_BYTES, committed, is_learning_step, read_bounded_input,
+        validate_turn_identifier,
     };
 
     #[test]
@@ -459,30 +415,20 @@ mod tests {
     }
 
     #[test]
-    fn only_magnesiums_reply_and_learning_step_can_end_the_turn() {
-        assert_eq!(end_turn()["continue"], false);
-        assert_eq!(
-            tool_kind(Some("mcp__plugin_magnesium_magnesium__reply")),
-            Some(MagnesiumTool::Reply)
-        );
-        assert_eq!(
-            tool_kind(Some("mcp__plugin_magnesium_magnesium__learning_step")),
-            Some(MagnesiumTool::LearningStep)
-        );
+    fn only_magnesiums_learning_step_gets_a_receipt() {
+        assert!(is_learning_step(Some(
+            "mcp__plugin_magnesium_magnesium__learning_step"
+        )));
         for other in [
-            "mcp__other__reply",
+            "mcp__other__learning_step",
+            "mcp__plugin_magnesium_magnesium__reply",
             "Write",
-            "reply",
+            "learning_step",
             "mcp__plugin_magnesium_magnesium__context",
         ] {
-            assert_eq!(tool_kind(Some(other)), None, "{other}");
+            assert!(!is_learning_step(Some(other)), "{other}");
         }
-        assert_eq!(tool_kind(None), None);
-        assert!(save_after(Some(
-            &serde_json::json!({"text": "x", "save_after": true})
-        )));
-        assert!(!save_after(Some(&serde_json::json!({"text": "x"}))));
-        assert!(!save_after(None));
+        assert!(!is_learning_step(None));
     }
 
     #[test]

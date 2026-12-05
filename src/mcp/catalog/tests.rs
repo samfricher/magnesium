@@ -57,6 +57,36 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
 }
 
 #[test]
+fn the_memory_tool_keeps_its_typed_read_actions_for_callers() {
+    fn action<'a>(schema: &'a Value, name: &str) -> Option<&'a Value> {
+        if schema["properties"]["action"]["const"] == name {
+            return Some(schema);
+        }
+        match schema {
+            Value::Object(object) => object.values().find_map(|child| action(child, name)),
+            Value::Array(array) => array.iter().find_map(|child| action(child, name)),
+            _ => None,
+        }
+    }
+    let tool = get_tool("memory").unwrap();
+    let schema = Value::Object((*tool.input_schema).clone());
+    let read = action(&schema, "read").unwrap();
+    let search = action(&schema, "search").unwrap();
+    let observations = action(&schema, "observations").unwrap();
+    assert_eq!(read["properties"]["refs"]["maxItems"], 32);
+    assert_eq!(search["properties"]["intents"]["maxItems"], 4);
+    assert_eq!(search["properties"]["literal_terms"]["maxItems"], 4);
+    for key in ["observation_id", "event_id", "cursor"] {
+        assert!(observations["properties"].get(key).is_some(), "{key}");
+    }
+    let reviews = action(&schema, "reviews").unwrap();
+    for field in ["memory_id", "limit", "cursor", "max_bytes"] {
+        assert!(reviews["properties"].get(field).is_some(), "{field}");
+    }
+    assert!(action(&schema, "prepare").is_none());
+}
+
+#[test]
 fn generated_schemas_keep_structured_memory_edits_and_protocol_identity() {
     let tool = get_tool("learning_step").unwrap();
     let serialized = serde_json::to_string(&tool.input_schema).unwrap();
@@ -166,15 +196,13 @@ fn generated_write_schema_advertises_only_valid_basis_and_closed_choices() {
 }
 
 #[test]
-fn the_reply_tool_is_offered_only_in_a_session_the_window_starts() {
-    let names = |window: bool| -> Vec<String> {
-        tool_definitions_for(window)
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect()
-    };
+fn every_surface_is_offered_the_same_tools() {
+    let names: Vec<String> = tool_definitions()
+        .into_iter()
+        .map(|tool| tool.name.into_owned())
+        .collect();
     assert_eq!(
-        names(false),
+        names,
         [
             "context",
             "learning_step",
@@ -187,14 +215,7 @@ fn the_reply_tool_is_offered_only_in_a_session_the_window_starts() {
         .map(String::from)
         .to_vec()
     );
-    let window = names(true);
-    assert_eq!(window.len(), CANONICAL_OPERATIONS.len() + 1);
-    assert!(!window.iter().any(|name| name == "turn" || name == "record"));
-    assert_eq!(window.last().map(String::as_str), Some(REPLY_TOOL));
-    let reply = tool_for(REPLY_TOOL, true).unwrap();
-    let schema = serde_json::to_value(&reply.input_schema).unwrap();
-    assert_eq!(schema["required"], serde_json::json!(["text"]));
-    assert!(tool_for(REPLY_TOOL, false).is_none());
+    assert!(get_tool("reply").is_none());
 }
 
 #[test]

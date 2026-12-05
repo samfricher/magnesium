@@ -37,6 +37,7 @@ pub struct HostClient {
     version: String,
     server: Mutex<Option<Server>>,
     sitting_ended: std::sync::atomic::AtomicBool,
+    window: bool,
 }
 
 struct Server {
@@ -63,6 +64,20 @@ impl HostClient {
             version,
             server: Mutex::new(None),
             sitting_ended: std::sync::atomic::AtomicBool::new(false),
+            window: true,
+        }
+    }
+
+    pub fn in_a_terminal(mut self) -> Self {
+        self.window = false;
+        self
+    }
+
+    fn surface(&self, command: &mut std::process::Command) {
+        if self.window {
+            command.env(crate::claude::SURFACE_ENV, crate::claude::SURFACE);
+        } else {
+            command.env_remove(crate::claude::SURFACE_ENV);
         }
     }
 
@@ -91,6 +106,7 @@ impl HostClient {
             payload.extend(fields.clone());
         }
         let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env_remove(SESSION_ENV)
@@ -141,6 +157,7 @@ impl HostClient {
 
     fn start_server(&self) -> Result<Server, String> {
         let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env(SESSION_ENV, &self.session)

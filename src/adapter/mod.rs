@@ -248,7 +248,6 @@ pub(crate) fn dispatch_with_host(
         .or_else(|| host::process_host_identity().map(|host| host_context(&host)));
     if operation == "learning_step"
         && (crate::closing::is_end_request(&request) || crate::just_checks::is_request(&request))
-        && !crate::mcp::catalog::window_surface()
         && let Some(host) = caller.as_ref()
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
         && crate::record::thread_uses_turn(&workspace, host)
@@ -657,13 +656,13 @@ fn dispatch_inner(
             .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\", ...}}"))?;
         return crate::course_map::handle(cwd, request);
     }
-    if operation == "turn" && !crate::mcp::catalog::window_surface() {
+    if operation == "turn" {
         let request: crate::record::TurnRequest = serde_json::from_value(request)
             .map_err(|e| format!("{e}. turn takes {{\"message\": \"answer\" | \"question\" | \"explain\" | \"talk\", \"answer\": {{...}}, \"reply\": {{...}}}}"))?;
         let host = native_host.unwrap_or_else(tool_host);
         return crate::record::handle_turn(cwd, &host, request);
     }
-    if operation == "record" && !crate::mcp::catalog::window_surface() {
+    if operation == "record" {
         let request: crate::record::RecordRequest =
             serde_json::from_value(request).map_err(|e| {
                 format!("{e}. record takes {{\"action\": \"search\" | \"read\" | \"query\", ...}}")
@@ -675,23 +674,6 @@ fn dispatch_inner(
             cwd,
             &serde_json::from_value(request).map_err(|e| e.to_string())?,
         );
-    }
-    if operation == crate::mcp::catalog::REPLY_TOOL && crate::mcp::catalog::window_surface() {
-        let request: ReplyRequest = serde_json::from_value(request)
-            .map_err(|e| format!("{e}. reply takes {{\"text\":\"<your whole reply>\"}}"))?;
-        let host = native_host.unwrap_or_else(tool_host);
-        let event = host_reply(cwd, &host, &request.text)?;
-        let next = match (request.save_after, &event) {
-            (true, Some(event)) => format!(
-                "Send the memory edit or checkpoint due now, in one learning_step, with no text: the learner already has your reply. If this reply set a task, the checkpoint's pending_task names it: proposal_event_ref {event}, and conditions the task's words copied exactly from your reply."
-            ),
-            (true, None) => "Send the memory edit or checkpoint due now, in one learning_step, with no text: the learner already has your reply.".to_owned(),
-            (false, _) => "End the turn now, with no text: the learner already has your reply.".to_owned(),
-        };
-        return Ok(match event {
-            Some(event) => json!({"shown": true, "event_id": event, "next": next}),
-            None => json!({"shown": true, "next": next}),
-        });
     }
     if !matches!(operation, "context" | "memory" | "learning_step") {
         return Err(format!("unknown tool: {operation}"));
@@ -816,9 +798,7 @@ pub(crate) fn host_session_start(
     if first_greeting_on_this_machine(folder_has_lessons) {
         notice.push_str(CLAUDE_NEW_LEARNER_GUIDANCE);
     }
-    if crate::mcp::catalog::window_surface() {
-        notice.push_str(CLAUDE_WINDOW_REPLY_GUIDANCE);
-    } else if let Some(state) =
+    if let Some(state) =
         crate::record::state_text(&workspace, &host, crate::learner::store::now_ms())
     {
         let room = NoticeHook::SessionStart { core_rules: false }
@@ -925,8 +905,7 @@ fn hook_notice(
     closing: Option<&'static str>,
 ) -> Result<String, String> {
     let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
-    let by_turn =
-        !crate::mcp::catalog::window_surface() && crate::record::thread_uses_turn(workspace, host);
+    let by_turn = crate::record::thread_uses_turn(workspace, host);
     if by_turn && active {
         return Ok(turn_notice(
             hook,
@@ -1011,7 +990,6 @@ const CLAUDE_RELOAD_GUIDANCE: &str = " After a new conversation or compaction, R
 const CLAUDE_START_GUIDANCE: &str = " Magnesium is on in this session and no lesson is open here: when the learner wants to study, start or resume one as the instructions say. For practice papers for an exam, the learner types /magnesium:papers.";
 const NATIVE_TICKET_FALLBACK: &str =
     " Native ticket unavailable; use labeled model-reported fallback.";
-const CLAUDE_WINDOW_REPLY_GUIDANCE: &str = " This conversation is in the Magnesium study window: record the answer's observation and attempt, then send the reply as the text of Magnesium's reply tool, then send any memory edit or checkpoint due in one learning_step (set save_after on the reply). Write no other text. Teach exactly as you would in a terminal.";
 const CLAUDE_NEW_LEARNER_GUIDANCE: &str = " No learning session is recorded in this study folder, and no study folder on this machine has greeted the learner yet, so they are probably new to Magnesium: when it fits, tell them \"New here? Type /magnesium:help.\"";
 pub(crate) fn host_user_prompt_submit(
     cwd: &Path,
@@ -1043,8 +1021,7 @@ pub(crate) fn host_user_prompt_submit(
         occurred_at_ms: None,
     };
     let (_, active) = store.binding(&context).map_err(|e| e.to_string())?;
-    let by_turn = !crate::mcp::catalog::window_surface()
-        && crate::record::thread_uses_turn(&workspace, &context);
+    let by_turn = crate::record::thread_uses_turn(&workspace, &context);
     let mut sitting_begins = false;
     if let Ok(mut sittings) = crate::sittings::Sittings::open(&workspace) {
         let now = crate::sittings::now_ms();
@@ -1170,141 +1147,12 @@ fn native_ticket_notice(ticket: &str, unbound: i64) -> String {
 }
 
 const REPLY_KEY_PREFIX: &str = "reply:";
-pub(crate) fn reply_key(learner_key: &str, nth: usize) -> String {
-    if nth <= 1 {
-        format!("{REPLY_KEY_PREFIX}{learner_key}")
-    } else {
-        format!("{REPLY_KEY_PREFIX}{learner_key}#{nth}")
-    }
-}
 pub(crate) fn answered_key(reply_key: &str) -> String {
     match reply_key.strip_prefix(REPLY_KEY_PREFIX) {
         Some(rest) => rest.split('#').next().unwrap_or(rest).to_owned(),
         None => native_capture::event_key(reply_key),
     }
 }
-fn latest_learner_key(
-    store: &crate::learner::LearnerStore,
-    host: &crate::learner::HostContext,
-) -> Result<Option<String>, String> {
-    store
-        .conn
-        .query_row(
-            "SELECT external_event_key FROM learning_events WHERE host_kind=?1 AND host_thread_id=?2 AND origin='host_observed' AND speaker='learner' AND kind='message' ORDER BY event_no DESC LIMIT 1",
-            rusqlite::params![host.host_kind, host.host_thread_id],
-            |r| r.get(0),
-        )
-        .map(Some)
-        .or_else(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => Ok(None),
-            e => Err(e.to_string()),
-        })
-}
-pub(crate) fn replied_this_turn(cwd: &Path, host: &HostIdentity) -> Result<bool, String> {
-    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
-        return Ok(false);
-    };
-    check_workspace_binding(&workspace)?;
-    let store = open_store(&workspace)?;
-    let context = host_context(host);
-    match latest_learner_key(&store, &context)? {
-        Some(key) => Ok(!tool_replies(&store, &context, &key)?.is_empty()),
-        None => Ok(false),
-    }
-}
-pub(crate) fn refused_save_after_reply(cwd: &Path, host: &HostIdentity) -> Result<bool, String> {
-    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
-        return Ok(true);
-    };
-    check_workspace_binding(&workspace)?;
-    let store = open_store(&workspace)?;
-    let context = host_context(host);
-    let Some(key) = latest_learner_key(&store, &context)? else {
-        return Ok(true);
-    };
-    let dir = workspace
-        .private_dir(Path::new("cache/refused-saves"))
-        .map_err(|e| e.to_string())?;
-    let path = dir.join(sha256_hex(context.host_thread_id.as_bytes()));
-    if std::fs::read_to_string(&path).is_ok_and(|noted| noted == key) {
-        let _ = std::fs::remove_file(&path);
-        return Ok(true);
-    }
-    crate::workspace::write_private_atomic(&path, key.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(false)
-}
-fn tool_replies(
-    store: &crate::learner::LearnerStore,
-    host: &crate::learner::HostContext,
-    learner_key: &str,
-) -> Result<Vec<String>, String> {
-    let first = reply_key(learner_key, 1);
-    let mut statement = store
-        .conn
-        .prepare("SELECT text FROM learning_events WHERE host_kind=?1 AND host_thread_id=?2 AND speaker='tutor' AND kind='delivery' AND (external_event_key=?3 OR substr(external_event_key,1,length(?3)+1)=?3||'#') ORDER BY event_no")
-        .map_err(|e| e.to_string())?;
-    statement
-        .query_map(
-            rusqlite::params![host.host_kind, host.host_thread_id, first],
-            |r| r.get::<_, String>(0),
-        )
-        .map_err(|e| e.to_string())?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| e.to_string())
-}
-pub(crate) fn host_reply(
-    cwd: &Path,
-    host: &crate::learner::HostContext,
-    text: &str,
-) -> Result<Option<String>, String> {
-    if text.trim().is_empty() {
-        return Err("reply text is empty: put the whole reply in text".into());
-    }
-    crate::learner::limits::text("text", text, crate::learner::limits::EVENT_BYTES)
-        .map_err(|e| e.to_string())?;
-    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
-    check_workspace_binding(&workspace)?;
-    if let Ok(Some(mut sittings)) = crate::sittings::Sittings::open_existing(&workspace) {
-        let _ = sittings.note_reply(text);
-    }
-    let store = open_store(&workspace)?;
-    let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
-    if !active {
-        return Ok(None);
-    }
-    let learner_key = latest_learner_key(&store, host)?;
-    let key = match learner_key {
-        Some(learner_key) => {
-            let earlier = tool_replies(&store, host, &learner_key)?;
-            if earlier.iter().any(|said| said == text) {
-                return Ok(None);
-            }
-            reply_key(&learner_key, earlier.len() + 1)
-        }
-        None => format!(
-            "{REPLY_KEY_PREFIX}unpaired:{}",
-            crate::learner::store::new_id("r").map_err(|e| e.to_string())?
-        ),
-    };
-    let event = crate::learner::RawEvent {
-        external_event_key: key,
-        speaker: crate::learner::Speaker::Tutor,
-        kind: "delivery".into(),
-        text: text.into(),
-        metadata: Some(crate::learner::EventMetadata {
-            delivery: Some(crate::learner::Delivery::Observed),
-            ..Default::default()
-        }),
-        occurred_at_ms: None,
-    };
-    let ids = store
-        .capture(host, &[event], "host_observed", false)
-        .map_err(|e| e.to_string())?;
-    Ok(ids.into_iter().next())
-}
-
 pub(crate) fn host_response_stop_with_delivery(
     cwd: &Path,
     host: &HostIdentity,
@@ -1317,14 +1165,6 @@ pub(crate) fn host_response_stop_with_delivery(
     };
     check_workspace_binding(&workspace)?;
     let context = host_context(host);
-    {
-        let store = open_store(&workspace)?;
-        let sent = tool_replies(&store, &context, &native_capture::event_key(turn))?;
-        let said = text.trim();
-        if !sent.is_empty() && (said.is_empty() || sent.iter().any(|reply| reply.contains(said))) {
-            return Ok(());
-        }
-    }
     if let Ok(Some(mut sittings)) = crate::sittings::Sittings::open_existing(&workspace) {
         let _ = sittings.note_reply(text);
     }
@@ -1345,16 +1185,14 @@ pub(crate) fn host_response_stop_with_delivery(
         let ids = store
             .capture(&context, &[event], "host_observed", false)
             .map_err(|e| e.to_string())?;
-        if !crate::mcp::catalog::window_surface()
-            && let Some(id) = ids.first()
-        {
+        if let Some(id) = ids.first() {
             crate::record::link_reply(&workspace, &context, id)?;
         }
     }
     Ok(())
 }
 const LESSON_COMMANDS: [&str; 3] = ["/magnesium:learn", "/magnesium:papers", "/magnesium:checks"];
-pub(crate) fn open_terminal_lesson(
+pub(crate) fn open_lesson_on_prompt(
     cwd: &Path,
     host: &HostIdentity,
     prompt: &str,

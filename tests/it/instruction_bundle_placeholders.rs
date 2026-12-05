@@ -31,6 +31,13 @@ const FILES: &[(&str, &str, Option<&str>, Option<&str>)] = &[
         Some("test-debrief"),
         None,
     ),
+    ("notes/window.md", "workflow", Some("window"), None),
+    (
+        "notes/window-engine.md",
+        "workflow",
+        Some("window-engine"),
+        None,
+    ),
     (
         "workflows/orient-and-probe.md",
         "workflow",
