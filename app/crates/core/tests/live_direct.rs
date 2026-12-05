@@ -307,7 +307,9 @@ fn a_direct_lesson_writes_a_markdown_paper_in_the_papers_folder_and_nothing_else
     let after = scratch.files();
     let new: Vec<&String> = after.iter().filter(|f| !before.contains(f)).collect();
     println!("new files: {new:#?}");
-    println!("record: {:#?}", scratch.turns());
+    let turns = scratch.turns();
+    println!("record: {turns:#?}");
+    assert_eq!(turns.len(), said.len(), "one turn for each message");
     assert!(
         new.iter().any(|f| f.starts_with("Study/")
             && f.contains("/papers/")

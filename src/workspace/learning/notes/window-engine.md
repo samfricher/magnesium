@@ -8,7 +8,7 @@ Here you have no `turn` tool. The window sends `turn` for you, from a block you 
   {"message": "answer", "answer": {"items": [{"item": "…", "mark": "right"}], "help": "none"}, "reply": {"task": {…}}}
   ```
 
-  The block holds exactly what one `turn` call would: the fields and rules the guidance gives for `turn`, as one JSON object. Leave out `learner_text` and `ticket`, because the window captured the learner's message. The learner never sees the block.
+  The block holds exactly what one `turn` call would, as one JSON object that matches the schema at the end of these notes: the same field names and values, because a field or value the schema does not list is refused. Leave out `learner_text` and `ticket`, because the window captured the learner's message. The learner never sees the block.
 - **Where the guidance says to call `turn` before you reply, or to read its result first,** write the reply, then the block. The result reaches you with the learner's next message, inside `<turn-result>`. The facts about the open task come with every message, so a reply to it can still use them.
 - **Nothing to amend.** The block's `reply` is written after the reply, so it names exactly what the reply did and the task it set. Never send a second block for one message.
 - **A block that is missing, unreadable or refused.** The window says why in a message the learner does not see. Answer it with the corrected block alone.

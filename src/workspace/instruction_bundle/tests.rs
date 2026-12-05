@@ -241,11 +241,15 @@ fn every_packaged_instruction_has_a_supported_load_route() {
             }
             assert_eq!(loaded.files, expected_files);
             assert!(loaded.deferred_modules.is_empty());
-            let expected_text = expected_files
+            let mut expected_text = expected_files
                 .iter()
                 .map(|path| std::str::from_utf8(&bundle.files[*path]).unwrap())
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            if stage == InstructionStage::WindowEngine {
+                expected_text.push_str("\n\n");
+                expected_text.push_str(&super::turn_block_schema());
+            }
             assert_eq!(loaded.text, expected_text);
             assert_eq!(loaded.status, "served");
             assert_eq!(loaded.bundle_version, bundle.version);
@@ -438,6 +442,16 @@ fn repeated_bundle_loads_revalidate_disk_and_serve_compiled_bytes() {
                 response.files,
                 ["lesson.md", "notes/window.md", "notes/window-engine.md"]
             );
+            let (_, schema) = response
+                .text
+                .split_once("## The block's schema\n\n```json\n")
+                .expect("the turn block's schema follows the notes");
+            let schema: Value =
+                serde_json::from_str(schema.trim_end().trim_end_matches("```")).unwrap();
+            assert!(schema["properties"]["message"].is_object(), "{schema}");
+            assert!(schema["properties"]["reply"].is_object(), "{schema}");
+            assert!(schema["properties"].get("learner_text").is_none());
+            assert!(schema["properties"].get("ticket").is_none());
         } else {
             assert_eq!(
                 response.files,

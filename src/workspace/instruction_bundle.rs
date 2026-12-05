@@ -1032,6 +1032,14 @@ fn render(
         text.push_str(section);
         paths.push(path.to_owned());
     }
+    if stage == InstructionStage::WindowEngine {
+        let section = turn_block_schema();
+        if text.len().saturating_add(2 + section.len()) > RESPONSE_LIMIT {
+            return Err(BundleError::RequiredSetTooLarge);
+        }
+        text.push_str("\n\n");
+        text.push_str(&section);
+    }
     Ok(InstructionLoad {
         status: "served",
         bundle_version: bundle.version,
@@ -1046,6 +1054,21 @@ fn render(
         capability_tier: capability_tier.to_owned(),
         text,
     })
+}
+
+fn turn_block_schema() -> String {
+    let tool = crate::mcp::catalog::get_tool("turn").expect("the catalog defines turn");
+    let mut schema = (*tool.input_schema).clone();
+    schema.remove("$schema");
+    schema.remove("title");
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        fields.remove("learner_text");
+        fields.remove("ticket");
+    }
+    format!(
+        "## The block's schema\n\n```json\n{}\n```",
+        Value::Object(schema)
+    )
 }
 
 fn error_code(error: &BundleError) -> &'static str {
