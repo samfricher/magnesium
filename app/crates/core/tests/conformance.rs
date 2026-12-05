@@ -49,6 +49,11 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
             json!({"message": "explain", "reply": {"explained": ["sign-of-b"]}}),
         ),
         (
+            "/magnesium:papers Mark my practice paper. Q1: b = -7".into(),
+            "Q1 is right: b keeps its sign, so b = −7.",
+            json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1"}}),
+        ),
+        (
             "That's me done for today".into(),
             "Good place to stop.",
             json!({"message": "talk", "end_sitting": true}),
@@ -378,8 +383,8 @@ fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
     window_magnesium.through_the_magnesium_engine();
 
     let expected = terminal.record();
-    assert_eq!(expected["turns"].len(), 6, "{:#?}", expected["turns"]);
-    assert_eq!(expected["answers"].len(), 2);
+    assert_eq!(expected["turns"].len(), 7, "{:#?}", expected["turns"]);
+    assert_eq!(expected["answers"].len(), 3);
     assert_eq!(expected["sitting_ends"].len(), 1);
     assert!(
         expected["learning_events"]

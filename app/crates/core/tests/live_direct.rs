@@ -119,6 +119,9 @@ impl Scratch {
         )));
         manager.set_engine(Engine::Direct);
         manager.open_folder(folder).unwrap();
+        let model =
+            std::env::var("MAGNESIUM_LIVE_MODEL").unwrap_or_else(|_| "claude-sonnet-5-5".into());
+        manager.set_pick(&model, Some("medium")).unwrap();
         (manager, events)
     }
 
