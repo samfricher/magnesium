@@ -374,18 +374,6 @@ export function SettingsPage(props: Props) {
               onPick={(line) => change({ line })}
             />
           </Setting>
-          <Setting name="Course map">
-            <Choice
-              name="Course map"
-              options={[
-                ["inline", "Details under the idea"],
-                ["beside", "Details beside the idea"],
-                ["web", "The whole course as a web"],
-              ]}
-              value={prefs.map}
-              onPick={(map) => change({ map })}
-            />
-          </Setting>
           <Setting name="Answers only">
             <Choice
               name="Answers only"

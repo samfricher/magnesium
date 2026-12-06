@@ -1023,7 +1023,6 @@ export function App() {
                 front={front}
                 focus={!covered && front}
                 running={sessionRunning(tab.folder)}
-                mapLook={prefs.map}
                 refresh={readAgain}
                 onBack={() => goWorkspace(null)}
                 onNewSession={(folder) => newSession(folder)}

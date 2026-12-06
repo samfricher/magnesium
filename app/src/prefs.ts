@@ -45,7 +45,6 @@ export type Prefs = {
   textDark: string;
   hints: boolean;
   line: LineLook;
-  map: MapLook;
   answersMark: AnswersMark;
   glass: number;
   keys: Record<KeyAction, string>;
@@ -53,8 +52,6 @@ export type Prefs = {
 
 export type LineLook = "bare" | "ruled" | "soft";
 export type AnswersMark = "line" | "head";
-export type MapLook = "inline" | "beside" | "web";
-export const MAP_LOOKS: MapLook[] = ["inline", "beside", "web"];
 export const LINE_LOOKS: LineLook[] = ["bare", "ruled", "soft"];
 
 export const KEY_ACTIONS: [KeyAction, string][] = [
@@ -102,7 +99,6 @@ export const DEFAULTS: Prefs = {
   textDark: "",
   hints: true,
   line: "soft",
-  map: "inline",
   answersMark: "line",
   glass: 0,
   keys: {
@@ -242,7 +238,6 @@ export function cleanPrefs(raw: Partial<Prefs>): Prefs {
     textDark: str(raw.textDark, ""),
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULTS.hints,
     line: LINE_LOOKS.includes(raw.line as LineLook) ? (raw.line as LineLook) : DEFAULTS.line,
-    map: MAP_LOOKS.includes(raw.map as MapLook) ? (raw.map as MapLook) : DEFAULTS.map,
     answersMark: raw.answersMark === "head" ? "head" : DEFAULTS.answersMark,
     glass: num(raw.glass, -10, 10, DEFAULTS.glass),
     keys,

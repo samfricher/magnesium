@@ -6,14 +6,13 @@ import { APP, openRun } from "./window.mjs";
 
 const PLACES = ["home", "workspace", "session", "task", "marked", "settings"];
 const LOOKS = { bare: "Bare line", soft: "Soft field", ruled: "Ruled line" };
-const MAPS = { inline: "Details under the idea", beside: "Details beside the idea", web: "The whole course as a web" };
 const ANSWER = "The standard error is s/√n = 10/√25 = 2 minutes.";
 const TURN_MS = 60_000;
 
 function usage(problem) {
   if (problem) console.error(`look: ${problem}`);
   console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--size WxH] [--big] [--scheme light|dark|both]");
-  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [--map inline|beside|web] [step ...]");
+  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [--map] [step ...]");
   console.error(`       places: ${PLACES.join(", ")}`);
   console.error("       steps, done in order once the place is reached: click:<target> focus:<target> type:<text>");
   console.error("              key:<Key> (key:meta+ArrowUp) wait:<ms> idle shot:<stem> <op name> '<op json>'");
@@ -35,7 +34,7 @@ for (let n = 0; n < args.length; n++) {
   else if (arg === "--base") options.base = value();
   else if (arg === "--bin") options.bin = resolve(value());
   else if (arg === "--keep") options.keep = true;
-  else if (arg === "--map") options.map = value();
+  else if (arg === "--map") options.map = true;
   else if (arg === "--help" || arg === "-h") usage();
   else if (arg.startsWith("--")) usage(`unknown option ${arg}`);
   else options.steps.push(arg);
@@ -83,7 +82,6 @@ async function look({ binary, runtimeProgram }, tag, lineName) {
   const stem = (name) => [name, tag, options.line === "all" ? lineName : null].filter(Boolean).join("-");
   const { run, scratch, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out: options.out, stem, keep: options.keep, runtimeProgram, map: Boolean(options.map) });
   const w = await launch("look", join(scratch, "window"));
-  if (options.map && MAPS[options.map] !== undefined && options.map !== "inline") await lineLook(w, MAPS[options.map]);
   const photograph = async (name) => photographs.push(...(await shoot(w, name, `${options.at}${tag ? `, ${tag}` : ""}`, schemes)));
 
   if (size) await step(w, options.size, { op: "frame", width: Number(size[1]), height: Number(size[2]) });

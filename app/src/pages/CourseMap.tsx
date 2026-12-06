@@ -1,7 +1,6 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 
 import { detailLines, groupsOf, markCount, shortWords, stateOf, tally, testsOf, type Group } from "../courseMap";
-import type { MapLook } from "../prefs";
 import { Line } from "../surface/Rich";
 import type { CourseMap, MapItem } from "../types";
 import { materialTitle } from "../words";
@@ -9,15 +8,9 @@ import { Part } from "./Margin";
 
 type Props = {
   map: CourseMap;
-  look: MapLook;
   onTarget: (target: string) => void;
   onRead: (path: string) => void;
 };
-
-function Glyph({ item }: { item: MapItem }) {
-  const state = stateOf(item.evidence);
-  return <span className={`map-glyph ${state}${item.evidence.due ? " due" : ""}`} aria-hidden="true" />;
-}
 
 function End({ item }: { item: MapItem }) {
   return (
@@ -94,36 +87,9 @@ function ItemRow({ item, open, onPick, children }: { item: MapItem; open: boolea
   );
 }
 
-function Outline({ groups, byId, open, look, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; look: MapLook; onPick: (id: string) => void; onRead: (path: string) => void }) {
-  const body = useRef<HTMLDivElement>(null);
-  const [shift, setShift] = useState<number | null>(null);
-  const [top, setTop] = useState(0);
-  useLayoutEffect(() => {
-    if (look !== "beside") return;
-    const element = body.current;
-    if (!element) return;
-    const measure = () => {
-      const box = element.getBoundingClientRect();
-      const outer = (element.parentElement ?? element).getBoundingClientRect();
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 17;
-      const cut = Math.max(0, 17.4 * rem - (window.innerWidth - outer.right));
-      setShift(cut <= Math.min(7 * rem, outer.width - 22 * rem) ? cut : null);
-      const row = open ? element.querySelector<HTMLElement>(`[data-item="${CSS.escape(open)}"]`) : null;
-      setTop(row ? row.getBoundingClientRect().top - box.top : 0);
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(element);
-    window.addEventListener("resize", measure);
-    return () => {
-      watch.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [look, open]);
-  const beside = look === "beside" && shift !== null;
-  const shown = open ? byId.get(open) : null;
+function Outline({ groups, byId, open, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
   return (
-    <div className={`map-outline${beside ? " with-beside" : ""}`} ref={body} style={beside && shift ? { marginRight: shift } : undefined}>
+    <div className="map-outline">
       {groups.map((group) => (
         <Part key={group.id} head={group.head ?? undefined} group className="map-group">
           <p className="map-group-title">
@@ -132,124 +98,29 @@ function Outline({ groups, byId, open, look, onPick, onRead }: { groups: Group[]
           <div role="list">
             {group.items.map((item) => (
               <ItemRow key={item.id} item={item} open={open === item.id} onPick={onPick}>
-                {open === item.id && !beside && <Detail item={item} byId={byId} onPick={onPick} onRead={onRead} />}
+                {open === item.id && <Detail item={item} byId={byId} onPick={onPick} onRead={onRead} />}
               </ItemRow>
             ))}
           </div>
         </Part>
       ))}
-      {beside && shown && (
-        <aside className="map-beside" style={{ top }} aria-label={`About ${shown.title}`}>
-          <p className="map-beside-title">
-            <Line text={shown.title} />
-          </p>
-          <Detail item={shown} byId={byId} onPick={onPick} onRead={onRead} />
-        </aside>
-      )}
     </div>
   );
 }
 
-type Edge = { from: string; to: string; d: string };
-
-function Web({ groups, byId, open, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [edges, setEdges] = useState<Edge[]>([]);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  const near = useMemo(() => {
-    const item = open ? byId.get(open) : null;
-    return item ? new Set([item.id, ...item.uses, ...item.used_by]) : null;
-  }, [open, byId]);
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    const measure = () => {
-      const frame = element.getBoundingClientRect();
-      const at = new Map<string, DOMRect>();
-      element.querySelectorAll<HTMLElement>("[data-node]").forEach((node) => at.set(node.dataset.node!, node.querySelector(".map-glyph")!.getBoundingClientRect()));
-      const found: Edge[] = [];
-      for (const [id, rect] of at) {
-        for (const used of byId.get(id)?.uses ?? []) {
-          const from = at.get(used);
-          if (!from) continue;
-          const x1 = from.left + from.width / 2 - frame.left;
-          const y1 = from.top + from.height / 2 - frame.top;
-          const x2 = rect.left + rect.width / 2 - frame.left;
-          const y2 = rect.top + rect.height / 2 - frame.top;
-          const same = Math.abs(x1 - x2) < 4;
-          const bend = same ? Math.min(40, 12 + Math.abs(y2 - y1) / 4) : (x2 - x1) / 2;
-          const d = same ? `M${x1},${y1} C${x1 - bend},${y1} ${x2 - bend},${y2} ${x2},${y2}` : `M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2},${y2}`;
-          found.push({ from: used, to: id, d });
-        }
-      }
-      setEdges(found);
-      setSize({ w: frame.width, h: frame.height });
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(element);
-    return () => watch.disconnect();
-  }, [groups, byId]);
-  const shown = open ? byId.get(open) : null;
-  return (
-    <>
-      <div className={`map-web${near ? " focused" : ""}`} ref={box} style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }}>
-        <svg className="map-edges" width={size.w} height={size.h} aria-hidden="true">
-          {edges.map((edge) => {
-            const lit = open !== null && (edge.from === open || edge.to === open);
-            return <path key={`${edge.from}>${edge.to}`} d={edge.d} className={lit ? "lit" : near ? "dim" : undefined} />;
-          })}
-        </svg>
-        {groups.map((group) => (
-          <div key={group.id} className="map-web-col" role="list" aria-label={group.title}>
-            <p className="map-web-head">{group.head ?? group.title}</p>
-            {group.items.map((item) => (
-              <div key={item.id} role="listitem" data-node={item.id} className={`map-node${open === item.id ? " open" : ""}${near && !near.has(item.id) ? " dim" : ""}`}>
-                <button type="button" className="map-node-act" data-drive={`map-item-${item.id}`} aria-expanded={open === item.id} title={shortWords(item.evidence)} onClick={() => onPick(item.id)}>
-                  <Glyph item={item} />
-                  <span className="map-node-name">
-                    <Line text={item.title} />
-                    {item.evidence.due && <span className="map-due map-node-due">Due</span>}
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-      <p className="map-key" aria-hidden="true">
-        <span><span className="map-glyph passed" /> passed from a blank page</span>
-        <span><span className="map-glyph practised" /> answered, not yet passed</span>
-        <span><span className="map-glyph missed" /> not right yet</span>
-        <span><span className="map-glyph shown" /> shown, not asked</span>
-        <span><span className="map-glyph new" /> not started</span>
-      </p>
-      {shown && (
-        <div className="map-web-detail">
-          <p className="map-beside-title">
-            <Line text={shown.title} />
-            <span className="map-web-word"> {shortWords(shown.evidence)}</span>
-          </p>
-          <Detail item={shown} byId={byId} onPick={onPick} onRead={onRead} />
-        </div>
-      )}
-    </>
-  );
-}
-
-export function CourseMapParts({ map, look, onTarget, onRead }: Props) {
+export function CourseMapParts({ map, onTarget, onRead }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState<string | null>(null);
   const byId = useMemo(() => new Map(map.items.map((item) => [item.id, item])), [map]);
   const groups = useMemo(() => groupsOf(map), [map]);
   const counts = useMemo(() => tally(map), [map]);
   const tests = useMemo(() => testsOf(map), [map]);
-  const pick = (id: string) => setOpen((was) => (was === id && look !== "web" ? null : id));
+  const pick = (id: string) => setOpen((was) => (was === id ? null : id));
   const others = map.targets.filter((t) => t.target !== map.target);
   const name = map.label ?? map.target;
   return (
     <>
-      <Part head="Your work" className={`mg-work map-work look-${look}`}>
+      <Part head="Your work" className="mg-work map-work">
         <p className="mg-cue map-summary">
           {`${name}: ${counts.items} ${counts.items === 1 ? "idea" : "ideas"} in the material for it. `}
           {counts.passed > 0 ? `${counts.passed} passed from a blank page` : "None passed from a blank page yet"}
@@ -266,13 +137,7 @@ export function CourseMapParts({ map, look, onTarget, onRead }: Props) {
           </p>
         )}
       </Part>
-      {look === "web" ? (
-        <Part className="map-web-part">
-          <Web groups={groups} byId={byId} open={open} onPick={pick} onRead={onRead} />
-        </Part>
-      ) : (
-        <Outline groups={groups} byId={byId} open={open} look={look} onPick={pick} onRead={onRead} />
-      )}
+      <Outline groups={groups} byId={byId} open={open} onPick={pick} onRead={onRead} />
       {tests.length > 0 && (
         <Part head="Tests" className="map-tests">
           <div role="list">

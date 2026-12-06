@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { fileStatus, latestItem } from "../courseMap";
-import type { MapLook } from "../prefs";
 import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
 import { checksAlone, dueWords, namedSessions, nextOf, openedDay, startsWithWords, planDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
@@ -20,7 +19,6 @@ type Props = {
   focus: boolean;
   front: boolean;
   running: boolean;
-  mapLook: MapLook;
   onBack: () => void;
   onNewSession: (folder: string) => void;
   onStartSession: (folder: string) => void;
@@ -574,7 +572,7 @@ export function WorkspacePage(props: Props) {
                 <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
               </Part>
             ) : (
-              <CourseMapParts map={map} look={props.mapLook} onTarget={(slug) => void readMap(slug)} onRead={openMaterial} />
+              <CourseMapParts map={map} onTarget={(slug) => void readMap(slug)} onRead={openMaterial} />
             )}
           </>
         )}
