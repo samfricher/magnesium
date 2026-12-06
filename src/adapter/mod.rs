@@ -877,6 +877,12 @@ impl NoticeHook {
             Self::UserPromptSubmit => 512,
         }
     }
+    const fn turn_notice_limit(self) -> usize {
+        match self {
+            Self::SessionStart { .. } => 4096,
+            Self::UserPromptSubmit => 1024,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Clause {
@@ -909,7 +915,10 @@ fn hook_notice(
     if by_turn && active {
         return Ok(turn_notice(
             hook,
-            sitting.into_iter().map(str::to_owned).collect(),
+            sitting
+                .into_iter()
+                .map(|clause| ("the sitting", clause.to_owned()))
+                .collect(),
         ));
     }
     let (generation,pending,unbound):(i64,i64,i64)=store.conn.query_row("SELECT memory_generation,(SELECT count(*) FROM learning_events WHERE host_kind=?1 AND host_thread_id=?2 AND processing='pending'),(SELECT count(*) FROM learning_events WHERE session_id IS NULL AND processing='pending') FROM workspace_meta",rusqlite::params![host.host_kind,host.host_thread_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(|e|e.to_string())?;
@@ -1087,8 +1096,8 @@ pub(crate) fn host_user_prompt_submit(
     };
     if by_turn && active {
         let checks_only = crate::just_checks::asked_in_words(text);
-        let mut clauses: Vec<String> = checks_only
-            .then(|| JUST_CHECKS_BY_TURN.to_owned())
+        let mut clauses: Vec<(&'static str, String)> = checks_only
+            .then(|| ("just the checks", JUST_CHECKS_BY_TURN.to_owned()))
             .into_iter()
             .collect();
         clauses.extend(crate::record::turn_facts(
@@ -1097,7 +1106,7 @@ pub(crate) fn host_user_prompt_submit(
             crate::learner::store::now_ms(),
             checks_only,
         ));
-        clauses.extend(map);
+        clauses.extend(map.map(|clause| ("the course map's counts", clause)));
         return Ok(Some(turn_notice(NoticeHook::UserPromptSubmit, clauses)));
     }
     Ok(Some(hook_notice(
@@ -1110,8 +1119,15 @@ pub(crate) fn host_user_prompt_submit(
         None,
     )?))
 }
-fn turn_notice(hook: NoticeHook, clauses: Vec<String>) -> String {
-    let limit = hook.additional_context_limit();
+fn left_out(names: &[&str]) -> String {
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(" Left out for room: {}.", names.join(", "))
+    }
+}
+fn turn_notice(hook: NoticeHook, clauses: Vec<(&'static str, String)>) -> String {
+    let limit = hook.turn_notice_limit();
     let mut notice = String::from("Magnesium.");
     match hook {
         NoticeHook::UserPromptSubmit => notice.push_str(TURN_GUIDANCE),
@@ -1120,11 +1136,35 @@ fn turn_notice(hook: NoticeHook, clauses: Vec<String>) -> String {
             notice.push_str(LESSON_RELOAD);
         }
     }
-    for clause in clauses {
-        if notice.len() + clause.len() <= limit {
-            notice.push_str(&clause);
+    let mut used = notice.len();
+    let mut kept = vec![false; clauses.len()];
+    for (at, (_, clause)) in clauses.iter().enumerate() {
+        if used + clause.len() <= limit {
+            kept[at] = true;
+            used += clause.len();
         }
     }
+    let missing = |kept: &[bool]| {
+        clauses
+            .iter()
+            .zip(kept)
+            .filter(|(_, kept)| !**kept)
+            .map(|((name, _), _)| *name)
+            .collect::<Vec<_>>()
+    };
+    while used + left_out(&missing(&kept)).len() > limit {
+        let Some(last) = kept.iter().rposition(|kept| *kept) else {
+            break;
+        };
+        kept[last] = false;
+        used -= clauses[last].1.len();
+    }
+    for ((_, clause), kept) in clauses.iter().zip(&kept) {
+        if *kept {
+            notice.push_str(clause);
+        }
+    }
+    notice.push_str(&left_out(&missing(&kept)));
     notice
 }
 fn native_ticket_notice(ticket: &str, unbound: i64) -> String {

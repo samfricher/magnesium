@@ -572,3 +572,49 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
         "a schedule written again starts its blocks' minutes again: {replanned}"
     );
 }
+
+#[test]
+fn a_read_for_a_file_gives_each_items_kind_of_knowledge() {
+    let _one = crate::support::sources::source_test_guard();
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let dir = e.workspace.join("Materials");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "# Lecture 8\n\n## Gated units\n\nA reset gate and an update gate.\n\n## Text generation\n\nSample one token at a time.\n";
+    std::fs::write(dir.join("lecture-08.md"), text).unwrap();
+    crate::support::sources::prepare_text_fixture_separately(&e, "Materials/lecture-08.md", text);
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "scope": [{"ref": "Materials/lecture-08.md", "state": "in"}]}),
+    );
+    let before = map(
+        &e,
+        json!({"action": "read", "file": "Materials/lecture-08.md"}),
+    );
+    let gated = before["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["title"] == "Gated units")
+        .unwrap_or_else(|| panic!("{before}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    map(
+        &e,
+        json!({"action": "write", "items": [{"id": gated, "knowledge_type": "causal"}]}),
+    );
+    let read = map(
+        &e,
+        json!({"action": "read", "file": "Materials/lecture-08.md"}),
+    );
+    let item = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == gated.as_str())
+        .unwrap();
+    assert_eq!(item["knowledge_type"], "causal", "{read}");
+}

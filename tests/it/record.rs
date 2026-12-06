@@ -1466,3 +1466,211 @@ fn a_task_is_a_check_when_any_of_its_items_could_earn_a_pass_and_only_that_item_
         "carried, with the source closed"
     );
 }
+
+fn ideas(e: &TestEnvironment) {
+    let at = (chrono::Local::now() + chrono::Duration::days(3))
+        .format("%Y-%m-%d 09:00")
+        .to_string();
+    v2::tool(
+        e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": at},
+               "items": [
+                   {"kind": "idea", "title": "Why a price ceiling causes a shortage", "ref": "ceiling", "knowledge_type": "causal"},
+                   {"kind": "idea", "title": "Elasticity by the midpoint method", "ref": "midpoint", "knowledge_type": "skill"},
+                   {"kind": "idea", "title": "What consumer surplus is", "ref": "surplus", "knowledge_type": "fact"},
+                   {"kind": "idea", "title": "Deadweight loss", "ref": "loss"}],
+               "scope": [{"ref": "outline.ceiling", "state": "in"}, {"ref": "outline.midpoint", "state": "in"},
+                         {"ref": "outline.surplus", "state": "in"}, {"ref": "outline.loss", "state": "in"}]}),
+    );
+}
+
+fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, hours_ago: i64) {
+    let at = chrono::Local::now().timestamp_millis() - hours_ago * 60 * 60 * 1000 + n * 1000;
+    let day = chrono::Local
+        .timestamp_millis_opt(at)
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string();
+    let conn = record(e);
+    conn.execute(
+        "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
+        rusqlite::params![format!("before-{n}"), at, day],
+    )
+    .unwrap();
+    let turn_no = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day) VALUES(?1, ?2, 'practice', 'as_source', 'none', ?3, ?4)",
+        rusqlite::params![format!("before-a-{n}"), turn_no, at, day],
+    )
+    .unwrap();
+    let answer_no = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?1, ?2, 'wrong', 'missed', 'wrong')",
+        rusqlite::params![answer_no, item],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO notes(answer_no, item, text) VALUES(?1, ?2, ?3)",
+        rusqlite::params![answer_no, item, note],
+    )
+    .unwrap();
+}
+
+fn lines_of(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_lists_recent_misses() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    ideas(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What would you like to study?");
+    missed_before(
+        &e,
+        1,
+        "outline.ceiling",
+        "Said a ceiling raises the quantity supplied.",
+        50,
+    );
+    missed_before(
+        &e,
+        2,
+        "outline.ceiling",
+        "Mixed up a ceiling with a floor.",
+        27,
+    );
+    missed_before(
+        &e,
+        3,
+        "outline.midpoint",
+        "Divided by the starting price, not the midpoint.",
+        26,
+    );
+
+    prompt_in(&e, "bus", "b1", "/magnesium:learn pick up the midterm");
+    let opened = v2::tool(
+        &e,
+        "claude",
+        "bus",
+        "turn",
+        json!({"message": "talk", "reply": {"task": {"ref": "t1", "items": ["outline.surplus", "outline.loss"], "posed": "as_source"}}}),
+    );
+    let state = lines_of(&opened["state"]);
+    let ask = state
+        .iter()
+        .find(|line| line.starts_with("Ask these in this order"))
+        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+    assert!(
+        ask.contains("(Why a price ceiling causes a shortage), causal model,"),
+        "the due checks say the kind of knowledge: {ask}"
+    );
+    assert!(
+        ask.contains("(Elasticity by the midpoint method), skill,"),
+        "{ask}"
+    );
+    assert!(
+        opened["items"]["outline.surplus"]
+            .as_str()
+            .unwrap()
+            .starts_with("fact; "),
+        "the turn's result says it: {opened}"
+    );
+    assert!(
+        opened["items"]["outline.loss"]
+            .as_str()
+            .unwrap()
+            .starts_with("never answered"),
+        "an item with no kind says none: {opened}"
+    );
+    let open = state
+        .iter()
+        .find(|line| line.starts_with("Open task: t1"))
+        .unwrap_or_else(|| panic!("no open task in {state:#?}"));
+    assert!(
+        open.contains("outline.surplus [fact]") && !open.contains("outline.loss ["),
+        "the open task names each item's kind: {open}"
+    );
+    let at = state
+        .iter()
+        .position(|line| line.starts_with("Latest misses"))
+        .unwrap_or_else(|| panic!("no misses listed in {state:#?}"));
+    assert!(
+        state[at + 1].contains("outline.midpoint")
+            && state[at + 1].contains("Divided by the starting price, not the midpoint."),
+        "newest first: {state:#?}"
+    );
+    assert!(
+        state[at + 2].contains("outline.ceiling")
+            && state[at + 2].contains("Mixed up a ceiling with a floor.")
+            && state[at + 2].contains("missed 2 times"),
+        "{state:#?}"
+    );
+    assert!(
+        state[at + 3].contains("Said a ceiling raises the quantity supplied."),
+        "{state:#?}"
+    );
+
+    let input = json!({"session_id": "bus", "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": "b1", "stop_hook_active": false, "last_assistant_message": "What is consumer surplus, and where is the deadweight loss?"});
+    assert!(run_hook_off(&e, "stop", input).status.success());
+    prompt_in(
+        &e,
+        "bus",
+        "b2",
+        "the area under demand above price; no idea on the loss",
+    );
+    let answered = v2::tool(
+        &e,
+        "claude",
+        "bus",
+        "turn",
+        json!({"message": "answer",
+               "answers": [{"items": [{"item": "outline.surplus", "mark": "right"}, {"item": "outline.loss", "mark": "blank"}], "help": "none"}],
+               "reply": {"task": {"ref": "t2", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+    );
+    assert!(
+        answered["items"]["outline.ceiling"]
+            .as_str()
+            .unwrap()
+            .starts_with("causal model; "),
+        "a turn on a causal item shows its kind in the tutor's facts: {answered}"
+    );
+
+    let read = v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "read", "target": "m"}),
+    );
+    let listed = read["never_asked"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(
+            read["asked_by_no_planned_task"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        )
+        .find(|row| row["id"] == "outline.midpoint")
+        .unwrap_or_else(|| panic!("outline.midpoint is not listed in {read}"));
+    assert_eq!(
+        listed["knowledge_type"], "skill",
+        "a read for a target gives each listed item's kind: {read}"
+    );
+}

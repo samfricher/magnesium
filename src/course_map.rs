@@ -491,12 +491,16 @@ fn overview_counts(map: &Map, evidence: &Evidence) -> Value {
 
 fn item_line(map: &Map, evidence: &Evidence, id: &str) -> Value {
     let item = map.item(id);
-    json!({
+    let mut value = json!({
         "id": id,
         "title": item.map(|i| i.title.clone()),
         "kind": item.map(|i| i.kind.clone()),
         "record": evidence.phrase(id),
-    })
+    });
+    if let Some(known) = item.and_then(|i| i.knowledge_type.as_deref()) {
+        value["knowledge_type"] = json!(known);
+    }
+    value
 }
 
 struct Beside {
@@ -956,6 +960,9 @@ fn file_view(
         .filter(|i| i.file.as_deref() == Some(file.code.as_str()))
         .map(|i| {
             let mut value = json!({"id": i.id, "title": i.title, "kind": i.kind});
+            if let Some(known) = &i.knowledge_type {
+                value["knowledge_type"] = json!(known);
+            }
             if now.is_some() && i.sha.is_some() && i.sha != now {
                 value["changed_since_taken"] = json!(true);
             }
@@ -1428,6 +1435,7 @@ pub(crate) struct RecordTarget {
 
 pub(crate) struct RecordView {
     pub(crate) items: BTreeMap<String, String>,
+    pub(crate) kinds: BTreeMap<String, String>,
     pub(crate) sections: BTreeMap<String, String>,
     pub(crate) targets: Vec<RecordTarget>,
 }
@@ -1578,11 +1586,30 @@ impl Plan {
     }
 }
 
+pub(crate) fn knowledge_words(knowledge_type: &str) -> &'static str {
+    match knowledge_type {
+        "fact" => "fact",
+        "skill" => "skill",
+        _ => "causal model",
+    }
+}
+
+impl RecordView {
+    pub(crate) fn knowledge(&self, item: &str) -> Option<&'static str> {
+        self.kinds.get(item).map(|known| knowledge_words(known))
+    }
+}
+
 fn view_of(map: &Map) -> RecordView {
     let items = map
         .items
         .iter()
         .map(|item| (item.id.clone(), item.title.clone()))
+        .collect();
+    let kinds = map
+        .items
+        .iter()
+        .filter_map(|item| Some((item.id.clone(), item.knowledge_type.clone()?)))
         .collect();
     let sections = map
         .items
@@ -1640,6 +1667,7 @@ fn view_of(map: &Map) -> RecordView {
         .collect();
     RecordView {
         items,
+        kinds,
         sections,
         targets,
     }

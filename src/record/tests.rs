@@ -1129,6 +1129,7 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
     let now = noon() + DAY;
     let goal = target(2, Some(60), vec![]);
     let view = crate::course_map::RecordView {
+        kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
         targets: vec![goal],
@@ -1298,6 +1299,7 @@ fn only_items_in_the_tests_scope_count_as_never_checked_before_it() {
 
 fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now: i64) -> Value {
     let view = goal.map(|goal| crate::course_map::RecordView {
+        kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
         targets: vec![goal],
@@ -1737,6 +1739,7 @@ fn the_closing_lines_leave_out_an_answer_corrected_to_blank() {
 
 fn two_tests() -> crate::course_map::RecordView {
     crate::course_map::RecordView {
+        kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
         targets: vec![
@@ -1849,5 +1852,110 @@ fn where_the_host_sees_the_source_a_missing_state_is_recorded_open_and_the_more_
             Some("open".to_owned()),
             None
         ]
+    );
+}
+
+fn missed_with(item: &str, note: &str, error: Option<&str>) -> Value {
+    let mut part = json!({"item": item, "mark": "wrong", "note": note});
+    if let Some(error) = error {
+        part["error"] = json!(error);
+    }
+    json!({"message": "answer", "answers": [{"items": [part], "help": "none", "posed": "as_source"}]})
+}
+
+#[test]
+fn a_sittings_first_turn_lists_the_latest_twenty_misses_newest_first_with_a_count_for_a_repeat() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    let mut last = String::new();
+    for step in 0..23i64 {
+        n += 1;
+        let kept = say(
+            &mut conn,
+            n,
+            missed_with(&format!("i{step}"), &format!("broke at step {step}"), None),
+            noon() + step * MINUTE,
+        );
+        last = kept.answers[0].id.clone();
+    }
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        missed_with("i3", "took it for i4 again", Some("gap")),
+        noon() + 30 * MINUTE,
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        missed_with("s1", "dropped a minus sign", Some("slip")),
+        noon() + 31 * MINUTE,
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        correct(&last, "i22", "right"),
+        noon() + 32 * MINUTE,
+    );
+    let now = noon() + DAY;
+    let lines = super::facts::state_lines(&conn, None, None, now, true);
+    let at = lines
+        .iter()
+        .position(|line| line.starts_with("Latest misses"))
+        .unwrap_or_else(|| panic!("no misses listed in {lines:#?}"));
+    let notes: Vec<&String> = lines[at + 1..]
+        .iter()
+        .take_while(|line| line.starts_with("- "))
+        .collect();
+    assert_eq!(notes.len(), 20, "{notes:#?}");
+    assert!(
+        notes[0].contains("i3")
+            && notes[0].contains("took it for i4 again")
+            && notes[0].contains("missed 2 times"),
+        "{notes:#?}"
+    );
+    assert!(
+        notes[1].contains("broke at step 21"),
+        "a mark corrected to right is no miss: {notes:#?}"
+    );
+    assert!(
+        !notes
+            .iter()
+            .any(|line| line.contains("dropped a minus sign")),
+        "a slip is counted on its own line: {notes:#?}"
+    );
+    assert!(
+        !notes.iter().any(|line| line.contains("missed 1 time")),
+        "{notes:#?}"
+    );
+}
+
+#[test]
+fn an_open_task_line_cut_short_in_the_notice_says_so_and_a_short_one_does_not() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let short = super::facts::turn_facts(&conn, None, "claude:lesson", noon() + MINUTE, false);
+    let (_, line) = short
+        .iter()
+        .find(|(_, fact)| fact.contains("Open task:"))
+        .unwrap();
+    assert!(!line.contains("cut"), "{line}");
+    let items: Vec<String> = (1..=30).map(|n| format!("lecture-08.item-{n}")).collect();
+    say(
+        &mut conn,
+        2,
+        json!({"message": "talk", "reply": {"task": {"ref": "big", "items": items, "posed": "as_source"}}}),
+        noon() + 2 * MINUTE,
+    );
+    let long = super::facts::turn_facts(&conn, None, "claude:lesson", noon() + 3 * MINUTE, false);
+    let (_, line) = long
+        .iter()
+        .find(|(_, fact)| fact.contains("Open task:"))
+        .unwrap();
+    assert!(
+        line.contains("cut short") && line.contains("the turn's result gives it whole"),
+        "{line}"
     );
 }
