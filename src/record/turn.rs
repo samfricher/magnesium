@@ -30,6 +30,13 @@ pub(crate) enum Mark {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(crate) enum ErrorKind {
+    Slip,
+    Gap,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Help {
     None,
     Hint,
@@ -210,6 +217,9 @@ pub(crate) struct Correction {
     #[serde(default)]
     #[schemars(description = "For a mark other than right: one line on what broke.")]
     pub(crate) note: Option<String>,
+    #[serde(default)]
+    #[schemars(description = "As on a mark.")]
+    pub(crate) error: Option<ErrorKind>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -278,6 +288,11 @@ pub(crate) struct ItemMark {
         description = "For a part marked partly, wrong or blank, or done with help: one line on what broke, in your words. It is written once and never changed."
     )]
     pub(crate) note: Option<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "For a part not marked right. slip: the method was right and the error was arithmetic, a sign or copying; it clears no pass. gap: the method or idea was wrong or missing."
+    )]
+    pub(crate) error: Option<ErrorKind>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -426,6 +441,8 @@ pub(crate) fn last_shown(
     )
     .map_err(fail)
 }
+
+const SLIP: &str = ", a slip: it clears no pass and earns none";
 
 pub(crate) fn decide(
     mark: Mark,
@@ -1057,10 +1074,27 @@ pub(crate) fn write(
         let mut marks = Vec::new();
         for item in &answer.items {
             let shown = last_shown(&tx, &item.item, turn_no, task_no)?;
-            let outcome = decide(item.mark, answer, posed, shown, at_ms);
+            let mut outcome = decide(item.mark, answer, posed, shown, at_ms);
+            let error = item.error.filter(|_| item.mark != Mark::Right);
+            if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
+                outcome.why.push_str(SLIP);
+            }
+            if item.error.is_some() && error.is_none() {
+                warnings.push(format!(
+                    "the error kind on {} was not kept: it is for a part not marked right",
+                    item.item
+                ));
+            }
             tx.execute(
-                "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?1, ?2, ?3, ?4, ?5)",
-                params![answer_no, item.item, wire(&item.mark), outcome.outcome, outcome.why],
+                "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    answer_no,
+                    item.item,
+                    wire(&item.mark),
+                    outcome.outcome,
+                    outcome.why,
+                    error.as_ref().map(wire)
+                ],
             )
             .map_err(fail)?;
             if let Some(note) = item
@@ -1414,15 +1448,19 @@ fn apply_correction(
         posed: None,
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
-    let outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
+    let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
+    if correction.error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
+        outcome.why.push_str(SLIP);
+    }
     let note = correction
         .note
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty() && matches!(outcome.outcome, "missed" | "helped"));
+    let error = correction.error.filter(|_| correction.mark != Mark::Right);
     tx.execute(
-        "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             answer_no,
             item,
@@ -1431,7 +1469,8 @@ fn apply_correction(
             outcome.outcome,
             outcome.why,
             note,
-            now_ms
+            now_ms,
+            error.as_ref().map(wire)
         ],
     )
     .map_err(fail)?;

@@ -1003,6 +1003,8 @@ fn render(
     if let Some(operation) = operation {
         files.push(operation.asset());
     }
+    let schema = (stage == InstructionStage::WindowEngine).then(turn_block_schema);
+    let kept_for_schema = schema.as_ref().map_or(0, |section| 2 + section.len());
     let mut text = String::new();
     let mut paths = Vec::new();
     let mut deferred_modules = Vec::new();
@@ -1014,13 +1016,10 @@ fn render(
             .len()
             .saturating_add(separator_len)
             .saturating_add(section.len())
+            .saturating_add(kept_for_schema)
             > RESPONSE_LIMIT
         {
-            if path == stage.workflow()
-                || path == "MAGNESIUM.md"
-                || path == "teaching-policy.md"
-                || path == host.asset()
-            {
+            if operation.is_none_or(|operation| path != operation.asset()) {
                 return Err(BundleError::RequiredSetTooLarge);
             }
             deferred_modules.push(path.to_owned());
@@ -1032,11 +1031,7 @@ fn render(
         text.push_str(section);
         paths.push(path.to_owned());
     }
-    if stage == InstructionStage::WindowEngine {
-        let section = turn_block_schema();
-        if text.len().saturating_add(2 + section.len()) > RESPONSE_LIMIT {
-            return Err(BundleError::RequiredSetTooLarge);
-        }
+    if let Some(section) = schema {
         text.push_str("\n\n");
         text.push_str(&section);
     }

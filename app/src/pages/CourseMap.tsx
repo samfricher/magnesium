@@ -1,9 +1,9 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { detailLines, earlierGroups, earlierGroupWords, earlierWords, groupsOf, markCount, shortWords, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
+import { detailLines, earlierGroups, earlierGroupWords, earlierWords, errorRows, groupsOf, markCount, shortWords, slipLines, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
 import { Line } from "../surface/Rich";
 import type { CourseMap, MapItem } from "../types";
-import { materialTitle } from "../words";
+import { materialTitle, shortDay } from "../words";
 import { Part } from "./Margin";
 
 type Props = {
@@ -183,6 +183,30 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
                 </div>
               );
             })}
+          </div>
+        </Part>
+      )}
+      {errorRows(map.errors).length > 0 && (
+        <Part head="Slips and gaps" className="map-errors">
+          <p className="mg-cue">Answers marked not right with no help, by what went wrong. A slip is the right method with an arithmetic, sign or copying error: it clears no day you have earned.</p>
+          <div role="list">
+            {errorRows(map.errors).map((row) => (
+              <Fragment key={row.key}>
+                <div role="listitem" className="mg-row" data-drive={`errors-${row.key}`}>
+                  <span className="mg-row-name">{row.name}</span>
+                  <span className="mg-row-end">{row.words}</span>
+                </div>
+                {row.key === "slip" && slipLines(map.errors).length > 0 && (
+                  <div className="map-detail" data-role="slips">
+                    {slipLines(map.errors).map((slip) => (
+                      <p key={slip.key} className="map-fact">
+                        <Line text={`${slip.note ? `${slip.name}: ${slip.note}` : slip.name} (${shortDay(slip.day)})`} />
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </Fragment>
+            ))}
           </div>
         </Part>
       )}

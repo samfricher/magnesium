@@ -29,6 +29,14 @@ pub(crate) fn evidence(
     Some(evidence::read(&conn, view, now_ms))
 }
 
+pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {
+    store::open_read(workspace)
+        .ok()
+        .flatten()
+        .map(|conn| evidence::errors(&conn, view))
+        .unwrap_or(Value::Null)
+}
+
 pub(crate) fn sureness(workspace: &Workspace) -> Value {
     store::open_read(workspace)
         .ok()
@@ -362,12 +370,12 @@ pub(crate) fn answer_rows(
         .as_deref()
         .and_then(|slug| view.as_ref()?.targets.iter().find(|t| t.slug == slug));
     let start = facts::sitting_start(&conn, now_ms);
-    let plan = schedule::compute(&conn, target, start, now_ms);
+    let plan = schedule::compute_in(&conn, view.as_ref(), target, start, now_ms);
     let pass_day = schedule::pass_day_of(&conn, now_ms);
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref
+                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error
                FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no
@@ -392,6 +400,7 @@ pub(crate) fn answer_rows(
                 r.get::<_, Option<String>>(11)?,
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
+                r.get::<_, Option<String>>(14)?,
             ))
         })
         .map_err(store::fail)?
@@ -405,7 +414,7 @@ pub(crate) fn answer_rows(
                 .collect()
         })
         .map_err(store::fail)?;
-    let mut last_pass: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut pass_rows: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
     let mut rows = Vec::new();
     for (
         answer_no,
@@ -422,11 +431,12 @@ pub(crate) fn answer_rows(
         _,
         source,
         task,
+        error,
     ) in &found
     {
         let pass = pass_day.get(&(*answer_no, item.clone())).copied();
         if pass.is_some() {
-            last_pass.insert(item.clone(), rows.len());
+            pass_rows.entry(item.clone()).or_default().push(rows.len());
         }
         let title = view
             .as_ref()
@@ -460,20 +470,27 @@ pub(crate) fn answer_rows(
             "from": "record",
             "item": item,
             "outcome": outcome,
+            "error": error,
             "source": source,
             "pass": pass,
             "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
     }
-    for (item, at) in last_pass {
-        if let Some(day) = plan
-            .items
-            .get(&item)
-            .filter(|p| p.on_list())
-            .and_then(|p| p.due)
-        {
-            rows[at]["next_day"] = json!(day.to_string());
+    for (item, at) in pass_rows {
+        let Some(found) = plan.items.get(&item).filter(|p| p.on_list()) else {
+            continue;
+        };
+        for row in &at {
+            rows[*row]["needed"] = json!(found.needed);
         }
+        let Some(last) = at.last().copied() else {
+            continue;
+        };
+        if let Some(day) = found.due {
+            rows[last]["next_day"] = json!(day.to_string());
+        }
+        rows[last]["settled"] = json!(found.settled);
+        rows[last]["new_setting"] = json!(found.new_setting_needed);
     }
     let learner_events = found
         .iter()

@@ -831,6 +831,7 @@ fn target_view(
                 .collect::<Vec<_>>()
         );
         value["sureness"] = crate::record::sureness(workspace);
+        value["errors"] = crate::record::errors(workspace, Some(&view_of(map)));
         value["earlier"] = crate::record::earlier(workspace);
         let index = source_index_path(workspace.root());
         if let Ok(files) = crate::retrieval::indexed_files(&index) {

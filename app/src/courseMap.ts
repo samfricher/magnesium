@@ -1,4 +1,4 @@
-import type { CourseMap, EarlierRow, MapEvidence, MapItem, Sureness } from "./types";
+import type { CourseMap, EarlierRow, Errors, MapEvidence, MapItem, Sureness } from "./types";
 
 export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "shown" | "new";
 
@@ -178,6 +178,21 @@ export function surenessRow(row: Sureness): { name: string; words: string } {
   const then = `${row.right} of ${row.parts} right then`;
   const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
   return { name: SAID[row.said], words: `${then}; ${later}` };
+}
+
+export function errorRows(errors: Errors | null | undefined): { key: string; name: string; words: string }[] {
+  if (!errors || errors.slips + errors.gaps === 0) return [];
+  const answers = (n: number) => `${n} ${n === 1 ? "answer" : "answers"}`;
+  const rows = [
+    { key: "slip", name: "Slips", words: answers(errors.slips) },
+    { key: "gap", name: "Gaps", words: answers(errors.gaps) },
+  ];
+  if (errors.unsaid > 0) rows.push({ key: "unsaid", name: "Kind not said", words: answers(errors.unsaid) });
+  return rows;
+}
+
+export function slipLines(errors: Errors | null | undefined): { key: string; name: string; note: string | null; day: string }[] {
+  return (errors?.latest_slips ?? []).map((row, at) => ({ key: `${row.item}-${row.day}-${at}`, name: row.title ?? row.item, note: row.note, day: row.day }));
 }
 
 export function earlierWords(earlier: { total: number; placed: number; unsorted: unknown[] }): string {

@@ -5,7 +5,7 @@ import { useHangs } from "../hangs";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
 import type { Answer, Decision, Mark } from "../types";
-import { firstWords, markWords, passDay, passDaySpoken, passWords, withoutPaths, type PlanDiff } from "../words";
+import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
 import { Line, Rich } from "./Rich";
 
 function Said({ text, className }: { text: string; className: string }) {
@@ -51,7 +51,7 @@ function PassDays({ mark, day }: { mark: Mark; day: number }) {
       data-role="pass-days"
       data-day={day}
     >
-      {[1, 2, 3].map((at) => (
+      {Array.from({ length: passDaysNeeded(mark) }, (_, at) => at + 1).map((at) => (
         <span key={at} className={at < day ? "pass-day earned" : at === day ? (fresh ? "pass-day earned arriving" : "pass-day earned") : "pass-day"} />
       ))}
     </span>

@@ -16,3 +16,11 @@ assert.equal(earlierWords({ total: 1, placed: 0, unsorted: [] }), "1 answer from
 assert.equal(earlierWords({ total: 3, placed: 3, unsorted: [] }), "3 answers from before this record, kept as they were: each names an idea on this map. They count toward no pass.");
 
 console.log("earlier: ok");
+
+const { errorRows, slipLines } = await import("../src/courseMap.ts");
+const errors = { slips: 2, gaps: 1, unsaid: 3, latest_slips: [{ item: "w6.2", title: "Margin of error", note: "dropped a minus sign", day: "2026-12-04" }, { item: "w6.4", title: null, note: null, day: "2026-12-02" }] };
+assert.deepEqual(errorRows(errors).map((row) => [row.key, row.name, row.words]), [["slip", "Slips", "2 answers"], ["gap", "Gaps", "1 answer"], ["unsaid", "Kind not said", "3 answers"]]);
+assert.deepEqual(errorRows({ slips: 1, gaps: 0, unsaid: 0, latest_slips: [] }).map((row) => row.words), ["1 answer", "0 answers"], "a slip is always set against the gaps");
+assert.deepEqual(errorRows({ slips: 0, gaps: 0, unsaid: 4, latest_slips: [] }), [], "with no kind said on any answer there is nothing to show by kind");
+assert.deepEqual(errorRows(null), []);
+assert.deepEqual(slipLines(errors).map((slip) => [slip.name, slip.note, slip.day]), [["Margin of error", "dropped a minus sign", "2026-12-04"], ["w6.4", null, "2026-12-02"]]);

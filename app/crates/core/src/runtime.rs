@@ -83,6 +83,14 @@ pub struct Mark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_day: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needed: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_setting: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record: bool,
@@ -183,6 +191,10 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     paper: text("paper"),
                     pass: row["pass"].as_u64().and_then(|n| u8::try_from(n).ok()),
                     next_day: text("next_day"),
+                    needed: row["needed"].as_u64().and_then(|n| u8::try_from(n).ok()),
+                    settled: row["settled"] == true,
+                    new_setting: row["new_setting"] == true,
+                    error: text("error"),
                     receipt: None,
                     record: row["from"] == "record",
                     corrected: row["corrected"] == true,
@@ -453,6 +465,10 @@ mod tests {
                 paper: None,
                 pass: None,
                 next_day: None,
+                needed: None,
+                settled: false,
+                new_setting: false,
+                error: None,
                 receipt: None,
                 record: false,
                 corrected: false,
@@ -540,6 +556,32 @@ mod tests {
         assert_eq!(marks[0].next_day.as_deref(), Some("2026-12-09"));
         assert_eq!(marks[1].pass, None);
         assert_eq!(marks[1].next_day, None);
+    }
+
+    #[test]
+    fn a_record_row_says_when_an_item_is_settled_and_whether_a_miss_was_a_slip() {
+        let printed = serde_json::json!({"attempts": [
+            {"attempt_id": "a-1:task.d1", "answered_at": "2026-12-06 10:00", "label": "drill one", "mark": "right",
+             "help": "none", "cold": true, "from": "record", "outcome": "pass", "pass": 2, "next_day": "2026-12-09",
+             "needed": 2, "settled": true, "new_setting": false, "error": null},
+            {"attempt_id": "a-2:task.d2", "answered_at": "2026-12-06 10:05", "label": "drill two", "mark": "right",
+             "help": "none", "cold": true, "from": "record", "outcome": "pass", "pass": 1, "next_day": "2026-12-07",
+             "needed": 2, "settled": false, "new_setting": true},
+            {"attempt_id": "a-3:task.d3", "answered_at": "2026-12-06 10:09", "label": "drill three", "mark": "wrong",
+             "help": "none", "cold": false, "from": "record", "outcome": "missed", "error": "slip"}
+        ]})
+        .to_string();
+        let marks = marks_from(&printed).unwrap();
+        assert_eq!(
+            (marks[0].needed, marks[0].settled, marks[0].new_setting),
+            (Some(2), true, false)
+        );
+        assert_eq!(
+            (marks[1].needed, marks[1].settled, marks[1].new_setting),
+            (Some(2), false, true)
+        );
+        assert_eq!(marks[2].error.as_deref(), Some("slip"));
+        assert_eq!(marks[0].error, None);
     }
 
     #[test]

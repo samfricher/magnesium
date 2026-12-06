@@ -1232,10 +1232,16 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     let rows = attempts_listed(&e);
     let mine = rows.iter().find(|r| r["from"] == "record").unwrap();
     assert_eq!(mine["outcome"], "pass", "{mine}");
-    assert!(
-        mine["pass"].is_null() && mine["next_day"].is_null(),
-        "a first pass on an item never missed or practised puts it on no ask-again list: {mine}"
+    assert_eq!(
+        mine["pass"], 1,
+        "a first pass from a blank page is the first pass day: {mine}"
     );
+    assert_eq!(
+        mine["next_day"],
+        (chrono::Local::now().date_naive() + chrono::Duration::days(1)).to_string(),
+        "and the item is due again the next day: {mine}"
+    );
+    assert_eq!(mine["settled"], false, "{mine}");
 }
 
 #[test]
@@ -1300,7 +1306,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "2");
+    assert_eq!(version, "3");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(

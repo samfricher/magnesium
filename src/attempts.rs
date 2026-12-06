@@ -98,9 +98,13 @@ fn render(attempts: &[Value]) -> String {
             facts.push(format!("{seconds} s"));
         }
         if let Some(outcome) = a["outcome"].as_str() {
-            facts.push(match a["pass"].as_u64() {
-                Some(day) => format!("{outcome}, day {day} of 3"),
-                None => outcome.to_owned(),
+            facts.push(match (a["pass"].as_u64(), a["error"].as_str()) {
+                (Some(day), _) => match a["next_day"].as_str() {
+                    Some(next) => format!("{outcome}, pass day {day}, next check {next}"),
+                    None => format!("{outcome}, pass day {day}"),
+                },
+                (None, Some(error)) => format!("{outcome}, a {error}"),
+                (None, None) => outcome.to_owned(),
             });
         }
         if let Some(kind) = a["kind"].as_str() {
