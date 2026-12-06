@@ -760,7 +760,7 @@ fn a_turn_sent_again_for_the_same_message_is_kept_once_and_a_repeated_message_is
     stop(&e, "p1", "Here is drill one: solve it.");
 
     prompt(&e, "p2", "x equals two");
-    let answer = json!({"message": "answer", "answer": {"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "source": "closed"},
+    let answer = json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "source": "closed"}],
                         "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}});
     let first = turn(&e, answer.clone());
     let again = turn(&e, answer.clone());

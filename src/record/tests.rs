@@ -633,7 +633,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "answer", "answer": {"items": [{"item": "b", "mark": "wrong", "note": "halved the width"}], "help": "none"}}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "wrong", "note": "halved the width"}], "help": "none"}]}),
         noon() + DAY + 12 * MINUTE,
     );
     n += 1;
@@ -647,7 +647,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "talk", "answer": {"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}}),
+        json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}]}),
         noon() + DAY + 20 * MINUTE,
     );
     let found = super::evidence::read(&conn, None, noon() + DAY + 30 * MINUTE);
