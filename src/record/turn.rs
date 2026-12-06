@@ -77,6 +77,13 @@ pub(crate) enum Choice {
     Back,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeyHow {
+    Computed,
+    Written,
+}
+
 pub(crate) fn wire<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -129,14 +136,14 @@ pub(crate) struct TurnRequest {
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]
     #[schemars(
-        description = "Your own earlier mark that was wrong, found later: the answer id a turn result gave, the item, and the mark it should have had. Each item of an answer is corrected once, and the runtime decides its outcome again."
+        description = "Your own earlier mark that was wrong, found later or after the learner disputed it: the answer id a turn result gave, the item, and the mark it should have had. The runtime decides its outcome again. The first mark and every correction are kept, and the latest stands."
     )]
     pub(crate) correct: Vec<Correction>,
     #[serde(default)]
     #[schemars(
-        description = "Only from the marker agent, alone: an answer id with no items shows the task and the answer to mark; with items, its own marks for that answer."
+        description = "The learner says a mark of yours is wrong: the item, and the answer id when it is not their latest answer on that item. Send it whether or not you agree. Then look again at what they sent and at your key, and send correct if the mark was wrong."
     )]
-    pub(crate) second_mark: Option<SecondMark>,
+    pub(crate) dispute: Vec<Dispute>,
     #[serde(default)]
     #[schemars(
         description = "true when the learner ends this sitting, such as \"done for now\". Send opening with it."
@@ -203,6 +210,18 @@ pub(crate) struct Correction {
     #[serde(default)]
     #[schemars(description = "For a mark other than right: one line on what broke.")]
     pub(crate) note: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Dispute {
+    #[schemars(description = "The item whose mark the learner disputes.")]
+    pub(crate) item: String,
+    #[serde(default)]
+    #[schemars(
+        description = "The answer id a turn result gave. Leave it out for their latest answer on the item."
+    )]
+    pub(crate) answer: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -299,6 +318,11 @@ pub(crate) struct TaskRecord {
         description = "step_supplied (the task gives a step it tests), as_source (as the material poses it) or new_setting (the source's form with one thing changed)."
     )]
     pub(crate) posed: Posed,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "For a task with a numeric or symbolic final answer, how its key was made before the task was posed: computed (you ran code that worked the answer) or written (you worked it without running code). Leave it out for a task with no such answer."
+    )]
+    pub(crate) key: Option<KeyHow>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -316,25 +340,6 @@ pub(crate) struct Leave {
     pub(crate) holds: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SecondMark {
-    #[schemars(description = "The answer id the turn result named.")]
-    pub(crate) answer: String,
-    #[serde(default)]
-    #[schemars(
-        description = "Your mark for each item of that answer. Leave it out to be shown the task and the answer."
-    )]
-    pub(crate) items: Vec<SecondItem>,
-}
-
-#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SecondItem {
-    pub(crate) item: String,
-    pub(crate) mark: Mark,
-}
-
 pub(crate) fn thread_key(host: &HostContext) -> String {
     format!("{}:{}", host.host_kind, host.host_thread_id)
 }
@@ -343,10 +348,11 @@ fn new_id(prefix: &str) -> Result<String, String> {
     crate::learner::store::new_id(prefix).map_err(|e| e.to_string())
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Said {
     pub(crate) confidence: Option<Sureness>,
     pub(crate) peeked: bool,
+    pub(crate) disputes: Vec<Dispute>,
 }
 
 pub(crate) fn said_in(text: &str) -> Said {
@@ -361,12 +367,21 @@ pub(crate) fn said_in(text: &str) -> Said {
             };
         } else if line.eq_ignore_ascii_case("Source: peeked") {
             said.peeked = true;
+        } else if let Some(rest) = line.strip_prefix("Mark disputed:")
+            && let Some((answer, item)) = rest.trim().split_once(':')
+            && !answer.trim().is_empty()
+            && !item.trim().is_empty()
+        {
+            said.disputes.push(Dispute {
+                item: item.trim().to_owned(),
+                answer: Some(answer.trim().to_owned()),
+            });
         }
     }
     said
 }
 
-fn as_said(answer: &AnswerRecord, said: Said, single: bool) -> AnswerRecord {
+fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
     if answer.kind == AnswerKind::Test {
         return answer.clone();
     }
@@ -465,11 +480,11 @@ pub(crate) fn decide(
             ),
         },
         Some(at) => Outcome {
-            outcome: "awaiting_second",
+            outcome: "pass",
             why: format!("from a blank page, last shown or asked {}", day(at)),
         },
         None => Outcome {
-            outcome: "awaiting_second",
+            outcome: "pass",
             why: "from a blank page, never shown or asked before".into(),
         },
     }
@@ -699,6 +714,14 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
     {
         return Err("turn: a correction names the answer id and the item".into());
     }
+    if request.dispute.iter().any(|d| d.item.trim().is_empty()) {
+        return Err("turn: a disputed mark names the item".into());
+    }
+    if request.dispute.len() > ANSWERS_AT_MOST {
+        return Err(format!(
+            "turn: at most {ANSWERS_AT_MOST} disputed marks in one turn"
+        ));
+    }
     if !request.opening.is_empty() && !request.end_sitting {
         return Err(
             "turn: opening tasks are written with end_sitting, when the learner ends the sitting"
@@ -838,8 +861,16 @@ pub(crate) struct Answered {
     pub(crate) marks: Vec<Marked>,
 }
 
+pub(crate) struct Disputed {
+    pub(crate) answer: String,
+    pub(crate) item: String,
+    pub(crate) mark: String,
+    pub(crate) note: Option<String>,
+}
+
 pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
+    pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
     pub(crate) turn_id: String,
     pub(crate) first: bool,
@@ -985,7 +1016,7 @@ pub(crate) fn write(
     let task_no = open.as_ref().map(|t| t.task_no);
     let single = request.answers.len() == 1;
     for sent in &request.answers {
-        let answer = &as_said(sent, said, single);
+        let answer = &as_said(sent, &said, single);
         let question = question_of(answer).map(str::to_owned).or_else(|| {
             open.as_ref()
                 .filter(|_| single)
@@ -1093,6 +1124,17 @@ pub(crate) fn write(
             cuts.push((leave.item.clone(), target.clone(), holds.map(str::to_owned)));
         }
     }
+    let mut disputed = Vec::new();
+    for dispute in request.dispute.iter().chain(
+        said.disputes
+            .iter()
+            .filter(|d| !amended && !names(&request.dispute, d)),
+    ) {
+        match record_dispute(&tx, dispute, turn_no, now_ms)? {
+            Ok(found) => disputed.push(found),
+            Err(why) => warnings.push(why),
+        }
+    }
     let corrected = request
         .correct
         .iter()
@@ -1123,6 +1165,7 @@ pub(crate) fn write(
     tx.commit().map_err(fail)?;
     Ok(Committed {
         corrected,
+        disputed,
         turn_no,
         turn_id,
         first,
@@ -1162,8 +1205,14 @@ fn write_reply(
         )
         .map_err(fail)?;
         tx.execute(
-            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
-            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
+            "INSERT INTO tasks(turn_no, thread, ref, posed, key) VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![
+                turn_no,
+                thread,
+                task.reference.trim(),
+                wire(&task.posed),
+                task.key.as_ref().map(wire)
+            ],
         )
         .map_err(fail)?;
         let task_no = tx.last_insert_rowid();
@@ -1188,7 +1237,7 @@ fn plan_only(request: &TurnRequest) -> bool {
         && request.answers_only.is_none()
         && request.leave.is_empty()
         && request.correct.is_empty()
-        && request.second_mark.is_none()
+        && request.dispute.is_empty()
         && !request.end_sitting
         && !request.just_checks
         && request.opening.is_empty()
@@ -1214,7 +1263,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
         && request.answers_only.is_none()
         && request.leave.is_empty()
         && request.correct.is_empty()
-        && request.second_mark.is_none()
+        && request.dispute.is_empty()
         && !request.end_sitting
         && !request.just_checks
         && request.opening.is_empty()
@@ -1253,18 +1302,16 @@ fn replay(
         return Ok(None);
     }
     let mut out = json!({"turn": turn_id, "replayed": REPLAYED});
-    let awaiting: Option<String> = conn
+    let answer: Option<String> = conn
         .query_row(
-            "SELECT a.answer_id FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
-              WHERE a.turn_no = ?1 AND i.outcome = 'awaiting_second' LIMIT 1",
+            "SELECT answer_id FROM answers WHERE turn_no = ?1 ORDER BY answer_no LIMIT 1",
             [turn_no],
             |r| r.get(0),
         )
         .optional()
         .map_err(fail)?;
-    if let Some(answer) = awaiting {
+    if let Some(answer) = answer {
         out["answer"] = json!(answer);
-        out["second_marking"] = json!({"answer": answer, "note": facts::second_note()});
     }
     let ended: i64 = conn
         .query_row(
@@ -1343,28 +1390,18 @@ fn apply_correction(
     else {
         return Err(format!("turn: no answer {} to correct", correction.answer));
     };
-    let corrected_turn: Option<Option<i64>> = tx
+    let used: bool = tx
         .query_row(
-            "SELECT corrected_turn FROM marks WHERE answer_no = ?1 AND item = ?2",
+            "SELECT EXISTS(SELECT 1 FROM answer_items WHERE answer_no = ?1 AND item = ?2)",
             params![answer_no, item],
             |r| r.get(0),
         )
-        .optional()
         .map_err(fail)?;
-    match corrected_turn {
-        None => {
-            return Err(format!(
-                "turn: answer {} did not use {item}",
-                correction.answer
-            ));
-        }
-        Some(Some(_)) => {
-            return Err(format!(
-                "turn: {item} in answer {} was corrected once already",
-                correction.answer
-            ));
-        }
-        Some(None) => {}
+    if !used {
+        return Err(format!(
+            "turn: answer {} did not use {item}",
+            correction.answer
+        ));
     }
     let record = AnswerRecord {
         reference: None,
@@ -1377,20 +1414,7 @@ fn apply_correction(
         posed: None,
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
-    let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
-    if outcome.outcome == "awaiting_second" {
-        let second: Option<String> = tx
-            .query_row(
-                "SELECT mark FROM second_marks WHERE answer_no = ?1 AND item = ?2",
-                params![answer_no, item],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(fail)?;
-        if let Some(second) = second {
-            outcome = settled_outcome(&wire(&correction.mark), &second);
-        }
-    }
+    let outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
     let note = correction
         .note
         .as_deref()
@@ -1419,149 +1443,72 @@ fn apply_correction(
     })
 }
 
-fn settled_outcome(mark: &str, second: &str) -> Outcome {
-    if mark == second {
-        Outcome {
-            outcome: "pass",
-            why: "from a blank page; a second marking agreed".to_owned(),
-        }
-    } else {
-        Outcome {
-            outcome: "disputed",
-            why: format!("marked {mark}, a second marking found {second}: no pass"),
-        }
+fn names(list: &[Dispute], other: &Dispute) -> bool {
+    list.iter().any(|d| d.item.trim() == other.item.trim())
+}
+
+fn record_dispute(
+    tx: &Connection,
+    dispute: &Dispute,
+    turn_no: i64,
+    now_ms: i64,
+) -> Result<Result<Disputed, String>, String> {
+    let item = dispute.item.trim();
+    let found: Option<(i64, String, String)> = match dispute
+        .answer
+        .as_deref()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+    {
+        Some(answer) => tx
+            .query_row(
+                "SELECT a.answer_no, a.answer_id, m.mark FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+                  WHERE a.answer_id = ?1 AND m.item = ?2",
+                params![answer, item],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional(),
+        None => tx
+            .query_row(
+                "SELECT a.answer_no, a.answer_id, m.mark FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+                  WHERE m.item = ?1 ORDER BY a.answer_no DESC LIMIT 1",
+                [item],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional(),
     }
+    .map_err(fail)?;
+    let Some((answer_no, answer, mark)) = found else {
+        return Ok(Err(format!(
+            "the disputed mark on {item} was not recorded: no answer marked on it was found"
+        )));
+    };
+    tx.execute(
+        "INSERT INTO disputes(turn_no, answer_no, item, at_ms) VALUES(?1, ?2, ?3, ?4)",
+        params![turn_no, answer_no, item, now_ms],
+    )
+    .map_err(fail)?;
+    let note = tx
+        .query_row(
+            "SELECT coalesce(
+               (SELECT c.note FROM corrections c WHERE c.answer_no = ?1 AND c.item = ?2 ORDER BY c.correction_no DESC LIMIT 1),
+               (SELECT n.text FROM notes n WHERE n.answer_no = ?1 AND n.item = ?2))",
+            params![answer_no, item],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .map_err(fail)?;
+    Ok(Ok(Disputed {
+        answer,
+        item: item.to_owned(),
+        mark,
+        note,
+    }))
 }
 
 pub(crate) const AMENDED: &str =
     "Added to the turn for the learner's latest message, whose reply is not sent yet.";
 
 pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
-
-pub(crate) const PACKET_NOTE: &str = "Mark each item from the task and the answer alone, checking every step and every figure yourself. Then send second_mark once for each entry in answers: its answer id and your marks for its items.";
-
-fn packet(workspace: &Workspace, conn: &Connection, answer: &str) -> Result<Value, String> {
-    let (turn_no, event): (i64, Option<String>) = conn
-        .query_row(
-            "SELECT a.turn_no, t.learner_event FROM answers a JOIN turns t ON t.turn_no = a.turn_no
-              WHERE a.answer_id = ?1",
-            [answer],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()
-        .map_err(fail)?
-        .ok_or_else(|| format!("turn: no answer {answer}"))?;
-    let mut statement = conn
-        .prepare(
-            "SELECT a.answer_id, a.ref, i.item FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-              WHERE a.turn_no = ?1 AND i.outcome = 'awaiting_second' ORDER BY a.answer_no, i.item",
-        )
-        .map_err(fail)?;
-    let waiting = statement
-        .query_map([turn_no], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(fail)?;
-    if waiting.is_empty() {
-        return Ok(
-            json!({"answer": answer, "note": "Nothing in this answer or the message it came in waits for a second marking. Stop."}),
-        );
-    }
-    let event =
-        event.ok_or_else(|| format!("turn: answer {answer} has no learner message kept"))?;
-    let (task, said) = super::search::answer_packet(workspace, &event)?;
-    let view = crate::course_map::record_view(workspace);
-    let title = |id: &str| view.as_ref().and_then(|v| v.items.get(id)).cloned();
-    let mut answers: Vec<Value> = Vec::new();
-    for (id, question, item) in waiting {
-        let item = match title(&item) {
-            Some(title) => json!({"item": item, "title": title}),
-            None => json!({"item": item}),
-        };
-        if let Some(entry) = answers.last_mut().filter(|e| e["answer"] == id) {
-            if let Some(items) = entry["items"].as_array_mut() {
-                items.push(item);
-            }
-            continue;
-        }
-        let mut entry = json!({"answer": id, "items": [item]});
-        if let Some(question) = question {
-            entry["question"] = json!(match title(&question) {
-                Some(title) => format!("{question} ({title})"),
-                None => question,
-            });
-        }
-        answers.push(entry);
-    }
-    Ok(
-        json!({"answer": answer, "task": task, "learner": said, "answers": answers, "note": PACKET_NOTE}),
-    )
-}
-
-pub(crate) fn settle(
-    conn: &mut Connection,
-    second: &SecondMark,
-    now_ms: i64,
-) -> Result<Value, String> {
-    let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
-    let answer_no: i64 = tx
-        .query_row(
-            "SELECT answer_no FROM answers WHERE answer_id = ?1",
-            [&second.answer],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(fail)?
-        .ok_or_else(|| format!("turn: no answer {}", second.answer))?;
-    let mut settled = Vec::new();
-    for item in &second.items {
-        let first: Option<(String, String, Option<i64>)> = tx
-            .query_row(
-                "SELECT mark, outcome, corrected_turn FROM marks WHERE answer_no = ?1 AND item = ?2",
-                params![answer_no, item.item],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(fail)?;
-        let Some((mark, outcome, corrected)) = first else {
-            return Err(format!(
-                "turn: answer {} did not use {}",
-                second.answer, item.item
-            ));
-        };
-        if outcome != "awaiting_second" {
-            settled.push(json!({"item": item.item, "already": outcome}));
-            continue;
-        }
-        tx.execute(
-            "INSERT INTO second_marks(answer_no, item, mark, at_ms) VALUES(?1, ?2, ?3, ?4)",
-            params![answer_no, item.item, wire(&item.mark), now_ms],
-        )
-        .map_err(fail)?;
-        let Outcome { outcome: next, why } = settled_outcome(&mark, &wire(&item.mark));
-        let table = if corrected.is_some() {
-            "corrections"
-        } else {
-            "answer_items"
-        };
-        tx.execute(
-            &format!(
-                "UPDATE {table} SET outcome = ?3, why = ?4 WHERE answer_no = ?1 AND item = ?2"
-            ),
-            params![answer_no, item.item, next, why],
-        )
-        .map_err(fail)?;
-        settled.push(json!({"item": item.item, "outcome": next}));
-    }
-    tx.commit().map_err(fail)?;
-    Ok(json!({"answer": second.answer, "settled": settled}))
-}
 
 fn mark_handled(learner: &LearnerStore, host: &HostContext, turn_id: &str, captured: &Captured) {
     let Some(event) = captured.event.as_deref() else {
@@ -1603,24 +1550,6 @@ pub(crate) fn commit(
     }
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;
-    if let Some(second) = &request.second_mark {
-        let alone = request.answers.is_empty()
-            && request.reply.is_none()
-            && request.leave.is_empty()
-            && request.correct.is_empty()
-            && !request.end_sitting
-            && !request.just_checks
-            && request.answers_only.is_none()
-            && request.learner_text.is_none()
-            && request.ticket.is_none();
-        if !alone {
-            return Err("turn: a second marking is sent alone, by the marker agent".into());
-        }
-        if second.items.is_empty() {
-            return packet(workspace, &conn, second.answer.trim());
-        }
-        return settle(&mut conn, second, now_ms);
-    }
     let view = crate::course_map::record_view(workspace);
     let targets = view
         .as_ref()
@@ -1703,7 +1632,7 @@ pub(crate) fn commit(
             )),
         }
     }
-    let mut out = facts::result(&conn, view.as_ref(), &thread, &committed, &request, now_ms);
+    let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
         && let Some(words) = super::open_task_words(workspace, &conn)

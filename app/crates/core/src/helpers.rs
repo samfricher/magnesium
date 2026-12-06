@@ -11,9 +11,7 @@ use serde_json::{json, Value};
 use crate::agent::Payment;
 use crate::{claude, paths};
 
-const MARKER: &str = include_str!("../../../../claude-plugin/agents/marker.md");
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
-const MARK_LIMIT: Duration = Duration::from_secs(10 * 60);
 const PLAN_LIMIT: Duration = Duration::from_secs(60 * 60);
 pub const PLANNER_FROM: &str = "magnesium:planner";
 
@@ -126,20 +124,6 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
     args
 }
 
-pub fn marker_args(helpers: &Helpers) -> Vec<String> {
-    helper_args(
-        helpers,
-        MARKER,
-        "",
-        &[
-            "mcp__magnesium__turn".to_owned(),
-            "mcp__magnesium__search_sources".to_owned(),
-            "mcp__magnesium__sources".to_owned(),
-            "mcp__magnesium__course_map".to_owned(),
-        ],
-    )
-}
-
 pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
     let root = helpers.root.display();
     let mut allowed = vec![format!("Read(/{root}/**)")];
@@ -241,27 +225,12 @@ fn run(
 
 impl Helpers {
     pub fn after_turn(&self, result: &Value, deliver: Deliver) {
-        if let Some(answer) = result["second_marking"]["answer"].as_str() {
-            self.mark(answer.to_owned());
-        }
         let planning = &result["planning"];
         if let (Some(target), Some(brief)) =
             (planning["target"].as_str(), planning["brief"].as_str())
         {
             self.plan(target, brief.to_owned(), deliver);
         }
-    }
-
-    fn mark(&self, answer: String) {
-        let helpers = self.clone();
-        thread::spawn(move || {
-            (helpers.trace)(&format!("second marking of {answer} started"));
-            let outcome = run(&helpers, marker_args(&helpers), &answer, MARK_LIMIT);
-            match outcome {
-                Ok(_) => (helpers.trace)(&format!("second marking of {answer} ended")),
-                Err(why) => (helpers.trace)(&format!("second marking of {answer} failed: {why}")),
-            }
-        });
     }
 
     fn plan(&self, target: &str, brief: String, deliver: Deliver) {
@@ -327,14 +296,13 @@ mod tests {
     }
 
     #[test]
-    fn the_second_marker_runs_with_turn_and_the_course_lookups_only() {
-        let args = marker_args(&helpers("/study", "/study/stats"));
-        assert_eq!(after(&args, "--tools"), "");
-        assert_eq!(
-            after(&args, "--allowedTools"),
-            "mcp__magnesium__turn,mcp__magnesium__search_sources,mcp__magnesium__sources,mcp__magnesium__course_map"
-        );
-        assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's second marker."));
+    fn a_helper_run_is_refused_the_recording_tools_and_the_runtimes_own_files() {
+        let args = planner_args(&helpers("/study", "/study/stats"), "test-2");
+        let refused = after(&args, "--disallowedTools");
+        for tool in crate::direct::REFUSED_TOOLS {
+            assert!(refused.contains(tool), "{tool}: {refused}");
+        }
+        assert!(refused.contains("Write(//study/.magnesium/**)"));
         assert_eq!(after(&args, "--setting-sources"), "");
         assert_eq!(after(&args, "--model"), "sonnet");
         assert_eq!(after(&args, "--effort"), "medium");
@@ -348,7 +316,6 @@ mod tests {
             server["mcpServers"]["magnesium"]["env"]["MAGNESIUM_SESSION"],
             "on"
         );
-        assert!(after(&args, "--disallowedTools").contains("Write(//study/.magnesium/**)"));
     }
 
     #[test]

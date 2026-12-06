@@ -12,8 +12,6 @@ pub(crate) struct ItemEvidence {
     pub(crate) practised: usize,
     pub(crate) helped: usize,
     pub(crate) missed: usize,
-    pub(crate) awaiting: usize,
-    pub(crate) disputed: usize,
     pub(crate) shown: usize,
     pub(crate) tests: Vec<(String, String, i64)>,
     pub(crate) first_ms: Option<i64>,
@@ -84,8 +82,6 @@ pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) ->
             "practised" => entry.practised += 1,
             "helped" => entry.helped += 1,
             "missed" => entry.missed += 1,
-            "awaiting_second" => entry.awaiting += 1,
-            "disputed" => entry.disputed += 1,
             _ => {}
         }
     }

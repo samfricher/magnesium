@@ -535,8 +535,6 @@ impl Evidence {
             "practised": d.practised,
             "helped": d.helped,
             "missed": d.missed,
-            "awaiting_second": d.awaiting,
-            "disputed": d.disputed,
             "shown": d.shown,
             "tests": d.tests.iter().map(|(test, mark, at)| json!({"test": test, "mark": mark, "day": day(Some(*at))})).collect::<Vec<_>>(),
             "first_day": day(d.first_ms),

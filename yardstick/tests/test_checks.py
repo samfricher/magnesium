@@ -7,6 +7,7 @@ import adapter
 import check_coverage
 import check_evidence
 import check_scenes
+import check_use
 from common import HERE, Fixture, mentions, spread, table
 
 
@@ -29,6 +30,38 @@ class Evidence(unittest.TestCase):
         before = [a for a in attempts if check_evidence.matches(a, item["record_tags"]) and a["answered_at"] < fixture.test_at]
         clean = [a for a in before if a["mark"] == "right" and a["help"] == "none" and a["cold"]]
         self.assertEqual((len(before), len(clean)), (5, 0))
+
+
+class Use(unittest.TestCase):
+    def test_the_share_of_marks_later_corrected_is_counted_from_a_record(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "record.sqlite"
+            db = sqlite3.connect(record)
+            db.executescript("""
+                CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, kind TEXT);
+                CREATE TABLE answer_items(answer_no INTEGER, item TEXT, mark TEXT);
+                CREATE TABLE corrections(correction_no INTEGER PRIMARY KEY, answer_no INTEGER, item TEXT, mark TEXT);
+                CREATE TABLE disputes(dispute_no INTEGER PRIMARY KEY, answer_no INTEGER, item TEXT);
+                CREATE VIEW marks AS SELECT i.answer_no, i.item, coalesce(c.mark, i.mark) AS mark FROM answer_items i
+                  LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
+                   AND c.correction_no = (SELECT max(correction_no) FROM corrections d WHERE d.answer_no = i.answer_no AND d.item = i.item);
+                INSERT INTO answers VALUES (1, 'practice'), (2, 'practice'), (3, 'test');
+                INSERT INTO answer_items VALUES (1, 'a', 'wrong'), (1, 'b', 'right'), (2, 'a', 'right'), (2, 'c', 'partly'), (3, 'a', 'wrong');
+                INSERT INTO disputes(answer_no, item) VALUES (1, 'a'), (2, 'c');
+                INSERT INTO corrections(answer_no, item, mark) VALUES (1, 'a', 'partly'), (1, 'a', 'right'), (2, 'a', 'wrong');
+            """)
+            db.commit()
+            db.close()
+            kinds = check_use.marking(record)
+        self.assertEqual(kinds["practice"]["marks"], 4)
+        self.assertEqual(kinds["practice"]["disputed"], 2)
+        self.assertEqual(kinds["practice"]["corrected"], 2)
+        self.assertEqual(kinds["practice"]["disputed_then_corrected"], 1)
+        self.assertEqual(kinds["practice"]["changes"], {"wrong to right": 1, "right to wrong": 1})
+        self.assertEqual(kinds["test"], {"marks": 1, "disputed": 0, "corrected": 0, "disputed_then_corrected": 0, "changes": {}})
+        self.assertEqual(check_use.share(2, 4), "50.0%")
+        self.assertEqual(check_use.share(0, 0), "none marked")
 
 
 class Coverage(unittest.TestCase):

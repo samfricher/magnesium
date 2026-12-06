@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { isHelp, opening, splitAttached, splitConfidence, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { isHelp, opening, splitAttached, splitConfidence, splitQuote, withoutDispute, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { useHangs } from "../hangs";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
@@ -58,7 +58,7 @@ function PassDays({ mark, day }: { mark: Mark; day: number }) {
   );
 }
 
-function Marks({ marks }: { marks: Mark[] }) {
+function Marks({ marks, onDispute }: { marks: Mark[]; onDispute?: (mark: Mark) => void }) {
   return (
     <>
       {marks.map((mark) => {
@@ -69,6 +69,12 @@ function Marks({ marks }: { marks: Mark[] }) {
           <p key={mark.id} className="record mark" data-mark={mark.mark}>
             {day !== null && <PassDays mark={mark} day={day} />}
             {markWords(mark)}
+            {mark.corrected && <span className="record-corrected"> Corrected.</span>}
+            {onDispute && mark.record && (
+              <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
+                Disagree
+              </button>
+            )}
             {spoken && <span className="visually-hidden"> {spoken}</span>}
             {pass && <span className="record-pass"> {pass}</span>}
             {pass && mark.receipt && (
@@ -141,13 +147,13 @@ export function PlanChange({ change, brief, planKey }: { change: PlanDiff; brief
   );
 }
 
-function Learner({ turn, showQuestion }: { turn: LessonTurn; showQuestion: boolean }) {
+function Learner({ turn, showQuestion, onDispute }: { turn: LessonTurn; showQuestion: boolean; onDispute?: (mark: Mark) => void }) {
   const text = turn.learner;
   if (text.trim() === "") return null;
   if (turn.said === "opening" || opening(text)) return null;
   const quoted = splitQuote(text);
   const attached = splitAttached(quoted.text);
-  const { text: words, confidence } = splitConfidence(attached.text);
+  const { text: words, confidence } = splitConfidence(withoutDispute(attached.text));
   const marks = turn.marks ?? [];
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
@@ -161,7 +167,7 @@ function Learner({ turn, showQuestion }: { turn: LessonTurn; showQuestion: boole
       {words.trim() !== "" && <Said text={words} className={`you talk${quiet ? (turn.pick ? " pick" : " help") : ""}`} />}
       {confidence && <span className="said-sure">{confidence.toLowerCase()}</span>}
       <Sent files={attached.files} working={attached.working} />
-      <Marks marks={marks} />
+      <Marks marks={marks} onDispute={onDispute} />
     </>
   );
 }
@@ -181,15 +187,16 @@ type TurnProps = {
   planKey: string | null;
   onSource: (source: SourceRef, from?: HTMLElement) => void;
   onNote: (text: string) => void;
+  onDispute?: (mark: Mark) => void;
   waiting?: boolean;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, settled, planKey, onSource, onNote, waiting }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, settled, planKey, onSource, onNote, onDispute, waiting }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
-      <Learner turn={turn} showQuestion={showQuestion} />
+      <Learner turn={turn} showQuestion={showQuestion} onDispute={onDispute} />
       {waiting && (
         <p className="record quiet" data-role="held">
           goes when the tutor finishes

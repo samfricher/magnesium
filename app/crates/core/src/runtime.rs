@@ -84,6 +84,10 @@ pub struct Mark {
     pub next_day: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub record: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub corrected: bool,
 }
 
 pub fn passes_from(progress: &Value) -> HashMap<String, u8> {
@@ -180,6 +184,8 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     pass: row["pass"].as_u64().and_then(|n| u8::try_from(n).ok()),
                     next_day: text("next_day"),
                     receipt: None,
+                    record: row["from"] == "record",
+                    corrected: row["corrected"] == true,
                 })
             })
             .collect(),
@@ -426,6 +432,8 @@ mod tests {
                 pass: None,
                 next_day: None,
                 receipt: None,
+                record: false,
+                corrected: false,
             }
         );
         assert_eq!(

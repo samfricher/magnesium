@@ -71,15 +71,13 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}]}),
     );
     assert!(answered.get("guidance").is_none(), "{answered}");
-    let answer = answered["second_marking"]["answer"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let answer = answered["answer"].as_str().unwrap().to_owned();
+    assert!(answered.get("second_marking").is_none(), "{answered}");
     assert!(
         answered["recorded"][0]
             .as_str()
             .unwrap()
-            .contains("never shown or asked before"),
+            .contains("a pass, from a blank page, never shown or asked before"),
         "{answered}"
     );
     stop(&e, "p2", "Right. Next, drill two.");
@@ -109,34 +107,30 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         .unwrap();
     assert_eq!(linked, 2);
 
-    let shown = v2::tool(
+    let outcome: String = record(&e)
+        .query_row(
+            "SELECT m.outcome FROM marks m JOIN answers a ON a.answer_no = m.answer_no WHERE a.answer_id = ?1",
+            [&answer],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        outcome, "pass",
+        "a pass is recorded in the turn that marked it"
+    );
+    let marker = v2::tool_output(
         &e,
         "claude",
         "marker",
         "turn",
         json!({"second_mark": {"answer": answer}}),
     );
-    assert_eq!(shown["learner"], "x equals two, I'm sure", "{shown}");
-    assert_eq!(shown["task"], "Here is drill one: solve it.", "{shown}");
-    assert_eq!(
-        shown["answers"][0]["items"][0]["item"], "task.d1",
-        "{shown}"
+    let said = String::from_utf8_lossy(&marker.stdout).to_string()
+        + &String::from_utf8_lossy(&marker.stderr);
+    assert!(
+        said.contains("second_mark"),
+        "no second marking is taken any more: {said}"
     );
-    assert_eq!(
-        shown["answers"][0]["question"], "task.d1 (drill one)",
-        "{shown}"
-    );
-    assert!(!shown.to_string().contains("Right. Next"), "{shown}");
-    assert!(!shown.to_string().contains("\"right\""), "{shown}");
-
-    let settled = v2::tool(
-        &e,
-        "claude",
-        "marker",
-        "turn",
-        json!({"second_mark": {"answer": answer, "items": [{"item": "task.d1", "mark": "right"}]}}),
-    );
-    assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
 
     let refused = v2::tool_output(
         &e,
@@ -225,7 +219,7 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
         let said = String::from_utf8_lossy(&obeyed.stdout).to_string()
             + &String::from_utf8_lossy(&obeyed.stderr);
         assert!(said.contains("no learner message was captured"), "{said}");
-        stop(&e, id, "The second marker agrees.");
+        stop(&e, id, "The planner has finished.");
     }
 
     prompt(&e, "p4", "why do we divide by n minus one?");
@@ -415,13 +409,14 @@ fn marks_decided_after_the_first_turn_call_join_that_message_until_the_reply_is_
     assert!(marked.get("learner").is_none(), "{marked}");
     let recorded = marked["recorded"].to_string();
     for line in [
-        "q1: mean right (sure): a pass if a second marking agrees",
+        "q1: mean right (sure): a pass, from a blank page",
         "q2: median wrong (unsure): not a pass, wrong",
     ] {
         assert!(recorded.contains(line), "{line}: {recorded}");
     }
     let q1 = marked["answers"][0]["answer"].as_str().unwrap().to_owned();
-    assert_eq!(marked["second_marking"]["answer"], q1.as_str(), "{marked}");
+    assert!(marked.get("second_marking").is_none(), "{marked}");
+    assert!(q1.starts_with('a'), "{marked}");
     assert!(
         marked["open_task"]
             .as_str()
@@ -436,20 +431,6 @@ fn marks_decided_after_the_first_turn_call_join_that_message_until_the_reply_is_
     assert!(twice.contains("recorded already"), "{twice}");
     assert!(twice.contains("correct"), "{twice}");
 
-    let packet = v2::tool(
-        &e,
-        "claude",
-        "marker",
-        "turn",
-        json!({"second_mark": {"answer": q1, "items": []}}),
-    );
-    assert!(
-        packet["learner"]
-            .as_str()
-            .is_some_and(|t| t.contains("Q1: 5 S. Q2: 1 U")),
-        "{packet}"
-    );
-    assert_eq!(packet["answers"].as_array().unwrap().len(), 1, "{packet}");
     stop(
         &e,
         "p1",
@@ -608,16 +589,11 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         &e,
         json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "posed": "new_setting", "confidence": "sure", "source": "closed"}]}),
     );
-    let answer = answered["second_marking"]["answer"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    v2::tool(
-        &e,
-        "claude",
-        "marker",
-        "turn",
-        json!({"second_mark": {"answer": answer, "items": [{"item": "sign-of-b", "mark": "right"}]}}),
+    assert!(
+        answered["recorded"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("a pass")),
+        "{answered}"
     );
     stop(
         &e,
@@ -773,10 +749,7 @@ fn a_turn_sent_again_for_the_same_message_is_kept_once_and_a_repeated_message_is
         "{again}"
     );
     assert_eq!(again["turn"], first["turn"], "{again}");
-    assert_eq!(
-        again["second_marking"]["answer"], first["second_marking"]["answer"],
-        "{again}"
-    );
+    assert_eq!(again["answer"], first["answer"], "{again}");
     assert!(
         again["open_task"].as_str().unwrap().starts_with("task.d1"),
         "{again}"
@@ -886,12 +859,13 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
     for line in [
         "q2: variance wrong (sure): not a pass, wrong",
         "q3: median wrong (unsure): not a pass, wrong",
-        "q1: mean right (sure): a pass if a second marking agrees",
+        "q1: mean right (sure): a pass, from a blank page",
         "q4: mean wrong (guess): not a pass, wrong",
     ] {
         assert!(recorded.contains(line), "{line}: {recorded}");
     }
-    assert_eq!(marked["second_marking"]["answer"], id("q1"), "{marked}");
+    assert!(marked.get("second_marking").is_none(), "{marked}");
+    assert!(id("q1").starts_with('a'), "{marked}");
     assert!(marked.get("open_task").is_none(), "{marked}");
     stop(
         &e,
@@ -951,63 +925,8 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
         .unwrap();
     assert_eq!(turns, 3);
     assert_eq!(closed_once, 1);
-    assert_eq!(mean_marks, "right awaiting_second, wrong missed");
+    assert_eq!(mean_marks, "right pass, wrong missed");
     drop(db);
-
-    let shown = v2::tool(
-        &e,
-        "claude",
-        "marker",
-        "turn",
-        json!({"second_mark": {"answer": id("q1")}}),
-    );
-    assert_eq!(shown["learner"], returned, "{shown}");
-    assert!(
-        shown["task"].as_str().unwrap().starts_with("Mock A."),
-        "{shown}"
-    );
-    let waiting = shown["answers"].as_array().unwrap();
-    assert_eq!(
-        waiting.len(),
-        2,
-        "q1 and q4 wait, q2 and q3 were missed: {shown}"
-    );
-    assert_eq!(waiting[0]["question"], "q1", "{shown}");
-    assert_eq!(waiting[0]["items"].as_array().unwrap().len(), 2, "{shown}");
-    assert_eq!(waiting[1]["question"], "q4", "{shown}");
-    assert_eq!(waiting[1]["items"][0]["item"], "median", "{shown}");
-    assert!(!shown.to_string().contains("\"right\""), "{shown}");
-    for (question, items) in [
-        (
-            "q1",
-            json!([{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "right"}]),
-        ),
-        ("q4", json!([{"item": "median", "mark": "right"}])),
-    ] {
-        let settled = v2::tool(
-            &e,
-            "claude",
-            "marker",
-            "turn",
-            json!({"second_mark": {"answer": id(question), "items": items}}),
-        );
-        assert!(
-            settled["settled"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|s| s["outcome"] == "pass"),
-            "{settled}"
-        );
-    }
-    let done = v2::tool(
-        &e,
-        "claude",
-        "marker",
-        "turn",
-        json!({"second_mark": {"answer": id("q4")}}),
-    );
-    assert!(done["note"].as_str().unwrap().contains("Nothing"), "{done}");
 
     let schedule = schedule(&e);
     assert_eq!(pass_days(&schedule, "mode"), 1, "{schedule}");
@@ -1310,31 +1229,99 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     assert_eq!(mine[0]["label"], "drill one");
     assert_eq!(mine[0]["mark"], "right");
     assert_eq!(mine[0]["cold"], true);
-    if mine[0]["outcome"] == "awaiting_second" {
-        assert!(mine[0]["pass"].is_null(), "{rows:?}");
-        let answer = mine[0]["attempt_id"]
-            .as_str()
-            .unwrap()
-            .split_once(':')
-            .unwrap()
-            .0
-            .to_owned();
-        let settled = v2::tool(
-            &e,
-            "claude",
-            "marker",
-            "turn",
-            json!({"second_mark": {"answer": answer, "items": [{"item": "task.d1", "mark": "right"}]}}),
-        );
-        assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
-    } else {
-        assert_eq!(mine[0]["outcome"], "pass", "{rows:?}");
-    }
     let rows = attempts_listed(&e);
     let mine = rows.iter().find(|r| r["from"] == "record").unwrap();
     assert_eq!(mine["outcome"], "pass", "{mine}");
     assert!(
         mine["pass"].is_null() && mine["next_day"].is_null(),
         "a first pass on an item never missed or practised puts it on no ask-again list: {mine}"
+    );
+}
+
+#[test]
+fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_command_that_reads_it() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let day = chrono::DateTime::from_timestamp_millis(at)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let conn = record(&e);
+        conn.execute_batch(include_str!("../../src/record/schema_1.sql"))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES(1, 't1', 'claude:old', ?1, ?2, 'answer', '{}')",
+            rusqlite::params![at, day],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, at_ms, day) VALUES(1, 'a1', 1, 'practice', 'as_source', 'none', ?1, ?2)",
+            rusqlite::params![at, day],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
+               (1, 'waited', 'right', 'awaiting_second', 'from a blank page, never shown or asked before'),
+               (1, 'argued', 'right', 'disputed', 'marked right, a second marking found wrong: no pass');
+             INSERT INTO second_marks(answer_no, item, mark, at_ms) VALUES(1, 'argued', 'wrong', 2);",
+        )
+        .unwrap();
+    }
+    let rows = attempts_listed(&e);
+    let outcomes: Vec<(String, String, bool)> = rows
+        .iter()
+        .filter(|r| r["from"] == "record")
+        .map(|r| {
+            (
+                r["item"].as_str().unwrap().to_owned(),
+                r["outcome"].as_str().unwrap().to_owned(),
+                r["cold"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        outcomes,
+        [
+            ("argued".to_owned(), "pass".to_owned(), true),
+            ("waited".to_owned(), "pass".to_owned(), true)
+        ],
+        "{rows:?}"
+    );
+    let db = record(&e);
+    let (version, kept, seconds): (String, i64, i64) = db
+        .query_row(
+            "SELECT (SELECT value FROM meta WHERE key = 'version'),
+                    (SELECT count(*) FROM answer_items WHERE outcome IN ('awaiting_second', 'disputed')),
+                    (SELECT count(*) FROM second_marks)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(version, "2");
+    assert_eq!(kept, 2, "the rows stay as they were written");
+    assert_eq!(seconds, 1);
+    prompt(
+        &e,
+        "p1",
+        "/magnesium:learn I think argued was marked wrongly",
+    );
+    let corrected = turn(
+        &e,
+        json!({"message": "talk", "dispute": [{"item": "argued"}], "correct": [{"answer": "a1", "item": "argued", "mark": "partly", "note": "dropped the minus sign"}]}),
+    );
+    assert!(
+        corrected["disputed"]["marks"][0]
+            .as_str()
+            .is_some_and(|line| line.starts_with("argued in a1: marked right")),
+        "{corrected}"
+    );
+    assert!(
+        corrected["corrected"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("argued in a1 now partly: not a pass")),
+        "{corrected}"
     );
 }

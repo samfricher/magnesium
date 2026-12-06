@@ -185,6 +185,13 @@ class Today:
         value = self.cli_json(place, "attempts", "--json")
         return (value or {}).get("attempts", [])
 
+    def record_for_counts(self, place: Place) -> Path | None:
+        path = place.folder / ".magnesium" / "record.sqlite"
+        if not path.is_file():
+            return None
+        self.cli(place, "attempts", "--json")
+        return path
+
     def progress(self, place: Place) -> dict:
         return self.cli_json(place, "progress", "--json") or {}
 
@@ -774,22 +781,7 @@ class TurnAdapter(Today):
                 await channel.call("turn", request, marked=bool(step.get("attempt")))
                 self.hook(place, "stop", conversation, prompt_id=prompt_id, stop_hook_active=False, last_assistant_message=step["tutor"])
                 turns.append(turn)
-        await self._second_marks(place)
         return turns
-
-    async def _second_marks(self, place: Place) -> None:
-        with closing(sqlite3.connect(self.record_path(place))) as db:
-            waiting = db.execute(
-                "SELECT a.answer_id, i.item, i.mark FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no "
-                "WHERE i.outcome = 'awaiting_second' ORDER BY a.answer_no, i.item").fetchall()
-        answers: dict[str, list[dict]] = {}
-        for answer, item, mark in waiting:
-            answers.setdefault(answer, []).append({"item": item, "mark": mark})
-        if not answers:
-            return
-        async with self.channel(place, "marker") as marker:
-            for answer, items in answers.items():
-                await marker.call("turn", {"second_mark": {"answer": answer, "items": items}})
 
 
 ADAPTERS = {"today": Today, "turn": TurnAdapter}

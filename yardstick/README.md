@@ -1,6 +1,6 @@
 # Yardstick
 
-The yardstick measures Magnesium with six checks. It runs on the code as it is today, so every later change can be judged by the same numbers.
+The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers.
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
 
@@ -20,6 +20,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `scenes` | Seven short lessons from real sessions, three runs each. Does the tutor do the right thing? | yes |
 | `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
 | `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
+| `use` | Counts from real use, read from a copy of a record: the marks made, the marks the learner disputed, and the share the tutor later corrected. | no |
 
 Examples, from the repository root:
 
@@ -32,6 +33,7 @@ python3 yardstick/run.py scenes --fixture yardstick/dummy/course --binary target
 python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary target/release/magnesium --judge
 python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
+python3 yardstick/run.py use --folder <a copy of a study folder> --binary target/release/magnesium
 ```
 
 ## What each check prints
@@ -58,6 +60,8 @@ With `--judge` it also marks the plan's schedule block by block, by the codebook
 - `log+facts`: the log tools and the facts together.
 
 A second model judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
+
+**Use.** One row for practice answers and one for real-test marks: how many marks the record holds (a mark is one item of one answer), how many the learner disputed, how many the tutor later corrected, that share, how many were corrected after a dispute, and what the corrections changed (such as "2 wrong to right"). Nobody marks an answer a second time, so this share is the measure of whether a second marking is worth building. `--folder` counts a study folder directly: it is copied first, and only the copy is opened.
 
 ## Live runs
 

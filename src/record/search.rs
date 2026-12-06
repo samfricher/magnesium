@@ -42,7 +42,7 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.second_marks, record.notes, record.choices."
+        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices."
     )]
     pub(crate) sql: Option<String>,
 }
@@ -191,34 +191,6 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         );
     }
     Ok(out)
-}
-
-pub(super) fn answer_packet(
-    workspace: &Workspace,
-    event: &str,
-) -> Result<(Option<String>, String), String> {
-    let conn = open_log(workspace)?;
-    let (at, thread, said): (i64, String, String) = conn
-        .query_row(
-            "SELECT event_no, host_thread_id, text FROM learning_events WHERE event_id = ?1",
-            [event],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(fail)?
-        .ok_or_else(|| format!("record: no event {event}"))?;
-    let task: Option<String> = conn
-        .query_row(
-            "SELECT text FROM learning_events
-              WHERE host_thread_id = ?1 AND event_no < ?2 AND speaker = 'tutor' AND kind IN ('message', 'delivery')
-              ORDER BY event_no DESC LIMIT 1",
-            rusqlite::params![thread, at],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(fail)?;
-    let cut = |text: String| text.chars().take(TEXT_CHARS).collect::<String>();
-    Ok((task.map(cut), cut(said)))
 }
 
 pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {

@@ -67,14 +67,13 @@ if args[:2] == ["auth", "status"]:
 def helper_run():
     prompt = sys.stdin.read()
     system = flag_value("--system-prompt")
-    role = "marker" if system.startswith("You are Magnesium's second marker") else (
-        "planner" if system.startswith("You are Magnesium's planning run") else "other")
+    role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
     log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
     if role == "planner":
         target = re.search(r"Target: (\S+)", prompt)
         said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
     else:
-        said = "Second marking sent. It needs no message to the learner: end this turn without one."
+        said = "Done."
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
     sys.exit(0)
 
@@ -435,6 +434,12 @@ def reply_for(learner, state):
         return "Your plan is ready. How many hours a day can you study?", False
     if SCRIPT:
         return scripted(learner)
+    found = re.search(r"^Mark disputed: ([^:\s]+):(\S+)$", learner, re.M)
+    if found:
+        if "STANDS" in learner:
+            return "I looked again and the mark stands." + fence({"message": "talk"}), False
+        return "You are right, and I marked it wrongly. I have corrected the mark." + fence({
+            "message": "talk", "correct": [{"answer": found.group(1), "item": found.group(2), "mark": "right"}]}), False
     for found in re.findall(r"- (m\d+): ", state):
         memory_ids.append(found)
     found = re.search(r"^Study plan: (Study/[^:\n]+/plan\.md): ", state, re.M)
