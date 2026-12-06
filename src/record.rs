@@ -1,3 +1,4 @@
+mod evidence;
 mod facts;
 mod schedule;
 mod search;
@@ -15,8 +16,18 @@ use serde_json::{Value, json};
 use crate::learner::HostContext;
 use crate::workspace::Workspace;
 
+pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
 pub(crate) use search::RecordRequest;
 pub(crate) use turn::{TurnRequest, thread_key};
+
+pub(crate) fn evidence(
+    workspace: &Workspace,
+    view: Option<&crate::course_map::RecordView>,
+    now_ms: i64,
+) -> Option<RecordEvidence> {
+    let conn = store::open_read(workspace).ok()??;
+    Some(evidence::read(&conn, view, now_ms))
+}
 
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
     Workspace::discover(cwd)
@@ -138,6 +149,7 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         "learning_on": true,
         "steps": [],
         "open_task": open_task,
+        "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::learner::store::now_ms())),
     }))
 }
 

@@ -582,6 +582,8 @@ export function demoCore(): Core {
     addPastedText: async (): Promise<Added> => ({ saved: ["Study/materials/Pasted text 10.41.txt"], keys: 0, lines: ["Kept the pasted text with the material."] }),
     materialList: async () => ({ names: materialNames, files: materialNames.length + 4, keys: 1 }),
     marks: async () => [...keptMarks(), ...marks],
+    courseMap: async () => null,
+    answersOnly: async () => has("answers-only"),
     onDrop: async () => () => {},
     source: async (path): Promise<Source> => {
       if (/key|solution/i.test(path)) throw new Error("That looks like an answer key, so the window does not open it.");
@@ -798,6 +800,7 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "upgrade":
       return actions.goWorkspace(FOLDER);
     case "session-earlier":
+    case "answers-only":
       actions.openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
       return wait(300);
     case "tabs":

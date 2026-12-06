@@ -642,6 +642,20 @@ impl Manager {
         Ok(plan)
     }
 
+    pub fn course_map_at(
+        &self,
+        folder: Option<&Path>,
+        target: Option<&str>,
+    ) -> AgentResult<Option<serde_json::Value>> {
+        Ok(runtime::course_map(&self.at(folder)?, target))
+    }
+
+    pub fn answers_only_at(&self, folder: Option<&Path>) -> AgentResult<bool> {
+        Ok(runtime::lesson(&self.at(folder)?, None)
+            .flatten()
+            .is_some_and(|lesson| lesson.answers_only))
+    }
+
     pub fn marks(&self) -> AgentResult<Option<Vec<runtime::Mark>>> {
         self.marks_at(None)
     }
@@ -1472,6 +1486,22 @@ fn settle(
             }
             *told = Some(task);
         };
+        let wished: Mutex<Option<bool>> = Mutex::new(None);
+        let read_wish = |lesson: &Option<Option<runtime::Lesson>>| {
+            let Some(Some(lesson)) = lesson else {
+                return;
+            };
+            let mut wished = lock(&wished);
+            if *wished == Some(lesson.answers_only) {
+                return;
+            }
+            *wished = Some(lesson.answers_only);
+            if lock(&settling.watch).seq == seq && live() {
+                out(AgentEvent::AnswersOnly {
+                    on: lesson.answers_only,
+                });
+            }
+        };
         let stepped: Mutex<Option<Option<Option<StepBegun>>>> = Mutex::new(None);
         let read_step = |lesson: &Option<Option<runtime::Lesson>>, moved_on: bool| {
             let Some((store, session, ms)) = &turn else {
@@ -1503,6 +1533,7 @@ fn settle(
         };
         let (lesson, moved_on) = read_lesson();
         read_task(&told, &lesson);
+        read_wish(&lesson);
         read_step(&lesson, moved_on);
         let mut closed: Option<Vec<String>> = None;
         let read_closing = |closed: &mut Option<Vec<String>>| {
@@ -1580,6 +1611,7 @@ fn settle(
             let (lesson, moved_on) = read_lesson();
             if !moved_on && lesson.is_some() {
                 read_task(&told, &lesson);
+                read_wish(&lesson);
                 read_step(&lesson, false);
             }
         }

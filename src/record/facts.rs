@@ -252,7 +252,7 @@ pub(crate) fn open_task(conn: &Connection) -> Option<String> {
     Some(format!("{reference} ({}), posed {posed}", items.join(", ")))
 }
 
-fn answers_only(conn: &Connection, since: i64) -> bool {
+pub(crate) fn answers_only(conn: &Connection, since: i64) -> bool {
     conn.query_row(
         "SELECT state FROM wishes WHERE wish = 'answers_only' AND at_ms >= ?1 ORDER BY wish_no DESC LIMIT 1",
         [since],

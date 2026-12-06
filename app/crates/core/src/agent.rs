@@ -68,6 +68,9 @@ pub enum AgentEvent {
         #[serde(default)]
         fallback: bool,
     },
+    AnswersOnly {
+        on: bool,
+    },
     Closing {
         lines: Vec<String>,
     },

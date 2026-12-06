@@ -77,6 +77,8 @@ async function tauriCore(): Promise<Core> {
     addPastedText: (text, folder) => invoke("add_pasted_text", { text, folder: folder ?? null }),
     materialList: (folder) => invoke("material_list", { folder: folder ?? null }),
     marks: (folder) => invoke("marks", { folder: folder ?? null }),
+    courseMap: (folder, target) => invoke("course_map", { folder: folder ?? null, target: target ?? null }),
+    answersOnly: (folder) => invoke("answers_only", { folder: folder ?? null }),
     onDrop: async (handler, hover) => {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
       return getCurrentWebview().onDragDropEvent((event) => {

@@ -607,3 +607,69 @@ fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tas
         "{state}"
     );
 }
+
+#[test]
+fn the_evidence_counts_each_item_as_the_record_decided_it() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    n += 1;
+    say(&mut conn, n, set("a", "d1"), noon());
+    n += 1;
+    say(&mut conn, n, right("a"), noon() + 5 * MINUTE);
+    pass_on(&mut conn, &mut n, "a", noon() + DAY, "new_setting");
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["b"], "posed": "as_source"}}}),
+        noon() + DAY + 10 * MINUTE,
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "answer", "answer": {"items": [{"item": "b", "mark": "wrong", "note": "halved the width"}], "help": "none"}}),
+        noon() + DAY + 12 * MINUTE,
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "explain", "reply": {"worked": ["c"]}}),
+        noon() + DAY + 15 * MINUTE,
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "talk", "answer": {"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}}),
+        noon() + DAY + 20 * MINUTE,
+    );
+    let found = super::evidence::read(&conn, None, noon() + DAY + 30 * MINUTE);
+    let a = &found.items["a"];
+    assert_eq!((a.answers, a.passes, a.practised, a.shown), (2, 1, 1, 1));
+    let b = &found.items["b"];
+    assert_eq!((b.answers, b.missed, b.passes), (1, 1, 0));
+    assert_eq!(b.note.as_deref(), Some("halved the width"));
+    assert!(b.facts.contains("none from a blank page"), "{}", b.facts);
+    let c = &found.items["c"];
+    assert_eq!((c.answers, c.shown), (0, 1));
+    let d = &found.items["d"];
+    assert_eq!(d.answers, 0);
+    assert_eq!(d.tests.len(), 1);
+    assert_eq!(
+        (d.tests[0].0.as_str(), d.tests[0].1.as_str()),
+        ("Quiz 2", "partly")
+    );
+    assert_eq!(found.practice_at.len(), 3);
+    assert!(!b.due);
+    let later = super::evidence::read(&conn, None, noon() + 3 * DAY);
+    assert!(
+        later.items["b"].due,
+        "a miss comes back on the ask-again list"
+    );
+    assert!(
+        !later.items["c"].due,
+        "an item only shown is not asked again"
+    );
+}

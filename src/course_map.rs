@@ -221,8 +221,9 @@ fn carry_hand_plan(
     })))
 }
 
-fn evidence_for(workspace: &Workspace) -> Evidence {
-    Evidence::load(&workspace.store_path(), workspace.root(), today())
+fn evidence_for(workspace: &Workspace, map: &Map) -> Evidence {
+    let view = view_of(map);
+    Evidence::from_record(crate::record::evidence(workspace, Some(&view), now_ms()))
 }
 
 pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, String> {
@@ -246,7 +247,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let (report, revision) = write::apply(&tx, &source, &request)?;
             tx.commit().map_err(store::fail)?;
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace);
+            let evidence = evidence_for(&workspace, &map);
             let slugs = map
                 .targets
                 .iter()
@@ -273,7 +274,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 );
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace);
+            let evidence = evidence_for(&workspace, &map);
             if let Some(item) = request.item.as_deref() {
                 return item_view(&map, &evidence, item, request.target.as_deref());
             }
@@ -290,7 +291,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 return Err("no course map yet".into());
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace);
+            let evidence = evidence_for(&workspace, &map);
             reach(
                 &map,
                 &evidence,
@@ -737,6 +738,7 @@ fn target_view(
                 "anchor_end": item.end,
                 "leaf": map.is_leaf(id),
                 "record": evidence.phrase(id),
+                "evidence": evidence.detail_json(id),
                 "asked_by_plan": plan.asked(id),
                 "uses": map.uses.get(id).cloned().unwrap_or_default(),
                 "used_by": map.used_by.get(id).cloned().unwrap_or_default(),
@@ -1086,7 +1088,7 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
             Some(_) => i64::MAX - 1,
             None => i64::MAX,
         })?;
-    let evidence = evidence_for(workspace);
+    let evidence = evidence_for(workspace, &map);
     let counts = target_counts(&map, &evidence, &target.slug);
     Some(format!(
         " Course map, {}: {} items in scope, {} never asked, {} asked by no planned task, {} due.",
@@ -1153,7 +1155,7 @@ pub(crate) fn print_map(target: Option<&str>, as_json: bool, rewrite: bool) -> E
             return Ok(json!({"map": "none"}));
         };
         let map = Map::load(&store.conn)?;
-        let evidence = evidence_for(&workspace);
+        let evidence = evidence_for(&workspace, &map);
         if rewrite {
             let slugs = map
                 .targets

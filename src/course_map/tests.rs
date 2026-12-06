@@ -281,8 +281,6 @@ fn reach_counts_used_items_by_their_record_and_passes_nothing_along_a_link() {
         Record {
             asked: 2,
             passes: 1,
-            helped: 0,
-            last_ms: Some(1),
         },
     );
     evidence.by_label.insert(
@@ -290,8 +288,6 @@ fn reach_counts_used_items_by_their_record_and_passes_nothing_along_a_link() {
         Record {
             asked: 1,
             passes: 1,
-            helped: 0,
-            last_ms: Some(1),
         },
     );
     evidence.due.insert("lec08.3".into());
@@ -302,7 +298,7 @@ fn reach_counts_used_items_by_their_record_and_passes_nothing_along_a_link() {
     assert_eq!(reach["due"], 1);
     assert_eq!(reach_of(&map, &evidence, "lec08.3")["never_asked"], 0);
     assert_eq!(evidence.phrase("lec08.5"), "never asked");
-    assert_eq!(evidence.phrase("lec08.3"), "never asked, due");
+    assert_eq!(evidence.phrase("lec08.3"), "never asked; due");
 }
 
 #[test]

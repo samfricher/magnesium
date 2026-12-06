@@ -27,7 +27,7 @@ export function ownCopy(binary, { keep = false } = {}) {
   return copy;
 }
 
-export function openRun({ binary, out, stem = (name) => name, keep = false, runtimeProgram }) {
+export function openRun({ binary, out, stem = (name) => name, keep = false, runtimeProgram, map = false }) {
   mkdirSync(out, { recursive: true });
   const program = ownCopy(binary, { keep });
   const run = { started: new Date().toISOString(), binary, steps: [], problems: [], shots: [] };
@@ -41,6 +41,7 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
   run.scratch = scratch;
   const courseEnv = runtimeProgram ? { ...process.env, MAGNESIUM_TEST_BINARY: runtimeProgram } : process.env;
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), scratch], { encoding: "utf8", env: courseEnv });
+  if (map) execFileSync("python3", [join(APP, "scripts/scratch-map.py"), scratch], { encoding: "utf8", env: courseEnv });
   const runtime = join(scratch, "magnesium");
   const agent = join(scratch, "claude");
   const photo = join(scratch, "working-photo.png");

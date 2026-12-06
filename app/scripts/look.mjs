@@ -12,7 +12,7 @@ const TURN_MS = 60_000;
 function usage(problem) {
   if (problem) console.error(`look: ${problem}`);
   console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--size WxH] [--big] [--scheme light|dark|both]");
-  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [step ...]");
+  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [--map] [step ...]");
   console.error(`       places: ${PLACES.join(", ")}`);
   console.error("       steps, done in order once the place is reached: click:<target> focus:<target> type:<text>");
   console.error("              key:<Key> (key:meta+ArrowUp) wait:<ms> idle shot:<stem> <op name> '<op json>'");
@@ -34,6 +34,7 @@ for (let n = 0; n < args.length; n++) {
   else if (arg === "--base") options.base = value();
   else if (arg === "--bin") options.bin = resolve(value());
   else if (arg === "--keep") options.keep = true;
+  else if (arg === "--map") options.map = true;
   else if (arg === "--help" || arg === "-h") usage();
   else if (arg.startsWith("--")) usage(`unknown option ${arg}`);
   else options.steps.push(arg);
@@ -79,7 +80,7 @@ const failed = [];
 
 async function look({ binary, runtimeProgram }, tag, lineName) {
   const stem = (name) => [name, tag, options.line === "all" ? lineName : null].filter(Boolean).join("-");
-  const { run, scratch, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out: options.out, stem, keep: options.keep, runtimeProgram });
+  const { run, scratch, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out: options.out, stem, keep: options.keep, runtimeProgram, map: Boolean(options.map) });
   const w = await launch("look", join(scratch, "window"));
   const photograph = async (name) => photographs.push(...(await shoot(w, name, `${options.at}${tag ? `, ${tag}` : ""}`, schemes)));
 
