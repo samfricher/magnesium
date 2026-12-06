@@ -40,11 +40,20 @@ fn write(
     folder: &Folder,
     value: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    write_at(store, folder, 1, value)
+}
+
+fn write_at(
+    store: &mut MapStore,
+    folder: &Folder,
+    now_ms: i64,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let index = folder.root.join(".magnesium/index/none.sqlite");
     let source = Source {
         root: &folder.root,
         index: &index,
-        now_ms: 1,
+        now_ms,
     };
     let tx = store.write()?;
     let (report, revision) = apply(&tx, &source, &request(value))?;
@@ -880,35 +889,6 @@ fn a_file_left_out_for_privacy_is_not_put_on_the_map_even_by_path() {
 }
 
 #[test]
-fn a_sections_weight_comes_from_its_headings_and_the_listed_exercises_that_use_it() {
-    let (mut store, folder) = course();
-    write(&mut store, &folder, json!({"action": "write", "target": "m",
-        "items": [
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"}],
-        "links": [
-            {"item": "week8-list.1", "uses": ["lec08.6"]},
-            {"item": "week8-list.2", "uses": ["lec08.5"]},
-            {"item": "week8-list.3", "uses": ["lec08.3", "lec08.6"]}],
-        "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}]}))
-    .unwrap();
-    let map = Map::load(&store.conn).unwrap();
-    let weights = super::facts::weights(&map, "m")
-        .into_iter()
-        .map(|w| (w.id, w.material, w.listed, w.share))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        weights,
-        vec![
-            ("lec08.1".to_owned(), 3, 1, 37.5),
-            ("lec08.4".to_owned(), 2, 1, 29.2),
-            ("lec08.6".to_owned(), 1, 2, 33.3),
-        ]
-    );
-}
-
-#[test]
 fn the_learners_pace_is_the_median_gap_between_marked_answers() {
     let mut evidence = Evidence::default();
     assert_eq!(evidence.pace(), None);
@@ -1004,42 +984,6 @@ fn a_block_with_more_tasks_than_its_minutes_allow_is_named() {
     assert_eq!(short.len(), 1, "{short:?}");
     assert_eq!(short[0]["title"], "Packed");
     assert_eq!(short[0]["needs_about"], 64);
-}
-
-#[test]
-fn a_listed_exercise_no_block_sets_is_named_until_it_is_set_carried_by_a_listed_one_or_cut() {
-    let (mut store, folder) = course();
-    write(&mut store, &folder, json!({"action": "write", "target": "m",
-        "items": [
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
-            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"},
-            {"kind": "task", "title": "drill one", "ref": "d1"},
-            {"kind": "task", "title": "drill two", "ref": "d2"}],
-        "scope": [{"ref": "week8-list", "state": "in"}],
-        "blocks": [
-            {"title": "Generation", "tasks": ["week8-list.1", "task.d1"], "minutes": 25},
-            {"title": "Gates", "tasks": ["task.d2"], "minutes": 15}],
-        "carried": [{"idea": "week8-list.2", "by": "task.d2"}]}))
-    .unwrap();
-    let left = |store: &MapStore| super::listed_not_set(&Map::load(&store.conn).unwrap(), "m");
-    assert_eq!(
-        left(&store),
-        (
-            vec!["week8-list.2".to_owned(), "week8-list.3".to_owned()],
-            vec!["task.d1".to_owned(), "task.d2".to_owned()]
-        )
-    );
-    write(
-        &mut store,
-        &folder,
-        json!({"action": "write", "target": "m",
-        "carried": [{"idea": "week8-list.2", "by": "week8-list.1"}],
-        "scope": [{"ref": "week8-list", "state": "in"},
-                  {"ref": "week8-list.3", "state": "cut", "reason": "no time for forced inputs"}]}),
-    )
-    .unwrap();
-    assert_eq!(left(&store).0, Vec::<String>::new());
 }
 
 #[test]
@@ -1143,4 +1087,453 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
         read.get("beside_scope").is_none() && read.get("cut_unread").is_none(),
         "{read}"
     );
+}
+
+fn shares(store: &MapStore) -> Vec<(String, u32, usize, f64, f64)> {
+    let map = Map::load(&store.conn).unwrap();
+    super::facts::weights(&map, "m")
+        .into_iter()
+        .map(|w| (w.id, w.material, w.listed, w.paper_marks, w.share))
+        .collect()
+}
+
+fn listed_course() -> (MapStore, Folder) {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"}],
+        "links": [
+            {"item": "week8-list.1", "uses": ["lec08.6"]},
+            {"item": "week8-list.2", "uses": ["lec08.5"]},
+            {"item": "week8-list.3", "uses": ["lec08.3", "lec08.6"]}],
+        "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}]}))
+    .unwrap();
+    (store, folder)
+}
+
+#[test]
+fn a_sections_share_is_a_floor_plus_the_listed_exercises_that_use_it() {
+    let (store, _folder) = listed_course();
+    assert_eq!(
+        shares(&store),
+        vec![
+            ("lec08.1".to_owned(), 3, 1, 0.0, 27.8),
+            ("lec08.4".to_owned(), 2, 1, 0.0, 27.8),
+            ("lec08.6".to_owned(), 1, 2, 0.0, 44.4),
+        ]
+    );
+}
+
+#[test]
+fn a_sections_share_falls_back_to_its_headings_only_when_nothing_else_is_on_the_map() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        shares(&store),
+        vec![
+            ("lec08.1".to_owned(), 3, 0, 0.0, 44.4),
+            ("lec08.4".to_owned(), 2, 0, 0.0, 33.3),
+            ("lec08.6".to_owned(), 1, 0, 0.0, 22.2),
+        ]
+    );
+    let map = Map::load(&store.conn).unwrap();
+    let basis = super::facts::share_basis(&super::facts::weights(&map, "m"));
+    assert!(basis.contains("no listed exercise"), "{basis}");
+}
+
+#[test]
+fn a_past_papers_marks_follow_its_uses_and_its_trace_and_leave_no_section_at_zero() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [{"file": "Materials/old-test.pdf", "kind": "question", "title": "gate arithmetic", "ref": "1", "marks": 6}],
+        "links": [{"item": "old-test.1", "uses": ["lec08.5"]}],
+        "scope": [{"ref": "lec08", "state": "in"}]}))
+    .unwrap();
+    assert_eq!(
+        shares(&store),
+        vec![
+            ("lec08.1".to_owned(), 3, 0, 0.0, 11.1),
+            ("lec08.4".to_owned(), 2, 0, 6.0, 77.8),
+            ("lec08.6".to_owned(), 1, 0, 0.0, 11.1),
+        ]
+    );
+
+    let (mut store, folder) = listed_course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "gate arithmetic", "ref": "1", "marks": 6},
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "sample a new sentence", "ref": "2", "marks": 4},
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "generate with a forced start", "ref": "3", "marks": 2},
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "bonus", "ref": "4"}],
+        "links": [
+            {"item": "old-test.1", "uses": ["lec08.5"]},
+            {"item": "old-test.3", "uses": ["lec08.2", "lec08.6"]},
+            {"item": "old-test.4", "uses": ["lec08.2"]}],
+        "traces": [{"question": "old-test.2", "source": "week8-list.1", "changed": "a new sentence"}]}))
+    .unwrap();
+    assert_eq!(
+        shares(&store),
+        vec![
+            ("lec08.1".to_owned(), 3, 1, 1.0, 22.2),
+            ("lec08.4".to_owned(), 2, 1, 6.0, 36.1),
+            ("lec08.6".to_owned(), 1, 2, 5.0, 41.7),
+        ]
+    );
+}
+
+#[test]
+fn marks_are_kept_on_a_question_and_refused_on_anything_else() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write",
+        "items": [{"file": "Materials/old-test.pdf", "kind": "question", "title": "gate arithmetic", "ref": "1", "marks": 6}]}))
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.item("old-test.1").unwrap().marks, Some(6.0));
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"id": "old-test.1", "marks": 8}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.item("old-test.1").unwrap().marks, Some(8.0));
+    let on_an_exercise = write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+        "items": [{"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2", "marks": 3}]}),
+    );
+    assert!(
+        on_an_exercise.unwrap_err().contains("kind question"),
+        "marks on a listed exercise are refused"
+    );
+    let below_zero = write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+        "items": [{"file": "Materials/old-test.pdf", "kind": "question", "title": "q", "ref": "2", "marks": -1}]}),
+    );
+    assert!(below_zero.unwrap_err().contains("zero or more"));
+}
+
+#[test]
+fn a_listed_exercise_no_block_sets_is_in_reserve_once_it_uses_an_idea_in_scope() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "sample a sentence", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "forced inputs", "ref": "3"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "a topic no heading names", "ref": "4"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "more gate values", "ref": "5"},
+            {"kind": "task", "title": "drill one", "ref": "d1"}],
+        "links": [
+            {"item": "week8-list.1", "uses": ["lec08.6"]},
+            {"item": "week8-list.2", "uses": ["lec08.5"]},
+            {"item": "week8-list.3", "uses": ["lec08.3"]},
+            {"item": "week8-list.5", "uses": ["week8-list.2"]},
+            {"item": "task.d1", "uses": ["lec08.5", "lec08.3"]}],
+        "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}],
+        "blocks": [{"title": "Generation", "tasks": ["week8-list.1", "task.d1"], "minutes": 25}],
+        "carried": [{"idea": "week8-list.3", "by": "task.d1"}]}))
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let listed = super::facts::listed(&map, "m");
+    assert_eq!(
+        (listed.in_scope, listed.set, listed.carried),
+        (5, 1, 1),
+        "one is set and one is carried"
+    );
+    assert_eq!(listed.in_reserve, vec!["week8-list.2"]);
+    assert_eq!(
+        listed.no_use_links,
+        vec!["week8-list.4", "week8-list.5"],
+        "an exercise linked to no idea in scope may be the only thing naming its content"
+    );
+    let counts = super::target_counts(&map, &Evidence::default(), "m");
+    assert_eq!(
+        counts["asked_by_no_planned_task"], 3,
+        "the two unlinked exercises and the one heading no task asks: {counts}"
+    );
+    let page =
+        super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(
+        page.contains("in reserve: other tasks ask what it uses"),
+        "{page}"
+    );
+}
+
+fn marks(latest: &[(&str, bool, i64)], answered: &[(&str, i64)]) -> crate::record::PlanEvidence {
+    let mut evidence = crate::record::PlanEvidence::default();
+    for (item, pass, at) in latest {
+        evidence.latest.insert((*item).to_owned(), (*pass, *at));
+        evidence.marked.insert((*item).to_owned(), *at);
+    }
+    for (reference, at) in answered {
+        evidence.answered.insert((*reference).to_owned(), *at);
+    }
+    evidence
+}
+
+fn drills() -> serde_json::Value {
+    json!({
+        "items": [
+            {"kind": "task", "title": "the whole pipeline", "ref": "d1"},
+            {"kind": "task", "title": "one recurrence step", "ref": "d2"},
+            {"kind": "task", "title": "force one input", "ref": "d3"},
+            {"kind": "task", "title": "one gate", "ref": "d4"}],
+        "links": [
+            {"item": "task.d1", "uses": ["lec08.2", "lec08.3", "lec08.6"]},
+            {"item": "task.d2", "uses": ["lec08.2"]},
+            {"item": "task.d3", "uses": ["lec08.3"]},
+            {"item": "task.d4", "uses": ["lec08.5"]}],
+        "scope": [{"ref": "lec08", "state": "in"}]
+    })
+}
+
+fn planned_course(now_ms: i64, tasks: &[&str]) -> (MapStore, Folder) {
+    let (mut store, folder) = course();
+    let mut request = drills();
+    request["action"] = json!("write");
+    request["target"] = json!("m");
+    request["blocks"] =
+        json!([{"title": "Language models", "tasks": tasks, "minutes": 40, "opens_with": "test"}]);
+    write_at(&mut store, &folder, now_ms, request).unwrap();
+    (store, folder)
+}
+
+#[test]
+fn a_planned_task_is_skipped_only_while_every_item_it_asks_has_a_pass_since_it_was_planned() {
+    use super::facts::{TaskState, ahead, task_state};
+    let (store, _folder) = planned_course(100, &["task.d1", "task.d2", "task.d3", "task.d4"]);
+    let map = Map::load(&store.conn).unwrap();
+    let state =
+        |task: &str, evidence: &crate::record::PlanEvidence| task_state(&map, "m", task, evidence);
+
+    let nothing = marks(&[], &[]);
+    let before = ahead(&map, "m", &nothing);
+    assert_eq!(before.next, Some(1));
+    assert_eq!(
+        before.left,
+        vec!["task.d1", "task.d2", "task.d3", "task.d4"]
+    );
+    assert!(before.skipped.is_empty() && before.broke.is_empty());
+
+    let earlier = marks(&[("lec08.2", true, 50)], &[]);
+    assert_eq!(
+        state("task.d2", &earlier),
+        TaskState::Left,
+        "a pass from before the task was planned skips nothing"
+    );
+
+    let top = marks(
+        &[
+            ("lec08.2", true, 200),
+            ("lec08.3", true, 200),
+            ("lec08.6", true, 200),
+        ],
+        &[("task.d1", 200)],
+    );
+    assert_eq!(state("task.d1", &top), TaskState::Done);
+    assert_eq!(state("task.d2", &top), TaskState::Skipped);
+    assert_eq!(state("task.d3", &top), TaskState::Skipped);
+    assert_eq!(state("task.d4", &top), TaskState::Left);
+    let after = ahead(&map, "m", &top);
+    assert_eq!(after.left, vec!["task.d4"]);
+    assert_eq!(
+        after.skipped,
+        vec![(1, "task.d2".to_owned()), (1, "task.d3".to_owned())]
+    );
+    assert!(after.broke.is_empty());
+
+    let part = marks(
+        &[
+            ("lec08.2", true, 200),
+            ("lec08.3", false, 200),
+            ("lec08.6", true, 200),
+        ],
+        &[("task.d1", 200)],
+    );
+    let after = ahead(&map, "m", &part);
+    assert_eq!(
+        after.left,
+        vec!["task.d3", "task.d4"],
+        "the task on the item that broke stays"
+    );
+    assert_eq!(after.skipped, vec![(1, "task.d2".to_owned())]);
+    assert_eq!(after.broke, vec!["lec08.3"]);
+
+    let missed_later = marks(
+        &[
+            ("lec08.2", true, 200),
+            ("lec08.3", false, 300),
+            ("lec08.6", true, 200),
+        ],
+        &[("task.d1", 200)],
+    );
+    assert_eq!(
+        state("task.d3", &missed_later),
+        TaskState::Left,
+        "a later miss brings the task back"
+    );
+
+    let all = marks(
+        &[
+            ("lec08.2", true, 200),
+            ("lec08.3", true, 200),
+            ("lec08.6", true, 200),
+        ],
+        &[("task.d1", 200), ("d4", 250)],
+    );
+    assert_eq!(
+        state("task.d4", &all),
+        TaskState::Done,
+        "a drill answered under its short ref is done"
+    );
+    assert_eq!(ahead(&map, "m", &all).next, None);
+}
+
+#[test]
+fn a_block_with_no_task_stays_next_until_it_is_marked_done() {
+    use super::facts::ahead;
+    let (mut store, folder) = course();
+    let mut request = drills();
+    request["action"] = json!("write");
+    request["target"] = json!("m");
+    request["blocks"] = json!([
+        {"title": "Read the slides", "sections": ["lec08.1"], "minutes": 20},
+        {"title": "Language models", "tasks": ["task.d2"], "minutes": 20}]);
+    write_at(&mut store, &folder, 100, request).unwrap();
+    let passed = marks(&[("lec08.2", true, 200)], &[]);
+    let map = Map::load(&store.conn).unwrap();
+    let first = ahead(&map, "m", &passed);
+    assert_eq!(first.next, Some(1));
+    assert_eq!(first.skipped, vec![(2, "task.d2".to_owned())]);
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20", "spent": 20}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(ahead(&map, "m", &passed).next, None);
+}
+
+#[test]
+fn a_task_a_new_schedule_keeps_keeps_the_time_it_was_first_planned() {
+    let (mut store, folder) = planned_course(100, &["task.d1", "task.d2"]);
+    store
+        .conn
+        .execute("UPDATE schedules SET replan_asked_ms = 150", [])
+        .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.written["m"].replan_asked_ms, Some(150));
+    let rewrite = |store: &mut MapStore, now_ms: i64, tasks: &[&str]| {
+        write_at(
+            store,
+            &folder,
+            now_ms,
+            json!({"action": "write", "target": "m",
+                   "blocks": [{"title": "Language models", "tasks": tasks, "minutes": 40}]}),
+        )
+        .unwrap();
+        Map::load(&store.conn).unwrap()
+    };
+    let map = rewrite(&mut store, 500, &["task.d2"]);
+    assert_eq!(map.planned["m"].get("task.d2"), Some(&100));
+    assert_eq!(map.planned["m"].get("task.d1"), None);
+    assert_eq!(
+        (map.written["m"].at_ms, map.written["m"].replan_asked_ms),
+        (500, None),
+        "a schedule written again starts its clock again"
+    );
+    let map = rewrite(&mut store, 900, &["task.d1", "task.d2"]);
+    assert_eq!(
+        (map.planned["m"]["task.d1"], map.planned["m"]["task.d2"]),
+        (900, 100),
+        "a task that left the schedule and came back is planned afresh"
+    );
+}
+
+#[test]
+fn a_block_is_named_when_its_first_task_has_less_reach_than_another_and_a_paper_is_left_alone() {
+    let (mut store, folder) = course();
+    let mut request = drills();
+    request["action"] = json!("write");
+    request["target"] = json!("m");
+    request["blocks"] = json!([
+        {"title": "Bottom up", "tasks": ["task.d2", "task.d3", "task.d1"], "minutes": 30},
+        {"title": "From the top", "tasks": ["task.d1", "task.d2"], "minutes": 30},
+        {"title": "A tie", "tasks": ["task.d2", "task.d3"], "minutes": 30},
+        {"title": "Timed paper", "tasks": ["task.d4", "task.d1"], "minutes": 50, "opens_with": "paper"}]);
+    write(&mut store, &folder, request).unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let named = super::facts::first_task_not_top(&map, "m");
+    assert_eq!(named.len(), 1);
+    assert_eq!(
+        (
+            named[0].n,
+            named[0].first.as_str(),
+            named[0].first_uses,
+            named[0].top.as_str(),
+            named[0].top_uses
+        ),
+        (1, "task.d2", 1, "task.d1", 3)
+    );
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20", "spent": 30}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert!(
+        super::facts::first_task_not_top(&map, "m").is_empty(),
+        "a block already done is not judged"
+    );
+}
+
+#[test]
+fn a_map_made_before_tasks_were_stamped_gets_their_planned_time_when_it_is_opened() {
+    let folder = workspace_folder(&[]);
+    let workspace = crate::workspace::Workspace::discover(&folder.root)
+        .unwrap()
+        .unwrap();
+    {
+        let mut store = MapStore::open(&workspace).unwrap();
+        write_at(
+            &mut store,
+            &folder,
+            7_000,
+            json!({"action": "write", "target": "m",
+                   "items": [{"kind": "task", "title": "a", "ref": "a"}],
+                   "blocks": [{"title": "One", "tasks": ["task.a"], "minutes": 20}]}),
+        )
+        .unwrap();
+        store
+            .conn
+            .execute_batch("DELETE FROM planned; DELETE FROM schedules;")
+            .unwrap();
+    }
+    let store = MapStore::open(&workspace).unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.planned["m"]["task.a"], 7_000,
+        "a task from before counts as planned when it was put on the map"
+    );
+    assert!(
+        map.written["m"].at_ms > 7_000,
+        "the schedule's clock starts when the map is first opened after the update"
+    );
+    let asked = map.written["m"].at_ms;
+    drop(store);
+    let store = MapStore::open(&workspace).unwrap();
+    assert_eq!(Map::load(&store.conn).unwrap().written["m"].at_ms, asked);
 }

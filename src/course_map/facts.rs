@@ -28,6 +28,7 @@ pub(crate) struct Item {
     pub(crate) start: Option<u32>,
     pub(crate) end: Option<u32>,
     pub(crate) sha: Option<String>,
+    pub(crate) marks: Option<f64>,
 }
 
 #[derive(Clone, Debug)]
@@ -92,6 +93,14 @@ pub(crate) struct Map {
     pub(crate) blocks: BTreeMap<String, Vec<Block>>,
     pub(crate) carried: BTreeMap<String, Vec<Carry>>,
     pub(crate) traces: Vec<Trace>,
+    pub(crate) planned: BTreeMap<String, BTreeMap<String, i64>>,
+    pub(crate) written: BTreeMap<String, Written>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Written {
+    pub(crate) at_ms: i64,
+    pub(crate) replan_asked_ms: Option<i64>,
 }
 
 pub(crate) const TAKES_OUT: usize = 6;
@@ -126,7 +135,8 @@ impl Map {
         let mut statement = conn
             .prepare(
                 "SELECT items.id, items.file, items.parent, items.kind, items.origin, items.title, items.note,
-                        items.anchor_start, items.anchor_end, items.content_sha256, items.ref, items.knowledge_type
+                        items.anchor_start, items.anchor_end, items.content_sha256, items.ref, items.knowledge_type,
+                        items.marks
                  FROM items LEFT JOIN files ON files.code = items.file
                  ORDER BY files.path IS NULL, files.path, items.position, items.id",
             )
@@ -146,6 +156,7 @@ impl Map {
                     sha: r.get(9)?,
                     reference: r.get(10)?,
                     knowledge_type: r.get(11)?,
+                    marks: r.get(12)?,
                 })
             })
             .map_err(fail)?
@@ -272,6 +283,40 @@ impl Map {
             .map_err(fail)?
             .collect::<Result<_, _>>()
             .map_err(fail)?;
+        let mut statement = conn
+            .prepare("SELECT target, task, planned_ms FROM planned")
+            .map_err(fail)?;
+        for row in statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })
+            .map_err(fail)?
+        {
+            let (target, task, at) = row.map_err(fail)?;
+            map.planned.entry(target).or_default().insert(task, at);
+        }
+        let mut statement = conn
+            .prepare("SELECT target, written_ms, replan_asked_ms FROM schedules")
+            .map_err(fail)?;
+        for row in statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    Written {
+                        at_ms: r.get(1)?,
+                        replan_asked_ms: r.get(2)?,
+                    },
+                ))
+            })
+            .map_err(fail)?
+        {
+            let (target, written) = row.map_err(fail)?;
+            map.written.insert(target, written);
+        }
         Ok(map)
     }
 
@@ -495,6 +540,7 @@ pub(crate) struct Evidence {
     pub(crate) read: bool,
     pub(crate) answered_at: Vec<i64>,
     pub(crate) detail: BTreeMap<String, crate::record::ItemEvidence>,
+    pub(crate) marks: crate::record::PlanEvidence,
 }
 
 impl Evidence {
@@ -719,8 +765,11 @@ pub(crate) struct Weight {
     pub(crate) material: u32,
     pub(crate) unit: &'static str,
     pub(crate) listed: usize,
+    pub(crate) paper_marks: f64,
     pub(crate) share: f64,
 }
+
+pub(crate) const SHARE_FLOOR: f64 = 1.0 / 3.0;
 
 pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
     let scoped = map.in_scope(slug);
@@ -740,13 +789,50 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         .iter()
         .filter(|id| map.items[map.index[*id]].kind == "exercise")
         .collect::<Vec<_>>();
-    let mut rows = tops
+    let inside_of = tops
         .iter()
         .map(|id| {
-            let item = &map.items[map.index[id]];
             let mut inside = vec![id.clone()];
             map.descendants(id, &mut inside);
-            let inside_set: BTreeSet<&String> = inside.iter().collect();
+            inside.into_iter().collect::<BTreeSet<String>>()
+        })
+        .collect::<Vec<_>>();
+    let touches = |id: &String, inside: &BTreeSet<String>| {
+        inside.contains(id)
+            || map
+                .uses
+                .get(id)
+                .is_some_and(|used| used.iter().any(|u| inside.contains(u)))
+    };
+    let mut paper = vec![0.0; tops.len()];
+    for question in map
+        .items
+        .iter()
+        .filter(|i| i.kind == "question" && i.marks.is_some_and(|m| m > 0.0))
+    {
+        let mut from = vec![question.id.clone()];
+        from.extend(
+            map.traces
+                .iter()
+                .filter(|t| t.question == question.id)
+                .map(|t| t.source.clone()),
+        );
+        let hit = inside_of
+            .iter()
+            .enumerate()
+            .filter(|(_, inside)| from.iter().any(|id| touches(id, inside)))
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>();
+        for at in &hit {
+            paper[*at] += question.marks.unwrap_or(0.0) / hit.len() as f64;
+        }
+    }
+    let mut rows = tops
+        .iter()
+        .enumerate()
+        .map(|(at, id)| {
+            let item = &map.items[map.index[id]];
+            let inside = &inside_of[at];
             let pages = item
                 .file
                 .as_deref()
@@ -771,37 +857,280 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             };
             let listed = exercises
                 .iter()
-                .filter(|exercise| {
-                    inside_set.contains(*exercise)
-                        || map
-                            .uses
-                            .get(**exercise)
-                            .is_some_and(|used| used.iter().any(|u| inside_set.contains(u)))
-                })
+                .filter(|exercise| touches(exercise, inside))
                 .count();
             Weight {
                 id: id.clone(),
                 material,
                 unit,
                 listed,
+                paper_marks: (paper[at] * 10.0).round() / 10.0,
                 share: 0.0,
             }
         })
         .collect::<Vec<_>>();
+    let sections = rows.len() as f64;
     let material_total: f64 = rows.iter().map(|r| f64::from(r.material)).sum();
     let listed_total: f64 = rows.iter().map(|r| r.listed as f64).sum();
-    for row in &mut rows {
-        let by_material = if material_total > 0.0 {
-            f64::from(row.material) / material_total
+    let paper_total: f64 = paper.iter().sum();
+    for (at, row) in rows.iter_mut().enumerate() {
+        let mut emphasis = Vec::new();
+        if listed_total > 0.0 {
+            emphasis.push(row.listed as f64 / listed_total);
+        }
+        if paper_total > 0.0 {
+            emphasis.push(paper[at] / paper_total);
+        }
+        if emphasis.is_empty() && material_total > 0.0 {
+            emphasis.push(f64::from(row.material) / material_total);
+        }
+        let emphasis = if emphasis.is_empty() {
+            1.0 / sections
         } else {
-            0.0
+            emphasis.iter().sum::<f64>() / emphasis.len() as f64
         };
-        let share = if listed_total > 0.0 {
-            (by_material + row.listed as f64 / listed_total) / 2.0
-        } else {
-            by_material
-        };
+        let share = SHARE_FLOOR / sections + (1.0 - SHARE_FLOOR) * emphasis;
         row.share = (share * 1000.0).round() / 10.0;
     }
     rows
+}
+
+pub(crate) fn share_basis(weights: &[Weight]) -> &'static str {
+    let listed = weights.iter().any(|w| w.listed > 0);
+    let papers = weights.iter().any(|w| w.paper_marks > 0.0);
+    match (listed, papers) {
+        (true, true) => {
+            "the instructor's listed exercises and the marks the instructor's past papers gave"
+        }
+        (true, false) => "the instructor's listed exercises",
+        (false, true) => "the marks the instructor's past papers gave",
+        (false, false) => {
+            "its slides or pages, as the map has no listed exercise and no past paper with marks"
+        }
+    }
+}
+
+fn spare_kind(kind: &str) -> bool {
+    matches!(kind, "exercise" | "example")
+}
+
+impl Map {
+    pub(crate) fn is_spare(&self, in_scope: &BTreeSet<&String>, id: &str) -> bool {
+        self.item(id).is_some_and(|i| spare_kind(&i.kind))
+            && self.uses.get(id).is_some_and(|used| {
+                used.iter().any(|u| {
+                    in_scope.contains(u)
+                        && self
+                            .item(u)
+                            .is_some_and(|i| !spare_kind(&i.kind) && i.kind != "task")
+                })
+            })
+    }
+
+    pub(crate) fn asks(&self, task: &str) -> Vec<String> {
+        match self.uses.get(task) {
+            Some(used) if !used.is_empty() => used.clone(),
+            _ => vec![task.to_owned()],
+        }
+    }
+}
+
+pub(crate) struct Listed {
+    pub(crate) in_scope: usize,
+    pub(crate) set: usize,
+    pub(crate) carried: usize,
+    pub(crate) in_reserve: Vec<String>,
+    pub(crate) no_use_links: Vec<String>,
+}
+
+pub(crate) fn listed(map: &Map, slug: &str) -> Listed {
+    let scoped = map.in_scope(slug);
+    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
+    let plan = planned(map, slug);
+    let set: BTreeSet<&String> = map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .flat_map(|b| b.tasks.iter())
+        .collect();
+    let mut out = Listed {
+        in_scope: 0,
+        set: 0,
+        carried: 0,
+        in_reserve: Vec::new(),
+        no_use_links: Vec::new(),
+    };
+    for id in scoped
+        .items
+        .iter()
+        .filter(|id| map.item(id).is_some_and(|i| i.kind == "exercise"))
+    {
+        out.in_scope += 1;
+        if set.contains(id) {
+            out.set += 1;
+        } else if plan.carried_by.contains_key(id) {
+            out.carried += 1;
+        } else if map.is_spare(&in_scope, id) {
+            out.in_reserve.push(id.clone());
+        } else {
+            out.no_use_links.push(id.clone());
+        }
+    }
+    out
+}
+
+pub(crate) struct NotTop {
+    pub(crate) n: i64,
+    pub(crate) title: String,
+    pub(crate) first: String,
+    pub(crate) first_uses: usize,
+    pub(crate) top: String,
+    pub(crate) top_uses: usize,
+}
+
+pub(crate) fn first_task_not_top(map: &Map, slug: &str) -> Vec<NotTop> {
+    let scoped = map.in_scope(slug);
+    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
+    let reach = |task: &String| {
+        map.asks(task)
+            .iter()
+            .filter(|a| in_scope.contains(a))
+            .count()
+    };
+    map.blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none() && b.opens_with.as_deref() != Some("paper"))
+        .filter_map(|b| {
+            let first = b.tasks.first()?;
+            let first_uses = reach(first);
+            let (top, top_uses) =
+                b.tasks
+                    .iter()
+                    .map(|t| (t, reach(t)))
+                    .fold(
+                        (first, first_uses),
+                        |best, (t, r)| if r > best.1 { (t, r) } else { best },
+                    );
+            (top_uses > first_uses).then(|| NotTop {
+                n: b.n,
+                title: b.title.clone(),
+                first: first.clone(),
+                first_uses,
+                top: top.clone(),
+                top_uses,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskState {
+    Left,
+    Done,
+    Skipped,
+}
+
+pub(crate) fn task_state(
+    map: &Map,
+    slug: &str,
+    task: &str,
+    marks: &crate::record::PlanEvidence,
+) -> TaskState {
+    let Some(planned) = map.planned.get(slug).and_then(|p| p.get(task)).copied() else {
+        return TaskState::Left;
+    };
+    let since = |at: Option<&i64>| at.is_some_and(|at| *at > planned);
+    let own_ref = map
+        .item(task)
+        .filter(|i| i.kind == "task")
+        .and_then(|i| i.reference.as_deref());
+    if since(marks.answered.get(task))
+        || own_ref.is_some_and(|r| since(marks.answered.get(r)))
+        || since(marks.marked.get(task))
+    {
+        return TaskState::Done;
+    }
+    let passed = map.asks(task).iter().all(|a| {
+        marks
+            .latest
+            .get(a)
+            .is_some_and(|(pass, at)| *pass && *at > planned)
+    });
+    if passed {
+        TaskState::Skipped
+    } else {
+        TaskState::Left
+    }
+}
+
+pub(crate) struct Ahead {
+    pub(crate) next: Option<i64>,
+    pub(crate) left: Vec<String>,
+    pub(crate) skipped: Vec<(i64, String)>,
+    pub(crate) broke: Vec<String>,
+}
+
+pub(crate) fn ahead(map: &Map, slug: &str, marks: &crate::record::PlanEvidence) -> Ahead {
+    let mut out = Ahead {
+        next: None,
+        left: Vec::new(),
+        skipped: Vec::new(),
+        broke: Vec::new(),
+    };
+    for block in map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none())
+    {
+        let mut left = Vec::new();
+        for task in &block.tasks {
+            match task_state(map, slug, task, marks) {
+                TaskState::Left => left.push(task.clone()),
+                TaskState::Skipped => out.skipped.push((block.n, task.clone())),
+                TaskState::Done => {}
+            }
+            let planned = map.planned.get(slug).and_then(|p| p.get(task)).copied();
+            for asked in map.asks(task) {
+                let broke = marks
+                    .latest
+                    .get(&asked)
+                    .is_some_and(|(pass, at)| !*pass && planned.is_some_and(|p| *at > p));
+                if broke && !out.broke.contains(&asked) {
+                    out.broke.push(asked);
+                }
+            }
+        }
+        if out.next.is_none() && (block.tasks.is_empty() || !left.is_empty()) {
+            out.next = Some(block.n);
+            out.left = left;
+        }
+    }
+    out
+}
+
+pub(crate) fn block_items(map: &Map, block: &Block) -> BTreeSet<String> {
+    let mut items = BTreeSet::new();
+    for task in &block.tasks {
+        items.insert(task.clone());
+        if let Some(reference) = map
+            .item(task)
+            .filter(|i| i.kind == "task")
+            .and_then(|i| i.reference.clone())
+        {
+            items.insert(reference);
+        }
+        items.extend(map.asks(task));
+    }
+    for section in &block.sections {
+        items.insert(section.clone());
+        let mut under = Vec::new();
+        map.descendants(section, &mut under);
+        items.extend(under);
+    }
+    items
 }

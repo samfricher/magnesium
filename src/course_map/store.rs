@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS items(
     anchor_end INTEGER CHECK (anchor_end IS NULL OR anchor_end >= anchor_start),
     position INTEGER NOT NULL,
     content_sha256 TEXT,
-    added_ms INTEGER NOT NULL
+    added_ms INTEGER NOT NULL,
+    marks REAL CHECK (marks IS NULL OR marks >= 0)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS items_by_file ON items(file, position);
 CREATE INDEX IF NOT EXISTS items_by_parent ON items(parent, position);
@@ -105,6 +106,32 @@ CREATE TABLE IF NOT EXISTS pages(
     path TEXT PRIMARY KEY,
     sha256 TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS planned(
+    target TEXT NOT NULL REFERENCES targets(slug) ON DELETE CASCADE,
+    task TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    planned_ms INTEGER NOT NULL,
+    PRIMARY KEY(target, task)
+) STRICT;
+CREATE TABLE IF NOT EXISTS schedules(
+    target TEXT PRIMARY KEY REFERENCES targets(slug) ON DELETE CASCADE,
+    written_ms INTEGER NOT NULL,
+    replan_asked_ms INTEGER
+) STRICT;
+"#;
+
+const SCHEDULES_UNSTAMPED: &str = r#"
+SELECT EXISTS(SELECT 1 FROM blocks b
+               WHERE NOT EXISTS(SELECT 1 FROM schedules s WHERE s.target = b.target))
+    OR EXISTS(SELECT 1 FROM blocks b, json_each(b.tasks) t JOIN items i ON i.id = t.value
+               WHERE NOT EXISTS(SELECT 1 FROM planned p WHERE p.target = b.target AND p.task = i.id))
+"#;
+
+const SCHEDULES_FROM_BEFORE: &str = r#"
+INSERT OR IGNORE INTO planned(target, task, planned_ms)
+SELECT b.target, i.id, i.added_ms
+  FROM blocks b, json_each(b.tasks) t JOIN items i ON i.id = t.value;
+INSERT OR IGNORE INTO schedules(target, written_ms)
+SELECT DISTINCT target, CAST(strftime('%s', 'now') AS INTEGER) * 1000 FROM blocks;
 "#;
 
 pub(crate) struct MapStore {
@@ -184,6 +211,7 @@ impl MapStore {
                 "knowledge_type",
                 "knowledge_type TEXT CHECK (knowledge_type IS NULL OR knowledge_type IN ('fact', 'skill', 'causal'))",
             ),
+            ("marks", "marks REAL CHECK (marks IS NULL OR marks >= 0)"),
         ] {
             let present: bool = conn
                 .query_row(
@@ -209,6 +237,12 @@ impl MapStore {
             return Err(error(format!(
                 "store version {version} is not {STORE_VERSION}"
             )));
+        }
+        let unstamped: bool = conn
+            .query_row(SCHEDULES_UNSTAMPED, [], |r| r.get(0))
+            .map_err(error)?;
+        if unstamped {
+            conn.execute_batch(SCHEDULES_FROM_BEFORE).map_err(error)?;
         }
         Ok(Self { conn })
     }

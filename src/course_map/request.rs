@@ -179,6 +179,11 @@ pub(crate) struct ItemWrite {
     #[schemars(description = "One line on what it asks or shows.")]
     pub(crate) note: Option<String>,
     #[serde(default)]
+    #[schemars(
+        description = "For a question of an earlier test set by this course's instructor: the marks that paper gave it. A section's share of the test follows these marks. Leave it out for any other paper."
+    )]
+    pub(crate) marks: Option<f64>,
+    #[serde(default)]
     pub(crate) anchor_start: Option<u32>,
     #[serde(default)]
     pub(crate) anchor_end: Option<u32>,

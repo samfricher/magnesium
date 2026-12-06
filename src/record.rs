@@ -1,3 +1,4 @@
+mod adapt;
 mod evidence;
 mod facts;
 mod schedule;
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use crate::learner::HostContext;
 use crate::workspace::Workspace;
 
+pub(crate) use adapt::PlanEvidence;
 pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
 pub(crate) use search::RecordRequest;
 pub(crate) use turn::{TurnRequest, thread_key};
@@ -36,6 +38,11 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::Rec
         .flatten()
         .map(|conn| evidence::errors(&conn, view))
         .unwrap_or(Value::Null)
+}
+
+pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
+    let conn = store::open_read(workspace).ok()??;
+    Some(adapt::read(&conn, None))
 }
 
 pub(crate) fn sureness(workspace: &Workspace) -> Value {
@@ -86,6 +93,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     }
     let view = crate::course_map::record_view(workspace);
     let mut lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms, true);
+    lines.extend(adapt::sitting_lines(workspace, &conn, target.as_deref()));
     lines.extend(open_task_words(workspace, &conn));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }

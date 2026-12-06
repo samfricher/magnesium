@@ -80,21 +80,36 @@ def key_for(fixture: Fixture, name: str) -> list[dict] | None:
 
 def scored(folder: Path, fixture: Fixture, name: str, lists: dict, judge: Judge | None, view: dict | None = None) -> dict:
     result = planscore.score(folder, lists, judge_for(judge), marker_for(judge, lists), view)
+    result["task_bar"] = planscore.task_bar(result.get("tasks"), fixture.data.get("used_plan_tasks"))
     key = key_for(fixture, name)
     if key is not None:
         sections = (lists.get("order") or {}).get("sections", [])
-        listed_ids = [e["id"] for e in (lists.get("exercises") or {}).get("exercises", []) if e.get("in_scope", True)]
-        result["key_shape"] = planscore.shape(key, sections, listed_ids)
+        result["key_shape"] = planscore.shape(key, sections)
         if result.get("blocks"):
             result["agreement"] = planscore.agree(key, result["blocks"])
             result["agreement_runs"] = [planscore.agree(key, run) for run in result["block_runs"]]
     return result
 
 
+def size_lines(result: dict) -> list[str]:
+    lines = []
+    used = result.get("listed_used") or {}
+    if used.get("of"):
+        lines.append(f"{used['label']}: {used['value']} of {used['of']} in scope. Not a score: a listed exercise is a source of tasks, "
+                     "not a thing that must itself be done.")
+    bar = result.get("task_bar")
+    if bar:
+        lines.append(f"Tasks set: {bar['tasks']}. The plan that was used set {bar['used_plan_tasks']}, so the bar is no more than half again, "
+                     f"{bar['bar']}: {'within' if bar['within'] else 'over'}.")
+    elif result.get("tasks") is not None:
+        lines.append(f"Tasks set: {result['tasks']}.")
+    return lines
+
+
 def shape_lines(result: dict) -> list[str]:
     if not result.get("shape") and not result.get("key_shape"):
-        return []
-    lines = []
+        return size_lines(result)
+    lines = size_lines(result)
     if result.get("shape"):
         rows = planscore.shape_text(result)
         if result.get("key_shape"):

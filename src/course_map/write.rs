@@ -840,14 +840,28 @@ fn add_item(
         .map(|n| clean_text(n, MAX_NOTE))
         .filter(|n| !n.is_empty());
     let (start, end) = anchors(item.anchor_start, item.anchor_end)?;
+    let marks = paper_marks(item.marks, kind.as_str())?;
     tx.execute(
-        "INSERT INTO items(id, file, parent, kind, origin, title, ref, knowledge_type, note, anchor_start, anchor_end, position, content_sha256, added_ms)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        params![id, file, parent, kind.as_str(), origin, title, reference, item.knowledge_type.map(|k| k.as_str()), note, start, end, position, sha, source.now_ms],
+        "INSERT INTO items(id, file, parent, kind, origin, title, ref, knowledge_type, note, anchor_start, anchor_end, position, content_sha256, added_ms, marks)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        params![id, file, parent, kind.as_str(), origin, title, reference, item.knowledge_type.map(|k| k.as_str()), note, start, end, position, sha, source.now_ms, marks],
     )
     .map_err(fail)?;
     report.items_added.push(json!({"id": id, "title": title}));
     Ok(id)
+}
+
+fn paper_marks(marks: Option<f64>, kind: &str) -> Result<Option<f64>, String> {
+    match marks {
+        None => Ok(None),
+        Some(_) if kind != "question" => {
+            Err("marks are for a question of an earlier test: kind question".into())
+        }
+        Some(marks) if !marks.is_finite() || marks < 0.0 => {
+            Err("marks must be zero or more".into())
+        }
+        Some(marks) => Ok(Some(marks)),
+    }
 }
 
 fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<u32>), String> {
@@ -938,6 +952,16 @@ fn change_item(
         tx.execute(
             "UPDATE items SET note = ?2 WHERE id = ?1",
             params![id, (!note.is_empty()).then_some(note)],
+        )
+        .map_err(fail)?;
+    }
+    if item.marks.is_some() {
+        let kind: String = tx
+            .query_row("SELECT kind FROM items WHERE id = ?1", [&id], |r| r.get(0))
+            .map_err(fail)?;
+        tx.execute(
+            "UPDATE items SET marks = ?2 WHERE id = ?1",
+            params![id, paper_marks(item.marks, &kind)?],
         )
         .map_err(fail)?;
     }
@@ -1311,10 +1335,33 @@ fn valid_day(text: &str) -> Result<String, String> {
         .map_err(|_| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
+fn stamp_schedule(tx: &Transaction<'_>, slug: &str, now_ms: i64) -> Result<(), String> {
+    tx.execute(
+        "DELETE FROM planned WHERE target = ?1 AND task NOT IN
+           (SELECT t.value FROM blocks b, json_each(b.tasks) t WHERE b.target = ?1)",
+        [slug],
+    )
+    .map_err(fail)?;
+    tx.execute(
+        "INSERT OR IGNORE INTO planned(target, task, planned_ms)
+         SELECT b.target, t.value, ?2 FROM blocks b, json_each(b.tasks) t WHERE b.target = ?1",
+        params![slug, now_ms],
+    )
+    .map_err(fail)?;
+    tx.execute(
+        "INSERT INTO schedules(target, written_ms, replan_asked_ms) VALUES (?1, ?2, NULL)
+         ON CONFLICT(target) DO UPDATE SET written_ms = excluded.written_ms, replan_asked_ms = NULL",
+        params![slug, now_ms],
+    )
+    .map_err(fail)?;
+    Ok(())
+}
+
 fn set_blocks(
     tx: &Transaction<'_>,
     slug: &str,
     blocks: &[BlockWrite],
+    now_ms: i64,
     report: &mut Report,
 ) -> Result<(), String> {
     need_target(tx, slug)?;
@@ -1398,7 +1445,7 @@ fn set_blocks(
             ));
         }
     }
-    Ok(())
+    stamp_schedule(tx, slug, now_ms)
 }
 
 fn set_carried(tx: &Transaction<'_>, slug: &str, carried: &[CarryWrite]) -> Result<(), String> {
@@ -1561,7 +1608,8 @@ pub(crate) fn apply(
             apply_scope(tx, source, slug, &request.scope, &mut report)?;
         }
         if let Some(blocks) = &request.blocks {
-            set_blocks(tx, slug, blocks, &mut report).map_err(|e| format!("blocks: {e}"))?;
+            set_blocks(tx, slug, blocks, source.now_ms, &mut report)
+                .map_err(|e| format!("blocks: {e}"))?;
             report.blocks = Some(blocks.len());
         }
         for done in &request.blocks_done {

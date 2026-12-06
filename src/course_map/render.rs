@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use chrono::{Datelike, NaiveDate};
 
-use super::facts::{Counts, Evidence, Map, Scoped, Target, days_left, planned};
+use super::facts::{
+    Counts, Evidence, Map, Scoped, Target, TaskState, days_left, planned, task_state,
+};
 
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
@@ -77,6 +79,7 @@ pub(crate) fn map_page(
         total.add(evidence, id);
     }
     let plan = planned(map, &target.slug);
+    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
     let mut text = String::new();
     let _ = writeln!(text, "# Course map: {}\n", target.label);
     let _ = writeln!(
@@ -95,7 +98,7 @@ pub(crate) fn map_page(
         scoped
             .items
             .iter()
-            .filter(|id| map.is_leaf(id) && !plan.asked(id))
+            .filter(|id| map.is_leaf(id) && !plan.asked(id) && !map.is_spare(&in_scope, id))
             .count()
     );
     if let Some(days) = days_left(target.at.as_deref(), today) {
@@ -260,6 +263,7 @@ pub(crate) fn plan_page(
     today: NaiveDate,
 ) -> String {
     let scoped = map.in_scope(&target.slug);
+    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
     let plan = planned(map, &target.slug);
     let mut total = Counts::default();
     for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
@@ -380,6 +384,11 @@ pub(crate) fn plan_page(
                         .join(", ")
                 );
             }
+            if task_state(map, &target.slug, task, &evidence.marks) == TaskState::Skipped {
+                line.push_str(
+                    ". Skipped on evidence: every item it asks has a pass since it was planned",
+                );
+            }
             let _ = writeln!(text, "{line}");
         }
     }
@@ -404,6 +413,9 @@ pub(crate) fn plan_page(
                 line
             }
             (Some(tasks), None) => tasks.join(", "),
+            (None, None) if map.is_spare(&in_scope, id) => {
+                "in reserve: other tasks ask what it uses".to_owned()
+            }
             (None, None) => match plan.in_block.get(id) {
                 Some(n) => format!("in block {n}, by no task"),
                 None => "no task yet".to_owned(),
@@ -453,17 +465,19 @@ pub(crate) fn plan_page(
     if !weights.is_empty() {
         let _ = writeln!(
             text,
-            "\n## Weight of each section\n\nFrom the instructor's own material: half from its slides or pages, half from the listed exercises in it or using it.\n\n| Section | Slides or pages | Listed exercises | Share of the test |\n|---|---|---|---|"
+            "\n## Weight of each section\n\nA third of the time is shared equally by every section, so none falls to zero. The rest follows the instructor's emphasis, here from {}.\n\n| Section | Slides or pages | Listed exercises | Past-paper marks | Share of the test |\n|---|---|---|---|---|",
+            super::facts::share_basis(&weights)
         );
         for w in &weights {
             let _ = writeln!(
                 text,
-                "| `{}` {} | {} {} | {} | {}% |",
+                "| `{}` {} | {} {} | {} | {} | {}% |",
                 w.id,
                 cell(&map.title(&w.id)),
                 w.material,
                 w.unit,
                 w.listed,
+                w.paper_marks,
                 w.share
             );
         }
