@@ -378,7 +378,7 @@ def block(**record):
             if answer != "right" and record.get("note"):
                 entry["note"] = record["note"]
             items.append(entry)
-        request["answer"] = {"items": items, "help": "none"}
+        request["answers"] = [{"items": items, "help": "none"}]
     elif record.get("help") == "hint":
         request["message"] = "question"
         request["reply"] = {"hinted": open_items(skill)}

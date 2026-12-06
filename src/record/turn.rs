@@ -1139,7 +1139,7 @@ fn plan_only(request: &TurnRequest) -> bool {
         && request.message.is_none()
         && request.learner_text.is_none()
         && request.reply.is_none()
-        && request.answer.is_none()
+        && request.answers.is_empty()
         && request.ticket.is_none()
         && request.answers_only.is_none()
         && request.leave.is_empty()

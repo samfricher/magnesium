@@ -38,7 +38,7 @@ for line in sys.stdin:
             calls.add(value.get("id"))
         arguments = params.get("arguments") or {}
         lesson_turn = (value.get("method") == "tools/call" and params.get("name") == "turn"
-                       and "answer" in arguments)
+                       and "answers" in arguments)
         flag = FLAG if lesson_turn and FLAG and os.path.exists(FLAG) else None
         if flag:
             with open(flag, encoding="utf-8") as handle:
