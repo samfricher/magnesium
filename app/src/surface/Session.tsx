@@ -1320,7 +1320,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const closesDoc = (open: Docs) => open.shown !== null && !isPaper(open.shown);
   const peeked = task !== null && peekedTask === task.text;
   const checkCovers = task?.check === true && !peeked && phase === "lesson" && props.panel && closesDoc(docs);
-  const docClosed = (folded && props.panel && closesDoc(docs)) || checkCovers;
+  const docClosed = checkCovers || (folded && props.panel && closesDoc(docs) && !(task?.check === true && peeked));
   const docClosedNow = useRef(docClosed);
   docClosedNow.current = docClosed;
   const shownBefore = useRef(docs.shown);
