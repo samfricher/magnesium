@@ -25,7 +25,7 @@ When it returns:
 3. Say the plan's shape in a few lines: where it starts, and how much it covers.
 4. Begin block 1.
 
-The runtime writes `Study/<target>/plan.md` and `map.md` from the map; never edit them. Start the planning run again when a sitting ends, when a block runs well past its minutes, or when the learner asks to re-plan.
+The runtime writes `Study/<target>/plan.md` and `map.md` from the map; never edit them. Start the planning run again when a sitting ends or when the learner asks to re-plan. The runtime starts it by itself when a block has run to twice its minutes, and says so in the turn's result.
 
 ## A practice paper samples the map
 

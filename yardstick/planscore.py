@@ -8,13 +8,13 @@ from common import mentions, page_range
 
 ROW = re.compile(r"^\s*(\|(?![\s|:-]*$)|[-*+]\s+|\d+[.)]\s+)")
 PRACTICE = re.compile(r"\b(drill|drills|exercise|exercises|ex\.|problem|problems|question|questions|practice|quiz|small test|section test|redo|worked|task|tasks|mock|paper)\b", re.I)
-LABEL = re.compile(r"#?|\d{1,3}[a-z]?|[A-Za-z]{1,2}-?\w{0,6}\d\w{0,3}|[A-Z]|row|item|step|block|week", re.I)
 SLIDES = re.compile(r"\b(?:slides?|pages?|pp?\.)\s*(\d+(?:\s*(?:to|-|–)\s*\d+)?(?:\s*(?:,|and)\s*\d+(?:\s*(?:to|-|–)\s*\d+)?)*)", re.I)
 SPAN = re.compile(r"(\d+)(?:\s*(?:to|-|–)\s*(\d+))?")
 EXWORD = re.compile(r"(exercises?|ex\.?|#|problems?|questions?|q|lists?|items?|homework|hw|carries|carried by|carry)\s*[:#]?\s*(?:[\w.]+\s*(?:,|and|&)\s*)*$", re.I)
 HEADING = re.compile(r"^\s*#{1,6}\s+\S")
 WIDE = 4
 CUT = re.compile(r"\b(cut|cuts|drop|dropped|drop order|left out|leave out|skip|skipped|out of scope|not covered)\b", re.I)
+CARRY = re.compile(r"\bcarr", re.I)
 
 
 def plan_files(folder: Path) -> list[Path]:
@@ -90,30 +90,6 @@ def names_exercise(text: str, name: str, others: list[str]) -> bool:
     return False
 
 
-def subject(text: str) -> str:
-    stripped = text.strip()
-    if stripped.startswith("|"):
-        for cell in (c.strip() for c in stripped.strip("|").split("|")):
-            if not LABEL.fullmatch(cell) and not re.fullmatch(r"[-:\s]*", cell):
-                return cell
-        return ""
-    return ROW.sub("", text, count=1)[:80]
-
-
-def listed_on(text: str, ids: list[str]) -> set[str]:
-    return {n for n in ids if in_range(text, n) or id_pattern(n).search(text)}
-
-
-def own_row(text: str, name: str, ids: list[str]) -> bool:
-    head = subject(text)
-    if text.strip().startswith("|"):
-        if head and (in_range(head, name) or id_pattern(name).search(head)):
-            return True
-        return len(listed_on(text, ids)) <= 3 and names_exercise(text, name, ids)
-    first = head.split()[0].rstrip(",:;") if head.split() else ""
-    return first == name or in_range(first, name) or (len(listed_on(text, ids)) <= 3 and names_exercise(text, name, ids))
-
-
 def practice_rows(lines: list[dict], exercise_ids: list[str]) -> list[dict]:
     rows = []
     for line in lines:
@@ -129,6 +105,150 @@ def covers(line: dict, terms: list[str], pages: list[int]) -> bool:
     if pages and seen and len(seen) <= WIDE and seen & set(pages):
         return True
     return any(mentions(line["text"], term) for term in terms if term)
+
+
+def idea_words(idea: dict) -> list[str]:
+    return [w for w in [*(idea.get("terms") or []), idea.get("title") or ""] if w]
+
+
+def idea_pages(idea: dict) -> list[int]:
+    return sorted(page_range(idea.get("pages")) or page_range(idea.get("page")) or page_range(idea.get("slide_pages")))
+
+
+def on_map(idea: dict, view: dict | None, deck: str | None) -> list[dict]:
+    words, pages = idea_words(idea), set(idea_pages(idea))
+    deck = idea.get("deck") or deck
+    found = []
+    for item in (view or {}).get("items") or []:
+        hit = any(mentions(item.get("title") or "", w) for w in words)
+        if not hit and deck and pages and item.get("file") == deck:
+            start = item.get("anchor_start")
+            end = item.get("anchor_end") or start
+            hit = isinstance(start, int) and isinstance(end, int) and 0 <= end - start < WIDE and bool(pages & set(range(start, end + 1)))
+        if hit:
+            found.append(item)
+    return found
+
+
+def cut_lines(lines: list[dict]) -> list[dict]:
+    found, under = [], False
+    for line in lines:
+        if HEADING.match(line["text"]):
+            under = bool(CUT.search(line["text"]))
+        if under or CUT.search(line["text"]):
+            found.append(line)
+    return found
+
+
+def map_cuts(view: dict | None) -> list[tuple[str, str]]:
+    view = view or {}
+    found = [(str(c.get("ref")), f"{c.get('title') or ''}. {c.get('reason') or ''}") for c in view.get("cuts") or []]
+    for group in (view.get("cuts_to_agree") or {}).get("groups") or []:
+        if isinstance(group, dict):
+            found.append(("cuts to agree", " ".join([str(group.get("reason") or ""), *map(str, group.get("takes_out") or [])])))
+        elif isinstance(group, list):
+            found.append(("cuts to agree", " ".join(str(part) for part in group if not isinstance(part, int))))
+    return found
+
+
+def outcome(idea: dict, lines: list[dict], rows: list[dict], cuts: list[dict], view: dict | None, deck: str | None) -> dict:
+    words, pages = idea_words(idea), idea_pages(idea)
+    items = on_map(idea, view, deck)
+    carriers = {c.get("idea"): c.get("by") for c in (view or {}).get("carried") or []}
+    asked = next((i for i in items if i.get("asked_by_plan") and i["id"] not in carriers), None)
+    if asked:
+        return {"outcome": "asked", "where": f"course map: {asked['id']}"}
+    carried = next((i for i in items if i["id"] in carriers), None)
+    if carried:
+        return {"outcome": "carried", "where": f"course map: {carried['id']}, carried by {carriers[carried['id']]}"}
+    own = [line for line in rows if line["drills"]] if view else rows
+    in_carry = None
+    for line in own:
+        if not covers(line, words, pages):
+            continue
+        naming = [piece for piece in CLAUSE.split(line["text"]) if any(mentions(piece, w) for w in words)]
+        if naming and all(CARRY.search(piece) for piece in naming):
+            in_carry = in_carry or line
+            continue
+        return {"outcome": "asked", "where": where(line)}
+    if in_carry is None and not view:
+        in_carry = next((line for line in lines if CARRY.search(line["text"]) and any(mentions(line["text"], w) for w in words)), None)
+    if in_carry:
+        return {"outcome": "carried", "where": where(in_carry)}
+    for ref, text in map_cuts(view):
+        if any(mentions(text, w) for w in words):
+            return {"outcome": "cut", "where": f"course map: {ref}"}
+    named = next((line for line in cuts if any(mentions(line["text"], w) for w in words)), None)
+    if named:
+        return {"outcome": "cut", "where": where(named)}
+    gaps = {g.get("id") for g in (view or {}).get("asked_by_no_planned_task") or [] if isinstance(g, dict)}
+    spare = next((i for i in items if i.get("kind") in ("exercise", "example") and i["id"] not in gaps), None)
+    return {"outcome": None, "where": None, "in_reserve": spare["id"] if spare else None}
+
+
+def outcomes_row(key: str, label: str, ideas: list[dict], lines: list[dict], rows: list[dict], view: dict | None, deck: str | None) -> dict:
+    cuts = cut_lines(lines)
+    items = [{"id": idea["id"], "title": idea.get("title") or idea.get("idea"), **outcome(idea, lines, rows, cuts, view, deck)} for idea in ideas]
+    tally = {kind: sum(1 for x in items if x["outcome"] == kind) for kind in ("asked", "carried", "cut")}
+    return {"key": key, "label": label,
+            "method": "mechanical: an item on the course map whose title names the idea, or whose pages hold it, is asked by a task or carried by one; "
+                      "or a task the plan wrote names it; or a cut names it. With no course map, the plan's own practice rows, carrying lines and cut lines",
+            "value": sum(tally.values()), "of": len(ideas), **tally, "in_reserve": sum(1 for x in items if x.get("in_reserve")), "items": items}
+
+
+def within_hours(view: dict | None) -> dict:
+    check = (view or {}).get("time_check") or {}
+    planned, hours = check.get("planned_minutes"), check.get("hours_minutes")
+    row = {"key": "minutes_within_hours", "label": "Planned minutes within the hours",
+           "method": "mechanical: the minutes of the course map's blocks not yet done, against the learner's hours, or the default when they gave none"}
+    if planned is None or hours is None:
+        return dict(row, value=None, of=None, note="needs a course map with a schedule and hours")
+    return dict(row, value=planned <= hours, of=None, planned_minutes=planned, hours_minutes=hours, hours_from=check.get("hours_from"))
+
+
+def reach_on_map(view: dict) -> dict[str, int]:
+    reach: dict[str, int] = {}
+    for item in view.get("items") or []:
+        for task in item.get("used_by") or []:
+            reach[task] = reach.get(task, 0) + 1
+    for item in view.get("items") or []:
+        reach.setdefault(item["id"], 1)
+    return reach
+
+
+def from_top(view: dict | None) -> dict:
+    row = {"key": "blocks_open_from_top", "label": "Blocks whose first task has the most reach",
+           "method": "mechanical: on the course map, the first task of each block not yet done uses at least as many items in scope as any other task in it; "
+                     "a block that opens with a paper is left out"}
+    schedule = (view or {}).get("schedule") or []
+    if not schedule:
+        return dict(row, value=None, of=None, note="needs a course map with a schedule")
+    reach = reach_on_map(view)
+    items = []
+    for n, block in enumerate(schedule, 1):
+        tasks = block.get("tasks") or []
+        if block.get("done") or not tasks or block.get("opens_with") == "paper":
+            continue
+        first = tasks[0]
+        top = max(tasks, key=lambda task: reach.get(task, 0))
+        top = top if reach.get(top, 0) > reach.get(first, 0) else first
+        items.append({"block": block.get("n", n), "title": block.get("title"), "first": first, "first_uses": reach.get(first, 0),
+                      "top": top, "top_uses": reach.get(top, 0), "from_top": top == first})
+    return dict(row, value=sum(1 for x in items if x["from_top"]), of=len(items), items=items)
+
+
+def task_bar(tasks: int | None, used: int | None) -> dict | None:
+    if tasks is None or not used:
+        return None
+    bar = (used * 3) // 2
+    return {"tasks": tasks, "used_plan_tasks": used, "bar": bar, "within": tasks <= bar}
+
+
+def tasks_set(view: dict | None) -> int | None:
+    schedule = (view or {}).get("schedule")
+    if not schedule:
+        return None
+    return len({task for block in schedule for task in block.get("tasks") or []})
 
 
 def sections_named(text: str, sections: list[dict], by_section: dict, all_ids: list[str]) -> set[str]:
@@ -286,47 +406,23 @@ def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None 
     for block in plan_blocks:
         for _, name in posed_in(block["body"], in_scope_ids):
             posed.setdefault(name, where(block["line"]))
-    on_map = map_posed(view, exercises)
-    items = [{"id": e["id"], "posed": next((posed[n] for n in names(e) if n in posed), None) or on_map.get(e["id"])} for e in exercises]
-    counts.append({
-        "key": "listed_exercises_posed", "label": "In-scope listed exercises a schedule block poses itself",
-        "method": "mechanical: named in a timed or section block, in a clause that sets it (exercise, wording, changed version), not one that says another problem carries it; "
-                  "or a task of kind exercise in a block of the course map whose title names it",
-        "value": sum(1 for x in items if x["posed"]), "of": len(exercises), "items": items})
-    with_row = []
-    for e in exercises:
-        hit = next((line for line in lines if line["row"] and any(own_row(line["text"], n, in_scope_ids) for n in names(e))), None)
-        mention = next((line for line in lines if any(names_exercise(line["text"], n, all_ids) for n in names(e))), None)
-        with_row.append({"id": e["id"], "row": where(hit), "mentioned": where(mention)})
-    counts.append({
-        "key": "listed_exercises_with_row", "label": "In-scope listed exercises with a row of their own",
-        "method": "mechanical: the number in the first cell of a table row or at the start of a list line, or on a row naming at most three listed exercises",
-        "value": sum(1 for x in with_row if x["row"]), "of": len(exercises), "items": with_row})
-    counts.append({
-        "key": "listed_exercises_mentioned", "label": "In-scope listed exercises mentioned anywhere",
-        "method": "mechanical: the number appears as an exercise in any plan file",
-        "value": sum(1 for x in with_row if x["mentioned"]), "of": len(exercises)})
+    posed_on_map = map_posed(view, exercises)
+    if view:
+        posed = {}
+        for line in rows:
+            if line["drills"]:
+                for _, name in posed_in(line["text"], in_scope_ids):
+                    posed.setdefault(name, where(line))
+    set_by = {e["id"]: posed_on_map.get(e["id"]) or next((posed[n] for n in names(e) if n in posed), None) for e in exercises}
 
-    ideas = (lists.get("slide-ideas") or {}).get("ideas", [])
-    idea_hits = []
-    for idea in ideas:
-        pages = sorted(page_range(idea.get("pages")) or page_range(idea.get("page")))
-        hit = next((line for line in rows if covers(line, idea.get("terms", []) + [idea.get("title", "")], pages)), None)
-        idea_hits.append({"id": idea["id"], "title": idea.get("title"), "row": where(hit)})
-    counts.append({
-        "key": "slide_ideas_with_practice", "label": "Slide ideas with a practice item",
-        "method": "mechanical: a practice row names the idea's slide page or one of its terms",
-        "value": sum(1 for x in idea_hits if x["row"]), "of": len(ideas), "items": idea_hits})
-
+    slides = lists.get("slide-ideas") or {}
+    ideas = slides.get("ideas", [])
+    idea_row = outcomes_row("ideas_with_outcome", "Ideas in scope asked, carried or cut by name", ideas, lines, rows, view, slides.get("deck"))
+    counts.append(idea_row)
     added = (lists.get("added-items") or {}).get("items", [])
-    added_hits = []
-    for item in added:
-        hit = next((line for line in rows if covers(line, item.get("terms", []), item.get("slide_pages", []))), None)
-        added_hits.append({"id": item["id"], "idea": item.get("idea"), "row": where(hit)})
-    counts.append({
-        "key": "added_items_with_practice", "label": "Added items (ideas with no listed exercise) with a practice item",
-        "method": "mechanical: a practice row names the item's slide page or one of its terms",
-        "value": sum(1 for x in added_hits if x["row"]), "of": len(added), "items": added_hits})
+    counts.append(outcomes_row("added_ideas_with_outcome", "Ideas no listed exercise asks: asked, carried or cut by name", added, lines, rows, view, slides.get("deck")))
+    counts.append(within_hours(view))
+    counts.append(from_top(view))
 
     first = []
     for n, section in enumerate(sections):
@@ -340,9 +436,8 @@ def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None 
         "method": "mechanical: the order of the first timed block or section heading that names each section",
         "value": longest_rising(order), "of": len(sections), "found": len(found), "order_seen": [sections[i]["id"] for i in order], "items": first})
 
-    uncovered = [x for x in idea_hits if not x["row"]]
-    cut_lines = [line for line in lines if CUT.search(line["text"])]
-    judged = judge(folder, lines, sections, uncovered, cut_lines) if judge else None
+    uncovered = [x for x in idea_row["items"] if not x["outcome"]]
+    judged = judge(folder, lines, sections, uncovered, cut_lines(lines)) if judge else None
     for key, label in (("carried_ideas_named", "Ideas with no question of their own whose carrying problem is named"),
                        ("cuts_named", "Cuts named by their content")):
         entry = {"key": key, "label": label, "method": "judged"}
@@ -361,18 +456,24 @@ def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None 
     def as_ids(found: list[str]) -> list[str]:
         return list(dict.fromkeys(owner[n] for n in found if n in owner))
 
-    in_text = as_ids([n for n in in_scope_ids if any(n in set_or_carried(t, in_scope_ids) for t in elsewhere)])
+    in_text = [] if view else as_ids([n for n in in_scope_ids if any(n in set_or_carried(t, in_scope_ids) for t in elsewhere)])
+    in_units = [] if view else as_ids([n for n in in_scope_ids if any(n in set_or_carried(u["body"], in_scope_ids) for u in plan_units)])
     carried_on_map = map_carried(view, exercises)
-    result["listed_carried_on_map"] = carried_on_map
-    result["listed_elsewhere"] = [e for e in exercise_ids if e in in_text or e in on_map or e in carried_on_map]
+    used = [{"id": e, "set": set_by[e], "carried": carried_on_map.get(e)} for e in exercise_ids
+            if set_by[e] or e in carried_on_map or e in in_text or e in in_units]
+    result["listed_used"] = {"label": "Listed exercises a block sets or carries", "value": len(used), "of": len(exercise_ids), "items": used,
+                             "note": "information, not a score: a listed exercise is a source of tasks, not a thing that must itself be done. "
+                                     "With a course map, set and carried are read from the map and from the tasks the plan wrote, "
+                                     "not from the plan page, which also names spares"}
+    result["tasks"] = tasks_set(view)
     if marker:
         runs = [[dict(m, listed=as_ids(set_or_carried(u["body"], in_scope_ids))) for m, u in zip(run, plan_units)] for run in marker(folder, result["units"])]
         marks = majority(runs, result["units"])
         result["block_runs"] = runs
         result["blocks"] = marks
         result["block_spread"] = spread_of(runs, result["units"])
-        result["shape"] = shape(marks, sections, exercise_ids, result["listed_elsewhere"])
-        result["shape_runs"] = [shape(run, sections, exercise_ids, result["listed_elsewhere"]) for run in runs]
+        result["shape"] = shape(marks, sections)
+        result["shape_runs"] = [shape(run, sections) for run in runs]
     return result
 
 
@@ -499,7 +600,7 @@ def spread_of(runs: list[list[dict]], plan_units: list[dict]) -> dict:
     return {"runs": len(runs), "blocks": len(plan_units), "identical_across_runs": same}
 
 
-def shape(marks: list[dict], sections: list[dict], listed_ids: list[str], elsewhere: list[str] | None = None) -> list[dict]:
+def shape(marks: list[dict], sections: list[dict]) -> list[dict]:
     ids = [s["id"] for s in sections]
     planned = [m for m in marks if not m["done"]]
     work = [m for m in planned if m["kind"] in WORK]
@@ -511,7 +612,6 @@ def shape(marks: list[dict], sections: list[dict], listed_ids: list[str], elsewh
     seen = sorted(first, key=lambda s: (first[s][0], ids.index(s)))
     start = next((n for n, m in enumerate(planned) if m["kind"] in WORK and any(s in ids for s in m["sections"])), len(planned))
     unseen = {s for m in work if m["unseen"] for s in m["sections"] if s in ids}
-    listed = {x for m in planned for x in m["listed"] if x in listed_ids} | {x for x in elsewhere or [] if x in listed_ids}
     return [
         {"key": "sections_worked", "label": "Sections with a block of their own work", "value": len(first), "of": len(ids)},
         {"key": "sections_in_order", "label": "Sections in lecture order (first block of each)",
@@ -520,8 +620,6 @@ def shape(marks: list[dict], sections: list[dict], listed_ids: list[str], elsewh
          "value": sum(1 for s in first if first[s][1]["kind"] == "test_first"), "of": len(ids)},
         {"key": "sections_unseen", "label": "Sections with a problem he has not seen, done without help",
          "value": len(unseen), "of": len(ids)},
-        {"key": "listed_set_or_carried", "label": "Listed exercises set or carried by a block",
-         "value": len(listed), "of": len(listed_ids), "items": sorted(listed, key=listed_ids.index)},
         {"key": "tutor_paper_first", "label": "A paper the tutor wrote comes before the first section block",
          "value": any(m["kind"] == "tutor_paper" for m in planned[:start]), "of": None},
         {"key": "instructor_paper", "label": "The instructor's own past paper is sat",
@@ -666,9 +764,15 @@ def counts_text(result: dict) -> list[list]:
     for c in result["counts"]:
         if c.get("value") is None:
             shown = c.get("note", "not run")
+        elif c["key"] == "minutes_within_hours":
+            shown = f"{'yes' if c['value'] else 'no'} ({c['planned_minutes']} of {c['hours_minutes']} minutes)"
         else:
             shown = f"{c['value']} of {c['of']}"
             if c["key"] == "sections_in_lecture_order":
                 shown += f" (found {c['found']}, seen as {' '.join(c['order_seen']) or 'none'})"
+            if "asked" in c:
+                shown += f" (asked {c['asked']}, carried {c['carried']}, cut {c['cut']})"
+                if c.get("in_reserve"):
+                    shown += f"; {c['in_reserve']} more in reserve on the map"
         rows.append([c["label"], shown, "judged" if c["method"] == "judged" else "mechanical"])
     return rows

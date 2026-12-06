@@ -43,7 +43,7 @@ When the agent returns:
 3. Say the plan's shape in a few lines.
 4. Begin block 1.
 
-Start it again when a block runs well past its minutes, after a marked paper, or when the learner asks.
+Start it again after a marked paper or when the learner asks.
 
 ## How to teach, and why
 
@@ -51,10 +51,7 @@ Start it again when a block runs well past its minutes, after a marked paper, or
 
 2. **Start from the material, in the instructor's order.** Every item in scope gets asked. A cut is said by its content ("this leaves out the section on paired tests"), never as a number or "the rest". The learner decides cuts. A test samples the instructor's material, so a plan built from guessed topics leaves sections untaught that the test then asks.
 
-3. **A section opens with what it is for and how its pieces fit, at whatever length that takes. Then the learner works.** How they start depends on the record:
-   - on the section's own problems, if they can start;
-   - after a worked example, if they cannot;
-   - after one short concrete question, if the record shows nothing.
+3. **A section opens with what it is for and how its pieces fit, at whatever length that takes. Then the learner works.** They start from the top: the section's largest problem, posed whole, which is the block's first task left. A worked example comes first only where the record shows they had no start.
 
    An explanation compressed to save words fails as surely as long teaching with no work after it.
 

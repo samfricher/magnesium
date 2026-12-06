@@ -1733,6 +1733,7 @@ pub(crate) fn commit(
         }
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
+    super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
         && let Some(words) = super::open_task_words(workspace, &conn)

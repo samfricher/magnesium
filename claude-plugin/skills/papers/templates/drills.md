@@ -1,6 +1,6 @@
 # Drills: <target>
 
-Tasks the planning run wrote for ideas that no listed exercise or past question asks. Each one is on the course map as `<code>.d<n>`, with the items it uses, and the plan's blocks name it there. Work each one from a blank page; the answers are at the end of this file.
+Tasks the planning run wrote: a problem with more reach than any listed exercise for the ideas it asks, or one for an idea that no listed exercise or past question asks. Each one is on the course map as `<code>.d<n>`, with the items it uses, and the plan's blocks name it there. Work each one from a blank page; the answers are at the end of this file.
 
 ## d1
 

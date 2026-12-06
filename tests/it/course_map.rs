@@ -1,10 +1,90 @@
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, run_hook_off, v2};
+use chrono::TimeZone;
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 const THREAD: &str = "map";
+const LESSON: &str = "plan-lesson";
+const MINUTE_MS: i64 = 60 * 1000;
 
 fn map(e: &TestEnvironment, request: Value) -> Value {
     v2::tool(e, "claude", THREAD, "course_map", request)
+}
+
+fn say(e: &TestEnvironment, id: &str, text: &str) {
+    let input = json!({"session_id": LESSON, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": id});
+    let output = run_hook_off(e, "user-prompt-submit", input);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn turn(e: &TestEnvironment, request: Value) -> Value {
+    v2::tool(e, "claude", LESSON, "turn", request)
+}
+
+fn replied(e: &TestEnvironment, id: &str, said: &str) {
+    let input = json!({"session_id": LESSON, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": id, "stop_hook_active": false, "last_assistant_message": said});
+    let output = run_hook_off(e, "stop", input);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn lines(value: &Value) -> String {
+    value
+        .as_array()
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn ids(list: &Value, key: &str) -> Vec<String> {
+    list.as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row[key].as_str())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn estimators(e: &TestEnvironment, minutes: u32, tasks: &[&str]) -> Value {
+    map(
+        e,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [
+                   {"kind": "idea", "title": "Bias of an estimator", "ref": "bias"},
+                   {"kind": "idea", "title": "Variance of an estimator", "ref": "variance"},
+                   {"kind": "idea", "title": "Mean squared error", "ref": "mse"},
+                   {"kind": "idea", "title": "Consistency", "ref": "consistency"},
+                   {"kind": "task", "title": "MSE of a shrunk mean, from its bias and variance", "ref": "d1"},
+                   {"kind": "task", "title": "Bias of a shifted mean", "ref": "d2"},
+                   {"kind": "task", "title": "Variance of a scaled mean", "ref": "d3"},
+                   {"kind": "task", "title": "Is the shrunk mean consistent", "ref": "d4"}],
+               "links": [
+                   {"item": "task.d1", "uses": ["outline.bias", "outline.variance", "outline.mse"]},
+                   {"item": "task.d2", "uses": ["outline.bias"]},
+                   {"item": "task.d3", "uses": ["outline.variance"]},
+                   {"item": "task.d4", "uses": ["outline.consistency"]}],
+               "scope": [
+                   {"ref": "outline.bias", "state": "in"},
+                   {"ref": "outline.variance", "state": "in"},
+                   {"ref": "outline.mse", "state": "in"},
+                   {"ref": "outline.consistency", "state": "in"}],
+               "blocks": [{"title": "Estimators", "tasks": tasks, "minutes": minutes, "opens_with": "test"}]}),
+    )
+}
+
+fn schedule(e: &TestEnvironment, minutes: u32, tasks: &[&str]) -> Value {
+    map(
+        e,
+        json!({"action": "write", "target": "m",
+               "blocks": [{"title": "Estimators", "tasks": tasks, "minutes": minutes, "opens_with": "test"}]}),
+    )
 }
 
 #[test]
@@ -95,5 +175,400 @@ fn with_no_hours_from_the_learner_the_plan_is_held_to_the_default() {
             .unwrap()
             .starts_with("hours_default"),
         "{read}"
+    );
+}
+
+#[test]
+fn a_listed_exercise_no_block_sets_is_not_a_gap_and_the_planner_may_write_its_own_problem() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 40, &["task.d1", "task.d4"]);
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "items": [
+                   {"kind": "exercise", "title": "Find the bias of the sample maximum", "ref": "x1"},
+                   {"kind": "exercise", "title": "Find the variance of a weighted mean", "ref": "x2"},
+                   {"kind": "exercise", "title": "An exercise nobody linked to an idea", "ref": "x3"}],
+               "links": [
+                   {"item": "outline.x1", "uses": ["outline.bias"]},
+                   {"item": "outline.x2", "uses": ["outline.variance"]}],
+               "scope": [
+                   {"ref": "outline.x1", "state": "in"},
+                   {"ref": "outline.x2", "state": "in"},
+                   {"ref": "outline.x3", "state": "in"}]}),
+    );
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert!(
+        read["time_check"].get("listed_not_set").is_none(),
+        "the planner's own problem no longer waits on every listed exercise: {read}"
+    );
+    assert_eq!(
+        ids(&read["asked_by_no_planned_task"], "id"),
+        vec!["outline.x3"],
+        "an exercise whose ideas the plan asks is spare; one linked to no idea is still named: {read}"
+    );
+    assert_eq!(read["coverage"]["asked_by_no_planned_task"], 1, "{read}");
+    assert_eq!(read["listed_exercises"]["in_scope"], 3, "{read}");
+    assert_eq!(read["listed_exercises"]["set"], 0, "{read}");
+    assert_eq!(read["listed_exercises"]["in_reserve"], 2, "{read}");
+    assert_eq!(
+        read["listed_exercises"]["no_use_links"],
+        json!(["outline.x3"]),
+        "{read}"
+    );
+    let plan = std::fs::read_to_string(e.workspace.join("Study/m/plan.md")).unwrap();
+    assert!(
+        plan.contains("| in reserve: other tasks ask what it uses | never asked |"),
+        "{plan}"
+    );
+}
+
+fn shares(read: &Value) -> Vec<(String, f64)> {
+    read["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["share_percent"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_sections_share_keeps_a_floor_and_follows_the_listed_exercises() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 40, &["task.d1"]);
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(
+        shares(&read),
+        vec![
+            ("outline.bias".to_owned(), 25.0),
+            ("outline.variance".to_owned(), 25.0),
+            ("outline.mse".to_owned(), 25.0),
+            ("outline.consistency".to_owned(), 25.0)
+        ],
+        "with no listed exercise and no past paper, the material's own size is the share: {read}"
+    );
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "items": [
+                   {"kind": "exercise", "title": "Find the bias of the sample maximum", "ref": "x1"},
+                   {"kind": "exercise", "title": "Find the bias of a trimmed mean", "ref": "x2"}],
+               "links": [
+                   {"item": "outline.x1", "uses": ["outline.bias"]},
+                   {"item": "outline.x2", "uses": ["outline.bias"]}],
+               "scope": [{"ref": "outline.x1", "state": "in"}, {"ref": "outline.x2", "state": "in"}]}),
+    );
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(
+        shares(&read),
+        vec![
+            ("outline.bias".to_owned(), 75.0),
+            ("outline.variance".to_owned(), 8.3),
+            ("outline.mse".to_owned(), 8.3),
+            ("outline.consistency".to_owned(), 8.3)
+        ],
+        "a third is shared by every section in scope and the rest follows the listed exercises: {read}"
+    );
+}
+
+#[test]
+fn a_past_papers_marks_move_a_sections_share_and_never_take_one_to_zero() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 40, &["task.d1"]);
+    let written = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "course_map",
+        json!({"action": "write", "target": "m",
+               "items": [
+                   {"kind": "exercise", "title": "Find the bias of the sample maximum", "ref": "x1"},
+                   {"kind": "question", "title": "Old test, question 1: variance of a pooled estimator", "ref": "q1", "marks": 6},
+                   {"kind": "question", "title": "Old test, question 2: bias of a ratio", "ref": "q2", "marks": 2}],
+               "links": [
+                   {"item": "outline.x1", "uses": ["outline.bias"]},
+                   {"item": "outline.q1", "uses": ["outline.variance"]},
+                   {"item": "outline.q2", "uses": ["outline.bias"]}],
+               "scope": [{"ref": "outline.x1", "state": "in"}]}),
+    );
+    let said = String::from_utf8_lossy(&written.stdout).to_string()
+        + &String::from_utf8_lossy(&written.stderr);
+    assert!(
+        written.status.success() && !said.contains("\"error\""),
+        "the map takes the marks a past paper gave a question: {said}"
+    );
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    let rows = read["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap().to_owned(),
+                row["paper_marks"].as_f64().unwrap(),
+                row["share_percent"].as_f64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            ("outline.bias".to_owned(), 2.0, 50.0),
+            ("outline.variance".to_owned(), 6.0, 33.3),
+            ("outline.mse".to_owned(), 0.0, 8.3),
+            ("outline.consistency".to_owned(), 0.0, 8.3)
+        ],
+        "{read}"
+    );
+}
+
+#[test]
+fn a_block_whose_first_task_does_not_have_the_most_reach_is_named() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 40, &["task.d2", "task.d1", "task.d3", "task.d4"]);
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    let named = &read["first_task_not_top"]["blocks"][0];
+    assert_eq!(named["n"], 1, "{read}");
+    assert_eq!(named["first"], "task.d2", "{read}");
+    assert_eq!(named["top"], "task.d1", "{read}");
+    assert_eq!(named["top_uses"], 3, "{read}");
+    assert_eq!(
+        read["coverage"]["blocks_not_opening_from_the_top"], 1,
+        "{read}"
+    );
+    schedule(&e, 40, &["task.d1", "task.d2", "task.d3", "task.d4"]);
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert!(read.get("first_task_not_top").is_none(), "{read}");
+    assert_eq!(
+        read["coverage"]["blocks_not_opening_from_the_top"], 0,
+        "{read}"
+    );
+}
+
+#[test]
+fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 40, &["task.d1", "task.d2", "task.d3", "task.d4"]);
+
+    say(&e, "p1", "/magnesium:learn the midterm");
+    let first = turn(
+        &e,
+        json!({"message": "talk", "target": "m",
+               "reply": {"task": {"ref": "task.d1", "items": ["outline.bias", "outline.variance", "outline.mse"], "posed": "as_source"}}}),
+    );
+    let opening = lines(&first["state"]);
+    assert!(
+        opening.contains("Block 1's tasks left, in order: task.d1 (MSE of a shrunk mean, from its bias and variance), task.d2"),
+        "the sitting's first turn names the block's tasks from the top: {opening}"
+    );
+    assert!(!opening.contains("Skipped on evidence"), "{opening}");
+    replied(
+        &e,
+        "p1",
+        "Here is the section's largest problem: find the MSE of the shrunk mean.",
+    );
+
+    say(
+        &e,
+        "p2",
+        "bias is -mu/(n+1), variance is n sigma^2/(n+1)^2, so the MSE is their sum. sure",
+    );
+    let answered = turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [
+                   {"item": "outline.bias", "mark": "right"},
+                   {"item": "outline.variance", "mark": "right"},
+                   {"item": "outline.mse", "mark": "right"}],
+               "help": "none", "confidence": "sure", "source": "closed"}]}),
+    );
+    let recorded = lines(&answered["recorded"]);
+    assert_eq!(recorded.matches("a pass").count(), 3, "{answered}");
+    let plan = answered["skipped"].as_str().unwrap_or_default();
+    let unnecessary = plan.split(" Left in ").next().unwrap_or_default();
+    assert!(
+        unnecessary.contains("task.d2")
+            && unnecessary.contains("task.d3")
+            && !unnecessary.contains("task.d4"),
+        "the turn that earned the passes says which planned tasks they make unnecessary: {answered}"
+    );
+    assert!(plan.contains("Left in block 1: task.d4"), "{answered}");
+    replied(&e, "p2", "Right, all three.");
+
+    say(&e, "p3", "done for now");
+    turn(&e, json!({"message": "talk", "end_sitting": true}));
+    replied(&e, "p3", "Good place to stop.");
+
+    say(&e, "p4", "/magnesium:learn");
+    let next = turn(&e, json!({"message": "talk"}));
+    let state = lines(&next["state"]);
+    let skipped = state
+        .lines()
+        .find(|line| line.starts_with("Skipped on evidence"))
+        .unwrap_or_else(|| panic!("the next sitting names no skipped task: {state}"));
+    assert!(
+        skipped.contains("task.d2 (Bias of a shifted mean)")
+            && skipped.contains("task.d3 (Variance of a scaled mean)"),
+        "{skipped}"
+    );
+    assert!(
+        !skipped.contains("task.d1") && !skipped.contains("task.d4"),
+        "a task he did is done, not skipped, and a task with an item not yet passed stays: {skipped}"
+    );
+    assert!(
+        state.contains("Block 1's tasks left, in order: task.d4 (Is the shrunk mean consistent)"),
+        "{state}"
+    );
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(
+        ids(&read["skipped_on_evidence"]["tasks"], "task"),
+        vec!["task.d2", "task.d3"],
+        "{read}"
+    );
+    replied(
+        &e,
+        "p4",
+        "Welcome back. What is the variance of 2 times the mean?",
+    );
+
+    say(&e, "p5", "4 sigma squared over n squared");
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "outline.variance", "mark": "wrong"}],
+               "posed": "as_source", "help": "none", "confidence": "sure", "source": "closed"}]}),
+    );
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(
+        ids(&read["skipped_on_evidence"]["tasks"], "task"),
+        vec!["task.d2"],
+        "a later miss on an item brings its task back: {read}"
+    );
+}
+
+#[test]
+fn the_planning_guidance_covers_ideas_and_lets_the_planner_write_the_problem_with_more_reach() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let loaded = v2::tool(
+        &e,
+        "claude",
+        THREAD,
+        "context",
+        json!({"action": "instructions", "host": "claude", "stage": "planning"}),
+    );
+    let text = loaded["text"].as_str().unwrap();
+    for gone in [
+        "only once every listed exercise in scope is set, carried, or cut by name",
+        "every exercise the instructor listed is set",
+        "listed_not_set must be absent",
+        "question (one short concrete question) when the record shows nothing",
+    ] {
+        assert!(!text.contains(gone), "still says: {gone}");
+    }
+    for kept in [
+        "A listed exercise is the first place to take a task from",
+        "It is not a thing that must itself be done",
+        "Write your own problem whenever it has more reach",
+        "first_task_not_top must be absent",
+        "a floor that every section in scope shares",
+        "the runtime starts you by itself when a block has run to twice its minutes",
+    ] {
+        assert!(text.contains(kept), "does not say: {kept}\n{text}");
+    }
+}
+
+#[test]
+fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 10, &["task.d1", "task.d2", "task.d3", "task.d4"]);
+    {
+        let conn = Connection::open(e.workspace.join(".magnesium/map.sqlite")).unwrap();
+        let _ = conn.execute(
+            "UPDATE schedules SET written_ms = written_ms - ?1",
+            [60 * MINUTE_MS],
+        );
+    }
+
+    say(&e, "p1", "/magnesium:learn the midterm");
+    let first = turn(&e, json!({"message": "talk", "target": "m"}));
+    assert!(first.get("planning").is_none(), "{first}");
+    replied(&e, "p1", "Here is the section's largest problem.");
+
+    let started = chrono::Local::now().timestamp_millis() - 25 * MINUTE_MS;
+    let day = chrono::Local
+        .timestamp_millis_opt(started)
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string();
+    {
+        let conn = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+        conn.execute(
+            "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json) VALUES('set-earlier', 'earlier', 'm', ?1, ?2, 'talk', '{}')",
+            rusqlite::params![started, day],
+        )
+        .unwrap();
+        let turn_no = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, 'earlier', 'task.d1', 'as_source')",
+            [turn_no],
+        )
+        .unwrap();
+        let task_no = conn.last_insert_rowid();
+        for item in ["outline.bias", "outline.variance", "outline.mse"] {
+            conn.execute(
+                "INSERT INTO task_items(task_no, item) VALUES(?1, ?2)",
+                rusqlite::params![task_no, item],
+            )
+            .unwrap();
+        }
+    }
+
+    say(&e, "p2", "I am still stuck on the variance");
+    let stuck = turn(&e, json!({"message": "question"}));
+    let planning = &stuck["planning"];
+    assert_eq!(
+        planning["target"], "m",
+        "twenty-five minutes on a ten-minute block starts a planning run: {stuck}"
+    );
+    let brief = planning["brief"].as_str().unwrap();
+    assert!(
+        brief.contains("block 1, Estimators, was planned for 10 minutes and has taken about 25"),
+        "{brief}"
+    );
+    assert!(brief.contains("Nobody asked for it"), "{brief}");
+    assert!(brief.len() <= 4000, "{} bytes", brief.len());
+    assert!(
+        planning["note"]
+            .as_str()
+            .unwrap()
+            .contains("Start the magnesium:planner agent with this brief"),
+        "{stuck}"
+    );
+    replied(&e, "p2", "Look at the scale factor first.");
+
+    say(&e, "p3", "ok");
+    let again = turn(&e, json!({"message": "talk"}));
+    assert!(
+        again.get("planning").is_none(),
+        "one planning run a sitting, not one a message: {again}"
+    );
+    replied(&e, "p3", "Go on.");
+
+    schedule(&e, 10, &["task.d1", "task.d4"]);
+    say(&e, "p4", "ok");
+    let replanned = turn(&e, json!({"message": "talk"}));
+    assert!(
+        replanned.get("planning").is_none(),
+        "a schedule written again starts its blocks' minutes again: {replanned}"
     );
 }
