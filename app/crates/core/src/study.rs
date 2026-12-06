@@ -59,6 +59,8 @@ pub struct Home {
     pub last: Option<Last>,
     pub checks_due: Option<u32>,
     pub checks_alone: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<runtime::Unchecked>,
     pub redos_due: u32,
     pub opening: Option<peek::Opening>,
     pub first_check: Option<String>,
@@ -290,6 +292,7 @@ fn blank_home(folder: &Path, store: &Store) -> Home {
         last: None,
         checks_due: Some(0),
         checks_alone: None,
+        unchecked: None,
         redos_due: 0,
         opening: None,
         first_check: None,
@@ -393,6 +396,7 @@ fn fill_home(read: &mut Folder, folder: &Path, store: &Store) {
         home.checks_due = Some(checks.due);
         home.can_count_today = Some(checks.due);
         home.checks_alone = Some(checks.sitting);
+        home.unchecked = checks.unchecked;
         home.opening = peek::opening(
             &root,
             checks.sitting,

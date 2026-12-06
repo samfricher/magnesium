@@ -221,6 +221,7 @@ section > .page-acts:last-child { padding-bottom: 0.38rem; }
 .mg-where { margin: 0.353rem 0 0; font: 400 1rem/1.5 var(--read); color: var(--quiet); text-wrap: pretty; }
 .mg-cue-block { position: relative; margin-top: 0.47rem; }
 .mg-cue { margin: 0; font: 400 0.882rem/1.4 var(--read); color: var(--quiet); text-wrap: pretty; }
+.mg-unchecked { margin-top: 0.353rem; }
 .mg-cue-probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; pointer-events: none; }
 .mg-kicker { margin-bottom: 0.588rem; }
 .mg-exam { margin-top: 0.353rem; font-variant-numeric: tabular-nums; }

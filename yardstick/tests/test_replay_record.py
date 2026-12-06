@@ -26,6 +26,11 @@ class Replay(unittest.TestCase):
             rows = sqlite3.connect(path).execute("SELECT item, mark, outcome FROM answer_items").fetchall()
             self.assertEqual(rows, [("alpha", "wrong", "missed")])
 
+    def test_the_test_is_written_to_the_map_with_its_day_and_time(self):
+        request = replay_record.test_request("2026-01-09T14:30:00-05:00")
+        self.assertEqual(request["target"], "replay")
+        self.assertEqual(request["facts"]["at"], "2026-01-09 14:30")
+
 
 if __name__ == "__main__":
     unittest.main()

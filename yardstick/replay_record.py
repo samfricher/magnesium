@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -66,15 +67,22 @@ def fill(record: Path, attempts: list[dict], before: datetime | None) -> int:
     return kept
 
 
+def test_request(test_at: str) -> dict:
+    test = datetime.fromisoformat(test_at)
+    return {"action": "write", "target": "replay", "facts": {"label": "The replayed test", "at": test.strftime("%Y-%m-%d %H:%M")}}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Replay an old attempts list into a scratch record and print the schedule as it stood.")
     parser.add_argument("--attempts", required=True, type=Path, help="attempts.json from `magnesium attempts --json`")
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--work", required=True, type=Path, help="a scratch folder outside any real study folder")
     parser.add_argument("--as-of", required=True, help="RFC 3339 time; answers at or after it are left out")
+    parser.add_argument("--test-at", help="RFC 3339 time of the test the answers were for; without it the schedule has no test day")
     parser.add_argument("--item", action="append", default=[], help="an item to report the rank of")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
+    args.binary = args.binary.resolve()
     if args.work.exists() and any(args.work.iterdir()):
         raise SystemExit(f"{args.work} is not empty")
     args.work.mkdir(parents=True, exist_ok=True)
@@ -83,11 +91,18 @@ def main(argv: list[str] | None = None) -> int:
     attempts = data["attempts"] if isinstance(data, dict) else data
     before = datetime.fromisoformat(args.as_of)
     kept = fill(args.work / ".magnesium" / "record.sqlite", attempts, before)
-    shown = subprocess.run([str(args.binary), "schedule", "--json", "--as-of", args.as_of],
+    target = []
+    if args.test_at:
+        request = test_request(args.test_at)
+        subprocess.run([str(args.binary), "adapter", "call", "course_map", "--protocol-version", "2", "--json-input", "-"],
+                       cwd=args.work, check=True, capture_output=True, text=True, input=json.dumps(request),
+                       env={**os.environ, "CLAUDE_CODE_SESSION_ID": "replay", "MAGNESIUM_SESSION": "on"})
+        target = ["--target", "replay"]
+    shown = subprocess.run([str(args.binary), "schedule", "--json", "--as-of", args.as_of, *target],
                            cwd=args.work, check=True, capture_output=True, text=True)
     value = json.loads(shown.stdout)
     ranked = [row["item"] for row in value["ranked"]]
-    report = {"answers": kept, "as_of": args.as_of, "on_list": len(ranked), "ranks": {}}
+    report = {"answers": kept, "as_of": args.as_of, "test_day": value.get("test_day"), "on_list": len(ranked), "ranks": {}}
     for item in args.item:
         report["ranks"][item] = ranked.index(item) + 1 if item in ranked else None
     report["first"] = value["ranked"][:10]

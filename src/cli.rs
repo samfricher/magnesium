@@ -31,7 +31,7 @@ const PUBLIC_COMMANDS: [(&str, &str); 15] = [
     ),
     (
         "schedule",
-        "Show the ask-again list for a test or goal: what is due, each item's estimate, and the ranking by gain per minute",
+        "Show the ask-again list for a test or goal: what is due, each item's passes and last result, and the order they are asked in",
     ),
     (
         "closing",

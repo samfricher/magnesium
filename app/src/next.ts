@@ -43,6 +43,16 @@ export function dueWords(home: Pick<Home, "checks_due" | "redos_due" | "sitting"
   return `${[checks > 0 ? count(checks, "quick check", "quick checks") : null, count(redos, "paper redo", "paper redos")].filter(Boolean).join(" and ")} due.`;
 }
 
+export function uncheckedWords(home: Pick<Home, "unchecked" | "sitting"> | null): string | null {
+  const unchecked = home?.unchecked;
+  if (!unchecked || home?.sitting || unchecked.cannot.length === 0) return null;
+  const shown = unchecked.cannot.slice(0, 3);
+  const more = unchecked.cannot.length - shown.length;
+  const names = more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
+  const count = (n: number) => `${n} ${n === 1 ? "item" : "items"}`;
+  return `${count(unchecked.never_passed)} not yet checked on your own. At this sitting's length ${unchecked.fit} can be before the test and ${unchecked.cannot.length} cannot: ${names}.`;
+}
+
 export function checkKicker(checks: number): string {
   return checks <= 1 ? "A quick check, about a minute." : `First of ${checks} quick checks, about ${checks} minutes.`;
 }

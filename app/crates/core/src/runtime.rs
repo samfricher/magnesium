@@ -197,10 +197,18 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     marks_from(&out)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Unchecked {
+    pub never_passed: u32,
+    pub fit: u32,
+    pub cannot: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecordChecks {
     pub due: u32,
     pub sitting: u32,
+    pub unchecked: Option<Unchecked>,
 }
 
 pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
@@ -216,9 +224,23 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         .filter(|item| item["due"].as_str().is_some_and(|day| day <= today))
         .count();
     let sitting = value["sitting"]["checks"].as_array().map_or(0, Vec::len);
+    let count = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
+    let unchecked = value["unchecked"].as_object().and_then(|found| {
+        Some(Unchecked {
+            never_passed: count(&found["never_passed"])?,
+            fit: count(&found["fit"])?,
+            cannot: found["cannot"]
+                .as_array()?
+                .iter()
+                .filter_map(|row| row["title"].as_str().or(row["item"].as_str()))
+                .map(str::to_owned)
+                .collect(),
+        })
+    });
     Some(RecordChecks {
         due: u32::try_from(due).unwrap_or(u32::MAX),
         sitting: u32::try_from(sitting).unwrap_or(u32::MAX),
+        unchecked,
     })
 }
 
@@ -535,7 +557,22 @@ mod tests {
         .to_string();
         assert_eq!(
             record_checks_from(&printed),
-            Some(RecordChecks { due: 2, sitting: 2 })
+            Some(RecordChecks {
+                due: 2,
+                sitting: 2,
+                unchecked: None
+            })
+        );
+        let short = json!({"today": "2026-12-06", "items": [], "sitting": {"checks": []},
+            "unchecked": {"never_passed": 3, "fit": 1, "cannot": [{"item": "a", "title": "Sign of b"}, {"item": "b", "title": null}]}})
+        .to_string();
+        assert_eq!(
+            record_checks_from(&short).unwrap().unchecked,
+            Some(Unchecked {
+                never_passed: 3,
+                fit: 1,
+                cannot: vec!["Sign of b".to_owned(), "b".to_owned()]
+            })
         );
         assert_eq!(record_checks_from("{\"record\": \"none\"}"), None);
         assert_eq!(record_checks_from("not json"), None);
