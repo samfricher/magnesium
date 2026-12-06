@@ -779,6 +779,7 @@ pub(crate) fn sitting_lines(
             .map(|item| {
                 let plan = &schedule.items[item];
                 let mut words = vec![title(view, item)];
+                words.extend(view.and_then(|v| v.knowledge(item)).map(str::to_owned));
                 words.push(pass_words(plan, schedule.today));
                 if plan.new_setting_needed {
                     words.push("pose it in a new setting".into());

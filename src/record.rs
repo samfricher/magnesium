@@ -219,7 +219,7 @@ pub(crate) fn turn_facts(
     host: &HostContext,
     now_ms: i64,
     checks_only: bool,
-) -> Vec<String> {
+) -> Vec<(&'static str, String)> {
     let Some(conn) = store::open_read(workspace).ok().flatten() else {
         return Vec::new();
     };
