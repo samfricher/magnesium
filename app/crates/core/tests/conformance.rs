@@ -27,7 +27,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
             json!({"message": "talk", "reply": {"task": {"ref": "t-first", "items": ["sign-of-b"], "posed": "as_source"}}}),
         ),
         (
-            "b = 5".into(),
+            "b = 5\n\nSource: closed".into(),
             "Not quite: b keeps its minus sign. Try this one: what is b in x² + 3x − 4 = 0?",
             json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "wrong", "note": "Dropped the sign of b."}], "help": "none"}],
                    "reply": {"task": {"ref": "t-second", "items": ["sign-of-b"], "posed": "new_setting"}}}),
@@ -38,7 +38,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
             json!({"message": "question", "reply": {"hinted": ["sign-of-b"]}}),
         ),
         (
-            "b = 3".into(),
+            "b = 3\n\nSource: closed".into(),
             "Right. Now solve x² − 5x + 6 = 0 with the formula.",
             json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "hint"}],
                    "reply": {"task": {"ref": "t-formula", "items": ["quadratic-formula"], "posed": "as_source"}}}),

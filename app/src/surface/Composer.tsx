@@ -1,7 +1,7 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { HELP, attachedWords, withQuote } from "../lesson";
+import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
 import { keepPlace, type KeyAction } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
@@ -51,7 +51,6 @@ function inMath(before: string): boolean {
 
 const composing = (event: React.KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
 
-const bare = (text: string) => /^[\s$]*$/.test(text);
 
 export type Passage = { text: string; fromTask: boolean };
 
@@ -76,7 +75,7 @@ type Props = {
   taskOpen: boolean;
   taskUnseen?: boolean;
   check?: boolean;
-  peeked?: boolean;
+  source?: SourceState | null;
   ask?: { label: string; prefix: string } | null;
   placeholder?: string;
   end?: { keys: string; what: string } | null;
@@ -169,13 +168,16 @@ export const Composer = memo(
     const change = (value: string) => {
       setText(value);
       keep(value);
-      if (bare(value)) setConfidence(null);
+      if (bare(value) && held.current.files.length === 0) setConfidence(null);
       if (latest.current.place === "lesson" && bare(value) !== bare(held.current.text)) latest.current.onEdit?.();
       if (latest.current.place === "lesson" && value !== "") latest.current.onWrite?.(answering());
     };
 
     const typed = !bare(text);
     const content = typed || files.length > 0;
+    useEffect(() => {
+      if (!content) setConfidence(null);
+    }, [content]);
 
     const send = (talk: boolean, force = false) => {
       const { place, busy, taskOpen } = latest.current;
@@ -188,14 +190,9 @@ export const Composer = memo(
         setQueued({ talk });
         return;
       }
-      const asTalk = talk || quote !== null;
-      const { ask, peeked } = latest.current;
-      const said = ask && typed && !asTalk && !text.trim().startsWith(ask.prefix.trim()) ? `${ask.prefix}${text.trim()}` : text.trim();
-      const parts = [quote !== null ? withQuote(quote.text, text.trim()) : said];
-      if (confidence && typed && !asTalk) parts.push(`Confidence: ${confidence}`);
-      if (peeked && typed && !asTalk) parts.push("Source: peeked");
-      if (files.length > 0) parts.push(attachedWords(files, place === "lesson" && taskOpen && !asTalk));
-      latest.current.onSend({ text: parts.filter((part) => part !== "").join("\n\n"), place, talk: asTalk });
+      const { ask, source } = latest.current;
+      const sent = sentWords({ text, files, quote: quote?.text ?? null, confidence, source: source ?? null, ask: ask ?? null, place, taskOpen, talk });
+      latest.current.onSend({ text: sent.text, place, talk: sent.talk });
       setText("");
       setQuote(null);
       setConfidence(null);
@@ -214,6 +211,7 @@ export const Composer = memo(
     const add = (saved: string[]) => {
       if (saved.length === 0) return;
       setFiles((old) => [...old, ...saved.filter((path) => !old.includes(path))]);
+      if (latest.current.place === "lesson") latest.current.onWrite?.(answering());
       latest.current.onWrite?.(answering());
     };
 
@@ -323,7 +321,7 @@ export const Composer = memo(
         return;
       }
       const digit = /^Digit([123])$/.exec(event.code);
-      if (digit && place === "lesson" && taskOpen && quote === null && event.altKey && !event.metaKey && !event.ctrlKey && !bare(text)) {
+      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && canSaySure({ text, files, quote: quote?.text ?? null, place, taskOpen })) {
         event.preventDefault();
         const picked = CONFIDENCE[Number(digit[1]) - 1];
         setConfidence((old) => (old === picked ? null : picked));
@@ -349,7 +347,7 @@ export const Composer = memo(
       if (back) box.current?.focus({ preventScroll: true });
     };
     const rest = place === "rest";
-    const taps = !rest && props.check === true && props.taskOpen && typed && quote === null;
+    const taps = props.check === true && canSaySure({ text, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
       { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },

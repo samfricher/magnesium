@@ -806,7 +806,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
         json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}]}),
         noon() + DAY + 20 * MINUTE,
     );
-    let found = super::evidence::read(&conn, None, noon() + DAY + 30 * MINUTE);
+    let found = super::evidence::read(&conn, None, None, noon() + DAY + 30 * MINUTE);
     let a = &found.items["a"];
     assert_eq!((a.answers, a.passes, a.practised, a.shown), (2, 1, 1, 1));
     let b = &found.items["b"];
@@ -824,7 +824,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     );
     assert_eq!(found.practice_at.len(), 3);
     assert!(!b.due);
-    let later = super::evidence::read(&conn, None, noon() + 3 * DAY);
+    let later = super::evidence::read(&conn, None, None, noon() + 3 * DAY);
     assert!(
         later.items["b"].due,
         "a miss comes back on the ask-again list"
@@ -841,10 +841,24 @@ fn the_learners_own_lines_are_read_as_sureness_and_a_peek() {
         "x = 2\n\nConfidence: Unsure\n\nSource: peeked\n\nPhoto of my working: a.png",
     );
     assert_eq!(said.confidence, Some(turn::Sureness::Unsure));
-    assert!(said.peeked);
+    assert_eq!(said.source, Some(turn::SourceState::Peeked));
     let plain = turn::said_in("I am not sure about the source of this.");
     assert_eq!(plain.confidence, None);
-    assert!(!plain.peeked && plain.disputes.is_empty());
+    assert!(plain.source.is_none() && plain.disputes.is_empty());
+    assert_eq!(
+        turn::said_in("x = 2\n\nSource: closed").source,
+        Some(turn::SourceState::Closed)
+    );
+    assert_eq!(
+        turn::said_in("Photo of my working: a.png\n\nsource: Open").source,
+        Some(turn::SourceState::Open)
+    );
+    assert_eq!(
+        turn::said_in("Source: closed\n\nSource: peeked").source,
+        Some(turn::SourceState::Peeked),
+        "the more open of two states is kept"
+    );
+    assert_eq!(turn::said_in("Source: somewhere").source, None);
 }
 
 #[test]
@@ -1591,4 +1605,249 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
         )
         .unwrap();
     assert_eq!(kept.as_deref(), Some("slip"));
+}
+
+fn task_only(item: &str, task: &str) -> Value {
+    json!({"message": "talk", "reply": {"task": {"ref": task, "items": [item], "posed": "as_source"}}})
+}
+
+fn tasks_in(conn: &Connection) -> i64 {
+    conn.query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_showing() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    say(
+        &mut conn,
+        2,
+        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        noon() + 2 * MINUTE,
+    );
+    let answered = say(&mut conn, 3, right("a"), noon() + 5 * MINUTE);
+    assert_eq!(
+        outcome(&answered, "a"),
+        "pass",
+        "{}",
+        answered.answers[0].marks[0].2.why
+    );
+    assert_eq!(tasks_in(&conn), 1, "the task sent again is the same task");
+    say(&mut conn, 4, task_only("a", "d1"), noon() + 6 * MINUTE);
+    assert_eq!(
+        tasks_in(&conn),
+        2,
+        "set again after it was answered, it is a new task"
+    );
+    say(
+        &mut conn,
+        5,
+        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
+        noon() + 7 * MINUTE,
+    );
+    assert_eq!(tasks_in(&conn), 3, "posed another way, it is a new task");
+}
+
+#[test]
+fn a_task_sent_again_with_one_more_item_keeps_its_row_and_gains_the_item() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    say(
+        &mut conn,
+        2,
+        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a", "b"], "posed": "as_source"}}}),
+        noon() + 2 * MINUTE,
+    );
+    assert_eq!(tasks_in(&conn), 1);
+    let items: i64 = conn
+        .query_row("SELECT count(*) FROM task_items", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(items, 2);
+}
+
+fn corrected_to(answer: &str, item: &str, mark: &str) -> Value {
+    json!({"message": "talk", "correct": [{"answer": answer, "item": item, "mark": mark, "note": "looked at the working again"}]})
+}
+
+#[test]
+fn how_sure_you_were_counts_a_mark_as_corrected() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let answered = say(
+        &mut conn,
+        2,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "confidence": "sure"}]}),
+        noon() + MINUTE,
+    );
+    say(
+        &mut conn,
+        3,
+        corrected_to(&answered.answers[0].id, "a", "wrong"),
+        noon() + 2 * MINUTE,
+    );
+    let sure = super::evidence::sureness(&conn);
+    assert_eq!(sure[0]["said"], "sure", "{sure}");
+    assert_eq!(sure[0]["parts"], 1, "{sure}");
+    assert_eq!(
+        sure[0]["right"], 0,
+        "the answer was corrected to wrong: {sure}"
+    );
+}
+
+#[test]
+fn the_closing_lines_count_a_pass_whose_first_mark_was_blank() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let answered = say(
+        &mut conn,
+        2,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "blank"}], "help": "none"}]}),
+        noon() + MINUTE,
+    );
+    say(
+        &mut conn,
+        3,
+        corrected_to(&answered.answers[0].id, "a", "right"),
+        noon() + 2 * MINUTE,
+    );
+    let closing = super::schedule::closing(&conn, None, None, noon() + 10 * MINUTE)
+        .expect("an answer was marked today");
+    assert_eq!(closing.earned, vec!["a".to_owned()]);
+}
+
+#[test]
+fn the_closing_lines_leave_out_an_answer_corrected_to_blank() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let answered = say(
+        &mut conn,
+        2,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong"}], "help": "none"}]}),
+        noon() + MINUTE,
+    );
+    say(
+        &mut conn,
+        3,
+        corrected_to(&answered.answers[0].id, "a", "blank"),
+        noon() + 2 * MINUTE,
+    );
+    assert!(super::schedule::closing(&conn, None, None, noon() + 10 * MINUTE).is_none());
+}
+
+fn two_tests() -> crate::course_map::RecordView {
+    crate::course_map::RecordView {
+        items: Default::default(),
+        sections: Default::default(),
+        targets: vec![
+            crate::course_map::RecordTarget {
+                slug: "near".into(),
+                label: "Quiz".into(),
+                ..target(3, None, vec![])
+            },
+            target(40, None, vec![]),
+        ],
+    }
+}
+
+#[test]
+fn due_on_the_course_map_is_worked_out_for_the_target_being_viewed() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
+    let now = noon() + 2 * DAY;
+    let view = two_tests();
+    let for_near = super::schedule::to_json(&conn, Some(&view), Some("near"), now);
+    assert_eq!(
+        row_of(&for_near, "x")["due_now"],
+        true,
+        "the schedule for the near test: {for_near}"
+    );
+    let viewed = super::evidence::read(&conn, Some(&view), Some("near"), now);
+    assert!(
+        viewed.items["x"].due,
+        "the last turn was for the far test, and the near one is being viewed"
+    );
+    let far = super::evidence::read(&conn, Some(&view), Some("m"), now);
+    assert!(!far.items["x"].due, "for the far test it is not due yet");
+    let unnamed = super::evidence::read(&conn, Some(&view), None, now);
+    assert!(
+        !unnamed.items["x"].due,
+        "with no target named, the last turn's target is used"
+    );
+}
+
+fn say_as(conn: &mut Connection, n: u32, request: Value, said: turn::Said, at: i64) -> Committed {
+    let request: TurnRequest = serde_json::from_value(request).unwrap();
+    let (id, event) = (format!("t{n}"), format!("e{n}"));
+    let row = Row::New {
+        id: &id,
+        target: Some("m".into()),
+        learner_event: Some(&event),
+        reported: false,
+    };
+    turn::write(conn, "claude:lesson", &request, row, said, at).unwrap()
+}
+
+#[test]
+fn where_the_host_sees_the_source_a_missing_state_is_recorded_open_and_the_more_open_state_wins() {
+    let mut conn = store::in_memory().unwrap();
+    let seen = |source| turn::Said {
+        source,
+        sees_source: true,
+        ..Default::default()
+    };
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let unsaid = say_as(&mut conn, 2, right("a"), seen(None), noon() + MINUTE);
+    assert_eq!(outcome(&unsaid, "a"), "practised");
+    assert_eq!(
+        unsaid.answers[0].marks[0].2.why,
+        "the window did not say the source was closed"
+    );
+    say(&mut conn, 3, task_only("b", "d2"), noon() + 2 * MINUTE);
+    let closed = say_as(
+        &mut conn,
+        4,
+        right("b"),
+        seen(Some(turn::SourceState::Closed)),
+        noon() + 3 * MINUTE,
+    );
+    assert_eq!(outcome(&closed, "b"), "pass");
+    say(&mut conn, 5, task_only("c", "d3"), noon() + 4 * MINUTE);
+    let tutor_saw = say_as(
+        &mut conn,
+        6,
+        json!({"message": "answer", "answers": [{"items": [{"item": "c", "mark": "right"}], "help": "none", "source": "open"}]}),
+        seen(Some(turn::SourceState::Closed)),
+        noon() + 5 * MINUTE,
+    );
+    assert_eq!(
+        outcome(&tutor_saw, "c"),
+        "practised",
+        "the learner said their notes were open, so the tutor's open outranks the window's closed"
+    );
+    say(&mut conn, 7, task_only("d", "d4"), noon() + 6 * MINUTE);
+    let terminal = say(&mut conn, 8, right("d"), noon() + 7 * MINUTE);
+    assert_eq!(
+        outcome(&terminal, "d"),
+        "pass",
+        "a host that cannot see the source says nothing, and the tutor's word decides as before"
+    );
+    let kept: Vec<Option<String>> = conn
+        .prepare("SELECT source FROM answers ORDER BY answer_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            Some("open".to_owned()),
+            Some("closed".to_owned()),
+            Some("open".to_owned()),
+            None
+        ]
+    );
 }

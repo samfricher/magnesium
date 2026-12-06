@@ -15,7 +15,7 @@ use mg_core::store::Engine;
 use mg_core::study::Paper;
 use mg_core::{Manager, Store};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -986,5 +986,91 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     );
     assert_eq!(bench.turns().len(), 1, "the report is no learner message");
     assert_eq!(bench.learner_words(), ["PLAN my midterm"]);
+    manager.shut_down();
+}
+
+fn scripted(steps: &Value) -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("script.json");
+    fs::write(&path, serde_json::to_string(steps).unwrap()).unwrap();
+    let path = path.display().to_string();
+    (dir, path)
+}
+
+fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
+    let mut turn = json!({"message": "answer", "answers": [{"help": "none", "items": [
+        {"item": first, "mark": "right"}, {"item": second, "mark": "right"}]}]});
+    if let Some((task, carried)) = next {
+        turn["reply"] = json!({"task": {"ref": task, "items": ["product-rule", carried], "posed": "new_setting"}});
+    }
+    turn
+}
+
+#[test]
+fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed(
+) {
+    let goal = "Differentiate products";
+    let open = "sin(3x) + 3x cos(3x)\n\nSource: open";
+    let closed = "2x e^(2x) + 2x² e^(2x)\n\nSource: closed";
+    let unsaid = "ln x + 1";
+    let (_script, path) = scripted(&json!([
+        {"learner": format!("/magnesium:learn {goal}"),
+         "tutor": "The product rule: (uv)′ = u′v + uv′. Differentiate x·sin(3x).",
+         "turn": {"message": "talk", "reply": {"explained": ["product-rule"],
+                  "task": {"ref": "t-sine", "items": ["product-rule", "chain-rule"], "posed": "as_source"}}}},
+        {"learner": open, "tutor": "Right. Differentiate x²·e^(2x).",
+         "turn": both_right("product-rule", "chain-rule", Some(("t-exponential", "exponential-rule")))},
+        {"learner": closed, "tutor": "Right. Differentiate x·ln x.",
+         "turn": both_right("product-rule", "exponential-rule", Some(("t-log", "log-rule")))},
+        {"learner": unsaid, "tutor": "Right.", "turn": both_right("product-rule", "log-rule", None)},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson(goal).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    for words in [open, closed, unsaid] {
+        manager.send_with(words, Some(Intent::Answer)).unwrap();
+        assert!(ended_well(&done(&manager, &mut events)));
+    }
+    let conn = bench.record();
+    let mut statement = conn
+        .prepare(
+            "SELECT i.item, a.source, i.outcome, i.why FROM answer_items i JOIN answers a USING(answer_no) \
+             WHERE i.item <> 'product-rule' ORDER BY a.answer_no",
+        )
+        .unwrap();
+    let carried: Vec<(String, Option<String>, String, String)> = statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let brief: Vec<(&str, Option<&str>, &str)> = carried
+        .iter()
+        .map(|(item, source, outcome, _)| (item.as_str(), source.as_deref(), outcome.as_str()))
+        .collect();
+    assert_eq!(
+        brief,
+        [
+            ("chain-rule", Some("open"), "practised"),
+            ("exponential-rule", Some("closed"), "pass"),
+            ("log-rule", Some("open"), "practised"),
+        ],
+        "{carried:#?}"
+    );
+    assert_eq!(carried[0].3, "the source was open");
+    assert_eq!(carried[2].3, "the window did not say the source was closed");
+    let explained: Vec<String> = conn
+        .prepare("SELECT DISTINCT outcome FROM answer_items WHERE item = 'product-rule'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        explained,
+        ["practised"],
+        "an item explained today earns no pass"
+    );
     manager.shut_down();
 }

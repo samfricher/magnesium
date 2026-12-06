@@ -882,6 +882,7 @@ button.line-end:hover { color: var(--text); }
 .turn > .question + .you,
 .turn > .question + .said-quote { margin-top: 0.3rem; }
 .you + .said-sure { display: block; margin: -0.9rem 0 1rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
+.sent-files + .said-sure { display: block; margin: 0 0 1rem; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
 
 .plain.page-turn {
   display: block;
@@ -894,6 +895,7 @@ button.line-end:hover { color: var(--text); }
 }
 .plain.page-turn:hover { color: var(--text); }
 .page-turn .keys { color: var(--hint); margin-right: 0.15em; }
+.page-turn-cost { color: var(--hint); }
 .head { position: relative; }
 .head .page-turn.at-head { position: absolute; top: calc(100% + 0.35rem); left: 0; }
 .now.lesson.turnable > .head.bare { margin-bottom: 1.8rem; }

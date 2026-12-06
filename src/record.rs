@@ -23,10 +23,11 @@ pub(crate) use turn::{TurnRequest, thread_key};
 pub(crate) fn evidence(
     workspace: &Workspace,
     view: Option<&crate::course_map::RecordView>,
+    target: Option<&str>,
     now_ms: i64,
 ) -> Option<RecordEvidence> {
     let conn = store::open_read(workspace).ok()??;
-    Some(evidence::read(&conn, view, now_ms))
+    Some(evidence::read(&conn, view, target, now_ms))
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {
@@ -181,11 +182,10 @@ fn can_pass(conn: &Connection, task_no: i64, now_ms: i64) -> bool {
                 .collect::<Result<_, _>>()
         })
         .unwrap_or_default();
-    !items.is_empty()
-        && items.iter().all(|item| {
-            turn::last_shown(conn, item, i64::MAX, Some(task_no))
-                .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
-        })
+    items.iter().any(|item| {
+        turn::last_shown(conn, item, i64::MAX, Some(task_no))
+            .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
+    })
 }
 
 pub(crate) fn link_reply(

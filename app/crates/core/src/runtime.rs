@@ -91,6 +91,8 @@ pub struct Mark {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub record: bool,
@@ -195,6 +197,7 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     settled: row["settled"] == true,
                     new_setting: row["new_setting"] == true,
                     error: text("error"),
+                    source: text("source"),
                     receipt: None,
                     record: row["from"] == "record",
                     corrected: row["corrected"] == true,
@@ -469,6 +472,7 @@ mod tests {
                 settled: false,
                 new_setting: false,
                 error: None,
+                source: None,
                 receipt: None,
                 record: false,
                 corrected: false,
@@ -568,7 +572,9 @@ mod tests {
              "help": "none", "cold": true, "from": "record", "outcome": "pass", "pass": 1, "next_day": "2026-12-07",
              "needed": 2, "settled": false, "new_setting": true},
             {"attempt_id": "a-3:task.d3", "answered_at": "2026-12-06 10:09", "label": "drill three", "mark": "wrong",
-             "help": "none", "cold": false, "from": "record", "outcome": "missed", "error": "slip"}
+             "help": "none", "cold": false, "from": "record", "outcome": "missed", "error": "slip"},
+            {"attempt_id": "a-4:task.d4", "answered_at": "2026-12-06 10:12", "label": "drill four", "mark": "right",
+             "help": "none", "cold": false, "from": "record", "outcome": "practised", "source": "peeked"}
         ]})
         .to_string();
         let marks = marks_from(&printed).unwrap();
@@ -582,6 +588,8 @@ mod tests {
         );
         assert_eq!(marks[2].error.as_deref(), Some("slip"));
         assert_eq!(marks[0].error, None);
+        assert_eq!(marks[3].source.as_deref(), Some("peeked"));
+        assert_eq!(marks[0].source, None);
     }
 
     #[test]

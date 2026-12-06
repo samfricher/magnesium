@@ -75,7 +75,7 @@ function dayWords(mark: Mark, pass: number): string {
 
 export function passWords(mark: Mark, now = new Date()): string | null {
   const pass = passDay(mark);
-  if (pass === null) return slipWords(mark);
+  if (pass === null) return slipWords(mark) ?? peekWords(mark);
   if (!mark.next_day) return dayWords(mark, pass);
   const from = fromToday(mark.next_day, now);
   const when = from === "past" ? "today" : from === "tomorrow" ? "from tomorrow" : `from ${shortDay(mark.next_day)}`;
@@ -89,6 +89,10 @@ export function passDaySpoken(mark: Mark): string | null {
 
 function slipWords(mark: Mark): string | null {
   return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip: the days you have earned stand." : null;
+}
+
+function peekWords(mark: Mark): string | null {
+  return mark.source === "peeked" && mark.mark === "right" && mark.help === "none" && !mark.paper ? "You looked back, so this counts as practice, not a pass." : null;
 }
 
 export function markShort(mark: Mark): string {

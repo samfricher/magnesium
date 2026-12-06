@@ -380,7 +380,7 @@ export function isHint(text: string): boolean {
 }
 
 export function isHelp(text: string): boolean {
-  return (Object.values(HELP) as string[]).includes(splitConfidence(text).text.trim());
+  return (Object.values(HELP) as string[]).includes(asWritten(text).trim());
 }
 
 export function pickedWords(answers: Answer[]): string {
@@ -388,6 +388,63 @@ export function pickedWords(answers: Answer[]): string {
     .map((answer) => answer.chosen.join(", "))
     .filter((line) => line.trim() !== "")
     .join("\n");
+}
+
+export type SourceState = "closed" | "open" | "peeked";
+
+export type Line = {
+  text: string;
+  files: string[];
+  quote: string | null;
+  confidence: string | null;
+  source: SourceState | null;
+  ask: { prefix: string } | null;
+  place: "rest" | "lesson";
+  taskOpen: boolean;
+  talk: boolean;
+};
+
+export const bareLine = (text: string) => /^[\s$]*$/.test(text);
+
+const holds = (line: Pick<Line, "text" | "files">) => !bareLine(line.text) || line.files.length > 0;
+
+export function canSaySure(line: Pick<Line, "text" | "files" | "quote" | "place" | "taskOpen">): boolean {
+  return line.place === "lesson" && line.taskOpen && line.quote === null && holds(line);
+}
+
+export function sourceOf(task: { check?: boolean } | null, peeked: boolean): SourceState | null {
+  if (task === null) return null;
+  if (task.check !== true) return "open";
+  return peeked ? "peeked" : "closed";
+}
+
+const SOURCE_LINE = /(?:^|\n\n)Source: (closed|open|peeked)(?=\n\n|$)/;
+
+export function splitSource(text: string): { text: string; source: SourceState | null } {
+  const found = SOURCE_LINE.exec(text);
+  if (!found) return { text, source: null };
+  return { text: `${text.slice(0, found.index)}${text.slice(found.index + found[0].length)}`.trim(), source: found[1] as SourceState };
+}
+
+export function withoutSource(text: string): string {
+  return splitSource(text).text;
+}
+
+export function asWritten(text: string): string {
+  return splitConfidence(withoutSource(text)).text;
+}
+
+export function sentWords(line: Line): { text: string; talk: boolean } {
+  const typed = !bareLine(line.text);
+  const talk = line.talk || line.quote !== null;
+  const answers = line.place === "lesson" && line.taskOpen && !talk && holds(line);
+  const words = line.text.trim();
+  const said = line.ask && typed && !talk && !words.startsWith(line.ask.prefix.trim()) ? `${line.ask.prefix}${words}` : words;
+  const parts = [line.quote !== null ? withQuote(line.quote, words) : said];
+  if (line.confidence && answers) parts.push(`Confidence: ${line.confidence}`);
+  if (line.source && answers) parts.push(`Source: ${line.source}`);
+  if (line.files.length > 0) parts.push(attachedWords(line.files, line.place === "lesson" && line.taskOpen && !talk));
+  return { text: parts.filter((part) => part !== "").join("\n\n"), talk };
 }
 
 export function attachedWords(paths: string[], working: boolean): string {

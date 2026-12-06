@@ -366,8 +366,24 @@ fn new_id(prefix: &str) -> Result<String, String> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Said {
     pub(crate) confidence: Option<Sureness>,
-    pub(crate) peeked: bool,
+    pub(crate) source: Option<SourceState>,
+    pub(crate) sees_source: bool,
     pub(crate) disputes: Vec<Dispute>,
+}
+
+fn openness(state: SourceState) -> u8 {
+    match state {
+        SourceState::Closed => 0,
+        SourceState::Open => 1,
+        SourceState::Peeked => 2,
+    }
+}
+
+fn most_open(one: Option<SourceState>, other: Option<SourceState>) -> Option<SourceState> {
+    match (one, other) {
+        (Some(a), Some(b)) => Some(if openness(a) >= openness(b) { a } else { b }),
+        (found, None) | (None, found) => found,
+    }
 }
 
 pub(crate) fn said_in(text: &str) -> Said {
@@ -380,8 +396,18 @@ pub(crate) fn said_in(text: &str) -> Said {
                 "guess" => Some(Sureness::Guess),
                 _ => said.confidence,
             };
-        } else if line.eq_ignore_ascii_case("Source: peeked") {
-            said.peeked = true;
+        } else if let Some(rest) = line
+            .get(..7)
+            .filter(|head| head.eq_ignore_ascii_case("Source:"))
+            .map(|_| &line[7..])
+        {
+            let state = match rest.trim().to_ascii_lowercase().as_str() {
+                "closed" => Some(SourceState::Closed),
+                "open" => Some(SourceState::Open),
+                "peeked" => Some(SourceState::Peeked),
+                _ => None,
+            };
+            said.source = most_open(said.source, state);
         } else if let Some(rest) = line.strip_prefix("Mark disputed:")
             && let Some((answer, item)) = rest.trim().split_once(':')
             && !answer.trim().is_empty()
@@ -396,23 +422,28 @@ pub(crate) fn said_in(text: &str) -> Said {
     said
 }
 
-fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
+const SOURCE_UNSAID: &str = "the window did not say the source was closed";
+
+fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> (AnswerRecord, bool) {
     if answer.kind == AnswerKind::Test {
-        return answer.clone();
+        return (answer.clone(), false);
     }
-    AnswerRecord {
+    let told = most_open(said.source, answer.source);
+    let unsaid = told.is_none() && said.sees_source;
+    let kept = AnswerRecord {
         confidence: if single {
             said.confidence.or(answer.confidence)
         } else {
             answer.confidence.or(said.confidence)
         },
-        source: if said.peeked {
-            Some(SourceState::Peeked)
+        source: if unsaid {
+            Some(SourceState::Open)
         } else {
-            answer.source
+            told
         },
         ..answer.clone()
-    }
+    };
+    (kept, unsaid)
 }
 
 pub(crate) struct Outcome {
@@ -1033,7 +1064,8 @@ pub(crate) fn write(
     let task_no = open.as_ref().map(|t| t.task_no);
     let single = request.answers.len() == 1;
     for sent in &request.answers {
-        let answer = &as_said(sent, &said, single);
+        let (answer, source_unsaid) = as_said(sent, &said, single);
+        let answer = &answer;
         let question = question_of(answer).map(str::to_owned).or_else(|| {
             open.as_ref()
                 .filter(|_| single)
@@ -1075,6 +1107,9 @@ pub(crate) fn write(
         for item in &answer.items {
             let shown = last_shown(&tx, &item.item, turn_no, task_no)?;
             let mut outcome = decide(item.mark, answer, posed, shown, at_ms);
+            if source_unsaid && outcome.why == "the source was open" {
+                outcome.why = SOURCE_UNSAID.into();
+            }
             let error = item.error.filter(|_| item.mark != Mark::Right);
             if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
                 outcome.why.push_str(SLIP);
@@ -1233,6 +1268,25 @@ fn write_reply(
         }
     }
     if let Some(task) = &reply.task {
+        let again: Option<i64> = tx
+            .query_row(
+                "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND thread = ?1 AND ref = ?2 AND posed = ?3
+                  ORDER BY task_no DESC LIMIT 1",
+                params![thread, task.reference.trim(), wire(&task.posed)],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)?;
+        if let Some(task_no) = again {
+            for item in &task.items {
+                tx.execute(
+                    "INSERT OR IGNORE INTO task_items(task_no, item) VALUES(?1, ?2)",
+                    params![task_no, item],
+                )
+                .map_err(fail)?;
+            }
+            return Ok(());
+        }
         tx.execute(
             "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
             params![turn_no],
@@ -1574,7 +1628,14 @@ fn said_of(workspace: &Workspace, event: Option<&str>, reported: Option<&str>) -
         .and_then(|event| super::search::event_text(workspace, event))
         .or_else(|| reported.map(str::to_owned))
         .map(|text| said_in(&text))
-        .unwrap_or_default()
+        .map(|said| Said {
+            sees_source: crate::mcp::catalog::window_surface(),
+            ..said
+        })
+        .unwrap_or_else(|| Said {
+            sees_source: crate::mcp::catalog::window_surface(),
+            ..Said::default()
+        })
 }
 
 pub(crate) fn commit(

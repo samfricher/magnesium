@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { asWritten, busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
@@ -421,7 +421,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "turn_ended" && unanswered(before, event) && fromLine.current === before.learner && lineRef.current && !lineRef.current.holds()) {
       fromLine.current = null;
       dispatch({ type: "unsent" });
-      lineRef.current.write(before.learner);
+      lineRef.current.write(asWritten(before.learner));
     }
     if (event.type === "ready") {
       if (event.plugin_missing) void api.interrupt().catch(() => {});
@@ -659,8 +659,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const turnPage = (): boolean => {
     const { page } = now.current;
     if (page === null) return false;
-    if (page === "folded") setLookedBack(true);
-    else {
+    if (page === "folded") {
+      setLookedBack(true);
+      const { task } = now.current;
+      if (task?.check === true) setPeekedTask(task.text);
+    } else {
       setLookedBack(false);
       setReading(false);
     }
@@ -974,7 +977,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { words, ms } = held;
     setHomeAnswer({ ...held, sending: true });
     fromLine.current = words;
-    void sayRef.current(words, goes === "answer" ? "answer" : undefined, task?.text, ms).then(() => {
+    void sayRef.current(goes === "answer" ? `${words}\n\nSource: closed` : words, goes === "answer" ? "answer" : undefined, task?.text, ms).then(() => {
       if (!now.current.session.earlier.some((turn) => turn.ms === ms) && now.current.session.live?.since !== ms) {
         setHomeAnswer(null);
         lineRef.current?.write(words);
@@ -1331,7 +1334,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   useEffect(() => {
     const was = shownBefore.current;
     shownBefore.current = docs.shown;
-    if (docs.shown !== null && docs.shown !== was && now.current.page === "folded" && closesDoc(docs)) setLookedBack(true);
+    if (docs.shown !== null && docs.shown !== was && now.current.page === "folded" && closesDoc(docs) && now.current.task?.check !== true) setLookedBack(true);
   }, [docs.shown]);
 
   const onSource = useCallback(
@@ -1367,6 +1370,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     page === null ? null : (
       <button type="button" className={`plain page-turn at-${where}`} data-drive={where === "head" ? "look-back" : `look-back-${where}`} aria-expanded={!folded} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage()}>
         {lookKey && <span className="keys">{lookKey}</span>} {folded ? "Show the lesson" : "Hide the lesson"}
+        {folded && task?.check === true && !peeked && <span className="page-turn-cost">: this answer then counts as practice, not a pass</span>}
       </button>
     );
   const closedWords = checkCovers ? "Hidden while you answer this check." : `Closed while you answer. It opens again when you send your answer, or with ${lookKey || "“Show the lesson”"}.`;
@@ -1549,7 +1553,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       taskOpen={task !== null}
                       taskUnseen={task === null && taskMayBeOpen(session)}
                       check={task?.check === true}
-                      peeked={peeked}
+                      source={sourceOf(task, peeked)}
                       ask={ask}
                       stopKey={stopKey}
                       toolBeside={picker.list}
