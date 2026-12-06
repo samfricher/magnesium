@@ -51,7 +51,12 @@ fn widen(slot: &mut Option<i64>, at: i64, later: bool) {
     });
 }
 
-pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) -> Evidence {
+pub(crate) fn read(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    viewed: Option<&str>,
+    now_ms: i64,
+) -> Evidence {
     let mut evidence = Evidence::default();
     for (item, kind, test, mark, outcome, at) in rows(
         conn,
@@ -122,8 +127,8 @@ pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) ->
         "SELECT at_ms FROM answers WHERE kind = 'practice' ORDER BY at_ms",
         |r| r.get::<_, i64>(0),
     );
-    let slug = conn
-        .query_row(
+    let slug = viewed.map(str::to_owned).or_else(|| {
+        conn.query_row(
             "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
             [now_ms],
             |r| r.get::<_, Option<String>>(0),
@@ -131,7 +136,8 @@ pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) ->
         .optional()
         .ok()
         .flatten()
-        .flatten();
+        .flatten()
+    });
     let target = slug
         .as_deref()
         .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
@@ -206,7 +212,7 @@ pub(crate) fn errors_line(conn: &Connection, view: Option<&RecordView>) -> Optio
 pub(crate) fn sureness(conn: &Connection) -> serde_json::Value {
     let marked: Vec<(Option<String>, String, String, String, String)> = rows(
         conn,
-        "SELECT a.confidence, i.item, i.mark, a.help, a.day FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+        "SELECT a.confidence, i.item, i.mark, a.help, a.day FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE a.kind = 'practice' ORDER BY a.at_ms, a.answer_no",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     );

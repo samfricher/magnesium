@@ -1331,3 +1331,138 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
         "{corrected}"
     );
 }
+
+struct Window<'a> {
+    e: &'a TestEnvironment,
+}
+
+impl Window<'_> {
+    fn hook(&self, event: &str, input: Value) {
+        let output = run_hook_in_window(self.e, event, input);
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    fn said(&self, id: &str, text: &str) {
+        self.hook(
+            "user-prompt-submit",
+            json!({"session_id": THREAD, "cwd": self.e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": id}),
+        );
+    }
+
+    fn turn(&self, request: Value) -> Value {
+        let output = v2::tool_output_with(
+            self.e,
+            "claude",
+            THREAD,
+            "turn",
+            request,
+            &[("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(value.get("error").is_none(), "{value}");
+        value
+    }
+
+    fn replied(&self, id: &str, text: &str) {
+        self.hook(
+            "stop",
+            json!({"session_id": THREAD, "cwd": self.e.workspace, "hook_event_name": "Stop", "prompt_id": id, "stop_hook_active": false, "last_assistant_message": text}),
+        );
+    }
+}
+
+fn drills(e: &TestEnvironment, count: usize) {
+    let items: Vec<Value> = (1..=count)
+        .map(|n| json!({"kind": "task", "title": format!("drill {n}"), "ref": format!("d{n}")}))
+        .collect();
+    v2::tool(
+        e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"}, "items": items}),
+    );
+}
+
+fn last_answer(e: &TestEnvironment, item: &str) -> (Option<String>, String, String) {
+    record(e)
+        .query_row(
+            "SELECT a.source, i.outcome, i.why FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
+              WHERE i.item = ?1 ORDER BY a.answer_no DESC LIMIT 1",
+            [item],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+}
+
+#[test]
+fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was_closed() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    drills(&e, 5);
+    let window = Window { e: &e };
+    let task = |n: usize| json!({"ref": format!("task.d{n}"), "items": [format!("task.d{n}")], "posed": "as_source"});
+    window.said("p1", "/magnesium:learn the drills");
+    window.turn(json!({"message": "talk", "reply": {"task": task(1)}}));
+    window.replied("p1", "Drill one: solve x + 1 = 3.");
+    for (at, (line, source, outcome)) in [
+        ("", "open", "practised"),
+        ("\n\nSource: closed", "closed", "pass"),
+        ("\n\nSource: open", "open", "practised"),
+        ("\n\nSource: peeked", "peeked", "practised"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (drill, id) = (at + 1, format!("p{}", at + 2));
+        window.said(&id, &format!("x = 2{line}"));
+        window.turn(json!({"message": "answer",
+            "answers": [{"items": [{"item": format!("task.d{drill}"), "mark": "right"}], "help": "none"}],
+            "reply": {"task": task(drill + 1)}}));
+        window.replied(&id, "Right. The next drill.");
+        let (kept, counted, why) = last_answer(&e, &format!("task.d{drill}"));
+        assert_eq!(
+            (kept.as_deref(), counted.as_str()),
+            (Some(source), outcome),
+            "an answer sent with {line:?}: {why}"
+        );
+        if line.is_empty() {
+            assert!(
+                why.contains("did not say the source was closed"),
+                "a missing state says why it earned no pass: {why}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_task_is_a_check_when_any_of_its_items_could_earn_a_pass_and_only_that_item_does() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    drills(&e, 3);
+    let window = Window { e: &e };
+    window.said("p1", "/magnesium:learn the drills");
+    window.turn(
+        json!({"message": "explain", "reply": {"explained": ["task.d1"],
+        "task": {"ref": "task.d3", "items": ["task.d1", "task.d2"], "posed": "as_source"}}}),
+    );
+    window.replied(
+        "p1",
+        "Drill one works like this. Now a larger one that also uses drill two.",
+    );
+    assert!(
+        open_check(&e),
+        "one item was explained today, the other could still earn a pass, so the source is covered"
+    );
+    window.said("p2", "x = 2, y = 5\n\nSource: closed");
+    window.turn(json!({"message": "answer", "answers": [{"items": [
+        {"item": "task.d1", "mark": "right"}, {"item": "task.d2", "mark": "right"}], "help": "none"}]}));
+    window.replied("p2", "Both right.");
+    assert_eq!(last_answer(&e, "task.d1").1, "practised", "explained today");
+    assert_eq!(
+        last_answer(&e, "task.d2").1,
+        "pass",
+        "carried, with the source closed"
+    );
+}

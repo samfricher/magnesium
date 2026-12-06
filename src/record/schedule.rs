@@ -871,7 +871,7 @@ pub(crate) fn closing(
     let today = schedule.today;
     let mut statement = conn
         .prepare(
-            "SELECT i.item FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+            "SELECT i.item FROM marks i JOIN answers a ON a.answer_no = i.answer_no
               WHERE a.day = ?1 AND a.at_ms <= ?2 AND i.mark <> 'blank'
               GROUP BY i.item ORDER BY min(a.at_ms), i.item",
         )

@@ -54,6 +54,11 @@ assert.equal(passWords(mark({ mark: "partly", cold: false, error: "slip" }), tod
 assert.equal(passWords(mark({ mark: "wrong", cold: false, error: "gap" }), today), null, "a gap says nothing more than the mark");
 assert.equal(passWords(mark({ mark: "wrong", cold: false, help: "step", error: "slip" }), today), null, "a slip with help cleared the days, so it does not say they stand");
 assert.equal(passWords(mark({ mark: "wrong", cold: false }), today), null);
+const looked = "You looked back, so this counts as practice, not a pass.";
+assert.equal(passWords(mark({ cold: false, source: "peeked" }), today), looked, "a right answer after a look back says why it earned no day");
+assert.equal(passWords(mark({ cold: false, source: "open" }), today), null, "a task that covered nothing says no more than its mark");
+assert.equal(passWords(mark({ cold: false, source: "peeked", help: "hint" }), today), null, "help is already said on the mark");
+assert.equal(passWords(mark({ mark: "wrong", cold: false, source: "peeked" }), today), null);
 
 const now = new Date(2026, 10, 17, 10);
 const row = (name, dots, due, next_day, needs_repair = false) => ({ name, dots, due, next_day, needs_repair, what: "", note: "" });

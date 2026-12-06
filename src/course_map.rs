@@ -118,7 +118,6 @@ fn write_pages(
     workspace: &Workspace,
     store: &MapStore,
     map: &Map,
-    evidence: &Evidence,
     slugs: &[String],
 ) -> (Vec<String>, Vec<String>) {
     let mut pages = Vec::new();
@@ -127,6 +126,7 @@ fn write_pages(
         let Some(target) = map.target(slug) else {
             continue;
         };
+        let evidence = &evidence_for(workspace, map, Some(slug));
         for (name, text) in [
             ("map.md", render::map_page(map, evidence, target, today())),
             ("plan.md", render::plan_page(map, evidence, target, today())),
@@ -221,9 +221,14 @@ fn carry_hand_plan(
     })))
 }
 
-fn evidence_for(workspace: &Workspace, map: &Map) -> Evidence {
+fn evidence_for(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evidence {
     let view = view_of(map);
-    Evidence::from_record(crate::record::evidence(workspace, Some(&view), now_ms()))
+    Evidence::from_record(crate::record::evidence(
+        workspace,
+        Some(&view),
+        target,
+        now_ms(),
+    ))
 }
 
 pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, String> {
@@ -247,15 +252,15 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let (report, revision) = write::apply(&tx, &source, &request)?;
             tx.commit().map_err(store::fail)?;
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &map);
             let slugs = map
                 .targets
                 .iter()
                 .map(|t| t.slug.clone())
                 .collect::<Vec<_>>();
-            let (pages, problems) = write_pages(&workspace, &store, &map, &evidence, &slugs);
+            let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
             if let Some(slug) = report.targets.iter().next() {
+                let evidence = evidence_for(&workspace, &map, Some(slug));
                 value["coverage"] = target_counts(&map, &evidence, slug);
             }
             if !problems.is_empty() {
@@ -274,7 +279,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 );
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &map);
+            let evidence = evidence_for(&workspace, &map, request.target.as_deref());
             if let Some(item) = request.item.as_deref() {
                 return item_view(&map, &evidence, item, request.target.as_deref());
             }
@@ -291,7 +296,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 return Err("no course map yet".into());
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &map);
+            let evidence = evidence_for(&workspace, &map, request.target.as_deref());
             reach(
                 &map,
                 &evidence,
@@ -1161,7 +1166,7 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
             Some(_) => i64::MAX - 1,
             None => i64::MAX,
         })?;
-    let evidence = evidence_for(workspace, &map);
+    let evidence = evidence_for(workspace, &map, Some(&target.slug));
     let counts = target_counts(&map, &evidence, &target.slug);
     Some(format!(
         " Course map, {}: {} items in scope, {} never asked, {} asked by no planned task, {} due.",
@@ -1228,14 +1233,14 @@ pub(crate) fn print_map(target: Option<&str>, as_json: bool, rewrite: bool) -> E
             return Ok(json!({"map": "none"}));
         };
         let map = Map::load(&store.conn)?;
-        let evidence = evidence_for(&workspace, &map);
+        let evidence = evidence_for(&workspace, &map, target);
         if rewrite {
             let slugs = map
                 .targets
                 .iter()
                 .map(|t| t.slug.clone())
                 .collect::<Vec<_>>();
-            let (_, problems) = write_pages(&workspace, &store, &map, &evidence, &slugs);
+            let (_, problems) = write_pages(&workspace, &store, &map, &slugs);
             if let Some(problem) = problems.first() {
                 return Err(problem.clone());
             }

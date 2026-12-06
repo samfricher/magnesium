@@ -234,6 +234,7 @@ export type Mark = {
   settled?: boolean;
   new_setting?: boolean;
   error?: "slip" | "gap" | string | null;
+  source?: "closed" | "open" | "peeked" | string | null;
   receipt?: string | null;
   record?: boolean;
   corrected?: boolean;

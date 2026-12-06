@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { isHelp, opening, splitAttached, splitConfidence, splitQuote, withoutDispute, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { isHelp, opening, splitAttached, splitConfidence, splitQuote, splitSource, withoutDispute, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { useHangs } from "../hangs";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
@@ -153,7 +153,9 @@ function Learner({ turn, showQuestion, onDispute }: { turn: LessonTurn; showQues
   if (turn.said === "opening" || opening(text)) return null;
   const quoted = splitQuote(text);
   const attached = splitAttached(quoted.text);
-  const { text: words, confidence } = splitConfidence(withoutDispute(attached.text));
+  const sourced = splitSource(withoutDispute(attached.text));
+  const { text: words, confidence } = splitConfidence(sourced.text);
+  const tag = [confidence?.toLowerCase(), sourced.source === "peeked" ? "looked back" : null].filter(Boolean).join(", ");
   const marks = turn.marks ?? [];
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
@@ -165,8 +167,17 @@ function Learner({ turn, showQuestion, onDispute }: { turn: LessonTurn; showQues
       )}
       {quoted.quote && <p className="said-quote" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quoted.quote)}”` }} />}
       {words.trim() !== "" && <Said text={words} className={`you talk${quiet ? (turn.pick ? " pick" : " help") : ""}`} />}
-      {confidence && <span className="said-sure">{confidence.toLowerCase()}</span>}
+      {tag && words.trim() !== "" && (
+        <span className="said-sure" data-role="said-how">
+          {tag}
+        </span>
+      )}
       <Sent files={attached.files} working={attached.working} />
+      {tag && words.trim() === "" && (
+        <span className="said-sure" data-role="said-how">
+          {tag}
+        </span>
+      )}
       <Marks marks={marks} onDispute={onDispute} />
     </>
   );
