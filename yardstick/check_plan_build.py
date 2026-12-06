@@ -6,7 +6,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import check_earlier
 import planscore
+from check_history import copy_store
 from claude_code import SignedOut, add_usage
 from common import Fixture, load, moment, now_local, table
 from judge import Judge
@@ -163,6 +165,12 @@ def live(args, adapter, fixture: Fixture, judge: Judge | None) -> list[dict]:
 def live_one(args, adapter, fixture: Fixture, judge: Judge | None, number: int, count: int) -> dict:
     suffix = f"-{number}" if count > 1 else ""
     place = adapter.place(fixture.folder, f"plan-build-{fixture.name}{suffix}", live=True)
+    if getattr(args, "earlier_store", None):
+        store = Path(args.earlier_store).resolve()
+        if not (store / "state.sqlite").is_file():
+            adapter.release(place)
+            raise SystemExit(f"--earlier-store: no state.sqlite in {store}")
+        copy_store(store, place.folder)
     try:
         return build(args, adapter, fixture, judge, place, suffix)
     finally:
@@ -311,7 +319,7 @@ def build(args, adapter, fixture: Fixture, judge: Judge | None, place, suffix: s
         if fixture.lists():
             scores[key] = scored(source, fixture, f"built{suffix}", fixture.lists(), judge, view)
     return {"removed_before_build": removed, "index_settled_first": settled, "plan_found_in": where, "request": request_for(fixture, adapter),
-            "planning": trace, "map": map_size(view),
+            "planning": trace, "map": map_size(view), "earlier": check_earlier.counts(view),
             "place": str(place.root),
             "turns": turns, "minutes": minutes, "usage": usage, "tokens": sum(usage.values()), "cost_usd": round(sum(t["cost_usd"] for t in turns), 3),
             "built": built, "scores": scores, "session_id": conversation.session_id, "searches": searches(log),
@@ -363,6 +371,8 @@ def measured(args, adapter, fixture: Fixture, lists: dict, judge: Judge | None) 
                 cov = mapped.get("coverage") or {}
                 lines.append(f"  Map: {mapped['items']} items in scope, {mapped['links']} use links, {mapped['blocks']} blocks; "
                              f"asked by no planned task {cov.get('asked_by_no_planned_task')}, cut {cov.get('cut')}, cuts not agreed {cov.get('unconfirmed_cuts')}.")
+            if built.get("earlier"):
+                lines.append("  " + check_earlier.line(built["earlier"]))
             for search in built.get("searches", [])[:3]:
                 lines.append(f"  search {search['query']!r}: {search['chars']} characters back, starting {search['start'][:160]!r}")
             for key, score in built["scores"].items():

@@ -21,6 +21,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
 | `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
 | `use` | Counts from real use, read from a copy of a record: the marks made, the marks the learner disputed, and the share the tutor later corrected. | no |
+| `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
 
 Examples, from the repository root:
 
@@ -34,6 +35,8 @@ python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary ta
 python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
 python3 yardstick/run.py use --folder <a copy of a study folder> --binary target/release/magnesium
+python3 yardstick/run.py plan-build --mode live --planning own-run --adapter turn --fixture <fixture> --earlier-store <fixture>/store --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py earlier --folder <the folder that build worked in> --binary target/release/magnesium
 ```
 
 ## What each check prints
@@ -59,6 +62,10 @@ The scorer does not count how many listed exercises a plan sets. A listed exerci
 With `--judge` it also marks the plan's schedule block by block, by the codebook in `plan-blocks.md`: for each block, whether it was already done, which sections it works, what kind of work it opens with (a paper the tutor wrote, the instructor's own paper, teaching first, a test first, marking, work picked by lost marks, redos), and whether it holds a problem the learner has not seen. Which listed exercises a block sets or carries is counted, not judged: from the block's own words ("Exercise 4.21", "it carries 4.23"), and, with the course map, from a task of kind exercise or question in a map block and from a carried row whose carrying task a block sets. The marking runs three times and the majority is kept. The shape is added up from those marks: sections worked, sections in lecture order, sections that open with a test, sections with an unseen problem, whether a paper the tutor wrote comes before any section, whether the instructor's own paper is sat, and how many blocks are picked by lost marks. The table shows where the three runs differed. When the fixture names a `plan_key` folder, a hand-marked key for a plan is shown beside the judged shape, with the agreement field by field and every block where they differ. One more judged call says whether ideas with no question of their own name the problem that carries them, and whether every cut is named by its content.
 
 `--mode live` starts Magnesium on a copy of the fixture's folder, without the fixture's own plan, asks for a plan as a learner would, records minutes, tokens and the first searches, and scores the result, always with the judge. `--builds N` runs N separate builds, `--parallel` at a time, and adds a table of their shapes side by side. `--settle-index` lets Magnesium's source index finish before Claude Code starts, so a build can be judged apart from how fast the folder is read. `--planning own-run` is the later design, where planning runs outside the lesson. It is not built yet, and the check says so.
+
+With `--earlier-store <folder>` a live build starts with an older store in the copy: the answers an earlier version recorded, before the record and the course map. The planning run is expected to place them on the map, and the build's result then says how many it placed and how many items worked on earlier the plan teaches before it checks them.
+
+**Earlier.** Reads a copy of a folder a planning run has worked in. It prints how many answers from before the record there are, how many are placed on an item of the course map and by what (a model that read the question, or a skill name equal to an item's title), and how many are unsorted. For each item worked on earlier (an earlier answer on it was right, with no help and cold, and it has not been asked on the record) it gives the first block not yet done that works it and whether that block opens with a test or a paper: that is what "checked before taught" means here. It also writes `earlier-<name>-hand-check.md` to `--out`: `--sample` placements made by a model, picked with `--seed`, each with the answer's question and the item it was put on, and an empty column to mark right or wrong by hand. That sheet holds the learner's real questions, so keep `--out` outside the repository when the folder is a real one.
 
 **History.** Each question in the fixture's `history.json` is answered by a fresh Claude Code run that has only one arm's access, the question, and the date as of the question:
 

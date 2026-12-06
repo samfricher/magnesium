@@ -1,3 +1,4 @@
+mod earlier;
 mod facts;
 mod render;
 pub(crate) mod request;
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::workspace::{Workspace, reject_symlink_components, source_index_path};
+pub(crate) use earlier::Placing;
 use facts::{Counts, Evidence, Map, days_left, planned, reach_of};
 pub(crate) use request::CourseMapRequest;
 use request::MapAction;
@@ -126,7 +128,7 @@ fn write_pages(
         let Some(target) = map.target(slug) else {
             continue;
         };
-        let evidence = &evidence_for(workspace, map, Some(slug));
+        let evidence = &evidence_for(workspace, store, map, Some(slug));
         for (name, text) in [
             ("map.md", render::map_page(map, evidence, target, today())),
             ("plan.md", render::plan_page(map, evidence, target, today())),
@@ -221,7 +223,7 @@ fn carry_hand_plan(
     })))
 }
 
-fn evidence_for(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evidence {
+fn record_evidence(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evidence {
     let view = view_of(map);
     let mut evidence = Evidence::from_record(crate::record::evidence(
         workspace,
@@ -231,6 +233,29 @@ fn evidence_for(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evide
     ));
     evidence.marks = crate::record::plan_evidence(workspace).unwrap_or_default();
     evidence
+}
+
+fn evidence_for(
+    workspace: &Workspace,
+    store: &MapStore,
+    map: &Map,
+    target: Option<&str>,
+) -> Evidence {
+    let mut evidence = record_evidence(workspace, map, target);
+    evidence.earlier = earlier::Earlier::read(workspace, &store.conn);
+    evidence
+}
+
+pub(crate) fn placing(workspace: &Workspace) -> Option<Placing> {
+    let store = MapStore::open_existing(workspace).ok()??;
+    Placing::load(&store.conn).ok()
+}
+
+fn store_for_placing(workspace: &Workspace) -> Result<MapStore, String> {
+    MapStore::open_existing(workspace)?.ok_or_else(|| {
+        "no course map yet: an earlier answer is placed on one of its items, so build the map first"
+            .to_owned()
+    })
 }
 
 pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, String> {
@@ -261,9 +286,19 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 .collect::<Vec<_>>();
             let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
-            if let Some(slug) = report.targets.iter().next() {
-                let evidence = evidence_for(&workspace, &map, Some(slug));
+            let written = report.targets.iter().next();
+            let evidence = evidence_for(&workspace, &store, &map, written.map(String::as_str));
+            if let Some(slug) = written {
                 value["coverage"] = target_counts(&map, &evidence, slug);
+                if report.blocks.is_some()
+                    && let Some(worked) = earlier::worked(&map, &evidence, slug)
+                    && worked.get("taught_first").is_some()
+                {
+                    value["worked_on_earlier"] = worked;
+                }
+            }
+            if let Some(waiting) = evidence.earlier.waiting() {
+                value["earlier_answers"] = waiting;
             }
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
@@ -276,12 +311,14 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
         }
         MapAction::Read => {
             let Some(store) = MapStore::open_existing(&workspace)? else {
-                return Ok(
-                    json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."}),
-                );
+                let mut value = json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."});
+                if let Some(fact) = earlier::before_a_map(&workspace) {
+                    value["earlier_answers"] = fact;
+                }
+                return Ok(value);
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &map, request.target.as_deref());
+            let evidence = evidence_for(&workspace, &store, &map, request.target.as_deref());
             if let Some(item) = request.item.as_deref() {
                 return item_view(&map, &evidence, item, request.target.as_deref());
             }
@@ -298,13 +335,52 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 return Err("no course map yet".into());
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &map, request.target.as_deref());
+            let evidence = evidence_for(&workspace, &store, &map, request.target.as_deref());
             reach(
                 &map,
                 &evidence,
                 request.target.as_deref(),
                 &request.candidates,
             )
+        }
+        MapAction::Earlier => {
+            let store = store_for_placing(&workspace)?;
+            let map = Map::load(&store.conn)?;
+            let found = earlier::Earlier::read(&workspace, &store.conn);
+            earlier::list(&map, &found, request.items_page)
+        }
+        MapAction::Place => {
+            let mut store = store_for_placing(&workspace)?;
+            let map = Map::load(&store.conn)?;
+            let found = earlier::Earlier::read(&workspace, &store.conn);
+            let tx = store.write()?;
+            let mut value = earlier::place(&tx, &map, &found, &request.placements, now_ms())?;
+            tx.commit().map_err(store::fail)?;
+            let evidence = evidence_for(&workspace, &store, &map, None);
+            value["earlier_answers"] = evidence.earlier.counts();
+            let slugs = map
+                .targets
+                .iter()
+                .map(|t| t.slug.clone())
+                .collect::<Vec<_>>();
+            if evidence.earlier.waiting().is_none() {
+                let worked = slugs
+                    .iter()
+                    .filter_map(|slug| {
+                        let mut fact = earlier::worked(&map, &evidence, slug)?;
+                        fact["target"] = json!(slug);
+                        Some(fact)
+                    })
+                    .collect::<Vec<_>>();
+                if !worked.is_empty() {
+                    value["worked_on_earlier"] = json!(worked);
+                }
+            }
+            let (_, problems) = write_pages(&workspace, &store, &map, &slugs);
+            if !problems.is_empty() {
+                value["page_warnings"] = json!(problems);
+            }
+            Ok(value)
         }
     }
 }
@@ -390,6 +466,14 @@ fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
 }
 
 fn overview(map: &Map, evidence: &Evidence) -> Value {
+    let mut value = overview_counts(map, evidence);
+    if let Some(fact) = evidence.earlier.fact() {
+        value["earlier_answers"] = fact;
+    }
+    value
+}
+
+fn overview_counts(map: &Map, evidence: &Evidence) -> Value {
     json!({
         "revision": map.revision,
         "files_on_map": map.files.len(),
@@ -557,9 +641,11 @@ fn target_view(
     full: bool,
 ) -> Result<Value, String> {
     let Some(target) = map.target(slug) else {
-        return Ok(
-            json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")}),
-        );
+        let mut value = json!({"target": slug, "map": "none", "note": format!("No target {slug} on the map yet. Write its facts and scope first.")});
+        if let Some(fact) = evidence.earlier.fact() {
+            value["earlier_answers"] = fact;
+        }
+        return Ok(value);
     };
     let scoped = map.in_scope(slug);
     let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
@@ -772,6 +858,12 @@ fn target_view(
             value["pace"] = json!({"minutes_per_answer": null, "note": "too few marked answers in the record to know this learner's pace yet"});
         }
     }
+    if let Some(fact) = evidence.earlier.fact() {
+        value["earlier_answers"] = fact;
+    }
+    if let Some(worked) = earlier::worked(map, evidence, slug) {
+        value["worked_on_earlier"] = worked;
+    }
     let listed = if full { usize::MAX } else { LISTED };
     value["never_asked"] = json!(
         never
@@ -831,7 +923,7 @@ fn target_view(
         );
         value["sureness"] = crate::record::sureness(workspace);
         value["errors"] = crate::record::errors(workspace, Some(&view_of(map)));
-        value["earlier"] = crate::record::earlier(workspace);
+        value["earlier"] = evidence.earlier.full();
         let index = source_index_path(workspace.root());
         if let Ok(files) = crate::retrieval::indexed_files(&index) {
             let on_map = map
@@ -941,6 +1033,9 @@ fn item_view(
         .collect::<Vec<_>>();
     if !traced.is_empty() {
         value["traces"] = json!(traced);
+    }
+    if let Some(earlier) = evidence.earlier.on_item(&id) {
+        value["earlier"] = earlier;
     }
     Ok(value)
 }
@@ -1160,7 +1255,7 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
             Some(_) => i64::MAX - 1,
             None => i64::MAX,
         })?;
-    let evidence = evidence_for(workspace, &map, Some(&target.slug));
+    let evidence = record_evidence(workspace, &map, Some(&target.slug));
     let counts = target_counts(&map, &evidence, &target.slug);
     Some(format!(
         " Course map, {}: {} items in scope, {} never asked, {} asked by no planned task, {} due.",
@@ -1227,7 +1322,7 @@ pub(crate) fn print_map(target: Option<&str>, as_json: bool, rewrite: bool) -> E
             return Ok(json!({"map": "none"}));
         };
         let map = Map::load(&store.conn)?;
-        let evidence = evidence_for(&workspace, &map, target);
+        let evidence = evidence_for(&workspace, &store, &map, target);
         if rewrite {
             let slugs = map
                 .targets
@@ -1303,6 +1398,16 @@ fn text_view(value: &Value) -> String {
                 .unwrap_or(""),
             file["items"],
             file["never_asked"]
+        ));
+    }
+    let earlier = &value["earlier"];
+    if let Some(total) = earlier["total"].as_u64() {
+        text.push_str(&format!(
+            "Earlier answers: {total} from before this record, {} placed on items ({} by a model), {} not sorted onto the map. Items worked on earlier: {}.\n",
+            earlier["placed"],
+            earlier["by_model"],
+            earlier["unsorted"].as_array().map_or(0, Vec::len),
+            value["worked_on_earlier"]["count"].as_u64().unwrap_or(0)
         ));
     }
     text

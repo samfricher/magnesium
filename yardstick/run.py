@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import adapter as adapters
 import check_coverage
+import check_earlier
 import check_evidence
 import check_history
 import check_plan_build
@@ -25,6 +26,7 @@ CHECKS = {
     "plan-build": check_plan_build,
     "history": check_history,
     "use": check_use,
+    "earlier": check_earlier,
 }
 LIVE = {"scenes", "plan-build", "history"}
 
@@ -63,6 +65,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--judge-model", default="claude-sonnet-5-5", help="history: the model that judges each answer")
     p.add_argument("--folder", help="use: count this study folder's record instead of the fixture's; it is copied first and the copy is read")
     p.add_argument("--refresh-attempts", action="store_true", help="evidence: rewrite the fixture's attempts.json from a replay of its scripted record")
+    p.add_argument("--earlier-store", type=Path, help="plan-build live: a folder holding a copy of an older store (state.sqlite, sittings.sqlite, config.toml), put into each copy first, so the build starts with answers recorded before the record")
+    p.add_argument("--target", help="earlier: the target to read, when the folder has several and no fixture names one")
+    p.add_argument("--sample", type=int, default=check_earlier.SAMPLE, help="earlier: how many placements made by a model go on the sheet for checking by hand")
+    p.add_argument("--seed", type=int, default=check_earlier.SEED, help="earlier: the seed that picks them")
     return p
 
 
@@ -74,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("turn-cost --mode is transcript or scripted")
     if args.check == "plan-build" and args.mode not in ("score", "live"):
         raise SystemExit("plan-build --mode is score or live")
-    if not args.fixture and not (args.check == "turn-cost" and args.transcript) and not (args.check == "use" and args.folder):
+    if not args.fixture and not (args.check == "turn-cost" and args.transcript) and not (args.check in ("use", "earlier") and args.folder):
         raise SystemExit("--fixture is needed")
     if "fable" in args.model.lower() or "fable" in args.judge_model.lower():
         raise SystemExit("Live runs never use a Fable model")

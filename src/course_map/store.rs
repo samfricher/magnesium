@@ -117,6 +117,18 @@ CREATE TABLE IF NOT EXISTS schedules(
     written_ms INTEGER NOT NULL,
     replan_asked_ms INTEGER
 ) STRICT;
+CREATE TABLE IF NOT EXISTS earlier_placements(
+    placement_no INTEGER PRIMARY KEY,
+    answer TEXT NOT NULL CHECK (length(trim(answer)) > 0),
+    item TEXT,
+    made_by TEXT NOT NULL CHECK (made_by IN ('model')),
+    at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS earlier_placements_by_answer ON earlier_placements(answer, placement_no);
+CREATE TRIGGER IF NOT EXISTS earlier_placements_kept BEFORE DELETE ON earlier_placements
+BEGIN SELECT RAISE(ABORT, 'the map keeps every placement of an earlier answer'); END;
+CREATE TRIGGER IF NOT EXISTS earlier_placements_written_once BEFORE UPDATE ON earlier_placements
+BEGIN SELECT RAISE(ABORT, 'a placement is written once; a later one is added beside it'); END;
 "#;
 
 const SCHEDULES_UNSTAMPED: &str = r#"

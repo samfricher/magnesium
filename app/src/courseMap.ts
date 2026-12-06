@@ -1,6 +1,6 @@
 import type { CourseMap, EarlierRow, Errors, MapEvidence, MapItem, Sureness } from "./types";
 
-export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "shown" | "new";
+export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "earlier" | "shown" | "new";
 
 export type Group = { id: string; head: string | null; title: string; items: MapItem[] };
 
@@ -30,6 +30,7 @@ export function stateOf(e: MapEvidence): ItemState {
   if ((e.practised ?? 0) > 0) return "practised";
   if (e.answers > 0) return "missed";
   if ((e.tests ?? []).length > 0) return "test";
+  if ((e.earlier?.answers ?? 0) > 0) return "earlier";
   if (e.shown > 0) return "shown";
   return "new";
 }
@@ -50,6 +51,8 @@ export function shortWords(e: MapEvidence): string {
       return "not right yet";
     case "test":
       return "only on a test";
+    case "earlier":
+      return e.earlier?.worked_on_earlier ? "worked on earlier" : "answered earlier";
     case "shown":
       return "shown, not yet asked";
     case "new":
@@ -59,10 +62,27 @@ export function shortWords(e: MapEvidence): string {
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+const MARKED: Record<string, string> = { right: "right", partly: "partly right", wrong: "not right", declined: "not answered" };
+
+export function earlierLines(e: MapEvidence, today = isoToday()): string[] {
+  const earlier = e.earlier;
+  if (!earlier || earlier.answers === 0) return [];
+  const own = earlier.right_unaided_cold;
+  const last = `${dayWords(earlier.last_day, today)}, ${MARKED[earlier.last_mark] ?? earlier.last_mark}`;
+  const lines = [
+    earlier.answers === 1
+      ? `Before this record: 1 answer, ${last}${own === 1 ? " on your own" : ""}. It counts toward no pass.`
+      : `Before this record: ${earlier.answers} answers, ${own === 0 ? "none" : own} right on your own. The last was ${last}. They count toward no pass.`,
+  ];
+  if (earlier.worked_on_earlier) lines.push("The plan checks it once before teaching it again.");
+  return lines;
+}
+
 export function detailLines(e: MapEvidence, today = isoToday()): string[] {
   const lines: string[] = [];
+  const before = earlierLines(e, today);
   if (e.answers === 0) {
-    lines.push(e.shown > 0 ? `Shown ${count(e.shown, "time", "times")}, last ${dayWords(e.last_shown_day, today)}. Not asked yet.` : "Not started.");
+    lines.push(e.shown > 0 ? `Shown ${count(e.shown, "time", "times")}, last ${dayWords(e.last_shown_day, today)}. Not asked yet.` : before.length > 0 ? "Not asked on this record yet." : "Not started.");
   } else {
     const parts = [
       e.passes > 0 && `${e.passes} passed from a blank page`,
@@ -73,6 +93,7 @@ export function detailLines(e: MapEvidence, today = isoToday()): string[] {
     lines.push(`${count(e.answers, "answer", "answers")}: ${parts.join(", ")}. Last ${dayWords(e.last_day, today)}.`);
   }
   for (const test of e.tests ?? []) lines.push(`On ${test.test}${test.day ? `, ${dayWords(test.day, today)}` : ""}: ${test.mark}.`);
+  lines.push(...before);
   if (e.choice === "cut") lines.push("You cut it from this test.");
   if (e.choice === "set_aside") lines.push("You set it aside; it comes back next sitting.");
   if (e.due) lines.push("Due today: it is on the ask-again list.");
@@ -122,9 +143,10 @@ export function tally(map: CourseMap) {
     items: leaves.length,
     passed: of("passed"),
     practised: of("practised"),
-    started: leaves.filter((item) => !["new", "shown"].includes(stateOf(item.evidence))).length,
+    started: leaves.filter((item) => !["new", "shown", "earlier"].includes(stateOf(item.evidence))).length,
     due: leaves.filter((item) => item.evidence.due).length,
     untouched: of("new"),
+    workedEarlier: leaves.filter((item) => stateOf(item.evidence) === "earlier" && item.evidence.earlier?.worked_on_earlier).length,
   };
 }
 
@@ -195,11 +217,13 @@ export function slipLines(errors: Errors | null | undefined): { key: string; nam
   return (errors?.latest_slips ?? []).map((row, at) => ({ key: `${row.item}-${row.day}-${at}`, name: row.title ?? row.item, note: row.note, day: row.day }));
 }
 
-export function earlierWords(earlier: { total: number; placed: number; unsorted: unknown[] }): string {
+export function earlierWords(earlier: { total: number; placed: number; by_model?: number; unsorted: unknown[] }): string {
   const answers = (n: number) => `${n} ${n === 1 ? "answer" : "answers"}`;
-  const placed = earlier.placed === 0 ? (earlier.total === 1 ? "it names no idea on this map yet" : "none names an idea on this map yet") : earlier.placed === earlier.total ? (earlier.total === 1 ? "it names an idea on this map" : "each names an idea on this map") : `${earlier.placed} ${earlier.placed === 1 ? "names" : "name"} an idea on this map`;
   const one = earlier.total === 1;
-  return `${answers(earlier.total)} from before this record, kept as ${one ? "it was" : "they were"}: ${placed}. ${one ? "It counts" : "They count"} toward no pass.`;
+  const placed = earlier.placed === 0 ? (one ? "it is on no idea on this map yet" : "none is on an idea on this map yet") : earlier.placed === earlier.total ? (one ? "it is placed on an idea on this map" : "each is placed on an idea on this map") : `${earlier.placed} ${earlier.placed === 1 ? "is" : "are"} placed on an idea on this map`;
+  const model = Math.min(earlier.by_model ?? 0, earlier.placed);
+  const by = model === 0 ? "" : model < earlier.placed ? `, ${model} of them by a model that read the question` : model === 1 ? ", by a model that read the question" : ", by a model that read each question";
+  return `${answers(earlier.total)} from before this record, kept as ${one ? "it was" : "they were"}: ${placed}${by}. ${one ? "It counts" : "They count"} toward no pass.`;
 }
 
 export type EarlierGroup = { label: string; count: number; last: EarlierRow };

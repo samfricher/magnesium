@@ -377,7 +377,10 @@ export type MapEvidence = {
   choice?: string | null;
   note?: string | null;
   due: boolean;
+  earlier?: MapEarlier | null;
 };
+
+export type MapEarlier = { answers: number; right_unaided_cold: number; last_day: string; last_mark: string; by_model: number; worked_on_earlier: boolean };
 
 export type MapItem = {
   id: string;
@@ -420,6 +423,6 @@ export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips
 
 export type EarlierRow = { question: string; label: string; mark: string; at: string; paper: string | null; paper_question: string | null };
 
-export type Earlier = { total: number; placed: number; unsorted: EarlierRow[] };
+export type Earlier = { total: number; placed: number; by_model?: number; by_name?: number; unsorted: EarlierRow[] };
 
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

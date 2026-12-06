@@ -61,6 +61,10 @@ Work in this order. Each step writes to the map, so a later run starts from what
 
     Do not repeat the plan: the tutor reads it from the runtime.
 
+## Earlier answers
+
+A folder studied before this record holds answers the older tutor kept under its own names for skills. `read` counts them in earlier_answers. While to_place is above 0, place them once the items are on the map (after step 3) and before step 7: `earlier` lists them a batch at a time, and `place` records the item each one tested. `read` then names, in worked_on_earlier, each item the learner got right before, unaided and cold. None is a pass. The plan checks each one once before any teaching on it: taught_first must be absent.
+
 ## Re-plan
 
 You also run when a sitting ends and when the learner asks, and the runtime starts you by itself when a block has run to twice its minutes. Its brief then names the block and the minutes each block has taken. Nobody asked for that run and the learner has agreed to nothing in it: propose the new order, and write every cut as not yet agreed. Read the target, and note its revision. For each block done, compare the minutes planned with the minutes spent, and use the learner's pace from `read` for what is left. Read the records the map shows per item, and name the steps that keep breaking across several items: those are what to repair, and where. Then write the blocks again in a new order, with base_revision set to the revision you read, so a write made meanwhile is never overwritten; the runtime keeps each done block's date and minutes when its title or tasks stay the same. Leave out each task `read` lists under skipped_on_evidence, and give its minutes to the items that broke. Re-time the rest to the hours left, and name every cut by content, as a question when it is new. Report what changed and why, in at most 150 words.

@@ -517,8 +517,8 @@ pub(crate) fn answer_rows(
     }))
 }
 
-pub(crate) fn earlier(workspace: &Workspace) -> Value {
-    let skip = store::open_read(workspace)
+pub(crate) fn answered_on_record(workspace: &Workspace) -> std::collections::BTreeSet<String> {
+    store::open_read(workspace)
         .ok()
         .flatten()
         .and_then(|conn| {
@@ -532,21 +532,5 @@ pub(crate) fn earlier(workspace: &Workspace) -> Value {
                 .collect::<std::collections::BTreeSet<_>>();
             Some(events)
         })
-        .unwrap_or_default();
-    let Ok(rows) = crate::attempts::earlier(workspace, &skip) else {
-        return Value::Null;
-    };
-    if rows.is_empty() {
-        return Value::Null;
-    }
-    let placed = rows.iter().filter(|r| r["item"].is_string()).count();
-    let unsorted = rows
-        .iter()
-        .filter(|r| r["item"].is_null())
-        .map(|r| {
-            json!({"question": r["question"], "label": r["label"], "mark": r["mark"],
-                   "at": r["answered_at"], "paper": r["paper"], "paper_question": r["paper_question"]})
-        })
-        .collect::<Vec<_>>();
-    json!({"total": rows.len(), "placed": placed, "unsorted": unsorted})
+        .unwrap_or_default()
 }

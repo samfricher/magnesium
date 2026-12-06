@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import adapter
 import check_coverage
+import check_earlier
 import check_evidence
 import check_scenes
 import check_use
@@ -238,3 +239,67 @@ class OutsideInstructions(unittest.TestCase):
                 adapter.outside_instructions(Path(folder) / "runs" / "one")
         with tempfile.TemporaryDirectory() as folder:
             adapter.outside_instructions(Path(folder) / "runs" / "one")
+
+
+class Earlier(unittest.TestCase):
+    def view(self):
+        earlier = {"answers": 2, "right_unaided_cold": 1, "worked_on_earlier": True}
+        return {
+            "target": "m",
+            "earlier": {"total": 10, "placed": 8, "by_model": 7, "by_name": 1, "unsorted": [{"label": "x"}, {"label": "y"}]},
+            "worked_on_earlier": {"count": 3, "taught_first": [{"id": "s1.b", "block": 2, "opens_with": "teach", "title": "B"}]},
+            "items": [
+                {"id": "s1", "parent": None, "evidence": {}, "uses": []},
+                {"id": "s1.a", "parent": "s1", "title": "A", "kind": "idea", "file": "w1.md", "evidence": {"earlier": earlier}, "asked_by_plan": True, "uses": []},
+                {"id": "s1.b", "parent": "s1", "title": "B | b", "kind": "idea", "file": "w1.md", "evidence": {"earlier": earlier}, "asked_by_plan": True, "uses": []},
+                {"id": "s2.c", "parent": None, "title": "C", "kind": "idea", "file": "w2.md", "evidence": {"earlier": earlier}, "asked_by_plan": False, "uses": []},
+                {"id": "s2.d", "parent": None, "title": "D", "kind": "idea", "file": "w2.md", "evidence": {"earlier": {"answers": 1, "worked_on_earlier": False}}, "uses": []},
+                {"id": "task.d1", "parent": None, "evidence": {}, "uses": ["s1.a"]},
+            ],
+            "carried": [],
+            "schedule": [
+                {"n": 1, "opens_with": "test", "sections": [], "tasks": ["task.d1"], "done": None},
+                {"n": 2, "opens_with": "teach", "sections": ["s1"], "tasks": [], "done": None},
+            ],
+        }
+
+    def test_counts_come_from_the_runtimes_view(self):
+        found = check_earlier.counts(self.view())
+        self.assertEqual((found["total"], found["placed"], found["by_model"], found["by_name"], found["unsorted"]), (10, 8, 7, 1, 2))
+        self.assertEqual(found["share_placed"], 0.8)
+        self.assertEqual(found["worked_on_earlier"], 3)
+        self.assertEqual(found["taught_first"], [{"id": "s1.b", "block": 2, "opens_with": "teach"}])
+        self.assertIn("8 placed on an item (80%), 7 by a model and 1 by name; 2 unsorted", check_earlier.line(found))
+        self.assertIn("taught before they are checked: 1", check_earlier.line(found))
+        self.assertIsNone(check_earlier.counts({"items": []}))
+        self.assertEqual(check_earlier.line(None), "Earlier answers: none in this folder.")
+
+    def test_an_item_worked_on_earlier_is_checked_first_only_when_its_first_block_opens_with_a_test(self):
+        rows = {row["item"]: row for row in check_earlier.worked_rows(self.view())}
+        self.assertEqual(sorted(rows), ["s1.a", "s1.b", "s2.c"])
+        self.assertEqual((rows["s1.a"]["first_block"], rows["s1.a"]["checked_first"]), (1, True))
+        self.assertEqual((rows["s1.b"]["first_block"], rows["s1.b"]["opens_with"], rows["s1.b"]["checked_first"]), (2, "teach", False))
+        self.assertEqual((rows["s2.c"]["first_block"], rows["s2.c"]["checked_first"]), (None, False))
+        view = self.view()
+        view["schedule"][0]["done"] = "2026-12-01"
+        self.assertEqual(check_earlier.first_block(view, "s1.a")["n"], 2)
+
+    def test_the_hand_check_sheet_holds_only_placements_a_model_made_and_the_same_ones_each_time(self):
+        attempts = [{"attempt_id": f"a-{n:02}", "from": "earlier", "placed_by": "model", "item": "s1.b", "label": "old | name", "question": "What\nis it?"}
+                    for n in range(30)]
+        attempts += [{"attempt_id": "a-name", "from": "earlier", "placed_by": "name", "item": "s1.a", "label": "A", "question": "q"},
+                     {"attempt_id": "a-none", "from": "earlier", "placed_by": None, "item": None, "label": "z", "question": "q"},
+                     {"attempt_id": "r-1", "from": "record", "item": "s1.a"}]
+        first = check_earlier.sample(attempts, self.view(), 20, 8)
+        self.assertEqual(len(first), 20)
+        self.assertEqual(first, check_earlier.sample(list(reversed(attempts)), self.view(), 20, 8))
+        self.assertTrue(all(row["item"] == "s1.b" and row["item_title"] == "B | b" for row in first))
+        sheet = check_earlier.sheet(first[:1])
+        self.assertIn("| old / name | What is it? | s1.b | B / b | w1.md |  |", sheet)
+        self.assertEqual(len(check_earlier.sample(attempts[:3], self.view(), 20, 8)), 3)
+
+    def test_an_item_with_only_earlier_answers_still_counts_as_never_asked_on_the_record(self):
+        self.assertTrue(adapter.never_asked({"record": "never asked"}))
+        self.assertTrue(adapter.never_asked({"record": "worked on earlier, not asked on this record yet; before this record: 1 answer"}))
+        self.assertFalse(adapter.never_asked({"record": "1 answer, 1 from a blank page; before this record: 1 answer"}))
+        self.assertFalse(adapter.never_asked({}))

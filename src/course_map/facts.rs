@@ -541,6 +541,7 @@ pub(crate) struct Evidence {
     pub(crate) answered_at: Vec<i64>,
     pub(crate) detail: BTreeMap<String, crate::record::ItemEvidence>,
     pub(crate) marks: crate::record::PlanEvidence,
+    pub(crate) earlier: super::earlier::Earlier,
 }
 
 impl Evidence {
@@ -571,6 +572,18 @@ impl Evidence {
     }
 
     pub(crate) fn detail_json(&self, id: &str) -> Value {
+        let mut value = self.record_json(id);
+        if let Some(on) = self.earlier.on(id) {
+            value["earlier"] = on.to_json(self.of(id).asked > 0);
+        }
+        value
+    }
+
+    pub(crate) fn worked_on_earlier(&self, id: &str) -> bool {
+        self.of(id).asked == 0 && self.earlier.on(id).is_some_and(|on| on.worked())
+    }
+
+    fn record_json(&self, id: &str) -> Value {
         let Some(d) = self.detail.get(id) else {
             return json!({"answers": 0, "passes": 0, "shown": 0, "due": false});
         };
@@ -622,14 +635,23 @@ impl Evidence {
     }
 
     pub(crate) fn phrase(&self, id: &str) -> String {
+        let earlier = self.earlier.on(id);
         let mut text = match self.detail.get(id) {
             Some(detail)
                 if self.of(id).asked > 0 || detail.shown > 0 || detail.choice.is_some() =>
             {
                 detail.facts.clone()
             }
+            _ if earlier.is_some() => "not asked on this record yet".to_owned(),
             _ => "never asked".to_owned(),
         };
+        if let Some(on) = earlier {
+            if self.worked_on_earlier(id) {
+                text = format!("worked on earlier, {text}");
+            }
+            text.push_str("; ");
+            text.push_str(&on.words());
+        }
         if self.due(id) {
             text.push_str("; due");
         }

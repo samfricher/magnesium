@@ -10,6 +10,8 @@ pub(crate) enum MapAction {
     Write,
     Read,
     Reach,
+    Earlier,
+    Place,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -62,7 +64,7 @@ impl ItemKind {
 #[serde(deny_unknown_fields)]
 pub(crate) struct CourseMapRequest {
     #[schemars(
-        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due."
+        description = "inventory lists every file in the folder and whether it can be read as text; add_files puts files on the map, with the sections the runtime reads from their headings; write adds or changes items, use links, a test's facts and scope, the schedule, carried ideas and traces; read states the map for a target, a file or an item, with coverage; reach counts, for each candidate, the items outside it that it or the items inside it link to as used, and how many of those were never asked, have no blank-page pass, or are due; earlier lists answers recorded before this record that are not yet placed on the map, a batch at a time, and with items_page the map's items to place them on; place records, for each earlier answer, the item it tested, and writes nothing else."
     )]
     pub(crate) action: MapAction,
     #[serde(default)]
@@ -132,6 +134,28 @@ pub(crate) struct CourseMapRequest {
         description = "reach: the items to count for. Left out, every section in scope and every task in the schedule."
     )]
     pub(crate) candidates: Vec<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "earlier: instead of answers, one page of the map's items, from 1: each item's id, title, kind and place in its file."
+    )]
+    pub(crate) items_page: Option<u32>,
+    #[serde(default)]
+    #[schemars(
+        description = "place: where earlier answers belong, one row each. Rows are added and never changed: a later row for the same answer is the one read."
+    )]
+    pub(crate) placements: Vec<PlacementWrite>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PlacementWrite {
+    #[schemars(description = "The earlier answer, by the id earlier lists.")]
+    pub(crate) answer: String,
+    #[serde(default)]
+    #[schemars(
+        description = "The item it tested, by id. null when no item on the map covers what the question asks: the answer stays listed as unsorted."
+    )]
+    pub(crate) item: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]

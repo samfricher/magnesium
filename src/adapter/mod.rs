@@ -653,7 +653,7 @@ fn dispatch_inner(
     }
     if operation == "course_map" {
         let request: crate::course_map::CourseMapRequest = serde_json::from_value(request)
-            .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\", ...}}"))?;
+            .map_err(|e| format!("{e}. course_map takes {{\"action\": \"inventory\" | \"add_files\" | \"write\" | \"read\" | \"reach\" | \"earlier\" | \"place\", ...}}"))?;
         return crate::course_map::handle(cwd, request);
     }
     if operation == "turn" {
