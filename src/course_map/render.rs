@@ -302,6 +302,22 @@ pub(crate) fn plan_page(
         total.no_pass,
         scoped.cut.iter().filter(|id| map.is_leaf(id)).count()
     );
+    let worked = scoped
+        .items
+        .iter()
+        .filter(|id| evidence.worked_on_earlier(id))
+        .count();
+    if worked > 0 {
+        let _ = writeln!(
+            text,
+            "| Worked on earlier | {worked} {} an answer from before this record that was right, unaided and cold; none is a pass, and each is checked once before it is taught |",
+            if worked == 1 {
+                "item has"
+            } else {
+                "items have"
+            }
+        );
+    }
     let words = target.words.as_array().cloned().unwrap_or_default();
     let _ = writeln!(text, "\n## The instructor's words\n");
     if words.is_empty() {

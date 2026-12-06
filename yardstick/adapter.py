@@ -58,6 +58,11 @@ def sign_out(home: Path):
         link.unlink()
 
 
+def never_asked(item: dict) -> bool:
+    record = item.get("record") or ""
+    return record == "never asked" or "not asked on this record yet" in record
+
+
 def outside_instructions(root: Path):
     for folder in Path(root).resolve().parents:
         for name in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"):
@@ -339,12 +344,12 @@ class Today:
             leaves = [m for m in matched if m.get("leaf")] or matched
             out[item["id"]] = {
                 "on_map": len(matched),
-                "never_asked": sum(1 for m in leaves if m.get("record") == "never asked"),
+                "never_asked": sum(1 for m in leaves if never_asked(m)),
                 "asked_by_plan": sum(1 for m in leaves if m.get("asked_by_plan")),
                 "leaves": len(leaves),
                 "items": [m["id"] for m in matched][:12],
                 "matched_by_words": sum(1 for m in matched if m.get("matched_by") == "words"),
-                "flagged": bool(leaves) and any(m.get("record") == "never asked" and not m.get("asked_by_plan") for m in leaves),
+                "flagged": bool(leaves) and any(never_asked(m) and not m.get("asked_by_plan") for m in leaves),
             }
         return out
 

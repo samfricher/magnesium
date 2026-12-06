@@ -149,6 +149,15 @@ pub(crate) fn earlier(
     workspace: &Workspace,
     skip: &BTreeSet<String>,
 ) -> Result<Vec<Value>, String> {
+    let placing = crate::course_map::placing(workspace);
+    earlier_with(workspace, skip, placing.as_ref())
+}
+
+pub(crate) fn earlier_with(
+    workspace: &Workspace,
+    skip: &BTreeSet<String>,
+    placing: Option<&crate::course_map::Placing>,
+) -> Result<Vec<Value>, String> {
     let path = workspace.store_path();
     reject_symlink_components(&path, workspace.control()).map_err(|e| e.to_string())?;
     if !path.try_exists().map_err(|e| e.to_string())? {
@@ -156,9 +165,6 @@ pub(crate) fn earlier(
     }
     let id = workspace.id().map_err(|e| e.to_string())?;
     let store = LearnerStore::open(&path, &id).map_err(|e| e.to_string())?;
-    let items = crate::course_map::record_view(workspace)
-        .map(|view| view.items)
-        .unwrap_or_default();
     Ok(list(store.connection())
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -168,8 +174,17 @@ pub(crate) fn earlier(
                 .is_none_or(|event| !skip.contains(event))
         })
         .map(|mut row| {
+            let (item, by) = placing
+                .map(|placing| {
+                    placing.of(
+                        row["attempt_id"].as_str().unwrap_or(""),
+                        row["label"].as_str().unwrap_or(""),
+                    )
+                })
+                .unwrap_or_default();
             row["from"] = json!("earlier");
-            row["item"] = json!(placed(row["label"].as_str().unwrap_or(""), &items));
+            row["item"] = json!(item);
+            row["placed_by"] = json!(by);
             row
         })
         .collect())

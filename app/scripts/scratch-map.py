@@ -293,18 +293,29 @@ def fill_past(course: Path, ids: dict):
 def fill_earlier(course: Path):
     db = sqlite3.connect(course / ".magnesium" / "state.sqlite")
     rows = [
-        (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure"),
-        (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure"),
-        (38, "interval width", "Why does a larger sample give a narrower interval?", "Quiz 2", "3", "wrong", "guess"),
+        (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure", 0),
+        (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure", 0),
+        (38, "interval width", "Why does a larger sample give a narrower interval?", "Quiz 2", "3", "wrong", "guess", 0),
+        (37, "t stat", "A sample of 25 has mean 52 and s = 10. Test mu = 50: find t and its degrees of freedom.", None, None, "right", "sure", 1),
     ]
-    for n, (ago, label, question, paper, paper_question, mark, sure) in enumerate(rows, 1):
+    for n, (ago, label, question, paper, paper_question, mark, sure, cold) in enumerate(rows, 1):
         at = local_ms(ago, 30)
         db.execute(
             "INSERT INTO attempts(attempt_id, observation_id, response_event_id, question, paper, paper_question, label, label_key,"
-            " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,0,?,?)",
-            (f"a-earlier-{n}", f"o-earlier-{n}", f"e-earlier-{n}", question, paper, paper_question, label, label.lower(), mark, sure, at, at))
+            " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?)",
+            (f"a-earlier-{n}", f"o-earlier-{n}", f"e-earlier-{n}", question, paper, paper_question, label, label.lower(), mark, sure, cold, at, at))
     db.commit()
     db.close()
+
+
+async def place_earlier(course: Path, runtime: Path, ids: dict):
+    client = NativeMcpClient([str(runtime), "_internal", "mcp-server", *HOST], cwd=str(course), env=environment(course, "scratch-map"),
+                             limits=TransportLimits(request_timeout=60.0))
+    async with client:
+        await call(client, "course_map", {"action": "place", "placements": [
+            {"answer": "a-earlier-2", "item": ids["P-values"]},
+            {"answer": "a-earlier-4", "item": ids["The t statistic and its degrees of freedom"]},
+        ]})
 
 
 def main(root: Path):
@@ -315,6 +326,7 @@ def main(root: Path):
     ids = asyncio.run(build_map(course, runtime))
     fill_past(course, ids)
     fill_earlier(course)
+    asyncio.run(place_earlier(course, runtime, ids))
     print(course)
 
 

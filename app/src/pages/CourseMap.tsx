@@ -126,6 +126,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
           {`${name}: ${counts.items} ${counts.items === 1 ? "idea" : "ideas"} in the material for it. `}
           {counts.passed > 0 ? `${counts.passed} passed from a blank page` : "None passed from a blank page yet"}
           {counts.practised > 0 ? `, ${counts.practised} practised but not yet passed` : ""}
+          {counts.workedEarlier > 0 ? `, ${counts.workedEarlier} worked on earlier` : ""}
           {counts.due > 0 ? `, ${counts.due} due today` : ""}
           {counts.untouched > 0 ? `, ${counts.untouched} not started.` : "."}
         </p>

@@ -9,6 +9,7 @@ mod conversation_handoff;
 mod course_map;
 mod digest;
 mod distribution;
+mod earlier;
 mod export;
 mod fresh_workspace_references;
 mod host_identity;
