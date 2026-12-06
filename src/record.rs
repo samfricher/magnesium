@@ -397,6 +397,14 @@ pub(crate) fn answer_rows(
         .map_err(store::fail)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(store::fail)?;
+    let corrected: std::collections::BTreeSet<(i64, String)> = conn
+        .prepare("SELECT DISTINCT answer_no, item FROM corrections")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect()
+        })
+        .map_err(store::fail)?;
     let mut last_pass: std::collections::BTreeMap<String, usize> = Default::default();
     let mut rows = Vec::new();
     for (
@@ -444,7 +452,7 @@ pub(crate) fn answer_rows(
             "out_of": Value::Null,
             "help": help,
             "confidence": confidence,
-            "cold": matches!(outcome.as_str(), "pass" | "awaiting_second"),
+            "cold": outcome == "pass",
             "seconds": Value::Null,
             "label": title,
             "kind": Value::Null,
@@ -454,6 +462,7 @@ pub(crate) fn answer_rows(
             "outcome": outcome,
             "source": source,
             "pass": pass,
+            "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
     }
     for (item, at) in last_pass {

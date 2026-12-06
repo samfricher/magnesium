@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,7 +54,7 @@ struct Inner {
 #[derive(Default)]
 struct Watch {
     seq: u64,
-    marks_before: Option<HashSet<String>>,
+    marks_before: Option<HashMap<String, (String, bool)>>,
     intent: Option<Intent>,
     sent_ms: i64,
     sitting_ended: bool,
@@ -1112,8 +1112,11 @@ impl Manager {
             buffer.intent = intent;
         }
         if let Some(folder) = &folder {
-            let before = runtime::marks(folder)
-                .map(|rows| rows.into_iter().map(|row| row.id).collect::<HashSet<_>>());
+            let before = runtime::marks(folder).map(|rows| {
+                rows.into_iter()
+                    .map(|row| (row.id, (row.mark, row.corrected)))
+                    .collect::<HashMap<_, _>>()
+            });
             {
                 let mut watch = lock(&self.settling.watch);
                 watch.seq += 1;
@@ -1570,6 +1573,7 @@ fn settle(
             let mut waited = 0;
             let mut read = false;
             let mut cut = false;
+            let mut resent = HashSet::new();
             for (look, at) in MARK_LOOKS_MS.iter().enumerate() {
                 if look >= BUSY_LOOKS {
                     release(&mut counted);
@@ -1582,11 +1586,24 @@ fn settle(
                 }
                 let rows = runtime::marks(&folder);
                 read |= rows.is_some();
-                let mut fresh: Vec<runtime::Mark> = rows
+                let (mut fresh, mut changed): (Vec<runtime::Mark>, Vec<runtime::Mark>) = rows
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|row| !before.contains(&row.id))
-                    .collect();
+                    .filter(|row| {
+                        before
+                            .get(&row.id)
+                            .is_none_or(|was| *was != (row.mark.clone(), row.corrected))
+                    })
+                    .partition(|row| !before.contains_key(&row.id));
+                changed.retain(|row| resent.insert(row.id.clone()));
+                if !changed.is_empty() {
+                    runtime::note_passes(&mut changed, &folder);
+                    if live() {
+                        for mark in changed {
+                            out(AgentEvent::Marked { mark });
+                        }
+                    }
+                }
                 if !fresh.is_empty() {
                     marked_late = look > 0;
                     found = Some(fresh.iter().map(|mark| mark.id.clone()).collect());

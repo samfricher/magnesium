@@ -1,5 +1,5 @@
 use super::store;
-use super::turn::{self, Committed, Row, SecondItem, SecondMark, TurnRequest};
+use super::turn::{self, Committed, Row, TurnRequest};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -61,7 +61,7 @@ fn explained_in_one_turn_and_answered_in_the_next_is_practice_not_a_pass() {
 }
 
 #[test]
-fn a_right_answer_on_a_later_day_waits_for_a_second_marking_that_settles_it() {
+fn a_right_answer_on_a_later_day_is_a_pass_in_the_same_turn() {
     let mut conn = store::in_memory().unwrap();
     say(&mut conn, 1, set("a", "d1"), noon());
     say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
@@ -77,42 +77,18 @@ fn a_right_answer_on_a_later_day_waits_for_a_second_marking_that_settles_it() {
         json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}, {"item": "b", "mark": "right"}], "help": "none", "source": "closed"}]}),
         noon() + DAY + 5 * MINUTE,
     );
-    assert_eq!(outcome(&answered, "a"), "awaiting_second");
-    assert_eq!(outcome(&answered, "b"), "awaiting_second");
+    assert_eq!(outcome(&answered, "a"), "pass");
+    assert_eq!(outcome(&answered, "b"), "pass");
     let answer = answered.answers[0].id.clone();
-    let settled = turn::settle(
-        &mut conn,
-        &SecondMark {
-            answer: answer.clone(),
-            items: vec![
-                SecondItem {
-                    item: "a".into(),
-                    mark: turn::Mark::Right,
-                },
-                SecondItem {
-                    item: "b".into(),
-                    mark: turn::Mark::Partly,
-                },
-            ],
-        },
-        noon() + DAY + 9 * MINUTE,
-    )
-    .unwrap();
-    assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
-    assert_eq!(settled["settled"][1]["outcome"], "disputed", "{settled}");
-    let again = turn::settle(
-        &mut conn,
-        &SecondMark {
-            answer,
-            items: vec![SecondItem {
-                item: "a".into(),
-                mark: turn::Mark::Wrong,
-            }],
-        },
-        noon() + DAY + 10 * MINUTE,
-    )
-    .unwrap();
-    assert_eq!(again["settled"][0]["already"], "pass", "{again}");
+    assert_eq!(marks_of(&conn, &answer, "a").1, "pass");
+    assert!(
+        conn.execute("UPDATE answer_items SET outcome = 'missed'", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("UPDATE answer_items SET outcome = 'pass'", [])
+            .is_err()
+    );
 }
 
 #[test]
@@ -299,19 +275,24 @@ fn marks_of(conn: &Connection, answer: &str, item: &str) -> (String, String) {
     .unwrap()
 }
 
-fn second(conn: &mut Connection, answer: &str, item: &str, mark: turn::Mark, at: i64) -> Value {
-    turn::settle(
+fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Committed, String> {
+    let request: TurnRequest = serde_json::from_value(request).unwrap();
+    let id = format!("t{n}");
+    let event = format!("e{n}");
+    let row = Row::New {
+        id: &id,
+        target: None,
+        learner_event: Some(&event),
+        reported: false,
+    };
+    turn::write(
         conn,
-        &SecondMark {
-            answer: answer.into(),
-            items: vec![SecondItem {
-                item: item.into(),
-                mark,
-            }],
-        },
+        "claude:lesson",
+        &request,
+        row,
+        turn::Said::default(),
         at,
     )
-    .unwrap()
 }
 
 #[test]
@@ -319,13 +300,6 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
     let mut conn = store::in_memory().unwrap();
     let answered = say(&mut conn, 1, fresh("mean"), noon());
     let answer = answered.answers[0].id.clone();
-    second(
-        &mut conn,
-        &answer,
-        "mean",
-        turn::Mark::Right,
-        noon() + MINUTE,
-    );
     assert_eq!(marks_of(&conn, &answer, "mean").1, "pass");
     let corrected = say(
         &mut conn,
@@ -346,22 +320,6 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
         )
         .unwrap();
     assert_eq!(first, "right");
-    let request: TurnRequest = serde_json::from_value(correct(&answer, "mean", "wrong")).unwrap();
-    let row = Row::New {
-        id: "t3",
-        target: None,
-        learner_event: Some("e3"),
-        reported: false,
-    };
-    let again = turn::write(
-        &mut conn,
-        "claude:lesson",
-        &request,
-        row,
-        turn::Said::default(),
-        noon() + 6 * MINUTE,
-    );
-    assert!(again.is_err_and(|e| e.contains("corrected once already")));
     assert!(
         conn.execute("UPDATE corrections SET mark = 'right'", [])
             .is_err()
@@ -374,7 +332,7 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
 }
 
 #[test]
-fn a_wrong_mark_corrected_to_right_waits_for_a_second_marking_or_meets_the_one_given() {
+fn a_correction_always_takes_effect_and_the_latest_one_stands() {
     let mut conn = store::in_memory().unwrap();
     let missed = say(
         &mut conn,
@@ -389,29 +347,227 @@ fn a_wrong_mark_corrected_to_right_waits_for_a_second_marking_or_meets_the_one_g
         correct(&answer, "a", "right"),
         noon() + MINUTE,
     );
-    assert_eq!(corrected.corrected[0].outcome.outcome, "awaiting_second");
-    let settled = second(
-        &mut conn,
-        &answer,
-        "a",
-        turn::Mark::Right,
-        noon() + 2 * MINUTE,
+    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
+    assert_eq!(
+        marks_of(&conn, &answer, "a"),
+        ("right".to_owned(), "pass".to_owned())
     );
-    assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
-    assert_eq!(marks_of(&conn, &answer, "a").1, "pass");
+    let again = sent(
+        &mut conn,
+        3,
+        correct(&answer, "a", "partly"),
+        noon() + 2 * MINUTE,
+    )
+    .unwrap();
+    assert_eq!(again.corrected[0].outcome.outcome, "missed");
+    assert_eq!(
+        marks_of(&conn, &answer, "a"),
+        ("partly".to_owned(), "missed".to_owned())
+    );
+    let kept: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM corrections WHERE item = 'a'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 2);
+    assert_eq!(marks_of(&conn, &answer, "b").1, "missed");
+    let unknown = sent(
+        &mut conn,
+        4,
+        correct(&answer, "z", "right"),
+        noon() + 3 * MINUTE,
+    );
+    assert!(unknown.is_err_and(|e| e.contains("did not use z")));
+}
 
+#[test]
+fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     let mut conn = store::in_memory().unwrap();
-    let answered = say(&mut conn, 1, fresh("c"), noon());
-    let answer = answered.answers[0].id.clone();
-    second(&mut conn, &answer, "c", turn::Mark::Partly, noon() + MINUTE);
-    assert_eq!(marks_of(&conn, &answer, "c").1, "disputed");
-    let agreed = say(
+    let missed = say(
+        &mut conn,
+        1,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "sign of the exponent"}], "help": "none", "posed": "as_source"}]}),
+        noon(),
+    );
+    let answer = missed.answers[0].id.clone();
+    let disputed = say(
         &mut conn,
         2,
-        correct(&answer, "c", "partly"),
+        json!({"message": "talk", "dispute": [{"item": "a"}]}),
+        noon() + MINUTE,
+    );
+    assert_eq!(disputed.disputed.len(), 1);
+    assert_eq!(disputed.disputed[0].answer, answer);
+    assert_eq!(disputed.disputed[0].mark, "wrong");
+    assert_eq!(
+        disputed.disputed[0].note.as_deref(),
+        Some("sign of the exponent")
+    );
+    let result = super::facts::result(
+        &conn,
+        None,
+        &disputed,
+        &serde_json::from_value(json!({"message": "talk", "dispute": [{"item": "a"}]})).unwrap(),
+        noon() + MINUTE,
+    );
+    assert!(
+        result["disputed"]["marks"][0].as_str().is_some_and(
+            |line| line.contains("marked wrong") && line.contains("sign of the exponent")
+        ),
+        "{result}"
+    );
+    assert_eq!(marks_of(&conn, &answer, "a").1, "missed");
+    let from_window = turn::said_in(&format!(
+        "I think the mark on the exponent rule is wrong.\n\nMark disputed: {answer}:a"
+    ));
+    assert_eq!(from_window.disputes.len(), 1);
+    let request: TurnRequest = serde_json::from_value(
+        json!({"message": "talk", "correct": [{"answer": answer, "item": "a", "mark": "right"}]}),
+    )
+    .unwrap();
+    let row = Row::New {
+        id: "t3",
+        target: None,
+        learner_event: Some("e3"),
+        reported: false,
+    };
+    let clicked = turn::write(
+        &mut conn,
+        "claude:lesson",
+        &request,
+        row,
+        from_window,
+        noon() + 2 * MINUTE,
+    )
+    .unwrap();
+    assert_eq!(clicked.disputed.len(), 1);
+    assert_eq!(clicked.corrected[0].outcome.outcome, "pass");
+    let (disputes, corrections): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM disputes), (SELECT count(*) FROM corrections)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((disputes, corrections), (2, 1));
+    assert!(conn.execute("DELETE FROM disputes", []).is_err());
+    assert!(conn.execute("UPDATE disputes SET item = 'b'", []).is_err());
+    let nothing = say(
+        &mut conn,
+        4,
+        json!({"message": "talk", "dispute": [{"item": "never-marked"}]}),
+        noon() + 3 * MINUTE,
+    );
+    assert!(nothing.disputed.is_empty());
+    assert!(nothing.warnings[0].contains("no answer marked on it"));
+}
+
+#[test]
+fn a_task_says_whether_its_key_was_computed_or_written() {
+    let mut conn = store::in_memory().unwrap();
+    say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
+        noon(),
+    );
+    say(
+        &mut conn,
+        2,
+        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "written"}}}),
+        noon() + MINUTE,
+    );
+    say(
+        &mut conn,
+        3,
+        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
-    assert_eq!(agreed.corrected[0].outcome.outcome, "missed");
+    let keys: Vec<Option<String>> = conn
+        .prepare("SELECT key FROM tasks ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            Some("computed".to_owned()),
+            Some("written".to_owned()),
+            None
+        ]
+    );
+    assert!(
+        conn.execute("UPDATE tasks SET key = 'computed' WHERE ref = 'd3'", [])
+            .is_err()
+    );
+}
+
+#[test]
+fn a_record_made_with_second_markings_is_decided_by_the_tutors_mark_and_keeps_every_row() {
+    let conn = store::in_memory_as_first_made().unwrap();
+    conn.execute_batch(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}'),
+           (2, 't2', 'claude:lesson', 2000, '2026-12-01', 'talk', '{}');
+         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source');
+         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, at_ms, day) VALUES
+           (1, 'a1', 1, 'practice', 'as_source', 'none', 1000, '2026-12-01');
+         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
+           (1, 'waiting', 'right', 'awaiting_second', 'from a blank page, never shown or asked before'),
+           (1, 'argued', 'right', 'disputed', 'marked right, a second marking found partly: no pass'),
+           (1, 'agreed', 'right', 'pass', 'from a blank page; a second marking agreed'),
+           (1, 'fixed', 'right', 'pass', 'from a blank page; a second marking agreed'),
+           (1, 'lost', 'wrong', 'missed', 'wrong');
+         INSERT INTO second_marks(answer_no, item, mark, at_ms) VALUES (1, 'argued', 'partly', 1500), (1, 'agreed', 'right', 1500);
+         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms) VALUES
+           (1, 'fixed', 2, 'partly', 'missed', 'partly', 'the sum was 34', 2000),
+           (1, 'lost', 2, 'right', 'awaiting_second', 'from a blank page, never shown or asked before', NULL, 2000);",
+    )
+    .unwrap();
+    let mut conn = store::brought_up_to_date(conn).unwrap();
+    let outcome = |item: &str| marks_of(&conn, "a1", item);
+    assert_eq!(outcome("waiting"), ("right".to_owned(), "pass".to_owned()));
+    assert_eq!(outcome("argued"), ("right".to_owned(), "pass".to_owned()));
+    assert_eq!(outcome("agreed"), ("right".to_owned(), "pass".to_owned()));
+    assert_eq!(outcome("fixed"), ("partly".to_owned(), "missed".to_owned()));
+    assert_eq!(outcome("lost"), ("right".to_owned(), "pass".to_owned()));
+    let (answers, corrections, seconds): (i64, i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM answer_items), (SELECT count(*) FROM corrections), (SELECT count(*) FROM second_marks)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((answers, corrections, seconds), (5, 2, 2));
+    let note: String = conn
+        .query_row(
+            "SELECT note FROM corrections WHERE item = 'fixed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(note, "the sum was 34");
+    for refused in [
+        "UPDATE answer_items SET outcome = 'pass' WHERE item = 'waiting'",
+        "UPDATE answer_items SET outcome = 'disputed' WHERE item = 'waiting'",
+        "UPDATE corrections SET outcome = 'pass' WHERE item = 'lost'",
+        "DELETE FROM corrections",
+        "DELETE FROM answer_items",
+        "UPDATE tasks SET key = 'computed'",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+    let again = sent(&mut conn, 3, correct("a1", "argued", "partly"), 3000).unwrap();
+    assert_eq!(again.corrected[0].outcome.outcome, "missed");
+    let once_more = store::brought_up_to_date(conn).unwrap();
+    assert_eq!(
+        marks_of(&once_more, "a1", "argued"),
+        ("partly".to_owned(), "missed".to_owned())
+    );
 }
 
 fn wrong(item: &str) -> Value {
@@ -453,9 +609,7 @@ fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str)
         at,
     );
     *n += 1;
-    let answered = say(conn, *n, right(item), at + MINUTE);
-    let answer = answered.answers[0].id.clone();
-    second(conn, &answer, item, turn::Mark::Right, at + 2 * MINUTE);
+    say(conn, *n, right(item), at + MINUTE);
 }
 
 #[test]
@@ -506,19 +660,11 @@ fn a_due_item_answered_inside_a_larger_task_earns_its_pass_with_no_question_of_i
         json!({"message": "talk", "reply": {"task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
         noon() + DAY,
     );
-    let answered = say(
+    say(
         &mut conn,
         4,
         json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}, {"item": "y", "mark": "partly"}], "help": "none"}]}),
         noon() + DAY + 9 * MINUTE,
-    );
-    let answer = answered.answers[0].id.clone();
-    second(
-        &mut conn,
-        &answer,
-        "x",
-        turn::Mark::Right,
-        noon() + DAY + 10 * MINUTE,
     );
     let after = super::schedule::compute(
         &conn,
@@ -595,14 +741,8 @@ fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tas
                "opening": [{"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]});
     let ended = say(&mut conn, 3, ending.clone(), noon() + 2 * MINUTE);
     let ended_request: TurnRequest = serde_json::from_value(ending).unwrap();
-    let ended_result = super::facts::result(
-        &conn,
-        None,
-        "claude:lesson",
-        &ended,
-        &ended_request,
-        noon() + 2 * MINUTE,
-    );
+    let ended_result =
+        super::facts::result(&conn, None, &ended, &ended_request, noon() + 2 * MINUTE);
     assert!(
         ended_result["sitting_ended"]
             .as_str()
@@ -614,7 +754,7 @@ fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tas
     let next = say(&mut conn, 4, json!({"message": "talk"}), later);
     assert_eq!(super::facts::sitting_start(&conn, later), later);
     let talk: TurnRequest = serde_json::from_value(json!({"message": "talk"})).unwrap();
-    let result = super::facts::result(&conn, None, "claude:lesson", &next, &talk, later);
+    let result = super::facts::result(&conn, None, &next, &talk, later);
     let state = result["state"].to_string();
     assert!(
         state.contains("Find E(X) for the new die.") && state.contains("E(X) = 3.5"),
@@ -696,7 +836,8 @@ fn the_learners_own_lines_are_read_as_sureness_and_a_peek() {
     assert_eq!(said.confidence, Some(turn::Sureness::Unsure));
     assert!(said.peeked);
     let plain = turn::said_in("I am not sure about the source of this.");
-    assert_eq!(plain, turn::Said::default());
+    assert_eq!(plain.confidence, None);
+    assert!(!plain.peeked && plain.disputes.is_empty());
 }
 
 #[test]

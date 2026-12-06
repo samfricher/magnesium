@@ -192,6 +192,13 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return { ...ended, notices: addNotice(state.notices, { kind: "turn", text }) };
     }
     case "marked": {
+      const held = state.earlier.findIndex((turn) => turn.marks?.some((mark) => mark.id === event.mark.id));
+      if (held >= 0) {
+        const earlier = state.earlier.map((turn, at) =>
+          at === held ? { ...turn, marks: (turn.marks ?? []).map((mark) => (mark.id === event.mark.id ? event.mark : mark)) } : turn,
+        );
+        return { ...state, earlier };
+      }
       if (!state.live) return state;
       const marks = [...(state.live.marks ?? []).filter((mark) => mark.id !== event.mark.id), event.mark];
       return { ...state, live: { ...state.live, marks } };
@@ -347,6 +354,17 @@ export function withQuote(quote: string, words: string): string {
 export function splitQuote(text: string): { quote: string | null; text: string } {
   const found = /^> ([^\n]+)\n\n/.exec(text);
   return found ? { quote: found[1], text: text.slice(found[0].length) } : { quote: null, text };
+}
+
+const DISPUTED = /(?:^|\n\n)Mark disputed: [^\n]+(?=\n\n|$)/g;
+
+export function disputeWords(mark: { id: string; label: string }): string {
+  const what = mark.label.trim();
+  return `${what === "" ? "I think this mark is wrong." : `I think this mark is wrong: ${what}.`}\n\nMark disputed: ${mark.id}`;
+}
+
+export function withoutDispute(text: string): string {
+  return text.replace(DISPUTED, "").trim();
 }
 
 export function splitConfidence(text: string): { text: string; confidence: "Sure" | "Unsure" | "Guess" | null } {

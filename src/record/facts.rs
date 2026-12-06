@@ -8,16 +8,7 @@ use crate::course_map::RecordView;
 
 const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
-pub(crate) const SECOND_NOTE: &str = "Start the magnesium:marker agent in the background with this answer id, then reply as usual. It marks every answer in this message that waits. Its report needs no message to the learner: a disagreement comes back in a later turn.";
-pub(crate) const SECOND_BY_WINDOW: &str = "The window starts the second marking itself. Reply as usual: a disagreement comes back in a later turn.";
-
-pub(crate) fn second_note() -> &'static str {
-    if crate::mcp::catalog::window_surface() {
-        SECOND_BY_WINDOW
-    } else {
-        SECOND_NOTE
-    }
-}
+pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 
 fn rows<T>(
     conn: &Connection,
@@ -83,8 +74,6 @@ struct ItemRecord {
     answers: usize,
     passes: usize,
     practised: usize,
-    awaiting: usize,
-    disputed: usize,
     last_ms: Option<i64>,
     tests: Vec<(String, String)>,
     note: Option<String>,
@@ -117,8 +106,6 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
         match outcome.as_str() {
             "pass" => record.passes += 1,
             "practised" => record.practised += 1,
-            "awaiting_second" => record.awaiting += 1,
-            "disputed" => record.disputed += 1,
             _ => {}
         }
         record.last_ms = Some(record.last_ms.map_or(at, |last| last.max(at)));
@@ -163,12 +150,6 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
         parts.push(format!("{answers}, {passes}"));
         if record.practised > 0 {
             parts.push(format!("{} practised the same day", record.practised));
-        }
-        if record.awaiting > 0 {
-            parts.push(format!("{} awaiting a second marking", record.awaiting));
-        }
-        if record.disputed > 0 {
-            parts.push(format!("{} disputed", record.disputed));
         }
         if let Some(last) = record.last_ms {
             parts.push(format!("last {}", when(last, now_ms)));
@@ -264,44 +245,12 @@ pub(crate) fn answers_only(conn: &Connection, since: i64) -> bool {
     .unwrap_or(false)
 }
 
-fn awaiting(conn: &Connection) -> Vec<String> {
-    rows(
-        conn,
-        "SELECT a.answer_id, group_concat(i.item, ', ') FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE i.outcome = 'awaiting_second' GROUP BY a.answer_no ORDER BY a.answer_no DESC LIMIT 4",
-        [],
-        |r| Ok(format!("{} ({})", r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-    )
-}
-
-fn settled_since(conn: &Connection, since: i64) -> Vec<String> {
-    rows(
-        conn,
-        "SELECT a.answer_id, i.item, i.outcome, i.why FROM second_marks s
-           JOIN marks i ON i.answer_no = s.answer_no AND i.item = s.item
-           JOIN answers a ON a.answer_no = s.answer_no
-          WHERE s.at_ms > ?1 ORDER BY s.at_ms LIMIT 8",
-        [since],
-        |r| {
-            let (answer, item, outcome, why): (String, String, String, String) =
-                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
-            Ok(if outcome == "pass" {
-                format!("{item} ({answer}): the pass stands")
-            } else {
-                format!("{item} ({answer}): {why}; if your mark was wrong, send correct for it")
-            })
-        },
-    )
-}
-
 fn outcome_words(outcome: &str) -> &'static str {
     match outcome {
         "pass" => "a pass",
-        "awaiting_second" => "a pass if a second marking agrees",
         "practised" => "practised, not a pass",
         "helped" => "helped, not a pass",
         "missed" => "not a pass",
-        "disputed" => "disputed, not a pass",
         _ => "a real test's mark",
     }
 }
@@ -524,20 +473,12 @@ pub(crate) fn state_lines(
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
-    let waiting = awaiting(conn);
-    if !waiting.is_empty() {
-        lines.push(format!(
-            "Awaiting a second marking: {}.",
-            waiting.join("; ")
-        ));
-    }
     lines
 }
 
 pub(crate) fn result(
     conn: &Connection,
     view: Option<&RecordView>,
-    thread: &str,
     committed: &Committed,
     request: &super::turn::TurnRequest,
     now_ms: i64,
@@ -582,13 +523,6 @@ pub(crate) fn result(
         } else {
             out["answer"] = json!(committed.answers[0].id);
         }
-        if let Some(waiting) = committed.answers.iter().find(|a| {
-            a.marks
-                .iter()
-                .any(|(_, _, o)| o.outcome == "awaiting_second")
-        }) {
-            out["second_marking"] = json!({"answer": waiting.id, "note": second_note()});
-        }
     }
     if let Some(reply) = &request.reply {
         for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
@@ -613,15 +547,27 @@ pub(crate) fn result(
                 ))
                 .collect::<Vec<_>>()
         );
-        if let Some(c) = committed
-            .corrected
-            .iter()
-            .find(|c| c.outcome.outcome == "awaiting_second")
-            && out.get("second_marking").is_none()
-        {
-            out["second_marking"] = json!({"answer": c.answer, "note": second_note()});
-        }
         named.extend(committed.corrected.iter().map(|c| c.item.clone()));
+    }
+    if !committed.disputed.is_empty() {
+        out["disputed"] = json!({
+            "marks": committed
+                .disputed
+                .iter()
+                .map(|d| match &d.note {
+                    Some(note) => format!(
+                        "{} in {}: marked {}, note: {}",
+                        d.item,
+                        d.answer,
+                        d.mark,
+                        clip(note, 200)
+                    ),
+                    None => format!("{} in {}: marked {}", d.item, d.answer, d.mark),
+                })
+                .collect::<Vec<_>>(),
+            "note": DISPUTED,
+        });
+        named.extend(committed.disputed.iter().map(|d| d.item.clone()));
     }
     if let Some(task) = open_task(conn) {
         out["open_task"] = json!(task);
@@ -652,19 +598,6 @@ pub(crate) fn result(
     }
     if answers_only(conn, since) {
         out["answers_only"] = json!(true);
-    }
-    let previous: Option<i64> = conn
-        .query_row(
-            "SELECT at_ms FROM turns WHERE thread = ?1 AND turn_no < ?2 ORDER BY turn_no DESC LIMIT 1",
-            params![thread, committed.turn_no],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten();
-    let settled = settled_since(conn, previous.unwrap_or(since));
-    if !settled.is_empty() {
-        out["second_markings"] = json!(settled);
     }
     if request.end_sitting {
         let kept: Vec<String> = rows(

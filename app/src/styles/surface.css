@@ -293,6 +293,9 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
 .record.mark { font-size: 0.882rem; }
 .record.mark .record-pass { display: block; font-size: 0.765rem; }
 .record.mark { position: relative; }
+.record.mark .mark-act { margin-left: 0.7rem; font-size: 0.765rem; opacity: 0; }
+.record.mark:hover .mark-act, .record.mark .mark-act:focus-visible, .turn.last .record.mark .mark-act { opacity: 1; }
+.record-corrected { color: var(--quiet); }
 .pass-days {
   --pass-gap: 0.6;
   position: absolute;

@@ -230,6 +230,8 @@ export type Mark = {
   pass?: number | null;
   next_day?: string | null;
   receipt?: string | null;
+  record?: boolean;
+  corrected?: boolean;
 };
 
 export type Materials = { names: string[]; files: number; keys: number };
@@ -361,8 +363,6 @@ export type MapEvidence = {
   practised?: number;
   helped?: number;
   missed?: number;
-  awaiting_second?: number;
-  disputed?: number;
   shown: number;
   tests?: { test: string; mark: string; day: string | null }[];
   first_day?: string | null;

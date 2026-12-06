@@ -751,6 +751,55 @@ fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
     manager.shut_down();
 }
 
+fn mark_sent(events: &mut Events) -> mg_core::runtime::Mark {
+    match events.until("a mark", |e| matches!(e, AgentEvent::Marked { .. })) {
+        AgentEvent::Marked { mark } => mark,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn a_mark_the_tutor_corrects_after_a_dispute_reaches_the_page_again() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    manager.send("PARTLY done").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let first = mark_sent(&mut events);
+    assert_eq!(
+        (first.mark.as_str(), first.record, first.corrected),
+        ("partly", true, false),
+        "{first:?}"
+    );
+    events.drain();
+    events.clear();
+    manager
+        .send_with(
+            &format!("I think this mark is wrong.\n\nMark disputed: {}", first.id),
+            Some(Intent::Talk),
+        )
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let again = mark_sent(&mut events);
+    assert_eq!(
+        (again.id.as_str(), again.mark.as_str(), again.corrected),
+        (first.id.as_str(), "right", true),
+        "{again:?}"
+    );
+    let conn = bench.record();
+    let kept: (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM disputes), (SELECT count(*) FROM corrections)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(kept, (1, 1));
+    manager.shut_down();
+}
+
 #[test]
 fn a_lesson_in_a_folder_below_the_study_root_reads_the_root_and_keeps_its_record() {
     let bench = Bench::new(Some("stats/week1"), &[]);
@@ -938,40 +987,4 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     assert_eq!(bench.turns().len(), 1, "the report is no learner message");
     assert_eq!(bench.learner_words(), ["PLAN my midterm"]);
     manager.shut_down();
-}
-
-#[test]
-fn a_second_marking_the_record_asks_for_starts_the_marker_on_that_answer_alone() {
-    let bench = Bench::new(None, &[]);
-    let (done_tx, done_rx) = channel();
-    let done_tx = Mutex::new(done_tx);
-    let helpers = mg_core::helpers::Helpers {
-        claude: bench.model.clone(),
-        runtime: bench.runtime.clone(),
-        version: "0.2.0".into(),
-        folder: bench.folder.clone(),
-        root: bench.root.clone(),
-        payment: mg_core::agent::Payment::Plan,
-        model: None,
-        effort: None,
-        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        trace: Arc::new(move |line: &str| {
-            if line.contains("ended") || line.contains("failed") {
-                let _ = done_tx.lock().unwrap().send(line.to_owned());
-            }
-        }),
-    };
-    helpers.after_turn(
-        &serde_json::json!({"turn": "t-1", "second_marking": {"answer": "a-7", "note": "n"}}),
-        Arc::new(|_| panic!("a second marking delivers nothing to the tutor")),
-    );
-    let ended = done_rx.recv_timeout(Duration::from_secs(30)).unwrap();
-    assert_eq!(ended, "second marking of a-7 ended");
-    let helpers = bench.logged("helper");
-    assert_eq!(helpers.len(), 1, "{helpers:#?}");
-    assert_eq!(helpers[0]["role"], "marker");
-    assert_eq!(helpers[0]["prompt"], "a-7");
-    let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
-    let tools = &args[args.iter().position(|a| a == "--tools").unwrap() + 1];
-    assert_eq!(tools, "", "the marker reads through the runtime only");
 }

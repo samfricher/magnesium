@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { busy as isBusyNow, CHECKS_WORDS, emptySession, isHelp, openingWords, opening, pickedWords, reduce, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
@@ -591,6 +591,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   sayRef.current = say;
 
   const askHelp = useCallback((words: string) => void sayRef.current(words, "help"), []);
+  const dispute = useCallback((mark: Mark) => {
+    if (isBusyNow(now.current.session)) return;
+    void sayRef.current(disputeWords(mark), "talk");
+  }, []);
 
   const stop = async () => {
     const { session, props } = now.current;
@@ -1508,6 +1512,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       planKey={turn.change && !props.panel ? keyName(props.prefs.keys.plan) || null : null}
                       onSource={onSource}
                       onNote={note}
+                      onDispute={dispute}
                       waiting={homeAnswer !== null && !homeAnswerSent && turn.ms === homeAnswer.ms}
                     />
                   );

@@ -413,6 +413,7 @@ function addMark(mark: Mark["mark"]) {
       mark,
       help: helpAsked ? "hint" : "none",
       cold: !helpAsked,
+      record: true,
       paper: null,
       ...(mark === "right" && !helpAsked && !marks.some((kept) => kept.pass && kept.label === (task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope")) ? { pass: 1, next_day: dayFromNow(1), ...demoReceipt() } : {}),
     };

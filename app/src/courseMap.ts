@@ -1,6 +1,6 @@
 import type { CourseMap, EarlierRow, MapEvidence, MapItem, Sureness } from "./types";
 
-export type ItemState = "cut" | "aside" | "passed" | "awaiting" | "practised" | "missed" | "test" | "shown" | "new";
+export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "shown" | "new";
 
 export type Group = { id: string; head: string | null; title: string; items: MapItem[] };
 
@@ -27,7 +27,6 @@ export function stateOf(e: MapEvidence): ItemState {
   if (e.choice === "cut") return "cut";
   if (e.choice === "set_aside") return "aside";
   if (e.passes > 0) return "passed";
-  if ((e.awaiting_second ?? 0) > 0) return "awaiting";
   if ((e.practised ?? 0) > 0) return "practised";
   if (e.answers > 0) return "missed";
   if ((e.tests ?? []).length > 0) return "test";
@@ -45,8 +44,6 @@ export function shortWords(e: MapEvidence): string {
       return "set aside";
     case "passed":
       return `passed ${TIMES[e.passes] ?? `${e.passes} times`}`;
-    case "awaiting":
-      return "awaiting a second marking";
     case "practised":
       return "practised, not yet passed";
     case "missed":
@@ -70,10 +67,8 @@ export function detailLines(e: MapEvidence, today = isoToday()): string[] {
     const parts = [
       e.passes > 0 && `${e.passes} passed from a blank page`,
       (e.practised ?? 0) > 0 && `${e.practised} right the day it was shown`,
-      (e.awaiting_second ?? 0) > 0 && `${e.awaiting_second} awaiting a second marking`,
       (e.helped ?? 0) > 0 && `${e.helped} with help`,
       (e.missed ?? 0) > 0 && `${e.missed} not right`,
-      (e.disputed ?? 0) > 0 && `${e.disputed} where the two markings disagreed`,
     ].filter(Boolean) as string[];
     lines.push(`${count(e.answers, "answer", "answers")}: ${parts.join(", ")}. Last ${dayWords(e.last_day, today)}.`);
   }
@@ -126,7 +121,7 @@ export function tally(map: CourseMap) {
   return {
     items: leaves.length,
     passed: of("passed"),
-    practised: of("practised") + of("awaiting"),
+    practised: of("practised"),
     started: leaves.filter((item) => !["new", "shown"].includes(stateOf(item.evidence))).length,
     due: leaves.filter((item) => item.evidence.due).length,
     untouched: of("new"),

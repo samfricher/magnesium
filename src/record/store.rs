@@ -1,15 +1,42 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
+const VERSION: i64 = 2;
+
+#[cfg(test)]
+const SCHEMA_1: &str = include_str!("schema_1.sql");
+
+const FROM_1_TO_2: &str = r#"
+DROP VIEW IF EXISTS marks;
+CREATE TABLE corrections_2(
+  correction_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
+  why TEXT NOT NULL,
+  note TEXT,
+  at_ms INTEGER NOT NULL
+);
+INSERT INTO corrections_2(answer_no, item, turn_no, mark, outcome, why, note, at_ms)
+SELECT answer_no, item, turn_no, mark, outcome, why, note, at_ms FROM corrections ORDER BY at_ms, rowid;
+DROP TABLE corrections;
+ALTER TABLE corrections_2 RENAME TO corrections;
+DROP TRIGGER IF EXISTS answer_items_settled_once;
+DROP TRIGGER IF EXISTS tasks_closed_once;
+ALTER TABLE tasks ADD COLUMN key TEXT CHECK (key IS NULL OR key IN ('computed','written'));
+UPDATE meta SET value = '2' WHERE key = 'version';
+"#;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '1');
+INSERT OR IGNORE INTO meta VALUES('version', '2');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -40,7 +67,8 @@ CREATE TABLE IF NOT EXISTS tasks(
   thread TEXT NOT NULL,
   ref TEXT NOT NULL,
   posed TEXT NOT NULL CHECK (posed IN ('step_supplied','as_source','new_setting')),
-  closed_turn INTEGER REFERENCES turns(turn_no)
+  closed_turn INTEGER REFERENCES turns(turn_no),
+  key TEXT CHECK (key IS NULL OR key IN ('computed','written'))
 );
 CREATE INDEX IF NOT EXISTS tasks_thread ON tasks(thread, task_no);
 
@@ -76,14 +104,6 @@ CREATE TABLE IF NOT EXISTS answer_items(
   PRIMARY KEY(answer_no, item)
 );
 CREATE INDEX IF NOT EXISTS answer_items_item ON answer_items(item, answer_no);
-
-CREATE TABLE IF NOT EXISTS second_marks(
-  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
-  item TEXT NOT NULL,
-  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
-  at_ms INTEGER NOT NULL,
-  PRIMARY KEY(answer_no, item)
-);
 
 CREATE TABLE IF NOT EXISTS notes(
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
@@ -125,9 +145,9 @@ CREATE TRIGGER IF NOT EXISTS touches_written_once BEFORE UPDATE ON touches
 BEGIN SELECT RAISE(ABORT, 'a touch is written once'); END;
 CREATE TRIGGER IF NOT EXISTS tasks_kept BEFORE DELETE ON tasks
 BEGIN SELECT RAISE(ABORT, 'the record keeps every task'); END;
-CREATE TRIGGER IF NOT EXISTS tasks_closed_once BEFORE UPDATE ON tasks
+CREATE TRIGGER IF NOT EXISTS tasks_closed_only_once BEFORE UPDATE ON tasks
 WHEN OLD.closed_turn IS NOT NULL OR NEW.turn_no IS NOT OLD.turn_no OR NEW.thread IS NOT OLD.thread
-  OR NEW.ref IS NOT OLD.ref OR NEW.posed IS NOT OLD.posed
+  OR NEW.ref IS NOT OLD.ref OR NEW.posed IS NOT OLD.posed OR NEW.key IS NOT OLD.key
 BEGIN SELECT RAISE(ABORT, 'a task is closed once and never changed'); END;
 CREATE TRIGGER IF NOT EXISTS task_items_kept BEFORE DELETE ON task_items
 BEGIN SELECT RAISE(ABORT, 'the record keeps every task item'); END;
@@ -139,14 +159,8 @@ CREATE TRIGGER IF NOT EXISTS answers_written_once BEFORE UPDATE ON answers
 BEGIN SELECT RAISE(ABORT, 'an answer is written once'); END;
 CREATE TRIGGER IF NOT EXISTS answer_items_kept BEFORE DELETE ON answer_items
 BEGIN SELECT RAISE(ABORT, 'the record keeps every mark'); END;
-CREATE TRIGGER IF NOT EXISTS answer_items_settled_once BEFORE UPDATE ON answer_items
-WHEN OLD.outcome <> 'awaiting_second' OR NEW.outcome NOT IN ('pass','disputed')
-  OR NEW.mark IS NOT OLD.mark OR NEW.item IS NOT OLD.item OR NEW.answer_no IS NOT OLD.answer_no
-BEGIN SELECT RAISE(ABORT, 'only a second marking settles a mark, once'); END;
-CREATE TRIGGER IF NOT EXISTS second_marks_kept BEFORE DELETE ON second_marks
-BEGIN SELECT RAISE(ABORT, 'the record keeps every second marking'); END;
-CREATE TRIGGER IF NOT EXISTS second_marks_written_once BEFORE UPDATE ON second_marks
-BEGIN SELECT RAISE(ABORT, 'a second marking is written once'); END;
+CREATE TRIGGER IF NOT EXISTS answer_items_written_once BEFORE UPDATE ON answer_items
+BEGIN SELECT RAISE(ABORT, 'a mark is written once; a correction is added beside it'); END;
 CREATE TRIGGER IF NOT EXISTS notes_kept BEFORE DELETE ON notes
 BEGIN SELECT RAISE(ABORT, 'the record keeps every note'); END;
 CREATE TRIGGER IF NOT EXISTS notes_written_once BEFORE UPDATE ON notes
@@ -170,6 +184,7 @@ CREATE TRIGGER IF NOT EXISTS threads_written_once BEFORE UPDATE ON threads
 BEGIN SELECT RAISE(ABORT, 'a conversation is opened once'); END;
 
 CREATE TABLE IF NOT EXISTS corrections(
+  correction_no INTEGER PRIMARY KEY,
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
   item TEXT NOT NULL,
   turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
@@ -177,16 +192,26 @@ CREATE TABLE IF NOT EXISTS corrections(
   outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
   why TEXT NOT NULL,
   note TEXT,
-  at_ms INTEGER NOT NULL,
-  PRIMARY KEY(answer_no, item)
+  at_ms INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS corrections_mark ON corrections(answer_no, item, correction_no);
 CREATE TRIGGER IF NOT EXISTS corrections_kept BEFORE DELETE ON corrections
 BEGIN SELECT RAISE(ABORT, 'the record keeps every correction'); END;
-CREATE TRIGGER IF NOT EXISTS corrections_settled_once BEFORE UPDATE ON corrections
-WHEN OLD.outcome <> 'awaiting_second' OR NEW.outcome NOT IN ('pass','disputed')
-  OR NEW.mark IS NOT OLD.mark OR NEW.item IS NOT OLD.item OR NEW.answer_no IS NOT OLD.answer_no
-  OR NEW.turn_no IS NOT OLD.turn_no OR NEW.note IS NOT OLD.note OR NEW.at_ms IS NOT OLD.at_ms
-BEGIN SELECT RAISE(ABORT, 'a correction is written once; only a second marking settles it'); END;
+CREATE TRIGGER IF NOT EXISTS corrections_written_once BEFORE UPDATE ON corrections
+BEGIN SELECT RAISE(ABORT, 'a correction is written once; a later one is added beside it'); END;
+
+CREATE TABLE IF NOT EXISTS disputes(
+  dispute_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS disputes_mark ON disputes(answer_no, item);
+CREATE TRIGGER IF NOT EXISTS disputes_kept BEFORE DELETE ON disputes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every disputed mark'); END;
+CREATE TRIGGER IF NOT EXISTS disputes_written_once BEFORE UPDATE ON disputes
+BEGIN SELECT RAISE(ABORT, 'a disputed mark is written once'); END;
 
 CREATE TABLE IF NOT EXISTS sitting_ends(
   turn_no INTEGER PRIMARY KEY REFERENCES turns(turn_no),
@@ -225,9 +250,15 @@ BEGIN SELECT RAISE(ABORT, 'an amendment is written once'); END;
 
 CREATE VIEW IF NOT EXISTS marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
-       coalesce(c.mark, i.mark) AS mark, coalesce(c.outcome, i.outcome) AS outcome,
-       coalesce(c.why, i.why) AS why, i.mark AS first_mark, c.turn_no AS corrected_turn
-  FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item;
+       coalesce(c.mark, i.mark) AS mark,
+       CASE WHEN coalesce(c.outcome, i.outcome) IN ('awaiting_second','disputed') THEN 'pass'
+            ELSE coalesce(c.outcome, i.outcome) END AS outcome,
+       CASE WHEN coalesce(c.outcome, i.outcome) = 'disputed' THEN 'from a blank page; a second marking that disagreed is no longer counted'
+            ELSE coalesce(c.why, i.why) END AS why,
+       i.mark AS first_mark, c.turn_no AS corrected_turn
+  FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
+   AND c.correction_no = (SELECT max(d.correction_no) FROM corrections d
+                           WHERE d.answer_no = i.answer_no AND d.item = i.item);
 "#;
 
 pub(crate) fn fail(error: impl std::fmt::Display) -> String {
@@ -273,6 +304,26 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     prepare(conn)
 }
 
+fn version(conn: &Connection) -> Result<i64, String> {
+    let known: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if !known {
+        return Ok(0);
+    }
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(fail)?;
+    Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
 pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, String> {
     let path = path(workspace);
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
@@ -280,10 +331,19 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
     if !path.try_exists().map_err(fail)? {
         return Ok(None);
     }
-    let conn =
-        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
-    conn.busy_timeout(Duration::from_secs(2)).map_err(fail)?;
-    Ok(Some(conn))
+    let read = || -> Result<Connection, String> {
+        let conn =
+            Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+        conn.busy_timeout(Duration::from_secs(2)).map_err(fail)?;
+        Ok(conn)
+    };
+    let conn = read()?;
+    if version(&conn)? == VERSION {
+        return Ok(Some(conn));
+    }
+    drop(conn);
+    drop(open(workspace)?);
+    read().map(Some)
 }
 
 #[cfg(test)]
@@ -291,14 +351,42 @@ pub(crate) fn in_memory() -> Result<Connection, String> {
     prepare(Connection::open_in_memory().map_err(fail)?)
 }
 
-fn prepare(conn: Connection) -> Result<Connection, String> {
+#[cfg(test)]
+pub(crate) fn in_memory_as_first_made() -> Result<Connection, String> {
+    let conn = Connection::open_in_memory().map_err(fail)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(fail)?;
+    conn.execute_batch(SCHEMA_1).map_err(fail)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
+    prepare(conn)
+}
+
+fn prepare(mut conn: Connection) -> Result<Connection, String> {
     conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")
         .map_err(fail)?;
     crate::workspace::apply_sync_policy(&conn).map_err(fail)?;
+    bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
     add_answer_ref(&conn)?;
     Ok(conn)
+}
+
+fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
+    if !(1..VERSION).contains(&version(conn)?) {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    if version(&tx)? == 1 {
+        tx.execute_batch(FROM_1_TO_2).map_err(fail)?;
+    }
+    tx.commit().map_err(fail)
 }
 
 fn add_answer_ref(conn: &Connection) -> Result<(), String> {

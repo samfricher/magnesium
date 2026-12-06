@@ -14,6 +14,7 @@ import check_history
 import check_plan_build
 import check_scenes
 import check_turn_cost
+import check_use
 from common import default_out, emit
 
 CHECKS = {
@@ -23,6 +24,7 @@ CHECKS = {
     "scenes": check_scenes,
     "plan-build": check_plan_build,
     "history": check_history,
+    "use": check_use,
 }
 LIVE = {"scenes", "plan-build", "history"}
 
@@ -59,6 +61,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--arms", nargs="*", choices=list(check_history.ARMS), help="history: only these arms")
     p.add_argument("--question", nargs="*", help="history: only these question ids")
     p.add_argument("--judge-model", default="claude-sonnet-5-5", help="history: the model that judges each answer")
+    p.add_argument("--folder", help="use: count this study folder's record instead of the fixture's; it is copied first and the copy is read")
     p.add_argument("--refresh-attempts", action="store_true", help="evidence: rewrite the fixture's attempts.json from a replay of its scripted record")
     return p
 
@@ -71,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("turn-cost --mode is transcript or scripted")
     if args.check == "plan-build" and args.mode not in ("score", "live"):
         raise SystemExit("plan-build --mode is score or live")
-    if not args.fixture and not (args.check == "turn-cost" and args.transcript):
+    if not args.fixture and not (args.check == "turn-cost" and args.transcript) and not (args.check == "use" and args.folder):
         raise SystemExit("--fixture is needed")
     if "fable" in args.model.lower() or "fable" in args.judge_model.lower():
         raise SystemExit("Live runs never use a Fable model")

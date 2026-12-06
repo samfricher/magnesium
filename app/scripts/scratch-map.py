@@ -240,8 +240,6 @@ def fill_past(course: Path, ids: dict):
         answer_no = db.execute("SELECT last_insert_rowid()").fetchone()[0]
         for item, mark, outcome, why, note in marks:
             db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?,?,?,?,?)", (answer_no, item, mark, outcome, why))
-            if outcome == "pass":
-                db.execute("INSERT INTO second_marks(answer_no, item, mark, at_ms) VALUES(?,?,?,?)", (answer_no, item, mark, at + 60_000))
             if note:
                 db.execute("INSERT INTO notes(answer_no, item, text) VALUES(?,?,?)", (answer_no, item, note))
 
