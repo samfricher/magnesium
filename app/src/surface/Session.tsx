@@ -97,6 +97,14 @@ export function openTaskAt(turns: LessonTurn[]): number {
 
 export type OpenTask = { text: string; at: number };
 
+function AnswersOnly() {
+  return (
+    <p className="answers-only" data-role="answers-only">
+      Answers only, until this sitting ends. Say so to practise again.
+    </p>
+  );
+}
+
 export function openTaskOf(session: SessionState, turns: LessonTurn[]): OpenTask | null {
   if (session.task !== undefined && !(session.task.text === null && session.task.fallback)) {
     const text = session.task.text;
@@ -374,6 +382,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const shown = rebuild(saved, marks, tab.session);
         dispatch({ type: "shown", turns: shown, ...(noted ? { task: { text: noted.task ?? null } } : {}) });
         setSittingStart(0);
+        void api
+          .answersOnly(folder)
+          .then((on) => on && alive && dispatch({ type: "event", event: { type: "answers_only", on } }))
+          .catch(() => {});
         if (!tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
         restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
         setPhase("lesson");
@@ -1459,6 +1471,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     </h1>
                   )}
                   {turnLine("head")}
+                  {session.answersOnly && props.prefs.answersMark === "head" && <AnswersOnly />}
                 </header>
                 {shownFrom > 0 && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
@@ -1508,6 +1521,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {home && (
                   <div className={`foot${raised ? " raised" : ""}${session.cards.length > 0 ? " asking" : ""}`}>
                     {session.live && session.cards.length === 0 && <Working live={session.live} />}
+                    {session.answersOnly && props.prefs.answersMark === "line" && !isBusyNow(session) && <AnswersOnly />}
                     {copy !== null && (
                       <button className={`parked${copySpent ? " spent" : ""}`} data-drive="open-task" onMouseDown={(event) => event.preventDefault()} onClick={() => lineRef.current?.focus()}>
                         <Line text={copy} />

@@ -388,6 +388,24 @@ fn marks(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Option<Vec<Ma
 }
 
 #[tauri::command(async)]
+fn answers_only(shell: State<'_, Shell>, folder: Option<String>) -> Reply<bool> {
+    plain(shell.manager.answers_only_at(named(&folder)))
+}
+
+#[tauri::command(async)]
+fn course_map(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    target: Option<String>,
+) -> Reply<Option<serde_json::Value>> {
+    plain(
+        shell
+            .manager
+            .course_map_at(named(&folder), target.as_deref()),
+    )
+}
+
+#[tauri::command(async)]
 fn material_list(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Listed> {
     plain(shell.manager.material_list_at(named(&folder)))
 }
@@ -642,6 +660,8 @@ fn main() {
             add_material,
             add_pasted_text,
             marks,
+            course_map,
+            answers_only,
             material_list,
             source,
             source_pdf,

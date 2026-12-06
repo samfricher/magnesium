@@ -23,6 +23,7 @@ const shots = [
   ["new-session", "new-session", 400],
   ["new-session-start", "new-session-start", 400],
   ["session-earlier", "session-earlier", 400],
+  ["answers-only", "answers-only", 400],
   ["settings", "settings", 300],
   ["settings-keys", "settings-keys", 300],
   ["settings-colour", "settings-colour", 300],

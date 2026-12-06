@@ -1,8 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use chrono::NaiveDate;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::store::fail;
@@ -487,8 +486,6 @@ pub(crate) struct Scoped {
 pub(crate) struct Record {
     pub(crate) asked: usize,
     pub(crate) passes: usize,
-    pub(crate) helped: usize,
-    pub(crate) last_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -497,61 +494,58 @@ pub(crate) struct Evidence {
     pub(crate) due: BTreeSet<String>,
     pub(crate) read: bool,
     pub(crate) answered_at: Vec<i64>,
+    pub(crate) detail: BTreeMap<String, crate::record::ItemEvidence>,
 }
 
 impl Evidence {
-    pub(crate) fn load(store: &Path, root: &Path, today: NaiveDate) -> Self {
+    pub(crate) fn from_record(found: Option<crate::record::RecordEvidence>) -> Self {
         let mut evidence = Evidence::default();
-        if !store.is_file() {
-            return evidence;
-        }
-        let Ok(conn) = Connection::open_with_flags(store, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        let Some(found) = found else {
             return evidence;
         };
-        let _ = conn.busy_timeout(std::time::Duration::from_secs(2));
-        if let Ok(mut statement) = conn.prepare(
-            "SELECT label_key, coalesce(problem_kind, ''), mark, help, cold, answered_at_ms FROM attempts",
-        ) && let Ok(rows) = statement.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, bool>(4)?,
-                r.get::<_, i64>(5)?,
-            ))
-        }) {
-            evidence.read = true;
-            for (label, kind, mark, help, cold, at) in rows.flatten() {
-                evidence.answered_at.push(at);
-                let mut keys = vec![label];
-                let kind = crate::learner::label_key(&kind);
-                if !kind.is_empty() && !keys.contains(&kind) {
-                    keys.push(kind);
-                }
-                for key in keys {
-                    let record = evidence.by_label.entry(key).or_default();
-                    record.asked += 1;
-                    if mark == "right" && help == "none" && cold {
-                        record.passes += 1;
-                    }
-                    if help != "none" {
-                        record.helped += 1;
-                    }
-                    record.last_ms = Some(record.last_ms.map_or(at, |last| last.max(at)));
-                }
+        evidence.read = true;
+        evidence.answered_at = found.practice_at;
+        for (item, detail) in found.items {
+            if detail.due {
+                evidence.due.insert(item.clone());
             }
-        }
-        if let Ok(items) = crate::practice::snapshot(&conn, root) {
-            for item in items {
-                if !item.state.closed() && item.state.due_on(today) {
-                    evidence
-                        .due
-                        .insert(crate::learner::label_key(&item.facts.label));
-                }
+            let asked = detail.answers + detail.tests.len();
+            if asked > 0 {
+                evidence.by_label.insert(
+                    item.clone(),
+                    Record {
+                        asked,
+                        passes: detail.passes,
+                    },
+                );
             }
+            evidence.detail.insert(item, detail);
         }
         evidence
+    }
+
+    pub(crate) fn detail_json(&self, id: &str) -> Value {
+        let Some(d) = self.detail.get(id) else {
+            return json!({"answers": 0, "passes": 0, "shown": 0, "due": false});
+        };
+        let day = |ms: Option<i64>| ms.map(|ms| crate::sittings::local_day(ms).to_string());
+        json!({
+            "answers": d.answers,
+            "passes": d.passes,
+            "practised": d.practised,
+            "helped": d.helped,
+            "missed": d.missed,
+            "awaiting_second": d.awaiting,
+            "disputed": d.disputed,
+            "shown": d.shown,
+            "tests": d.tests.iter().map(|(test, mark, at)| json!({"test": test, "mark": mark, "day": day(Some(*at))})).collect::<Vec<_>>(),
+            "first_day": day(d.first_ms),
+            "last_day": day(d.last_ms),
+            "last_shown_day": day(d.last_shown_ms),
+            "choice": d.choice,
+            "note": d.note,
+            "due": d.due,
+        })
     }
 
     pub(crate) fn pace(&self) -> Option<(f64, usize)> {
@@ -584,14 +578,16 @@ impl Evidence {
     }
 
     pub(crate) fn phrase(&self, id: &str) -> String {
-        let record = self.of(id);
-        let mut text = match (record.asked, record.passes) {
-            (0, _) => "never asked".to_owned(),
-            (asked, 0) => format!("asked {asked}, no blank-page pass"),
-            (asked, passes) => format!("asked {asked}, {passes} with no help and cold"),
+        let mut text = match self.detail.get(id) {
+            Some(detail)
+                if self.of(id).asked > 0 || detail.shown > 0 || detail.choice.is_some() =>
+            {
+                detail.facts.clone()
+            }
+            _ => "never asked".to_owned(),
         };
         if self.due(id) {
-            text.push_str(", due");
+            text.push_str("; due");
         }
         text
     }

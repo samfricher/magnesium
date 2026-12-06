@@ -862,14 +862,17 @@ fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<
 fn has_answers(root: &Path, id: &str) -> bool {
     let store = root
         .join(crate::workspace::CONTROL_DIR)
-        .join("state.sqlite");
+        .join(crate::record::store::STORE_FILE);
+    if !store.is_file() {
+        return false;
+    }
     let Ok(conn) =
         rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
     else {
         return false;
     };
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM attempts WHERE label_key = ?1)",
+        "SELECT EXISTS(SELECT 1 FROM answer_items WHERE item = ?1)",
         [id],
         |r| r.get::<_, bool>(0),
     )

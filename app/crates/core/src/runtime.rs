@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::paths;
 
@@ -189,6 +189,42 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     marks_from(&out)
 }
 
+pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
+    let out = run(folder, &["map", "--json"], Duration::from_secs(10)).ok()?;
+    let overview: Value = serde_json::from_str(&out).ok()?;
+    if overview["map"] == "none" {
+        return Some(json!({"map": "none"}));
+    }
+    let targets = overview["targets"].as_array().cloned().unwrap_or_default();
+    let slug = target
+        .filter(|wanted| {
+            targets
+                .iter()
+                .any(|t| t["target"].as_str() == Some(*wanted))
+        })
+        .map(str::to_owned)
+        .or_else(|| nearest_target(&targets))?;
+    let out = run(
+        folder,
+        &["map", "--target", &slug, "--json"],
+        Duration::from_secs(10),
+    )
+    .ok()?;
+    let mut view: Value = serde_json::from_str(&out).ok()?;
+    view["targets"] = Value::Array(targets);
+    Some(view)
+}
+
+pub fn nearest_target(targets: &[Value]) -> Option<String> {
+    let slug = |t: &Value| t["target"].as_str().map(str::to_owned);
+    targets
+        .iter()
+        .filter(|t| t["days_left"].as_i64().is_some_and(|d| d >= 0))
+        .min_by_key(|t| t["days_left"].as_i64())
+        .or_else(|| targets.last())
+        .and_then(slug)
+}
+
 pub fn progress(folder: &Path) -> Option<Value> {
     let out = run(folder, &["progress", "--json"], Duration::from_secs(10)).ok()?;
     let value: Value = serde_json::from_str(&out).ok()?;
@@ -247,6 +283,8 @@ pub struct Lesson {
     #[serde(default)]
     pub steps: Vec<Step>,
     pub open_task: Option<OpenTask>,
+    #[serde(default)]
+    pub answers_only: bool,
 }
 
 pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Option<Lesson>> {
@@ -314,7 +352,6 @@ pub fn searchable(folder: &Path, paths: &[String]) -> Option<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn printed() -> String {
         json!({"attempts": [

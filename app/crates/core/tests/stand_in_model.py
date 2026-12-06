@@ -515,6 +515,9 @@ def reply_for(learner, state):
         question = os.environ.get("STAND_IN_CHECK_QUESTION") or (
             "Two samples of 10 students have variances $s_1^2 = 4$ and $s_2^2 = 9$. What is their pooled variance?")
         return f"Quick check 1: {question}" + block(task=question), 0.45
+    if "ANSWERSONLY" in learner:
+        return ("Answers only from here, until you stop for today. The standard error of a mean is s/√n: "
+                "with s = 10 and n = 25 it is 2.") + fence({"message": "explain", "answers_only": True}), False
     if "VERYSLOW" in learner:
         return "Ten seconds of careful words, written one small piece at a time, so that it takes a while to finish." + block(), 0.5
     if "SLOW" in learner:

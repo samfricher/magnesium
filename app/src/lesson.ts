@@ -48,6 +48,7 @@ export type SessionState = {
   notices: Notice[];
   startedMs: number | null;
   task?: { text: string | null; fallback?: boolean };
+  answersOnly?: boolean;
 };
 
 export const emptySession: SessionState = {
@@ -202,6 +203,8 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     case "plan_changed":
     case "settled":
       return state;
+    case "answers_only":
+      return state.answersOnly === event.on ? state : { ...state, answersOnly: event.on };
     case "open_task": {
       const task = event.fallback ? { text: event.task, fallback: true } : { text: event.task };
       if (!event.posed || !event.task || !state.live) return { ...state, task };

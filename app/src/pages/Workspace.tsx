@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { agendaOf, againOf, earned } from "../agenda";
+import { fileStatus, latestItem } from "../courseMap";
+import type { MapLook } from "../prefs";
 import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
-import { checksAlone, dueWords, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay } from "../next";
+import { checksAlone, dueWords, namedSessions, nextOf, openedDay, startsWithWords, planDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Rich";
 import { SidePanel } from "../surface/SidePanel";
 import { sourceRef } from "../sources";
-import type { Core, Exam, Home, LessonInfo, Mark, Materials, Paper, PaperSitting, Plan, Progress, Row } from "../types";
+import type { Core, CourseMap, Exam, Home, LessonInfo, Materials, Paper, PaperSitting, Plan } from "../types";
 import { displayName, goalName, longDay, materialKind, materialTitle, namedByItsWords, shortDay, withoutPaths } from "../words";
-import { Cue, More, Part, RepairRun, Row as PageRow, isCode, useMargin } from "./Margin";
+import { CourseMapParts } from "./CourseMap";
+import { Cue, More, Part, Row as PageRow, useMargin } from "./Margin";
 
 type Props = {
   api: Core;
@@ -18,6 +20,7 @@ type Props = {
   focus: boolean;
   front: boolean;
   running: boolean;
+  mapLook: MapLook;
   onBack: () => void;
   onNewSession: (folder: string) => void;
   onStartSession: (folder: string) => void;
@@ -45,21 +48,18 @@ export type Reading = {
   sessions: LessonInfo[];
   materials: Materials | "none";
   plan: Plan | null;
-  record: { progress: Progress; marks: Mark[] } | null;
+  map: CourseMap | null | undefined;
 };
 
-export async function readWorkspace(api: Core, folder: string, visit = false): Promise<Reading> {
-  const [home, sessions, materials, plan, record] = await Promise.all([
+export async function readWorkspace(api: Core, folder: string, visit = false, target: string | null = null): Promise<Reading> {
+  const [home, sessions, materials, plan, map] = await Promise.all([
     (visit ? api.visitFolder(folder) : api.home(folder)).catch(() => null),
     api.lessons(folder).catch(() => [] as LessonInfo[]),
     api.materialList(folder).catch(() => "none" as const),
     api.plan(folder).catch(() => null),
-    Promise.all([api.progress(null, folder), api.marks(folder).catch(() => null)]).then(
-      ([progress, marks]) => ({ progress, marks: marks ?? [] }),
-      () => null,
-    ),
+    api.courseMap(folder, target).catch(() => undefined),
   ]);
-  return { home, sessions, materials, plan, record };
+  return { home, sessions, materials, plan, map };
 }
 
 export const OPEN_WAIT_MS = 400;
@@ -75,17 +75,6 @@ function examWords(exam: Exam | null): string | null {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const SESSIONS_SHOWN = 6;
-
-function Days({ row }: { row: Row }) {
-  const said = `${earned(row)} of the 3 days it needs: right, on your own, from memory`;
-  return (
-    <span className="work-days" role="img" aria-label={said} title={said}>
-      {row.dots.map((dot, at) => (
-        <span key={at} className={dot === 2 ? "work-day earned" : "work-day"} />
-      ))}
-    </span>
-  );
-}
 
 function TimeDisc({ share }: { share: number }) {
   const fill = discFill(share);
@@ -236,7 +225,8 @@ export function WorkspacePage(props: Props) {
   const sessions = reading?.sessions ?? null;
   const materials = reading?.materials ?? null;
   const plan = reading?.plan;
-  const record = reading?.record;
+  const map = reading?.map;
+  const targetNow = useRef<string | null>(null);
   const [materialOpen, setMaterialOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -341,8 +331,13 @@ export function WorkspacePage(props: Props) {
   const read = useCallback(() => {
     const visit = visitDue.current;
     visitDue.current = false;
-    return take(readWorkspace(api, folder, visit));
+    return take(readWorkspace(api, folder, visit, targetNow.current));
   }, [take, api, folder]);
+  const readMap = async (slug: string) => {
+    targetNow.current = slug;
+    const fresh = await api.courseMap(folder, slug).catch(() => undefined);
+    setReading((old) => old && { ...old, map: fresh });
+  };
 
   const handed = useRef(props.first);
   useEffect(() => {
@@ -453,22 +448,7 @@ export function WorkspacePage(props: Props) {
 
   const listed = materials !== null && materials !== "none" && materials.files > 0 ? materials : null;
 
-  const marksById = new Map(record ? record.marks.map((mark) => [mark.id, mark]) : []);
-  const rows = record ? [...record.progress.in_progress, ...record.progress.confirmed, ...record.progress.untested] : [];
-  const work = rows
-    .map((row) => ({ row, last: row.last_answer ? (marksById.get(row.last_answer) ?? null) : null, next: againOf(row) }))
-    .filter(({ row, last }) => last !== null || earned(row) > 0)
-    .sort((a, b) => a.next.rank - b.next.rank || a.next.day.localeCompare(b.next.day) || (b.last?.at ?? "").localeCompare(a.last?.at ?? ""));
-  const last = record ? latestSkill(rows, record.marks) : null;
-  const days = work.length > 0 ? agendaOf(work, home?.exam ?? null) : [];
-  const repairs = days.some((day) => day.label === "To repair");
-  const skillName = (name: string) => (isCode(name) ? <span className="mg-code">{name}</span> : <Line text={name} />);
-  const workRow = (row: Row, quiet = false) => (
-    <div key={row.name} role="listitem" className={`mg-skill${quiet ? " quiet" : ""}`}>
-      <span className="mg-row-name">{skillName(row.name)}</span>
-      <Days row={row} />
-    </div>
-  );
+  const last = map && map.map !== "none" ? latestItem(map) : null;
   const shownSessions = allSessions ? named : named.slice(0, SESSIONS_SHOWN);
   const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -585,38 +565,16 @@ export function WorkspacePage(props: Props) {
 
         {reading && !sitting && (
           <>
-            <Part head="Your work" className="mg-work">
-              {!record ? (
+            {map === undefined ? (
+              <Part head="Your work" className="mg-work">
                 <p className="mg-cue">The record could not be read.</p>
-              ) : work.length === 0 ? (
-                <p className="mg-cue">
-                  {record.progress.message && !record.progress.message.startsWith("Nothing is proved yet")
-                    ? withoutPaths(record.progress.message)
-                    : "Nothing marked yet."}
-                </p>
-              ) : (
-                <p className="mg-legend">
-                  Three separate days right from memory prove a skill.
-                  {repairs ? " A skill to repair counts again once it is repaired." : ""}
-                </p>
-              )}
-            </Part>
-            {days.map((day) =>
-              day.exam !== null ? (
-                <Part key={day.key} head={day.label} group className="mg-day mg-exam-day">
-                  <p className="mg-exam-name">
-                    <Line text={day.exam} />
-                  </p>
-                </Part>
-              ) : day.label === "To repair" ? (
-                <Part key={day.key} head={day.label} group className="mg-repair">
-                  <RepairRun names={day.items.map(({ row }) => row.name)} />
-                </Part>
-              ) : (
-                <Part key={day.key} head={day.label} group className={day.proven ? "mg-proven" : "mg-day"}>
-                  <div role="list">{day.items.map(({ row }) => workRow(row, day.proven))}</div>
-                </Part>
-              ),
+              </Part>
+            ) : map === null || map.map === "none" ? (
+              <Part head="Your work" className="mg-work">
+                <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
+              </Part>
+            ) : (
+              <CourseMapParts map={map} look={props.mapLook} onTarget={(slug) => void readMap(slug)} onRead={openMaterial} />
             )}
           </>
         )}
@@ -670,7 +628,7 @@ export function WorkspacePage(props: Props) {
                     nameClass="row-name"
                     current={docs.shown === `Study/materials/${file}`}
                     name={materialTitle(file)}
-                    end={mixed ? materialKind(file) : undefined}
+                    end={fileStatus(map ?? null, `Study/materials/${file}`) ?? (mixed ? materialKind(file) : undefined)}
                     onClick={() => openMaterial(`Study/materials/${file}`)}
                   />
                 ))}

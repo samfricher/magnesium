@@ -210,6 +210,7 @@ export type AgentEvent =
   | { type: "plan_changed"; what: PlanPart[] }
   | { type: "marked"; mark: Mark }
   | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean }
+  | { type: "answers_only"; on: boolean }
   | { type: "closing"; lines: string[] }
   | ({ type: "step_begun" } & StepBegun)
   | { type: "settled" };
@@ -330,6 +331,8 @@ export interface Core {
   addPastedText(text: string, folder?: string): Promise<Added>;
   materialList(folder?: string): Promise<Materials>;
   marks(folder?: string): Promise<Mark[] | null>;
+  courseMap(folder?: string, target?: string | null): Promise<CourseMap | null>;
+  answersOnly(folder?: string): Promise<boolean>;
   onDrop(handler: (paths: string[]) => void, hover: (over: boolean) => void): Promise<() => void>;
   source(path: string, folder?: string): Promise<Source>;
   sourcePdf(path: string, folder?: string): Promise<ArrayBuffer>;
@@ -351,3 +354,53 @@ export interface Core {
 
 export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
 export type GlassMaterial = "frosted" | "liquid";
+
+export type MapEvidence = {
+  answers: number;
+  passes: number;
+  practised?: number;
+  helped?: number;
+  missed?: number;
+  awaiting_second?: number;
+  disputed?: number;
+  shown: number;
+  tests?: { test: string; mark: string; day: string | null }[];
+  first_day?: string | null;
+  last_day?: string | null;
+  last_shown_day?: string | null;
+  choice?: string | null;
+  note?: string | null;
+  due: boolean;
+};
+
+export type MapItem = {
+  id: string;
+  title: string;
+  kind: string;
+  parent: string | null;
+  file: string | null;
+  anchor_start: number | null;
+  anchor_end: number | null;
+  leaf: boolean;
+  evidence: MapEvidence;
+  asked_by_plan: boolean;
+  uses: string[];
+  used_by: string[];
+};
+
+export type MapTarget = { target: string; label: string | null; at: string | null; days_left: number | null };
+
+export type MapFile = { file?: string; group?: string; title?: string; items: number; never_asked: number; no_blank_page_pass: number; due: number; read_by_eye?: boolean };
+
+export type CourseMap = {
+  map?: "none";
+  target: string;
+  label: string | null;
+  at: string | null;
+  days_left: number | null;
+  items: MapItem[];
+  cuts: { ref: string; title: string | null; reason: string | null; agreed: boolean }[];
+  files: MapFile[];
+  beside_scope?: { count: number; files: string[] };
+  targets: MapTarget[];
+};
