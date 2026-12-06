@@ -137,7 +137,7 @@ pub fn receipts_from(progress: &Value) -> HashMap<String, String> {
 pub fn note_passes(marks: &mut [Mark], folder: &Path) {
     if !marks
         .iter()
-        .any(|mark| mark.mark == "right" && mark.help == "none")
+        .any(|mark| mark.mark == "right" && mark.help == "none" && mark.pass.is_none())
     {
         return;
     }
@@ -148,9 +148,11 @@ pub fn note_passes(marks: &mut [Mark], folder: &Path) {
     let next_days = next_days_from(&progress);
     let receipts = receipts_from(&progress);
     for mark in marks {
-        mark.pass = passes.get(&mark.id).copied();
-        mark.next_day = next_days.get(&mark.id).cloned();
-        mark.receipt = mark.pass.and_then(|_| receipts.get(&mark.id).cloned());
+        if let Some(pass) = passes.get(&mark.id) {
+            mark.pass = Some(*pass);
+            mark.next_day = next_days.get(&mark.id).cloned();
+            mark.receipt = receipts.get(&mark.id).cloned();
+        }
     }
 }
 
@@ -175,8 +177,8 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     help: text("help").unwrap_or_else(|| "none".to_owned()),
                     cold: row["cold"].as_bool().unwrap_or(false),
                     paper: text("paper"),
-                    pass: None,
-                    next_day: None,
+                    pass: row["pass"].as_u64().and_then(|n| u8::try_from(n).ok()),
+                    next_day: text("next_day"),
                     receipt: None,
                 })
             })

@@ -1218,3 +1218,126 @@ fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_wh
     stop(&e, "p4", "Look at the constant term.");
     assert!(!open_check(&e), "a hint today ends the chance of a pass");
 }
+
+fn attempts_listed(e: &TestEnvironment) -> Vec<Value> {
+    let output = e.command().args(["attempts", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    value["attempts"].as_array().unwrap().clone()
+}
+
+#[test]
+fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answers_come_along_as_earlier()
+ {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}, {"kind": "task", "title": "drill two", "ref": "d2"}]}),
+    );
+
+    v2::start(&e, "claude", "old");
+    for (id, label) in [("o1", "Drill one"), ("o2", "an idea the map never named")] {
+        let input = json!({"session_id": "old", "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt_id": id, "prompt": "x = 2"});
+        let notice = v2::context(&crate::support::run_hook_with_host_flag(
+            &e,
+            &e.workspace,
+            "user-prompt-submit",
+            input,
+            "claude",
+        ));
+        let event = notice
+            .split_once("current event ")
+            .unwrap()
+            .1
+            .split(['.', ' '])
+            .next()
+            .unwrap()
+            .to_owned();
+        let stepped = v2::tool(
+            &e,
+            "claude",
+            "old",
+            "learning_step",
+            json!({"schema": "learner-model/v2", "action": "update", "request_id": id,
+                   "observations": [{"client_ref": "work", "kind": "learner_work", "description": "Answered.",
+                                     "events": [{"event_id": event, "role": "learner_response"}],
+                                     "attempt": {"label": label, "question": "Solve x + 1 = 3", "first_try": "wrong", "help": "none", "cold": false}}]}),
+        );
+        assert_eq!(stepped["update_status"], "committed", "{stepped}");
+    }
+
+    prompt(&e, "p1", "/magnesium:learn the first drill");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Drill one: solve x + 1 = 3.");
+    prompt(&e, "p2", "x = 2");
+    let answered = turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}]}),
+    );
+    stop(&e, "p2", "Right.");
+    assert!(
+        !answered.to_string().contains("older record"),
+        "{answered}"
+    );
+    let old: i64 = Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(old, 2, "a turn writes its answers to the record alone");
+
+    let rows = attempts_listed(&e);
+    let earlier: Vec<(String, Value)> = rows
+        .iter()
+        .filter(|r| r["from"] == "earlier")
+        .map(|r| (r["label"].as_str().unwrap().to_owned(), r["item"].clone()))
+        .collect();
+    assert_eq!(
+        earlier,
+        [
+            ("Drill one".to_owned(), json!("task.d1")),
+            ("an idea the map never named".to_owned(), Value::Null)
+        ],
+        "an old answer is placed on the map only where its name is the item's"
+    );
+    let mine: Vec<&Value> = rows.iter().filter(|r| r["from"] == "record").collect();
+    assert_eq!(mine.len(), 1, "{rows:?}");
+    assert_eq!(mine[0]["item"], "task.d1");
+    assert_eq!(mine[0]["label"], "drill one");
+    assert_eq!(mine[0]["mark"], "right");
+    assert_eq!(mine[0]["cold"], true);
+    if mine[0]["outcome"] == "awaiting_second" {
+        assert!(mine[0]["pass"].is_null(), "{rows:?}");
+        let answer = mine[0]["attempt_id"]
+            .as_str()
+            .unwrap()
+            .split_once(':')
+            .unwrap()
+            .0
+            .to_owned();
+        let settled = v2::tool(
+            &e,
+            "claude",
+            "marker",
+            "turn",
+            json!({"second_mark": {"answer": answer, "items": [{"item": "task.d1", "mark": "right"}]}}),
+        );
+        assert_eq!(settled["settled"][0]["outcome"], "pass", "{settled}");
+    } else {
+        assert_eq!(mine[0]["outcome"], "pass", "{rows:?}");
+    }
+    let rows = attempts_listed(&e);
+    let mine = rows.iter().find(|r| r["from"] == "record").unwrap();
+    assert_eq!(mine["outcome"], "pass", "{mine}");
+    assert!(
+        mine["pass"].is_null() && mine["next_day"].is_null(),
+        "a first pass on an item never missed or practised puts it on no ask-again list: {mine}"
+    );
+}
