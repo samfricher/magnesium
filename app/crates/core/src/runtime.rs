@@ -191,6 +191,49 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     marks_from(&out)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecordChecks {
+    pub due: u32,
+    pub sitting: u32,
+    pub first: Option<String>,
+}
+
+pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
+    let value: Value = serde_json::from_str(printed).ok()?;
+    if value.get("record").is_some() {
+        return None;
+    }
+    let today = value["today"].as_str()?;
+    let items = value["items"].as_array()?;
+    let due = items
+        .iter()
+        .filter(|item| item["on_list"] == true)
+        .filter(|item| item["due"].as_str().is_some_and(|day| day <= today))
+        .count();
+    let checks: Vec<&str> = value["sitting"]["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let first = checks.first().and_then(|id| {
+        items
+            .iter()
+            .find(|item| item["item"].as_str() == Some(*id))
+            .map(|item| item["title"].as_str().unwrap_or(id).to_owned())
+    });
+    Some(RecordChecks {
+        due: u32::try_from(due).unwrap_or(u32::MAX),
+        sitting: u32::try_from(checks.len()).unwrap_or(u32::MAX),
+        first,
+    })
+}
+
+pub fn record_checks(folder: &Path) -> Option<RecordChecks> {
+    let out = run(folder, &["schedule", "--json"], Duration::from_secs(10)).ok()?;
+    record_checks_from(&out)
+}
+
 pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
     let out = run(folder, &["map", "--json"], Duration::from_secs(10)).ok()?;
     let overview: Value = serde_json::from_str(&out).ok()?;
@@ -464,6 +507,47 @@ mod tests {
         assert_eq!(marks_from(""), None);
         assert_eq!(marks_from("{\"error\": \"no such command\"}"), None);
         assert_eq!(marks_from("{\"attempts\": []}"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_record_row_brings_its_pass_day_and_next_day_with_it() {
+        let printed = serde_json::json!({"attempts": [
+            {"attempt_id": "a-1:task.d1", "answered_at": "2026-12-06 10:00", "label": "drill one", "mark": "right",
+             "help": "none", "cold": true, "paper": null, "from": "record", "outcome": "pass", "pass": 2, "next_day": "2026-12-09"},
+            {"attempt_id": "a-2:task.d2", "answered_at": "2026-12-06 10:05", "label": "drill two", "mark": "right",
+             "help": "none", "cold": true, "paper": null, "from": "record", "outcome": "pass", "pass": null}
+        ]})
+        .to_string();
+        let marks = marks_from(&printed).unwrap();
+        assert_eq!(marks[0].pass, Some(2));
+        assert_eq!(marks[0].next_day.as_deref(), Some("2026-12-09"));
+        assert_eq!(marks[1].pass, None);
+        assert_eq!(marks[1].next_day, None);
+    }
+
+    #[test]
+    fn the_records_schedule_gives_home_its_checks() {
+        let printed = serde_json::json!({
+            "today": "2026-12-06",
+            "sitting": {"checks": ["task.d2", "task.d1"]},
+            "items": [
+                {"item": "task.d1", "title": "drill one", "on_list": true, "due": "2026-12-05"},
+                {"item": "task.d2", "title": "drill two", "on_list": true, "due": "2026-12-06"},
+                {"item": "task.d3", "title": "drill three", "on_list": true, "due": "2026-12-07"},
+                {"item": "task.d4", "title": "drill four", "on_list": false, "due": null}
+            ]
+        })
+        .to_string();
+        assert_eq!(
+            record_checks_from(&printed),
+            Some(RecordChecks {
+                due: 2,
+                sitting: 2,
+                first: Some("drill two".into())
+            })
+        );
+        assert_eq!(record_checks_from("{\"record\": \"none\"}"), None);
+        assert_eq!(record_checks_from("not json"), None);
     }
 
     #[test]

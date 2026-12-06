@@ -75,13 +75,13 @@ fn render(attempts: &[Value]) -> String {
                 number(&a["out_of"])
             ),
         };
-        let question = match a["paper"].as_str() {
-            Some(paper) => format!(
-                "{paper} Q{}: {}",
-                a["paper_question"].as_str().unwrap_or(""),
+        let question = match (a["paper"].as_str(), a["paper_question"].as_str()) {
+            (Some(paper), Some(number)) if !number.is_empty() => format!(
+                "{paper} Q{number}: {}",
                 a["question"].as_str().unwrap_or("")
             ),
-            None => a["question"].as_str().unwrap_or("").to_owned(),
+            (Some(paper), _) => format!("{paper}: {}", a["question"].as_str().unwrap_or("")),
+            (None, _) => a["question"].as_str().unwrap_or("").to_owned(),
         };
         let mut facts = vec![
             mark,
@@ -141,7 +141,10 @@ pub(crate) fn placed(label: &str, items: &BTreeMap<String, String>) -> Option<St
     found.next().is_none().then_some(first)
 }
 
-pub(crate) fn earlier(workspace: &Workspace, skip: &BTreeSet<String>) -> Result<Vec<Value>, String> {
+pub(crate) fn earlier(
+    workspace: &Workspace,
+    skip: &BTreeSet<String>,
+) -> Result<Vec<Value>, String> {
     let path = workspace.store_path();
     reject_symlink_components(&path, workspace.control()).map_err(|e| e.to_string())?;
     if !path.try_exists().map_err(|e| e.to_string())? {

@@ -1283,10 +1283,7 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}]}),
     );
     stop(&e, "p2", "Right.");
-    assert!(
-        !answered.to_string().contains("older record"),
-        "{answered}"
-    );
+    assert!(!answered.to_string().contains("older record"), "{answered}");
     let old: i64 = Connection::open(e.workspace.join(".magnesium/state.sqlite"))
         .unwrap()
         .query_row("SELECT count(*) FROM attempts", [], |r| r.get(0))

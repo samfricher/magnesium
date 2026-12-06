@@ -341,7 +341,10 @@ pub(crate) struct AnswerRows {
     pub(crate) learner_events: std::collections::BTreeSet<String>,
 }
 
-pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<AnswerRows>, String> {
+pub(crate) fn answer_rows(
+    workspace: &Workspace,
+    now_ms: i64,
+) -> Result<Option<AnswerRows>, String> {
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(None);
     };
@@ -363,8 +366,8 @@ pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<A
     let pass_day = schedule::pass_day_of(&conn, now_ms);
     let mut statement = conn
         .prepare(
-            "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, coalesce(a.ref, k.ref), a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, a.source
+            "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
+                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref
                FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no
@@ -388,6 +391,7 @@ pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<A
                 r.get::<_, String>(10)?,
                 r.get::<_, Option<String>>(11)?,
                 r.get::<_, Option<String>>(12)?,
+                r.get::<_, Option<String>>(13)?,
             ))
         })
         .map_err(store::fail)?
@@ -395,19 +399,46 @@ pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<A
         .map_err(store::fail)?;
     let mut last_pass: std::collections::BTreeMap<String, usize> = Default::default();
     let mut rows = Vec::new();
-    for (answer_no, answer_id, item, at_ms, kind, test, question, help, confidence, mark, outcome, _, source) in
-        &found
+    for (
+        answer_no,
+        answer_id,
+        item,
+        at_ms,
+        kind,
+        test,
+        reference,
+        help,
+        confidence,
+        mark,
+        outcome,
+        _,
+        source,
+        task,
+    ) in &found
     {
         let pass = pass_day.get(&(*answer_no, item.clone())).copied();
         if pass.is_some() {
             last_pass.insert(item.clone(), rows.len());
         }
+        let title = view
+            .as_ref()
+            .and_then(|v| v.items.get(item))
+            .cloned()
+            .unwrap_or_else(|| item.clone());
+        let on_test = kind == "test";
+        let asked = (if on_test {
+            None
+        } else {
+            reference.clone().or_else(|| task.clone())
+        })
+        .filter(|q| !q.trim().is_empty() && q != item)
+        .unwrap_or_else(|| title.clone());
         rows.push(json!({
             "attempt_id": format!("{answer_id}:{item}"),
             "answered_at": crate::attempts::local_time(*at_ms),
-            "question": question.clone().unwrap_or_default(),
-            "paper": if kind == "test" { test.clone() } else { None },
-            "paper_question": Value::Null,
+            "question": asked,
+            "paper": if on_test { test.clone() } else { None },
+            "paper_question": if on_test { reference.clone() } else { None },
             "mark": if mark == "blank" { "wrong" } else { mark.as_str() },
             "marks": Value::Null,
             "out_of": Value::Null,
@@ -415,7 +446,7 @@ pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<A
             "confidence": confidence,
             "cold": matches!(outcome.as_str(), "pass" | "awaiting_second"),
             "seconds": Value::Null,
-            "label": view.as_ref().and_then(|v| v.items.get(item)).cloned().unwrap_or_else(|| item.clone()),
+            "label": title,
             "kind": Value::Null,
             "no_start": false,
             "from": "record",
@@ -450,4 +481,38 @@ pub(crate) fn answer_rows(workspace: &Workspace, now_ms: i64) -> Result<Option<A
         rows,
         learner_events,
     }))
+}
+
+pub(crate) fn earlier(workspace: &Workspace) -> Value {
+    let skip = store::open_read(workspace)
+        .ok()
+        .flatten()
+        .and_then(|conn| {
+            let mut statement = conn
+                .prepare("SELECT learner_event FROM turns WHERE learner_event IS NOT NULL")
+                .ok()?;
+            let events = statement
+                .query_map([], |r| r.get::<_, String>(0))
+                .ok()?
+                .flatten()
+                .collect::<std::collections::BTreeSet<_>>();
+            Some(events)
+        })
+        .unwrap_or_default();
+    let Ok(rows) = crate::attempts::earlier(workspace, &skip) else {
+        return Value::Null;
+    };
+    if rows.is_empty() {
+        return Value::Null;
+    }
+    let placed = rows.iter().filter(|r| r["item"].is_string()).count();
+    let unsorted = rows
+        .iter()
+        .filter(|r| r["item"].is_null())
+        .map(|r| {
+            json!({"question": r["question"], "label": r["label"], "mark": r["mark"],
+                   "at": r["answered_at"], "paper": r["paper"], "paper_question": r["paper_question"]})
+        })
+        .collect::<Vec<_>>();
+    json!({"total": rows.len(), "placed": placed, "unsorted": unsorted})
 }

@@ -734,10 +734,19 @@ fn each_pass_is_counted_as_its_day_on_the_ask_again_list_and_a_first_sight_pass_
     for day in 1..=2 {
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, "as_source");
     }
-    pass_on(&mut conn, &mut n, "y", noon() + 2 * DAY + 60 * MINUTE, "as_source");
+    pass_on(
+        &mut conn,
+        &mut n,
+        "y",
+        noon() + 2 * DAY + 60 * MINUTE,
+        "as_source",
+    );
     let now = noon() + 3 * DAY;
     let days = super::schedule::pass_day_of(&conn, now);
-    let mut counted: Vec<(String, usize)> = days.iter().map(|((_, item), day)| (item.clone(), *day)).collect();
+    let mut counted: Vec<(String, usize)> = days
+        .iter()
+        .map(|((_, item), day)| (item.clone(), *day))
+        .collect();
     counted.sort();
     assert_eq!(counted, [("x".to_owned(), 1), ("x".to_owned(), 2)]);
     n += 1;
@@ -746,6 +755,10 @@ fn each_pass_is_counted_as_its_day_on_the_ask_again_list_and_a_first_sight_pass_
     say(&mut conn, n, wrong("x"), noon() + 3 * DAY + MINUTE);
     pass_on(&mut conn, &mut n, "x", noon() + 4 * DAY, "as_source");
     let again = super::schedule::pass_day_of(&conn, noon() + 5 * DAY);
-    assert_eq!(again.values().max(), Some(&2), "a miss starts the count again: {again:?}");
+    assert_eq!(
+        again.values().max(),
+        Some(&2),
+        "a miss starts the count again: {again:?}"
+    );
     assert_eq!(again.values().filter(|d| **d == 1).count(), 2, "{again:?}");
 }
