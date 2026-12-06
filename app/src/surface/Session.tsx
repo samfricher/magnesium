@@ -4,6 +4,7 @@ import { busy as isBusyNow, CHECKS_WORDS, emptySession, isHelp, openingWords, op
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
+import { answerAsk } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, poses } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { setupReady } from "../setup";
@@ -95,7 +96,7 @@ export function openTaskAt(turns: LessonTurn[]): number {
   return -1;
 }
 
-export type OpenTask = { text: string; at: number };
+export type OpenTask = { text: string; at: number; check?: boolean };
 
 function AnswersOnly() {
   return (
@@ -109,8 +110,9 @@ export function openTaskOf(session: SessionState, turns: LessonTurn[]): OpenTask
   if (session.task !== undefined && !(session.task.text === null && session.task.fallback)) {
     const text = session.task.text;
     if (!text) return null;
-    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].posed === text || poses(turns[i].tutor, text)) return { text, at: i };
-    return { text, at: -1 };
+    const check = session.task.check === true ? { check: true } : {};
+    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].posed === text || poses(turns[i].tutor, text)) return { text, at: i, ...check };
+    return { text, at: -1, ...check };
   }
   const at = openTaskAt(turns);
   return at >= 0 ? { text: taskText(turns[at].tutor), at } : null;
@@ -230,6 +232,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [markSaid, setMarkSaid] = useState("");
   const [reading, setReading] = useState(false);
   const [lookedBack, setLookedBack] = useState(false);
+  const [peekedTask, setPeekedTask] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
   const [acted, setActed] = useState(0);
   const act = useCallback(() => setActed((n) => n + 1), []);
@@ -940,6 +943,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return live ? [...session.earlier, live] : session.earlier;
   }, [session]);
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
+  const ask = useMemo(() => (task ? answerAsk(task.text) : null), [task?.text]);
   const openAt = task?.at ?? -1;
   now.current.task = task;
   const homeAnswerSent = homeAnswer !== null && turns.some((turn) => turn.ms === homeAnswer.ms);
@@ -1314,7 +1318,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const paperPaths = useMemo(() => new Set(paperList === "" ? [] : paperList.split("\0")), [paperList]);
   const isPaper = useCallback((path: string) => paperPaths.has(path) || /(^|\/)papers?\//i.test(path), [paperPaths]);
   const closesDoc = (open: Docs) => open.shown !== null && !isPaper(open.shown);
-  const docClosed = folded && props.panel && closesDoc(docs);
+  const peeked = task !== null && peekedTask === task.text;
+  const checkCovers = task?.check === true && !peeked && phase === "lesson" && props.panel && closesDoc(docs);
+  const docClosed = checkCovers || (folded && props.panel && closesDoc(docs) && !(task?.check === true && peeked));
   const docClosedNow = useRef(docClosed);
   docClosedNow.current = docClosed;
   const shownBefore = useRef(docs.shown);
@@ -1359,7 +1365,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         {lookKey && <span className="keys">{lookKey}</span>} {folded ? "Show the lesson" : "Hide the lesson"}
       </button>
     );
-  const closedWords = `Closed while you answer. It opens again when you send your answer, or with ${lookKey || "“Show the lesson”"}.`;
+  const closedWords = checkCovers ? "Hidden while you answer this check." : `Closed while you answer. It opens again when you send your answer, or with ${lookKey || "“Show the lesson”"}.`;
 
   return (
     <div
@@ -1537,6 +1543,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       paused={paused}
                       taskOpen={task !== null}
                       taskUnseen={task === null && taskMayBeOpen(session)}
+                      check={task?.check === true}
+                      peeked={peeked}
+                      ask={ask}
                       stopKey={stopKey}
                       toolBeside={picker.list}
                       more={moreRows}
@@ -1587,6 +1596,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           picking={picking && props.active}
           onPicking={setPicking}
           closed={docClosed ? closedWords : null}
+          onPeek={checkCovers && task ? () => setPeekedTask(task.text) : undefined}
           id={props.active ? "plan-panel" : undefined}
         />
       )}

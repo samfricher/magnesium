@@ -24,7 +24,15 @@ fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
         learner_event: Some(&event),
         reported: false,
     };
-    turn::write(conn, "claude:lesson", &request, row, at).unwrap()
+    turn::write(
+        conn,
+        "claude:lesson",
+        &request,
+        row,
+        turn::Said::default(),
+        at,
+    )
+    .unwrap()
 }
 
 fn outcome(committed: &Committed, item: &str) -> &'static str {
@@ -350,6 +358,7 @@ fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
         "claude:lesson",
         &request,
         row,
+        turn::Said::default(),
         noon() + 6 * MINUTE,
     );
     assert!(again.is_err_and(|e| e.contains("corrected once already")));
@@ -676,5 +685,41 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     assert!(
         !later.items["c"].due,
         "an item only shown is not asked again"
+    );
+}
+
+#[test]
+fn the_learners_own_lines_are_read_as_sureness_and_a_peek() {
+    let said = turn::said_in(
+        "x = 2\n\nConfidence: Unsure\n\nSource: peeked\n\nPhoto of my working: a.png",
+    );
+    assert_eq!(said.confidence, Some(turn::Sureness::Unsure));
+    assert!(said.peeked);
+    let plain = turn::said_in("I am not sure about the source of this.");
+    assert_eq!(plain, turn::Said::default());
+}
+
+#[test]
+fn sureness_is_set_against_what_happened_on_a_later_day() {
+    let mut conn = store::in_memory().unwrap();
+    let answer = |item: &str, mark: &str, sure: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "confidence": sure, "posed": "as_source"}]});
+    let later = |item: &str, mark: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "posed": "as_source"}]});
+    say(&mut conn, 1, answer("a", "right", "sure"), noon());
+    say(&mut conn, 2, answer("b", "wrong", "guess"), noon() + MINUTE);
+    say(
+        &mut conn,
+        3,
+        answer("c", "right", "sure"),
+        noon() + 2 * MINUTE,
+    );
+    say(&mut conn, 4, later("a", "wrong"), noon() + DAY);
+    say(&mut conn, 5, later("b", "right"), noon() + DAY + MINUTE);
+    let rows = super::evidence::sureness(&conn);
+    assert_eq!(
+        rows,
+        json!([
+            {"said": "sure", "parts": 2, "right": 2, "asked_later": 1, "held": 0},
+            {"said": "guess", "parts": 1, "right": 0, "asked_later": 1, "held": 1}
+        ])
     );
 }

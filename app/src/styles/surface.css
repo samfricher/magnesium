@@ -240,6 +240,11 @@ button.next:hover { color: color-mix(in srgb, var(--text) 82%, var(--ink)); }
   color: var(--quiet);
 }
 .said-sure { color: var(--ink); }
+.line .sure-taps { align-items: center; gap: 0.35rem; margin-top: 0.4rem; }
+.sure-ask { margin-right: 0.35rem; }
+.sure-tap { font: inherit; line-height: 1.4; color: var(--quiet); padding: 0.05rem 0.6rem; border: 1px solid var(--faint); border-radius: 999px; background: transparent; cursor: default; }
+.sure-tap:hover { color: var(--text); border-color: var(--quiet); }
+.sure-tap.on { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 60%, var(--faint)); background: var(--ink-soft); }
 .plain { color: var(--quiet); font: inherit; margin-left: 0.4rem; }
 .plain:hover { color: var(--text); }
 

@@ -125,3 +125,19 @@ math .tml-tag { padding-left: 2em; }
   margin-top: 0;
 }
 .now > article.turn:not(.open):not(.last) > .tutor > .prose.has-task-rule::before { left: 0; }
+
+.prose .fmt { margin: 0.9rem 0 1rem; }
+.prose .fmt > :last-child { margin-bottom: 0; }
+.prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }
+.prose ol.fmt-list { margin: 0.45rem 0 0; padding-left: 1.7rem; }
+.prose .fmt-step { margin: 0 0 0.5rem; padding-left: 0.15rem; }
+.prose .fmt-step > p { margin: 0; }
+.prose .fmt-step > :last-child { margin-bottom: 0; }
+.prose .fmt-blank { padding: 0.5rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--ink) 50%, var(--faint)); border-radius: 4px; }
+.prose .fmt-blank::marker { color: var(--ink); font-weight: 600; }
+.prose .fmt-blank-words { font: italic 400 0.941rem/1.4 var(--read); color: var(--ink); }
+.prose .fmt-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem 1.5rem; margin-top: 0.4rem; }
+.prose .fmt-case { padding-top: 0.45rem; border-top: 1px solid var(--faint); min-width: 0; }
+.prose .fmt-case-title { margin: 0 0 0.3rem; font: 600 0.824rem/1.45 var(--app); color: var(--text); }
+.prose .fmt-case > :last-child { margin-bottom: 0; }
+.prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }

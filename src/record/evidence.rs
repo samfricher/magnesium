@@ -146,3 +146,38 @@ pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) ->
     }
     evidence
 }
+
+pub(crate) fn sureness(conn: &Connection) -> serde_json::Value {
+    let marked: Vec<(Option<String>, String, String, String, String)> = rows(
+        conn,
+        "SELECT a.confidence, i.item, i.mark, a.help, a.day FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+          WHERE a.kind = 'practice' ORDER BY a.at_ms, a.answer_no",
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+    );
+    let mut out = Vec::new();
+    for level in ["sure", "unsure", "guess"] {
+        let (mut parts, mut right, mut asked_later, mut held) = (0, 0, 0, 0);
+        for (at, (confidence, item, mark, _, day)) in marked.iter().enumerate() {
+            if confidence.as_deref() != Some(level) {
+                continue;
+            }
+            parts += 1;
+            if mark == "right" {
+                right += 1;
+            }
+            if let Some((_, _, later_mark, later_help, _)) = marked[at + 1..]
+                .iter()
+                .find(|(_, other, _, _, other_day)| other == item && other_day > day)
+            {
+                asked_later += 1;
+                if later_mark == "right" && later_help == "none" {
+                    held += 1;
+                }
+            }
+        }
+        if parts > 0 {
+            out.push(serde_json::json!({"said": level, "parts": parts, "right": right, "asked_later": asked_later, "held": held}));
+        }
+    }
+    serde_json::Value::Array(out)
+}

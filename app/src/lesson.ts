@@ -47,7 +47,7 @@ export type SessionState = {
   cards: Card[];
   notices: Notice[];
   startedMs: number | null;
-  task?: { text: string | null; fallback?: boolean };
+  task?: { text: string | null; fallback?: boolean; check?: boolean };
   answersOnly?: boolean;
 };
 
@@ -206,7 +206,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     case "answers_only":
       return state.answersOnly === event.on ? state : { ...state, answersOnly: event.on };
     case "open_task": {
-      const task = event.fallback ? { text: event.task, fallback: true } : { text: event.task };
+      const task = event.fallback ? { text: event.task, fallback: true } : event.check && event.task ? { text: event.task, check: true } : { text: event.task };
       if (!event.posed || !event.task || !state.live) return { ...state, task };
       return { ...state, task, live: { ...state.live, posed: event.task } };
     }

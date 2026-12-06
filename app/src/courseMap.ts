@@ -1,4 +1,4 @@
-import type { CourseMap, MapEvidence, MapItem } from "./types";
+import type { CourseMap, MapEvidence, MapItem, Sureness } from "./types";
 
 export type ItemState = "cut" | "aside" | "passed" | "awaiting" | "practised" | "missed" | "test" | "shown" | "new";
 
@@ -126,6 +126,7 @@ export function tally(map: CourseMap) {
   return {
     items: leaves.length,
     passed: of("passed"),
+    practised: of("practised") + of("awaiting"),
     started: leaves.filter((item) => !["new", "shown"].includes(stateOf(item.evidence))).length,
     due: leaves.filter((item) => item.evidence.due).length,
     untouched: of("new"),
@@ -174,4 +175,12 @@ export function latestItem(map: CourseMap): string | null {
     }
   }
   return best;
+}
+
+const SAID = { sure: "Sure", unsure: "Unsure", guess: "Guess" } as const;
+
+export function surenessRow(row: Sureness): { name: string; words: string } {
+  const then = `${row.right} of ${row.parts} right then`;
+  const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
+  return { name: SAID[row.said], words: `${then}; ${later}` };
 }

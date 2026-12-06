@@ -343,6 +343,48 @@ fn new_id(prefix: &str) -> Result<String, String> {
     crate::learner::store::new_id(prefix).map_err(|e| e.to_string())
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Said {
+    pub(crate) confidence: Option<Sureness>,
+    pub(crate) peeked: bool,
+}
+
+pub(crate) fn said_in(text: &str) -> Said {
+    let mut said = Said::default();
+    for line in text.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("Confidence:") {
+            said.confidence = match rest.trim().to_ascii_lowercase().as_str() {
+                "sure" => Some(Sureness::Sure),
+                "unsure" => Some(Sureness::Unsure),
+                "guess" => Some(Sureness::Guess),
+                _ => said.confidence,
+            };
+        } else if line.eq_ignore_ascii_case("Source: peeked") {
+            said.peeked = true;
+        }
+    }
+    said
+}
+
+fn as_said(answer: &AnswerRecord, said: Said, single: bool) -> AnswerRecord {
+    if answer.kind == AnswerKind::Test {
+        return answer.clone();
+    }
+    AnswerRecord {
+        confidence: if single {
+            said.confidence.or(answer.confidence)
+        } else {
+            answer.confidence.or(said.confidence)
+        },
+        source: if said.peeked {
+            Some(SourceState::Peeked)
+        } else {
+            answer.source
+        },
+        ..answer.clone()
+    }
+}
+
 pub(crate) struct Outcome {
     pub(crate) outcome: &'static str,
     pub(crate) why: String,
@@ -821,6 +863,7 @@ pub(crate) enum Row<'a> {
 }
 
 pub(crate) struct Unsent {
+    learner_event: Option<String>,
     turn_no: i64,
     turn_id: String,
     target: Option<String>,
@@ -828,7 +871,7 @@ pub(crate) struct Unsent {
     day: String,
 }
 
-const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day FROM turns
+const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event FROM turns
   WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
     AND reply_event IS NULL AND learner_reported = 0";
 
@@ -840,6 +883,7 @@ fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String
             target: r.get(2)?,
             at_ms: r.get(3)?,
             day: r.get(4)?,
+            learner_event: r.get(5)?,
         })
     })
     .optional()
@@ -851,6 +895,7 @@ pub(crate) fn write(
     thread: &str,
     request: &TurnRequest,
     row: Row<'_>,
+    said: Said,
     now_ms: i64,
 ) -> Result<Committed, String> {
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
@@ -940,7 +985,8 @@ pub(crate) fn write(
     let open = open_task(&tx, turn_no)?;
     let task_no = open.as_ref().map(|t| t.task_no);
     let single = request.answers.len() == 1;
-    for answer in &request.answers {
+    for sent in &request.answers {
+        let answer = &as_said(sent, said, single);
         let question = question_of(answer).map(str::to_owned).or_else(|| {
             open.as_ref()
                 .filter(|_| single)
@@ -1583,6 +1629,14 @@ pub(crate) fn bridge(
     }
 }
 
+fn said_of(workspace: &Workspace, event: Option<&str>, reported: Option<&str>) -> Said {
+    event
+        .and_then(|event| super::search::event_text(workspace, event))
+        .or_else(|| reported.map(str::to_owned))
+        .map(|text| said_in(&text))
+        .unwrap_or_default()
+}
+
 pub(crate) fn commit(
     workspace: &Workspace,
     host: &HostContext,
@@ -1639,7 +1693,17 @@ pub(crate) fn commit(
         None
     };
     let mut committed = match unsent {
-        Some(unsent) => write(&mut conn, &thread, &request, Row::Unsent(unsent), now_ms)?,
+        Some(unsent) => {
+            let said = said_of(workspace, unsent.learner_event.as_deref(), None);
+            write(
+                &mut conn,
+                &thread,
+                &request,
+                Row::Unsent(unsent),
+                said,
+                now_ms,
+            )?
+        }
         None => {
             let turn_id = new_id("t")?;
             let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
@@ -1661,7 +1725,12 @@ pub(crate) fn commit(
                 learner_event: captured.event.as_deref(),
                 reported: captured.reported,
             };
-            let mut committed = write(&mut conn, &thread, &request, row, now_ms)?;
+            let said = said_of(
+                workspace,
+                captured.event.as_deref(),
+                request.learner_text.as_deref(),
+            );
+            let mut committed = write(&mut conn, &thread, &request, row, said, now_ms)?;
             if let Err(error) = bridge(&learner, host, &committed, &captured, question.as_deref()) {
                 committed.warnings.push(format!(
                     "the lesson's older record did not take this turn: {error}"
