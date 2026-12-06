@@ -5,7 +5,7 @@ Here you have no `turn` tool. The window sends `turn` for you, from a block you 
 - **The reply first, then the block.** After the whole reply, on lines of their own:
 
   ```turn
-  {"message": "answer", "answer": {"items": [{"item": "…", "mark": "right"}], "help": "none"}, "reply": {"task": {…}}}
+  {"message": "answer", "answers": [{"items": [{"item": "…", "mark": "right"}], "help": "none"}], "reply": {"task": {…}}}
   ```
 
   The block holds exactly what one `turn` call would, as one JSON object that matches the schema at the end of these notes: the same field names and values, because a field or value the schema does not list is refused. Leave out `learner_text` and `ticket`, because the window captured the learner's message. The learner never sees the block.

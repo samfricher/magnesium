@@ -8,17 +8,16 @@ The learner sat a paper away from the chat and returned it whole. Its value is a
 - For a part that lost marks, give the item where its first consequential error lies, which can be an item the question uses. Write one line on what broke, in plain words: did not know it, too slow, notation or a missing step, arithmetic, or misread.
 - Nothing passes along a use link. A right answer on a question is evidence for the parts it actually asked.
 
-Record the marking in this message's `turn`, as one answer:
-- every item the paper asked, each with its mark;
-- when two parts asked the same item, the lower mark, with the note naming the part;
-- help as the learner reports it;
-- the source closed unless they looked something up;
-- how the paper was posed;
-- their S, U or G as confidence only when one letter covers the whole paper.
+Record the marking in this message's `turn` before you reply, all in one call. If you called it before marking, send the marks in a second call: they are added to the same message. Give one entry in `answers` for each question, or for each part when the learner wrote a letter for each part:
+- `ref`: the question's id on the map, such as `task.mocka.q3`, or its number on the paper;
+- each item it asked, with its mark; when two parts of one entry asked the same item, the lower mark, with the note naming the part;
+- `confidence`: the S, U or G they wrote beside it, as sure, unsure or guess; leave it out where they wrote none;
+- `help` as the learner reports it for that question, and `source` closed unless they looked something up for it;
+- `posed` only where a question was posed differently from the paper's task, such as one in a new setting, or on every entry when the paper was never set as a task.
 
-The record keeps one mark per item for each answer, so name the part in the note.
+An item two questions asked gets its mark in each. A miss on either keeps it on the ask-again list, so never merge two questions into one entry.
 
-Then show their S, U and G letters against right and wrong answers, per part, in a small table. Wrong and sure is the most useful line: a learner who feels sure has no reason to review it.
+Then show their S, U and G letters against right and wrong answers, one row per entry, in a small table. Wrong and sure is the most useful line: a learner who feels sure has no reason to review it.
 
 ## Repair
 

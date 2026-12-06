@@ -29,7 +29,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             "b = 5".into(),
             "Not quite: b keeps its minus sign. Try this one: what is b in x² + 3x − 4 = 0?",
-            json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "wrong", "note": "Dropped the sign of b."}], "help": "none"},
+            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "wrong", "note": "Dropped the sign of b."}], "help": "none"}],
                    "reply": {"task": {"ref": "t-second", "items": ["sign-of-b"], "posed": "new_setting"}}}),
         ),
         (
@@ -40,7 +40,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             "b = 3".into(),
             "Right. Now solve x² − 5x + 6 = 0 with the formula.",
-            json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "right"}], "help": "hint"},
+            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "hint"}],
                    "reply": {"task": {"ref": "t-formula", "items": ["quadratic-formula"], "posed": "as_source"}}}),
         ),
         (
@@ -51,7 +51,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             "/magnesium:papers Mark my practice paper. Q1: b = -7".into(),
             "Q1 is right: b keeps its sign, so b = −7.",
-            json!({"message": "answer", "answer": {"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1"}}),
+            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1"}]}),
         ),
         (
             "That's me done for today".into(),
