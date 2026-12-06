@@ -1471,7 +1471,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     </h1>
                   )}
                   {turnLine("head")}
-                  {session.answersOnly && props.prefs.answersMark === "head" && <AnswersOnly />}
                 </header>
                 {shownFrom > 0 && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
@@ -1521,7 +1520,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {home && (
                   <div className={`foot${raised ? " raised" : ""}${session.cards.length > 0 ? " asking" : ""}`}>
                     {session.live && session.cards.length === 0 && <Working live={session.live} />}
-                    {session.answersOnly && props.prefs.answersMark === "line" && !isBusyNow(session) && <AnswersOnly />}
+                    {session.answersOnly && !isBusyNow(session) && <AnswersOnly />}
                     {copy !== null && (
                       <button className={`parked${copySpent ? " spent" : ""}`} data-drive="open-task" onMouseDown={(event) => event.preventDefault()} onClick={() => lineRef.current?.focus()}>
                         <Line text={copy} />

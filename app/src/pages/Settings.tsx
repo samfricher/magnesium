@@ -374,17 +374,6 @@ export function SettingsPage(props: Props) {
               onPick={(line) => change({ line })}
             />
           </Setting>
-          <Setting name="Answers only">
-            <Choice
-              name="Answers only"
-              options={[
-                ["line", "Said above your line"],
-                ["head", "Said under the title"],
-              ]}
-              value={prefs.answersMark}
-              onPick={(answersMark) => change({ answersMark })}
-            />
-          </Setting>
         </section>
 
         <section id="settings-appearance" aria-labelledby="h-appearance">

@@ -827,4 +827,3 @@ dialog.layer::backdrop { background: transparent; }
 .map-cut-why { display: block; font: italic 400 0.882rem/1.4 var(--read); color: var(--quiet); }
 
 .answers-only { margin: 0 0 0.5rem; font: italic 400 0.882rem/1.45 var(--read); color: var(--quiet); }
-.head .answers-only { margin: 0.35rem 0 0; color: var(--ink); }
