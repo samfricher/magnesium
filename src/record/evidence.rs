@@ -135,12 +135,72 @@ pub(crate) fn read(conn: &Connection, view: Option<&RecordView>, now_ms: i64) ->
     let target = slug
         .as_deref()
         .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
-    let plan = schedule::compute(conn, target, facts::sitting_start(conn, now_ms), now_ms);
+    let plan = schedule::compute_in(
+        conn,
+        view,
+        target,
+        facts::sitting_start(conn, now_ms),
+        now_ms,
+    );
     for (item, entry) in &mut evidence.items {
         entry.due = plan.items.get(item).is_some_and(|p| p.due_on(plan.today));
         entry.facts = facts::phrase(conn, item, now_ms);
     }
     evidence
+}
+
+pub(crate) fn errors(conn: &Connection, view: Option<&RecordView>) -> serde_json::Value {
+    let found: Vec<(String, Option<String>, Option<String>, String)> = rows(
+        conn,
+        "SELECT i.item, i.error, n.text, a.day FROM marks i JOIN answers a ON a.answer_no = i.answer_no
+           LEFT JOIN notes n ON n.answer_no = i.answer_no AND n.item = i.item
+          WHERE i.mark <> 'right' AND a.help = 'none' ORDER BY a.at_ms DESC, a.answer_no DESC",
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    );
+    let count = |kind: Option<&str>| found.iter().filter(|row| row.1.as_deref() == kind).count();
+    let latest = found
+        .iter()
+        .filter(|row| row.1.as_deref() == Some("slip"))
+        .take(5)
+        .map(|(item, _, note, day)| {
+            serde_json::json!({
+                "item": item,
+                "title": view.and_then(|v| v.items.get(item)),
+                "note": note,
+                "day": day,
+            })
+        })
+        .collect::<Vec<_>>();
+    serde_json::json!({
+        "slips": count(Some("slip")),
+        "gaps": count(Some("gap")),
+        "unsaid": count(None),
+        "latest_slips": latest,
+    })
+}
+
+pub(crate) fn errors_line(conn: &Connection, view: Option<&RecordView>) -> Option<String> {
+    let value = errors(conn, view);
+    let slips = value["slips"].as_u64().filter(|n| *n > 0)?;
+    let latest = value["latest_slips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(3)
+        .map(|row| {
+            let name = row["title"].as_str().or(row["item"].as_str()).unwrap_or("");
+            match row["note"].as_str() {
+                Some(note) => format!("{name} ({note})"),
+                None => name.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>();
+    Some(format!(
+        "Answers not right, with no help, so far: {slips} from a slip (the right method, with an arithmetic, sign or copying error), {} from a gap, {} with no kind said. Latest slips: {}.",
+        value["gaps"].as_u64().unwrap_or(0),
+        value["unsaid"].as_u64().unwrap_or(0),
+        latest.join("; ")
+    ))
 }
 
 pub(crate) fn sureness(conn: &Connection) -> serde_json::Value {

@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 
 use crate::course_map::{RecordTarget, RecordView};
 
-const PASS_DAYS: usize = 3;
+const SETTLED_NEVER_MISSED: usize = 2;
+const SETTLED_AFTER_A_MISS: usize = 3;
+const GAPS: [i64; 5] = [1, 3, 7, 16, 35];
+const LAST_DAYS: i64 = 3;
 const NO_PACE_MINUTES: f64 = 8.0;
 const PACE_ANSWERS: usize = 3;
 const SITTING_WITH_NOTHING: i64 = 60;
@@ -31,6 +34,7 @@ struct Event {
     mark: String,
     help: String,
     sure: Option<String>,
+    slip: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -39,14 +43,16 @@ pub(crate) struct Last {
     pub(crate) mark: String,
     pub(crate) help: String,
     pub(crate) sure: Option<String>,
+    pub(crate) slip: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct ItemPlan {
     pub(crate) item: String,
-    pub(crate) joined: bool,
     pub(crate) passes: Vec<(NaiveDate, bool)>,
-    pub(crate) left: bool,
+    pub(crate) needed: usize,
+    pub(crate) settled: bool,
+    pub(crate) slips: usize,
     pub(crate) cut: bool,
     pub(crate) aside: bool,
     pub(crate) due: Option<NaiveDate>,
@@ -60,7 +66,7 @@ pub(crate) struct ItemPlan {
 
 impl ItemPlan {
     pub(crate) fn on_list(&self) -> bool {
-        self.joined && !self.left && !self.cut
+        !self.cut
     }
 
     pub(crate) fn due_on(&self, today: NaiveDate) -> bool {
@@ -131,7 +137,14 @@ fn time_of(text: &str) -> Option<NaiveTime> {
 }
 
 fn gap(passes: usize) -> i64 {
-    if passes >= 2 { 3 } else { 1 }
+    GAPS[passes.clamp(1, GAPS.len()) - 1]
+}
+
+fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
+    if target.cut.contains(item) {
+        return false;
+    }
+    target.scope.is_empty() || target.scope.contains(item) || (in_hand && !on_map)
 }
 
 pub(crate) fn test_day(target: Option<&RecordTarget>, now_ms: i64) -> Option<NaiveDate> {
@@ -150,7 +163,7 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, now_ms: i64) -> Option<Nai
 fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(
-        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence
+        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.turn_no, a.answer_no",
     ) else {
@@ -169,21 +182,26 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             r.get::<_, i64>(8)?,
             r.get::<_, i64>(9)?,
             r.get::<_, Option<String>>(10)?,
+            r.get::<_, Option<String>>(11)?,
         ))
     });
-    for (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure) in
+    for (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure, error) in
         rows.into_iter().flatten().flatten()
     {
         let Some(day) = day_of(&day) else { continue };
+        let slip = mark != "right" && help == "none" && error.as_deref() == Some("slip");
         let (kind, new_setting) = if kind == "test" {
             if mark == "right" {
                 (Kind::Pass, true)
+            } else if slip {
+                (Kind::Neutral, false)
             } else {
                 (Kind::Reset, false)
             }
         } else {
             match outcome.as_str() {
                 "pass" => (Kind::Pass, posed == "new_setting"),
+                "missed" if slip => (Kind::Neutral, false),
                 "helped" | "missed" => (Kind::Reset, false),
                 _ => (Kind::Neutral, false),
             }
@@ -198,6 +216,7 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             mark,
             help,
             sure,
+            slip,
         });
     }
     for list in out.values_mut() {
@@ -210,21 +229,16 @@ pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, Stri
     let mut out = BTreeMap::new();
     for (item, list) in events(conn, now_ms) {
         let mut days: Vec<NaiveDate> = Vec::new();
-        let mut joined = false;
         for event in &list {
             match event.kind {
-                Kind::Pass if joined => {
+                Kind::Pass => {
                     if !days.contains(&event.day) {
                         days.push(event.day);
                     }
                     out.insert((event.answer, item.clone()), days.len());
                 }
-                Kind::Pass => {}
-                Kind::Reset => {
-                    joined = true;
-                    days.clear();
-                }
-                Kind::Neutral => joined = true,
+                Kind::Reset => days.clear(),
+                Kind::Neutral => {}
             }
         }
     }
@@ -287,8 +301,19 @@ pub(crate) fn pace(conn: &Connection, now_ms: i64) -> Option<f64> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn compute(
     conn: &Connection,
+    target: Option<&RecordTarget>,
+    sitting_start: i64,
+    now_ms: i64,
+) -> Schedule {
+    compute_in(conn, None, target, sitting_start, now_ms)
+}
+
+pub(crate) fn compute_in(
+    conn: &Connection,
+    view: Option<&RecordView>,
     target: Option<&RecordTarget>,
     sitting_start: i64,
     now_ms: i64,
@@ -297,11 +322,19 @@ pub(crate) fn compute(
     let test = test_day(target, now_ms);
     let last_day = test.is_some_and(|test| (test - today).num_days() <= 1);
     let chosen = choices(conn, target.map(|t| t.slug.as_str()), now_ms);
+    let others: Vec<(&RecordTarget, NaiveDate)> = view
+        .map(|v| v.targets.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| target.is_none_or(|own| own.slug != t.slug))
+        .filter_map(|t| test_day(Some(t), now_ms).map(|day| (t, day)))
+        .collect();
     let mut items = BTreeMap::new();
     for (item, list) in events(conn, now_ms) {
-        let mut joined = false;
         let mut passes: Vec<(NaiveDate, bool)> = Vec::new();
         let mut anchor = None;
+        let mut reset = false;
+        let mut slips = 0;
         let mut sure_wrong = false;
         let mut unaided_right = None;
         for event in &list {
@@ -309,24 +342,26 @@ pub(crate) fn compute(
             if event.help == "none" {
                 unaided_right = Some(right);
             }
-            if event.sure.as_deref() == Some("sure") && !right {
+            if event.sure.as_deref() == Some("sure") && !right && !event.slip {
                 sure_wrong = true;
             }
-            if event.kind == Kind::Pass {
-                sure_wrong = false;
+            if event.slip {
+                slips += 1;
             }
             match event.kind {
-                Kind::Pass => match passes.iter_mut().find(|(d, _)| *d == event.day) {
-                    Some(found) => found.1 |= event.new_setting,
-                    None => passes.push((event.day, event.new_setting)),
-                },
+                Kind::Pass => {
+                    sure_wrong = false;
+                    match passes.iter_mut().find(|(d, _)| *d == event.day) {
+                        Some(found) => found.1 |= event.new_setting,
+                        None => passes.push((event.day, event.new_setting)),
+                    }
+                }
                 Kind::Reset => {
-                    joined = true;
+                    reset = true;
                     passes.clear();
                     anchor = Some(event.day);
                 }
                 Kind::Neutral => {
-                    joined = true;
                     if passes.is_empty() {
                         anchor = Some(event.day);
                     }
@@ -339,28 +374,50 @@ pub(crate) fn compute(
             mark: e.mark.clone(),
             help: e.help.clone(),
             sure: e.sure.clone(),
+            slip: e.slip,
         });
         let k = passes.len();
         let any_new = passes.iter().any(|(_, n)| *n);
-        let last_pass = passes.iter().map(|(d, _)| *d).max();
-        let from = last_pass.or(anchor).unwrap_or(today);
-        let mut left = k >= PASS_DAYS && any_new;
-        if let (Some(test), Some(last_pass)) = (test, last_pass)
-            && last_pass + Duration::days(1) >= test
-        {
-            left = true;
-        }
-        let new_setting_needed = !left && k >= PASS_DAYS && !any_new;
-        let earliest = from + Duration::days(1);
-        let mut due = if k == 0 {
-            earliest
+        let needed = if reset {
+            SETTLED_AFTER_A_MISS
         } else {
-            from + Duration::days(gap(k))
+            SETTLED_NEVER_MISSED
         };
-        if let Some(test) = test {
-            due = due.min(test - Duration::days(1)).max(earliest);
+        let settled = k >= needed && any_new;
+        let new_setting_needed = !any_new && k + 1 >= needed;
+        let last_pass = passes.iter().map(|(d, _)| *d).max();
+        let worked = last.as_ref().map_or(today, |l| l.day);
+        let rest = worked + Duration::days(1);
+        let mut due = match last_pass {
+            Some(day) => day + Duration::days(gap(k)),
+            None => anchor.unwrap_or(today) + Duration::days(1),
         }
-        if last_day && joined && k == 0 && now_ms - last_at >= LAST_DAY_REST_MS {
+        .max(rest);
+        let on_map = view.is_some_and(|v| v.items.contains_key(&item));
+        let own = target
+            .zip(test)
+            .filter(|(t, _)| covers(t, &item, on_map, true));
+        if let Some((_, test)) = own
+            && !settled
+        {
+            due = due.min(test - Duration::days(1)).max(rest);
+        }
+        if let Some(day) = last_pass {
+            let tests = own.into_iter().chain(
+                others
+                    .iter()
+                    .copied()
+                    .filter(|(t, _)| covers(t, &item, on_map, false)),
+            );
+            for (_, test) in tests {
+                let window = test - Duration::days(LAST_DAYS);
+                if day < window {
+                    let wait = (test - day).num_days() / 3 + 1;
+                    due = due.min((day + Duration::days(wait)).max(window)).max(rest);
+                }
+            }
+        }
+        if last_day && k == 0 && now_ms - last_at >= LAST_DAY_REST_MS {
             due = due.min(today);
         }
         let choice = chosen.get(&item);
@@ -382,9 +439,10 @@ pub(crate) fn compute(
             item.clone(),
             ItemPlan {
                 item,
-                joined,
                 passes,
-                left,
+                needed,
+                settled,
+                slips,
                 cut,
                 aside,
                 due: Some(due),
@@ -570,27 +628,20 @@ pub(crate) fn status(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     if plan.cut {
         return None;
     }
-    let days = plan.passes.len();
-    if plan.left {
-        return Some(match days {
-            n if n >= PASS_DAYS => format!("off the ask-again list: passes on {n} days"),
-            n => format!(
-                "off the ask-again list: passes on {n} days, as many as the days before the test allow"
-            ),
-        });
-    }
-    if !plan.joined {
-        return None;
-    }
     let due = plan.due?;
-    let mut text = format!("on the ask-again list, passes on {days} of {PASS_DAYS} days");
+    let days = plan.passes.len();
+    let mut text = if plan.settled {
+        format!("settled, passes on {days} days")
+    } else {
+        format!("passes on {days} of {} days", plan.needed)
+    };
     if plan.new_setting_needed {
         text.push_str(", next one in a new setting");
     }
     if due <= today {
         text.push_str(", due now");
     } else {
-        text.push_str(&format!(", next {}", short_day(due, today)));
+        text.push_str(&format!(", next check {}", short_day(due, today)));
     }
     Some(text)
 }
@@ -603,7 +654,11 @@ fn title(view: Option<&RecordView>, item: &str) -> String {
 }
 
 fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
-    let count = format!("passes on {} of {PASS_DAYS} days", plan.passes.len());
+    let count = if plan.settled {
+        format!("settled, passes on {} days", plan.passes.len())
+    } else {
+        format!("passes on {} of {} days", plan.passes.len(), plan.needed)
+    };
     if plan.passes.is_empty() {
         return count;
     }
@@ -618,6 +673,9 @@ fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
 fn last_words(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     let last = plan.last.as_ref()?;
     let mut text = format!("last answer {} {}", last.mark, short_day(last.day, today));
+    if last.slip {
+        text.push_str(" (a slip)");
+    }
     if last.help != "none" {
         text.push_str(&format!(", with help ({})", last.help));
     }
@@ -654,7 +712,7 @@ pub(crate) fn sitting_lines(
 ) -> Vec<String> {
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
-    let schedule = compute(conn, found, sitting_start, now_ms);
+    let schedule = compute_in(conn, view, found, sitting_start, now_ms);
     let on_list = schedule.items.values().filter(|p| p.on_list()).count();
     if on_list == 0 {
         return if checks_only {
@@ -735,7 +793,7 @@ pub(crate) fn sitting_lines(
             })
             .collect::<Vec<_>>();
         lines.push(format!(
-            "Ask these in this order, each posed whole, and never name the method: {}.",
+            "Ask these in this order, each posed whole, and never name the method: {}. Where a larger task you are about to set asks one whole, name it in that task's items and ask no separate question; a question of its own is the last resort.",
             lines_for.join("; ")
         ));
     }
@@ -751,6 +809,7 @@ pub(crate) fn sitting_lines(
         ));
     }
     lines.extend(unchecked_line(view, &sitting));
+    lines.extend(super::evidence::errors_line(conn, view));
     lines
 }
 
@@ -764,7 +823,7 @@ pub(crate) fn due_fact(
 ) -> Option<String> {
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
-    let schedule = compute(conn, found, sitting_start, now_ms);
+    let schedule = compute_in(conn, view, found, sitting_start, now_ms);
     if !schedule.items.values().any(|p| p.on_list()) {
         return None;
     }
@@ -808,7 +867,7 @@ pub(crate) fn closing(
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     let start = super::facts::sitting_start(conn, now_ms);
-    let schedule = compute(conn, found, start, now_ms);
+    let schedule = compute_in(conn, view, found, start, now_ms);
     let today = schedule.today;
     let mut statement = conn
         .prepare(
@@ -832,6 +891,7 @@ pub(crate) fn closing(
     };
     let mut closing = crate::closing::Closing {
         today,
+        settled: true,
         ..Default::default()
     };
     let mut next: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();
@@ -840,7 +900,7 @@ pub(crate) fn closing(
             continue;
         };
         if plan.passes.iter().any(|(day, _)| *day == today) {
-            if plan.left {
+            if plan.settled {
                 closing.proved.push(name(item));
             } else {
                 closing.earned.push(name(item));
@@ -863,7 +923,7 @@ pub(crate) fn to_json(
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     let start = super::facts::sitting_start(conn, now_ms);
-    let schedule = compute(conn, found, start, now_ms);
+    let schedule = compute_in(conn, view, found, start, now_ms);
     let pace_minutes = pace(conn, now_ms);
     let sitting = schedule.sitting(found, view.map(|v| &v.sections), pace_minutes, false);
     let per_check = sitting.per_check;
@@ -877,8 +937,11 @@ pub(crate) fn to_json(
             "due": p.due.filter(|_| p.on_list()).map(|d| d.to_string()),
             "pass_days": p.passes.iter().map(|(d, n)| json!({"day": d.to_string(), "new_setting": n})).collect::<Vec<_>>(),
             "due_now": p.due_on(schedule.today),
+            "settled": p.settled,
+            "needed": p.needed,
+            "slips": p.slips,
             "order": p.why(),
-            "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure})),
+            "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure, "error": l.slip.then_some("slip")})),
             "status": status(p, schedule.today),
         })
     };

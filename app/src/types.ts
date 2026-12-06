@@ -230,6 +230,10 @@ export type Mark = {
   paper: string | null;
   pass?: number | null;
   next_day?: string | null;
+  needed?: number | null;
+  settled?: boolean;
+  new_setting?: boolean;
+  error?: "slip" | "gap" | string | null;
   receipt?: string | null;
   record?: boolean;
   corrected?: boolean;
@@ -405,8 +409,13 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: MapTarget[];
   sureness?: Sureness[];
+  errors?: Errors | null;
   earlier?: Earlier | null;
 };
+
+export type SlipRow = { item: string; title: string | null; note: string | null; day: string };
+
+export type Errors = { slips: number; gaps: number; unsaid: number; latest_slips: SlipRow[] };
 
 export type EarlierRow = { question: string; label: string; mark: string; at: string; paper: string | null; paper_question: string | null };
 

@@ -6,10 +6,13 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 2;
+const VERSION: i64 = 3;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
+
+#[cfg(test)]
+const SCHEMA_2: &str = include_str!("schema_2.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -34,9 +37,16 @@ ALTER TABLE tasks ADD COLUMN key TEXT CHECK (key IS NULL OR key IN ('computed','
 UPDATE meta SET value = '2' WHERE key = 'version';
 "#;
 
+const FROM_2_TO_3: &str = r#"
+DROP VIEW IF EXISTS marks;
+ALTER TABLE answer_items ADD COLUMN error TEXT CHECK (error IS NULL OR error IN ('slip','gap'));
+ALTER TABLE corrections ADD COLUMN error TEXT CHECK (error IS NULL OR error IN ('slip','gap'));
+UPDATE meta SET value = '3' WHERE key = 'version';
+"#;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '2');
+INSERT OR IGNORE INTO meta VALUES('version', '3');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -101,6 +111,7 @@ CREATE TABLE IF NOT EXISTS answer_items(
   mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
   outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
   why TEXT NOT NULL,
+  error TEXT CHECK (error IS NULL OR error IN ('slip','gap')),
   PRIMARY KEY(answer_no, item)
 );
 CREATE INDEX IF NOT EXISTS answer_items_item ON answer_items(item, answer_no);
@@ -192,7 +203,8 @@ CREATE TABLE IF NOT EXISTS corrections(
   outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
   why TEXT NOT NULL,
   note TEXT,
-  at_ms INTEGER NOT NULL
+  at_ms INTEGER NOT NULL,
+  error TEXT CHECK (error IS NULL OR error IN ('slip','gap'))
 );
 CREATE INDEX IF NOT EXISTS corrections_mark ON corrections(answer_no, item, correction_no);
 CREATE TRIGGER IF NOT EXISTS corrections_kept BEFORE DELETE ON corrections
@@ -255,7 +267,8 @@ SELECT i.answer_no AS answer_no, i.item AS item,
             ELSE coalesce(c.outcome, i.outcome) END AS outcome,
        CASE WHEN coalesce(c.outcome, i.outcome) = 'disputed' THEN 'from a blank page; a second marking that disagreed is no longer counted'
             ELSE coalesce(c.why, i.why) END AS why,
-       i.mark AS first_mark, c.turn_no AS corrected_turn
+       i.mark AS first_mark, c.turn_no AS corrected_turn,
+       CASE WHEN c.correction_no IS NULL THEN i.error ELSE c.error END AS error
   FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
    AND c.correction_no = (SELECT max(d.correction_no) FROM corrections d
                            WHERE d.answer_no = i.answer_no AND d.item = i.item);
@@ -361,6 +374,15 @@ pub(crate) fn in_memory_as_first_made() -> Result<Connection, String> {
 }
 
 #[cfg(test)]
+pub(crate) fn in_memory_as_made_before_error_kinds() -> Result<Connection, String> {
+    let conn = Connection::open_in_memory().map_err(fail)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(fail)?;
+    conn.execute_batch(SCHEMA_2).map_err(fail)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
 pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
     prepare(conn)
 }
@@ -385,6 +407,9 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         .map_err(fail)?;
     if version(&tx)? == 1 {
         tx.execute_batch(FROM_1_TO_2).map_err(fail)?;
+    }
+    if version(&tx)? == 2 {
+        tx.execute_batch(FROM_2_TO_3).map_err(fail)?;
     }
     tx.commit().map_err(fail)
 }

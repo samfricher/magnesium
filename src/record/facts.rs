@@ -576,7 +576,7 @@ pub(crate) fn result(
         .target
         .as_deref()
         .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
-    let schedule = super::schedule::compute(conn, found, since, now_ms);
+    let schedule = super::schedule::compute_in(conn, view, found, since, now_ms);
     let mut seen = BTreeSet::new();
     let mut items = serde_json::Map::new();
     for item in named.into_iter().filter(|i| seen.insert(i.clone())).take(4) {

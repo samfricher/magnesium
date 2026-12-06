@@ -132,13 +132,15 @@ DAYS_AGO = {
         ("The central limit theorem", "partly", "as_source", "hint", "unsure", "said the sample itself becomes normal"),
         ("When x-bar is normal", "explained")],
     3: [("A t interval for one mean", "worked"), ("Margin of error", "explained"),
-        ("The central limit theorem", "right", "new_setting", "none", "unsure", None)],
+        ("The central limit theorem", "right", "new_setting", "none", "unsure", None),
+        ("Standard error of a mean", "wrong", "new_setting", "none", "sure", "divided 14 by 49, not by 7", "slip")],
     2: [("A t interval for one mean", "right", "as_source", "none", "sure", None),
-        ("Margin of error", "wrong", "as_source", "none", "sure", "gave the whole width, not half"),
+        ("Margin of error", "wrong", "as_source", "none", "sure", "gave the whole width, not half", "gap"),
         ("What 95% means", "explained"),
         ("Exercise 6.12", "right", "as_source", "none", "unsure", None)],
     1: [("Margin of error", "right", "step_supplied", "step", "unsure", None),
-        ("What 95% means", "partly", "as_source", "none", "guess", "read 95% as the chance this interval holds the mean"),
+        ("What 95% means", "partly", "as_source", "none", "guess", "read 95% as the chance this interval holds the mean", "gap"),
+        ("A t interval for one mean", "partly", "new_setting", "none", "sure", "copied s as 1.4, not 14", "slip"),
         ("Null and alternative hypotheses", "explained"),
         ("When x-bar is normal", "right", "as_source", "none", "sure", None)],
 }
@@ -152,9 +154,9 @@ if CRAM:
                     ("P-values", "partly", "as_source", "none", "unsure", "read it as the chance the null is true"),
                     ("Type I and type II errors", "wrong", "as_source", "none", "guess", None)]
 
-TEST = ("Quiz 2", 7, [("Standard error of a mean", "right", None),
-                      ("The central limit theorem", "wrong", "used n instead of the square root of n"),
-                      ("Margin of error", "partly", "right method, wrong t*")])
+TEST = ("Quiz 2", 7, [("Standard error of a mean", "right", None, None),
+                      ("The central limit theorem", "wrong", "used n instead of the square root of n", "gap"),
+                      ("Margin of error", "partly", "right method, read t* from the wrong row", "slip")])
 
 
 def environment(course: Path, conversation: str) -> dict:
@@ -247,14 +249,14 @@ def fill_past(course: Path, ids: dict):
         db.execute("INSERT INTO answers(answer_id, turn_no, kind, test, posed, help, confidence, source, at_ms, day) VALUES(?,?,?,?,?,?,?,?,?,?)",
                    (f"a-seed-{serial[0]}", no, kind, test, posed, help_given, sure, "closed" if kind == "practice" else None, at, day))
         answer_no = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-        for item, mark, outcome, why, note in marks:
-            db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?,?,?,?,?)", (answer_no, item, mark, outcome, why))
+        for item, mark, outcome, why, note, error in marks:
+            db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?,?,?,?,?,?)", (answer_no, item, mark, outcome, why, error))
             if note:
                 db.execute("INSERT INTO notes(answer_no, item, text) VALUES(?,?,?)", (answer_no, item, note))
 
     name, ago, parts = TEST
     answer("seed-test", local_ms(ago, 0), "test", name, None, "none", None,
-           [(ids[i], m, "test", f"{name}: {m}", note) for i, m, note in parts])
+           [(ids[i], m, "test", f"{name}: {m}", note, error) for i, m, note, error in parts])
     shown = {}
     for ago in sorted(DAYS_AGO, reverse=True):
         thread = f"seed-day-{ago}"
@@ -267,7 +269,8 @@ def fill_past(course: Path, ids: dict):
                 db.execute("INSERT INTO touches(turn_no, item, how) VALUES(?,?,?)", (no, item, event[1]))
                 shown[item] = ago
                 continue
-            _, mark, posed, help_given, sure, note = event
+            _, mark, posed, help_given, sure, note = event[:6]
+            error = event[6] if len(event) > 6 else None
             no, _ = turn(thread, local_ms(ago, minute), "talk")
             db.execute("INSERT INTO tasks(turn_no, thread, ref, posed, closed_turn) VALUES(?,?,?,?,?)", (no, thread, item, posed, no + 1))
             task = db.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -280,7 +283,7 @@ def fill_past(course: Path, ids: dict):
                 outcome, why = "practised", "shown earlier the same day"
             else:
                 outcome, why = "pass", "unaided, last shown on an earlier day, both markings agree"
-            answer(thread, local_ms(ago, minute + 3), "practice", None, posed, help_given, sure, [(item, mark, outcome, why, note)])
+            answer(thread, local_ms(ago, minute + 3), "practice", None, posed, help_given, sure, [(item, mark, outcome, why, note, error)])
         end, _ = turn(thread, local_ms(ago, minute + 5), "talk")
         db.execute("INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?,?)", (end, local_ms(ago, minute + 5)))
     db.commit()

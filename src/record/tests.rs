@@ -681,7 +681,7 @@ fn a_due_item_answered_inside_a_larger_task_earns_its_pass_with_no_question_of_i
 }
 
 #[test]
-fn an_item_leaves_after_passes_on_three_days_one_of_them_in_a_new_setting() {
+fn an_item_that_was_missed_settles_on_three_pass_days_one_in_a_new_setting_and_stays_listed() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     say(&mut conn, 1, set("x", "d1"), noon());
@@ -697,17 +697,20 @@ fn an_item_leaves_after_passes_on_three_days_one_of_them_in_a_new_setting() {
     assert!(three.items["x"].on_list());
     pass_on(&mut conn, &mut n, "x", noon() + 6 * DAY, "new_setting");
     let now = noon() + 6 * DAY + 5 * MINUTE;
-    let left = super::schedule::compute(&conn, None, now, now);
-    assert!(left.items["x"].left);
+    let settled = super::schedule::compute(&conn, None, now, now);
+    assert!(settled.items["x"].settled);
+    assert!(settled.items["x"].on_list());
     assert!(
-        super::schedule::status(&left.items["x"], left.today)
+        super::schedule::status(&settled.items["x"], settled.today)
             .unwrap()
-            .starts_with("off the ask-again list")
+            .starts_with("settled, passes on 4 days"),
+        "{:?}",
+        super::schedule::status(&settled.items["x"], settled.today)
     );
 }
 
 #[test]
-fn with_the_test_close_an_item_leaves_on_as_many_passes_as_the_days_allow() {
+fn with_the_test_close_an_item_passed_today_stays_listed_and_is_due_on_the_test_day() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 2;
     say(&mut conn, 1, set("x", "d1"), noon());
@@ -722,7 +725,14 @@ fn with_the_test_close_an_item_leaves_on_as_many_passes_as_the_days_allow() {
     pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
     let now = noon() + DAY + 5 * MINUTE;
     let after = super::schedule::compute(&conn, Some(&goal), now, now);
-    assert!(after.items["x"].left, "{:?}", after.items["x"]);
+    assert!(after.items["x"].on_list(), "{:?}", after.items["x"]);
+    assert!(!after.items["x"].settled, "{:?}", after.items["x"]);
+    assert_eq!(
+        after.items["x"].due,
+        Some(after.today + chrono::Duration::days(1)),
+        "{:?}",
+        after.items["x"]
+    );
 }
 
 #[test]
@@ -863,7 +873,7 @@ fn sureness_is_set_against_what_happened_on_a_later_day() {
 }
 
 #[test]
-fn each_pass_is_counted_as_its_day_on_the_ask_again_list_and_a_first_sight_pass_as_none() {
+fn each_pass_is_counted_as_its_day_a_first_sight_pass_too_and_a_miss_starts_the_count_again() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     say(&mut conn, 1, set("x", "d1"), noon());
@@ -886,7 +896,14 @@ fn each_pass_is_counted_as_its_day_on_the_ask_again_list_and_a_first_sight_pass_
         .map(|((_, item), day)| (item.clone(), *day))
         .collect();
     counted.sort();
-    assert_eq!(counted, [("x".to_owned(), 1), ("x".to_owned(), 2)]);
+    assert_eq!(
+        counted,
+        [
+            ("x".to_owned(), 1),
+            ("x".to_owned(), 2),
+            ("y".to_owned(), 1)
+        ]
+    );
     n += 1;
     say(&mut conn, n, set("x", "d9"), noon() + 3 * DAY);
     n += 1;
@@ -898,7 +915,7 @@ fn each_pass_is_counted_as_its_day_on_the_ask_again_list_and_a_first_sight_pass_
         Some(&2),
         "a miss starts the count again: {again:?}"
     );
-    assert_eq!(again.values().filter(|d| **d == 1).count(), 2, "{again:?}");
+    assert_eq!(again.values().filter(|d| **d == 1).count(), 3, "{again:?}");
 }
 
 fn wrong_and(item: &str, sure: &str) -> Value {
@@ -1263,4 +1280,315 @@ fn only_items_in_the_tests_scope_count_as_never_checked_before_it() {
             .is_none(),
         "with eight sittings left twelve checks fit"
     );
+}
+
+fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now: i64) -> Value {
+    let view = goal.map(|goal| crate::course_map::RecordView {
+        items: Default::default(),
+        sections: Default::default(),
+        targets: vec![goal],
+    });
+    let slug = view.as_ref().map(|_| "m");
+    super::schedule::to_json(conn, view.as_ref(), slug, now)
+}
+
+fn row_of(value: &Value, item: &str) -> Value {
+    value["items"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["item"] == item))
+        .cloned()
+        .unwrap_or_else(|| panic!("{item} is not in {value}"))
+}
+
+fn day_after(days: i64) -> String {
+    (crate::sittings::local_day(noon()) + chrono::Duration::days(days)).to_string()
+}
+
+fn slipped(item: &str) -> Value {
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "partly", "error": "slip", "note": "dropped a minus sign in the last line"}], "help": "none"}]})
+}
+
+#[test]
+fn a_first_right_answer_from_a_blank_page_is_a_pass_and_is_due_again() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    let now = noon() + DAY;
+    let row = row_of(&listed(&conn, None, now), "x");
+    assert_eq!(row["on_list"], true, "{row}");
+    assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1), "{row}");
+    assert_eq!(row["due"], day_after(1), "{row}");
+    assert_eq!(row["due_now"], true, "{row}");
+}
+
+#[test]
+fn an_item_never_missed_or_helped_settles_on_its_second_pass_day_in_a_new_setting() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    pass_on(&mut conn, &mut n, "y", noon(), "as_source");
+    let first = listed(&conn, None, noon() + DAY);
+    assert_eq!(row_of(&first, "x")["on_list"], true, "{first}");
+    assert_eq!(row_of(&first, "x")["settled"], false, "{first}");
+    assert!(
+        row_of(&first, "x")["status"]
+            .as_str()
+            .is_some_and(|s| s.contains("new setting")),
+        "the second pass is asked for in a new setting: {first}"
+    );
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "new_setting");
+    pass_on(&mut conn, &mut n, "y", noon() + DAY, "as_source");
+    let second = listed(&conn, None, noon() + DAY + 5 * MINUTE);
+    assert_eq!(row_of(&second, "x")["settled"], true, "{second}");
+    assert_eq!(row_of(&second, "x")["on_list"], true, "{second}");
+    assert_eq!(
+        row_of(&second, "y")["settled"],
+        false,
+        "two days with no new setting do not settle it: {second}"
+    );
+}
+
+#[test]
+fn an_item_that_was_missed_or_helped_settles_on_three_pass_days_since() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    miss(&mut conn, &mut n, "x", noon());
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
+    pass_on(&mut conn, &mut n, "x", noon() + 2 * DAY, "new_setting");
+    let two = listed(&conn, None, noon() + 2 * DAY + 5 * MINUTE);
+    assert_ne!(row_of(&two, "x")["settled"], true, "{two}");
+    pass_on(&mut conn, &mut n, "x", noon() + 5 * DAY, "as_source");
+    let three = listed(&conn, None, noon() + 5 * DAY + 5 * MINUTE);
+    assert_eq!(
+        row_of(&three, "x")["on_list"],
+        true,
+        "settled is not gone: {three}"
+    );
+    assert_eq!(row_of(&three, "x")["settled"], true, "{three}");
+}
+
+#[test]
+fn after_each_pass_the_next_check_falls_due_after_a_longer_gap() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    let mut day = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    for (passes, gap) in [(1, 1), (2, 3), (3, 7), (4, 16), (5, 35), (6, 35)] {
+        let row = row_of(&listed(&conn, None, noon() + day * DAY + 5 * MINUTE), "x");
+        assert_eq!(
+            row["pass_days"].as_array().map(Vec::len),
+            Some(passes),
+            "{row}"
+        );
+        assert_eq!(
+            row["due"],
+            day_after(day + gap),
+            "after {passes} pass days: {row}"
+        );
+        day += gap;
+        pass_on(&mut conn, &mut n, "x", noon() + day * DAY, "new_setting");
+    }
+}
+
+#[test]
+fn a_slip_leaves_two_earlier_passes_standing_and_earns_none_while_a_gap_clears_them() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    for item in ["x", "y"] {
+        miss(&mut conn, &mut n, item, noon());
+        pass_on(&mut conn, &mut n, item, noon() + DAY, "as_source");
+        pass_on(&mut conn, &mut n, item, noon() + 2 * DAY, "as_source");
+    }
+    ask_again(&mut conn, &mut n, "x", noon() + 5 * DAY);
+    n += 1;
+    let slip = say(&mut conn, n, slipped("x"), noon() + 5 * DAY + MINUTE);
+    assert_eq!(outcome(&slip, "x"), "missed");
+    ask_again(&mut conn, &mut n, "y", noon() + 5 * DAY + 2 * MINUTE);
+    n += 1;
+    say(&mut conn, n, wrong("y"), noon() + 5 * DAY + 3 * MINUTE);
+    let after = listed(&conn, None, noon() + 5 * DAY + 5 * MINUTE);
+    assert_eq!(
+        row_of(&after, "x")["pass_days"].as_array().map(Vec::len),
+        Some(2),
+        "{after}"
+    );
+    assert_eq!(
+        row_of(&after, "y")["pass_days"].as_array().map(Vec::len),
+        Some(0),
+        "{after}"
+    );
+    assert_eq!(row_of(&after, "x")["last"]["error"], "slip", "{after}");
+}
+
+#[test]
+fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_week_eleven() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    for (day, posed) in [
+        (14, "as_source"),
+        (15, "new_setting"),
+        (18, "as_source"),
+        (25, "as_source"),
+        (41, "as_source"),
+        (60, "as_source"),
+    ] {
+        pass_on(&mut conn, &mut n, "x", noon() + day * DAY, posed);
+    }
+    let goal = || target(77, None, vec![]);
+    let before = row_of(&listed(&conn, Some(goal()), noon() + 73 * DAY), "x");
+    assert_eq!(
+        before["due"],
+        day_after(74),
+        "the gap alone would say {}: {before}",
+        day_after(95)
+    );
+    assert_eq!(before["settled"], true, "{before}");
+    assert_eq!(before["due_now"], false, "four days before: {before}");
+    for day in 74..=76 {
+        let row = row_of(&listed(&conn, Some(goal()), noon() + day * DAY), "x");
+        assert_eq!(row["due_now"], true, "day {day}: {row}");
+    }
+    pass_on(&mut conn, &mut n, "x", noon() + 74 * DAY, "as_source");
+    let after = row_of(
+        &listed(&conn, Some(goal()), noon() + 75 * DAY + 5 * MINUTE),
+        "x",
+    );
+    assert_eq!(after["due_now"], false, "it is due once: {after}");
+}
+
+#[test]
+fn slips_are_counted_apart_from_gaps_and_said_to_the_tutor_at_the_first_turn() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    miss(&mut conn, &mut n, "x", noon());
+    ask_again(&mut conn, &mut n, "y", noon() + 10 * MINUTE);
+    n += 1;
+    let slip = say(&mut conn, n, slipped("y"), noon() + 11 * MINUTE);
+    assert!(
+        slip.answers[0].marks[0].2.why.contains("a slip"),
+        "{}",
+        slip.answers[0].marks[0].2.why
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "answer", "answers": [{"items": [{"item": "z", "mark": "wrong", "error": "gap", "note": "used the wrong distribution"}], "help": "none", "posed": "as_source"}]}),
+        noon() + 12 * MINUTE,
+    );
+    let counted = super::evidence::errors(&conn, None);
+    assert_eq!(counted["slips"], 1, "{counted}");
+    assert_eq!(counted["gaps"], 1, "{counted}");
+    assert_eq!(counted["unsaid"], 1, "{counted}");
+    assert_eq!(
+        counted["latest_slips"][0]["note"],
+        "dropped a minus sign in the last line"
+    );
+    let now = noon() + DAY;
+    let lines = super::schedule::sitting_lines(&conn, None, None, now, now, false);
+    assert!(
+        lines.iter().any(|l| l.contains("1 from a slip")
+            && l.contains("1 from a gap")
+            && l.contains("y (dropped a minus sign in the last line)")),
+        "{lines:#?}"
+    );
+    let row = row_of(&listed(&conn, None, now), "y");
+    assert_eq!(row["slips"], 1, "{row}");
+}
+
+#[test]
+fn an_error_kind_on_a_right_mark_is_not_kept_and_the_tutor_is_told() {
+    let mut conn = store::in_memory().unwrap();
+    let said = say(
+        &mut conn,
+        1,
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        noon(),
+    );
+    assert!(
+        said.warnings.iter().any(|w| w.contains("error kind on x")),
+        "{:?}",
+        said.warnings
+    );
+    let kept: Option<String> = conn
+        .query_row("SELECT error FROM marks WHERE item = 'x'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, None);
+}
+
+#[test]
+fn a_correction_can_say_a_miss_was_a_slip_and_the_passes_it_cleared_stand_again() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "new_setting");
+    ask_again(&mut conn, &mut n, "x", noon() + 4 * DAY);
+    n += 1;
+    let missed = say(&mut conn, n, wrong("x"), noon() + 4 * DAY + MINUTE);
+    let cleared = row_of(&listed(&conn, None, noon() + 4 * DAY + 2 * MINUTE), "x");
+    assert_eq!(cleared["pass_days"].as_array().map(Vec::len), Some(0));
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "talk", "correct": [{"answer": missed.answers[0].id, "item": "x", "mark": "partly", "error": "slip", "note": "copied 34 as 43"}]}),
+        noon() + 4 * DAY + 3 * MINUTE,
+    );
+    let after = row_of(&listed(&conn, None, noon() + 4 * DAY + 4 * MINUTE), "x");
+    assert_eq!(
+        after["pass_days"].as_array().map(Vec::len),
+        Some(2),
+        "{after}"
+    );
+    assert_eq!(after["settled"], true, "{after}");
+}
+
+#[test]
+fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() {
+    let conn = store::in_memory_as_made_before_error_kinds().unwrap();
+    conn.execute_batch(
+        "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, learner_reported, record_json)
+           VALUES('t1', 'claude:lesson', NULL, 1000, '2026-12-01', 'answer', 1, '{}');
+         INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
+           VALUES('a1', 1, 'practice', 'as_source', 'none', 1000, '2026-12-01');
+         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(1, 'x', 'wrong', 'missed', 'wrong');
+         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms)
+           VALUES(1, 'x', 1, 'partly', 'missed', 'partly', NULL, 2000);",
+    )
+    .unwrap();
+    let mut conn = store::brought_up_to_date(conn).unwrap();
+    let version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, "3");
+    let (mark, error): (String, Option<String>) = conn
+        .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!((mark.as_str(), error), ("partly", None));
+    let rows: i64 = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM answer_items) + (SELECT count(*) FROM corrections)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 2);
+    say(
+        &mut conn,
+        2,
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        noon(),
+    );
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT error FROM answer_items WHERE answer_no = 2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept.as_deref(), Some("slip"));
 }

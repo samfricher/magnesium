@@ -170,6 +170,9 @@ fn every_stage_serves_tool_recipes_without_deferral() {
     let control = temp_control("tool-recipes-budget");
     install_bundle(&control).unwrap();
     for stage in STAGES {
+        if stage == InstructionStage::WindowEngine {
+            continue;
+        }
         let host = InstructionHost::Claude;
         let loaded = load_inner(
             &control,
@@ -190,6 +193,54 @@ fn every_stage_serves_tool_recipes_without_deferral() {
             "{stage:?} for {host:?} needs {needed} of {} bytes, {} over, so it deferred {:?}",
             super::RESPONSE_LIMIT,
             needed.saturating_sub(super::RESPONSE_LIMIT),
+            loaded.deferred_modules
+        );
+    }
+    fs::remove_dir_all(control).unwrap();
+}
+
+#[test]
+fn the_window_engine_always_gets_its_schema_and_an_operation_that_does_not_fit_is_deferred() {
+    let control = temp_control("window-engine-schema");
+    install_bundle(&control).unwrap();
+    let host = InstructionHost::Claude;
+    let alone = load_inner(
+        &control,
+        InstructionStage::WindowEngine,
+        host,
+        None,
+        "instruction_only",
+    )
+    .unwrap();
+    assert!(alone.deferred_modules.is_empty());
+    assert!(alone.text.ends_with(&super::turn_block_schema()));
+    assert!(
+        alone.bytes_served + 2048 <= super::RESPONSE_LIMIT,
+        "the window engine's own set is {} of {} bytes, with less than 2 KiB to spare",
+        alone.bytes_served,
+        super::RESPONSE_LIMIT
+    );
+    for operation in [
+        InstructionOperation::StateAndEvidence,
+        InstructionOperation::SourceUse,
+        InstructionOperation::ToolRecipes,
+    ] {
+        let loaded = load_inner(
+            &control,
+            InstructionStage::WindowEngine,
+            host,
+            Some(operation),
+            "instruction_only",
+        )
+        .unwrap();
+        assert!(loaded.text.ends_with(&super::turn_block_schema()));
+        assert!(loaded.bytes_served <= super::RESPONSE_LIMIT);
+        assert!(
+            loaded
+                .deferred_modules
+                .iter()
+                .all(|path| path == operation.asset()),
+            "{:?}",
             loaded.deferred_modules
         );
     }
@@ -239,8 +290,12 @@ fn every_packaged_instruction_has_a_supported_load_route() {
             if let Some(operation) = operation {
                 expected_files.push(operation.asset());
             }
+            if stage == InstructionStage::WindowEngine {
+                expected_files.retain(|path| !loaded.deferred_modules.iter().any(|d| d == path));
+            } else {
+                assert!(loaded.deferred_modules.is_empty());
+            }
             assert_eq!(loaded.files, expected_files);
-            assert!(loaded.deferred_modules.is_empty());
             let mut expected_text = expected_files
                 .iter()
                 .map(|path| std::str::from_utf8(&bundle.files[*path]).unwrap())
