@@ -1127,3 +1127,94 @@ fn a_record_made_before_answers_named_their_question_takes_them_and_stays_append
         assert!(error.contains("answer"), "{sql}: {error}");
     }
 }
+
+fn open_check(e: &TestEnvironment) -> bool {
+    let read = e
+        .command()
+        .args(["lesson", "--json", "--conversation", THREAD])
+        .output()
+        .unwrap();
+    assert!(read.status.success(), "{read:?}");
+    let lesson: Value = serde_json::from_slice(&read.stdout).unwrap();
+    lesson["lesson"]["open_task"]["check"].as_bool().unwrap()
+}
+
+#[test]
+fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_when_it_can_earn_a_pass()
+ {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}, {"kind": "task", "title": "drill two", "ref": "d2"}, {"kind": "task", "title": "drill three", "ref": "d3"}]}),
+    );
+
+    prompt(&e, "p1", "/magnesium:learn the first drill");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Drill one: solve x + 1 = 3.");
+    assert!(
+        open_check(&e),
+        "a task posed whole on an item not shown today is a check"
+    );
+
+    prompt(&e, "p2", "x = 2\n\nConfidence: sure\n\nSource: peeked");
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "step_supplied"}}}),
+    );
+    stop(
+        &e,
+        "p2",
+        "Right. Now drill two, with the first step done for you.",
+    );
+    let (confidence, source, outcome): (Option<String>, Option<String>, String) = record(&e)
+        .query_row(
+            "SELECT a.confidence, a.source, i.outcome FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(confidence.as_deref(), Some("sure"));
+    assert_eq!(source.as_deref(), Some("peeked"));
+    assert_eq!(outcome, "practised");
+    assert!(
+        !open_check(&e),
+        "a task that supplies a step is not a check"
+    );
+
+    prompt(&e, "p3", "x = 4\n\nConfidence: guess");
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d2", "mark": "right"}], "help": "none", "confidence": "unsure"}],
+               "reply": {"task": {"ref": "task.d3", "items": ["task.d3"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p3", "Right. Drill three.");
+    let kept: String = record(&e)
+        .query_row(
+            "SELECT confidence FROM answers ORDER BY answer_no DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        kept, "guess",
+        "the learner's own tap outranks the tutor's reading"
+    );
+    assert!(open_check(&e));
+
+    prompt(&e, "p4", "Can I have a hint?");
+    turn(
+        &e,
+        json!({"message": "question", "reply": {"hinted": ["task.d3"]}}),
+    );
+    stop(&e, "p4", "Look at the constant term.");
+    assert!(!open_check(&e), "a hint today ends the chance of a pass");
+}

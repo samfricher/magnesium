@@ -209,7 +209,7 @@ export type AgentEvent =
   | { type: "exited"; expected: boolean; detail: string | null }
   | { type: "plan_changed"; what: PlanPart[] }
   | { type: "marked"; mark: Mark }
-  | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean }
+  | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean; check?: boolean }
   | { type: "answers_only"; on: boolean }
   | { type: "closing"; lines: string[] }
   | ({ type: "step_begun" } & StepBegun)
@@ -403,4 +403,7 @@ export type CourseMap = {
   files: MapFile[];
   beside_scope?: { count: number; files: string[] };
   targets: MapTarget[];
+  sureness?: Sureness[];
 };
+
+export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

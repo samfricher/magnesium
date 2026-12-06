@@ -23,6 +23,7 @@ type Props = {
   picking: boolean;
   onPicking: (picking: boolean) => void;
   closed?: string | null;
+  onPeek?: () => void;
   id?: string;
 };
 
@@ -231,9 +232,17 @@ export const SidePanel = memo(function SidePanel(props: Props) {
           props.plan
         )}
         {closed && (
-          <p className="side-closed" data-role="doc-closed">
-            {closed}
-          </p>
+          <div className="side-closed" data-role="doc-closed">
+            <p>{closed}</p>
+            {props.onPeek && (
+              <>
+                <button type="button" className="mg-act side-peek" data-drive="peek" onClick={props.onPeek}>
+                  Peek
+                </button>
+                <p className="side-peek-cost">Peeking makes this answer practice, not a pass.</p>
+              </>
+            )}
+          </div>
         )}
       </div>
     </aside>

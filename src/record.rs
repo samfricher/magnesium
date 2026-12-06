@@ -10,7 +10,7 @@ mod tests;
 
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 use crate::learner::HostContext;
@@ -27,6 +27,14 @@ pub(crate) fn evidence(
 ) -> Option<RecordEvidence> {
     let conn = store::open_read(workspace).ok()??;
     Some(evidence::read(&conn, view, now_ms))
+}
+
+pub(crate) fn sureness(workspace: &Workspace) -> Value {
+    store::open_read(workspace)
+        .ok()
+        .flatten()
+        .map(|conn| evidence::sureness(&conn))
+        .unwrap_or_else(|| json!([]))
 }
 
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
@@ -128,19 +136,21 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .optional()
         .ok()
         .flatten();
-    let task: Option<(Option<String>, i64)> = conn
+    let task: Option<(Option<String>, i64, i64, String)> = conn
         .query_row(
-            "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+            "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
               WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .ok()
         .flatten();
-    let open_task = task.and_then(|(event, at_ms)| {
+    let now_ms = crate::learner::store::now_ms();
+    let open_task = task.and_then(|(event, at_ms, task_no, posed)| {
         let text = search::event_text(workspace, &event?)?;
-        Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true}))
+        let check = posed != "step_supplied" && can_pass(&conn, task_no, now_ms);
+        Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true, "check": check}))
     });
     Some(json!({
         "thread": thread,
@@ -151,6 +161,23 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         "open_task": open_task,
         "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::learner::store::now_ms())),
     }))
+}
+
+fn can_pass(conn: &Connection, task_no: i64, now_ms: i64) -> bool {
+    let today = crate::sittings::local_day(now_ms);
+    let items: Vec<String> = conn
+        .prepare("SELECT item FROM task_items WHERE task_no = ?1")
+        .and_then(|mut statement| {
+            statement
+                .query_map([task_no], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .unwrap_or_default();
+    !items.is_empty()
+        && items.iter().all(|item| {
+            turn::last_shown(conn, item, i64::MAX, Some(task_no))
+                .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
+        })
 }
 
 pub(crate) fn link_reply(

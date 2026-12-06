@@ -275,6 +275,8 @@ pub struct OpenTask {
     pub posed_at_ms: i64,
     #[serde(default)]
     pub whole_reply: bool,
+    #[serde(default)]
+    pub check: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

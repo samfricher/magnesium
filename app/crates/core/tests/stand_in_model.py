@@ -315,6 +315,20 @@ DONE = [{"step": "Read a, b, c", "status": "done"}, {"step": "Use the formula", 
 FIRST = "What is b in x² − 5x + 6 = 0?"
 SECOND = "What is b in x² + 3x − 4 = 0?"
 THIRD = "Solve x² − 5x + 6 = 0 with the formula."
+STEPS_TASK = "Fill in the missing step."
+COMPARE_TASK = "Which interval does each case need, and what tells them apart?"
+PREDICT_TASK = "Predict what happens to the interval."
+STEPS_REPLY = ("Here is a worked solution with one step left for you.\n\n**Task:** " + STEPS_TASK + "\n\n```steps\n"
+               "A sample of 36 bags has mean 1003 g and $s = 12$ g. Is a mean of 1000 g plausible?\n"
+               "1. The standard error is $s/\\sqrt{n} = 12/\\sqrt{36} = 2$ g.\n"
+               "2. ?\n"
+               "3. $|t| = 1.5 < t^* = 2.03$, so a mean of 1000 g is plausible at the 5% level.\n```")
+COMPARE_REPLY = ("Two cases that look alike.\n\n**Task:** " + COMPARE_TASK + "\n\n```compare\n"
+                 "## Case A\nTwenty students, mean study time 42 minutes, $s = 9$. A 95% interval for the mean.\n"
+                 "## Case B\nTwenty students timed before and after a course; the mean change is 4 minutes, with $s_d = 6$. "
+                 "A 95% interval for the change.\n```")
+PREDICT_REPLY = ("**Task:** " + PREDICT_TASK + "\n\n```predict\nA 95% interval for a mean from $n = 25$ is 47.9 to 56.1 minutes. "
+                 "With $n = 100$, and the same mean and $s$, what happens to the interval, and by about how much?\n```")
 
 
 def redo_question(number):
@@ -329,6 +343,9 @@ repairs_listed = []
 TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 KNOWN = {
+    STEPS_TASK: ("t-steps", ["t-test-for-a-mean"], "step_supplied"),
+    COMPARE_TASK: ("t-compare", ["paired-or-one-sample"], "as_source"),
+    PREDICT_TASK: ("t-predict", ["width-and-n"], "as_source"),
     FIRST: ("t-first", ["sign-of-b"], "as_source"),
     SECOND: ("t-second", ["sign-of-b"], "new_setting"),
     THIRD: ("t-formula", ["quadratic-formula"], "as_source"),
@@ -503,6 +520,12 @@ def reply_for(learner, state):
             note="The last check of the repair.",
             repair={"number": number, "done": "taught reading Km off the x intercept; three checks",
                     "next": {"question": "A plot crosses the x axis at −0.2: what is Km?", "key": "5"}}), False
+    if "STEPS" in learner:
+        return STEPS_REPLY + block(task=STEPS_TASK), False
+    if "COMPARE" in learner:
+        return COMPARE_REPLY + block(task=COMPARE_TASK), False
+    if "PREDICT" in learner:
+        return PREDICT_REPLY + block(task=PREDICT_TASK), False
     if "CITETASK" in learner:
         return ("Take [Midterm 2023, p. 3](Study/midterm-2/papers/Midterm%202023.pdf#page=3) as it is, and read "
                 "[Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) after. "

@@ -1455,8 +1455,8 @@ fn settle(
             let lesson = runtime::lesson(&folder, Some(conversation));
             (lesson, lock(&settling.watch).seq != seq)
         };
-        let told: Mutex<Option<Option<String>>> = Mutex::new(None);
-        let read_task = |told: &Mutex<Option<Option<String>>>,
+        let told: Mutex<Option<(Option<String>, bool)>> = Mutex::new(None);
+        let read_task = |told: &Mutex<Option<(Option<String>, bool)>>,
                          lesson: &Option<Option<runtime::Lesson>>| {
             if task_of.is_none() || lock(&settling.watch).seq != seq || !live() {
                 return;
@@ -1468,9 +1468,10 @@ fn settle(
             let posed = open
                 .as_ref()
                 .is_some_and(|task| task.posed_at_ms >= sent_ms);
+            let check = open.as_ref().is_some_and(|task| task.check);
             let task = open.map(|task| task.text);
             let mut told = lock(told);
-            if told.as_ref() == Some(&task) {
+            if told.as_ref() == Some(&(task.clone(), check)) {
                 return;
             }
             if let Some((store, session, ms)) = &turn {
@@ -1482,9 +1483,10 @@ fn settle(
                     task: task.clone(),
                     posed,
                     fallback,
+                    check,
                 });
             }
-            *told = Some(task);
+            *told = Some((task, check));
         };
         let wished: Mutex<Option<bool>> = Mutex::new(None);
         let read_wish = |lesson: &Option<Option<runtime::Lesson>>| {

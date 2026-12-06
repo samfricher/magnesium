@@ -830,6 +830,7 @@ fn target_view(
                 .map(|t| json!({"question": t.question, "source": t.source, "changed": t.changed}))
                 .collect::<Vec<_>>()
         );
+        value["sureness"] = crate::record::sureness(workspace);
         let index = source_index_path(workspace.root());
         if let Ok(files) = crate::retrieval::indexed_files(&index) {
             let on_map = map

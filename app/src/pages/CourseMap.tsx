@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { detailLines, groupsOf, markCount, shortWords, stateOf, tally, testsOf, type Group } from "../courseMap";
+import { detailLines, groupsOf, markCount, shortWords, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
 import { Line } from "../surface/Rich";
 import type { CourseMap, MapItem } from "../types";
 import { materialTitle } from "../words";
@@ -124,6 +124,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
         <p className="mg-cue map-summary">
           {`${name}: ${counts.items} ${counts.items === 1 ? "idea" : "ideas"} in the material for it. `}
           {counts.passed > 0 ? `${counts.passed} passed from a blank page` : "None passed from a blank page yet"}
+          {counts.practised > 0 ? `, ${counts.practised} practised but not yet passed` : ""}
           {counts.due > 0 ? `, ${counts.due} due today` : ""}
           {counts.untouched > 0 ? `, ${counts.untouched} not started.` : "."}
         </p>
@@ -162,6 +163,22 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
                       ))}
                     </div>
                   )}
+                </div>
+              );
+            })}
+          </div>
+        </Part>
+      )}
+      {(map.sureness ?? []).length > 0 && (
+        <Part head="How sure you were" className="map-sureness">
+          <p className="mg-cue">Your own sureness on each marked part, set against the same idea asked again on a later day with no help.</p>
+          <div role="list">
+            {(map.sureness ?? []).map((row) => {
+              const { name, words } = surenessRow(row);
+              return (
+                <div key={row.said} role="listitem" className="mg-row" data-drive={`sureness-${row.said}`}>
+                  <span className="mg-row-name">{name}</span>
+                  <span className="mg-row-end">{words}</span>
                 </div>
               );
             })}

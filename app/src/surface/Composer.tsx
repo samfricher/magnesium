@@ -14,6 +14,7 @@ export type Sending = { text: string; place: Place; talk: boolean };
 
 const CONFIDENCE = ["sure", "unsure", "guess"] as const;
 type Confidence = (typeof CONFIDENCE)[number];
+const SURE_WORDS: Record<Confidence, string> = { sure: "Sure", unsure: "Unsure", guess: "Guess" };
 
 const SYMBOLS: { show: string; name: string; insert: string; tex?: boolean }[] = [
   { show: "x̄", name: "x bar", insert: "x̄" },
@@ -74,6 +75,9 @@ type Props = {
   paused: boolean;
   taskOpen: boolean;
   taskUnseen?: boolean;
+  check?: boolean;
+  peeked?: boolean;
+  ask?: { label: string; prefix: string } | null;
   placeholder?: string;
   end?: { keys: string; what: string } | null;
   toolBeside?: ReactNode;
@@ -185,8 +189,11 @@ export const Composer = memo(
         return;
       }
       const asTalk = talk || quote !== null;
-      const parts = [quote !== null ? withQuote(quote.text, text.trim()) : text.trim()];
+      const { ask, peeked } = latest.current;
+      const said = ask && typed && !asTalk && !text.trim().startsWith(ask.prefix.trim()) ? `${ask.prefix}${text.trim()}` : text.trim();
+      const parts = [quote !== null ? withQuote(quote.text, text.trim()) : said];
       if (confidence && typed && !asTalk) parts.push(`Confidence: ${confidence}`);
+      if (peeked && typed && !asTalk) parts.push("Source: peeked");
       if (files.length > 0) parts.push(attachedWords(files, place === "lesson" && taskOpen && !asTalk));
       latest.current.onSend({ text: parts.filter((part) => part !== "").join("\n\n"), place, talk: asTalk });
       setText("");
@@ -342,6 +349,7 @@ export const Composer = memo(
       if (back) box.current?.focus({ preventScroll: true });
     };
     const rest = place === "rest";
+    const taps = !rest && props.check === true && props.taskOpen && typed && quote === null;
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
       { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
@@ -412,7 +420,7 @@ export const Composer = memo(
             rows={1}
             value={text}
             spellCheck
-            placeholder={props.placeholder ?? ""}
+            placeholder={props.ask && !rest ? props.ask.label : (props.placeholder ?? "")}
             onChange={(event) => change(event.target.value)}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
@@ -424,9 +432,28 @@ export const Composer = memo(
         </div>
         {menu === "more" && <LineMenu label="More" rows={moreRows} opener={moreRef} onClose={closeMenu} />}
         {props.toolBeside}
-        {(confidence || queued) && (
+        {taps && (
+          <p className="with sure-taps" role="group" aria-label="How sure are you?" data-role="sure-taps">
+            <span className="sure-ask">How sure?</span>
+            {CONFIDENCE.map((each, at) => (
+              <button
+                key={each}
+                type="button"
+                className={`sure-tap${confidence === each ? " on" : ""}`}
+                aria-pressed={confidence === each}
+                title={`⌥${at + 1}`}
+                data-drive={`sure-${each}`}
+                onMouseDown={keep_}
+                onClick={() => setConfidence((old) => (old === each ? null : each))}
+              >
+                {SURE_WORDS[each]}
+              </button>
+            ))}
+          </p>
+        )}
+        {((confidence && !taps) || queued) && (
           <p className="with">
-            {confidence && <span className="said-sure">{confidence}</span>}
+            {confidence && !taps && <span className="said-sure">{confidence}</span>}
             {queued && <span className="queued">goes when the tutor finishes</span>}
           </p>
         )}

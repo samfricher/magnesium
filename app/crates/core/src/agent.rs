@@ -67,6 +67,8 @@ pub enum AgentEvent {
         posed: bool,
         #[serde(default)]
         fallback: bool,
+        #[serde(default)]
+        check: bool,
     },
     AnswersOnly {
         on: bool,
