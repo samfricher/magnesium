@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay } = await import("../src/next.ts");
+const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
 
 const item = (id, title, status, day = null, note = null) => ({ id, title, status, day, note });
 const session = (session, title, more = {}) => ({ session, title, opening: "", first_ms: 1, last_ms: 1, turns: 2, current: false, opened_ms: 1, ...more });
@@ -124,5 +124,18 @@ assert.equal(dueWords({ checks_due: 1, redos_due: 1 }), "1 quick check and 1 pap
 assert.equal(dueWords({ checks_due: null, redos_due: 2 }), "2 paper redos due.");
 assert.equal(dueWords({ checks_due: 0, redos_due: 0 }), null);
 assert.equal(dueWords({ checks_due: 1, redos_due: 0, sitting: { name: "Midterm 2023" } }), null, "nothing is said due while a paper runs");
+
+const unchecked = { never_passed: 12, fit: 2, cannot: ["Pooled variance", "Sign of b", "Margin of error", "Width and n", "The t test"] };
+assert.equal(
+  uncheckedWords({ unchecked, sitting: null }),
+  "12 items not yet checked on your own. At this sitting's length 2 can be before the test and 5 cannot: Pooled variance, Sign of b, Margin of error and 2 more.",
+);
+assert.equal(
+  uncheckedWords({ unchecked: { never_passed: 1, fit: 0, cannot: ["Sign of b"] }, sitting: null }),
+  "1 item not yet checked on your own. At this sitting's length 0 can be before the test and 1 cannot: Sign of b.",
+);
+assert.equal(uncheckedWords({ unchecked: null, sitting: null }), null);
+assert.equal(uncheckedWords({ unchecked: { never_passed: 3, fit: 3, cannot: [] }, sitting: null }), null, "when all fit nothing is said");
+assert.equal(uncheckedWords(null), null);
 
 console.log("next checks passed");

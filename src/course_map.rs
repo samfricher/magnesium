@@ -1317,6 +1317,8 @@ pub(crate) struct RecordTarget {
     pub(crate) next_tasks: Vec<(String, Vec<String>)>,
     pub(crate) hours: Option<f64>,
     pub(crate) cut: BTreeSet<String>,
+    pub(crate) scope: BTreeSet<String>,
+    pub(crate) shares: BTreeMap<String, f64>,
 }
 
 pub(crate) struct RecordView {
@@ -1376,6 +1378,15 @@ fn view_of(map: &Map) -> RecordView {
                         .collect()
                 })
                 .unwrap_or_default();
+            let scoped = map.in_scope(&target.slug);
+            let shares = facts::weights(map, &target.slug)
+                .into_iter()
+                .flat_map(|weight| {
+                    let mut inside = vec![weight.id.clone()];
+                    map.descendants(&weight.id, &mut inside);
+                    inside.into_iter().map(move |id| (id, weight.share))
+                })
+                .collect();
             RecordTarget {
                 slug: target.slug.clone(),
                 label: target.label.clone(),
@@ -1384,7 +1395,9 @@ fn view_of(map: &Map) -> RecordView {
                 next_minutes: next.and_then(|b| b.minutes),
                 next_tasks,
                 hours: target.hours,
-                cut: map.in_scope(&target.slug).cut.into_iter().collect(),
+                cut: scoped.cut.into_iter().collect(),
+                scope: scoped.items.into_iter().collect(),
+                shares,
             }
         })
         .collect();

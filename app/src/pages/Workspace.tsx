@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { fileStatus, latestItem } from "../courseMap";
 import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
-import { checksAlone, dueWords, namedSessions, nextOf, openedDay, startsWithWords, planDay } from "../next";
+import { checksAlone, dueWords, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
 import { Line } from "../surface/Rich";
@@ -440,6 +440,7 @@ export function WorkspacePage(props: Props) {
   const said = startsWithWords(home) ?? dueWords(home);
   const alone = checksAlone(home);
   const checksDue = alone > 0;
+  const unchecked = uncheckedWords(home);
   const startNext = () => (carried ? props.onOpenSession(folder, carried.info.session, carried.title) : props.onStartSession(folder));
   const step = current ? items.indexOf(current) + 1 : 0;
   const planned = current ? planDay(current.day) : "";
@@ -523,6 +524,11 @@ export function WorkspacePage(props: Props) {
             )}
             {(current || items.length > 0 || said) && (
               <Cue lead={current ? `Step ${step} of ${items.length}.` : items.length > 0 ? "Everything on the plan is done." : ""} said={said} last={current ? last : null} />
+            )}
+            {unchecked && (
+              <p className="mg-cue mg-unchecked" data-drive="unchecked">
+                {unchecked}
+              </p>
             )}
             <p className="mg-controls">
               <button className="mg-start" tabIndex={-1} onClick={current ? startNext : () => props.onNewSession(folder)}>

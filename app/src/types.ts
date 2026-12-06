@@ -29,6 +29,7 @@ export type Home = {
   last: Last | null;
   checks_due: number | null;
   checks_alone?: number | null;
+  unchecked?: { never_passed: number; fit: number; cannot: string[] } | null;
   redos_due: number;
   opening: { checks: number; redos: number } | null;
   first_check?: string | null;

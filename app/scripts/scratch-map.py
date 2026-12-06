@@ -143,6 +143,15 @@ DAYS_AGO = {
         ("When x-bar is normal", "right", "as_source", "none", "sure", None)],
 }
 
+CRAM = os.environ.get("SCRATCH_CRAM") == "1"
+if CRAM:
+    DAYS_AGO[1] += [("Null and alternative hypotheses", "wrong", "as_source", "none", "unsure", "swapped the two hypotheses"),
+                    ("The sampling distribution of a mean", "partly", "as_source", "none", "unsure", "gave the spread of the data"),
+                    ("Exercise 6.18", "wrong", "as_source", "none", "guess", None),
+                    ("The t statistic and its degrees of freedom", "wrong", "as_source", "none", "unsure", "used n, not n minus 1"),
+                    ("P-values", "partly", "as_source", "none", "unsure", "read it as the chance the null is true"),
+                    ("Type I and type II errors", "wrong", "as_source", "none", "guess", None)]
+
 TEST = ("Quiz 2", 7, [("Standard error of a mean", "right", None),
                       ("The central limit theorem", "wrong", "used n instead of the square root of n"),
                       ("Margin of error", "partly", "right method, wrong t*")])
@@ -184,7 +193,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         for p in paths:
             for item in (await call(client, "course_map", {"action": "read", "file": p})).get("items", []):
                 ids[item["title"]] = item["id"]
-        at = (date.today() + timedelta(days=10)).isoformat() + " 10:00"
+        at = (date.today() + timedelta(days=1 if CRAM else 10)).isoformat() + " 10:00"
         blocks = [
             ("Sampling distributions", ["week5-sampling.1"], ["Standard error of a mean", "The central limit theorem"], 60, 2),
             ("Confidence intervals", ["week6-intervals.1", "exercises-week6.1"], ["Exercise 6.12", "Exercise 6.18"], 75, None),
@@ -194,7 +203,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         await call(client, "course_map", {
             "action": "write", "target": TARGET,
             "facts": {"label": "Midterm 2", "at": at, "length_minutes": 75, "aids": "one page of notes, a calculator",
-                      "hours": 9, "hours_said": "about nine hours"},
+                      "hours": 1 if CRAM else 9, "hours_said": "about an hour" if CRAM else "about nine hours"},
             "items": [{"id": ids["Exercise 6.12"], "kind": "exercise"}, {"id": ids["Exercise 6.18"], "kind": "exercise"},
                       {"kind": "task", "title": "Midterm 2023, timed", "ref": "midterm-2023"}],
             "links": [{"item": ids[item], "uses": [ids[u] for u in uses]} for item, uses in USES.items()],
