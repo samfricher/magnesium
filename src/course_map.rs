@@ -691,7 +691,7 @@ fn target_view(
                 "count": left.len(),
                 "exercises": left.iter().take(listed).map(|id| item_line(map, evidence, id)).collect::<Vec<_>>(),
                 "drills_set": drills,
-                "note": "Listed exercises in scope that no block sets and no listed exercise or past question carries. The instructor's listed exercises come before your own drills: set each one, in a drill's place when time is short, or cut it by name. A drill takes a block's minutes only once listed_not_set is absent.",
+                "note": "Listed exercises in scope that no block sets and no listed exercise or past question carries. The instructor's listed exercises come before your own drills: set each one, in a drill's place when time is short. One whose method a listed exercise or past question that a block sets already asks goes in carried, with that task as by, not in cuts. Cut by name only one that nothing set asks. A drill takes a block's minutes only once listed_not_set is absent.",
             });
         }
     }
