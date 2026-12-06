@@ -195,7 +195,6 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
 pub struct RecordChecks {
     pub due: u32,
     pub sitting: u32,
-    pub first: Option<String>,
 }
 
 pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
@@ -210,22 +209,10 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         .filter(|item| item["on_list"] == true)
         .filter(|item| item["due"].as_str().is_some_and(|day| day <= today))
         .count();
-    let checks: Vec<&str> = value["sitting"]["checks"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let first = checks.first().and_then(|id| {
-        items
-            .iter()
-            .find(|item| item["item"].as_str() == Some(*id))
-            .map(|item| item["title"].as_str().unwrap_or(id).to_owned())
-    });
+    let sitting = value["sitting"]["checks"].as_array().map_or(0, Vec::len);
     Some(RecordChecks {
         due: u32::try_from(due).unwrap_or(u32::MAX),
-        sitting: u32::try_from(checks.len()).unwrap_or(u32::MAX),
-        first,
+        sitting: u32::try_from(sitting).unwrap_or(u32::MAX),
     })
 }
 
@@ -540,11 +527,7 @@ mod tests {
         .to_string();
         assert_eq!(
             record_checks_from(&printed),
-            Some(RecordChecks {
-                due: 2,
-                sitting: 2,
-                first: Some("drill two".into())
-            })
+            Some(RecordChecks { due: 2, sitting: 2 })
         );
         assert_eq!(record_checks_from("{\"record\": \"none\"}"), None);
         assert_eq!(record_checks_from("not json"), None);

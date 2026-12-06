@@ -399,10 +399,7 @@ fn fill_home(read: &mut Folder, folder: &Path, store: &Store) {
             home.redos_due,
             Local::now().timestamp_millis(),
         );
-        home.first_check = home
-            .opening
-            .filter(|opening| opening.checks > 0)
-            .and(checks.first);
+        home.first_check = None;
         home.first_check_id = None;
         home.posed_check = None;
     }

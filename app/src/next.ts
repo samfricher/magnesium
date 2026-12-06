@@ -71,17 +71,9 @@ export function firstQuestion(
 }
 
 export function latestSkill(rows: Row[], marks: Mark[]): string | null {
-  const byId = new Map(marks.map((mark) => [mark.id, mark]));
-  let best: string | null = null;
-  let at = "";
-  for (const row of rows) {
-    const mark = row.last_answer ? byId.get(row.last_answer) : undefined;
-    if (mark && mark.at > at) {
-      at = mark.at;
-      best = row.name;
-    }
-  }
-  return best;
+  const latest = marks.reduce<Mark | null>((best, mark) => (best && best.at >= mark.at ? best : mark), null);
+  if (!latest) return null;
+  return rows.find((row) => row.last_answer === latest.id)?.name ?? (latest.label.trim() || null);
 }
 
 export function openedDay(ms: number | null | undefined, now = new Date()): string {

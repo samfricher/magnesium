@@ -104,6 +104,7 @@ const row = (name, last) => ({ dots: [0, 0, 0], name, what: "", note: "", due: f
 const mark = (id, at) => ({ id, at, label: "", mark: "right", help: "none", cold: true, paper: null });
 assert.equal(latestSkill([row("pooled variance", "a"), row("margin of error", "b")], [mark("a", "2026-11-16 09:00"), mark("b", "2026-11-17 08:00")]), "margin of error");
 assert.equal(latestSkill([row("pooled variance", null)], []), null);
+assert.equal(latestSkill([row("interval width", "a")], [mark("a", "2026-10-29 09:00"), { ...mark("41:week6.clt", "2026-12-05 10:00"), label: "The central limit theorem" }]), "The central limit theorem");
 
 const day = new Date(2026, 10, 17, 12);
 const at = (daysAgo) => new Date(2026, 10, 17 - daysAgo, 9).getTime();
