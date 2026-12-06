@@ -280,6 +280,23 @@ def fill_past(course: Path, ids: dict):
     db.close()
 
 
+def fill_earlier(course: Path):
+    db = sqlite3.connect(course / ".magnesium" / "state.sqlite")
+    rows = [
+        (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure"),
+        (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure"),
+        (38, "interval width", "Why does a larger sample give a narrower interval?", "Quiz 2", "3", "wrong", "guess"),
+    ]
+    for n, (ago, label, question, paper, paper_question, mark, sure) in enumerate(rows, 1):
+        at = local_ms(ago, 30)
+        db.execute(
+            "INSERT INTO attempts(attempt_id, observation_id, response_event_id, question, paper, paper_question, label, label_key,"
+            " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,0,?,?)",
+            (f"a-earlier-{n}", f"o-earlier-{n}", f"e-earlier-{n}", question, paper, paper_question, label, label.lower(), mark, sure, at, at))
+    db.commit()
+    db.close()
+
+
 def main(root: Path):
     course = root / "Intro-Statistics"
     runtime = root / "magnesium"
@@ -287,6 +304,7 @@ def main(root: Path):
         (course / "Study" / "materials" / name).write_text(text)
     ids = asyncio.run(build_map(course, runtime))
     fill_past(course, ids)
+    fill_earlier(course)
     print(course)
 
 

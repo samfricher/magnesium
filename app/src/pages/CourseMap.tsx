@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { detailLines, groupsOf, markCount, shortWords, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
+import { detailLines, earlierGroups, earlierGroupWords, earlierWords, groupsOf, markCount, shortWords, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
 import { Line } from "../surface/Rich";
 import type { CourseMap, MapItem } from "../types";
 import { materialTitle } from "../words";
@@ -111,6 +111,7 @@ function Outline({ groups, byId, open, onPick, onRead }: { groups: Group[]; byId
 export function CourseMapParts({ map, onTarget, onRead }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState<string | null>(null);
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const byId = useMemo(() => new Map(map.items.map((item) => [item.id, item])), [map]);
   const groups = useMemo(() => groupsOf(map), [map]);
   const counts = useMemo(() => tally(map), [map]);
@@ -183,6 +184,29 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
               );
             })}
           </div>
+        </Part>
+      )}
+      {map.earlier && map.earlier.total > 0 && (
+        <Part head="Earlier answers" className="map-earlier">
+          <p className="mg-cue">{earlierWords(map.earlier)}</p>
+          {map.earlier.unsorted.length > 0 && (
+            <div role="list">
+              <button className="mg-row mg-hit" data-drive="map-earlier" aria-expanded={earlierOpen} onClick={() => setEarlierOpen((open) => !open)}>
+                <span className="mg-row-name">Not sorted onto the map</span>
+                <span className="mg-row-end">{map.earlier.unsorted.length}</span>
+              </button>
+              {earlierOpen && (
+                <div className="map-detail">
+                  {earlierGroups(map.earlier.unsorted).map((group) => (
+                    <p key={group.label} className="map-fact">
+                      <Line text={group.last.paper ? `${group.last.paper}${group.last.paper_question ? ` Q${group.last.paper_question}` : ""}: ${group.last.question}` : group.last.question} />
+                      <span className="map-cut-why">{earlierGroupWords(group)}</span>
+                    </p>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </Part>
       )}
       {map.cuts.length > 0 && (

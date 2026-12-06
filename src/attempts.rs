@@ -3,6 +3,7 @@ use crate::workspace::{Workspace, reject_symlink_components};
 use chrono::{Local, TimeZone};
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
@@ -38,7 +39,7 @@ pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
         .collect()
 }
 
-fn local_time(ms: i64) -> String {
+pub(crate) fn local_time(ms: i64) -> String {
     Local
         .timestamp_millis_opt(ms)
         .single()
@@ -74,13 +75,13 @@ fn render(attempts: &[Value]) -> String {
                 number(&a["out_of"])
             ),
         };
-        let question = match a["paper"].as_str() {
-            Some(paper) => format!(
-                "{paper} Q{}: {}",
-                a["paper_question"].as_str().unwrap_or(""),
+        let question = match (a["paper"].as_str(), a["paper_question"].as_str()) {
+            (Some(paper), Some(number)) if !number.is_empty() => format!(
+                "{paper} Q{number}: {}",
                 a["question"].as_str().unwrap_or("")
             ),
-            None => a["question"].as_str().unwrap_or("").to_owned(),
+            (Some(paper), _) => format!("{paper}: {}", a["question"].as_str().unwrap_or("")),
+            (None, _) => a["question"].as_str().unwrap_or("").to_owned(),
         };
         let mut facts = vec![
             mark,
@@ -95,6 +96,12 @@ fn render(attempts: &[Value]) -> String {
         ];
         if let Some(seconds) = a["seconds"].as_i64() {
             facts.push(format!("{seconds} s"));
+        }
+        if let Some(outcome) = a["outcome"].as_str() {
+            facts.push(match a["pass"].as_u64() {
+                Some(day) => format!("{outcome}, day {day} of 3"),
+                None => outcome.to_owned(),
+            });
         }
         if let Some(kind) = a["kind"].as_str() {
             facts.push(match a["no_start"] == true {
@@ -113,18 +120,79 @@ fn render(attempts: &[Value]) -> String {
     text
 }
 
+fn plain(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn placed(label: &str, items: &BTreeMap<String, String>) -> Option<String> {
+    let wanted = plain(label);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut found = items
+        .iter()
+        .filter(|(id, title)| id.as_str() == label.trim() || plain(title) == wanted)
+        .map(|(id, _)| id.clone());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+pub(crate) fn earlier(
+    workspace: &Workspace,
+    skip: &BTreeSet<String>,
+) -> Result<Vec<Value>, String> {
+    let path = workspace.store_path();
+    reject_symlink_components(&path, workspace.control()).map_err(|e| e.to_string())?;
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Vec::new());
+    }
+    let id = workspace.id().map_err(|e| e.to_string())?;
+    let store = LearnerStore::open(&path, &id).map_err(|e| e.to_string())?;
+    let items = crate::course_map::record_view(workspace)
+        .map(|view| view.items)
+        .unwrap_or_default();
+    Ok(list(store.connection())
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|row| {
+            row["response_event_id"]
+                .as_str()
+                .is_none_or(|event| !skip.contains(event))
+        })
+        .map(|mut row| {
+            row["from"] = json!("earlier");
+            row["item"] = json!(placed(row["label"].as_str().unwrap_or(""), &items));
+            row
+        })
+        .collect())
+}
+
 fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let id = workspace.id().map_err(|e| e.to_string())?;
-    reject_symlink_components(&workspace.store_path(), workspace.control())
-        .map_err(|e| e.to_string())?;
-    let store = LearnerStore::open(&workspace.store_path(), &id).map_err(|e| e.to_string())?;
-    list(store.connection())
-        .map(Some)
-        .map_err(|e| e.to_string())
+    let now_ms = crate::learner::store::now_ms();
+    let record = crate::record::answer_rows(&workspace, now_ms)?;
+    let skip = record
+        .as_ref()
+        .map(|r| r.learner_events.clone())
+        .unwrap_or_default();
+    let mut rows = earlier(&workspace, &skip)?;
+    if let Some(record) = record {
+        rows.extend(record.rows);
+    }
+    rows.sort_by(|a, b| {
+        a["answered_at"]
+            .as_str()
+            .cmp(&b["answered_at"].as_str())
+            .then((a["from"] == "record").cmp(&(b["from"] == "record")))
+    });
+    Ok(Some(rows))
 }
 
 pub(crate) fn print_attempts(as_json: bool) -> ExitCode {

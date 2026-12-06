@@ -389,6 +389,20 @@ fn fill_home(read: &mut Folder, folder: &Path, store: &Store) {
     home.can_count_today = record
         .as_ref()
         .and_then(|record| can_count_today(record, today()));
+    if let Some(checks) = runtime::record_checks(folder) {
+        home.checks_due = Some(checks.due);
+        home.can_count_today = Some(checks.due);
+        home.checks_alone = Some(checks.sitting);
+        home.opening = peek::opening(
+            &root,
+            checks.sitting,
+            home.redos_due,
+            Local::now().timestamp_millis(),
+        );
+        home.first_check = None;
+        home.first_check_id = None;
+        home.posed_check = None;
+    }
 
     home.last = sessions.first().and_then(|session| {
         let stopped_day = remembered

@@ -24,6 +24,7 @@ enum Kind {
 struct Event {
     at: i64,
     turn: i64,
+    answer: i64,
     day: NaiveDate,
     kind: Kind,
     new_setting: bool,
@@ -110,7 +111,7 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, today: NaiveDate) -> Optio
 fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(
-        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no
+        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.turn_no, a.answer_no",
     ) else {
@@ -127,9 +128,10 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             r.get::<_, String>(6)?,
             r.get::<_, i64>(7)?,
             r.get::<_, i64>(8)?,
+            r.get::<_, i64>(9)?,
         ))
     });
-    for (item, kind, mark, outcome, posed, help, day, at, turn) in
+    for (item, kind, mark, outcome, posed, help, day, at, turn, answer) in
         rows.into_iter().flatten().flatten()
     {
         let Some(day) = day_of(&day) else { continue };
@@ -149,6 +151,7 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
         out.entry(item).or_default().push(Event {
             at,
             turn,
+            answer,
             day,
             kind,
             new_setting,
@@ -157,6 +160,31 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     }
     for list in out.values_mut() {
         list.sort_by_key(|e| (e.at, e.turn, e.kind == Kind::Reset));
+    }
+    out
+}
+
+pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, String), usize> {
+    let mut out = BTreeMap::new();
+    for (item, list) in events(conn, now_ms) {
+        let mut days: Vec<NaiveDate> = Vec::new();
+        let mut joined = false;
+        for event in &list {
+            match event.kind {
+                Kind::Pass if joined => {
+                    if !days.contains(&event.day) {
+                        days.push(event.day);
+                    }
+                    out.insert((event.answer, item.clone()), days.len());
+                }
+                Kind::Pass => {}
+                Kind::Reset => {
+                    joined = true;
+                    days.clear();
+                }
+                Kind::Neutral => joined = true,
+            }
+        }
     }
     out
 }

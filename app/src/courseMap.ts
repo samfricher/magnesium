@@ -1,4 +1,4 @@
-import type { CourseMap, MapEvidence, MapItem, Sureness } from "./types";
+import type { CourseMap, EarlierRow, MapEvidence, MapItem, Sureness } from "./types";
 
 export type ItemState = "cut" | "aside" | "passed" | "awaiting" | "practised" | "missed" | "test" | "shown" | "new";
 
@@ -183,4 +183,33 @@ export function surenessRow(row: Sureness): { name: string; words: string } {
   const then = `${row.right} of ${row.parts} right then`;
   const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
   return { name: SAID[row.said], words: `${then}; ${later}` };
+}
+
+export function earlierWords(earlier: { total: number; placed: number; unsorted: unknown[] }): string {
+  const answers = (n: number) => `${n} ${n === 1 ? "answer" : "answers"}`;
+  const placed = earlier.placed === 0 ? (earlier.total === 1 ? "it names no idea on this map yet" : "none names an idea on this map yet") : earlier.placed === earlier.total ? (earlier.total === 1 ? "it names an idea on this map" : "each names an idea on this map") : `${earlier.placed} ${earlier.placed === 1 ? "names" : "name"} an idea on this map`;
+  const one = earlier.total === 1;
+  return `${answers(earlier.total)} from before this record, kept as ${one ? "it was" : "they were"}: ${placed}. ${one ? "It counts" : "They count"} toward no pass.`;
+}
+
+export type EarlierGroup = { label: string; count: number; last: EarlierRow };
+
+export function earlierGroups(rows: EarlierRow[]): EarlierGroup[] {
+  const groups = new Map<string, EarlierGroup>();
+  for (const row of rows) {
+    const key = row.label.trim().toLowerCase();
+    const found = groups.get(key);
+    if (!found) groups.set(key, { label: row.label, count: 1, last: row });
+    else {
+      found.count += 1;
+      if (row.at >= found.last.at) found.last = row;
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.last.at.localeCompare(a.last.at) || a.label.localeCompare(b.label));
+}
+
+export function earlierGroupWords(group: EarlierGroup): string {
+  const mark = group.last.mark === "partly" ? "partly right" : group.last.mark === "wrong" ? "not right" : group.last.mark;
+  const answers = group.count === 1 ? "1 answer" : `${group.count} answers`;
+  return `${group.label}: ${answers}, the last ${mark} on ${group.last.at.slice(0, 10)}`;
 }

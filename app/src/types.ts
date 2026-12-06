@@ -404,6 +404,11 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: MapTarget[];
   sureness?: Sureness[];
+  earlier?: Earlier | null;
 };
+
+export type EarlierRow = { question: string; label: string; mark: string; at: string; paper: string | null; paper_question: string | null };
+
+export type Earlier = { total: number; placed: number; unsorted: EarlierRow[] };
 
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };
