@@ -10,6 +10,7 @@ use super::coordinator::{
     CoordinatorBudget, ReconciliationOutcome, extract_for_search,
     prepare_source_query_with_allowlist_and_cancellation,
 };
+use super::manifest::status::scan_position;
 use super::manifest::{IndexingProgress, PendingSource, indexing_progress};
 use super::{ManifestError, OperationCancellation};
 use crate::request::enter_request_cancellation;
@@ -205,6 +206,41 @@ pub(crate) fn index_folder(
     }
 }
 
+pub(super) fn full_scan(
+    workspace_root: &Path,
+    cancellation: &OperationCancellation,
+    skipped: &mut Skipped,
+) -> Result<bool, ManifestError> {
+    let Some(_lock) = indexer_lock(workspace_root) else {
+        return Ok(false);
+    };
+    let index_path = crate::workspace::source_index_path(workspace_root);
+    let (completed, scanning) = scan_position(&index_path)?;
+    let wanted = completed + 1 + i64::from(scanning);
+    for _ in 0..=usize::from(scanning) {
+        catch_up(workspace_root, cancellation, skipped, true)?;
+        let (completed, scanning) = scan_position(&index_path)?;
+        if completed >= wanted && !scanning {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(crate) fn start(workspace_root: &Path) {
+    if workers()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .stopped
+        .load(Ordering::Relaxed)
+    {
+        return;
+    }
+    if !super::watch::start(workspace_root) {
+        schedule(workspace_root, true);
+    }
+}
+
 pub(crate) fn schedule(workspace_root: &Path, rescan: bool) {
     let mut workers = workers().lock().unwrap_or_else(PoisonError::into_inner);
     if workers.stopped.load(Ordering::Relaxed)
@@ -243,10 +279,13 @@ pub(crate) fn shutdown() {
         workers.stopped.store(true, Ordering::Relaxed);
         std::mem::take(&mut workers.running)
     };
+    let watching = super::watch::stop_all();
     let deadline = Instant::now() + SHUTDOWN_WAIT;
-    for worker in running.into_values() {
-        while !worker.is_finished() && Instant::now() < deadline {
-            thread::sleep(SHUTDOWN_POLL);
-        }
+    let finished = || {
+        running.values().all(JoinHandle::is_finished)
+            && watching.iter().all(JoinHandle::is_finished)
+    };
+    while !finished() && Instant::now() < deadline {
+        thread::sleep(SHUTDOWN_POLL);
     }
 }
