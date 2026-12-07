@@ -210,21 +210,28 @@ pub(super) fn full_scan(
     workspace_root: &Path,
     cancellation: &OperationCancellation,
     skipped: &mut Skipped,
+    watched_from: Option<(i64, bool)>,
 ) -> Result<bool, ManifestError> {
     let Some(_lock) = indexer_lock(workspace_root) else {
         return Ok(false);
     };
     let index_path = crate::workspace::source_index_path(workspace_root);
-    let (completed, scanning) = scan_position(&index_path)?;
+    let (completed, scanning) = match watched_from {
+        Some(position) => position,
+        None => scan_position(&index_path)?,
+    };
     let wanted = completed + 1 + i64::from(scanning);
-    for _ in 0..=usize::from(scanning) {
-        catch_up(workspace_root, cancellation, skipped, true)?;
-        let (completed, scanning) = scan_position(&index_path)?;
-        if completed >= wanted && !scanning {
+    let reached = |index_path: &Path| -> Result<bool, ManifestError> {
+        let (completed, scanning) = scan_position(index_path)?;
+        Ok(completed >= wanted && !scanning)
+    };
+    for _ in 0..2 {
+        if reached(&index_path)? {
             return Ok(true);
         }
+        catch_up(workspace_root, cancellation, skipped, true)?;
     }
-    Ok(false)
+    reached(&index_path)
 }
 
 pub(crate) fn start(workspace_root: &Path) {

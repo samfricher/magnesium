@@ -84,6 +84,7 @@ struct State {
     retry_at: Option<Instant>,
     live: bool,
     synced: bool,
+    watched_from: Option<(i64, bool)>,
     #[cfg(test)]
     observed: Observed,
 }
@@ -165,6 +166,7 @@ impl Shared {
         if rescan {
             state.rescan = true;
             state.synced = false;
+            state.watched_from = None;
         }
         drop(state);
         self.wake.notify_all();
@@ -225,7 +227,16 @@ impl Shared {
         self.change(|state| {
             state.rescan = true;
             state.synced = false;
+            state.watched_from = None;
             state.retry_at = wait.map(|wait| Instant::now() + wait);
+        });
+    }
+
+    fn scan_again_after(&self, wait: Duration) {
+        self.change(|state| {
+            state.rescan = true;
+            state.synced = false;
+            state.retry_at = Some(Instant::now() + wait);
         });
     }
 }
@@ -251,22 +262,26 @@ fn work(shared: Arc<Shared>, root: PathBuf) {
     loop {
         match shared.next() {
             Job::Stop => return,
-            Job::Scan => match full_scan(&root, &cancellation, &mut skipped) {
-                Ok(true) => {
-                    retry = FIRST_RETRY;
-                    shared.change(|state| {
-                        state.synced = !state.rescan;
-                        #[cfg(test)]
-                        {
-                            state.observed.scans += 1;
-                        }
-                    });
+            Job::Scan => {
+                let watched_from = shared.state().watched_from;
+                match full_scan(&root, &cancellation, &mut skipped, watched_from) {
+                    Ok(true) => {
+                        retry = FIRST_RETRY;
+                        shared.change(|state| {
+                            state.synced = !state.rescan;
+                            state.watched_from = None;
+                            #[cfg(test)]
+                            {
+                                state.observed.scans += 1;
+                            }
+                        });
+                    }
+                    Ok(false) | Err(_) => {
+                        shared.scan_again_after(retry);
+                        retry = (retry * 2).min(LAST_RETRY);
+                    }
                 }
-                Ok(false) | Err(_) => {
-                    shared.rescan_after(Some(retry));
-                    retry = (retry * 2).min(LAST_RETRY);
-                }
-            },
+            }
             Job::Apply(batch, closed_at) => {
                 match apply_changed_paths(&root, &index_path, &batch, &cancellation) {
                     Ok(false) => {}
@@ -342,6 +357,8 @@ pub(crate) fn start(workspace_root: &Path) -> bool {
     if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
         return false;
     }
+    shared.state().watched_from =
+        super::manifest::status::scan_position(&crate::workspace::source_index_path(&root)).ok();
     let spawned = thread::Builder::new()
         .name("magnesium-watch".to_owned())
         .spawn({
