@@ -182,7 +182,7 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
     parts.join("; ")
 }
 
-fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<String> {
+pub(crate) fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<String> {
     let turns = rows(
         conn,
         "SELECT t.at_ms, t.message FROM turn_kinds t

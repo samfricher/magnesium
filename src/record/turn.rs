@@ -1017,7 +1017,7 @@ const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event
   WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
     AND reply_event IS NULL AND learner_reported = 0";
 
-fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
+pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
     conn.query_row(UNSENT, [thread], |r| {
         Ok(Unsent {
             turn_no: r.get(0)?,

@@ -2734,3 +2734,152 @@ fn a_check_for_the_fit_is_an_unaided_answer_on_a_later_day_than_the_one_before()
     assert_eq!(shown["spacing"]["fit"]["checks"], 2);
     assert_eq!(shown["spacing"]["fit"]["checks_needed"], 500);
 }
+
+fn at_clock(day: u32, hour: u32, minute: u32) -> i64 {
+    chrono::Local
+        .with_ymd_and_hms(2026, 12, day, hour, minute, 0)
+        .unwrap()
+        .timestamp_millis()
+}
+
+fn cold(item: &str) -> Value {
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}]})
+}
+
+#[test]
+fn an_answer_just_after_midnight_to_what_was_shown_just_before_it_is_practice() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), at_clock(10, 23, 55));
+    let answered = say(&mut conn, 2, cold("a"), at_clock(11, 0, 5));
+    assert_eq!(outcome(&answered, "a"), "practised");
+    assert_eq!(
+        why(&answered, "a"),
+        "shown or asked earlier today, at 23:55: it can count from 05:55"
+    );
+    let early = say(&mut conn, 3, cold("a"), at_clock(11, 5, 0));
+    assert_eq!(outcome(&early, "a"), "practised");
+    assert_eq!(
+        why(&early, "a"),
+        "shown or asked at 00:05, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 06:05"
+    );
+    let same_day = say(&mut conn, 4, cold("a"), at_clock(11, 12, 10));
+    assert_eq!(outcome(&same_day, "a"), "practised");
+    let next = say(&mut conn, 5, cold("a"), at_clock(12, 9, 0));
+    assert_eq!(outcome(&next, "a"), "pass");
+    let mut slept = store::in_memory().unwrap();
+    say(&mut slept, 1, set("b", "d1"), at_clock(10, 23, 55));
+    say(&mut slept, 2, cold("b"), at_clock(11, 0, 5));
+    let morning = say(&mut slept, 3, cold("b"), at_clock(11, 6, 10));
+    assert_eq!(outcome(&morning, "b"), "pass");
+}
+
+#[test]
+fn an_answer_before_four_in_the_morning_belongs_to_the_night_it_follows() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), at_clock(11, 1, 30));
+    let same_night = say(&mut conn, 2, cold("a"), at_clock(11, 3, 30));
+    assert_eq!(outcome(&same_night, "a"), "practised");
+    assert!(
+        why(&same_night, "a").starts_with("shown or asked earlier today, at 01:30"),
+        "{}",
+        why(&same_night, "a")
+    );
+    let mut fresh = store::in_memory().unwrap();
+    say(&mut fresh, 1, set("b", "d1"), at_clock(11, 1, 30));
+    let new_day_too_soon = say(&mut fresh, 2, cold("b"), at_clock(11, 4, 30));
+    assert_eq!(outcome(&new_day_too_soon, "b"), "practised");
+    assert_eq!(
+        why(&new_day_too_soon, "b"),
+        "shown or asked at 01:30, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 07:30"
+    );
+    let mut slept = store::in_memory().unwrap();
+    say(&mut slept, 1, set("c", "d1"), at_clock(10, 23, 55));
+    let morning = say(&mut slept, 2, cold("c"), at_clock(11, 8, 0));
+    assert_eq!(outcome(&morning, "c"), "pass");
+}
+
+#[test]
+fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() {
+    let mut conn = store::in_memory().unwrap();
+    say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        noon(),
+    );
+    assert_eq!(
+        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
+        Some("this sitting: 1 turn over 0 min")
+    );
+    let amended: TurnRequest =
+        serde_json::from_value(json!({"message": "explain", "reply": {"explained": ["a"]}}))
+            .unwrap();
+    let unsent = turn::unsent_turn(&conn, "claude:lesson").unwrap().unwrap();
+    turn::write(
+        &mut conn,
+        "claude:lesson",
+        &amended,
+        Row::Unsent(unsent),
+        turn::Said::default(),
+        noon() + MINUTE,
+    )
+    .unwrap();
+    assert_eq!(
+        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
+        Some("this sitting: 1 turn over 0 min, 1 explanation asked for")
+    );
+    let kinds: Vec<(String, String)> = conn
+        .prepare("SELECT t.message, k.message FROM turns t JOIN turn_kinds k USING (turn_no)")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(kinds, [("talk".to_owned(), "explain".to_owned())]);
+}
+
+#[test]
+fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wait() {
+    let folder = std::env::temp_dir().join(format!(
+        "magnesium-record-{}",
+        crate::workspace::os_random_hex(16).unwrap()
+    ));
+    std::fs::create_dir(&folder).unwrap();
+    let conn =
+        store::brought_up_to_date(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
+    let text = |pragma: &str| -> String {
+        conn.query_row(&format!("PRAGMA {pragma}"), [], |r| {
+            r.get::<_, rusqlite::types::Value>(0)
+        })
+        .map(|value| match value {
+            rusqlite::types::Value::Integer(n) => n.to_string(),
+            rusqlite::types::Value::Text(text) => text,
+            other => format!("{other:?}"),
+        })
+        .unwrap()
+    };
+    assert_eq!(text("journal_mode"), "wal");
+    assert_eq!(text("foreign_keys"), "1");
+    assert_eq!(text("busy_timeout"), "5000");
+    assert_eq!(text("temp_store"), "2");
+    assert_eq!(
+        text("synchronous"),
+        if crate::workspace::syncs_to_disk() {
+            "1"
+        } else {
+            "0"
+        }
+    );
+    for table in ["item_state_proj", "calibration_proj"] {
+        let strict: i64 = conn
+            .query_row(
+                "SELECT strict FROM pragma_table_list WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(strict, 1, "{table}");
+    }
+    drop(conn);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

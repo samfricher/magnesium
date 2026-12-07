@@ -11,6 +11,8 @@ mod turn;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
