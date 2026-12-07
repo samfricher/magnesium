@@ -2130,6 +2130,88 @@ fn the_schedule_says_whether_the_next_message_begins_a_sitting() {
     );
 }
 
+fn own_ids() -> turn::Said {
+    turn::Said {
+        own_ids: true,
+        ..Default::default()
+    }
+}
+
+fn explained_beside(explained: &str, item: &str, task: &str) -> Value {
+    json!({"message": "explain", "reply": {"explained": [explained], "task": {"ref": task, "items": [item], "posed": "new_setting"}}})
+}
+
+fn why(committed: &Committed, item: &str) -> String {
+    committed.answers[0]
+        .marks
+        .iter()
+        .find(|(i, _, _)| i == item)
+        .map(|(_, _, o)| o.why.clone())
+        .unwrap()
+}
+
+#[test]
+fn with_no_course_map_an_id_first_named_beside_another_ids_explanation_is_practice_that_day() {
+    let mut conn = store::in_memory().unwrap();
+    say_as(
+        &mut conn,
+        1,
+        explained_beside("scaling", "a-x-plus-b", "d1"),
+        own_ids(),
+        noon(),
+    );
+    let answered = say_as(
+        &mut conn,
+        2,
+        right("a-x-plus-b"),
+        own_ids(),
+        noon() + 5 * MINUTE,
+    );
+    assert_eq!(outcome(&answered, "a-x-plus-b"), "practised");
+    let said = why(&answered, "a-x-plus-b");
+    assert!(
+        said.contains("scaling") && said.contains("no course map"),
+        "{said}"
+    );
+}
+
+#[test]
+fn the_same_reply_on_a_course_map_or_on_a_later_day_or_for_an_id_named_before_still_earns_a_pass() {
+    let mut mapped = store::in_memory().unwrap();
+    say(
+        &mut mapped,
+        1,
+        explained_beside("scaling", "a-x-plus-b", "d1"),
+        noon(),
+    );
+    let answered = say(&mut mapped, 2, right("a-x-plus-b"), noon() + 5 * MINUTE);
+    assert_eq!(outcome(&answered, "a-x-plus-b"), "pass");
+
+    let mut later = store::in_memory().unwrap();
+    say_as(
+        &mut later,
+        1,
+        explained_beside("scaling", "a-x-plus-b", "d1"),
+        own_ids(),
+        noon(),
+    );
+    let answered = say_as(&mut later, 2, right("a-x-plus-b"), own_ids(), noon() + DAY);
+    assert_eq!(outcome(&answered, "a-x-plus-b"), "pass");
+
+    let mut known = store::in_memory().unwrap();
+    say_as(&mut known, 1, task_only("b", "d0"), own_ids(), noon() - DAY);
+    say_as(&mut known, 2, wrong("b"), own_ids(), noon() - DAY + MINUTE);
+    say_as(
+        &mut known,
+        3,
+        explained_beside("scaling", "b", "d1"),
+        own_ids(),
+        noon(),
+    );
+    let answered = say_as(&mut known, 4, right("b"), own_ids(), noon() + 5 * MINUTE);
+    assert_eq!(outcome(&answered, "b"), "pass");
+}
+
 fn recorded(conn: &Connection, committed: &Committed, request: Value, at: i64) -> String {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
     let result = super::facts::result(conn, None, committed, &request, at);
