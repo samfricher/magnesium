@@ -1975,6 +1975,13 @@ pub(crate) fn commit(
             )),
         }
     }
+    if request.end_sitting && super::fit::due(&conn, now_ms) {
+        if let Err(error) = super::fit::run(&mut conn, now_ms) {
+            committed.warnings.push(format!(
+                "the spacing weights were not fitted to this record: {error}"
+            ));
+        }
+    }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)

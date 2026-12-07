@@ -3,6 +3,7 @@ mod evidence;
 mod facts;
 mod schedule;
 mod search;
+mod fit;
 mod state;
 pub(crate) mod store;
 mod turn;
@@ -402,6 +403,7 @@ pub(crate) fn print_schedule(
     target: Option<&str>,
     as_of: Option<&str>,
     as_json: bool,
+    fit_first: bool,
 ) -> std::process::ExitCode {
     let result = (|| -> Result<Value, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -412,6 +414,9 @@ pub(crate) fn print_schedule(
                 .timestamp_millis(),
             None => crate::learner::store::now_ms(),
         };
+        if fit_first && store::open_read(&workspace)?.is_some() {
+            fit::run(&mut store::open(&workspace)?, now_ms)?;
+        }
         let Some(conn) = store::open_read(&workspace)? else {
             return Ok(serde_json::json!({"record": "none"}));
         };

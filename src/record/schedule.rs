@@ -1167,7 +1167,8 @@ pub(crate) fn to_json(
         "test_day": schedule.test_day.map(|d| d.to_string()),
         "spacing": {
             "model": "FSRS-6",
-            "weights": if schedule.personal { "fitted to this record" } else { "published defaults" },
+            "weights": if schedule.personal { "fitted to this record" } else { "standard" },
+            "fit": super::fit::last(conn).map(|fit| fit.to_json()),
             "retention_for_a_test": RETENTION_FOR_A_TEST,
             "retention_with_no_test": RETENTION_WITH_NO_TEST,
         },

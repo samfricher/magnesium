@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDate;
-use fsrs::{FSRS, FSRS6_DEFAULT_PARAMETERS, FSRSItem, FSRSReview, MemoryState};
+use fsrs::{FSRS, FSRS6_DEFAULT_PARAMETERS, FSRSItem, MemoryState};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -146,10 +146,6 @@ impl Model {
 
     pub(crate) const fn personal(&self) -> bool {
         self.personal
-    }
-
-    pub(crate) fn fsrs(&self) -> &FSRS {
-        &self.fsrs
     }
 
     pub(crate) fn recall(&self, memory: &Memory, on: NaiveDate) -> f64 {
@@ -333,35 +329,24 @@ fn events_of(conn: &Connection, item: &str) -> Result<Vec<Event>, String> {
 }
 
 fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
-    let mut reviews = Vec::new();
-    let mut previous: Option<NaiveDate> = None;
-    let mut lapses = 0;
-    let mut at = 0;
-    for event in list {
-        let Some(rating) = event.rating() else {
-            continue;
-        };
-        let day = previous.map_or(event.day, |before| before.max(event.day));
-        reviews.push(FSRSReview {
-            rating: rating as u32,
-            delta_t: previous.map_or(0.0, |before| (day - before).num_days() as f32),
-        });
-        if rating == Rating::Again && previous.is_some() {
-            lapses += 1;
-        }
-        previous = Some(day);
-        at = event.at;
-    }
-    let day = previous?;
-    let count = u32::try_from(reviews.len()).unwrap_or(u32::MAX);
-    let state = model.fsrs.memory_state(FSRSItem { reviews }, None).ok()?;
+    let reviews = super::fit::reviews(list);
+    let (_, day, at) = *reviews.last()?;
+    let state = model
+        .fsrs
+        .memory_state(
+            FSRSItem {
+                reviews: reviews.iter().map(|(review, _, _)| *review).collect(),
+            },
+            None,
+        )
+        .ok()?;
     Some(Memory {
         stability: state.stability,
         difficulty: state.difficulty,
         day,
         at,
-        reviews: count,
-        lapses,
+        reviews: u32::try_from(reviews.len()).unwrap_or(u32::MAX),
+        lapses: super::fit::lapses(&reviews),
     })
 }
 

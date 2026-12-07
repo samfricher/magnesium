@@ -2683,3 +2683,38 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         "{line}"
     );
 }
+
+#[test]
+fn a_check_for_the_fit_is_an_unaided_answer_on_a_later_day_than_the_one_before() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
+    let cold = |mark: &str, source: &str| json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark}], "help": "none", "posed": "as_source", "source": source}]});
+    say(&mut conn, 3, cold("right", "closed"), noon() + 6 * MINUTE);
+    say(&mut conn, 4, cold("right", "closed"), noon() + DAY);
+    say(&mut conn, 5, cold("right", "open"), noon() + 2 * DAY);
+    say(&mut conn, 6, cold("wrong", "closed"), noon() + 4 * DAY);
+    let found = super::fit::checks(&conn, i64::MAX);
+    let shape: Vec<Vec<(u32, f32)>> = found
+        .iter()
+        .map(|item| item.reviews.iter().map(|r| (r.rating, r.delta_t)).collect())
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            vec![(3, 0.0), (3, 0.0), (3, 1.0)],
+            vec![(3, 0.0), (3, 0.0), (3, 1.0), (1, 3.0)],
+        ]
+    );
+    assert!(!super::fit::due(&conn, noon() + 5 * DAY));
+    let fit = super::fit::run(&mut conn, noon() + 5 * DAY).unwrap();
+    assert_eq!(fit.checks, 2);
+    assert!(!fit.personal);
+    assert_eq!(super::fit::last(&conn), Some(fit));
+    assert!(!super::state::Model::load(&conn).personal());
+    assert!(super::state::projections_current(&conn));
+    let shown = super::schedule::to_json(&conn, None, Some("m"), noon() + 5 * DAY);
+    assert_eq!(shown["spacing"]["weights"], "standard");
+    assert_eq!(shown["spacing"]["fit"]["checks"], 2);
+    assert_eq!(shown["spacing"]["fit"]["checks_needed"], 500);
+}

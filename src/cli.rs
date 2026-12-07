@@ -150,6 +150,13 @@ pub(crate) fn command() -> ClapCommand {
                             .help("Print the schedule as JSON, with every item, instead of text")
                             .action(ArgAction::SetTrue),
                     )
+                    .arg(
+                        Arg::new("fit")
+                            .long("fit")
+                            .help("First fit the spacing weights to this record's own checks; they replace the standard ones only if they predict the latest fifth of the checks better")
+                            .conflicts_with("as-of")
+                            .action(ArgAction::SetTrue),
+                    )
             } else if name == "lesson" {
                 subcommand
                     .arg(
