@@ -119,8 +119,9 @@ export function leadOf(workspaces: Workspace[]): Workspace | null {
   return mostRecent(workspaces) ?? workspaces[0] ?? null;
 }
 
-type Facts = Pick<Home, "checks_due" | "redos_due" | "sitting" | "exam" | "can_count_today">;
-const factsOf = (home: Home | null): Facts | null => (home ? { checks_due: home.checks_due, redos_due: home.redos_due, sitting: home.sitting, exam: home.exam, can_count_today: home.can_count_today } : null);
+type Facts = Pick<Home, "checks_due" | "pace_minutes" | "sitting" | "exam" | "can_count_today">;
+const factsOf = (home: Home | null): Facts | null =>
+  home ? { checks_due: home.checks_due, pace_minutes: home.pace_minutes, sitting: home.sitting, exam: home.exam, can_count_today: home.can_count_today } : null;
 
 type Read = {
   next: Next | null;
@@ -129,7 +130,6 @@ type Read = {
   steps: { at: number; of: number } | null;
   checks: number;
   question: { text: string; meta: string; id: string | null } | null;
-  redos: number;
   facts: Facts | null;
   last: string | null;
   at: number;
@@ -147,16 +147,15 @@ export function readAhead(api: Core, folder: string): Promise<void> | null {
 
 async function readNext(api: Core, folder: string): Promise<Read> {
   const at = Date.now();
-  const [plan, sessions, home, record] = await Promise.all([
+  const [plan, sessions, home, marks] = await Promise.all([
     api.plan(folder).catch(() => null),
     api.lessons(folder).catch(() => []),
     api.home(folder).catch(() => null),
-    Promise.all([api.progress(null, folder), api.marks(folder).catch(() => null)]).catch(() => null),
+    api.marks(folder).catch(() => null),
   ]);
   const goal = sessions.some((info) => !info.title) ? (home?.last?.goal ?? null) : null;
   const items = plan?.items ?? [];
   const next = nextOf(items, namedSessions(sessions, goal));
-  const rows = record ? [...record[0].in_progress, ...record[0].confirmed, ...record[0].untested] : [];
   return {
     next,
     goal,
@@ -164,9 +163,8 @@ async function readNext(api: Core, folder: string): Promise<Read> {
     steps: next ? { at: items.indexOf(next.item) + 1, of: items.length } : null,
     checks: checksAlone(home),
     question: firstQuestion(home),
-    redos: home?.sitting ? 0 : (home?.opening?.redos ?? 0),
     facts: factsOf(home),
-    last: record ? latestSkill(rows, record[1] ?? []) : null,
+    last: marks ? latestSkill(marks) : null,
     at,
   };
 }
@@ -229,7 +227,7 @@ export function HomePage(props: Props) {
     };
   }, [lead?.folder, props.api, props.workspaces]);
   const fallback: Read | null =
-    lead && gaveUp === lead.folder ? { next: null, goal: null, opening: null, steps: null, checks: 0, question: null, redos: 0, facts: null, last: null, at: 0 } : null;
+    lead && gaveUp === lead.folder ? { next: null, goal: null, opening: null, steps: null, checks: 0, question: null, facts: null, last: null, at: 0 } : null;
   const now = (lead && read?.folder === lead.folder ? read.read : null) ?? fallback;
   const next = now?.next ?? null;
 
@@ -246,7 +244,6 @@ export function HomePage(props: Props) {
   const drawnFirst = lead && firstDrawn.current?.folder === lead.folder ? firstDrawn.current : null;
   const question = drawnFirst?.question ? questionNow : null;
   const said = drawnFirst?.line && !question ? saidNow : null;
-  const thenSaid = drawnFirst?.line && question && (now?.redos ?? 0) > 0 ? saidNow : null;
   const checks = lead && trusted && !question && (now?.checks ?? 0) > 0 ? lead.folder : null;
   const { onChecksDue } = props;
   useEffect(() => {
@@ -492,7 +489,7 @@ export function HomePage(props: Props) {
               <Part head="Then" className="mg-then-part">
                 <p className="mg-then">
                   <span>
-                    <Line text={title} />, in {course}.{thenSaid ? ` ${thenSaid}` : ""}
+                    <Line text={title} />, in {course}.
                   </span>
                   <button className="mg-act" data-drive="start" data-row="" onClick={start}>
                     {carries ? "Carry on instead" : "Start it instead"}

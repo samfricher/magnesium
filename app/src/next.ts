@@ -1,4 +1,4 @@
-import type { Home, LessonInfo, Mark, PlanItem, Row } from "./types";
+import type { Home, LessonInfo, Mark, PlanItem } from "./types";
 import { sessionName, shortDay, whenOpened } from "./words";
 
 export type Named = { info: LessonInfo; title: string };
@@ -15,32 +15,28 @@ export function nextOf(items: PlanItem[], named: Named[]): Next | null {
   return { item, carried: named.find((each) => each.title.trim() === item.title.trim()) ?? null };
 }
 
-const checkMinutes = (checks: number) => (checks === 1 ? "a minute" : `${checks} minutes`);
+const aboutMinutes = (checks: number, each: number | null | undefined) => {
+  if (!each || each <= 0) return "";
+  const minutes = Math.max(1, Math.round(checks * each));
+  return `, about ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+};
 
-export function startsWithWords(home: Pick<Home, "opening" | "sitting"> | null): string | null {
-  const opening = home?.opening;
-  if (!opening || home.sitting) return null;
-  const { checks, redos } = opening;
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const parts = [checks > 0 ? count(checks, "quick check", "quick checks") : null, redos > 0 ? count(redos, "paper redo", "paper redos") : null].filter(
-    (part): part is string => part !== null,
-  );
-  if (parts.length === 0) return null;
-  return `Starts with ${parts.join(" and ")}${redos === 0 ? `, about ${checkMinutes(checks)}` : ""}.`;
+const counted = (checks: number) => `${checks} ${checks === 1 ? "quick check" : "quick checks"}`;
+
+export function startsWithWords(home: Pick<Home, "opening" | "sitting" | "pace_minutes"> | null): string | null {
+  const checks = home?.opening?.checks ?? 0;
+  if (!home || home.sitting || checks <= 0) return null;
+  return `Starts with ${counted(checks)}${aboutMinutes(checks, home.pace_minutes)}.`;
 }
 
-export function checksDueWords(checks: number): string | null {
+export function checksDueWords(checks: number, each?: number | null): string | null {
   if (checks <= 0) return null;
-  return `${checks} ${checks === 1 ? "quick check" : "quick checks"} due, about ${checkMinutes(checks)}.`;
+  return `${counted(checks)} due${aboutMinutes(checks, each)}.`;
 }
 
-export function dueWords(home: Pick<Home, "checks_due" | "redos_due" | "sitting"> | null): string | null {
+export function dueWords(home: Pick<Home, "checks_due" | "sitting" | "pace_minutes"> | null): string | null {
   if (home?.sitting) return null;
-  const checks = home?.checks_due ?? 0;
-  const redos = home?.redos_due ?? 0;
-  if (redos === 0) return checksDueWords(checks);
-  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  return `${[checks > 0 ? count(checks, "quick check", "quick checks") : null, count(redos, "paper redo", "paper redos")].filter(Boolean).join(" and ")} due.`;
+  return checksDueWords(home?.checks_due ?? 0, home?.pace_minutes);
 }
 
 export function uncheckedWords(home: Pick<Home, "unchecked" | "sitting"> | null): string | null {
@@ -80,10 +76,16 @@ export function firstQuestion(
   return { text, meta: checkKicker(checks), id: home?.first_check_id ?? null };
 }
 
-export function latestSkill(rows: Row[], marks: Mark[]): string | null {
+export function latestSkill(marks: Mark[]): string | null {
   const latest = marks.reduce<Mark | null>((best, mark) => (best && best.at >= mark.at ? best : mark), null);
-  if (!latest) return null;
-  return rows.find((row) => row.last_answer === latest.id)?.name ?? (latest.label.trim() || null);
+  return latest?.label.trim() || null;
+}
+
+export function firstDue(home: Pick<Home, "first_due" | "sitting"> | null): string | null {
+  const first = home?.sitting ? null : home?.first_due;
+  const name = first?.name.trim() ?? "";
+  if (name === "") return null;
+  return first?.day ? `${name}, from ${shortDay(first.day)}` : name;
 }
 
 export function openedDay(ms: number | null | undefined, now = new Date()): string {

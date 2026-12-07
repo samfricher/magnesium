@@ -244,10 +244,10 @@ def fill_past(course: Path, ids: dict):
                    (f"seed-{serial[0]}", thread, TARGET, at, day, message))
         return db.execute("SELECT last_insert_rowid()").fetchone()[0], day
 
-    def answer(thread, at, kind, test, posed, help_given, sure, marks):
+    def answer(thread, at, kind, test, posed, help_given, sure, marks, task=None):
         no, day = turn(thread, at, "answer")
-        db.execute("INSERT INTO answers(answer_id, turn_no, kind, test, posed, help, confidence, source, at_ms, day) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (f"a-seed-{serial[0]}", no, kind, test, posed, help_given, sure, "closed" if kind == "practice" else None, at, day))
+        db.execute("INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                   (f"a-seed-{serial[0]}", no, task, kind, test, posed, help_given, sure, "closed" if kind == "practice" else None, at, day))
         answer_no = db.execute("SELECT last_insert_rowid()").fetchone()[0]
         for item, mark, outcome, why, note, error in marks:
             db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?,?,?,?,?,?)", (answer_no, item, mark, outcome, why, error))
@@ -283,7 +283,7 @@ def fill_past(course: Path, ids: dict):
                 outcome, why = "practised", "shown earlier the same day"
             else:
                 outcome, why = "pass", "unaided, last shown on an earlier day, both markings agree"
-            answer(thread, local_ms(ago, minute + 3), "practice", None, posed, help_given, sure, [(item, mark, outcome, why, note, error)])
+            answer(thread, local_ms(ago, minute + 3), "practice", None, posed, help_given, sure, [(item, mark, outcome, why, note, error)], task)
         end, _ = turn(thread, local_ms(ago, minute + 5), "talk")
         db.execute("INSERT INTO sitting_ends(turn_no, at_ms) VALUES(?,?)", (end, local_ms(ago, minute + 5)))
     db.commit()

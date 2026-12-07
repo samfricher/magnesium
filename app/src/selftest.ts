@@ -1,5 +1,5 @@
 import type { Actions } from "./App";
-import { attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
+import { asWritten, attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
 import { tinyPdf } from "./demoPdf";
 import { drawPage, openPdf } from "./pdf";
 import { hasTask, renderInline, renderMarkdown, renderPlain, setSourcesApart, withoutOpenMath } from "./render";
@@ -603,9 +603,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const where = lesson ? { fromFoot: Math.round(lesson.scrollHeight - lesson.clientHeight - lesson.scrollTop), footTop: Math.round(document.querySelector(".session.in-front .foot")?.getBoundingClientRect().top ?? -1), bottom: Math.round(lesson.getBoundingClientRect().bottom) } : null;
     if (steps.backFocus !== "composer") throw new Error(`the session's line (${String(backLine)}, ${JSON.stringify(where)}) did not take the focus back: ${String(steps.backFocus)}`);
 
-    const progress = await api.progress(null, folder);
-    steps.progress = { confirmed: progress.confirmed.length, message: progress.message };
-
     await actions.session()!.say("One more.\n\n**Task.** What is 3 + 3?", "talk");
     await until("the task the session is left with", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true, 10_000);
 
@@ -774,7 +771,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!signedIn) throw new Error("Sign in on the notice did not start Claude Code's sign-in");
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    await until("the reply to the answer sent again", () => idle() && session().live?.learner === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+    await until("the reply to the answer sent again", () => idle() && asWritten(session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
     const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: lessonLine().value };
     steps.sentAgain = sentAgain;
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);

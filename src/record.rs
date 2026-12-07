@@ -169,9 +169,19 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         let check = posed != "step_supplied" && can_pass(&conn, task_no, now_ms);
         Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true, "check": check}))
     });
+    let last_day: Option<String> = conn
+        .query_row(
+            "SELECT day FROM turns WHERE thread = ?1 ORDER BY turn_no DESC LIMIT 1",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
     Some(json!({
         "thread": thread,
         "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
+        "last_day": last_day,
         "status": "active",
         "learning_on": true,
         "steps": [],
@@ -422,6 +432,16 @@ pub(crate) fn answer_rows(
                 .collect()
         })
         .map_err(store::fail)?;
+    let notes: std::collections::BTreeMap<(i64, String), String> = conn
+        .prepare("SELECT answer_no, item, text FROM notes")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |r| Ok(((r.get(0)?, r.get(1)?), r.get(2)?)))?
+                .collect()
+        })
+        .map_err(store::fail)?;
+    let mut before: std::collections::BTreeMap<String, Vec<crate::pass_receipts::Miss>> =
+        Default::default();
     let mut pass_rows: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
     let mut rows = Vec::new();
     for (
@@ -483,6 +503,40 @@ pub(crate) fn answer_rows(
             "pass": pass,
             "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
+        let day = crate::sittings::local_day(*at_ms);
+        let earlier = before.entry(item.clone()).or_default();
+        if pass.is_some() {
+            let receipt = crate::pass_receipts::Receipt {
+                miss: earlier
+                    .iter()
+                    .rev()
+                    .find(|answer| answer.mark != "right")
+                    .cloned(),
+                previous: earlier.last().map(|answer| answer.day),
+                days: earlier
+                    .last()
+                    .map(|answer| (day - answer.day).num_days())
+                    .filter(|days| *days > 0),
+            };
+            if receipt.miss.is_some() || receipt.days.is_some() {
+                let row = rows.len() - 1;
+                rows[row]["receipt"] = json!(receipt.text());
+            }
+        }
+        earlier.push(crate::pass_receipts::Miss {
+            day,
+            label: notes
+                .get(&(*answer_no, item.clone()))
+                .map(|note| note.trim().trim_end_matches('.').to_owned())
+                .filter(|note| !note.is_empty())
+                .unwrap_or_else(|| title.clone()),
+            mark: if mark == "blank" {
+                "wrong".to_owned()
+            } else {
+                mark.clone()
+            },
+            paper: if on_test { test.clone() } else { None },
+        });
     }
     for (item, at) in pass_rows {
         let Some(found) = plan.items.get(&item).filter(|p| p.on_list()) else {

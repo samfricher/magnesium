@@ -10,7 +10,8 @@ import { sentHomeDraft } from "../homeDraft";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
 import type { AgentEvent, Answer, Core, Decision, Home, Mark, Plan, Setup, Turn as SavedTurn } from "../types";
-import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, shortDay, withoutPaths, type PlanDiff } from "../words";
+import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
+import { firstDue } from "../next";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
 import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
 import { tabId } from "../pages/Tabs";
@@ -226,7 +227,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [painted, setPainted] = useState(false);
   const [headGone, setHeadGone] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [dueTopic, setDueTopic] = useState<string | null>(null);
   const [fact, setFact] = useState<{ kind: "mark" | "plan"; text: string; title?: string; since: number } | null>(null);
   const [factSeen, setFactSeen] = useState(true);
   const [markSaid, setMarkSaid] = useState("");
@@ -358,23 +358,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     }
   }, [api, folder]);
 
-  const readDueTopic = useCallback(async () => {
-    try {
-      const [progress, marks] = await Promise.all([api.progress(null, folder), api.marks(folder).catch(() => null)]);
-      const row = [...progress.in_progress, ...progress.confirmed].find((each) => each.due);
-      if (!row) return;
-      const last = [...(marks ?? [])].reverse().find((mark) => mark.label.trim() === row.name.trim());
-      setDueTopic(last ? `${row.name}, from ${shortDay(last.at)}` : row.name);
-    } catch {
-    }
-  }, [api, folder]);
-
   useEffect(() => {
     let alive = true;
     void (async () => {
       const opened = await refreshHome();
       if (!alive) return;
-      if (opened && (opened.checks_due ?? 0) + opened.redos_due > 0) void readDueTopic();
       const planning = refreshPlan();
       const kept = placeOf(place);
       setDraft(kept.draft || kept.answerDraft);
@@ -1178,13 +1166,13 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       return { ...base, next: displayName(home.name), where: home.message ? withoutPaths(home.message) : null, choices: [{ label: "Check again", run: () => void refreshHome() }], keys: "" };
     }
     const item = plan?.items.find((each) => each.status === "doing") ?? plan?.items.find((each) => each.status === "todo") ?? null;
-    const due = (home.checks_due ?? 0) + home.redos_due > 0;
+    const due = (home.checks_due ?? 0) > 0;
     const skip = due ? () => void start(undefined, true) : null;
     if (item) {
       return {
         ...base,
         next: item.title,
-        where: due ? `First: ${dueTopic ?? "a question from earlier"}.` : item.note,
+        where: due ? `First: ${firstDue(home) ?? "a question from earlier"}.` : item.note,
         line: true,
         start: () => void start(),
         keys: "↩ start",

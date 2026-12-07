@@ -131,38 +131,32 @@ async function dueStates() {
   const dir = join(scratch, "due-record");
   mkdirSync(dir, { recursive: true });
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir], { encoding: "utf8" });
+  execFileSync("python3", [join(APP, "scripts/scratch-map.py"), dir], { encoding: "utf8" });
   const course = join(dir, "Intro-Statistics");
   const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
-  const recordWindow = (name) => {
+  const recordWindow = (name, more = {}) => {
     const home = join(scratch, `window-${name}`);
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "state.json"), JSON.stringify({ ...listed, folders: {} }, null, 2));
-    return launch(name, home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
+    return launch(name, home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium"), ...more });
   };
-  const hoursAgo = (hours) =>
-    execFileSync("python3", ["-I", "-c", "import sqlite3,sys,time; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE meta SET last_learner_ms=?', (int((time.time()-float(sys.argv[2])*3600)*1000),)); c.commit()", join(course, ".magnesium", "sittings.sqlite"), String(hours)]);
-  const same = await recordWindow("due-same-sitting");
-  await says(same, "a check due, the sitting carrying on", null);
-  await shotsOf(same, "due-same-sitting", "a quick check due while the sitting carries on: the row says nothing, the page says it is due");
-  await quit(same);
 
-  hoursAgo(4);
   const k = await recordWindow("due-check");
-  await says(k, "a check due, a new sitting", "A quick check, about a minute.");
+  await says(k, "checks due on the record, a new sitting", "Starts with 2 quick checks");
   const shown = await k.op({ op: "text" });
-  if (shown.ok && !String(shown.text).includes("pooled variance")) problem("a check due, a new sitting: Home does not show the check's question");
-  if (shown.ok && String(shown.text).includes("6.5")) problem("a check due, a new sitting: Home shows the check's answer key");
-  await shotsOf(k, "due-check", "a quick check due and a new sitting next: its question first, Then the plan's item");
-  await step(k, "write an answer on Home", { op: "focus", target: "home-answer", by: "drive" });
-  await step(k, "type it", { op: "type", text: "(9·4 + 9·9)/18 = 6.5" });
-  await settle(k, 300);
-  await shoot(k, "home-due-check-typed", "Home: an answer written under the question, its line ending in Check ↩");
-  await step(k, "clear it", { op: "type", text: "", replace: true });
+  if (shown.ok && String(shown.text).includes("paper redo")) problem("checks due: the page counts a paper redo, which the record does not keep");
+  await shotsOf(k, "due-check", "quick checks due on the record and a new sitting next: what it starts with, and the minutes his own checks have taken");
+  await step(k, "the new session's page", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
+  await step(k, "a new session", { op: "key", key: "n", meta: true });
+  await settle(k, 800);
+  const first = await k.op({ op: "text" });
+  if (first.ok && !/First: (?!a question from earlier)/.test(String(first.text))) problem("checks due: the new session's page does not name the first check the record has due");
+  await shoot(k, "session-due-first", "New session with checks due: First names the check the record asks first");
+  await step(k, "back to Home", { op: "click", target: "home", by: "drive" });
   await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
   for (let n = 0; n < 11; n++) await k.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await settle(k, 400);
-  await shotsOf(k, "due-check-big", "a quick check due, at 720 by 560 and the largest text");
+  await shotsOf(k, "due-check-big", "quick checks due, at 720 by 560 and the largest text");
   await step(k, "the text back to its own size", { op: "menu_click", path: ["View", "Actual Size"] });
   await quit(k);
 
@@ -171,38 +165,48 @@ async function dueStates() {
   writeFileSync(
     planFile,
     planText.replace(
-      /\| 1 \| Sampling distributions \|[^|]*\|/,
-      "| 1 | Sampling distributions of a mean and of a proportion, from a small sample | the standard error of a mean, when x̄ is normal, and why the sample size matters more than the population's |",
+      /\| 2 \| Confidence intervals \|/,
+      "| 2 | Confidence intervals for a mean and for a proportion, from a small sample, and what the level does and does not promise |",
     ),
   );
-  const day = (offset) => {
-    const at = new Date(Date.now() + offset * 86_400_000);
-    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
-  };
-  writeFileSync(
-    join(course, "Study", "midterm-2", "gap-log.md"),
-    `## Gaps\n\n| # | Date | Paper | Q | Tag | What went wrong | Type | Repair done | Passes | Next redo | Status |\n|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | ${day(-3)} | Midterm 2023 | Q1 | standard error | used s for the standard error | A | tighten | | ${day(-1)} | open |\n`,
-  );
-  const r = await recordWindow("due-redo");
-  await says(r, "a check and a redo due", "Starts with 1 quick check and 1 paper redo");
-  await shotsOf(r, "due-redo-long", "a quick check and a paper redo due, under a long item");
+  const r = await recordWindow("due-long");
+  await says(r, "checks due under a long item", "Starts with 2 quick checks");
+  await shotsOf(r, "due-long", "quick checks due, under a long item");
   await quit(r);
-  writeFileSync(planFile, planText.replace(/\| todo \|/g, "| done |"));
+  writeFileSync(planFile, planText.replace(/\| to do \|/g, "| done 2026-12-05, 60 min |"));
   const d = await recordWindow("due-all-done");
-  await says(d, "every item done", "Starts with 1 quick check and 1 paper redo");
+  await says(d, "every item done", "Starts with 2 quick checks");
   await shotsOf(d, "due-all-done", "every item done: New session, and what it starts with");
   await quit(d);
   writeFileSync(planFile, planText);
 
-  const s = await recordWindow("due-begun");
+  const begins = join(dir, "begins.json");
+  writeFileSync(
+    begins,
+    JSON.stringify([
+      {
+        learner: "/magnesium:learn Let's work on Confidence intervals.",
+        tutor: "One from earlier first.\n\n**Check.** Waiting times at a clinic are strongly skewed to the right. What does the central limit theorem say about the mean of a random sample of 50 of them?",
+        turn: { message: "talk", reply: { task: { ref: "c-clt", items: ["week5-sampling.4"], posed: "new_setting" } } },
+      },
+    ]),
+  );
+  const s = await recordWindow("due-begun", { STAND_IN_SCRIPT: begins });
   await step(s, "start from Next", { op: "click", target: "start", by: "drive" });
   await step(s, "the first reply", { op: "wait_idle", timeout_ms: TURN_MS, quiet_ms: 2500 });
-  await shoot(s, "session-due-begun", "Session: begun from Next with a quick check and a paper redo due");
+  const begun = await s.op({ op: "text" });
+  if (begun.ok && String(begun.text).includes("could not be kept")) problem("due-begun: the first turn was not kept on the record");
+  await shoot(s, "session-due-begun", "Session: begun from Next with quick checks due");
   await step(s, "Home after the lesson began", { op: "click", target: "home", by: "drive" });
   await settle(s, 800);
   await says(s, "Home after the lesson began", null);
   await shoot(s, "home-due-begun", "Home after a lesson began the sitting: the row says nothing more");
   await quit(s);
+
+  const same = await recordWindow("due-same-sitting");
+  await says(same, "checks due, the sitting carrying on", null);
+  await shotsOf(same, "due-same-sitting", "quick checks due while the record has the sitting under way: the row says nothing, the page says they are due");
+  await quit(same);
 }
 
 if (process.env.PAGES_ONLY === "due") {
@@ -1023,7 +1027,7 @@ try {
 
   const planFile = join(scratch, "Intro-Statistics", "Study", "midterm-2", "plan.md");
   const planText = readFileSync(planFile, "utf8");
-  writeFileSync(planFile, planText.replace(/\| todo \|/g, "| done |"));
+  writeFileSync(planFile, planText.replace(/\| to do \|/g, "| done 2026-12-05, 60 min |"));
   await step(w, "‹ Home, every item done", { op: "click", target: "‹ Home" });
   await settle(w, 800);
   await shoot(w, "home-all-done", "Home when every item on the plan is done: the session carried on");

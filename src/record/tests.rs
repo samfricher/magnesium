@@ -2033,3 +2033,35 @@ fn an_open_task_line_cut_short_in_the_notice_says_so_and_a_short_one_does_not() 
         "{line}"
     );
 }
+
+#[test]
+fn the_schedule_says_whether_the_next_message_begins_a_sitting() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    miss(&mut conn, &mut n, "x", noon());
+    let begins = |conn: &Connection, now: i64| {
+        super::schedule::to_json(conn, None, None, now)["sitting"]["begins"].clone()
+    };
+    assert_eq!(
+        begins(&conn, noon() + 10 * MINUTE),
+        json!(false),
+        "a turn ten minutes ago is the same sitting"
+    );
+    assert_eq!(
+        begins(&conn, noon() + DAY),
+        json!(true),
+        "the gap that ends a sitting has passed"
+    );
+    n += 1;
+    say(
+        &mut conn,
+        n,
+        json!({"message": "talk", "end_sitting": true}),
+        noon() + 5 * MINUTE,
+    );
+    assert_eq!(
+        begins(&conn, noon() + 10 * MINUTE),
+        json!(true),
+        "he said he was stopping, so the next message begins a sitting"
+    );
+}

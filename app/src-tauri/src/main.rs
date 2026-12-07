@@ -15,7 +15,7 @@ use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
 use mg_core::runtime::Mark;
 use mg_core::store::{Engine, PaperSitting, Turn};
-use mg_core::study::{Card, Home, Paper, Progress, Rail};
+use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
 use mg_core::{Manager, Store};
 use serde::Serialize;
@@ -315,11 +315,6 @@ fn stop(shell: State<'_, Shell>, stopped_at: Option<String>) -> Reply<()> {
 }
 
 #[tauri::command(async)]
-fn rail(shell: State<'_, Shell>) -> Reply<Rail> {
-    plain(shell.manager.rail())
-}
-
-#[tauri::command(async)]
 fn turns(shell: State<'_, Shell>) -> Reply<Vec<Turn>> {
     plain(shell.manager.saved_turns())
 }
@@ -327,15 +322,6 @@ fn turns(shell: State<'_, Shell>) -> Reply<Vec<Turn>> {
 #[tauri::command(async)]
 fn plan(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Plan> {
     plain(shell.manager.plan_at(named(&folder)))
-}
-
-#[tauri::command(async)]
-fn progress(
-    shell: State<'_, Shell>,
-    folder: Option<String>,
-    target: Option<String>,
-) -> Reply<Progress> {
-    plain(shell.manager.progress_at(named(&folder), target.as_deref()))
 }
 
 #[tauri::command(async)]
@@ -650,10 +636,8 @@ fn main() {
             decide,
             answer,
             stop,
-            rail,
             turns,
             plan,
-            progress,
             set_block_minutes,
             attach,
             attach_bytes,

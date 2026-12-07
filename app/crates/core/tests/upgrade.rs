@@ -98,7 +98,6 @@ fn a_folder_an_earlier_version_set_up_is_upgraded_only_after_a_yes() {
     let home = manager.open_folder(&folder).unwrap();
     assert_eq!(home.state, HomeState::NeedsUpgrade, "{home:?}");
     assert!(home.message.unwrap().contains("keeps a copy"));
-    assert!(manager.progress(None).unwrap().message.is_some());
     let refused = manager.open_session(false).unwrap_err().to_string();
     assert!(refused.contains("Upgrade it"), "{refused}");
     let cards = manager.library();
