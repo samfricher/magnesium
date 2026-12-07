@@ -135,7 +135,9 @@ jobs:
           rustc -vV
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app -> target
+          workspaces: |
+            . -> target
+            app -> target
           shared-key: window
       - name: Run window Rust checks
         run: sh app/scripts/check.sh --rust
