@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import adapter
 import check_coverage
@@ -160,17 +161,21 @@ class Scenes(unittest.TestCase):
 
 class SignIn(unittest.TestCase):
     def test_a_run_leaves_no_keychain_link(self):
-        home = Path(tempfile.mkdtemp()) / "home"
+        root = Path(tempfile.mkdtemp())
+        real = root / "real-home"
+        (real / "Library" / "Keychains").mkdir(parents=True)
+        home = root / "home"
         released = []
         fake = SimpleNamespace(surface="window", place=lambda *a, **k: SimpleNamespace(home=home), release=lambda place: released.append(place))
-        adapter.sign_in(home)
-        self.assertTrue((home / "Library" / "Keychains").is_symlink())
-        with self.assertRaises(AttributeError):
-            check_scenes.one_run(SimpleNamespace(), fake, SimpleNamespace(folder=None), {"id": "x"}, 1, None, [])
-        self.assertEqual(len(released), 1)
-        adapter.sign_out(home)
-        self.assertFalse((home / "Library" / "Keychains").exists())
-        self.assertTrue((adapter.real_home() / "Library" / "Keychains").is_dir())
+        with mock.patch.object(adapter, "real_home", return_value=real):
+            adapter.sign_in(home)
+            self.assertTrue((home / "Library" / "Keychains").is_symlink())
+            with self.assertRaises(AttributeError):
+                check_scenes.one_run(SimpleNamespace(), fake, SimpleNamespace(folder=None), {"id": "x"}, 1, None, [])
+            self.assertEqual(len(released), 1)
+            adapter.sign_out(home)
+            self.assertFalse((home / "Library" / "Keychains").exists())
+            self.assertTrue((real / "Library" / "Keychains").is_dir())
 
 
 class Common(unittest.TestCase):

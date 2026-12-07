@@ -1,5 +1,6 @@
 use super::*;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn compute_evaluates_exact_math_and_equiv_and_returns_stdout() {
     let result = handle(ComputeRequest {
@@ -52,6 +53,7 @@ fn compute_rejects_empty_and_oversized_code() {
     );
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn compute_kills_infinite_loops_at_the_timeout() {
     let result = run_with_timeout(
@@ -66,6 +68,7 @@ fn compute_kills_infinite_loops_at_the_timeout() {
     assert!(result["exit_code"].is_null(), "{result}");
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn compute_caps_runaway_output() {
     let result = handle(ComputeRequest {
@@ -76,6 +79,7 @@ fn compute_caps_runaway_output() {
     assert!(result["stdout"].as_str().unwrap().len() <= MAX_OUTPUT_BYTES);
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn compute_blocks_all_four_sandbox_escapes_network_and_c_syscalls() {
     let secret = ScratchDir::new().unwrap();
@@ -123,6 +127,7 @@ fn compute_blocks_all_four_sandbox_escapes_network_and_c_syscalls() {
     assert!(!external_db.exists());
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn os_sandbox_alone_blocks_read_write_stat_sqlite_exec_and_network() {
     let secret = ScratchDir::new().unwrap();
@@ -182,4 +187,17 @@ fn os_sandbox_alone_blocks_read_write_stat_sqlite_exec_and_network() {
     }
     assert!(!target.exists());
     assert!(!external_db.exists());
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[test]
+fn compute_fails_closed_on_unsupported_os() {
+    let err = handle(ComputeRequest {
+        code: "print(2 + 2)\n".into(),
+    })
+    .unwrap_err();
+    assert!(
+        err.contains("OS sandbox isolation is supported only on macOS and Linux"),
+        "{err}"
+    );
 }
