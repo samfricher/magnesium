@@ -12,7 +12,7 @@ app/scripts/prove.sh             # runs only checks affected by your diff
 
 - Pass `core`, `python`, or `docs` to `ci/check.py` to narrow scope (`--list`, `--offline`).
 - Run targeted Rust tests with `cargo test --lib <module>` or `cargo test --test it <name>`. New integration test files under `tests/it/` need a `mod` line in `tests/it/main.rs`.
-- GitHub Actions (`.github/workflows/ci.yml`) runs `ci/check.py` and `app/scripts/check.sh` automatically on pull requests and pushes to `main` and `rebuild` (Linux + macOS), plus the full cross-OS matrix on branch pushes or manual dispatch.
+- GitHub Actions (`.github/workflows/ci.yml`) runs `ci/check.py` and `app/scripts/check.sh` automatically on pull requests and pushes to `main` (Linux + macOS), plus the full cross-OS matrix on pushes to `main` or manual dispatch.
 
 ## Rules
 

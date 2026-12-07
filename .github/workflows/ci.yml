@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rebuild]
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/rebuild' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -180,6 +180,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cross-os-core
-          save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run canonical core checks
         run: python ci/check.py core
