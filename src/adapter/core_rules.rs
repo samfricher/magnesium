@@ -22,16 +22,22 @@ mod tests {
             !core["## How to teach, and why".len()..].contains("\n## "),
             "{core}"
         );
-        for rule in [
-            "ICAP",
-            "metacognitive calibration",
-            "Cognitive Load Theory",
-            "expertise reversal",
-            "KLI",
-            "devil's advocate",
-            "cognitive conflict",
+        assert!(
+            core.lines()
+                .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()))
+                .count()
+                >= 5,
+            "{core}"
+        );
+        for invariant in [
+            "unaided retrieval",
+            "empty praise",
+            "worked example",
+            "knowledge_type",
+            "plausible-wrong",
+            "Standalone tasks",
         ] {
-            assert!(core.contains(rule), "{rule}");
+            assert!(core.contains(invariant), "{invariant}");
         }
         assert!(core.len() < 2304, "{} bytes", core.len());
     }

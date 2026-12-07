@@ -369,13 +369,12 @@ fn every_lesson_stage_serves_the_core_rules() {
     v2::init(&e);
     let core = served_core(&e);
     for rule in [
-        "ICAP",
-        "metacognitive calibration",
-        "Cognitive Load Theory",
-        "expertise reversal",
-        "KLI",
-        "devil's advocate",
-        "cognitive conflict",
+        "unaided retrieval",
+        "empty praise",
+        "worked example",
+        "knowledge_type",
+        "plausible-wrong",
+        "Standalone tasks",
     ] {
         assert!(core.contains(rule), "{rule}");
     }
@@ -437,7 +436,7 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
         claude.contains("After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md"),
         "{claude}"
     );
-    assert!(served_core(&e).contains("Cognitive Load Theory"));
+    assert!(served_core(&e).contains("worked example"));
 
     assert!(switch("on").starts_with("Core rules on"));
     let claude = v2::context(&compaction(&e, "claude-lesson"));
@@ -485,7 +484,9 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
         .find(|line| line.contains("`causal`"))
         .expect("the line on causal knowledge type");
     assert!(
-        causal.contains("prediction-error") && causal.contains("self-explanation"),
+        causal.contains("prediction-error")
+            && causal.contains("before explaining")
+            && causal.contains("self-explanation"),
         "{causal}"
     );
     let window = include_str!("../../src/workspace/learning/notes/window.md");
@@ -502,13 +503,17 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
     for required in [
         "`compute`",
         "key: \"computed\"",
+        "reply.task.receipt",
+        "equiv(a, b)",
         "devil's advocate",
-        "expose contradictions",
+        "counterexample",
         "plausible-wrong",
-        "Cut empty praise",
-        "Never credit unstated rigor",
+        "Skip empty praise",
+        "never credit unstated steps",
         "hypercorrection",
+        "wrong-and-sure",
         "discriminative contrast",
+        "give all of it in that reply",
     ] {
         assert!(lesson.contains(required), "lesson.md missing: {required}");
     }

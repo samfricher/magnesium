@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 3;
+const VERSION: i64 = 4;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -44,9 +44,21 @@ ALTER TABLE corrections ADD COLUMN error TEXT CHECK (error IS NULL OR error IN (
 UPDATE meta SET value = '3' WHERE key = 'version';
 "#;
 
+const FROM_3_TO_4: &str = r#"
+CREATE TABLE IF NOT EXISTS computes(
+  receipt TEXT PRIMARY KEY,
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS computes_kept BEFORE DELETE ON computes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every compute receipt'); END;
+CREATE TRIGGER IF NOT EXISTS computes_written_once BEFORE UPDATE ON computes
+BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
+UPDATE meta SET value = '4' WHERE key = 'version';
+"#;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '3');
+INSERT OR IGNORE INTO meta VALUES('version', '4');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -260,6 +272,15 @@ BEGIN SELECT RAISE(ABORT, 'the record keeps every amendment'); END;
 CREATE TRIGGER IF NOT EXISTS amendments_written_once BEFORE UPDATE ON amendments
 BEGIN SELECT RAISE(ABORT, 'an amendment is written once'); END;
 
+CREATE TABLE IF NOT EXISTS computes(
+  receipt TEXT PRIMARY KEY,
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS computes_kept BEFORE DELETE ON computes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every compute receipt'); END;
+CREATE TRIGGER IF NOT EXISTS computes_written_once BEFORE UPDATE ON computes
+BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
+
 CREATE VIEW IF NOT EXISTS marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
        coalesce(c.mark, i.mark) AS mark,
@@ -411,7 +432,24 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
     if version(&tx)? == 2 {
         tx.execute_batch(FROM_2_TO_3).map_err(fail)?;
     }
+    if version(&tx)? == 3 {
+        tx.execute_batch(FROM_3_TO_4).map_err(fail)?;
+    }
     tx.commit().map_err(fail)
+}
+
+pub(crate) fn record_compute_receipt(
+    workspace: &Workspace,
+    receipt: &str,
+    at_ms: i64,
+) -> Result<(), String> {
+    let conn = open(workspace)?;
+    conn.execute(
+        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
+        rusqlite::params![receipt, at_ms],
+    )
+    .map_err(fail)?;
+    Ok(())
 }
 
 fn add_answer_ref(conn: &Connection) -> Result<(), String> {

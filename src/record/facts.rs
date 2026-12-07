@@ -653,8 +653,7 @@ pub(crate) fn result(
     if !committed.answers.is_empty() {
         let several = committed.answers.len() > 1;
         let mut recorded = Vec::new();
-        for (at, answer) in committed.answers.iter().enumerate() {
-            let sent = request.answers.get(at);
+        for answer in &committed.answers {
             let head = match answer.question.as_deref().filter(|_| several) {
                 Some(question) => format!("{question}: "),
                 None => String::new(),
@@ -663,14 +662,9 @@ pub(crate) fn result(
                 .confidence
                 .map(|c| format!(" ({})", wire(&c)))
                 .unwrap_or_default();
-            for (item, mark, outcome) in &answer.marks {
+            for (item, mark, outcome, error) in &answer.marks {
                 let kind = if outcome.outcome == "missed" {
-                    kind_words(sent.and_then(|sent| {
-                        sent.items
-                            .iter()
-                            .find(|said| said.item == *item)
-                            .and_then(|said| said.error)
-                    }))
+                    kind_words(*error)
                 } else {
                     ""
                 };
@@ -711,15 +705,7 @@ pub(crate) fn result(
                 .iter()
                 .map(|c| {
                     let kind = if c.outcome.outcome == "missed" {
-                        kind_words(
-                            request
-                                .correct
-                                .iter()
-                                .find(|sent| {
-                                    sent.answer.trim() == c.answer && sent.item.trim() == c.item
-                                })
-                                .and_then(|sent| sent.error),
-                        )
+                        kind_words(c.error)
                     } else {
                         ""
                     };

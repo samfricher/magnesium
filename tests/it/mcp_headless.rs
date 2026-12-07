@@ -49,7 +49,7 @@ fn mcp_advertises_the_terminal_tools_and_serves_no_resources() {
         assert!(tool.get("_meta").is_none(), "{tool}");
         assert_eq!(
             tool["annotations"]["readOnlyHint"],
-            !["course_map", "turn"].contains(&tool["name"].as_str().unwrap())
+            !["course_map", "turn", "compute"].contains(&tool["name"].as_str().unwrap())
         );
         assert_eq!(tool["annotations"]["destructiveHint"], false);
         if tool["name"] == "sources" {
@@ -119,10 +119,13 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
     let ok = c.call_value(
         2,
         "compute",
-        json!({"code": "import math\nprint(math.factorial(6))\n"}),
+        json!({"code": "import math\nprint(math.factorial(6), equiv('1/2 + 1/3', '5/6'))\n"}),
     );
     assert_eq!(ok["ok"], true, "{ok}");
-    assert_eq!(ok["stdout"], "720\n", "{ok}");
+    assert_eq!(ok["stdout"], "720 True\n", "{ok}");
+    let receipt = ok["receipt"].as_str().unwrap().to_owned();
+    assert!(receipt.starts_with("cmp_"), "{ok}");
+    assert!(ok["libraries"].is_array(), "{ok}");
     let blocked = c.call_value(
         3,
         "compute",
@@ -135,6 +138,33 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
             .unwrap()
             .contains("PermissionError"),
         "{blocked}"
+    );
+    assert!(blocked.get("receipt").is_none(), "{blocked}");
+    let verified = c.call_value(
+        4,
+        "turn",
+        json!({
+            "message": "talk",
+            "learner_text": "ready",
+            "reply": {"task": {"ref": "q1", "items": ["fact-1"], "posed": "as_source", "key": "computed", "receipt": receipt}}
+        }),
+    );
+    assert!(verified.get("warnings").is_none(), "{verified}");
+    let unverified = c.call_value(
+        5,
+        "turn",
+        json!({
+            "message": "talk",
+            "learner_text": "next",
+            "reply": {"task": {"ref": "q2", "items": ["fact-1"], "posed": "as_source", "key": "computed"}}
+        }),
+    );
+    assert!(
+        unverified["warnings"].as_array().unwrap().iter().any(|w| w
+            .as_str()
+            .unwrap_or_default()
+            .contains("without a valid compute receipt")),
+        "{unverified}"
     );
     c.close_cleanly();
 }

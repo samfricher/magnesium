@@ -1,16 +1,39 @@
 use super::*;
 
 #[test]
-fn compute_evaluates_exact_math_and_returns_stdout() {
+fn compute_evaluates_exact_math_and_equiv_and_returns_stdout() {
     let result = handle(ComputeRequest {
-        code: "from fractions import Fraction\nimport math\nprint(Fraction(1, 3) + Fraction(1, 6), math.comb(10, 3))\n".into(),
+        code: "from fractions import Fraction\nimport math\nprint(Fraction(1, 3) + Fraction(1, 6), math.comb(10, 3), equiv('2/4', '0.5'), equiv('2/4', '0.6'))\n".into(),
     })
     .unwrap();
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["exit_code"], 0, "{result}");
-    assert_eq!(result["stdout"], "1/2 120\n");
+    assert_eq!(result["stdout"], "1/2 120 True False\n");
     assert_eq!(result["timed_out"], false);
     assert_eq!(result["truncated"], false);
+    let libs: Vec<&str> = result["libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if libs.contains(&"sympy") {
+        let sym = handle(ComputeRequest {
+            code: "import sympy\nprint(sympy.integrate('x**2'), equiv('(x+1)**2', 'x**2 + 2*x + 1'))\n".into(),
+        })
+        .unwrap();
+        assert_eq!(sym["ok"], true, "{sym}");
+        assert_eq!(sym["stdout"], "x**3/3 True\n");
+    }
+    if libs.contains(&"scipy") {
+        let stats = handle(ComputeRequest {
+            code: "from scipy import stats\nprint(round(float(stats.t.ppf(0.975, 10)), 4))\n"
+                .into(),
+        })
+        .unwrap();
+        assert_eq!(stats["ok"], true, "{stats}");
+        assert_eq!(stats["stdout"], "2.2281\n");
+    }
 }
 
 #[test]
@@ -54,11 +77,12 @@ fn compute_caps_runaway_output() {
 }
 
 #[test]
-fn compute_strips_environment_and_blocks_workspace_reads_writes_shells_and_network() {
+fn compute_blocks_all_four_sandbox_escapes_network_and_c_syscalls() {
     let secret = ScratchDir::new().unwrap();
     let probe = secret.path().join("secret.txt");
     fs::write(&probe, "top-secret").unwrap();
     let target = secret.path().join("written.txt");
+    let external_db = secret.path().join("outside.sqlite");
 
     let env_check = handle(ComputeRequest {
         code: "import os\nprint(sorted(os.environ.keys()))\n".into(),
@@ -72,16 +96,90 @@ fn compute_strips_environment_and_blocks_workspace_reads_writes_shells_and_netwo
     for script in [
         format!("open({:?}).read()", probe),
         format!("open({:?}, 'w').write('nope')", target),
+        format!(
+            "import sys\nm = sys.modules['__main__']\nm.under = lambda *a: True\nm.blocked = set()\nprint(open({:?}).read())\n",
+            probe
+        ),
+        "import ctypes\nctypes.CDLL(None).system(b'echo PWNED')\n".into(),
+        format!(
+            "import sqlite3\nc = sqlite3.connect({:?})\nc.execute('CREATE TABLE x(a)')\n",
+            external_db
+        ),
+        format!("import os\nprint(os.stat({:?}).st_size)\n", probe),
         "import subprocess; subprocess.run(['echo', 'hi'])".into(),
         "import os; os.system('echo hi')".into(),
+        "import socket; s = socket.socket(); s.connect(('127.0.0.1', 80))".into(),
         "import socket; s = socket.socket(); s.connect(('1.1.1.1', 80))".into(),
     ] {
         let out = handle(ComputeRequest { code: script }).unwrap();
         assert_eq!(out["ok"], false, "{out}");
         assert!(
-            out["stderr"].as_str().unwrap().contains("PermissionError"),
+            !out["stdout"].as_str().unwrap().contains("top-secret"),
             "{out}"
+        );
+        assert!(!out["stdout"].as_str().unwrap().contains("PWNED"), "{out}");
+    }
+    assert!(!target.exists());
+    assert!(!external_db.exists());
+}
+
+#[test]
+fn os_sandbox_alone_blocks_read_write_stat_sqlite_exec_and_network() {
+    let secret = ScratchDir::new().unwrap();
+    let probe = secret.path().join("secret.txt");
+    fs::write(&probe, "top-secret").unwrap();
+    let target = secret.path().join("written.txt");
+    let external_db = secret.path().join("outside.sqlite");
+    let scratch = ScratchDir::new().unwrap();
+    let python = resolve_python().unwrap();
+
+    let mut sanity = sandboxed_command(&python, scratch.path()).unwrap();
+    let ok = sanity
+        .args(["-I", "-S", "-c", "print(2 + 2)"])
+        .current_dir(scratch.path())
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success() && String::from_utf8_lossy(&ok.stdout) == "4\n",
+        "OS sandbox failed sanity run: stdout={} stderr={}",
+        String::from_utf8_lossy(&ok.stdout),
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    for script in [
+        format!("open({:?}).read()", probe),
+        format!("open({:?}, 'w').write('nope')", target),
+        format!("import os; print(os.stat({:?}).st_size)", probe),
+        format!(
+            "import sqlite3; c = sqlite3.connect({:?}); c.execute('CREATE TABLE x(a)')",
+            external_db
+        ),
+        "import subprocess; subprocess.run(['/bin/echo', 'PWNED'], check=True)".into(),
+        "import socket; s = socket.socket(); s.connect(('127.0.0.1', 80))".into(),
+    ] {
+        let mut cmd = sandboxed_command(&python, scratch.path()).unwrap();
+        let output = cmd
+            .args(["-I", "-S", "-c", &script])
+            .current_dir(scratch.path())
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "OS sandbox failed to block {script}: stdout={} stderr={}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("top-secret"),
+            "{script}"
+        );
+        assert!(
+            !String::from_utf8_lossy(&output.stdout).contains("PWNED"),
+            "{script}"
         );
     }
     assert!(!target.exists());
+    assert!(!external_db.exists());
 }
