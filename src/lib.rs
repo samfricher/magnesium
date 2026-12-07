@@ -10,6 +10,7 @@ mod diagnostics;
 mod digest;
 mod export;
 mod hooks;
+mod ids;
 mod just_checks;
 pub(crate) mod learner;
 mod lesson;
