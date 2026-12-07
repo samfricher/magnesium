@@ -316,6 +316,14 @@ pub(crate) fn answers_only(conn: &Connection, since: i64) -> bool {
     .unwrap_or(false)
 }
 
+fn kind_words(error: Option<super::turn::ErrorKind>) -> &'static str {
+    match error {
+        Some(super::turn::ErrorKind::Slip) => "",
+        Some(super::turn::ErrorKind::Gap) => ", a gap: any pass the item had no longer counts",
+        None => ", no kind said, so it counts as a gap: any pass the item had no longer counts",
+    }
+}
+
 fn outcome_words(outcome: &str) -> &'static str {
     match outcome {
         "pass" => "a pass",
@@ -640,7 +648,8 @@ pub(crate) fn result(
     if !committed.answers.is_empty() {
         let several = committed.answers.len() > 1;
         let mut recorded = Vec::new();
-        for answer in &committed.answers {
+        for (at, answer) in committed.answers.iter().enumerate() {
+            let sent = request.answers.get(at);
             let head = match answer.question.as_deref().filter(|_| several) {
                 Some(question) => format!("{question}: "),
                 None => String::new(),
@@ -650,8 +659,18 @@ pub(crate) fn result(
                 .map(|c| format!(" ({})", wire(&c)))
                 .unwrap_or_default();
             for (item, mark, outcome) in &answer.marks {
+                let kind = if outcome.outcome == "missed" {
+                    kind_words(sent.and_then(|sent| {
+                        sent.items
+                            .iter()
+                            .find(|said| said.item == *item)
+                            .and_then(|said| said.error)
+                    }))
+                } else {
+                    ""
+                };
                 recorded.push(format!(
-                    "{head}{item} {}{sure}: {}, {}",
+                    "{head}{item} {}{sure}: {}, {}{kind}",
                     wire::<Mark>(mark),
                     outcome_words(outcome.outcome),
                     outcome.why
@@ -685,14 +704,29 @@ pub(crate) fn result(
             committed
                 .corrected
                 .iter()
-                .map(|c| format!(
-                    "{} in {} now {}: {}, {}",
-                    c.item,
-                    c.answer,
-                    wire::<Mark>(&c.mark),
-                    outcome_words(c.outcome.outcome),
-                    c.outcome.why
-                ))
+                .map(|c| {
+                    let kind = if c.outcome.outcome == "missed" {
+                        kind_words(
+                            request
+                                .correct
+                                .iter()
+                                .find(|sent| {
+                                    sent.answer.trim() == c.answer && sent.item.trim() == c.item
+                                })
+                                .and_then(|sent| sent.error),
+                        )
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{} in {} now {}: {}, {}{kind}",
+                        c.item,
+                        c.answer,
+                        wire::<Mark>(&c.mark),
+                        outcome_words(c.outcome.outcome),
+                        c.outcome.why
+                    )
+                })
                 .collect::<Vec<_>>()
         );
         named.extend(committed.corrected.iter().map(|c| c.item.clone()));

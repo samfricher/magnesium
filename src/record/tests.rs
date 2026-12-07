@@ -2129,3 +2129,149 @@ fn the_schedule_says_whether_the_next_message_begins_a_sitting() {
         "he said he was stopping, so the next message begins a sitting"
     );
 }
+
+fn recorded(conn: &Connection, committed: &Committed, request: Value, at: i64) -> String {
+    let request: TurnRequest = serde_json::from_value(request).unwrap();
+    let result = super::facts::result(conn, None, committed, &request, at);
+    result["recorded"][0].as_str().unwrap().to_owned()
+}
+
+fn wrong_as(item: &str, error: Option<&str>) -> Value {
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong", "error": error, "note": "took the sample for its mean"}], "help": "none"}]})
+}
+
+#[test]
+fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to_the_passes() {
+    let mut conn = store::in_memory().unwrap();
+    let mut at = noon();
+    let mut lines = Vec::new();
+    for (n, error) in [Some("gap"), None, Some("slip")].into_iter().enumerate() {
+        let n = n as u32 * 2 + 1;
+        say(&mut conn, n, task_only("a", &format!("d{n}")), at);
+        let request = wrong_as("a", error);
+        let missed = say(&mut conn, n + 1, request.clone(), at + MINUTE);
+        lines.push(recorded(&conn, &missed, request, at + MINUTE));
+        at += DAY;
+    }
+    assert!(
+        lines[0].contains("a gap") && lines[0].contains("no longer counts"),
+        "{}",
+        lines[0]
+    );
+    assert!(!lines[0].contains("slip"), "{}", lines[0]);
+    assert!(
+        lines[1].contains("no kind said") && lines[1].contains("a gap"),
+        "{}",
+        lines[1]
+    );
+    assert!(
+        lines[2].contains("a slip") && !lines[2].contains("gap"),
+        "{}",
+        lines[2]
+    );
+
+    say(&mut conn, 7, task_only("b", "d7"), at);
+    let answered = say(&mut conn, 8, right("b"), at + MINUTE);
+    let request = json!({"message": "talk", "correct": [{"answer": answered.answers[0].id, "item": "b", "mark": "wrong", "error": "gap", "note": "the key was misread"}]});
+    let corrected = say(&mut conn, 9, request.clone(), at + 2 * MINUTE);
+    let request: TurnRequest = serde_json::from_value(request).unwrap();
+    let result = super::facts::result(&conn, None, &corrected, &request, at + 2 * MINUTE);
+    let line = result["corrected"][0].as_str().unwrap();
+    assert!(
+        line.contains("a gap") && line.contains("no longer counts"),
+        "{line}"
+    );
+}
+
+fn timed_checks(conn: &mut Connection, n: &mut u32, from: i64) {
+    for i in 0..3 {
+        let item = format!("t{i}");
+        miss(conn, n, &item, from + i * 10 * MINUTE);
+        let at = from + DAY + i * 20 * MINUTE;
+        ask_again(conn, n, &item, at);
+        *n += 1;
+        say(conn, *n, right(&item), at + 3 * MINUTE);
+    }
+}
+
+#[test]
+fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_home_says_them() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    timed_checks(&mut conn, &mut n, noon());
+    miss(&mut conn, &mut n, "x", noon() + DAY + 2 * 60 * MINUTE);
+    miss(&mut conn, &mut n, "y", noon() + DAY + 3 * 60 * MINUTE);
+    let now = noon() + 2 * DAY;
+    assert_eq!(super::schedule::pace(&conn, now), Some(3.0));
+    let checks = super::schedule::checks_alone(&conn, None, None, now, now, false).len();
+    assert_eq!(checks, 5);
+    let lines = super::schedule::sitting_lines(&conn, None, None, now, now, false);
+    let all = lines.join("\n");
+    assert!(
+        all.contains("About 15 minutes for the 5 to ask on their own"),
+        "{all}"
+    );
+    assert!(!all.contains("4 minutes each"), "{all}");
+    let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
+    assert!(notice.contains("about 3 min each"), "{notice}");
+    let only = super::schedule::sitting_lines(&conn, None, None, now, now, true).join("\n");
+    assert!(only.contains("About 15 minutes for the 5"), "{only}");
+    assert!(!only.contains("4 minutes a check"), "{only}");
+}
+
+#[test]
+fn with_too_few_checks_timed_the_tutor_is_given_no_minutes_for_them() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    miss(&mut conn, &mut n, "x", noon());
+    miss(&mut conn, &mut n, "y", noon() + 60 * MINUTE);
+    let now = noon() + DAY;
+    assert_eq!(super::schedule::pace(&conn, now), None);
+    let all = super::schedule::sitting_lines(&conn, None, None, now, now, false).join("\n");
+    assert!(all.contains("No time is measured for the 2"), "{all}");
+    assert!(!all.contains("minutes each"), "{all}");
+    let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
+    assert!(!notice.contains("min each"), "{notice}");
+}
+
+#[test]
+fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest_is_named() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    miss(&mut conn, &mut n, "passed", noon());
+    pass_on(&mut conn, &mut n, "passed", noon() + DAY, "as_source");
+    miss(&mut conn, &mut n, "never", noon() + DAY + 10 * MINUTE);
+    let now = noon() + 3 * DAY;
+    let goal = target(
+        30,
+        Some(75),
+        vec![
+            ("task.first", vec!["task.first", "passed"]),
+            ("task.second", vec!["task.second", "never"]),
+        ],
+    );
+    let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
+    let sitting = schedule.sitting(Some(&goal), None, None, false);
+    assert_eq!(sitting.tasks[0].0, "task.second");
+    let view = crate::course_map::RecordView {
+        kinds: Default::default(),
+        items: Default::default(),
+        sections: Default::default(),
+        targets: vec![goal],
+    };
+    let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
+    let line = lines
+        .iter()
+        .find(|l| l.starts_with("Due, and carried"))
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    let (first, second) = (
+        line.find("task.first carries").unwrap(),
+        line.find("task.second carries").unwrap(),
+    );
+    assert!(first < second, "{line}");
+    assert!(line.contains("in the plan's order"), "{line}");
+    assert!(
+        line.contains("task.second carries what most needs a check"),
+        "{line}"
+    );
+}

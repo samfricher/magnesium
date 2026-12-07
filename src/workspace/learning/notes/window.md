@@ -27,7 +27,7 @@ The window draws three fenced blocks as objects on the page, so the learner read
 
 - **A worked example with one step left blank,** for a skill the learner cannot yet start whole: a `steps` block, a numbered list of the solution's steps, with the step they write given as `?` alone. The other steps are supplied, so send it with posed step_supplied.
 - **Two cases side by side,** for choosing between look-alike methods: a `compare` block with exactly two parts, each under a `##` heading, such as two worked cases or two set-ups. Ask the question after the block: what tells them apart, or which method each needs and why.
-- **Predict, then explain,** for a causal model: a `predict` block holding the set-up and what to predict. When the prediction comes back, show what happens, and set the explanation of any gap as the next task.
+- **Predict, then explain,** for a causal model, before you explain it: a `predict` block holding the set-up and what to predict. When the prediction comes back, show what happens, and set the explanation of any gap as the next task. After your explanation the same case is already answered, so a prediction then needs a changed one.
 
 Write TeX inside a block as anywhere else, and keep your words around a block short: the block is the task.
 

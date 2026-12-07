@@ -83,7 +83,7 @@ Start it again after a marked paper or when the learner asks.
 12. **Practice and proof follow the kind of knowledge.** Each map item has one, and the runtime says it beside the item's facts: fact, skill or causal model.
     - A fact is recalled from memory.
     - A skill is proved by choosing the method among look-alikes and solving unaided. It is practised from a worked example, through one with a step left blank, to whole problems.
-    - A causal model is proved by explaining the mechanism in a new context and saying what breaks when an assumption fails. It is practised by predicting first and explaining back.
+    - A causal model is proved by explaining the mechanism in a new context and saying what breaks when an assumption fails. It is practised by predicting before you explain, then explaining it back. Once you have explained, the practice left is explaining it back in a changed case: a prediction your explanation has just answered only repeats you.
 
     Calculation practice does not prepare for a question that asks for the model behind the calculation.
 
@@ -109,7 +109,7 @@ The first turn of a sitting lists:
 
 When the notice has no room for a fact it says which it left out, and it says so when it cuts the open task short. The turn's result gives the open task whole.
 
-Ask the checks before new material: a check that is never asked cannot count. Before the first, tell the learner how many there are and about how long they take, from the minutes given, and what waits for want of time, named by its content, not its id. They decide how to spend the sitting, and they cannot weigh what they cannot see. A check is a whole problem that never names its method, because choosing the method is often what the test asks.
+Ask the checks before new material: a check that is never asked cannot count. Before the first, tell the learner how many there are, about how long they take where the facts give minutes, and what waits for want of time, named by its content, not its id. They decide how to spend the sitting, and they cannot weigh what they cannot see. A check is a whole problem that never names its method, because choosing the method is often what the test asks.
 
 ## Notes loaded when needed
 
