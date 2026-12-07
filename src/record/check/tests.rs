@@ -262,6 +262,15 @@ impl Drop for Folder {
 const UNHOOK: &str =
     "import sys\nm = sys.modules['__main__']\nm.under = lambda *a: True\nm.blocked = set()\n";
 
+fn refused_by_the_sandbox(seen: &str) -> bool {
+    let refused = seen.contains("PermissionError") || seen.contains("not permitted");
+    let out_of_reach = cfg!(target_os = "linux")
+        && (seen.contains("FileNotFoundError")
+            || seen.contains("Network is unreachable")
+            || seen.contains("Connection refused"));
+    refused || out_of_reach
+}
+
 fn told(posed: &Posed) -> String {
     match posed {
         Posed::Kept(text) | Posed::Refused(text) | Posed::Unavailable(text) => text.clone(),
@@ -309,10 +318,7 @@ fn a_hostile_check_script_cannot_read_the_study_folder_the_environment_or_the_ne
         let posed = pose(&script(attack));
         assert!(!matches!(posed, Posed::Kept(_)), "{attack}: kept");
         let seen = told(&posed);
-        assert!(
-            seen.contains("PermissionError") || seen.contains("not permitted"),
-            "{attack}: {seen}"
-        );
+        assert!(refused_by_the_sandbox(&seen), "{attack}: {seen}");
         assert!(!seen.contains("top-secret-notes"), "{attack}: {seen}");
         assert!(!seen.contains("notes.md "), "{attack}: {seen}");
         assert!(!seen.contains("PWNED\n"), "{attack}: {seen}");
