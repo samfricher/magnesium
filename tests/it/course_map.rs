@@ -547,6 +547,13 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
     );
     assert!(brief.contains("Nobody asked for it"), "{brief}");
     assert!(brief.len() <= 4000, "{} bytes", brief.len());
+    let started = planning["started_by"].as_str().unwrap();
+    assert!(
+        started.contains("the plan for what is left is being written again")
+            && started.contains("Nothing is cut until the learner agrees")
+            && !started.contains("proposed"),
+        "the tutor tells the learner what happens, and the run writes the order: {started}"
+    );
     assert!(
         planning["note"]
             .as_str()

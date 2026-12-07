@@ -202,6 +202,25 @@ pub fn run_hook_in_window(
     )
 }
 
+pub fn run_hook_for_the_windows_engine(
+    environment: &TestEnvironment,
+    event: &str,
+    input: Value,
+) -> process::Output {
+    spawn_hook_with(
+        environment,
+        &environment.workspace,
+        event,
+        &["--host-kind", "claude"],
+        input,
+        &[
+            ("MAGNESIUM_SURFACE", "window"),
+            ("MAGNESIUM_SESSION", "on"),
+            ("MAGNESIUM_FACTS_BEFORE_REPLY", "1"),
+        ],
+    )
+}
+
 pub fn run_hook_without_host_flag(
     environment: &TestEnvironment,
     event: &str,

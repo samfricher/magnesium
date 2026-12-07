@@ -919,6 +919,120 @@ fn handing_in_a_paper_opens_the_engine_the_learner_picked() {
     manager.shut_down();
 }
 
+fn outcomes(bench: &Bench) -> Vec<(String, String, String)> {
+    let conn = bench.record();
+    let mut statement = conn
+        .prepare("SELECT item, outcome, why FROM answer_items ORDER BY answer_no, item")
+        .unwrap();
+    statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn a_paper_handed_in_from_the_windows_timed_sitting_can_earn_its_passes() {
+    let base = tempfile::tempdir().unwrap();
+    let steps = base.path().join("steps.json");
+    fs::write(
+        &steps,
+        json!([{
+            "starts": "/magnesium:papers Mark my Diagnostic",
+            "tutor": "Both right.",
+            "turn": {"message": "answer", "answers": [
+                {"ref": "q1", "items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"},
+                {"ref": "q2", "items": [{"item": "quadratic-formula", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}
+            ]}
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", steps.to_str().unwrap())]);
+    let (manager, mut events) = bench.manager();
+    let work = bench.root.join("work.png");
+    fs::write(&work, b"png").unwrap();
+    manager
+        .paper_start(
+            &Paper {
+                target: "midterm-1".into(),
+                name: "Diagnostic".into(),
+                path: "Study/midterm-1/diagnostic.pdf".into(),
+                minutes: Some(50),
+                sat: false,
+            },
+            50,
+        )
+        .unwrap();
+    let (shown, sent) = manager
+        .paper_end(&[work])
+        .unwrap()
+        .expect("words to mark it");
+    assert!(
+        !shown.contains("Source:"),
+        "the learner is shown their own words: {shown}"
+    );
+    manager.open_session(true).unwrap();
+    manager.send_shown(&shown, &sent).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let outcomes = outcomes(&bench);
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+    assert!(
+        outcomes.iter().all(|(_, outcome, _)| outcome == "pass"),
+        "a paper sat under the window's clock and handed in from it is closed-source: {outcomes:?}"
+    );
+    manager.shut_down();
+}
+
+fn facts_in(state: &str) -> bool {
+    state.contains("Ask-again list: 1 item")
+}
+
+#[test]
+fn the_first_reply_of_a_sitting_is_written_with_the_sittings_facts() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    manager
+        .send_with("That's me done for today", Some(Intent::Talk))
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    events.until("closing", |e| matches!(e, AgentEvent::Closing { .. }));
+    let before = bench.states().len();
+
+    manager.send("hello again").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    manager.send("go on").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let states = bench.states();
+    let (opening, next) = (&states[before], &states[before + 1]);
+    assert!(
+        facts_in(opening.split("<turn-result>").next().unwrap()),
+        "a sitting that begins in a conversation left open has its facts before its first reply: {opening}"
+    );
+    assert!(
+        !next.contains("\"state\""),
+        "the facts are given once, not again with the first turn's result: {next}"
+    );
+    manager.shut_down();
+
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let states = bench.states();
+    let opening = states.last().unwrap();
+    assert!(
+        facts_in(opening),
+        "a new conversation's first reply has the sitting's facts: {opening}"
+    );
+    manager.shut_down();
+}
+
 #[test]
 fn a_learner_who_stops_for_today_gets_the_runtimes_closing_under_the_reply() {
     let bench = Bench::new(None, &[]);

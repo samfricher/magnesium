@@ -552,10 +552,13 @@ pub fn with_capture(mut request: Value, capture: Capture<'_>, words: &str) -> Va
     request
 }
 
-pub fn told_of(result: &Value) -> String {
+pub fn told_of(result: &Value, facts_given: bool) -> String {
     let mut result = result.clone();
     if let Some(fields) = result.as_object_mut() {
         fields.remove("guidance");
+        if facts_given {
+            fields.remove("state");
+        }
     }
     result.to_string()
 }
@@ -1251,6 +1254,7 @@ fn record(
     words: &str,
 ) -> (Option<Value>, bool) {
     let deadline = Instant::now() + SAVE_BUDGET;
+    let facts_given = !matches!(capture, Capture::Missed);
     let mut request = request_of(cutter.block());
     let mut ended = false;
     for attempt in 0..2 {
@@ -1261,7 +1265,7 @@ fn record(
                     .call_by("turn", with_capture(found, capture, words), deadline)
                 {
                     Ok(result) => {
-                        *lock(&shared.told) = Some(told_of(&result));
+                        *lock(&shared.told) = Some(told_of(&result, facts_given));
                         return (Some(result), ended);
                     }
                     Err(why) if host_client::unknown(&why) => {
@@ -1601,9 +1605,13 @@ mod tests {
 
     #[test]
     fn the_next_message_carries_the_last_turn_result_without_its_guidance() {
-        let told = told_of(
-            &json!({"guidance": "# Lesson ...", "turn": "t-1", "open_task": {"ref": "q1"}}),
+        let result = json!({"guidance": "# Lesson ...", "turn": "t-1", "open_task": {"ref": "q1"}, "state": ["Ask-again list: 1 item."]});
+        assert_eq!(
+            told_of(&result, false),
+            r#"{"open_task":{"ref":"q1"},"state":["Ask-again list: 1 item."],"turn":"t-1"}"#,
+            "with no notice for that message, the facts still arrive with the result"
         );
+        let told = told_of(&result, true);
         assert_eq!(told, r#"{"open_task":{"ref":"q1"},"turn":"t-1"}"#);
         let state = lesson_state(
             "Fri 4 Dec 2026, 10:00",

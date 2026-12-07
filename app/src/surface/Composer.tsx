@@ -211,7 +211,6 @@ export const Composer = memo(
     const add = (saved: string[]) => {
       if (saved.length === 0) return;
       setFiles((old) => [...old, ...saved.filter((path) => !old.includes(path))]);
-      if (latest.current.place === "lesson") latest.current.onWrite?.(answering());
       latest.current.onWrite?.(answering());
     };
 

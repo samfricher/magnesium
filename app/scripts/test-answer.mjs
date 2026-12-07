@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { canSaySure, sentWords, sourceOf, splitConfidence, withoutSource } = await import("../src/lesson.ts");
+const { canSaySure, saidByTheWindow, sentWords, sourceOf, splitConfidence, splitSource, withoutSource } = await import("../src/lesson.ts");
 
 const line = (more = {}) => ({ text: "", files: [], quote: null, confidence: null, source: "closed", ask: null, place: "lesson", taskOpen: true, talk: false, ...more });
 const photo = ["Study/handed-in/working.png"];
@@ -47,5 +47,13 @@ assert.equal(withoutSource("x = 2\n\nConfidence: sure\n\nSource: closed"), "x = 
 assert.equal(withoutSource("Source: peeked\n\nPhoto of my working: a.png"), "Photo of my working: a.png");
 assert.equal(withoutSource("The source: closed form of the sum"), "The source: closed form of the sum", "only the window's own line is taken out");
 assert.deepEqual(splitConfidence(withoutSource("x = 2\n\nConfidence: sure\n\nSource: open")), { text: "x = 2", confidence: "Sure" });
+
+const handedIn = "/magnesium:papers Mark my Paper B. I used 40 of 50 minutes. My work: Study/handed-in/Paper B/a.png\n\nSource: closed";
+assert.deepEqual(
+  splitSource(handedIn),
+  { text: "/magnesium:papers Mark my Paper B. I used 40 of 50 minutes. My work: Study/handed-in/Paper B/a.png", source: "closed" },
+  "a paper handed in from the window's clock says the source was closed, and the line is not drawn",
+);
+assert.equal(saidByTheWindow(withoutSource("Mark my Paper B. I used 40 of 50 minutes. My work: a.png\n\nSource: closed")), true);
 
 console.log("answer: ok");

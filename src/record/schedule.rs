@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
 use crate::course_map::{RecordTarget, RecordView};
@@ -16,6 +16,7 @@ const SITTING_WITH_NOTHING: i64 = 60;
 const HOURS_AT_MOST: i64 = 12;
 const CHECK_SHARE: f64 = 1.0 / 3.0;
 const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
+const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -35,6 +36,7 @@ struct Event {
     help: String,
     sure: Option<String>,
     slip: bool,
+    looked: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +64,7 @@ pub(crate) struct ItemPlan {
     pub(crate) last: Option<Last>,
     pub(crate) last_at: i64,
     pub(crate) share: f64,
+    pub(crate) recheck: bool,
 }
 
 impl ItemPlan {
@@ -164,7 +167,7 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, now_ms: i64) -> Option<Nai
 fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(
-        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error
+        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error, a.source
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.turn_no, a.answer_no",
     ) else {
@@ -184,11 +187,13 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             r.get::<_, i64>(9)?,
             r.get::<_, Option<String>>(10)?,
             r.get::<_, Option<String>>(11)?,
+            r.get::<_, Option<String>>(12)?,
         ))
     });
-    for (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure, error) in
+    for (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure, error, source) in
         rows.into_iter().flatten().flatten()
     {
+        let looked = matches!(source.as_deref(), Some("open" | "peeked"));
         let Some(day) = day_of(&day) else { continue };
         let slip = mark != "right" && help == "none" && error.as_deref() == Some("slip");
         let (kind, new_setting) = if kind == "test" {
@@ -218,6 +223,7 @@ fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
             help,
             sure,
             slip,
+            looked,
         });
     }
     for list in out.values_mut() {
@@ -302,6 +308,44 @@ pub(crate) fn pace(conn: &Connection, now_ms: i64) -> Option<f64> {
     })
 }
 
+fn shown_today(conn: &Connection, today: NaiveDate, now_ms: i64) -> BTreeMap<String, Vec<i64>> {
+    let mut out: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let Ok(mut statement) = conn.prepare(
+        "SELECT x.item, t.at_ms FROM touches x JOIN turns t ON t.turn_no = x.turn_no
+          WHERE t.day = ?1 AND t.at_ms <= ?2",
+    ) else {
+        return out;
+    };
+    let rows = statement.query_map(params![today.to_string(), now_ms], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    });
+    for (item, at) in rows.into_iter().flatten().flatten() {
+        out.entry(item).or_default().push(at);
+    }
+    out
+}
+
+fn rested_and_right(list: &[Event], shown: Option<&Vec<i64>>, today: NaiveDate) -> bool {
+    let Some((last, earlier)) = list.split_last() else {
+        return false;
+    };
+    if last.day != today || last.mark != "right" || last.help != "none" || last.looked {
+        return false;
+    }
+    let before = earlier
+        .iter()
+        .map(|event| event.at)
+        .chain(
+            shown
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|at| *at < last.at),
+        )
+        .max();
+    before.is_some_and(|at| last.at - at >= LAST_DAY_REST_MS)
+}
+
 #[cfg(test)]
 pub(crate) fn compute(
     conn: &Connection,
@@ -330,6 +374,11 @@ pub(crate) fn compute_in(
         .filter(|t| target.is_none_or(|own| own.slug != t.slug))
         .filter_map(|t| test_day(Some(t), now_ms).map(|day| (t, day)))
         .collect();
+    let shown = if last_day {
+        shown_today(conn, today, now_ms)
+    } else {
+        BTreeMap::new()
+    };
     let mut items = BTreeMap::new();
     for (item, list) in events(conn, now_ms) {
         let mut passes: Vec<(NaiveDate, bool)> = Vec::new();
@@ -418,8 +467,13 @@ pub(crate) fn compute_in(
                 }
             }
         }
-        if last_day && k == 0 && now_ms - last_at >= LAST_DAY_REST_MS {
-            due = due.min(today);
+        let recheck = last_day
+            && k == 0
+            && due > today
+            && now_ms - last_at >= LAST_DAY_REST_MS
+            && !rested_and_right(&list, shown.get(&item), today);
+        if recheck {
+            due = today;
         }
         let choice = chosen.get(&item);
         let cut = target.is_some_and(|t| t.cut.contains(&item))
@@ -453,6 +507,7 @@ pub(crate) fn compute_in(
                 last,
                 last_at,
                 share,
+                recheck,
             },
         );
     }
@@ -850,6 +905,9 @@ pub(crate) fn sitting_lines(
                 }
                 if plan.aside {
                     words.push("set aside last sitting".into());
+                }
+                if plan.recheck {
+                    words.push(RECHECK.into());
                 }
                 if let Some(last) = last_words(plan, schedule.today) {
                     words.push(last);

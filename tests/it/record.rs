@@ -1,4 +1,6 @@
-use crate::support::{TestEnvironment, run_hook_in_window, run_hook_off, v2};
+use crate::support::{
+    TestEnvironment, run_hook_for_the_windows_engine, run_hook_in_window, run_hook_off, v2,
+};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -1436,6 +1438,118 @@ fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was
     }
 }
 
+fn told_to_the_windows_engine(e: &TestEnvironment, id: &str, text: &str) -> String {
+    let output = run_hook_for_the_windows_engine(
+        e,
+        "user-prompt-submit",
+        json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": id}),
+    );
+    assert!(output.status.success(), "{output:?}");
+    v2::context(&output)
+}
+
+#[test]
+fn an_engine_that_replies_before_it_records_is_given_a_sittings_facts_with_its_first_message() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    drills(&e, 3);
+    let window = Window { e: &e };
+    let facts = "Target: Midterm (m)";
+
+    let opening = told_to_the_windows_engine(&e, "p1", "/magnesium:learn the drills");
+    assert!(
+        opening.contains(facts),
+        "a folder with a course map and no lesson yet: {opening}"
+    );
+    let first = window.turn(
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    assert!(
+        lines_of(&first["state"])
+            .iter()
+            .any(|line| line.contains(facts)),
+        "the turn's own result is unchanged: {first}"
+    );
+    window.replied("p1", "Drill one: solve x + 1 = 3.");
+
+    let second = told_to_the_windows_engine(&e, "p2", "x = 2\n\nSource: closed");
+    assert!(
+        !second.contains(facts),
+        "later in the sitting the notice is the short one: {second}"
+    );
+    window.turn(json!({"message": "answer", "end_sitting": true,
+        "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}]}));
+    window.replied("p2", "Right. That is it for today.");
+
+    let again = told_to_the_windows_engine(&e, "p3", "one more");
+    assert!(
+        again.contains(facts),
+        "a sitting that begins in the same conversation: {again}"
+    );
+    let elsewhere = v2::context(&run_hook_in_window(
+        &e,
+        "user-prompt-submit",
+        json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit",
+               "prompt": "and for a program that calls turn first", "prompt_id": "p4"}),
+    ));
+    assert!(
+        !elsewhere.contains(facts),
+        "a program that calls turn before it replies gets them from turn: {elsewhere}"
+    );
+}
+
+#[test]
+fn a_paper_handed_in_from_the_window_is_closed_and_one_typed_into_the_chat_says_how_it_would_count()
+{
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let window = Window { e: &e };
+    let paper = |source: [&str; 2]| {
+        json!({"message": "answer", "answers": [
+            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}], "help": "none", "posed": "as_source", "source": source[0]},
+            {"ref": "q2", "items": [{"item": "median", "mark": "right"}], "help": "none", "posed": "as_source", "source": source[1]}
+        ]})
+    };
+    window.said(
+        "p1",
+        "/magnesium:papers Mark my Mock A. I used 40 of 50 minutes. My work: Study/handed-in/Mock A/a.png\n\nSource: closed",
+    );
+    window.turn(paper(["closed", "open"]));
+    window.replied("p1", "Q1 right. Q2 right, with the notes open.");
+    assert_eq!(
+        last_answer(&e, "mean").1,
+        "pass",
+        "handed in from the window"
+    );
+    let (_, counted, why) = last_answer(&e, "median");
+    assert_eq!(
+        (counted.as_str(), why.as_str()),
+        ("practised", "the source was open"),
+        "the tutor's word that one question was done with the notes open still stands"
+    );
+
+    window.said("p2", "Mark my Mock B. Q1: 12. Q2: 7");
+    let typed = window.turn(json!({"message": "answer", "answers": [
+        {"ref": "q1", "items": [{"item": "mode", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"},
+        {"ref": "q2", "items": [{"item": "range", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}
+    ]}));
+    window.replied("p2", "Both right.");
+    for item in ["mode", "range"] {
+        let (_, counted, why) = last_answer(&e, item);
+        assert_eq!(counted, "practised", "{item}: {why}");
+        assert!(
+            why.contains("handed in from the window's timed sitting"),
+            "the reason says how a paper would count: {why}"
+        );
+    }
+    assert!(
+        typed["recorded"]
+            .to_string()
+            .contains("handed in from the window's timed sitting"),
+        "{typed}"
+    );
+}
+
 #[test]
 fn a_task_is_a_check_when_any_of_its_items_could_earn_a_pass_and_only_that_item_does() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
@@ -1517,6 +1631,51 @@ fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, hours_ago:
         rusqlite::params![answer_no, item, note],
     )
     .unwrap();
+}
+
+#[test]
+fn a_re_check_on_the_last_day_is_a_check_for_the_window_and_a_right_answer_is_practice() {
+    let now = chrono::Local::now().naive_local();
+    let midnight = now.date().and_hms_opt(0, 0, 0).unwrap();
+    if now - midnight < chrono::TimeDelta::minutes(185) {
+        return;
+    }
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let tomorrow = now.date() + chrono::Days::new(1);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": format!("{tomorrow} 09:00")},
+               "items": [{"kind": "task", "title": "drill 1", "ref": "d1"}]}),
+    );
+    let window = Window { e: &e };
+    window.said("p1", "/magnesium:learn the drills");
+    window.turn(json!({"message": "talk", "target": "m"}));
+    window.replied("p1", "Hello.");
+    missed_before(&e, 1, "task.d1", "dropped the sign", 3);
+
+    window.said("p2", "ask me that drill again");
+    let asked = window.turn(
+        json!({"message": "talk", "target": "m", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    window.replied("p2", "Drill one again: solve x + 1 = 3.");
+    assert!(
+        open_check(&e),
+        "asked again two hours after a miss, with the test tomorrow, the window covers the source and asks how sure: {asked}"
+    );
+    window.said("p3", "x = 2\n\nConfidence: sure\n\nSource: closed");
+    window.turn(json!({"message": "answer", "target": "m",
+        "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}]}));
+    window.replied("p3", "Right.");
+    let (source, counted, why) = last_answer(&e, "task.d1");
+    assert_eq!(
+        (source.as_deref(), counted.as_str()),
+        (Some("closed"), "practised"),
+        "the same day is practice, never a pass: {why}"
+    );
 }
 
 fn lines_of(value: &Value) -> Vec<String> {

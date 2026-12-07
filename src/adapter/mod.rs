@@ -1007,6 +1007,33 @@ pub(crate) fn host_user_prompt_submit(
     ordinal: Option<u64>,
     text: &str,
 ) -> Result<Option<String>, String> {
+    let notice = prompt_notice(cwd, host, turn, ordinal, text)?;
+    if !crate::sittings::facts_before_reply() {
+        return Ok(notice);
+    }
+    let facts = Workspace::discover(cwd)
+        .ok()
+        .flatten()
+        .and_then(|workspace| {
+            crate::record::opening_facts(
+                &workspace,
+                &host_context(host),
+                crate::learner::store::now_ms(),
+            )
+        });
+    Ok(match (notice, facts) {
+        (Some(notice), Some(facts)) => Some(format!("{notice}\n{facts}")),
+        (notice, _) => notice,
+    })
+}
+
+fn prompt_notice(
+    cwd: &Path,
+    host: &HostIdentity,
+    turn: Option<&str>,
+    ordinal: Option<u64>,
+    text: &str,
+) -> Result<Option<String>, String> {
     let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
