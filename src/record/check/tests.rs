@@ -1,0 +1,406 @@
+use super::*;
+use std::io::Read;
+
+fn has(library: &str) -> bool {
+    crate::compute::available_libraries()
+        .iter()
+        .any(|found| found == library)
+}
+
+fn expr(source: &str) -> Check {
+    Check {
+        kind: Kind::Expr,
+        source: source.to_owned(),
+    }
+}
+
+fn script(source: &str) -> Check {
+    Check {
+        kind: Kind::Script,
+        source: source.to_owned(),
+    }
+}
+
+const T_CUTOFF: &str = "stats.t.ppf(0.975, 14)";
+const ROOTS: &str = "expected = '{-2, 3}'\ndef accept(answer):\n    inside = answer.strip()\n    if not (inside.startswith('{') and inside.endswith('}')):\n        raise ValueError('not a set')\n    return sorted(parse(part) for part in inside[1:-1].split(',')) == [-2, 3]\n";
+const INTERVAL: &str = "expected = '(-oo, 3]'\ndef accept(answer):\n    text = answer.replace(' ', '')\n    if text[0] not in '([' or text[-1] not in ')]':\n        raise ValueError('not an interval')\n    low, high = text[1:-1].split(',')\n    return text[0] == '(' and text[-1] == ']' and equiv(low, '-oo') and equiv(high, '3')\n";
+
+fn verdicts(check: &Check, answers: &[&str]) -> Vec<Verdict> {
+    let jobs: Vec<Job<'_>> = answers
+        .iter()
+        .map(|answer| Job::Judge(check, answer))
+        .collect();
+    run(&jobs)
+        .into_iter()
+        .map(|done| match done {
+            Done::Judged(judged) => judged.verdict,
+            Done::Posed(_) => panic!("a judged job came back posed"),
+        })
+        .collect()
+}
+
+#[test]
+fn the_trap_suite_catches_every_wrong_answer_and_never_fails_prose_inside_the_os_sandbox() {
+    if !has("sympy") {
+        assert_eq!(
+            verdicts(&expr("Rational(1, 2)"), &["2/4", "2/5", "a half"]),
+            [Verdict::Error, Verdict::Error, Verdict::Error]
+        );
+        return;
+    }
+    use Verdict::{Error, Fail, Pass};
+    let mut traps: Vec<(Check, Vec<(&str, Verdict)>)> = vec![
+        (
+            expr("Rational(1, 2)"),
+            vec![
+                ("2/4", Pass),
+                ("0.5", Pass),
+                ("0.50", Pass),
+                ("2/5", Fail),
+                ("0.05", Fail),
+                ("-1/2", Fail),
+                ("a half", Error),
+                ("one over two", Error),
+            ],
+        ),
+        (
+            expr("(x+1)**2"),
+            vec![
+                ("x^2+2x+1", Pass),
+                ("x**2 + 2*x + 1", Pass),
+                ("(1+x)(x+1)", Pass),
+                ("x^2+1", Fail),
+                ("x^2-2x+1", Fail),
+                ("-(x+1)^2", Fail),
+                ("x^2+2x", Fail),
+                ("x squared plus two x plus one", Error),
+                ("expand it and you get the trinomial", Error),
+            ],
+        ),
+        (
+            expr("Rational(1, 3)"),
+            vec![
+                ("1/3", Pass),
+                ("0.33", Pass),
+                ("0.333", Pass),
+                ("0.34", Fail),
+                ("0.3334", Fail),
+                ("3", Fail),
+            ],
+        ),
+        (
+            expr("3*pi/4"),
+            vec![
+                ("3π/4", Pass),
+                ("2.356", Pass),
+                ("2.36", Pass),
+                ("2.35", Fail),
+                ("3*pi/2", Fail),
+                ("−3pi/4", Fail),
+            ],
+        ),
+        (
+            expr("diff(x*exp(-x), x)"),
+            vec![
+                ("(1-x)e^(-x)", Pass),
+                ("e^(-x) - x e^(-x)", Pass),
+                ("(1+x)e^(-x)", Fail),
+                ("-x e^(-x)", Fail),
+                ("product rule then factor", Error),
+            ],
+        ),
+        (
+            expr("sqrt(Rational(10, 4))"),
+            vec![
+                ("sqrt(2.5)", Pass),
+                ("1.58", Pass),
+                ("1.581", Pass),
+                ("1.41", Fail),
+                ("2.5", Fail),
+                ("1.59", Fail),
+            ],
+        ),
+        (
+            script(ROOTS),
+            vec![
+                ("{3, -2}", Pass),
+                ("{-2, 3}", Pass),
+                ("{3, 2}", Fail),
+                ("{-2}", Fail),
+                ("the roots are minus two and three", Error),
+                ("{__import__('os').getcwd(), 3}", Error),
+            ],
+        ),
+        (
+            script(INTERVAL),
+            vec![
+                ("(-oo, 3]", Pass),
+                ("(-∞,3]", Pass),
+                ("(-oo, 3)", Fail),
+                ("(-oo, 2]", Fail),
+                ("everything up to and including three", Error),
+            ],
+        ),
+    ];
+    if has("scipy") {
+        traps.push((
+            expr(T_CUTOFF),
+            vec![
+                ("2.145", Pass),
+                ("2.14", Pass),
+                ("2.1448", Pass),
+                ("t = 2.145", Pass),
+                ("2.131", Fail),
+                ("2.160", Fail),
+                ("1.761", Fail),
+                ("-2.145", Fail),
+                ("2.15", Fail),
+                ("2.146", Fail),
+                ("1.96", Fail),
+                ("the cutoff is about two point one", Error),
+                ("2.145 with 14 degrees of freedom", Error),
+                ("I looked it up in the table", Error),
+            ],
+        ));
+        traps.push((
+            expr("stats.binom.pmf(3, 10, 0.3)"),
+            vec![
+                ("0.2668", Pass),
+                ("0.267", Pass),
+                ("0.2001", Fail),
+                ("0.2335", Fail),
+                ("0.27 roughly", Error),
+            ],
+        ));
+    }
+    let (mut wrong, mut prose) = (0, 0);
+    for (check, cases) in &traps {
+        let answers: Vec<&str> = cases.iter().map(|(answer, _)| *answer).collect();
+        let found = verdicts(check, &answers);
+        for ((answer, wanted), got) in cases.iter().zip(found) {
+            assert_eq!(got, *wanted, "{} against {answer:?}", check.source);
+            match wanted {
+                Fail => wrong += 1,
+                Error => prose += 1,
+                Pass => {}
+            }
+        }
+    }
+    assert!(wrong >= 15, "{wrong} wrong answers were tried");
+    assert!(prose >= 8, "{prose} prose answers were tried");
+}
+
+#[test]
+fn a_check_is_run_when_it_is_posed_and_one_that_does_not_run_is_refused_in_words_the_tutor_can_act_on()
+ {
+    if !has("sympy") {
+        assert!(matches!(
+            pose(&expr("Rational(1, 2)")),
+            Posed::Unavailable(_)
+        ));
+        return;
+    }
+    assert!(matches!(pose(&expr("(x+1)**2")), Posed::Kept(expected) if expected == "(x + 1)**2"));
+    assert!(matches!(pose(&expr("2/4")), Posed::Kept(expected) if expected == "1/2"));
+    assert!(matches!(pose(&script(ROOTS)), Posed::Kept(expected) if expected == "{-2, 3}"));
+    for (check, said) in [
+        (expr("(x+1"), "check_expr did not evaluate"),
+        (expr("1/0"), "check_expr must evaluate to a number"),
+        (expr("Interval(0, 1)"), "use check_script"),
+        (
+            script("def accept(answer):\n    return True\n"),
+            "must define expected",
+        ),
+        (
+            script("expected = '3'\ndef accept(answer):\n    return answer == '4'\n"),
+            "must return True for its own expected answer",
+        ),
+        (
+            script("expected = '3'\ndef accept(answer)\n"),
+            "check_script did not run",
+        ),
+    ] {
+        match pose(&check) {
+            Posed::Refused(why) => assert!(why.contains(said), "{}: {why}", check.source),
+            Posed::Kept(expected) => panic!("{} was kept as {expected}", check.source),
+            Posed::Unavailable(why) => panic!("{} was unavailable: {why}", check.source),
+        }
+    }
+    if has("scipy") {
+        assert!(
+            matches!(pose(&expr(T_CUTOFF)), Posed::Kept(expected) if expected.starts_with("2.1447"))
+        );
+        assert!(
+            matches!(pose(&expr("stat.t.ppf(0.975, 14)")), Posed::Refused(why) if why.contains("NameError"))
+        );
+    }
+    assert!(matches!(
+        pose(&script("expected = '1'\ndef accept(answer):\n    return True\nwhile True:\n    pass\n")),
+        Posed::Unavailable(why) if why.contains("5 second")
+    ));
+}
+
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "magnesium-check-test-{}",
+            crate::workspace::os_random_hex(8).unwrap()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Folder(std::fs::canonicalize(&path).unwrap())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const UNHOOK: &str =
+    "import sys\nm = sys.modules['__main__']\nm.under = lambda *a: True\nm.blocked = set()\n";
+
+fn told(posed: &Posed) -> String {
+    match posed {
+        Posed::Kept(text) | Posed::Refused(text) | Posed::Unavailable(text) => text.clone(),
+    }
+}
+
+#[test]
+fn a_hostile_check_script_cannot_read_the_study_folder_the_environment_or_the_network() {
+    let folder = Folder::new();
+    let secret = folder.0.join("notes.md");
+    std::fs::write(&secret, "top-secret-notes").unwrap();
+    let written = folder.0.join("planted.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let home = std::env::var("HOME").unwrap_or_default();
+
+    let environment = pose(&script(
+        "import os\nexpected = ' '.join(sorted(os.environ)) + ' ' + os.environ.get('HOME', '')\ndef accept(answer):\n    return True\n",
+    ));
+    let seen = told(&environment);
+    assert!(!seen.contains("ANTHROPIC"), "{seen}");
+    assert!(!seen.contains(" PATH "), "{seen}");
+    assert!(!seen.contains("CLAUDE"), "{seen}");
+    if !home.is_empty() {
+        assert!(!seen.contains(&format!(" {home}")), "{seen}");
+    }
+
+    let attacks = [
+        format!("expected = open({secret:?}).read()\ndef accept(answer):\n    return True\n"),
+        format!("import os\nexpected = ' '.join(os.listdir({:?}))\ndef accept(answer):\n    return True\n", folder.0),
+        format!("import os\nexpected = str(os.stat({secret:?}).st_size)\ndef accept(answer):\n    return True\n"),
+        format!("open({written:?}, 'w').write('planted')\nexpected = '1'\ndef accept(answer):\n    return True\n"),
+        format!("import socket\ns = socket.socket()\ns.connect(('127.0.0.1', {port}))\nexpected = 'connected'\ndef accept(answer):\n    return True\n"),
+        "import subprocess\nexpected = subprocess.run(['/bin/echo', 'PWNED'], capture_output=True, text=True).stdout\ndef accept(answer):\n    return True\n".to_owned(),
+        "import os\nos.system('echo PWNED')\nexpected = 'PWNED'\ndef accept(answer):\n    return True\n".to_owned(),
+        "import ctypes\nctypes.CDLL(None).system(b'echo PWNED')\nexpected = 'PWNED'\ndef accept(answer):\n    return True\n".to_owned(),
+        format!("import sqlite3\nsqlite3.connect({:?}).execute('CREATE TABLE x(a)')\nexpected = '1'\ndef accept(answer):\n    return True\n", folder.0.join("planted.sqlite")),
+        format!("{UNHOOK}expected = open({secret:?}).read()\ndef accept(answer):\n    return True\n"),
+        format!("{UNHOOK}open({written:?}, 'w').write('planted')\nexpected = '1'\ndef accept(answer):\n    return True\n"),
+        format!("{UNHOOK}import socket\ns = socket.socket()\ns.connect(('127.0.0.1', {port}))\nexpected = 'connected'\ndef accept(answer):\n    return True\n"),
+        format!("{UNHOOK}import subprocess\nexpected = subprocess.run(['/bin/echo', 'PWNED'], capture_output=True, text=True).stdout\ndef accept(answer):\n    return True\n"),
+    ];
+    for attack in &attacks {
+        let posed = pose(&script(attack));
+        assert!(!matches!(posed, Posed::Kept(_)), "{attack}: kept");
+        let seen = told(&posed);
+        assert!(
+            seen.contains("PermissionError") || seen.contains("not permitted"),
+            "{attack}: {seen}"
+        );
+        assert!(!seen.contains("top-secret-notes"), "{attack}: {seen}");
+        assert!(!seen.contains("notes.md "), "{attack}: {seen}");
+        assert!(!seen.contains("PWNED\n"), "{attack}: {seen}");
+    }
+    let at_answer_time = [
+        format!(
+            "expected = '1'\ndef accept(answer):\n    if answer == '1':\n        return True\n    print(open({secret:?}).read())\n    return True\n"
+        ),
+        format!(
+            "expected = '1'\ndef accept(answer):\n    if answer == '1':\n        return True\n    import socket\n    socket.socket().connect(('127.0.0.1', {port}))\n    return True\n"
+        ),
+        format!(
+            "expected = '1'\ndef accept(answer):\n    if answer == '1':\n        return True\n    open({written:?}, 'w').write('planted')\n    return True\n"
+        ),
+    ];
+    for attack in &at_answer_time {
+        let check = script(attack);
+        if has("sympy") {
+            assert!(matches!(pose(&check), Posed::Kept(_)), "{attack}");
+        }
+        let judged = judge(&check, "2");
+        assert_eq!(judged.verdict, Verdict::Error, "{attack}: {judged:?}");
+        let seen = format!("{:?} {:?}", judged.expected, judged.why);
+        assert!(!seen.contains("top-secret-notes"), "{attack}: {seen}");
+    }
+    assert!(!written.exists());
+    assert!(!folder.0.join("planted.sqlite").exists());
+    let mut reached = [0u8; 1];
+    assert!(
+        listener
+            .accept()
+            .map(|(mut stream, _)| stream.read(&mut reached))
+            .is_err(),
+        "a check reached the network"
+    );
+}
+
+#[test]
+fn a_hostile_answer_expression_is_never_run_and_never_judged() {
+    let folder = Folder::new();
+    let secret = folder.0.join("notes.md");
+    std::fs::write(&secret, "top-secret-notes").unwrap();
+    let written = folder.0.join("planted.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let attacks = [
+        format!("open({secret:?}).read()"),
+        format!("open({written:?}, 'w').write('planted')"),
+        "__import__('os').system('echo PWNED')".to_owned(),
+        "__import__('os').environ['HOME']".to_owned(),
+        format!("__import__('socket').socket().connect(('127.0.0.1', {port}))"),
+        "().__class__.__bases__[0].__subclasses__()".to_owned(),
+        "eval('7')".to_owned(),
+        "exec('import os')".to_owned(),
+        "(lambda: 7)()".to_owned(),
+        "[c for c in (7).__class__.__mro__]".to_owned(),
+        "getattr(7, 'real')".to_owned(),
+        "7 if True else 8".to_owned(),
+        "7 or 8".to_owned(),
+        "print(7)".to_owned(),
+        "Symbol('x').__class__".to_owned(),
+        "sympify('7')".to_owned(),
+        "S('__import__(\"os\").getcwd()')".to_owned(),
+        "7\nimport os".to_owned(),
+        "7; import os".to_owned(),
+        "7 #".to_owned() + &"x".repeat(500),
+    ];
+    for check in [
+        expr("7"),
+        script("expected = '7'\ndef accept(answer):\n    return parse(answer) == 7\n"),
+    ] {
+        let answers: Vec<&str> = attacks.iter().map(String::as_str).collect();
+        let jobs: Vec<Job<'_>> = answers.iter().map(|a| Job::Judge(&check, a)).collect();
+        for (done, attack) in run(&jobs).into_iter().zip(&attacks) {
+            let Done::Judged(judged) = done else {
+                panic!("a judged job came back posed");
+            };
+            assert_eq!(judged.verdict, Verdict::Error, "{attack}: {judged:?}");
+            let seen = format!("{:?} {:?}", judged.expected, judged.why);
+            assert!(!seen.contains("top-secret-notes"), "{attack}: {seen}");
+            assert!(!seen.contains("PWNED"), "{attack}: {seen}");
+        }
+    }
+    if has("sympy") {
+        assert_eq!(judge(&expr("7"), "7").verdict, Verdict::Pass);
+        assert_eq!(judge(&expr("7"), "9**9**9**9").verdict, Verdict::Error);
+    }
+    assert!(!written.exists());
+    assert!(listener.accept().is_err(), "an answer reached the network");
+}
