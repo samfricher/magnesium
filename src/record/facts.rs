@@ -10,6 +10,12 @@ const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
 const MISSES: usize = 20;
 const OPEN_TASK_CHARS: usize = 200;
+pub(crate) const SURE_AND_WRONG: &str = "Sure and wrong. Before anything else, say plainly that the belief is wrong and show where it fails on this very task, then give what is right. Have the learner say in one sentence of their own why their answer was wrong, and set nothing new until they have.";
+const WRAPPER: [&str; 3] = [
+    "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
+    "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
+    "3. Have them state one rule for next time, aimed at the largest kind, as \"If <situation>, then I <action>\". Save their words with course_map write, facts.study_rule, on this target; the next plan is built on it.",
+];
 pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 
 fn rows<T>(
@@ -637,6 +643,45 @@ pub(crate) fn state_lines(
     lines
 }
 
+fn exam_wrapper(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    committed: &Committed,
+    request: &super::turn::TurnRequest,
+) -> Option<Value> {
+    let test = request
+        .answers
+        .iter()
+        .find(|answer| answer.kind == super::turn::AnswerKind::Test)
+        .map(|answer| answer.test.clone().unwrap_or_default())?;
+    let (first, lost, gaps, slips): (i64, i64, i64, i64) = conn
+        .query_row(
+            "SELECT coalesce(min(a.at_ms), 0),
+                    coalesce(sum(m.mark <> 'right'), 0),
+                    coalesce(sum(m.mark <> 'right' AND coalesce(m.error, 'gap') = 'gap'), 0),
+                    coalesce(sum(m.mark <> 'right' AND m.error = 'slip'), 0)
+               FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+              WHERE a.kind = 'test' AND coalesce(a.test, '') = ?1",
+            [&test],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .ok()?;
+    let ruled = committed
+        .target
+        .as_deref()
+        .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)))
+        .and_then(|target| target.rule_at)
+        .is_some_and(|at| at >= first);
+    if lost == 0 || ruled {
+        return None;
+    }
+    Some(json!({
+        "lost": format!("{lost} parts not right on this test so far: {gaps} recorded as gaps, {slips} as slips."),
+        "steps": WRAPPER,
+        "note": "Once every mark of this test is in, take about ten minutes over these three steps, one question at a time, before anything new is set. The learner may decline.",
+    }))
+}
+
 pub(crate) fn result(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -742,6 +787,23 @@ pub(crate) fn result(
         });
         named.extend(committed.disputed.iter().map(|d| d.item.clone()));
     }
+    let sure_and_wrong: Vec<&str> = committed
+        .answers
+        .iter()
+        .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure))
+        .flat_map(|answer| answer.marks.iter())
+        .filter(|(_, mark, _, error)| {
+            *mark != Mark::Right && *error != Some(super::turn::ErrorKind::Slip)
+        })
+        .map(|(item, _, _, _)| item.as_str())
+        .collect();
+    if !sure_and_wrong.is_empty() {
+        out["hypercorrection"] = json!(sure_and_wrong);
+        out["hypercorrection_note"] = json!(SURE_AND_WRONG);
+    }
+    if let Some(wrapper) = exam_wrapper(conn, view, committed, request) {
+        out["exam_wrapper"] = wrapper;
+    }
     if let Some(task) = open_task_with(conn, view) {
         out["open_task"] = json!(task);
     }
@@ -750,6 +812,50 @@ pub(crate) fn result(
         .as_deref()
         .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     let schedule = super::schedule::compute_in(conn, view, found, since, now_ms);
+    let set_now: Vec<&String> = request
+        .reply
+        .iter()
+        .filter_map(|reply| reply.task.as_ref())
+        .flat_map(|task| task.items.iter())
+        .chain(
+            request
+                .opening
+                .iter()
+                .flat_map(|opening| opening.items.iter()),
+        )
+        .collect();
+    let missed_now: Vec<&String> = committed
+        .answers
+        .iter()
+        .flat_map(|answer| answer.marks.iter())
+        .filter(|(_, _, outcome, error)| {
+            outcome.outcome == "missed" && *error != Some(super::turn::ErrorKind::Slip)
+        })
+        .map(|(item, _, _, _)| item)
+        .collect();
+    let mut at_risk = BTreeSet::new();
+    let risks: Vec<String> = set_now
+        .into_iter()
+        .chain(
+            missed_now
+                .into_iter()
+                .flat_map(|item| view.and_then(|v| v.used_by.get(item)).into_iter().flatten()),
+        )
+        .filter(|item| at_risk.insert((*item).clone()))
+        .filter_map(|item| {
+            let plan = schedule.items.get(item);
+            let missed = match plan {
+                Some(plan) => plan.foundation_risk.clone(),
+                None => super::schedule::missed_under_now(conn, view, item, now_ms),
+            };
+            (!missed.is_empty())
+                .then(|| format!("{item} {}", super::schedule::rests_on_words(view, &missed)))
+        })
+        .take(LISTED)
+        .collect();
+    if !risks.is_empty() {
+        out["foundation_risk"] = json!(risks);
+    }
     let mut seen = BTreeSet::new();
     let mut items = serde_json::Map::new();
     for item in named.into_iter().filter(|i| seen.insert(i.clone())).take(4) {

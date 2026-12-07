@@ -4,17 +4,17 @@ use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
+pub(super) const MINUTE: i64 = 60 * 1000;
+pub(super) const DAY: i64 = 24 * 60 * MINUTE;
 
-fn noon() -> i64 {
+pub(super) fn noon() -> i64 {
     chrono::Local
         .with_ymd_and_hms(2026, 12, 1, 12, 0, 0)
         .unwrap()
         .timestamp_millis()
 }
 
-fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
+pub(super) fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
     let id = format!("t{n}");
     let event = format!("e{n}");
@@ -44,11 +44,11 @@ fn outcome(committed: &Committed, item: &str) -> &'static str {
         .unwrap()
 }
 
-fn set(item: &str, task: &str) -> Value {
+pub(super) fn set(item: &str, task: &str) -> Value {
     json!({"message": "explain", "reply": {"explained": [item], "task": {"ref": task, "items": [item], "posed": "as_source"}}})
 }
 
-fn right(item: &str) -> Value {
+pub(super) fn right(item: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none"}]})
 }
 
@@ -645,11 +645,11 @@ fn a_record_made_with_second_markings_is_decided_by_the_tutors_mark_and_keeps_ev
     );
 }
 
-fn wrong(item: &str) -> Value {
+pub(super) fn wrong(item: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none"}]})
 }
 
-fn target(
+pub(super) fn target(
     test_in_days: i64,
     minutes: Option<i64>,
     tasks: Vec<(&str, Vec<&str>)>,
@@ -674,10 +674,11 @@ fn target(
         cut: Default::default(),
         scope: Default::default(),
         shares: Default::default(),
+        rule_at: None,
     }
 }
 
-fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str) {
+pub(super) fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str) {
     *n += 1;
     say(
         conn,
@@ -1081,11 +1082,11 @@ fn each_pass_is_counted_as_its_day_a_first_sight_pass_too_and_a_miss_starts_the_
     assert_eq!(again.values().filter(|d| **d == 1).count(), 3, "{again:?}");
 }
 
-fn wrong_and(item: &str, sure: &str) -> Value {
+pub(super) fn wrong_and(item: &str, sure: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "confidence": sure}]})
 }
 
-fn miss(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
+pub(super) fn miss(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
     *n += 1;
     say(conn, *n, set(item, &format!("d{n}")), at);
     *n += 1;
@@ -1317,6 +1318,9 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
         items: Default::default(),
         kinds: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![tomorrow],
     };
     let now = nine + MINUTE + 120 * MINUTE;
@@ -1393,6 +1397,9 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -1569,6 +1576,9 @@ fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now:
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     });
     let slug = view.as_ref().map(|_| "m");
@@ -2132,6 +2142,9 @@ fn two_tests() -> crate::course_map::RecordView {
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![
             crate::course_map::RecordTarget {
                 slug: "near".into(),
@@ -2665,6 +2678,9 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);

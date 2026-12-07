@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS uses(
     CHECK (item <> uses)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS uses_backwards ON uses(uses);
+CREATE TABLE IF NOT EXISTS confusable_with(
+    a TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    b TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    PRIMARY KEY(a, b),
+    CHECK (a < b)
+) STRICT;
+CREATE INDEX IF NOT EXISTS confusable_backwards ON confusable_with(b);
 CREATE TABLE IF NOT EXISTS targets(
     slug TEXT PRIMARY KEY,
     label TEXT NOT NULL CHECK (length(trim(label)) > 0),
@@ -60,6 +67,12 @@ CREATE TABLE IF NOT EXISTS targets(
     words TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(words) AND json_type(words) = 'array'),
     sessions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(sessions) AND json_type(sessions) = 'array'),
     updated_ms INTEGER NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS study_rules(
+    rule_no INTEGER PRIMARY KEY,
+    target TEXT NOT NULL REFERENCES targets(slug) ON DELETE CASCADE,
+    rule TEXT NOT NULL CHECK (length(trim(rule)) > 0),
+    at_ms INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE IF NOT EXISTS scope(
     target TEXT NOT NULL REFERENCES targets(slug) ON DELETE CASCADE,

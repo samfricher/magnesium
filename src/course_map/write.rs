@@ -30,6 +30,8 @@ pub(crate) struct Report {
     pub(crate) items_removed: usize,
     pub(crate) links_added: usize,
     pub(crate) links_removed: usize,
+    pub(crate) confusable_added: usize,
+    pub(crate) confusable_removed: usize,
     pub(crate) scope_rows: usize,
     pub(crate) blocks: Option<usize>,
     pub(crate) carried: Option<usize>,
@@ -52,6 +54,8 @@ impl Report {
             ("items_removed", self.items_removed),
             ("links_added", self.links_added),
             ("links_removed", self.links_removed),
+            ("confusable_added", self.confusable_added),
+            ("confusable_removed", self.confusable_removed),
             ("scope_rows", self.scope_rows),
             ("traces", self.traces),
         ] {
@@ -1025,6 +1029,34 @@ fn link(
             report.links_removed += changed;
         }
     }
+    for other in &write.confusable_with {
+        let other = need_item(tx, other)?;
+        if other == item {
+            continue;
+        }
+        let (a, b) = if item < other {
+            (&item, &other)
+        } else {
+            (&other, &item)
+        };
+        let changed = if add {
+            tx.execute(
+                "INSERT OR IGNORE INTO confusable_with(a, b) VALUES (?1, ?2)",
+                params![a, b],
+            )
+        } else {
+            tx.execute(
+                "DELETE FROM confusable_with WHERE a = ?1 AND b = ?2",
+                params![a, b],
+            )
+        }
+        .map_err(fail)?;
+        if add {
+            report.confusable_added += changed;
+        } else {
+            report.confusable_removed += changed;
+        }
+    }
     Ok(())
 }
 
@@ -1132,6 +1164,15 @@ fn set_facts(
         tx.execute(
             "UPDATE targets SET sessions = ?2 WHERE slug = ?1",
             params![slug, json!(lines).to_string()],
+        )
+        .map_err(fail)?;
+    }
+    if let Some(rule) = text(&facts.study_rule).filter(|rule| !rule.is_empty()) {
+        tx.execute(
+            "INSERT INTO study_rules(target, rule, at_ms)
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS(
+               SELECT 1 FROM study_rules WHERE target = ?1 AND rule = ?2)",
+            params![slug, rule, now],
         )
         .map_err(fail)?;
     }

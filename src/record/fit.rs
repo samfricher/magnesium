@@ -83,7 +83,10 @@ pub(crate) fn checks(conn: &Connection, now_ms: i64) -> Vec<FSRSItem> {
                 out.push((
                     reviews[end].2,
                     FSRSItem {
-                        reviews: reviews[..=end].iter().map(|(review, _, _)| *review).collect(),
+                        reviews: reviews[..=end]
+                            .iter()
+                            .map(|(review, _, _)| *review)
+                            .collect(),
                     },
                 ));
             }
@@ -111,8 +114,7 @@ pub(crate) fn due(conn: &Connection, now_ms: i64) -> bool {
         return false;
     }
     let found = checks(conn, now_ms).len();
-    found >= CHECKS_TO_FIT
-        && last(conn).is_none_or(|fit| found >= fit.checks + CHECKS_BETWEEN_FITS)
+    found >= CHECKS_TO_FIT && last(conn).is_none_or(|fit| found >= fit.checks + CHECKS_BETWEEN_FITS)
 }
 
 fn loss(weights: &[f32], held: &[FSRSItem]) -> Option<f32> {
@@ -223,7 +225,9 @@ mod tests {
     }
 
     fn learner(dice: &mut Dice, items: usize, first_days: f64, growth: f64) -> Vec<FSRSItem> {
-        let gaps = [1.0_f32, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 13.0, 8.0, 34.0];
+        let gaps = [
+            1.0_f32, 1.0, 2.0, 3.0, 5.0, 8.0, 13.0, 21.0, 13.0, 8.0, 34.0,
+        ];
         let mut rounds: Vec<Vec<FSRSItem>> = vec![Vec::new(); gaps.len()];
         for _ in 0..items {
             let mut strength = first_days;

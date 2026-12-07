@@ -1,13 +1,15 @@
 mod adapt;
 mod evidence;
 mod facts;
+mod fit;
 mod schedule;
 mod search;
-mod fit;
 mod state;
 pub(crate) mod store;
 mod turn;
 
+#[cfg(test)]
+mod links_tests;
 #[cfg(test)]
 mod tests;
 

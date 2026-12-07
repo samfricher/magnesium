@@ -186,8 +186,12 @@ pub(crate) struct ItemWrite {
 #[serde(deny_unknown_fields)]
 pub(crate) struct LinkWrite {
     pub(crate) item: String,
+    #[serde(default)]
     #[schemars(description = "Prerequisite item ids this item uses.")]
     pub(crate) uses: Vec<String>,
+    #[serde(default)]
+    #[schemars(description = "Item ids easily mistaken for this one.")]
+    pub(crate) confusable_with: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -218,6 +222,11 @@ pub(crate) struct TargetFacts {
         description = "Practice rules: \"If it is <days> at <HH:MM>, then I ...\" + \"If I miss ...\"."
     )]
     pub(crate) sessions: Option<Vec<String>>,
+    #[serde(default)]
+    #[schemars(
+        description = "One rule the learner set after a test: \"If <situation>, then I <action>\"."
+    )]
+    pub(crate) study_rule: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
