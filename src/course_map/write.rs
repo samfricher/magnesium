@@ -9,6 +9,7 @@ use super::request::{
     ScopeWrite, TargetFacts, TraceWrite,
 };
 use super::store::{bump, fail};
+use crate::ids::TargetSlug;
 
 pub(crate) const MAX_TITLE: usize = 200;
 pub(crate) const MAX_NOTE: usize = 600;
@@ -37,7 +38,7 @@ pub(crate) struct Report {
     pub(crate) carried: Option<usize>,
     pub(crate) traces: usize,
     pub(crate) warnings: Vec<String>,
-    pub(crate) targets: BTreeSet<String>,
+    pub(crate) targets: BTreeSet<TargetSlug>,
 }
 
 impl Report {
@@ -81,20 +82,8 @@ pub(crate) fn clean_text(text: &str, limit: usize) -> String {
     one.chars().take(limit).collect()
 }
 
-pub(crate) fn valid_slug(slug: &str) -> Result<String, String> {
-    let slug = slug.trim().to_lowercase();
-    if slug.is_empty()
-        || slug.len() > 40
-        || !slug
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        || slug.starts_with(['-', '_', '.'])
-    {
-        return Err(format!(
-            "target {slug:?} is not a short slug: use lowercase letters, digits and hyphens, such as test-2"
-        ));
-    }
-    Ok(slug)
+pub(crate) fn valid_slug(slug: &str) -> Result<TargetSlug, String> {
+    TargetSlug::parse(slug)
 }
 
 fn valid_code(code: &str) -> Option<String> {
@@ -1062,7 +1051,7 @@ fn link(
 
 fn set_facts(
     tx: &Transaction<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     facts: &TargetFacts,
     now: i64,
 ) -> Result<(), String> {
@@ -1079,7 +1068,7 @@ fn set_facts(
             .as_deref()
             .map(|l| clean_text(l, MAX_TITLE))
             .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| slug.to_owned());
+            .unwrap_or_else(|| slug.to_string());
         tx.execute(
             "INSERT INTO targets(slug, label, updated_ms) VALUES (?1, ?2, ?3)",
             params![slug, label, now],
@@ -1184,7 +1173,7 @@ fn set_facts(
     Ok(())
 }
 
-fn need_target(tx: &Transaction<'_>, slug: &str) -> Result<(), String> {
+fn need_target(tx: &Transaction<'_>, slug: &TargetSlug) -> Result<(), String> {
     let exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM targets WHERE slug = ?1)",
@@ -1283,7 +1272,7 @@ fn sectioned_copy(
 fn apply_scope(
     tx: &Transaction<'_>,
     source: &Source<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     rows: &[ScopeWrite],
     report: &mut Report,
 ) -> Result<(), String> {
@@ -1376,7 +1365,7 @@ fn valid_day(text: &str) -> Result<String, String> {
         .map_err(|_| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
-fn stamp_schedule(tx: &Transaction<'_>, slug: &str, now_ms: i64) -> Result<(), String> {
+fn stamp_schedule(tx: &Transaction<'_>, slug: &TargetSlug, now_ms: i64) -> Result<(), String> {
     tx.execute(
         "DELETE FROM planned WHERE target = ?1 AND task NOT IN
            (SELECT t.value FROM blocks b, json_each(b.tasks) t WHERE b.target = ?1)",
@@ -1400,7 +1389,7 @@ fn stamp_schedule(tx: &Transaction<'_>, slug: &str, now_ms: i64) -> Result<(), S
 
 fn set_blocks(
     tx: &Transaction<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     blocks: &[BlockWrite],
     now_ms: i64,
     report: &mut Report,
@@ -1489,7 +1478,11 @@ fn set_blocks(
     stamp_schedule(tx, slug, now_ms)
 }
 
-fn set_carried(tx: &Transaction<'_>, slug: &str, carried: &[CarryWrite]) -> Result<(), String> {
+fn set_carried(
+    tx: &Transaction<'_>,
+    slug: &TargetSlug,
+    carried: &[CarryWrite],
+) -> Result<(), String> {
     need_target(tx, slug)?;
     tx.execute("DELETE FROM carried WHERE target = ?1", [slug])
         .map_err(fail)?;

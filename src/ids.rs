@@ -6,7 +6,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 const ITEM_BYTES: usize = 200;
-const SLUG_BYTES: usize = 64;
+const SLUG_BYTES: usize = 40;
 const TURN_BYTES: usize = 64;
 const RECEIPT_PREFIX: &str = "cmp_";
 const RECEIPT_HEX: usize = 16;
@@ -122,7 +122,7 @@ impl ItemId {
 
 impl TargetSlug {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let slug = text.trim();
+        let slug = text.trim().to_lowercase();
         if slug.is_empty()
             || slug.len() > SLUG_BYTES
             || slug.starts_with(['-', '_'])
@@ -131,10 +131,10 @@ impl TargetSlug {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
         {
             return Err(format!(
-                "a target is named by its folder under Study/, in lowercase letters, digits and hyphens, such as midterm-1; found {text:?}"
+                "target {slug:?} is not a short slug: use lowercase letters, digits and hyphens, such as test-2"
             ));
         }
-        Ok(Self(slug.to_owned()))
+        Ok(Self(slug))
     }
 }
 
@@ -203,10 +203,11 @@ mod tests {
     #[test]
     fn a_target_slug_is_lowercase_letters_digits_and_hyphens() {
         assert_eq!(TargetSlug::parse("midterm-1").unwrap(), "midterm-1");
-        for bad in ["", "Midterm", "-x", "_x", "a b", "a/b", "../x"] {
+        assert_eq!(TargetSlug::parse(" Midterm-1 ").unwrap(), "midterm-1");
+        for bad in ["", "-x", "_x", "a b", "a/b", "../x", ".x"] {
             assert!(TargetSlug::parse(bad).is_err(), "{bad:?}");
         }
-        assert!(TargetSlug::parse(&"x".repeat(65)).is_err());
+        assert!(TargetSlug::parse(&"x".repeat(41)).is_err());
     }
 
     #[test]
