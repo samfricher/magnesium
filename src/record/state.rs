@@ -157,6 +157,17 @@ impl Model {
         f64::from(self.fsrs.current_retrievability(memory.state(), days))
     }
 
+    pub(crate) fn recall_of(&self, stability: f32, days: i64) -> f64 {
+        f64::from(self.fsrs.current_retrievability(
+            MemoryState {
+                stability,
+                difficulty: 5.0,
+                stability_fast: stability,
+            },
+            days.max(0) as f32,
+        ))
+    }
+
     pub(crate) fn days_until(&self, memory: &Memory, retention: f64) -> i64 {
         let days = self
             .fsrs
@@ -460,7 +471,40 @@ fn put(conn: &Connection, item: &str, list: &[Event], model: &Model) -> Result<(
     Ok(())
 }
 
-pub(crate) fn refresh(conn: &Connection, items: &BTreeSet<String>) -> Result<(), String> {
+fn log_mark(conn: &Connection) -> Result<String, String> {
+    conn.query_row(
+        "SELECT (SELECT coalesce(max(answer_no), 0) FROM answers) || ':' ||
+                (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
+                (SELECT coalesce(max(correction_no), 0) FROM corrections)",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(fail)
+}
+
+fn stamp(conn: &Connection) -> Result<(), String> {
+    for (key, value) in [
+        ("projection_version", PROJECTION_VERSION.to_owned()),
+        ("projection_mark", log_mark(conn)?),
+    ] {
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )
+        .map_err(fail)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn refresh(
+    conn: &Connection,
+    items: &BTreeSet<String>,
+    current_before: bool,
+) -> Result<(), String> {
+    if !current_before {
+        return rebuild_in(conn);
+    }
     if items.is_empty() {
         return Ok(());
     }
@@ -468,7 +512,7 @@ pub(crate) fn refresh(conn: &Connection, items: &BTreeSet<String>) -> Result<(),
     for item in items {
         put(conn, item, &events_of(conn, item)?, &model)?;
     }
-    Ok(())
+    stamp(conn)
 }
 
 pub(crate) fn rebuild_projections(conn: &mut Connection) -> Result<(), String> {
@@ -486,25 +530,19 @@ pub(crate) fn rebuild_in(conn: &Connection) -> Result<(), String> {
     for (item, list) in events(conn, i64::MAX) {
         put(conn, &item, &list, &model)?;
     }
-    conn.execute(
-        "INSERT INTO meta(key, value) VALUES('projection_version', ?1)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        [PROJECTION_VERSION],
-    )
-    .map_err(fail)?;
-    Ok(())
+    stamp(conn)
+}
+
+fn kept(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn projections_current(conn: &Connection) -> bool {
-    conn.query_row(
-        "SELECT value FROM meta WHERE key = 'projection_version'",
-        [],
-        |r| r.get::<_, String>(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .is_some_and(|version| version == PROJECTION_VERSION)
+    kept(conn, "projection_version").is_some_and(|version| version == PROJECTION_VERSION)
+        && log_mark(conn).is_ok_and(|mark| kept(conn, "projection_mark") == Some(mark))
 }
 
 pub(crate) fn projected(conn: &Connection) -> Result<BTreeMap<String, ItemState>, String> {

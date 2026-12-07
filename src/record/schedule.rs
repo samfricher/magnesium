@@ -8,8 +8,14 @@ use crate::course_map::{RecordTarget, RecordView};
 
 const SETTLED_NEVER_MISSED: usize = 2;
 const SETTLED_AFTER_A_MISS: usize = 3;
+#[cfg(test)]
 const GAPS: [i64; 5] = [1, 3, 7, 16, 35];
+#[cfg(test)]
 const LAST_DAYS: i64 = 3;
+const RETENTION_FOR_A_TEST: f64 = 0.90;
+const RETENTION_WITH_NO_TEST: f64 = 0.85;
+const HORIZON_WITH_NO_TEST: i64 = 30;
+const TRIAGE_DAYS: i64 = 2;
 const NO_PACE_MINUTES: f64 = 8.0;
 const PACE_ANSWERS: usize = 3;
 const SITTING_WITH_NOTHING: i64 = 60;
@@ -19,7 +25,80 @@ const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
 pub(crate) use super::state::Last;
-use super::state::{ItemState, Kind};
+use super::state::{ItemState, Kind, Memory, Model, Rating};
+
+#[cfg(test)]
+thread_local! {
+    static FIXED_GAPS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn space_by_fixed_gaps(on: bool) {
+    FIXED_GAPS.with(|fixed| fixed.set(on));
+}
+
+fn fixed_gaps() -> bool {
+    #[cfg(test)]
+    {
+        FIXED_GAPS.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Certainty {
+    Low,
+    Medium,
+    High,
+}
+
+impl Certainty {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Forecast {
+    pub(crate) stability: Option<f64>,
+    pub(crate) today: Option<f64>,
+    pub(crate) then: Option<f64>,
+    pub(crate) gain: f64,
+}
+
+fn forecast(model: &Model, memory: Option<&Memory>, today: NaiveDate, then: NaiveDate) -> Forecast {
+    let ahead = (then - today).num_days().max(0);
+    let Some(memory) = memory else {
+        return Forecast {
+            gain: model
+                .after(None, 0, Rating::Good)
+                .map_or(0.0, |stability| model.recall_of(stability, ahead)),
+            ..Forecast::default()
+        };
+    };
+    let elapsed = (today - memory.day).num_days().max(0);
+    let now = model.recall(memory, today);
+    let without = model.recall(memory, then.max(today));
+    let good = model
+        .after(Some(memory), elapsed, Rating::Good)
+        .map_or(without, |stability| model.recall_of(stability, ahead));
+    let again = model
+        .after(Some(memory), elapsed, Rating::Again)
+        .map_or(0.0, |stability| model.recall_of(stability, ahead));
+    Forecast {
+        stability: Some(f64::from(memory.stability)),
+        today: Some(now),
+        then: Some(without),
+        gain: (now * good + (1.0 - now) * again - without).max(0.0),
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct ItemPlan {
@@ -38,6 +117,12 @@ pub(crate) struct ItemPlan {
     pub(crate) last_at: i64,
     pub(crate) share: f64,
     pub(crate) recheck: bool,
+    pub(crate) forecast: Forecast,
+    pub(crate) minutes: f64,
+    pub(crate) value: f64,
+    pub(crate) ready_ms: i64,
+    pub(crate) ready: bool,
+    pub(crate) certainty: Certainty,
 }
 
 impl ItemPlan {
@@ -46,7 +131,7 @@ impl ItemPlan {
     }
 
     pub(crate) fn due_on(&self, today: NaiveDate) -> bool {
-        self.on_list() && self.due.is_some_and(|d| d <= today)
+        self.on_list() && self.ready && self.due.is_some_and(|d| d <= today)
     }
 
     pub(crate) fn rank(&self) -> u8 {
@@ -73,6 +158,7 @@ impl ItemPlan {
 pub(crate) fn order(a: &ItemPlan, b: &ItemPlan) -> std::cmp::Ordering {
     a.rank()
         .cmp(&b.rank())
+        .then(b.value.total_cmp(&a.value))
         .then(b.share.total_cmp(&a.share))
         .then(a.due.cmp(&b.due))
         .then(a.last_at.cmp(&b.last_at))
@@ -99,6 +185,7 @@ pub(crate) struct Sitting {
 }
 
 pub(crate) struct Schedule {
+    pub(crate) personal: bool,
     pub(crate) today: NaiveDate,
     pub(crate) test_day: Option<NaiveDate>,
     pub(crate) items: BTreeMap<String, ItemPlan>,
@@ -113,8 +200,45 @@ fn time_of(text: &str) -> Option<NaiveTime> {
     NaiveTime::parse_from_str(rest.get(..5)?, "%H:%M").ok()
 }
 
+#[cfg(test)]
 fn gap(passes: usize) -> i64 {
     GAPS[passes.clamp(1, GAPS.len()) - 1]
+}
+
+fn item_paces(conn: &Connection, now_ms: i64) -> BTreeMap<String, f64> {
+    let mut spent: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let Ok(mut statement) = conn.prepare(
+        "SELECT n.item, a.at_ms - p.at_ms
+           FROM answers a JOIN tasks t ON t.task_no = a.task_no JOIN turns p ON p.turn_no = t.turn_no
+           JOIN task_items n ON n.task_no = t.task_no
+          WHERE a.kind = 'practice' AND a.at_ms <= ?1
+            AND a.answer_no = (SELECT min(b.answer_no) FROM answers b WHERE b.task_no = t.task_no)
+            AND (SELECT count(*) FROM task_items m WHERE m.task_no = t.task_no) = 1",
+    ) else {
+        return BTreeMap::new();
+    };
+    let rows = statement.query_map([now_ms], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    });
+    for (item, ms) in rows.into_iter().flatten().flatten() {
+        let minutes = ms as f64 / 60_000.0;
+        if (0.5..=90.0).contains(&minutes) {
+            spent.entry(item).or_default().push(minutes);
+        }
+    }
+    spent
+        .into_iter()
+        .map(|(item, mut list)| {
+            list.sort_by(|a, b| a.total_cmp(b));
+            let mid = list.len() / 2;
+            let median = if list.len().is_multiple_of(2) {
+                (list[mid - 1] + list[mid]) / 2.0
+            } else {
+                list[mid]
+            };
+            (item, median)
+        })
+        .collect()
 }
 
 fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
@@ -270,7 +394,14 @@ pub(crate) fn compute_in(
 ) -> Schedule {
     let today = crate::sittings::local_day(now_ms);
     let test = test_day(target, now_ms);
-    let last_day = test.is_some_and(|test| (test - today).num_days() <= 1);
+    let last_day = test.is_some_and(|test| {
+        (test - today).num_days() <= if fixed_gaps() { 1 } else { TRIAGE_DAYS }
+    });
+    let model = Model::load(conn);
+    let rollover = crate::study_day::Rollover::current();
+    let usual_minutes = pace(conn, now_ms).unwrap_or(NO_PACE_MINUTES);
+    let own_minutes = item_paces(conn, now_ms);
+    let shared = target.is_some_and(|t| t.shares.values().any(|share| *share > 0.0));
     let chosen = choices(conn, target.map(|t| t.slug.as_str()), now_ms);
     let others: Vec<(&RecordTarget, NaiveDate)> = view
         .map(|v| v.targets.as_slice())
@@ -306,31 +437,52 @@ pub(crate) fn compute_in(
         let last_pass = passes.iter().map(|(d, _)| *d).max();
         let worked = last.as_ref().map_or(today, |l| l.day);
         let rest = worked + Duration::days(1);
-        let mut due = match last_pass {
-            Some(day) => day + Duration::days(gap(k)),
-            None => anchor.unwrap_or(today) + Duration::days(1),
-        }
-        .max(rest);
         let on_map = view.is_some_and(|v| v.items.contains_key(&item));
         let own = target
             .zip(test)
             .filter(|(t, _)| covers(t, &item, on_map, true));
+        let tests: Vec<NaiveDate> = own
+            .into_iter()
+            .chain(
+                others
+                    .iter()
+                    .copied()
+                    .filter(|(t, _)| covers(t, &item, on_map, false)),
+            )
+            .map(|(_, day)| day)
+            .collect();
+        let horizon = tests.iter().min().copied();
+        let retention = if horizon.is_some() {
+            RETENTION_FOR_A_TEST
+        } else {
+            RETENTION_WITH_NO_TEST
+        };
+        let then = horizon.unwrap_or(today + Duration::days(HORIZON_WITH_NO_TEST));
+        let memory = state.memory.as_ref();
+        let forecast = forecast(&model, memory, today, then);
+        let mut due = match (last_pass, memory) {
+            #[cfg(test)]
+            (Some(day), _) if fixed_gaps() => day + Duration::days(gap(k)),
+            (Some(_), Some(memory)) => {
+                memory.day + Duration::days(model.days_until(memory, retention))
+            }
+            (Some(day), None) => day + Duration::days(1),
+            (None, _) => anchor.unwrap_or(today) + Duration::days(1),
+        }
+        .max(rest);
         if let Some((_, test)) = own
             && !settled
         {
             due = due.min(test - Duration::days(1)).max(rest);
         }
-        if let Some(day) = last_pass {
-            let tests = own.into_iter().chain(
-                others
-                    .iter()
-                    .copied()
-                    .filter(|(t, _)| covers(t, &item, on_map, false)),
-            );
-            for (_, test) in tests {
-                let window = test - Duration::days(LAST_DAYS);
+        #[cfg(test)]
+        if fixed_gaps()
+            && let Some(day) = last_pass
+        {
+            for test in &tests {
+                let window = *test - Duration::days(LAST_DAYS);
                 if day < window {
-                    let wait = (test - day).num_days() / 3 + 1;
+                    let wait = (*test - day).num_days() / 3 + 1;
                     due = due.min((day + Duration::days(wait)).max(window)).max(rest);
                 }
             }
@@ -358,6 +510,22 @@ pub(crate) fn compute_in(
             .and_then(|t| t.shares.get(&item))
             .copied()
             .unwrap_or(0.0);
+        let minutes = own_minutes.get(&item).copied().unwrap_or(usual_minutes);
+        let weight = if shared { share } else { 1.0 };
+        let value = forecast.gain * weight / minutes.max(0.5);
+        let ready_ms = if last_at > 0 {
+            crate::study_day::earliest_pass_ms(last_at, rollover)
+        } else {
+            0
+        };
+        let ready = recheck || aside || now_ms >= ready_ms;
+        let certainty = if k == 0 {
+            Certainty::Low
+        } else if settled && forecast.today.is_some_and(|recall| recall >= retention) {
+            Certainty::High
+        } else {
+            Certainty::Medium
+        };
         items.insert(
             item.clone(),
             ItemPlan {
@@ -376,10 +544,17 @@ pub(crate) fn compute_in(
                 last_at,
                 share,
                 recheck,
+                forecast,
+                minutes,
+                value,
+                ready_ms,
+                ready,
+                certainty,
             },
         );
     }
     Schedule {
+        personal: model.personal(),
         today,
         test_day: test,
         items,
@@ -563,7 +738,14 @@ pub(crate) fn status(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     if plan.new_setting_needed {
         text.push_str(", next one in a new setting");
     }
-    if due <= today {
+    if due <= today && !plan.ready {
+        text.push_str(&format!(
+            ", next check from {}",
+            chrono::DateTime::from_timestamp_millis(plan.ready_ms)
+                .map(|t| t.with_timezone(&Local).format("%H:%M").to_string())
+                .unwrap_or_default()
+        ));
+    } else if due <= today {
         text.push_str(", due now");
     } else {
         text.push_str(&format!(", next check {}", short_day(due, today)));
@@ -937,6 +1119,10 @@ pub(crate) fn closing(
     Some(closing)
 }
 
+fn thousandths(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
 pub(crate) fn to_json(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -966,11 +1152,25 @@ pub(crate) fn to_json(
             "order": p.why(),
             "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure, "error": l.slip.then_some("slip")})),
             "status": status(p, schedule.today),
+            "certainty": p.certainty.as_str(),
+            "forecast": {
+                "stability_days": p.forecast.stability.map(thousandths),
+                "recall_today": p.forecast.today.map(thousandths),
+                "recall_at_horizon": p.forecast.then.map(thousandths),
+                "gain_from_a_check": thousandths(p.forecast.gain),
+                "minutes": thousandths(p.minutes),
+            },
         })
     };
     json!({
         "today": schedule.today.to_string(),
         "test_day": schedule.test_day.map(|d| d.to_string()),
+        "spacing": {
+            "model": "FSRS-6",
+            "weights": if schedule.personal { "fitted to this record" } else { "published defaults" },
+            "retention_for_a_test": RETENTION_FOR_A_TEST,
+            "retention_with_no_test": RETENTION_WITH_NO_TEST,
+        },
         "pace_minutes": pace_minutes,
         "minutes_a_check": per_check,
         "sitting": {

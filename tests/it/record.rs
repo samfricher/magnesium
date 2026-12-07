@@ -627,9 +627,14 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         lines.starts_with("Earned today: a pass on sign-of-b."),
         "{lines}"
     );
+    let next = (chrono::Local::now().naive_local() - chrono::Duration::hours(4)).date()
+        + chrono::Duration::days(3);
     assert!(
-        lines.contains("Can count from tomorrow: sign-of-b."),
-        "{lines}"
+        lines.contains(&format!(
+            "Can count from {}: sign-of-b.",
+            next.format("%a %-d %b")
+        )),
+        "a pass the day after a miss, with no test ahead, comes due three study days on: {lines}"
     );
     let output = e.command().args(["closing", "--json"]).output().unwrap();
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -1240,8 +1245,10 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     );
     assert_eq!(
         mine["next_day"],
-        (chrono::Local::now().date_naive() + chrono::Duration::days(1)).to_string(),
-        "and the item is due again the next day: {mine}"
+        ((chrono::Local::now().naive_local() - chrono::Duration::hours(4)).date()
+            + chrono::Duration::days(2))
+        .to_string(),
+        "and with a test ahead the item is due again two study days on: {mine}"
     );
     assert_eq!(mine["settled"], false, "{mine}");
 }
@@ -1308,7 +1315,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "5");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(

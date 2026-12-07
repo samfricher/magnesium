@@ -1041,6 +1041,7 @@ pub(crate) fn write(
     now_ms: i64,
 ) -> Result<Committed, String> {
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
+    let projected = super::state::projections_current(&tx);
     let amended = matches!(row, Row::Unsent(_));
     let (turn_no, turn_id, target, first, reported, at_ms, day) = match row {
         Row::New {
@@ -1318,7 +1319,7 @@ pub(crate) fn write(
         .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
         .collect();
     touched.extend(corrected.iter().map(|correction| correction.item.clone()));
-    super::state::refresh(&tx, &touched)?;
+    super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
     Ok(Committed {
         corrected,

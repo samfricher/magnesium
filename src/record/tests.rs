@@ -1118,8 +1118,19 @@ fn a_due_item_never_passed_is_asked_before_one_passed_twice_at_seven_three_and_o
         let now = noon() + 5 * DAY;
         let goal = target(5 + days_to_test, None, vec![]);
         let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
+        let order = due_order(&schedule);
         assert_eq!(
-            due_order(&schedule),
+            order.first().map(String::as_str),
+            Some("new"),
+            "{days_to_test} days before the test: {order:?}"
+        );
+        if days_to_test == 1 {
+            assert_eq!(order, ["new", "old"], "the day before the test");
+        }
+        let mut ranked: Vec<_> = schedule.items.values().collect();
+        ranked.sort_by(|a, b| super::schedule::order(a, b));
+        assert_eq!(
+            ranked.iter().map(|p| p.item.as_str()).collect::<Vec<_>>(),
             ["new", "old"],
             "{days_to_test} days before the test"
         );
@@ -1146,7 +1157,7 @@ fn due_checks_come_sure_and_wrong_first_then_never_passed_then_one_pass_then_mor
     say(&mut conn, n, set("sure", "s1"), day + 20 * MINUTE);
     n += 1;
     say(&mut conn, n, wrong_and("sure", "sure"), day + 22 * MINUTE);
-    let now = noon() + 5 * DAY + 60 * MINUTE;
+    let now = noon() + 40 * DAY + 60 * MINUTE;
     let schedule = super::schedule::compute(&conn, None, now, now);
     assert_eq!(
         due_order(&schedule),
@@ -1406,37 +1417,43 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
 }
 
 #[test]
-fn no_estimate_is_worked_out_or_shown_and_the_facts_are_given_instead() {
+fn the_forecast_orders_the_checks_and_is_said_to_nobody() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     miss(&mut conn, &mut n, "x", noon());
     pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
-    let now = noon() + 2 * DAY;
+    let now = noon() + 5 * DAY;
     let value = super::schedule::to_json(&conn, None, None, now);
     let row = &value["items"][0];
     for gone in ["estimate", "readiness", "gain_per_minute"] {
         assert!(row.get(gone).is_none(), "{gone} is still given: {row}");
     }
+    assert!(
+        row["forecast"]["recall_today"].as_f64().is_some(),
+        "the forecast is kept for the schedule command: {row}"
+    );
+    assert_eq!(value["spacing"]["model"], "FSRS-6", "{value}");
     assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1));
     assert_eq!(row["last"]["mark"], "right", "{row}");
-    assert_eq!(row["due"], crate::sittings::local_day(now).to_string());
+    assert_eq!(row["due_now"], true, "{row}");
     let lines = super::schedule::sitting_lines(&conn, None, None, now, now, false);
     assert!(
-        lines
-            .iter()
-            .all(|l| !l.contains("estimate") && !l.contains('%')),
+        lines.iter().all(|l| !l.contains("estimate")
+            && !l.contains('%')
+            && !l.contains("recall")
+            && !l.contains("stability")
+            && !l.contains("0.")),
         "{lines:#?}"
     );
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("x, passes on 1 of 3 days (yesterday)")
-                && l.contains("last answer right yesterday")),
+            .any(|l| l.contains("x, passes on 1 of 3 days") && l.contains("last answer right")),
         "{lines:#?}"
     );
     let text = super::schedule::text(&value);
     assert!(
-        !text.contains("gain per minute") && !text.contains("estimate"),
+        !text.contains("gain") && !text.contains("estimate") && !text.contains("recall"),
         "{text}"
     );
 }
@@ -1579,12 +1596,47 @@ fn a_first_right_answer_from_a_blank_page_is_a_pass_and_is_due_again() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     pass_on(&mut conn, &mut n, "x", noon(), "as_source");
-    let now = noon() + DAY;
-    let row = row_of(&listed(&conn, None, now), "x");
+    let row = row_of(&listed(&conn, None, noon() + DAY), "x");
     assert_eq!(row["on_list"], true, "{row}");
     assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1), "{row}");
-    assert_eq!(row["due"], day_after(1), "{row}");
-    assert_eq!(row["due_now"], true, "{row}");
+    assert_eq!(row["due"], day_after(4), "with no test: {row}");
+    assert_eq!(row["due_now"], false, "{row}");
+    let later = row_of(&listed(&conn, None, noon() + 4 * DAY), "x");
+    assert_eq!(later["due_now"], true, "{later}");
+    let goal = target(30, None, vec![]);
+    let tested = row_of(&listed(&conn, Some(goal), noon() + DAY), "x");
+    assert_eq!(tested["due"], day_after(2), "with a test ahead: {tested}");
+}
+
+#[test]
+fn a_right_answer_the_learner_was_unsure_of_comes_due_sooner_than_a_sure_one() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    for (item, sure) in [("firm", "sure"), ("shaky", "unsure")] {
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
+            noon(),
+        );
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "confidence": sure}]}),
+            noon() + MINUTE,
+        );
+    }
+    let listed = listed(&conn, None, noon() + DAY);
+    let due = |item: &str| row_of(&listed, item)["due"].as_str().unwrap().to_owned();
+    assert!(due("shaky") < due("firm"), "{listed}");
+    assert_eq!(
+        row_of(&listed, "shaky")["pass_days"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
 }
 
 #[test]
@@ -1638,22 +1690,24 @@ fn after_each_pass_the_next_check_falls_due_after_a_longer_gap() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     let mut day = 0;
+    let mut gaps = Vec::new();
     pass_on(&mut conn, &mut n, "x", noon(), "as_source");
-    for (passes, gap) in [(1, 1), (2, 3), (3, 7), (4, 16), (5, 35), (6, 35)] {
+    for passes in 1..=5 {
         let row = row_of(&listed(&conn, None, noon() + day * DAY + 5 * MINUTE), "x");
         assert_eq!(
             row["pass_days"].as_array().map(Vec::len),
             Some(passes),
             "{row}"
         );
-        assert_eq!(
-            row["due"],
-            day_after(day + gap),
-            "after {passes} pass days: {row}"
-        );
+        let due =
+            chrono::NaiveDate::parse_from_str(row["due"].as_str().unwrap(), "%Y-%m-%d").unwrap();
+        let gap = (due - crate::sittings::local_day(noon() + day * DAY)).num_days();
+        gaps.push(gap);
         day += gap;
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, "new_setting");
     }
+    assert!(gaps.windows(2).all(|pair| pair[1] > pair[0]), "{gaps:?}");
+    assert_eq!(gaps[0], 4, "{gaps:?}");
 }
 
 #[test]
@@ -1745,7 +1799,7 @@ fn a_second_slip_without_a_new_pass_is_recorded_as_a_gap_and_clears_passes() {
 }
 
 #[test]
-fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_week_eleven() {
+fn a_settled_item_forecast_to_hold_on_the_test_day_is_not_asked_again_before_it() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     for (day, posed) in [
@@ -1759,25 +1813,40 @@ fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, posed);
     }
     let goal = || target(77, None, vec![]);
-    let before = row_of(&listed(&conn, Some(goal()), noon() + 73 * DAY), "x");
-    assert_eq!(
-        before["due"],
-        day_after(74),
-        "the gap alone would say {}: {before}",
-        day_after(95)
-    );
-    assert_eq!(before["settled"], true, "{before}");
-    assert_eq!(before["due_now"], false, "four days before: {before}");
-    for day in 74..=76 {
+    for day in [73, 76] {
         let row = row_of(&listed(&conn, Some(goal()), noon() + day * DAY), "x");
-        assert_eq!(row["due_now"], true, "day {day}: {row}");
+        assert_eq!(row["settled"], true, "{row}");
+        assert_eq!(row["due_now"], false, "day {day}: {row}");
+        assert!(
+            row["forecast"]["recall_at_horizon"].as_f64().unwrap() >= 0.9,
+            "{row}"
+        );
+        assert!(
+            row["due"].as_str().unwrap() > day_after(77).as_str(),
+            "{row}"
+        );
     }
-    pass_on(&mut conn, &mut n, "x", noon() + 74 * DAY, "as_source");
-    let after = row_of(
-        &listed(&conn, Some(goal()), noon() + 75 * DAY + 5 * MINUTE),
-        "x",
+}
+
+#[test]
+fn a_settled_item_forecast_below_ninety_percent_on_the_test_day_falls_due_before_it() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon() + 14 * DAY, "as_source");
+    pass_on(&mut conn, &mut n, "x", noon() + 15 * DAY, "new_setting");
+    let goal = || target(77, None, vec![]);
+    let row = row_of(&listed(&conn, Some(goal()), noon() + 16 * DAY), "x");
+    assert_eq!(row["settled"], true, "{row}");
+    assert!(
+        row["forecast"]["recall_at_horizon"].as_f64().unwrap() < 0.9,
+        "{row}"
     );
-    assert_eq!(after["due_now"], false, "it is due once: {after}");
+    let due = row["due"].as_str().unwrap().to_owned();
+    assert!(due.as_str() < day_after(77).as_str(), "{row}");
+    let on = chrono::NaiveDate::parse_from_str(&due, "%Y-%m-%d").unwrap();
+    let days = (on - crate::sittings::local_day(noon())).num_days();
+    let then = row_of(&listed(&conn, Some(goal()), noon() + days * DAY), "x");
+    assert_eq!(then["due_now"], true, "{then}");
 }
 
 #[test]
@@ -2540,7 +2609,7 @@ fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_ho
     timed_checks(&mut conn, &mut n, noon());
     miss(&mut conn, &mut n, "x", noon() + DAY + 2 * 60 * MINUTE);
     miss(&mut conn, &mut n, "y", noon() + DAY + 3 * 60 * MINUTE);
-    let now = noon() + 2 * DAY;
+    let now = noon() + 4 * DAY;
     assert_eq!(super::schedule::pace(&conn, now), Some(3.0));
     let checks = super::schedule::checks_alone(&conn, None, None, now, now, false).len();
     assert_eq!(checks, 5);
