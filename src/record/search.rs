@@ -57,6 +57,40 @@ fn open_log(workspace: &Workspace) -> Result<Connection, String> {
     Ok(conn)
 }
 
+pub(super) fn log(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    let found = std::fs::symlink_metadata(workspace.store_path());
+    if !found.is_ok_and(|found| found.is_file() && found.len() > 0) {
+        crate::workspace::reject_symlink_components(&workspace.store_path(), workspace.control())
+            .map_err(fail)?;
+        return Ok(Vec::new());
+    }
+    let conn = open_log(workspace)?;
+    let mut statement = conn
+        .prepare(
+            "SELECT event_id, host_kind, host_thread_id, speaker, kind, origin, text, occurred_at_ms,
+                    captured_at_ms
+               FROM learning_events ORDER BY event_no",
+        )
+        .map_err(fail)?;
+    statement
+        .query_map([], |r| {
+            Ok(json!({
+                "event_id": r.get::<_, String>(0)?,
+                "host_kind": r.get::<_, String>(1)?,
+                "host_thread_id": r.get::<_, String>(2)?,
+                "speaker": r.get::<_, String>(3)?,
+                "kind": r.get::<_, String>(4)?,
+                "origin": r.get::<_, String>(5)?,
+                "text": r.get::<_, String>(6)?,
+                "occurred_at_ms": r.get::<_, Option<i64>>(7)?,
+                "captured_at_ms": r.get::<_, i64>(8)?,
+            }))
+        })
+        .map_err(fail)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(fail)
+}
+
 fn stamp(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|t| {

@@ -214,7 +214,7 @@ fn plan(e: &TestEnvironment) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("gap-log.md"),
-        include_str!("../../claude-plugin/skills/papers/templates/gap-log.md"),
+        include_str!("../fixtures/gap-log-from-an-earlier-version.md"),
     )
     .unwrap();
     let written = v2::tool(

@@ -60,6 +60,54 @@ const FROM_4_TO_5: &str = r#"
 UPDATE meta SET value = '5' WHERE key = 'version';
 "#;
 
+const EARLIER_ANSWERS: &str = r#"
+CREATE TABLE IF NOT EXISTS earlier_answers(
+  answer TEXT PRIMARY KEY CHECK (length(trim(answer)) > 0),
+  answered_ms INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  paper TEXT,
+  paper_question TEXT,
+  label TEXT NOT NULL,
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','declined')),
+  marks REAL,
+  out_of REAL,
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  confidence TEXT CHECK (confidence IS NULL OR confidence IN ('sure','unsure','guess')),
+  cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+  slow INTEGER NOT NULL CHECK (slow IN (0,1)),
+  seconds INTEGER,
+  kind TEXT,
+  no_start INTEGER NOT NULL CHECK (no_start IN (0,1)),
+  learner_event TEXT,
+  observation TEXT,
+  session TEXT,
+  imported_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS earlier_answers_when ON earlier_answers(answered_ms, answer);
+CREATE TRIGGER IF NOT EXISTS earlier_answers_kept BEFORE DELETE ON earlier_answers
+BEGIN SELECT RAISE(ABORT, 'the record keeps every earlier answer'); END;
+CREATE TRIGGER IF NOT EXISTS earlier_answers_written_once BEFORE UPDATE ON earlier_answers
+BEGIN SELECT RAISE(ABORT, 'an earlier answer is written once'); END;
+
+CREATE TABLE IF NOT EXISTS earlier_corrections(
+  correction_no INTEGER PRIMARY KEY,
+  answer TEXT NOT NULL REFERENCES earlier_answers(answer),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','declined')),
+  marks REAL,
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+  slow INTEGER NOT NULL CHECK (slow IN (0,1)),
+  kind TEXT,
+  no_start INTEGER NOT NULL CHECK (no_start IN (0,1)),
+  imported_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS earlier_corrections_answer ON earlier_corrections(answer, correction_no);
+CREATE TRIGGER IF NOT EXISTS earlier_corrections_kept BEFORE DELETE ON earlier_corrections
+BEGIN SELECT RAISE(ABORT, 'the record keeps every correction of an earlier answer'); END;
+CREATE TRIGGER IF NOT EXISTS earlier_corrections_written_once BEFORE UPDATE ON earlier_corrections
+BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a later one is added beside it'); END;
+"#;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT OR IGNORE INTO meta VALUES('version', '5');
@@ -393,15 +441,16 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
         return Ok(None);
     }
     let read = || -> Result<Connection, String> {
-        let conn =
-            Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .or_else(|_| Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
+            .map_err(fail)?;
         conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
-        conn.execute_batch("PRAGMA temp_store=MEMORY;")
+        conn.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")
             .map_err(fail)?;
         Ok(conn)
     };
     let conn = read()?;
-    if version(&conn)? == VERSION && super::state::projections_current(&conn) {
+    if version(&conn)? == VERSION {
         return Ok(Some(conn));
     }
     drop(conn);
@@ -452,6 +501,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     tune(&conn)?;
     bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
+    conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
     add_answer_ref(&conn)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;

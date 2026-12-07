@@ -1,5 +1,5 @@
-use crate::support::{TestEnvironment, clock, run_hook_with_host_flag, v2};
-use chrono::{Days, Local};
+use crate::support::lessons::{self, answered_before, stop, study, turn};
+use crate::support::{TestEnvironment, run_hook_with_host_flag, v2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
@@ -40,438 +40,213 @@ fn answer(e: &TestEnvironment, id: &str, text: &str, attempt: Value) -> Value {
     value
 }
 
-fn store(e: &TestEnvironment) -> Connection {
-    Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap()
-}
-
-fn days_pass(e: &TestEnvironment, days: u64) {
-    clock::days_pass(&e.workspace, days);
-}
-
 fn progress(e: &TestEnvironment) -> Value {
     let output = e.command().args(["progress", "--json"]).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn skill<'a>(value: &'a Value, name: &str) -> &'a Value {
-    value["other"]["skills"]
+fn idea<'a>(ideas: &'a Value, item: &str) -> &'a Value {
+    ideas
         .as_array()
         .unwrap()
         .iter()
-        .find(|skill| skill["skill"] == name)
-        .unwrap_or_else(|| panic!("no skill {name} in {value}"))
+        .find(|idea| idea["item"] == item)
+        .unwrap_or_else(|| panic!("no idea {item} in {ideas}"))
 }
 
-#[test]
-fn chat_lessons_earn_passes_for_a_check_and_for_a_skill_never_got_wrong() {
+fn scoped_folder() -> TestEnvironment {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", THREAD);
-
-    let empty = progress(&e);
-    assert_eq!(empty["active"], true, "{empty}");
-    assert_eq!(empty["other"]["skills"], json!([]), "{empty}");
-    assert_eq!(
-        empty["other"]["progress"],
-        json!({"skills": 0, "proven": 0, "in_progress": 0}),
-        "a folder with no plan prints no level: {empty}"
-    );
-    assert_eq!(empty["days"], json!([]), "{empty}");
-
-    answer(
-        &e,
-        "a-1",
-        "µM per second",
-        json!({"label":"units of a rate","question":"What are the units of Vmax?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "a-2",
-        "b is 7",
-        json!({"label":"sign of b","question":"In x² − 7x + 10 = 0, what is b?","first_try":"wrong","help":"none","cold":false}),
-    );
-    let first_day = progress(&e);
-    let units = skill(&first_day, "units of a rate");
-    assert_eq!(
-        (units["passes"].as_i64(), units["quick_check"].as_bool()),
-        (Some(1), Some(false)),
-        "{units}"
-    );
-    let sign = skill(&first_day, "sign of b");
-    assert_eq!(
-        (sign["passes"].as_i64(), sign["quick_check"].as_bool()),
-        (Some(0), Some(true)),
-        "{sign}"
-    );
-    assert_eq!(
-        sign["due"], false,
-        "a check made today is due tomorrow: {sign}"
-    );
-    assert_eq!(
-        first_day["due"],
-        json!({"redos": 0, "checks": 0, "checks_alone": 0}),
-        "{first_day}"
-    );
-    let tomorrow = Local::now()
-        .date_naive()
-        .checked_add_days(Days::new(1))
-        .unwrap()
-        .to_string();
-    assert_eq!(
-        (units["next_on"].clone(), units["due"].clone()),
-        (json!(tomorrow), json!(false)),
-        "{units}"
-    );
-    assert_eq!(sign["next_on"], json!(tomorrow), "{sign}");
-
-    days_pass(&e, 1);
-    let due = progress(&e);
-    assert_eq!(due["due"]["checks"], 1, "{due}");
-    assert_eq!(due["due"]["checks_alone"], 1, "{due}");
-    assert_eq!(skill(&due, "sign of b")["due"], true, "{due}");
-    let units = skill(&due, "units of a rate");
-    assert_eq!(
-        (units["next_on"].clone(), units["due"].clone()),
-        (json!(Local::now().date_naive().to_string()), json!(false)),
-        "{units}"
-    );
-    answer(
-        &e,
-        "b-1",
-        "b is -7",
-        json!({"label":"sign of b","question":"In 3x² − 5x − 2 = 0, what is b?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "b-2",
-        "µM per second again",
-        json!({"label":"units of a rate","question":"What are the units of a rate?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "b-3",
-        "it halves",
-        json!({"label":"competitive inhibition","question":"What happens to Km?","first_try":"right","help":"hint","cold":false}),
-    );
-
-    let value = progress(&e);
-    let sign = skill(&value, "sign of b");
-    assert_eq!(
-        (sign["passes"].as_i64(), sign["proven"].as_bool()),
-        (Some(1), Some(false)),
-        "{sign}"
-    );
-    assert_eq!(sign["due"], false, "{sign}");
-    let today = Local::now().date_naive();
-    assert_eq!(
-        sign["next_on"],
-        json!(today.checked_add_days(Days::new(3)).unwrap().to_string()),
-        "the second pass is at least three days after the first: {sign}"
-    );
-    assert_eq!(sign["last_pass_on"], json!(today.to_string()), "{sign}");
-    assert_eq!(skill(&value, "units of a rate")["passes"], 2, "{value}");
-    assert_eq!(
-        skill(&value, "units of a rate")["next_on"],
-        json!(today.checked_add_days(Days::new(1)).unwrap().to_string()),
-        "{value}"
-    );
-    let hinted = skill(&value, "competitive inhibition");
-    assert_eq!(
-        (
-            hinted["passes"].as_i64(),
-            hinted["quick_check"].as_bool(),
-            hinted["due"].as_bool()
-        ),
-        (Some(0), Some(true), Some(false)),
-        "{hinted}"
-    );
-    assert_eq!(
-        hinted["next_on"],
-        json!(today.checked_add_days(Days::new(1)).unwrap().to_string()),
-        "{hinted}"
-    );
-    let listed = e.command().args(["attempts", "--json"]).output().unwrap();
-    let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
-    let id_of = |question: &str| {
-        listed["attempts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["question"] == question)
-            .map(|row| row["attempt_id"].clone())
-            .unwrap_or_else(|| panic!("no answer to {question} in {listed}"))
-    };
-    assert_eq!(
-        skill(&value, "units of a rate")["passed_by"],
-        json!([
-            id_of("What are the units of Vmax?"),
-            id_of("What are the units of a rate?")
-        ]),
-        "{value}"
-    );
-    assert_eq!(
-        sign["passed_by"],
-        json!([id_of("In 3x² − 5x − 2 = 0, what is b?")]),
-        "{sign}"
-    );
-    assert_eq!(hinted["passed_by"], json!([]), "{hinted}");
-    assert_eq!(
-        hinted["last_answer"],
-        id_of("What happens to Km?"),
-        "{hinted}"
-    );
-
-    assert_eq!(
-        value["other"]["progress"],
-        json!({"skills": 3, "proven": 0, "in_progress": 3}),
-        "{value}"
-    );
-    assert_eq!(
-        value["due"],
-        json!({"redos": 0, "checks": 0, "checks_alone": 0}),
-        "{value}"
-    );
-    assert_eq!(value["plans"], json!([]), "{value}");
-    let yesterday = today.checked_sub_days(Days::new(1)).unwrap();
-    assert_eq!(
-        value["days"],
-        json!([yesterday.to_string(), today.to_string()]),
-        "{value}"
-    );
-
-    let output = e.command().arg("progress").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        text.contains("In no plan: 0 proven, 3 in progress"),
-        "{text}"
-    );
-    assert!(text.contains("●●○  units of a rate"), "{text}");
-    assert!(
-        text.contains("Days with a marked answer: 2 in all."),
-        "{text}"
-    );
-}
-
-#[test]
-fn a_due_check_answered_today_without_a_pass_is_counted_due_tomorrow_not_today() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    v2::start(&e, "claude", THREAD);
-    answer(
-        &e,
-        "a-1",
-        "b is 7",
-        json!({"label":"sign of b","question":"In x² − 7x + 10 = 0, what is b?","first_try":"wrong","help":"none","cold":false}),
-    );
-    days_pass(&e, 1);
-    let due = progress(&e);
-    assert_eq!(due["due"]["checks"], 1, "{due}");
-    assert_eq!(skill(&due, "sign of b")["due"], true, "{due}");
-
-    answer(
-        &e,
-        "b-1",
-        "b is -7",
-        json!({"label":"sign of b","question":"In 3x² − 7x + 2 = 0, what is b?","first_try":"right","help":"hint","cold":false}),
-    );
-    let value = progress(&e);
-    let sign = skill(&value, "sign of b");
-    let tomorrow = Local::now()
-        .date_naive()
-        .checked_add_days(Days::new(1))
-        .unwrap()
-        .to_string();
-    assert_eq!(
-        value["due"],
-        json!({"redos": 0, "checks": 0, "checks_alone": 0}),
-        "{value}"
-    );
-    assert_eq!(
-        (
-            sign["due"].clone(),
-            sign["next_on"].clone(),
-            sign["passes"].clone()
-        ),
-        (json!(false), json!(tomorrow), json!(0)),
-        "{sign}"
-    );
-    assert_eq!(value["today_counts"]["due_tomorrow"], 1, "{value}");
-}
-
-#[test]
-fn a_plans_level_counts_its_own_skills_and_holds_when_the_learner_starts_something_new() {
-    let e = plan_folder();
-    let plan_progress = |value: &Value| value["plans"][0]["progress"].clone();
-
-    answer(
-        &e,
-        "a-1",
-        "Km is minus one over the x intercept",
-        json!({"label":"OUTLINE.LB","question":"Read Km from this plot.","first_try":"right","help":"none","cold":true}),
-    );
-    let before = progress(&e);
-    assert_eq!(
-        plan_progress(&before),
-        json!({"passes": 1, "level_passes": 1, "of": 6, "proven": 0, "skills": 2, "level": 2, "to_next": 1}),
-        "{before}"
-    );
-    let label: String = store(&e)
-        .query_row("SELECT label FROM attempts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(label, "outline.lb");
-
-    answer(
-        &e,
-        "a-2",
-        "µM per second",
-        json!({"label":"units of a rate","question":"What are the units of Vmax?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "a-3",
-        "b is 7",
-        json!({"label":"sign of b","question":"In x² − 7x + 10 = 0, what is b?","first_try":"wrong","help":"none","cold":false}),
-    );
-    let after = progress(&e);
-    assert_eq!(plan_progress(&after), plan_progress(&before), "{after}");
-    assert_eq!(
-        after["other"]["progress"],
-        json!({"skills": 2, "proven": 0, "in_progress": 2}),
-        "{after}"
-    );
-    assert!(after["other"]["progress"].get("level").is_none(), "{after}");
-}
-
-fn plan_folder() -> TestEnvironment {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let dir = e.workspace.join("Study/midterm-1");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("gap-log.md"),
-        include_str!("../../claude-plugin/skills/papers/templates/gap-log.md"),
-    )
-    .unwrap();
-    v2::tool(
+    let written = v2::tool(
         &e,
         "claude",
-        THREAD,
+        "map",
         "course_map",
-        json!({"action": "write", "target": "midterm-1", "facts": {"label": "Midterm 1"},
+        json!({"action": "write", "target": "quiz",
+               "facts": {"label": "Quiz 2", "at": "2999-01-02 09:00"},
                "items": [
-                   {"kind": "idea", "title": "Reading Km and Vmax from the double reciprocal plot", "ref": "lb"},
-                   {"kind": "foundation", "title": "1/x and its inverse", "ref": "recip", "origin": "outline"}],
-               "links": [{"item": "outline.lb", "uses": ["found.recip"]}],
-               "scope": [{"ref": "outline.lb", "state": "in"}, {"ref": "found.recip", "state": "in"}]}),
+                   {"kind": "idea", "title": "roots of a factored quadratic", "ref": "d1"},
+                   {"kind": "idea", "title": "sign of b", "ref": "d2"},
+                   {"kind": "idea", "title": "units of a rate", "ref": "d3"},
+                   {"kind": "idea", "title": "reading a slope", "ref": "d4"}],
+               "scope": [{"ref": "outline.d1", "state": "in"}, {"ref": "outline.d2", "state": "in"},
+                         {"ref": "outline.d3", "state": "in"}]}),
     );
-    v2::start(&e, "claude", THREAD);
+    assert!(written.get("error").is_none(), "{written}");
     e
 }
 
 #[test]
-fn a_failed_check_leaves_the_plans_level_where_its_passes_took_it() {
-    let e = plan_folder();
-    let km = |id: &str, first_try: &str| {
-        json!({"label":"outline.lb","question":format!("Read Km from plot {id}."),
-            "first_try":first_try,"help":"none","cold":first_try == "right"})
-    };
-    answer(&e, "a-1", "Km is the y intercept", km("a-1", "wrong"));
-    days_pass(&e, 1);
-    answer(
+fn progress_lists_each_idea_of_a_plan_with_its_pass_days_and_what_was_never_answered() {
+    let e = scoped_folder();
+    study(
         &e,
-        "b-1",
-        "Km is minus one over the x intercept",
-        km("b-1", "right"),
+        1,
+        &[
+            ("outline.d1", "right"),
+            ("outline.d2", "wrong"),
+            ("outline.d4", "right"),
+        ],
     );
-    days_pass(&e, 3);
-    answer(
-        &e,
-        "c-1",
-        "minus one over the x intercept",
-        km("c-1", "right"),
-    );
-    let passed = progress(&e);
-    let level = |value: &Value| value["plans"][0]["progress"].clone();
-    assert_eq!(
-        level(&passed),
-        json!({"passes": 2, "level_passes": 2, "of": 6, "proven": 0, "skills": 2, "level": 4, "to_next": 1}),
-        "{passed}"
-    );
-    days_pass(&e, 7);
-    answer(&e, "d-1", "the slope", km("d-1", "wrong"));
-    let failed = progress(&e);
-    let skill = &failed["plans"][0]["skills"][0];
-    assert_eq!(skill["skill"], "outline.lb", "{failed}");
+    stop(&e, "p4", "Right.");
+
+    let value = progress(&e);
+    assert_eq!(value["from"], "record", "{value}");
+    let quiz = &value["targets"][0];
     assert_eq!(
         (
-            skill["passes"].as_i64(),
-            skill["earlier_passes"].as_i64(),
-            skill["best_passes"].as_i64()
+            quiz["target"].clone(),
+            quiz["title"].clone(),
+            quiz["test_day"].clone()
         ),
-        (Some(0), Some(2), Some(2)),
-        "{skill}"
+        (json!("quiz"), json!("Quiz 2"), json!("2999-01-02")),
+        "{quiz}"
     );
     assert_eq!(
-        level(&failed),
-        json!({"passes": 0, "level_passes": 2, "of": 6, "proven": 0, "skills": 2, "level": 4, "to_next": 1}),
-        "{failed}"
+        quiz["progress"],
+        json!({"ideas": 3, "settled": 0, "on_the_way": 2, "not_answered": 1, "due_now": 0}),
+        "{quiz}"
+    );
+    let passed = idea(&quiz["ideas"], "outline.d1");
+    assert_eq!(passed["title"], "roots of a factored quadratic");
+    assert_eq!(passed["passes"], 1, "{passed}");
+    assert_eq!(passed["pass_days"][0]["day"], value["today"], "{passed}");
+    assert_eq!(passed["settled"], false, "{passed}");
+    assert!(passed["needed"].as_u64().unwrap() >= 2, "{passed}");
+    assert!(
+        passed["status"]
+            .as_str()
+            .unwrap()
+            .starts_with("passes on 1 of "),
+        "{passed}"
+    );
+    let missed = idea(&quiz["ideas"], "outline.d2");
+    assert_eq!(
+        (missed["passes"].clone(), missed["last"]["mark"].clone()),
+        (json!(0), json!("wrong"))
+    );
+    assert_eq!(
+        quiz["not_answered"],
+        json!([{"item": "outline.d3", "title": "units of a rate"}]),
+        "{quiz}"
+    );
+    assert_eq!(
+        idea(&value["other"]["ideas"], "outline.d4")["passes"],
+        1,
+        "an idea outside every plan's scope is listed apart: {value}"
+    );
+    assert_eq!(value["other"]["progress"]["on_the_way"], 1, "{value}");
+    assert_eq!(value["days"], json!([value["today"]]), "{value}");
+    assert_eq!(
+        value["today_counts"],
+        json!({"answered": 3, "started": 3, "passes": 2, "due_tomorrow": 1}),
+        "an idea answered right and sure is next due in two days, one missed tomorrow: {value}"
+    );
+    assert_eq!(
+        value["due"],
+        json!({"checks": 0, "checks_alone": 0}),
+        "{value}"
+    );
+    assert_eq!(value["first_check"], Value::Null);
+    for gone in ["plans", "posed_check"] {
+        assert!(value.get(gone).is_none(), "{gone}");
+    }
+    assert!(!value.to_string().contains("\"level\""), "{value}");
+
+    let text = String::from_utf8(e.command().arg("progress").output().unwrap().stdout).unwrap();
+    assert!(
+        text.starts_with(
+            "Quiz 2, test day 2999-01-02: 0 of 3 settled, 2 on the way, 1 not answered yet\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  roots of a factored quadratic · passes on 1 of "),
+        "{text}"
+    );
+    assert!(
+        text.contains("In no plan: 0 settled, 1 on the way\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Days with a marked answer: 1 in all."),
+        "{text}"
     );
 }
 
 #[test]
-fn progress_counts_what_the_learner_did_today() {
+fn a_check_due_today_is_counted_named_first_and_its_pass_says_what_it_answers() {
+    let e = scoped_folder();
+    lessons::prompt(&e, "p0", "/magnesium:learn hello");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What would you like to study?");
+    answered_before(&e, "outline.d2", 74, "wrong", "missed");
+    answered_before(&e, "outline.d1", 50, "right", "pass");
+
+    let due = progress(&e);
+    assert!(due["due"]["checks"].as_u64().unwrap() >= 1, "{due}");
+    assert_eq!(due["first_check"]["item"], "outline.d2", "{due}");
+    assert_eq!(due["first_check"]["title"], "sign of b", "{due}");
+    assert_eq!(due["days"].as_array().unwrap().len(), 2, "{due}");
+    assert_eq!(due["today_counts"]["answered"], 0, "{due}");
+    assert!(
+        due["targets"][0]["progress"]["due_now"].as_u64().unwrap() >= 1,
+        "{due}"
+    );
+    let text = String::from_utf8(e.command().arg("progress").output().unwrap().stdout).unwrap();
+    assert!(text.contains("The first: sign of b\n"), "{text}");
+
+    let answered = study(&e, 1, &[("outline.d2", "right")]);
+    assert!(
+        answered["recorded"][0].as_str().unwrap().contains("a pass"),
+        "{answered}"
+    );
+    let after = progress(&e);
+    assert_eq!(after["today_counts"]["passes"], 1, "{after}");
+    let receipt = after["pass_receipts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|receipt| receipt["item"] == "outline.d2")
+        .unwrap_or_else(|| panic!("no receipt for the pass in {after}"));
+    let said = receipt["text"].as_str().unwrap();
+    assert!(said.starts_with("Not right on "), "{said}");
+    assert!(
+        said.ends_with("It held through the 3 days since you last answered it."),
+        "{said}"
+    );
+    assert_ne!(after["first_check"]["item"], "outline.d2", "{after}");
+}
+
+#[test]
+fn an_answer_kept_the_older_way_is_counted_as_an_earlier_answer_and_earns_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     v2::start(&e, "claude", THREAD);
-    assert_eq!(
-        progress(&e)["today_counts"],
-        json!({"answered": 0, "started": 0, "passes": 0, "due_tomorrow": 0})
-    );
     answer(
         &e,
         "a-1",
-        "b is 7",
-        json!({"label":"sign of b","question":"In x² − 7x + 10 = 0, what is b?","first_try":"wrong","help":"none","cold":false}),
-    );
-    days_pass(&e, 1);
-    answer(
-        &e,
-        "b-1",
-        "b is -7",
-        json!({"label":"sign of b","question":"In 3x² − 5x − 2 = 0, what is b?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "b-2",
         "µM per second",
-        json!({"label":"units of a rate","question":"Units of Vmax?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "b-3",
-        "4",
-        json!({"label":"mean","question":"Mean of 2, 4, 6?","first_try":"right","help":"none","cold":true,
-            "paper":{"name":"MockA","question":"1","marks":2,"out_of":2}}),
-    );
-    answer(
-        &e,
-        "b-4",
-        "I don't know",
-        json!({"label":"median","question":"Median of 1, 9, 3?","first_try":"declined","help":"none","cold":false}),
+        json!({"label":"units of a rate","question":"What are the units of Vmax?","first_try":"right","help":"none","cold":true}),
     );
     let value = progress(&e);
+    assert_eq!(value["earlier"], json!({"answers": 1}), "{value}");
+    assert_eq!(value["targets"], json!([]), "{value}");
+    assert_eq!(value["other"]["ideas"], json!([]), "{value}");
+    assert_eq!(value["days"], json!([]), "{value}");
+    assert_eq!(value["pass_receipts"], json!({}), "{value}");
     assert_eq!(
-        value["today_counts"],
-        json!({"answered": 3, "started": 2, "passes": 3, "due_tomorrow": 1}),
+        value["due"],
+        json!({"checks": 0, "checks_alone": 0}),
         "{value}"
     );
+    let text = String::from_utf8(e.command().arg("progress").output().unwrap().stdout).unwrap();
     assert_eq!(
-        value["today"],
-        json!(Local::now().date_naive().to_string()),
-        "{value}"
+        text,
+        "No answers recorded yet.\nAnswers kept from before this record: 1. `magnesium attempts` lists them; none of them counts as a pass.\n"
     );
+    let _ = lessons::THREAD;
 }
 
 #[test]
@@ -502,7 +277,7 @@ fn progress_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_change
     let value = progress(&e);
     assert_eq!(value["active"], true, "{value}");
     assert_eq!(value["upgrade_needed"], true, "{value}");
-    assert!(value.get("plans").is_none(), "{value}");
+    assert!(value.get("targets").is_none(), "{value}");
     assert!(value.get("days").is_none(), "{value}");
     assert_eq!(fs::read(&store).unwrap(), before, "the record is as it was");
 }
@@ -557,53 +332,4 @@ fn a_new_conversation_on_a_topic_hears_the_answers_already_given_on_it() {
         "adding fractions with the same denominator"
     );
     assert_eq!(earlier[0]["mark"], "right");
-}
-
-#[test]
-fn the_first_due_check_gives_its_stored_question_and_never_its_key() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    v2::start(&e, "claude", THREAD);
-    answer(
-        &e,
-        "a-1",
-        "b is 7",
-        json!({"label":"sign of b","question":"In x² − 7x + 10 = 0, what is b?","first_try":"wrong","help":"none","cold":false,
-            "next":{"question":"In 2x² − 9x + 4 = 0, what is b?","answer_key":"KEY-minus-nine"}}),
-    );
-    assert_eq!(progress(&e)["first_check"], Value::Null);
-
-    days_pass(&e, 1);
-    let due = progress(&e);
-    assert_eq!(
-        due["first_check"]["question"],
-        json!("In 2x² − 9x + 4 = 0, what is b?"),
-        "{due}"
-    );
-    assert!(
-        !due.to_string().contains("KEY-minus-nine"),
-        "the key never leaves with the question: {due}"
-    );
-    let id = due["first_check"]["id"].as_str().unwrap().to_owned();
-    assert!(!id.is_empty() && !id.contains("sign of b"), "{id}");
-    assert_eq!(due["posed_check"], Value::Null, "{due}");
-
-    Connection::open(e.workspace.join(".magnesium/sittings.sqlite"))
-        .unwrap()
-        .execute(
-            "UPDATE meta SET last_learner_ms = last_learner_ms - 4 * 3600 * 1000",
-            [],
-        )
-        .unwrap();
-    prompt(&e, "b-0", "I'm back.");
-    let input = json!({"session_id":THREAD,"cwd":e.workspace,"hook_event_name":"Stop","prompt_id":"b-0","stop_hook_active":false,
-        "last_assistant_message":"Quick check 1: In 2x² − 9x + 4 = 0, what is b?"});
-    let output = run_hook_with_host_flag(&e, &e.workspace, "stop", input, "claude");
-    assert!(output.status.success(), "{output:?}");
-    let posed = progress(&e);
-    assert_eq!(
-        posed["posed_check"],
-        json!({"id": id}),
-        "the check posed is the one first_check named: {posed}"
-    );
 }

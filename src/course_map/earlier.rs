@@ -215,8 +215,7 @@ pub(crate) struct Earlier {
 impl Earlier {
     pub(crate) fn read(workspace: &Workspace, conn: &Connection) -> Self {
         let placing = Placing::load(conn).ok();
-        let skip = crate::record::answered_on_record(workspace);
-        let Ok(rows) = crate::attempts::earlier_with(workspace, &skip, placing.as_ref()) else {
+        let Ok(rows) = crate::attempts::earlier_with(workspace, placing.as_ref()) else {
             return Self::default();
         };
         let to_place = rows
@@ -338,8 +337,7 @@ impl Earlier {
 }
 
 pub(crate) fn before_a_map(workspace: &Workspace) -> Option<Value> {
-    let skip = crate::record::answered_on_record(workspace);
-    let rows = crate::attempts::earlier_with(workspace, &skip, None).ok()?;
+    let rows = crate::attempts::earlier_with(workspace, None).ok()?;
     (!rows.is_empty()).then(|| json!({"total": rows.len(), "note": BEFORE_A_MAP}))
 }
 

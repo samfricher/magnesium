@@ -208,7 +208,14 @@ fn after_a_marked_paper_and_a_chat_lesson_every_answer_is_listed() {
     assert!(output.status.success(), "{output:?}");
     let exported: Value =
         serde_json::from_slice(&std::fs::read(destination.join("learner.json")).unwrap()).unwrap();
-    assert_eq!(exported["attempts"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        exported["record"]["earlier_answers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert!(exported.get("attempts").is_none());
 }
 
 #[test]

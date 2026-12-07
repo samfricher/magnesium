@@ -213,7 +213,13 @@ mod tests {
     fn a_receipt_is_only_what_compute_gives_out() {
         let made = ComputeReceipt::new().unwrap();
         assert_eq!(ComputeReceipt::parse(made.as_str()).unwrap(), made);
-        for bad in ["", "cmp_", "cmp_xyz", "cmp_0123456789abcdeg", "0123456789abcdef"] {
+        for bad in [
+            "",
+            "cmp_",
+            "cmp_xyz",
+            "cmp_0123456789abcdeg",
+            "0123456789abcdef",
+        ] {
             assert!(ComputeReceipt::parse(bad).is_err(), "{bad:?}");
         }
     }

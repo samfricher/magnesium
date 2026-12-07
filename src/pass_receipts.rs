@@ -352,10 +352,11 @@ pub(crate) fn for_hook(
     if answers.is_empty() {
         return None;
     }
-    let progress =
-        crate::progress::progress(workspace, chrono::Local::now().timestamp_millis()).ok()?;
-    terminal_lines(&progress, &answers)
+    let skills = skills::of(workspace, chrono::Local::now().timestamp_millis()).ok()?;
+    terminal_lines(&skills, &answers)
 }
+
+mod skills;
 
 #[cfg(test)]
 mod tests;
