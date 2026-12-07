@@ -227,6 +227,7 @@ pub(super) fn full_scan(
     };
     for _ in 0..2 {
         if reached(&index_path)? {
+            catch_up(workspace_root, cancellation, skipped, false)?;
             return Ok(true);
         }
         catch_up(workspace_root, cancellation, skipped, true)?;

@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
 use rusqlite::Connection;
 
-use super::super::catch_up::{Skipped, catch_up, catch_up_with};
+use super::super::catch_up::{Skipped, catch_up, catch_up_with, full_scan};
 use super::{
     CoordinatorBudget, IndexCoverage, ManifestError, OnceGate, OperationCancellation,
     ReconciliationOutcome, coordinate_source_query, coordinate_source_query_with_allowlist,
@@ -480,6 +480,41 @@ fn catch_up_reaches_a_file_after_a_full_window_of_newly_excluded_files() {
     )
     .expect("catch up");
     assert_eq!(source_status(&fixture.index(), "lesson.md"), "indexed");
+}
+
+#[test]
+fn a_watcher_whose_scan_a_search_finished_reads_every_waiting_file_before_it_is_caught_up() {
+    let fixture = Fixture::new("watcher-scan-finished-by-a-search");
+    let names = [
+        "a-lesson.md",
+        "b-lesson.md",
+        "c-lesson.md",
+        "d-lesson.md",
+        "e-lesson.md",
+        "f-slides.pdf",
+    ];
+    for name in &names[..5] {
+        fixture.write(name, b"a lesson\n");
+    }
+    fixture.write(names[5], &pdf_fixture());
+    let before_any_scan = (0, false);
+    finish_metadata_scan(&fixture, budget(8));
+    for name in names {
+        assert_eq!(source_status(&fixture.index(), name), "pending");
+    }
+
+    let caught_up = full_scan(
+        &fixture.root,
+        &OperationCancellation::none(),
+        &mut Skipped::new(),
+        Some(before_any_scan),
+    )
+    .expect("the watcher's scan");
+
+    assert!(caught_up);
+    for name in names {
+        assert_eq!(source_status(&fixture.index(), name), "indexed", "{name}");
+    }
 }
 
 #[test]
