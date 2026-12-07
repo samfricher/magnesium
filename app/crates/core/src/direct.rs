@@ -557,6 +557,7 @@ pub fn told_of(result: &Value, facts_given: bool) -> String {
     let mut result = result.clone();
     if let Some(fields) = result.as_object_mut() {
         fields.remove("guidance");
+        fields.remove("second_marker");
         if facts_given {
             fields.remove("state");
         }
@@ -578,6 +579,8 @@ const NOT_KEPT: &str =
     "Your last message's record could not be kept, so it is not marked. The lesson goes on.";
 const NOT_KNOWN: &str = "Your record did not answer in time, so your last message may not be marked. The lesson goes on.";
 const FROM_PLANNER: &str = "This message is from the planning run, not from the learner, and nothing of it is recorded as theirs. Tell the learner in your reply what it means for them, and ask the questions it lists. Write no turn block after this reply.";
+
+const FROM_SECOND: &str = "This message is from the second marker, not from the learner, and nothing of it is recorded as theirs. Write no turn block after this reply.";
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
 
@@ -1062,10 +1065,17 @@ fn local_now() -> String {
     Local::now().format("%a %-d %b %Y, %H:%M").to_string()
 }
 
-pub fn lesson_state(now: &str, notice: Option<&str>, told: Option<&str>, planner: bool) -> String {
+pub fn lesson_state(
+    now: &str,
+    notice: Option<&str>,
+    told: Option<&str>,
+    sender: Option<&str>,
+) -> String {
     let mut lines = vec![format!("Now: {now}.")];
-    if planner {
-        lines.push(FROM_PLANNER.to_owned());
+    match sender {
+        Some(helpers::SECOND_FROM) => lines.push(FROM_SECOND.to_owned()),
+        Some(_) => lines.push(FROM_PLANNER.to_owned()),
+        None => {}
     }
     if let Some(notice) = notice.map(str::trim).filter(|n| !n.is_empty()) {
         lines.push(notice.to_owned());
@@ -1085,7 +1095,8 @@ pub fn message(state: &str, words: &str, planner: bool) -> String {
 }
 
 fn turn(shared: &Arc<Shared>, words: &str) -> bool {
-    let planner = helpers::is_from_planner(words);
+    let sender = helpers::sender(words);
+    let planner = sender.is_some();
     let turn_no = shared.turn_no.fetch_add(1, Ordering::SeqCst) + 1;
     let prompt_id = format!("{}-{turn_no}-{}", shared.session, shared.next_id());
     let (notice, missed) = if planner {
@@ -1113,7 +1124,7 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
     );
     let ticket = notice.as_deref().and_then(host_client::ticket);
     let told = lock(&shared.told).take();
-    let state = lesson_state(&local_now(), notice.as_deref(), told.as_deref(), planner);
+    let state = lesson_state(&local_now(), notice.as_deref(), told.as_deref(), sender);
     {
         let _gate = lock(&shared.gate);
         if shared.interrupting.swap(false, Ordering::SeqCst) {
@@ -1618,15 +1629,19 @@ mod tests {
             "Fri 4 Dec 2026, 10:00",
             Some("Facts: one task open."),
             Some(&told),
-            false,
+            None,
         );
         assert_eq!(
             message(&state, "x = 2", false),
             format!("<lesson-state>\nNow: Fri 4 Dec 2026, 10:00.\n\nFacts: one task open.\n\n<turn-result>\n{told}\n</turn-result>\n</lesson-state>\n\n<learner>\nx = 2\n</learner>")
         );
         let report = helpers::from_planner("Plan built.");
-        let state = lesson_state("now", None, None, true);
+        let state = lesson_state("now", None, None, helpers::sender(&report));
         assert!(state.contains(FROM_PLANNER));
+        let found =
+            helpers::from_second("- q1: you marked wrong, the second marker finds it right");
+        let state = lesson_state("now", None, None, helpers::sender(&found));
+        assert!(state.contains(FROM_SECOND) && !state.contains(FROM_PLANNER));
         assert_eq!(
             message(&state, &report, true),
             format!("<lesson-state>\n{state}\n</lesson-state>\n\n{report}")
