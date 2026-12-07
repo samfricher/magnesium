@@ -323,7 +323,7 @@ pub(crate) fn run(jobs: &[Job<'_>]) -> Vec<Done> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(crate) fn pose(check: &Check) -> Posed {
     match run(&[Job::Pose(check)]).pop() {
         Some(Done::Posed(posed)) => posed,
@@ -1174,5 +1174,5 @@ pub(crate) fn finish(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests;
