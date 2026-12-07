@@ -3,6 +3,7 @@ mod evidence;
 mod facts;
 mod schedule;
 mod search;
+mod state;
 pub(crate) mod store;
 mod turn;
 
@@ -279,7 +280,7 @@ fn asked_again_today(
 }
 
 fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {
-    let today = crate::sittings::local_day(now_ms);
+    let rollover = crate::study_day::Rollover::current();
     let items: Vec<String> = conn
         .prepare("SELECT item FROM task_items WHERE task_no = ?1")
         .and_then(|mut statement| {
@@ -290,7 +291,7 @@ fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool
         .unwrap_or_default();
     items.iter().any(|item| {
         turn::last_shown(conn, item, i64::MAX, Some(task_no))
-            .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
+            .is_ok_and(|shown| crate::study_day::pass_eligible(shown, now_ms, rollover))
             && !(own_ids
                 && turn::named_beside(conn, item, Some(task_no), now_ms)
                     .is_ok_and(|beside| beside.is_some()))

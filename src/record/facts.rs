@@ -179,7 +179,7 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
 fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<String> {
     let turns = rows(
         conn,
-        "SELECT t.at_ms, t.message FROM turns t
+        "SELECT t.at_ms, t.message FROM turn_kinds t
           WHERE t.at_ms >= ?2 AND (
                 EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item = ?1)
              OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no

@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 4;
+const VERSION: i64 = 5;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -56,9 +56,13 @@ BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
 UPDATE meta SET value = '4' WHERE key = 'version';
 "#;
 
+const FROM_4_TO_5: &str = r#"
+UPDATE meta SET value = '5' WHERE key = 'version';
+"#;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '4');
+INSERT OR IGNORE INTO meta VALUES('version', '5');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -281,6 +285,29 @@ BEGIN SELECT RAISE(ABORT, 'the record keeps every compute receipt'); END;
 CREATE TRIGGER IF NOT EXISTS computes_written_once BEFORE UPDATE ON computes
 BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
 
+CREATE TABLE IF NOT EXISTS item_state_proj(
+  item TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (json_valid(state))
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS calibration_proj(
+  item TEXT NOT NULL,
+  confidence TEXT NOT NULL CHECK (confidence IN ('sure','unsure','guess')),
+  answers INTEGER NOT NULL CHECK (answers > 0),
+  right INTEGER NOT NULL CHECK (right BETWEEN 0 AND answers),
+  PRIMARY KEY(item, confidence)
+) STRICT, WITHOUT ROWID;
+
+CREATE VIEW IF NOT EXISTS turn_kinds AS
+SELECT t.turn_no AS turn_no, t.at_ms AS at_ms,
+       CASE WHEN EXISTS(SELECT 1 FROM answers a WHERE a.turn_no = t.turn_no) THEN 'answer'
+            ELSE coalesce(
+              (SELECT json_extract(m.record_json, '$.message') FROM amendments m
+                WHERE m.turn_no = t.turn_no AND json_extract(m.record_json, '$.message') IS NOT NULL
+                ORDER BY m.amendment_no DESC LIMIT 1),
+              t.message) END AS message
+  FROM turns t;
+
 CREATE VIEW IF NOT EXISTS marks AS
 SELECT i.answer_no AS answer_no, i.item AS item,
        coalesce(c.mark, i.mark) AS mark,
@@ -368,11 +395,13 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
     let read = || -> Result<Connection, String> {
         let conn =
             Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
-        conn.busy_timeout(Duration::from_secs(2)).map_err(fail)?;
+        conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+        conn.execute_batch("PRAGMA temp_store=MEMORY;")
+            .map_err(fail)?;
         Ok(conn)
     };
     let conn = read()?;
-    if version(&conn)? == VERSION {
+    if version(&conn)? == VERSION && super::state::projections_current(&conn) {
         return Ok(Some(conn));
     }
     drop(conn);
@@ -408,14 +437,25 @@ pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String>
     prepare(conn)
 }
 
-fn prepare(mut conn: Connection) -> Result<Connection, String> {
+fn tune(conn: &Connection) -> Result<(), String> {
     conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
-    conn.execute_batch("PRAGMA foreign_keys=ON;")
+    conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
         .map_err(fail)?;
-    crate::workspace::apply_sync_policy(&conn).map_err(fail)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
+    )
+    .map_err(fail)?;
+    crate::workspace::apply_sync_policy(conn).map_err(fail)
+}
+
+fn prepare(mut conn: Connection) -> Result<Connection, String> {
+    tune(&conn)?;
     bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
     add_answer_ref(&conn)?;
+    if !super::state::projections_current(&conn) {
+        super::state::rebuild_projections(&mut conn)?;
+    }
     Ok(conn)
 }
 
@@ -434,6 +474,9 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
     }
     if version(&tx)? == 3 {
         tx.execute_batch(FROM_3_TO_4).map_err(fail)?;
+    }
+    if version(&tx)? == 4 {
+        tx.execute_batch(FROM_4_TO_5).map_err(fail)?;
     }
     tx.commit().map_err(fail)
 }

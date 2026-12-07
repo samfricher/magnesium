@@ -22,6 +22,7 @@ mod record;
 mod request;
 mod retrieval;
 mod sittings;
+mod study_day;
 mod update;
 mod workspace;
 

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::facts;
 use super::store::fail;
 use crate::learner::{HostContext, LearnerStore};
+use crate::study_day::{PassWait, Rollover, pass_wait};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -480,7 +481,7 @@ pub(crate) fn named_beside(
         .optional()
         .map_err(fail)?;
     Ok(found
-        .filter(|(at, _, _)| crate::sittings::local_day(*at) >= crate::sittings::local_day(now_ms))
+        .filter(|(at, _, _)| !pass_wait(Some(*at), now_ms, Rollover::current()).is_open())
         .map(|(at, how, other)| {
             let how = match how.as_str() {
                 "hinted" => "hinted at",
@@ -557,19 +558,46 @@ pub(crate) fn decide(
             why: format!("the source was {}", wire(&source)),
         };
     }
-    match shown {
-        Some(at) if day(at) >= day(now_ms) => Outcome {
+    match pass_wait(shown, now_ms, Rollover::current()) {
+        PassWait::SameDay { shown_ms, from_ms } => Outcome {
             outcome: "practised",
-            why: format!("shown or asked earlier today, at {}", clock(at)),
+            why: format!(
+                "shown or asked earlier today, at {}: it can count from {}",
+                clock(shown_ms),
+                moment(from_ms, now_ms)
+            ),
         },
-        Some(at) => Outcome {
-            outcome: "pass",
-            why: format!("from a blank page, last shown or asked {}", day(at)),
+        PassWait::TooSoon { shown_ms, from_ms } => Outcome {
+            outcome: "practised",
+            why: format!(
+                "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from {}",
+                clock(shown_ms),
+                moment(from_ms, now_ms)
+            ),
         },
-        None => Outcome {
-            outcome: "pass",
-            why: "from a blank page, never shown or asked before".into(),
+        PassWait::Open => match shown {
+            Some(at) => Outcome {
+                outcome: "pass",
+                why: format!("from a blank page, last shown or asked {}", day(at)),
+            },
+            None => Outcome {
+                outcome: "pass",
+                why: "from a blank page, never shown or asked before".into(),
+            },
         },
+    }
+}
+
+fn moment(at_ms: i64, now_ms: i64) -> String {
+    let day = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .map(|t| t.with_timezone(&chrono::Local).date_naive())
+    };
+    match (day(at_ms), day(now_ms)) {
+        (Some(at), Some(now)) if at == now => clock(at_ms),
+        (Some(at), Some(now)) if at.pred_opt() == Some(now) => format!("{} tomorrow", clock(at_ms)),
+        (Some(at), _) => format!("{} on {at}", clock(at_ms)),
+        _ => clock(at_ms),
     }
 }
 
@@ -1285,6 +1313,12 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    let mut touched: BTreeSet<String> = answered
+        .iter()
+        .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
+        .collect();
+    touched.extend(corrected.iter().map(|correction| correction.item.clone()));
+    super::state::refresh(&tx, &touched)?;
     tx.commit().map_err(fail)?;
     Ok(Committed {
         corrected,

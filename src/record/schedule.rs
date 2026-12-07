@@ -18,35 +18,8 @@ const CHECK_SHARE: f64 = 1.0 / 3.0;
 const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Pass,
-    Reset,
-    Neutral,
-}
-
-struct Event {
-    at: i64,
-    turn: i64,
-    answer: i64,
-    day: NaiveDate,
-    kind: Kind,
-    new_setting: bool,
-    mark: String,
-    help: String,
-    sure: Option<String>,
-    slip: bool,
-    looked: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Last {
-    pub(crate) day: NaiveDate,
-    pub(crate) mark: String,
-    pub(crate) help: String,
-    pub(crate) sure: Option<String>,
-    pub(crate) slip: bool,
-}
+pub(crate) use super::state::Last;
+use super::state::{ItemState, Kind};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ItemPlan {
@@ -164,77 +137,9 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, now_ms: i64) -> Option<Nai
     }
 }
 
-fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
-    let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
-    let Ok(mut statement) = conn.prepare(
-        "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error, a.source
-           FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.at_ms <= ?1 ORDER BY a.at_ms, a.turn_no, a.answer_no",
-    ) else {
-        return out;
-    };
-    let rows = statement.query_map([now_ms], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, i64>(8)?,
-            r.get::<_, i64>(9)?,
-            r.get::<_, Option<String>>(10)?,
-            r.get::<_, Option<String>>(11)?,
-            r.get::<_, Option<String>>(12)?,
-        ))
-    });
-    for (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure, error, source) in
-        rows.into_iter().flatten().flatten()
-    {
-        let looked = matches!(source.as_deref(), Some("open" | "peeked"));
-        let Some(day) = day_of(&day) else { continue };
-        let slip = mark != "right" && help == "none" && error.as_deref() == Some("slip");
-        let (kind, new_setting) = if kind == "test" {
-            if mark == "right" {
-                (Kind::Pass, true)
-            } else if slip {
-                (Kind::Neutral, false)
-            } else {
-                (Kind::Reset, false)
-            }
-        } else {
-            match outcome.as_str() {
-                "pass" => (Kind::Pass, posed == "new_setting"),
-                "missed" if slip => (Kind::Neutral, false),
-                "helped" | "missed" => (Kind::Reset, false),
-                _ => (Kind::Neutral, false),
-            }
-        };
-        out.entry(item).or_default().push(Event {
-            at,
-            turn,
-            answer,
-            day,
-            kind,
-            new_setting,
-            mark,
-            help,
-            sure,
-            slip,
-            looked,
-        });
-    }
-    for list in out.values_mut() {
-        list.sort_by_key(|e| (e.at, e.turn, e.kind == Kind::Reset));
-    }
-    out
-}
-
 pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, String), usize> {
     let mut out = BTreeMap::new();
-    for (item, list) in events(conn, now_ms) {
+    for (item, list) in super::state::events(conn, now_ms) {
         let mut days: Vec<NaiveDate> = Vec::new();
         for event in &list {
             match event.kind {
@@ -325,16 +230,16 @@ fn shown_today(conn: &Connection, today: NaiveDate, now_ms: i64) -> BTreeMap<Str
     out
 }
 
-fn rested_and_right(list: &[Event], shown: Option<&Vec<i64>>, today: NaiveDate) -> bool {
-    let Some((last, earlier)) = list.split_last() else {
+fn rested_and_right(state: &ItemState, shown: Option<&Vec<i64>>, today: NaiveDate) -> bool {
+    let Some(last) = state.last.as_ref() else {
         return false;
     };
     if last.day != today || last.mark != "right" || last.help != "none" || last.looked {
         return false;
     }
-    let before = earlier
-        .iter()
-        .map(|event| event.at)
+    let before = state
+        .earlier_at
+        .into_iter()
         .chain(
             shown
                 .into_iter()
@@ -380,52 +285,15 @@ pub(crate) fn compute_in(
         BTreeMap::new()
     };
     let mut items = BTreeMap::new();
-    for (item, list) in events(conn, now_ms) {
-        let mut passes: Vec<(NaiveDate, bool)> = Vec::new();
-        let mut anchor = None;
-        let mut reset = false;
-        let mut slips = 0;
-        let mut sure_wrong = false;
-        let mut unaided_right = None;
-        for event in &list {
-            let right = event.mark == "right";
-            if event.help == "none" {
-                unaided_right = Some(right);
-            }
-            if event.sure.as_deref() == Some("sure") && !right && !event.slip {
-                sure_wrong = true;
-            }
-            if event.slip {
-                slips += 1;
-            }
-            match event.kind {
-                Kind::Pass => {
-                    sure_wrong = false;
-                    match passes.iter_mut().find(|(d, _)| *d == event.day) {
-                        Some(found) => found.1 |= event.new_setting,
-                        None => passes.push((event.day, event.new_setting)),
-                    }
-                }
-                Kind::Reset => {
-                    reset = true;
-                    passes.clear();
-                    anchor = Some(event.day);
-                }
-                Kind::Neutral => {
-                    if passes.is_empty() {
-                        anchor = Some(event.day);
-                    }
-                }
-            }
-        }
-        let last_at = list.last().map_or(0, |e| e.at);
-        let last = list.last().map(|e| Last {
-            day: e.day,
-            mark: e.mark.clone(),
-            help: e.help.clone(),
-            sure: e.sure.clone(),
-            slip: e.slip,
-        });
+    for (item, state) in super::state::states(conn, now_ms) {
+        let passes = state.passes.clone();
+        let anchor = state.anchor;
+        let reset = state.reset;
+        let slips = state.slips as usize;
+        let sure_wrong = state.sure_wrong;
+        let unaided_right = state.unaided_right;
+        let last_at = state.last.as_ref().map_or(0, |l| l.at);
+        let last = state.last.clone();
         let k = passes.len();
         let any_new = passes.iter().any(|(_, n)| *n);
         let needed = if reset {
@@ -471,7 +339,7 @@ pub(crate) fn compute_in(
             && k == 0
             && due > today
             && now_ms - last_at >= LAST_DAY_REST_MS
-            && !rested_and_right(&list, shown.get(&item), today);
+            && !rested_and_right(&state, shown.get(&item), today);
         if recheck {
             due = today;
         }
