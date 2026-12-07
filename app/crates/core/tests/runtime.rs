@@ -447,7 +447,11 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         .find(|mark| mark.record && mark.mark == "right")
         .unwrap_or_else(|| panic!("no answer from the record in {marks:#?}"));
     assert_eq!(pass.pass, Some(1), "{pass:#?}");
-    assert_eq!(pass.next_day.as_deref(), Some(d(1).as_str()), "{pass:#?}");
+    assert_eq!(
+        pass.next_day.as_deref(),
+        Some(d(2).as_str()),
+        "a first pass, right and sure, is next due in two days: {pass:#?}"
+    );
     let receipt = pass
         .receipt
         .as_deref()

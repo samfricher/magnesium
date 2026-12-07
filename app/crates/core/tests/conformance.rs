@@ -227,11 +227,19 @@ impl Way {
                 .collect()
         };
         for table in tables {
+            let keyed: bool = record
+                .query_row(
+                    "SELECT wr FROM pragma_table_list WHERE name = ?1",
+                    [&table],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let order = if keyed { "1, 2" } else { "rowid" };
             out.insert(
                 table.clone(),
                 rows(
                     &record,
-                    &format!("SELECT * FROM \"{table}\" ORDER BY rowid"),
+                    &format!("SELECT * FROM \"{table}\" ORDER BY {order}"),
                     &mut ids,
                 ),
             );
@@ -308,6 +316,14 @@ fn normal(name: &str, value: Value, ids: &mut BTreeMap<String, String>) -> Value
         "thread" | "host_thread_id" | "session" => return json!("T"),
         _ => {}
     }
+    if name == "state" {
+        if let Some(inner) = value
+            .as_str()
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        {
+            return timeless(inner);
+        }
+    }
     if name.ends_with("_json") {
         if let Some(text) = value.as_str() {
             if let Ok(mut inner) = serde_json::from_str::<Value>(text) {
@@ -319,6 +335,34 @@ fn normal(name: &str, value: Value, ids: &mut BTreeMap<String, String>) -> Value
         }
     }
     ids_in(value, ids)
+}
+
+fn timeless(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| {
+                    let timed = (key == "at" || key.ends_with("_at")) && value.is_number();
+                    let value = if timed { json!(0) } else { timeless(value) };
+                    (key, value)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.into_iter().map(timeless).collect()),
+        Value::String(text) => {
+            let bytes = text.as_bytes();
+            let a_day = bytes.len() == 10
+                && bytes[4] == b'-'
+                && bytes[7] == b'-'
+                && bytes
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit());
+            Value::String(if a_day { "D".to_owned() } else { text })
+        }
+        other => other,
+    }
 }
 
 fn ids_in(value: Value, ids: &mut BTreeMap<String, String>) -> Value {
