@@ -1821,3 +1821,62 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
         "{refused:?}"
     );
 }
+
+#[test]
+fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    ideas(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What would you like to study?");
+    missed_before(
+        &e,
+        1,
+        "outline.ceiling",
+        "Said a ceiling raises the quantity supplied.",
+        72,
+    );
+    let missed_on = (chrono::Local::now() - chrono::Duration::hours(72))
+        .format("%a %-d %b")
+        .to_string();
+
+    prompt(&e, "p1", "/magnesium:learn the midterm");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "c1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+    );
+    stop(
+        &e,
+        "p1",
+        "A city caps rents below the market rent. What happens, and why?",
+    );
+    prompt(
+        &e,
+        "p2",
+        "fewer flats are offered and more are wanted, so a shortage",
+    );
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "outline.ceiling", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"}]}),
+    );
+    stop(&e, "p2", "Right.");
+
+    let output = e.command().args(["attempts", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let listed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let rows = listed["attempts"].as_array().unwrap();
+    let pass = rows
+        .iter()
+        .find(|row| row["pass"] == 1)
+        .unwrap_or_else(|| panic!("no pass in {rows:#?}"));
+    assert_eq!(
+        pass["receipt"],
+        format!(
+            "Not right on {missed_on}: Said a ceiling raises the quantity supplied. It held through the 3 days since you last answered it."
+        ),
+        "{pass}"
+    );
+    let miss = rows.iter().find(|row| row["mark"] == "wrong").unwrap();
+    assert!(miss.get("receipt").is_none(), "{miss}");
+}

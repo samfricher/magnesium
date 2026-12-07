@@ -1,6 +1,5 @@
 #![cfg(unix)]
 
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -169,14 +168,43 @@ impl Scratch {
             .to_owned()
     }
 
+    fn hook(&self, event: &str, input: Value) -> Value {
+        self.run(
+            &[
+                "_internal",
+                "hook",
+                event,
+                "--plugin-version",
+                "0.2.0",
+                "--adapter-protocol-version",
+                "2",
+                "--host-kind",
+                "claude",
+            ],
+            Some(&input),
+        )
+    }
+
+    fn says(&self, id: &str, text: &str) {
+        self.hook(
+            "user-prompt-submit",
+            json!({"session_id": THREAD, "cwd": self.folder, "hook_event_name": "UserPromptSubmit",
+                "prompt_id": id, "prompt": text}),
+        );
+    }
+
+    fn replies(&self, id: &str, text: &str) {
+        self.hook(
+            "stop",
+            json!({"session_id": THREAD, "cwd": self.folder, "hook_event_name": "Stop", "prompt_id": id,
+                "stop_hook_active": false, "last_assistant_message": text}),
+        );
+    }
+
     fn write(&self, relative: &str, text: &str) {
         let path = self.folder.join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
-    }
-
-    fn read(&self, relative: &str) -> String {
-        std::fs::read_to_string(self.folder.join(relative)).unwrap()
     }
 }
 
@@ -187,55 +215,6 @@ fn day(today: NaiveDate, offset: i64) -> String {
         today.checked_sub_days(Days::new(offset.unsigned_abs()))
     };
     shifted.unwrap().to_string()
-}
-
-fn written_rows(gap_log: &str) -> Vec<(String, String)> {
-    let start = gap_log.find("## Gaps").expect("a Gaps section");
-    let end = gap_log[start + 3..]
-        .find("\n## ")
-        .map_or(gap_log.len(), |at| start + 3 + at);
-    let mut lines = gap_log[start..end]
-        .lines()
-        .filter(|line| line.starts_with('|'));
-    let header: Vec<String> = cells(lines.next().expect("a header"));
-    let tag = header
-        .iter()
-        .position(|c| c == "Tag")
-        .expect("a Tag column");
-    let status = header
-        .iter()
-        .position(|c| c == "Status")
-        .expect("a Status column");
-    lines
-        .map(cells)
-        .filter(|row| {
-            !row.iter()
-                .all(|c| c.chars().all(|ch| matches!(ch, '-' | ':')))
-        })
-        .map(|row| (row[tag].clone(), row[status].clone()))
-        .collect()
-}
-
-fn cells(line: &str) -> Vec<String> {
-    line.trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|cell| cell.trim().to_owned())
-        .collect()
-}
-
-fn passes_of(status: &str) -> usize {
-    match status {
-        "closed" => 3,
-        "2 of 3" => 2,
-        "1 of 3" => 1,
-        "open" => 0,
-        other => panic!("the runtime wrote a status the window does not know: {other:?}"),
-    }
-}
-
-fn counted(dots: &[u8; 3]) -> usize {
-    dots.iter().filter(|dot| **dot == 2).count()
 }
 
 #[test]
@@ -311,160 +290,33 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let plan = &digest["plans"][0];
     assert_eq!(plan["gap_log_from"], "record", "{plan}");
 
-    let written = written_rows(&scratch.read(GAP_LOG));
-    assert_eq!(written.len(), 3, "{written:?}");
-    let progress = study::progress(&scratch.folder, None);
-    assert_eq!(progress.message, None, "{progress:#?}");
-    let counts = progress.today.as_ref().expect("today's counts");
-    assert_eq!(counts.day, study::today().to_string(), "{counts:?}");
     assert!(mg_core::runtime::fits_window(&scratch.wrapper()));
-    let exam = progress.exam.as_ref().expect("the plan's exam");
+
+    let home = study::home(&scratch.folder, &store);
+    let exam = home.exam.as_ref().expect("the plan's exam");
     assert_eq!(
         (exam.target.as_str(), exam.days_left),
         ("midterm-1", Some(14))
     );
-
-    let names = |rows: &[study::Row]| {
-        rows.iter()
-            .map(|row| row.name.clone())
-            .collect::<BTreeSet<_>>()
-    };
-    let closed: BTreeSet<String> = written
-        .iter()
-        .filter(|(_, s)| s == "closed")
-        .map(|(t, _)| t.clone())
-        .collect();
-    let open: BTreeSet<String> = written
-        .iter()
-        .filter(|(_, s)| s != "closed")
-        .map(|(t, _)| t.clone())
-        .collect();
     assert_eq!(
-        names(&progress.confirmed),
-        closed,
-        "confirmed must be exactly the closed rows"
+        (home.checks_due, home.checks_alone, home.first_due.clone()),
+        (Some(0), Some(0), None),
+        "before a lesson uses turn nothing is due, whatever the older store holds: {home:#?}"
     );
-    let chat = BTreeSet::from([
-        "reciprocal of the intercept".to_owned(),
-        "units of a rate".to_owned(),
-    ]);
-    assert_eq!(
-        names(&progress.in_progress),
-        open.union(&chat).cloned().collect::<BTreeSet<_>>(),
-        "{progress:#?}"
-    );
-    assert_eq!(
-        Some(open.len() as u64),
-        plan["unfixed_gaps"].as_u64(),
-        "the record agrees: {plan}"
-    );
-    for row in progress.confirmed.iter().chain(&progress.in_progress) {
-        let Some((_, status)) = written.iter().find(|(tag, _)| *tag == row.name) else {
-            assert!(chat.contains(&row.name), "a row from nowhere: {row:?}");
-            assert_eq!(counted(&row.dots), 0, "{row:?}");
-            continue;
-        };
-        assert_eq!(
-            counted(&row.dots),
-            passes_of(status),
-            "{}: {status} drawn as {:?}",
-            row.name,
-            row.dots
-        );
-    }
+    let shown = serde_json::to_value(&home).unwrap();
     assert!(
-        progress.untested.is_empty(),
-        "an item never answered is listed on the course map, not as a row: {progress:#?}"
+        shown.get("redos_due").is_none() && shown.get("first_redo").is_none(),
+        "the older store has a redo due, and the window does not count it: {shown:#}"
     );
-    let score = progress.scores.first().expect("the Diagnostic's score");
-    assert_eq!(
-        (score.score.as_str(), score.sure_right, score.sure_total),
-        ("17/30", Some(4), Some(6))
-    );
-
-    assert!(!progress.checks_unknown);
-    let check = progress
-        .in_progress
-        .iter()
-        .find(|row| row.name == "reciprocal of the intercept")
-        .expect("the quick check");
-    assert!(!check.due, "a check made today is due tomorrow: {check:?}");
-    assert_eq!(check.next_day, Some(d(1)));
-
-    assert_eq!(progress.helped_count, 1, "{progress:#?}");
-    assert_eq!(progress.helped, vec!["units of a rate".to_owned()]);
-
-    let marks = mg_core::runtime::marks(&scratch.folder).expect("the runtime has attempts");
-    assert_eq!(marks.len(), 2, "{marks:#?}");
-    let wrong = marks
-        .iter()
-        .find(|m| m.label == "reciprocal of the intercept")
-        .unwrap();
-    assert_eq!(
-        (
-            wrong.mark.as_str(),
-            wrong.help.as_str(),
-            wrong.cold,
-            wrong.paper.as_deref()
-        ),
-        ("wrong", "none", true, None)
-    );
-    let helped = marks.iter().find(|m| m.label == "units of a rate").unwrap();
-    assert_eq!(
-        (helped.mark.as_str(), helped.help.as_str(), helped.cold),
-        ("right", "hint", false)
-    );
-    assert_ne!(wrong.id, helped.id);
-    assert!(!wrong.id.is_empty() && wrong.at.starts_with(&today.format("%Y-%m-%d").to_string()));
-
-    let earned: usize = written.iter().map(|(_, status)| passes_of(status)).sum();
-    assert!(!progress.level_unknown);
-    assert!(progress.proofs.levelled);
-    assert_eq!(progress.proofs.earned as usize, earned, "{progress:#?}");
-    assert_eq!(progress.proofs.skills as usize, written.len());
-    assert_eq!(progress.proofs.proven as usize, closed.len());
-    assert_eq!(progress.proofs.total, progress.proofs.skills * 3);
-    assert_eq!(
-        progress.proofs.level as usize,
-        1 + earned * 9 / (progress.proofs.total as usize)
-    );
-    assert_eq!(progress.proofs.level, 5);
-
-    assert_eq!(
-        study::answered_days(&[scratch.folder.to_string_lossy().into_owned()]),
-        Some(BTreeSet::from([today]))
-    );
-    assert!(progress.confirmed.iter().all(|row| !row.due));
-
-    let card = study::card(&scratch.folder, &store);
-    assert_eq!(card.proofs, progress.proofs, "{card:#?}");
-    assert_eq!(card.due, 1);
-    assert_eq!(
-        card.exam.as_ref().map(|exam| exam.target.as_str()),
-        Some("midterm-1")
-    );
-
-    let home = study::home(&scratch.folder, &store);
-    assert_eq!(
-        home.checks_due,
-        Some(0),
-        "the runtime counts the checks, and the one made today is due tomorrow"
-    );
-    assert_eq!(home.redos_due, 1);
-    assert_eq!(home.first_redo.as_deref(), Some("Diagnostic 2"));
-    let last = home.last.as_ref().expect("the last lesson");
+    assert!(home.opening.is_none(), "{home:#?}");
+    let last = home.last.as_ref().expect("the earlier lesson");
     assert_eq!(last.goal, "Read Vmax from a Lineweaver-Burk plot");
-    assert_eq!(
-        last.next_action.as_deref(),
-        Some("Ask for Vmax from intercept 0.25")
-    );
 
-    let rail = study::rail(&scratch.folder);
-    assert_eq!(
-        rail.goal.as_deref(),
-        Some("Read Vmax from a Lineweaver-Burk plot")
-    );
-    let steps: Vec<(String, String)> = rail
+    let lesson = mg_core::runtime::lesson(&scratch.folder, Some(THREAD))
+        .expect("the runtime says")
+        .expect("the conversation has a lesson");
+    assert_eq!(lesson.goal, "Read Vmax from a Lineweaver-Burk plot");
+    let steps: Vec<(String, String)> = lesson
         .steps
         .iter()
         .map(|s| (s.step.clone(), s.status.clone()))
@@ -477,96 +329,141 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
             ("Check the units".to_owned(), "todo".to_owned()),
         ]
     );
-    let lesson = mg_core::runtime::lesson(&scratch.folder, Some(THREAD))
-        .expect("the runtime says")
-        .expect("the conversation has a lesson");
-    assert_eq!(lesson.goal, "Read Vmax from a Lineweaver-Burk plot");
-    assert_eq!(lesson.steps, rail.steps);
     assert_eq!(lesson.open_task, None);
     assert_eq!(
         mg_core::runtime::lesson(&scratch.folder, Some("another-conversation")),
         Some(None)
     );
 
-    let text = scratch.read(GAP_LOG);
-    let vmax = text
-        .lines()
-        .find(|line| line.contains("| vmax |"))
-        .unwrap()
-        .to_owned();
-    let edited = vmax.replace(&format!("| {} | 1 of 3 |", d(-1)), "|  | closed |");
-    assert_ne!(edited, vmax, "the row was edited");
-    scratch.write(GAP_LOG, &text.replace(&vmax, &edited));
-    let progress = study::progress(&scratch.folder, None);
-    assert_eq!(
-        names(&progress.confirmed),
-        closed,
-        "a hand-closed row was shown as confirmed: {progress:#?}"
+    let earlier = mg_core::runtime::marks(&scratch.folder).expect("the runtime has attempts");
+    assert_eq!(earlier.len(), 2, "{earlier:#?}");
+    assert!(
+        earlier
+            .iter()
+            .all(|mark| !mark.record && mark.pass.is_none() && mark.receipt.is_none()),
+        "an answer from before the record is no pass: {earlier:#?}"
     );
-    assert_eq!(progress.message, None);
 
-    let reloaded = scratch.tool(
-        "context",
-        json!({"action": "instructions", "host": "claude", "stage": "papers"}),
+    scratch.tool(
+        "course_map",
+        json!({"action": "write", "target": "midterm-1",
+            "facts": {"label": "Midterm 1", "at": format!("{} 09:00", d(14))},
+            "items": [
+                {"kind": "idea", "title": "Reading Vmax from the intercept", "ref": "vmax"},
+                {"kind": "idea", "title": "Reading Km from the slope", "ref": "km"}],
+            "scope": [{"ref": "outline.vmax", "state": "in"}, {"ref": "outline.km", "state": "in"}]}),
     );
-    assert_eq!(
-        reloaded["gap_logs"]["edited"][0]["file"], GAP_LOG,
-        "{reloaded}"
-    );
-    let progress = study::progress(&scratch.folder, None);
-    assert_eq!(progress.message, None);
-    assert_eq!(names(&progress.confirmed), closed);
-
-    for (id, question, cold) in [
-        ("p-2", "Units of Km", true),
-        ("p-3", "Units of Vmax", false),
-    ] {
-        let event = scratch.prompt(id, "per second");
-        scratch.step(json!({"schema": "learner-model/v2", "action": "update", "request_id": id,
-            "observations": [{"client_ref": "alone", "kind": "learner_work", "description": "Gave the units alone.",
-                "events": [{"event_id": event, "role": "learner_response"}],
-                "attempt": {"label": "units of a concentration", "question": question,
-                    "first_try": "right", "help": "none", "cold": cold}}]}));
+    scratch.says("r-0", "/magnesium:learn midterm 1");
+    scratch.tool("turn", json!({"message": "talk", "target": "midterm-1"}));
+    scratch.replies("r-0", "Where would you like to start?");
+    {
+        let at = Local::now().timestamp_millis() - 72 * 60 * 60 * 1000;
+        let record =
+            rusqlite::Connection::open(scratch.folder.join(".magnesium/record.sqlite")).unwrap();
+        record
+            .execute(
+                "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json)
+                 VALUES('before', 'before', 'midterm-1', ?1, ?2, 'answer', '{}')",
+                rusqlite::params![at, d(-3)],
+            )
+            .unwrap();
+        let turn_no = record.last_insert_rowid();
+        record
+            .execute(
+                "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
+                 VALUES('a-before', ?1, 'practice', 'as_source', 'none', ?2, ?3)",
+                rusqlite::params![turn_no, at, d(-3)],
+            )
+            .unwrap();
+        let answer_no = record.last_insert_rowid();
+        record
+            .execute(
+                "INSERT INTO answer_items(answer_no, item, mark, outcome, why)
+                 VALUES(?1, 'outline.vmax', 'wrong', 'missed', 'wrong')",
+                [answer_no],
+            )
+            .unwrap();
+        record
+            .execute(
+                "INSERT INTO notes(answer_no, item, text) VALUES(?1, 'outline.vmax', 'Took the intercept itself as Vmax.')",
+                [answer_no],
+            )
+            .unwrap();
     }
-    let mut marks = mg_core::runtime::marks(&scratch.folder).expect("the runtime has attempts");
-    mg_core::runtime::note_passes(&mut marks, &scratch.folder);
-    let alone: Vec<Option<u8>> = marks
-        .iter()
-        .filter(|m| m.label == "units of a concentration")
-        .map(|m| m.pass)
-        .collect();
-    assert_eq!(alone, [Some(1), None], "{marks:#?}");
-    let tomorrow = chrono::Local::now()
-        .date_naive()
-        .succ_opt()
-        .unwrap()
-        .to_string();
-    let first = marks
-        .iter()
-        .find(|m| m.label == "units of a concentration" && m.pass == Some(1))
-        .expect("the pass");
+
+    let home = study::home(&scratch.folder, &store);
     assert_eq!(
-        first.next_day.as_deref(),
-        Some(tomorrow.as_str()),
+        (home.checks_due, home.checks_alone),
+        (Some(1), Some(1)),
+        "the miss on the record is due: {home:#?}"
+    );
+    let first = home.first_due.as_ref().expect("the first check's name");
+    assert_eq!(
+        (first.name.as_str(), first.day.as_deref()),
+        ("Reading Vmax from the intercept", Some(d(-3).as_str())),
+        "{home:#?}"
+    );
+    assert!(
+        home.pace_minutes.is_none(),
+        "no check has been timed yet, so no minutes are said: {home:#?}"
+    );
+    let last = home.last.as_ref().expect("the lesson on the record");
+    assert_eq!(
+        last.goal, "Midterm 1",
+        "the last lesson is the record's, named by its test: {home:#?}"
+    );
+    let card = study::card(&scratch.folder, &store);
+    assert_eq!(card.due, 1, "{card:#?}");
+    assert_eq!(
+        card.exam.as_ref().map(|exam| exam.target.as_str()),
+        Some("midterm-1")
+    );
+
+    scratch.says("r-1", "ask me the one that is due");
+    scratch.tool(
+        "turn",
+        json!({"message": "talk", "target": "midterm-1",
+            "reply": {"task": {"ref": "v1", "items": ["outline.vmax"], "posed": "new_setting"}}}),
+    );
+    scratch.replies("r-1", "A plot crosses the y axis at 0.2. What is Vmax?");
+    scratch.says("r-2", "5, the reciprocal of the intercept");
+    scratch.tool(
+        "turn",
+        json!({"message": "answer", "target": "midterm-1", "answers": [{"items": [{"item": "outline.vmax", "mark": "right"}],
+            "help": "none", "confidence": "sure", "source": "closed"}]}),
+    );
+    scratch.replies("r-2", "Right.");
+
+    let marks = mg_core::runtime::marks(&scratch.folder).expect("the runtime has attempts");
+    let pass = marks
+        .iter()
+        .find(|mark| mark.record && mark.mark == "right")
+        .unwrap_or_else(|| panic!("no answer from the record in {marks:#?}"));
+    assert_eq!(pass.pass, Some(1), "{pass:#?}");
+    assert_eq!(pass.next_day.as_deref(), Some(d(1).as_str()), "{pass:#?}");
+    let receipt = pass
+        .receipt
+        .as_deref()
+        .expect("the pass says what it answers");
+    assert!(
+        receipt.ends_with(
+            ": Took the intercept itself as Vmax. It held through the 3 days since you last answered it."
+        ),
+        "{receipt}"
+    );
+    assert!(
+        marks
+            .iter()
+            .filter(|mark| !mark.record)
+            .all(|mark| mark.pass.is_none() && mark.receipt.is_none()),
         "{marks:#?}"
     );
-    assert!(marks
-        .iter()
-        .filter(|m| m.pass.is_none())
-        .all(|m| m.next_day.is_none()));
-    assert!(marks
-        .iter()
-        .filter(|m| m.label != "units of a concentration")
-        .all(|m| m.pass.is_none()));
-    let progress = study::progress(&scratch.folder, None);
-    let row = progress
-        .in_progress
-        .iter()
-        .find(|row| row.name == "units of a concentration")
-        .expect("the skill's row");
-    assert_eq!(row.dots, [2, 0, 0]);
+    let home = study::home(&scratch.folder, &store);
+    assert_eq!(home.checks_due, Some(0), "{home:#?}");
+    assert_eq!(home.first_due, None, "{home:#?}");
     assert_eq!(
-        row.last_answer.as_deref(),
-        marks.last().map(|m| m.id.as_str())
+        home.last.as_ref().and_then(|last| last.days_ago),
+        Some(0),
+        "{home:#?}"
     );
 }

@@ -17,8 +17,6 @@ fn main() {
         },
         "card": study::card(&folder, &store),
         "home": study::home(&folder, &store),
-        "rail": study::rail(&folder),
-        "progress": study::progress(&folder, None),
     });
     println!(
         "{}",

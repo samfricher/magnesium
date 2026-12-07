@@ -30,20 +30,18 @@ export type Home = {
   checks_due: number | null;
   checks_alone?: number | null;
   unchecked?: { never_passed: number; fit: number; cannot: string[] } | null;
-  redos_due: number;
-  opening: { checks: number; redos: number } | null;
+  opening: { checks: number } | null;
+  first_due?: { name: string; day: string | null } | null;
+  pace_minutes?: number | null;
   first_check?: string | null;
   first_check_id?: string | null;
   posed_check?: string | null;
   can_count_today?: number | null;
-  first_redo: string | null;
   papers: Paper[];
   can_resume: boolean;
   sitting: PaperSitting | null;
   block_minutes: number;
 };
-
-export type Proofs = { earned: number; total: number; proven: number; skills: number; level: number; to_next: number; levelled: boolean };
 
 export type Card = {
   folder: string;
@@ -52,7 +50,6 @@ export type Card = {
   exam: Exam | null;
   goal: string | null;
   days_ago: number | null;
-  proofs: Proofs;
   due: number;
   sitting: PaperSitting | null;
 };
@@ -120,8 +117,6 @@ export type Opened = { resumed: boolean; turns: Turn[]; engine: Engine };
 
 export type Step = { step: string; status: "todo" | "doing" | "done" | string };
 
-export type Rail = { goal: string | null; steps: Step[]; next_action: string | null };
-
 export type Intent = "talk" | "answer";
 
 export type PlanItem = {
@@ -145,46 +140,6 @@ export type Plan = {
 };
 
 export type PlanPart = "exam_date" | "items" | "goal" | "steps" | "text";
-
-export type Dots = [number, number, number];
-
-export type Row = {
-  dots: Dots;
-  name: string;
-  what: string;
-  note: string;
-  due: boolean;
-  next_day: string | null;
-  needs_repair?: boolean;
-  last_answer?: string | null;
-};
-
-export type Score = {
-  paper: string;
-  date: string;
-  score: string;
-  sure_right: number | null;
-  sure_total: number | null;
-};
-
-export type Progress = {
-  targets: Exam[];
-  exam: Exam | null;
-  confirmed: Row[];
-  in_progress: Row[];
-  untested: Row[];
-  scores: Score[];
-  helped: string[];
-  helped_count: number;
-  unreadable: number;
-  checks_unknown: boolean;
-  proofs: Proofs;
-  level_unknown: boolean;
-  today: Today | null;
-  message: string | null;
-};
-
-export type Today = { day: string; answered: number; started: number; proofs: number; due_tomorrow: number };
 
 export type Choice = { label: string; description: string | null };
 
@@ -329,9 +284,7 @@ export interface Core {
   decide(id: string, decision: Decision): Promise<void>;
   answer(id: string, answers: Answer[]): Promise<void>;
   stop(stoppedAt: string | null): Promise<void>;
-  rail(): Promise<Rail>;
   plan(folder?: string): Promise<Plan>;
-  progress(target: string | null, folder?: string): Promise<Progress>;
   setBlockMinutes(minutes: number): Promise<void>;
   attach(path: string, group: string, folder?: string): Promise<string>;
   attachBytes(name: string, bytes: Uint8Array, group: string, folder?: string): Promise<string>;

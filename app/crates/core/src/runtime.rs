@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,30 +38,6 @@ pub fn digest(folder: &Path) -> Result<Value, String> {
     serde_json::from_str(&out).map_err(|e| format!("its digest was not readable ({e})"))
 }
 
-pub fn map_titles(folder: &Path, target: &str) -> std::collections::BTreeMap<String, String> {
-    let Ok(out) = run(
-        folder,
-        &["map", "--target", target, "--json"],
-        Duration::from_secs(10),
-    ) else {
-        return Default::default();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&out) else {
-        return Default::default();
-    };
-    value["items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            Some((
-                item["id"].as_str()?.to_ascii_lowercase(),
-                item["title"].as_str()?.to_owned(),
-            ))
-        })
-        .collect()
-}
-
 pub fn attempts(folder: &Path) -> Option<Vec<Value>> {
     let out = run(folder, &["attempts", "--json"], Duration::from_secs(10)).ok()?;
     let value: Value = serde_json::from_str(&out).ok()?;
@@ -100,76 +75,6 @@ pub struct Mark {
     pub corrected: bool,
 }
 
-pub fn passes_from(progress: &Value) -> HashMap<String, u8> {
-    let plans = progress["plans"].as_array().into_iter().flatten();
-    let skills = plans
-        .flat_map(|plan| plan["skills"].as_array().into_iter().flatten())
-        .chain(progress["other"]["skills"].as_array().into_iter().flatten());
-    let mut passes = HashMap::new();
-    for skill in skills {
-        for (at, id) in skill["passed_by"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if let (Some(id), Ok(pass)) = (id.as_str(), u8::try_from(at + 1)) {
-                passes.insert(id.to_owned(), pass);
-            }
-        }
-    }
-    passes
-}
-
-pub fn next_days_from(progress: &Value) -> HashMap<String, String> {
-    let plans = progress["plans"].as_array().into_iter().flatten();
-    let skills = plans
-        .flat_map(|plan| plan["skills"].as_array().into_iter().flatten())
-        .chain(progress["other"]["skills"].as_array().into_iter().flatten());
-    skills
-        .filter(|skill| skill["proven"].as_bool() != Some(true))
-        .filter_map(|skill| {
-            let latest = skill["passed_by"].as_array()?.last()?.as_str()?;
-            let day = skill["next_on"].as_str()?;
-            Some((latest.to_owned(), day.to_owned()))
-        })
-        .collect()
-}
-
-pub fn receipts_from(progress: &Value) -> HashMap<String, String> {
-    progress["pass_receipts"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(id, receipt)| {
-            let text = receipt["text"].as_str()?.trim();
-            (!text.is_empty()).then(|| (id.clone(), text.to_owned()))
-        })
-        .collect()
-}
-
-pub fn note_passes(marks: &mut [Mark], folder: &Path) {
-    if !marks
-        .iter()
-        .any(|mark| mark.mark == "right" && mark.help == "none" && mark.pass.is_none())
-    {
-        return;
-    }
-    let Some(progress) = progress(folder) else {
-        return;
-    };
-    let passes = passes_from(&progress);
-    let next_days = next_days_from(&progress);
-    let receipts = receipts_from(&progress);
-    for mark in marks {
-        if let Some(pass) = passes.get(&mark.id) {
-            mark.pass = Some(*pass);
-            mark.next_day = next_days.get(&mark.id).cloned();
-            mark.receipt = receipts.get(&mark.id).cloned();
-        }
-    }
-}
-
 pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
     let value: Value = serde_json::from_str(printed).ok()?;
     let rows = value["attempts"].as_array()?;
@@ -198,7 +103,7 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     new_setting: row["new_setting"] == true,
                     error: text("error"),
                     source: text("source"),
-                    receipt: None,
+                    receipt: text("receipt"),
                     record: row["from"] == "record",
                     corrected: row["corrected"] == true,
                 })
@@ -219,17 +124,27 @@ pub struct Unchecked {
     pub cannot: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FirstDue {
+    pub name: String,
+    pub day: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecordChecks {
+    pub recorded: bool,
+    pub begins: bool,
     pub due: u32,
     pub sitting: u32,
+    pub first: Option<FirstDue>,
+    pub pace_minutes: Option<f64>,
     pub unchecked: Option<Unchecked>,
 }
 
 pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
     let value: Value = serde_json::from_str(printed).ok()?;
     if value.get("record").is_some() {
-        return None;
+        return Some(RecordChecks::default());
     }
     let today = value["today"].as_str()?;
     let items = value["items"].as_array()?;
@@ -238,7 +153,21 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         .filter(|item| item["on_list"] == true)
         .filter(|item| item["due"].as_str().is_some_and(|day| day <= today))
         .count();
-    let sitting = value["sitting"]["checks"].as_array().map_or(0, Vec::len);
+    let asked = value["sitting"]["checks"].as_array();
+    let sitting = asked.map_or(0, Vec::len);
+    let first = asked
+        .and_then(|asked| asked.first()?.as_str())
+        .and_then(|id| items.iter().find(|item| item["item"].as_str() == Some(id)))
+        .map(|item| FirstDue {
+            name: item["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .or(item["item"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+            day: item["last"]["day"].as_str().map(str::to_owned),
+        });
     let count = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
     let unchecked = value["unchecked"].as_object().and_then(|found| {
         Some(Unchecked {
@@ -253,8 +182,12 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         })
     });
     Some(RecordChecks {
+        recorded: true,
+        begins: value["sitting"]["begins"] == true,
         due: u32::try_from(due).unwrap_or(u32::MAX),
         sitting: u32::try_from(sitting).unwrap_or(u32::MAX),
+        first,
+        pace_minutes: value["pace_minutes"].as_f64().filter(|m| *m > 0.0),
         unchecked,
     })
 }
@@ -298,15 +231,6 @@ pub fn nearest_target(targets: &[Value]) -> Option<String> {
         .min_by_key(|t| t["days_left"].as_i64())
         .or_else(|| targets.last())
         .and_then(slug)
-}
-
-pub fn progress(folder: &Path) -> Option<Value> {
-    let out = run(folder, &["progress", "--json"], Duration::from_secs(10)).ok()?;
-    let value: Value = serde_json::from_str(&out).ok()?;
-    (value["active"].as_bool() == Some(true)
-        && value["upgrade_needed"].as_bool() != Some(true)
-        && value["days"].is_array())
-    .then_some(value)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -362,6 +286,8 @@ pub struct Lesson {
     pub open_task: Option<OpenTask>,
     #[serde(default)]
     pub answers_only: bool,
+    #[serde(default)]
+    pub last_day: Option<String>,
 }
 
 pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Option<Lesson>> {
@@ -491,51 +417,21 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_is_told_which_pass_it_earned_from_what_the_runtime_prints() {
-        let printed = json!({
-            "plans": [{"plan": "midterm-1", "from": "record", "skills": [
-                {"skill": "reading Km", "passes": 2, "passed_by": [null, "a-3"]}
-            ]}, {"plan": "old", "from": "file"}],
-            "other": {"skills": [
-                {"skill": "units", "passes": 1, "passed_by": ["a-7"]},
-                {"skill": "sign of b", "passes": 1}
-            ]}
-        });
-        let passes = passes_from(&printed);
-        assert_eq!(passes.get("a-3"), Some(&2));
-        assert_eq!(passes.get("a-7"), Some(&1));
-        assert_eq!(passes.len(), 2);
-    }
-
-    #[test]
-    fn the_latest_pass_of_a_skill_not_proven_carries_its_next_day() {
-        let printed = json!({
-            "plans": [{"plan": "midterm-1", "from": "record", "skills": [
-                {"skill": "reading Km", "passes": 2, "proven": false, "passed_by": ["a-1", "a-3"], "next_on": "2026-11-19"},
-                {"skill": "rate", "passes": 3, "proven": true, "passed_by": ["a-4", "a-5", "a-6"], "next_on": null}
-            ]}],
-            "other": {"skills": [
-                {"skill": "units", "passes": 1, "proven": false, "passed_by": [null], "next_on": "2026-11-17"},
-                {"skill": "sign of b", "passes": 0, "proven": false, "passed_by": [], "next_on": "2026-11-17"}
-            ]}
-        });
-        let days = next_days_from(&printed);
-        assert_eq!(days.get("a-3").map(String::as_str), Some("2026-11-19"));
-        assert_eq!(days.len(), 1, "{days:?}");
-    }
-
-    #[test]
-    fn an_answer_that_earned_a_pass_carries_the_runtimes_receipt() {
-        let printed = json!({
-            "pass_receipts": {
-                "a-3": {"text": "Not right on Tue 10 Nov: sign of b. It held through the 4 days since you last answered it."},
-                "a-4": {"text": "  "}
-            }
-        });
-        let receipts = receipts_from(&printed);
-        assert!(receipts["a-3"].starts_with("Not right on Tue 10 Nov"));
-        assert_eq!(receipts.len(), 1);
-        assert!(receipts_from(&json!({"plans": []})).is_empty());
+    fn a_record_pass_carries_the_receipt_the_runtime_prints_with_it() {
+        let printed = json!({"attempts": [
+            {"attempt_id": "a-3:task.d1", "answered_at": "2026-12-06 10:00", "label": "drill one", "mark": "right",
+             "help": "none", "cold": true, "from": "record", "pass": 1,
+             "receipt": "Not right on Tue 10 Nov: sign of b. It held through the 4 days since you last answered it."},
+            {"attempt_id": "a-4:task.d2", "answered_at": "2026-12-06 10:05", "label": "drill two", "mark": "right",
+             "help": "none", "cold": true, "from": "record", "pass": 1, "receipt": "  "}
+        ]})
+        .to_string();
+        let marks = marks_from(&printed).unwrap();
+        assert!(marks[0]
+            .receipt
+            .as_deref()
+            .is_some_and(|text| text.starts_with("Not right on Tue 10 Nov")));
+        assert_eq!(marks[1].receipt, None);
     }
 
     #[test]
@@ -596,7 +492,9 @@ mod tests {
     fn the_records_schedule_gives_home_its_checks() {
         let printed = serde_json::json!({
             "today": "2026-12-06",
-            "sitting": {"checks": ["task.d2", "task.d1"]},
+            "pace_minutes": 4.5,
+            "minutes_a_check": 6.0,
+            "sitting": {"begins": true, "checks": ["task.d2", "task.d1"]},
             "items": [
                 {"item": "task.d1", "title": "drill one", "on_list": true, "due": "2026-12-05"},
                 {"item": "task.d2", "title": "drill two", "on_list": true, "due": "2026-12-06"},
@@ -608,8 +506,15 @@ mod tests {
         assert_eq!(
             record_checks_from(&printed),
             Some(RecordChecks {
+                recorded: true,
+                begins: true,
                 due: 2,
                 sitting: 2,
+                first: Some(FirstDue {
+                    name: "drill two".to_owned(),
+                    day: None
+                }),
+                pace_minutes: Some(4.5),
                 unchecked: None
             })
         );
@@ -624,7 +529,10 @@ mod tests {
                 cannot: vec!["Sign of b".to_owned(), "b".to_owned()]
             })
         );
-        assert_eq!(record_checks_from("{\"record\": \"none\"}"), None);
+        assert_eq!(
+            record_checks_from("{\"record\": \"none\"}"),
+            Some(RecordChecks::default())
+        );
         assert_eq!(record_checks_from("not json"), None);
     }
 

@@ -23,7 +23,7 @@ use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
 use crate::store::{Engine, FolderState, PaperSitting, StepBegun, Store, Turn};
-use crate::study::{self, Card, Home, Paper, Progress, Rail};
+use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
 
 #[derive(Default)]
@@ -573,8 +573,7 @@ impl Manager {
     }
 
     pub fn activity(&self) -> Activity {
-        let days = study::answered_days(&self.store.recent()).unwrap_or_else(|| self.store.days());
-        activity::summarize(&days, study::today())
+        activity::summarize(&self.store.days(), study::today())
     }
 
     pub fn open_folder(&self, path: &Path) -> AgentResult<Home> {
@@ -598,22 +597,6 @@ impl Manager {
 
     pub fn home_at(&self, folder: Option<&Path>) -> AgentResult<Home> {
         Ok(study::home(&self.at(folder)?, &self.store))
-    }
-
-    pub fn progress(&self, target: Option<&str>) -> AgentResult<Progress> {
-        self.progress_at(None, target)
-    }
-
-    pub fn progress_at(
-        &self,
-        folder: Option<&Path>,
-        target: Option<&str>,
-    ) -> AgentResult<Progress> {
-        Ok(study::progress(&self.at(folder)?, target))
-    }
-
-    pub fn rail(&self) -> AgentResult<Rail> {
-        Ok(study::rail(&self.need_folder()?))
     }
 
     pub fn saved_turns(&self) -> AgentResult<Vec<Turn>> {
@@ -661,12 +644,7 @@ impl Manager {
     }
 
     pub fn marks_at(&self, folder: Option<&Path>) -> AgentResult<Option<Vec<runtime::Mark>>> {
-        let folder = self.at(folder)?;
-        let mut marks = runtime::marks(&folder);
-        if let Some(marks) = marks.as_mut() {
-            runtime::note_passes(marks, &folder);
-        }
-        Ok(marks)
+        Ok(runtime::marks(&self.at(folder)?))
     }
 
     pub fn material_list(&self) -> AgentResult<material::Listed> {
@@ -1586,7 +1564,7 @@ fn settle(
                 }
                 let rows = runtime::marks(&folder);
                 read |= rows.is_some();
-                let (mut fresh, mut changed): (Vec<runtime::Mark>, Vec<runtime::Mark>) = rows
+                let (fresh, mut changed): (Vec<runtime::Mark>, Vec<runtime::Mark>) = rows
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|row| {
@@ -1596,18 +1574,14 @@ fn settle(
                     })
                     .partition(|row| !before.contains_key(&row.id));
                 changed.retain(|row| resent.insert(row.id.clone()));
-                if !changed.is_empty() {
-                    runtime::note_passes(&mut changed, &folder);
-                    if live() {
-                        for mark in changed {
-                            out(AgentEvent::Marked { mark });
-                        }
+                if !changed.is_empty() && live() {
+                    for mark in changed {
+                        out(AgentEvent::Marked { mark });
                     }
                 }
                 if !fresh.is_empty() {
                     marked_late = look > 0;
                     found = Some(fresh.iter().map(|mark| mark.id.clone()).collect());
-                    runtime::note_passes(&mut fresh, &folder);
                     if live() {
                         for mark in fresh {
                             out(AgentEvent::Marked { mark });

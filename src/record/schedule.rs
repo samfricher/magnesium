@@ -996,6 +996,7 @@ pub(crate) fn to_json(
         "pace_minutes": pace_minutes,
         "minutes_a_check": per_check,
         "sitting": {
+            "begins": start == now_ms,
             "minutes": sitting.minutes,
             "from": sitting.minutes_from,
             "check_minutes": sitting.check_minutes,

@@ -1,7 +1,7 @@
 import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
-import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, Progress, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -156,9 +156,7 @@ function home(folder: string | null = open): Home {
       exam: null,
       last: name === "Statistics" ? null : { days_ago: 1, goal: "Diagonalising a matrix with a repeated eigenvalue", stopped_at: null, next_action: "Find the eigenvectors for $\\lambda = 2$." },
       checks_due: 0,
-      redos_due: 0,
       opening: null,
-      first_redo: null,
       papers: [],
       can_resume: name !== "Statistics",
       sitting: null,
@@ -180,11 +178,11 @@ function home(folder: string | null = open): Home {
     last: upgraded ? { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." } : null,
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
-    redos_due: 0,
-    opening: week ? { checks: 1, redos: 0 } : null,
+    opening: week ? { checks: 1 } : null,
+    first_due: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7) } : null,
+    pace_minutes: week ? 4 : null,
     first_check: week ? "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?" : null,
     can_count_today: week ? 2 : 0,
-    first_redo: "Diagnostic Q4",
     papers: [paperB, paperA],
     can_resume: true,
     sitting,
@@ -199,7 +197,6 @@ const card = (folder: string, more: Partial<Card>): Card => ({
   exam: null,
   goal: null,
   days_ago: null,
-  proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
   due: 0,
   sitting: null,
   ...more,
@@ -549,29 +546,7 @@ export function demoCore(): Core {
     stop: async (line) => {
       stoppedAt = line;
     },
-    rail: async () => ({ goal: GOAL, steps: demoPlan().steps, next_action: null }),
     plan: async (folder) => plan(folder),
-    progress: async (): Promise<Progress> => ({
-      targets: [],
-      exam: null,
-      confirmed: [{ dots: [2, 2, 2], name: "what $V_{max}$ means", what: "", note: "confirmed", due: false, next_day: null, last_answer: "m0" }],
-      in_progress: [
-        { dots: [0, 0, 0], name: "reading $V_{max}$ from the y-intercept", what: "", note: week ? "due today" : "–", due: week, next_day: week ? dayFromNow(0) : dayFromNow(1), last_answer: "m4" },
-        { dots: [2, 0, 0], name: "units of a rate", what: "", note: "–", due: false, next_day: dayFromNow(0), last_answer: "m1" },
-        { dots: [1, 0, 0], name: "the slope gives $K_m / V_{max}$ when the plot is drawn the other way round", what: "", note: "–", due: false, next_day: dayFromNow(3), last_answer: "m2" },
-        { dots: [0, 0, 0], name: "taking reciprocals of the rate equation", what: "", note: "–", due: false, next_day: dayFromNow(1), last_answer: "m3" },
-      ],
-      untested: [],
-      scores: [{ paper: "Paper A", date: "2026-11-07", score: "31/50", sure_right: null, sure_total: null }],
-      helped: [],
-      helped_count: 0,
-      unreadable: 0,
-      checks_unknown: false,
-      proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
-      level_unknown: true,
-      today: null,
-      message: null,
-    }),
     setBlockMinutes: async () => {},
     attach: async (path, group) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
     attachBytes: async (name, _bytes, group) => `Study/handed-in/${group}/2026-11-12/${name}`,
