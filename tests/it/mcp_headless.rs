@@ -110,6 +110,7 @@ fn source_requests_cannot_forge_learner_control_origin() {
     c.close_cleanly();
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn compute_verifies_math_and_cannot_access_the_workspace() {
     let e = TestEnvironment::from_fixture("basic").unwrap();

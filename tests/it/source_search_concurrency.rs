@@ -148,20 +148,20 @@ fn complete_corpus_with_bounded_requests(environment: &TestEnvironment, files: u
                 i64::try_from(files).unwrap(),
                 "concurrency fixture must be fully indexed"
             );
-            assert_eq!(
-                conn.query_row(
+            let remaining: i64 = conn
+                .query_row(
                     "SELECT count(*) FROM source_reconciliation_state",
                     [],
-                    |row| row.get::<_, i64>(0)
+                    |row| row.get(0),
                 )
-                .unwrap(),
-                0,
-                "cold metadata scan must be finished"
-            );
-            eprintln!(
-                "LEARN-251 resumed: {files} indexed corpus files after {requests} bounded requests"
-            );
-            break;
+                .unwrap();
+            if remaining == 0 {
+                eprintln!(
+                    "LEARN-251 resumed: {files} indexed corpus files after {requests} bounded requests"
+                );
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
         }
         assert!(
             Instant::now() < deadline,

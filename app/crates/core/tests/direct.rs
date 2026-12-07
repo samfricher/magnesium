@@ -59,6 +59,23 @@ fn script(path: &Path, text: &str) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn run_output(program: &Path, cwd: &Path, args: &[&str]) -> std::process::Output {
+    for _ in 0..20 {
+        match Command::new(program).current_dir(cwd).args(args).output() {
+            Ok(output) => return output,
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => panic!("failed to run {}: {error}", program.display()),
+        }
+    }
+    Command::new(program)
+        .current_dir(cwd)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
 struct Bench {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -100,11 +117,7 @@ impl Bench {
                 proxy = tests.join("hang_proxy.py").display(),
             ),
         );
-        let init = Command::new(&runtime)
-            .current_dir(&root)
-            .args(["init", "--json"])
-            .output()
-            .unwrap();
+        let init = run_output(&runtime, &root, &["init", "--json"]);
         assert!(
             init.status.success(),
             "{}",
