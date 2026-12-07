@@ -483,7 +483,12 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
         .lines()
         .find(|line| line.contains("`causal`"))
         .expect("the line on causal knowledge type");
-    assert!(causal.contains("prediction before explaining"), "{causal}");
+    assert!(
+        causal.contains("prediction-error")
+            && causal.contains("before explaining")
+            && causal.contains("self-explanation"),
+        "{causal}"
+    );
     let window = include_str!("../../src/workspace/learning/notes/window.md");
     let predict = window
         .lines()
@@ -500,13 +505,14 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
         "key: \"computed\"",
         "reply.task.receipt",
         "equiv(a, b)",
-        "stress-test",
+        "devil's advocate",
         "counterexample",
         "plausible-wrong",
         "Skip empty praise",
         "never credit unstated steps",
+        "hypercorrection",
         "wrong-and-sure",
-        "contrast recurring misses",
+        "discriminative contrast",
         "give all of it in that reply",
     ] {
         assert!(lesson.contains(required), "lesson.md missing: {required}");

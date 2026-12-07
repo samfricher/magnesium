@@ -134,11 +134,16 @@ fn active_lesson_policy_is_concise_and_grounded_in_learning_science() {
     );
     for required in [
         "unaided retrieval",
-        "empty praise",
+        "testing effect",
+        "metacognitive calibration",
         "worked example",
+        "backward fading",
+        "expertise reversal",
         "knowledge_type",
+        "cognitive conflict",
         "plausible-wrong",
-        "wrong-and-sure",
+        "hypercorrection",
+        "discriminative contrast",
         "give all of it in that reply",
         "compute",
         "reply.task.receipt",
