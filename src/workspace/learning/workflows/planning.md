@@ -6,8 +6,8 @@ Standalone planning run outside the lesson. Populate the map via `course_map` an
 
 - Every in-scope idea, section, and past-test question must be asked by a task, carried by a larger task (`carried` + reserve), or cut explicitly by topic.
 - Prefer instructor exercises and past questions over invented tasks; unassigned exercises stay on the map as repair reserves.
-- Follow instructor order. Apply **productive failure** and avoid the **expertise reversal effect**: open each block top-down with its highest-reach problem posed whole (`opens_with: "test"`; `"worked"` only when the record shows no start), descending large-to-small so unaided passes skip smaller redundant tasks.
-- Align tasks with **KLI** (`knowledge_type`) and **transfer-appropriate processing** (topics from all material; `new_setting` style traced from instructor past tests; **interleaved**, uncued checks).
+- Follow instructor order. Open each block from the record: set `opens_with: "worked"` when the record shows missed/unpassed prerequisites or a prior no-start (so cognitive load stays manageable); otherwise set `opens_with: "test"` with the highest-reach problem posed whole, descending large-to-small so unaided passes skip smaller redundant tasks and avoid wasting time on worked examples for known material.
+- Match tasks to `knowledge_type` (`fact`, `skill`, `causal`) and exam transfer (cover all material; trace `new_setting` style from instructor past tests; mix methods in uncued checks).
 
 ## Build workflow
 

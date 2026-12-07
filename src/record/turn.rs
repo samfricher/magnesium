@@ -105,7 +105,9 @@ pub(crate) struct TurnRequest {
     #[schemars(description = "Study/<target> slug; omit to keep current.")]
     pub(crate) target: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Learner message kind (defaults to answer if answers is non-empty).")]
+    #[schemars(
+        description = "Learner message kind: answer (submitted an answer; default when answers is non-empty), question (asks a question), explain (asks for an explanation or worked solution), or talk (anything else)."
+    )]
     pub(crate) message: Option<Message>,
     #[serde(default)]
     #[schemars(
@@ -131,7 +133,9 @@ pub(crate) struct TurnRequest {
     )]
     pub(crate) answers_only: Option<bool>,
     #[serde(default)]
-    #[schemars(description = "Learner choice to set_aside, cut, or bring back an item.")]
+    #[schemars(
+        description = "Learner choice on an item: set_aside (pause from practice/checks for now), cut (drop from this target's plan; keep holds), or back (restore to active checks)."
+    )]
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]
     #[schemars(description = "Corrections to earlier wrong marks; latest stands, history kept.")]
@@ -196,6 +200,9 @@ pub(crate) struct Correction {
     #[schemars(description = "One line on what broke (non-right marks).")]
     pub(crate) note: Option<String>,
     #[serde(default)]
+    #[schemars(
+        description = "Non-right miss kind: slip (only stands with a standing pass and no prior slip since it; otherwise recorded as gap) or gap."
+    )]
     pub(crate) error: Option<ErrorKind>,
 }
 
@@ -217,13 +224,17 @@ pub(crate) struct AnswerRecord {
     pub(crate) reference: Option<String>,
     #[schemars(description = "Per-item marks.")]
     pub(crate) items: Vec<ItemMark>,
-    #[schemars(description = "Highest help given on this task before the answer.")]
+    #[schemars(
+        description = "Highest help given on this task before the answer: none, hint, step, or solution. A worked example of another problem is not help on this one."
+    )]
     pub(crate) help: Help,
     #[serde(default)]
     #[schemars(description = "Pre-mark learner confidence, if stated.")]
     pub(crate) confidence: Option<Sureness>,
     #[serde(default)]
-    #[schemars(description = "Source state while answering, if known.")]
+    #[schemars(
+        description = "Source state while answering, if known: closed (no notes/solutions open), open (notes/solutions visible), or peeked (checked mid-task)."
+    )]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
     #[schemars(description = "practice or real test mark.")]
@@ -232,7 +243,9 @@ pub(crate) struct AnswerRecord {
     #[schemars(description = "Test name when kind is test.")]
     pub(crate) test: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Task framing if no task open or different from open task.")]
+    #[schemars(
+        description = "Task framing if no task is open or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
+    )]
     pub(crate) posed: Option<Posed>,
 }
 
@@ -246,7 +259,9 @@ pub(crate) struct ItemMark {
     #[schemars(description = "One-line note on what broke (non-right or assisted).")]
     pub(crate) note: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Non-right: slip (right method, arithmetic/sign/copy slip) or gap.")]
+    #[schemars(
+        description = "Non-right miss kind: slip (right method with an arithmetic, sign, or copying slip; only stands when the item has a standing pass and no prior slip since it, otherwise recorded as gap) or gap (missing/wrong method or concept; clears standing passes)."
+    )]
     pub(crate) error: Option<ErrorKind>,
 }
 
@@ -278,13 +293,20 @@ pub(crate) struct TaskRecord {
     pub(crate) reference: String,
     #[schemars(description = "Tested item ids.")]
     pub(crate) items: Vec<String>,
-    #[schemars(description = "step_supplied, as_source, or new_setting.")]
+    #[schemars(
+        description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; required to settle)."
+    )]
     pub(crate) posed: Posed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "How numeric/symbolic key was verified before posing: computed or written."
+        description = "How numeric/symbolic key was verified before posing: computed (requires a compute tool receipt on receipt; otherwise recorded as written) or written."
     )]
     pub(crate) key: Option<KeyHow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Receipt returned by the compute tool (cmp_...) proving key: computed."
+    )]
+    pub(crate) receipt: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -906,13 +928,14 @@ fn choose_target(
     }))
 }
 
-pub(crate) type Marked = (String, Mark, Outcome);
+pub(crate) type Marked = (String, Mark, Outcome, Option<ErrorKind>);
 
 pub(crate) struct Corrected {
     pub(crate) answer: String,
     pub(crate) item: String,
     pub(crate) mark: Mark,
     pub(crate) outcome: Outcome,
+    pub(crate) error: Option<ErrorKind>,
 }
 
 pub(crate) struct Answered {
@@ -1129,15 +1152,18 @@ pub(crate) fn write(
                 }
                 .into();
             }
-            let error = item.error.filter(|_| item.mark != Mark::Right);
+            let error = resolve_slip(
+                &tx,
+                &item.item,
+                answer_no,
+                at_ms,
+                item.mark,
+                answer.help,
+                item.error,
+                &mut warnings,
+            )?;
             if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
                 outcome.why.push_str(SLIP);
-            }
-            if item.error.is_some() && error.is_none() {
-                warnings.push(format!(
-                    "the error kind on {} was not kept: it is for a part not marked right",
-                    item.item
-                ));
             }
             tx.execute(
                 "INSERT INTO answer_items(answer_no, item, mark, outcome, why, error) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
@@ -1170,7 +1196,7 @@ pub(crate) fn write(
                     ));
                 }
             }
-            marks.push((item.item.clone(), item.mark, outcome));
+            marks.push((item.item.clone(), item.mark, outcome, error));
         }
         answered.push(Answered {
             id: answer_id,
@@ -1187,7 +1213,7 @@ pub(crate) fn write(
         .map_err(fail)?;
     }
     if let Some(reply) = &request.reply {
-        write_reply(&tx, thread, turn_no, reply)?;
+        write_reply(&tx, thread, turn_no, reply, now_ms, &mut warnings)?;
     }
     if let Some(on) = request.answers_only {
         tx.execute(
@@ -1226,7 +1252,16 @@ pub(crate) fn write(
     let corrected = request
         .correct
         .iter()
-        .map(|correction| apply_correction(&tx, correction, turn_no, said.own_ids, now_ms))
+        .map(|correction| {
+            apply_correction(
+                &tx,
+                correction,
+                turn_no,
+                said.own_ids,
+                now_ms,
+                &mut warnings,
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     if request.end_sitting {
         tx.execute(
@@ -1266,11 +1301,145 @@ pub(crate) fn write(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn resolve_slip(
+    tx: &Connection,
+    item: &str,
+    before_answer: i64,
+    at_ms: i64,
+    mark: Mark,
+    help: Help,
+    requested: Option<ErrorKind>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<ErrorKind>, String> {
+    if mark == Mark::Right {
+        if requested.is_some() {
+            warnings.push(format!(
+                "the error kind on {item} was not kept: it is for a part not marked right"
+            ));
+        }
+        return Ok(None);
+    }
+    if requested != Some(ErrorKind::Slip) || help != Help::None {
+        return Ok(requested);
+    }
+    let mut statement = tx
+        .prepare(
+            "SELECT a.kind, m.mark, m.outcome, a.help, m.error
+               FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+              WHERE m.item = ?1
+                AND a.answer_no <> ?2
+                AND (a.at_ms < ?3 OR (a.at_ms = ?3 AND a.answer_no < ?2))
+              ORDER BY a.at_ms, a.turn_no, a.answer_no",
+        )
+        .map_err(fail)?;
+    let rows = statement
+        .query_map(params![item, before_answer, at_ms], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(fail)?;
+    let mut has_pass = false;
+    let mut slips_since_pass = 0usize;
+    for row in rows {
+        let (kind, prev_mark, outcome, prev_help, prev_error) = row.map_err(fail)?;
+        let is_slip =
+            prev_mark != "right" && prev_help == "none" && prev_error.as_deref() == Some("slip");
+        let is_pass = if kind == "test" {
+            prev_mark == "right"
+        } else {
+            outcome == "pass"
+        };
+        let is_reset = if kind == "test" {
+            prev_mark != "right" && !is_slip
+        } else {
+            matches!(outcome.as_str(), "helped" | "missed") && !is_slip
+        };
+        if is_pass {
+            has_pass = true;
+            slips_since_pass = 0;
+        } else if is_reset {
+            has_pass = false;
+            slips_since_pass = 0;
+        } else if is_slip {
+            slips_since_pass += 1;
+        }
+    }
+    if !has_pass {
+        warnings.push(format!(
+            "the slip on {item} was recorded as a gap: {item} has no standing pass yet"
+        ));
+        return Ok(Some(ErrorKind::Gap));
+    }
+    if slips_since_pass >= 1 {
+        warnings.push(format!(
+            "the repeated slip on {item} was recorded as a gap: a second slip without a new pass clears the standing pass"
+        ));
+        return Ok(Some(ErrorKind::Gap));
+    }
+    Ok(Some(ErrorKind::Slip))
+}
+
+fn verified_key(
+    tx: &Connection,
+    task: &TaskRecord,
+    now_ms: i64,
+    warnings: &mut Vec<String>,
+) -> Result<Option<KeyHow>, String> {
+    let receipt = task
+        .receipt
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let has_receipt = match receipt {
+        Some(receipt) => tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM computes WHERE receipt = ?1 AND at_ms <= ?2)",
+                params![receipt, now_ms],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(fail)?,
+        None => false,
+    };
+    match task.key {
+        Some(KeyHow::Computed) => {
+            if has_receipt {
+                Ok(Some(KeyHow::Computed))
+            } else {
+                warnings.push(format!(
+                    "task {} claimed key: computed without a valid compute receipt; recorded as written instead",
+                    task.reference.trim()
+                ));
+                Ok(Some(KeyHow::Written))
+            }
+        }
+        None if receipt.is_some() => {
+            if has_receipt {
+                Ok(Some(KeyHow::Computed))
+            } else {
+                warnings.push(format!(
+                    "task {} passed an unknown compute receipt; key not recorded as computed",
+                    task.reference.trim()
+                ));
+                Ok(None)
+            }
+        }
+        other => Ok(other),
+    }
+}
+
 fn write_reply(
     tx: &Connection,
     thread: &str,
     turn_no: i64,
     reply: &ReplyRecord,
+    now_ms: i64,
+    warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     for (how, items) in [
         ("explained", &reply.explained),
@@ -1306,6 +1475,7 @@ fn write_reply(
             }
             return Ok(());
         }
+        let key = verified_key(tx, task, now_ms, warnings)?;
         tx.execute(
             "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
             params![turn_no],
@@ -1318,7 +1488,7 @@ fn write_reply(
                 thread,
                 task.reference.trim(),
                 wire(&task.posed),
-                task.key.as_ref().map(wire)
+                key.as_ref().map(wire)
             ],
         )
         .map_err(fail)?;
@@ -1460,6 +1630,7 @@ fn apply_correction(
     turn_no: i64,
     own_ids: bool,
     now_ms: i64,
+    warnings: &mut Vec<String>,
 ) -> Result<Corrected, String> {
     let item = correction.item.trim();
     let found = tx
@@ -1523,7 +1694,17 @@ fn apply_correction(
     let shown = last_shown(tx, item, answer_turn, task_no)?;
     let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
     own_id_rule(tx, own_ids, item, task_no, at_ms, &mut outcome)?;
-    if correction.error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
+    let error = resolve_slip(
+        tx,
+        item,
+        answer_no,
+        at_ms,
+        correction.mark,
+        record.help,
+        correction.error,
+        warnings,
+    )?;
+    if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
         outcome.why.push_str(SLIP);
     }
     let note = correction
@@ -1531,7 +1712,6 @@ fn apply_correction(
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty() && matches!(outcome.outcome, "missed" | "helped"));
-    let error = correction.error.filter(|_| correction.mark != Mark::Right);
     tx.execute(
         "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms, error)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -1553,6 +1733,7 @@ fn apply_correction(
         item: item.to_owned(),
         mark: correction.mark,
         outcome,
+        error,
     })
 }
 

@@ -59,6 +59,14 @@ impl GlobalPaths {
     pub(crate) fn claude_plugin(&self) -> PathBuf {
         self.root.join("claude-plugin")
     }
+
+    pub(crate) fn compute_venv_python(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.root.join("compute-venv/Scripts/python.exe")
+        } else {
+            self.root.join("compute-venv/bin/python3")
+        }
+    }
 }
 
 pub(crate) fn reject_symlink_components(path: &Path, boundary: &Path) -> io::Result<()> {

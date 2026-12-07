@@ -42,39 +42,39 @@ pub(crate) fn get_tool(name: &str) -> Option<Tool> {
 fn tool_for(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
         "context" => (
-            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"}.",
+            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"}.".to_owned(),
             generated_schema::<crate::adapter::InstructionRequest>(),
         ),
         "memory" => (
-            "Search, browse, read or inspect current learner memories and explicitly historical supporting work. Search is {\"schema\":\"learner-model/v2\",\"action\":\"search\",\"goal\":\"<topic>\",\"original_query\":\"<learner's words>\"}; read is {\"schema\":\"learner-model/v2\",\"action\":\"read\",\"refs\":[{\"kind\":\"current_memory\"|\"observation\"|\"event\",\"id\":\"<id>\"}]}; browse is {\"schema\":\"learner-model/v2\",\"action\":\"browse\"} with an optional topic. The other actions are topics, history, reviews, observations and pending_work. Action reviews pages suggested reviews with current memory and needs_reconsideration notices; accepts memory_id, limit, cursor and max_bytes. A search result can leave state_text out, so read a memory before relying on its description. An empty search does not mean there is no history: rephrase, use the learner's literal words, or browse. Reading never assesses or processes work.",
+            "Search, browse, read or inspect current learner memories and explicitly historical supporting work. Search is {\"schema\":\"learner-model/v2\",\"action\":\"search\",\"goal\":\"<topic>\",\"original_query\":\"<learner's words>\"}; read is {\"schema\":\"learner-model/v2\",\"action\":\"read\",\"refs\":[{\"kind\":\"current_memory\"|\"observation\"|\"event\",\"id\":\"<id>\"}]}; browse is {\"schema\":\"learner-model/v2\",\"action\":\"browse\"} with an optional topic. The other actions are topics, history, reviews, observations and pending_work. Action reviews pages suggested reviews with current memory and needs_reconsideration notices; accepts memory_id, limit, cursor and max_bytes. A search result can leave state_text out, so read a memory before relying on its description. An empty search does not mean there is no history: rephrase, use the learner's literal words, or browse. Reading never assesses or processes work.".to_owned(),
             generated_schema::<crate::learner::read::MemoryRequest>(),
         ),
         "learning_step" => (
-            "Record observations and descriptive memories atomically. Load context instructions operation tool_recipes for complete write examples. Every update carries request_id, an ID you make up that is new to this study folder. A lesson starts with {\"schema\":\"learner-model/v2\",\"action\":\"update\",\"request_id\":\"start-<last 8 characters of the ticket>\",\"session\":{\"operation\":\"start\",\"client_ref\":\"lesson\",\"goal\":\"<the learner's goal>\"},\"native_capture\":{\"ticket\":\"<the ticket in the notice>\",\"text\":\"<the learner's exact message>\"}}. Observations use description and events:[{event_id,role}]. Memory create/revise nests the complete description in record and supplies change_basis separately. Evidence references are objects, never strings. record.current_basis selects 1–8 observations, not the full history. Explicit preferences use self_report. Event dispositions accept only event_id/outcome; image provenance belongs in metadata.attachments/source_refs. A checkpoint requires session:{operation:use,session_id,expected_revision}, or an explicit session.start/resume. Read context.status for the current session revision; preserve the checkpoint when correcting a rejected request. When the learner says they are stopping for now (for today, they have to go, that is enough), send {\"schema\":\"learner-model/v2\",\"action\":\"end_sitting\"} once, before your reply, and follow its note: that reply sets no task. When the learner asks for just the quick checks that are due and nothing else, send {\"schema\":\"learner-model/v2\",\"action\":\"just_checks\"} once, before your reply, and follow its note.",
+            "Record observations and descriptive memories atomically. Load context instructions operation tool_recipes for complete write examples. Every update carries request_id, an ID you make up that is new to this study folder. A lesson starts with {\"schema\":\"learner-model/v2\",\"action\":\"update\",\"request_id\":\"start-<last 8 characters of the ticket>\",\"session\":{\"operation\":\"start\",\"client_ref\":\"lesson\",\"goal\":\"<the learner's goal>\"},\"native_capture\":{\"ticket\":\"<the ticket in the notice>\",\"text\":\"<the learner's exact message>\"}}. Observations use description and events:[{event_id,role}]. Memory create/revise nests the complete description in record and supplies change_basis separately. Evidence references are objects, never strings. record.current_basis selects 1–8 observations, not the full history. Explicit preferences use self_report. Event dispositions accept only event_id/outcome; image provenance belongs in metadata.attachments/source_refs. A checkpoint requires session:{operation:use,session_id,expected_revision}, or an explicit session.start/resume. Read context.status for the current session revision; preserve the checkpoint when correcting a rejected request. When the learner says they are stopping for now (for today, they have to go, that is enough), send {\"schema\":\"learner-model/v2\",\"action\":\"end_sitting\"} once, before your reply, and follow its note: that reply sets no task. When the learner asks for just the quick checks that are due and nothing else, send {\"schema\":\"learner-model/v2\",\"action\":\"just_checks\"} once, before your reply, and follow its note.".to_owned(),
             generated_schema::<crate::adapter::LearningStepRequest>(),
         ),
         "search_sources" => (
-            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources. Ignored files and PDFs without a text layer are skipped.",
+            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources. Ignored files and PDFs without a text layer are skipped.".to_owned(),
             generated_schema::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
-            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (headings/outline with anchors). Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.",
+            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (headings/outline with anchors). Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
             generated_schema::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
-            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces), read (coverage/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.",
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces), read (coverage/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message kind, answers (per-item marks, error kind, help, confidence, source), reply (explained/hinted/worked/read/task), leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance.",
+            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\",\"key\":\"computed\",\"receipt\":\"cmp_0123456789abcdef\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
-            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over record.* tables and learning_events).",
+            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over record.* tables and learning_events).".to_owned(),
             generated_schema::<crate::record::RecordRequest>(),
         ),
         "compute" => (
-            "Run short Python 3 code in an isolated scratch dir (5 s limit, no network, no workspace access) to compute or verify numeric, symbolic, or algorithmic keys and learner answers. Print results to stdout.",
+            compute_description(),
             generated_schema::<crate::compute::ComputeRequest>(),
         ),
         _ => return None,
@@ -85,14 +85,30 @@ fn tool_for(name: &str) -> Option<Tool> {
             crate::learner::SessionEdit::CAPTURE_OPERATIONS.join(" or session.")
         )
     } else {
-        description.to_owned()
+        description
     };
     let tool = Tool::new(name.to_owned(), description, schema).annotate(
         ToolAnnotations::new()
-            .read_only(!matches!(name, "learning_step" | "course_map" | "turn"))
+            .read_only(!matches!(
+                name,
+                "learning_step" | "course_map" | "turn" | "compute"
+            ))
             .destructive(false),
     );
     Some(tool)
+}
+
+fn compute_description() -> String {
+    let libs = crate::compute::available_libraries();
+    let stack = if libs.is_empty() {
+        "Python 3 standard library only (no sympy/numpy/scipy installed in this environment)"
+            .to_owned()
+    } else {
+        format!("Python 3 with {}", libs.join(", "))
+    };
+    format!(
+        "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b). Returns a receipt to pass on turn reply.task.receipt when setting key \"computed\"."
+    )
 }
 pub(crate) fn generated_schema<T: JsonSchema>() -> Arc<JsonObject> {
     let settings = schemars::generate::SchemaSettings::default().with(|settings| {

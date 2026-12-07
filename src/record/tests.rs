@@ -39,8 +39,8 @@ fn outcome(committed: &Committed, item: &str) -> &'static str {
     committed.answers[0]
         .marks
         .iter()
-        .find(|(i, _, _)| i == item)
-        .map(|(_, _, o)| o.outcome)
+        .find(|(i, _, _, _)| i == item)
+        .map(|(_, _, o, _)| o.outcome)
         .unwrap()
 }
 
@@ -467,12 +467,18 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
 #[test]
 fn a_task_says_whether_its_key_was_computed_or_written() {
     let mut conn = store::in_memory().unwrap();
-    say(
+    conn.execute(
+        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
+        rusqlite::params!["cmp_0000000000000001", noon() - MINUTE],
+    )
+    .unwrap();
+    let verified = say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_0000000000000001"}}}),
         noon(),
     );
+    assert!(verified.warnings.is_empty(), "{:?}", verified.warnings);
     say(
         &mut conn,
         2,
@@ -503,6 +509,75 @@ fn a_task_says_whether_its_key_was_computed_or_written() {
     assert!(
         conn.execute("UPDATE tasks SET key = 'computed' WHERE ref = 'd3'", [])
             .is_err()
+    );
+    assert!(conn.execute("DELETE FROM computes", []).is_err());
+    assert!(conn.execute("UPDATE computes SET at_ms = 0", []).is_err());
+}
+
+#[test]
+fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_warning() {
+    let mut conn = store::in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
+        rusqlite::params!["cmp_future0000000001", noon() + DAY],
+    )
+    .unwrap();
+    let missing = say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
+        noon(),
+    );
+    assert!(
+        missing
+            .warnings
+            .iter()
+            .any(|w| w.contains("without a valid compute receipt")),
+        "{:?}",
+        missing.warnings
+    );
+    let forged = say(
+        &mut conn,
+        2,
+        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_forged"}}}),
+        noon() + MINUTE,
+    );
+    assert!(
+        forged
+            .warnings
+            .iter()
+            .any(|w| w.contains("without a valid compute receipt")),
+        "{:?}",
+        forged.warnings
+    );
+    let future = say(
+        &mut conn,
+        3,
+        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_future0000000001"}}}),
+        noon() + 2 * MINUTE,
+    );
+    assert!(
+        future
+            .warnings
+            .iter()
+            .any(|w| w.contains("without a valid compute receipt")),
+        "{:?}",
+        future.warnings
+    );
+    let keys: Vec<Option<String>> = conn
+        .prepare("SELECT key FROM tasks ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            Some("written".to_owned()),
+            Some("written".to_owned()),
+            Some("written".to_owned())
+        ]
     );
 }
 
@@ -1612,6 +1687,64 @@ fn a_slip_leaves_two_earlier_passes_standing_and_earns_none_while_a_gap_clears_t
 }
 
 #[test]
+fn a_slip_without_a_standing_pass_is_recorded_as_a_gap() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    ask_again(&mut conn, &mut n, "x", noon());
+    n += 1;
+    let first = say(&mut conn, n, slipped("x"), noon() + MINUTE);
+    assert!(
+        first
+            .warnings
+            .iter()
+            .any(|w| w.contains("recorded as a gap") && w.contains("no standing pass")),
+        "{:?}",
+        first.warnings
+    );
+    let kept: Option<String> = conn
+        .query_row("SELECT error FROM marks WHERE item = 'x'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept.as_deref(), Some("gap"));
+    assert!(!first.answers[0].marks[0].2.why.contains("a slip"));
+}
+
+#[test]
+fn a_second_slip_without_a_new_pass_is_recorded_as_a_gap_and_clears_passes() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon(), "as_source");
+    pass_on(&mut conn, &mut n, "x", noon() + DAY, "new_setting");
+    ask_again(&mut conn, &mut n, "x", noon() + 3 * DAY);
+    n += 1;
+    let first_slip = say(&mut conn, n, slipped("x"), noon() + 3 * DAY + MINUTE);
+    assert!(first_slip.warnings.is_empty(), "{:?}", first_slip.warnings);
+    assert_eq!(
+        row_of(&listed(&conn, None, noon() + 3 * DAY + 2 * MINUTE), "x")["pass_days"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    ask_again(&mut conn, &mut n, "x", noon() + 4 * DAY);
+    n += 1;
+    let second_slip = say(&mut conn, n, slipped("x"), noon() + 4 * DAY + MINUTE);
+    assert!(
+        second_slip
+            .warnings
+            .iter()
+            .any(|w| w.contains("repeated slip") && w.contains("recorded as a gap")),
+        "{:?}",
+        second_slip.warnings
+    );
+    let after = row_of(&listed(&conn, None, noon() + 4 * DAY + 2 * MINUTE), "x");
+    assert_eq!(
+        after["pass_days"].as_array().map(Vec::len),
+        Some(0),
+        "{after}"
+    );
+    assert_eq!(after["last"]["error"], Value::Null, "{after}");
+}
+
+#[test]
 fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_week_eleven() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
@@ -1652,6 +1785,7 @@ fn slips_are_counted_apart_from_gaps_and_said_to_the_tutor_at_the_first_turn() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     miss(&mut conn, &mut n, "x", noon());
+    pass_on(&mut conn, &mut n, "y", noon() - DAY, "as_source");
     ask_again(&mut conn, &mut n, "y", noon() + 10 * MINUTE);
     n += 1;
     let slip = say(&mut conn, n, slipped("y"), noon() + 11 * MINUTE);
@@ -1753,7 +1887,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "3");
+    assert_eq!(version, "4");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -1771,17 +1905,29 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
     say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}], "help": "none", "posed": "as_source"}]}),
         noon(),
+    );
+    say(
+        &mut conn,
+        3,
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        noon() + DAY,
     );
     let kept: Option<String> = conn
         .query_row(
-            "SELECT error FROM answer_items WHERE answer_no = 2",
+            "SELECT error FROM answer_items WHERE answer_no = 3",
             [],
             |r| r.get(0),
         )
         .unwrap();
     assert_eq!(kept.as_deref(), Some("slip"));
+    conn.execute(
+        "INSERT INTO computes(receipt, at_ms) VALUES('cmp_migrated000001', 1000)",
+        [],
+    )
+    .unwrap();
+    assert!(conn.execute("DELETE FROM computes", []).is_err());
 }
 
 fn task_only(item: &str, task: &str) -> Value {
@@ -2124,6 +2270,7 @@ fn a_sittings_first_turn_lists_the_latest_twenty_misses_newest_first_with_a_coun
         missed_with("i3", "took it for i4 again", Some("gap")),
         noon() + 30 * MINUTE,
     );
+    pass_on(&mut conn, &mut n, "s1", noon() - DAY, "as_source");
     n += 1;
     say(
         &mut conn,
@@ -2246,8 +2393,8 @@ fn why(committed: &Committed, item: &str) -> String {
     committed.answers[0]
         .marks
         .iter()
-        .find(|(i, _, _)| i == item)
-        .map(|(_, _, o)| o.why.clone())
+        .find(|(i, _, _, _)| i == item)
+        .map(|(_, _, o, _)| o.why.clone())
         .unwrap()
 }
 
@@ -2328,11 +2475,17 @@ fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to
     let mut conn = store::in_memory().unwrap();
     let mut at = noon();
     let mut lines = Vec::new();
-    for (n, error) in [Some("gap"), None, Some("slip")].into_iter().enumerate() {
-        let n = n as u32 * 2 + 1;
+    let mut n = 0u32;
+    for error in [Some("gap"), None, Some("slip")] {
+        if error == Some("slip") {
+            pass_on(&mut conn, &mut n, "a", at, "as_source");
+            at += DAY;
+        }
+        n += 1;
         say(&mut conn, n, task_only("a", &format!("d{n}")), at);
         let request = wrong_as("a", error);
-        let missed = say(&mut conn, n + 1, request.clone(), at + MINUTE);
+        n += 1;
+        let missed = say(&mut conn, n, request.clone(), at + MINUTE);
         lines.push(recorded(&conn, &missed, request, at + MINUTE));
         at += DAY;
     }
@@ -2353,10 +2506,13 @@ fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to
         lines[2]
     );
 
-    say(&mut conn, 7, task_only("b", "d7"), at);
-    let answered = say(&mut conn, 8, right("b"), at + MINUTE);
+    n += 1;
+    say(&mut conn, n, task_only("b", "d7"), at);
+    n += 1;
+    let answered = say(&mut conn, n, right("b"), at + MINUTE);
     let request = json!({"message": "talk", "correct": [{"answer": answered.answers[0].id, "item": "b", "mark": "wrong", "error": "gap", "note": "the key was misread"}]});
-    let corrected = say(&mut conn, 9, request.clone(), at + 2 * MINUTE);
+    n += 1;
+    let corrected = say(&mut conn, n, request.clone(), at + 2 * MINUTE);
     let request: TurnRequest = serde_json::from_value(request).unwrap();
     let result = super::facts::result(&conn, None, &corrected, &request, at + 2 * MINUTE);
     let line = result["corrected"][0].as_str().unwrap();

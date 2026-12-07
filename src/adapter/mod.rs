@@ -695,7 +695,7 @@ fn dispatch_inner(
     if operation == "compute" {
         let request: crate::compute::ComputeRequest = serde_json::from_value(request)
             .map_err(|e| format!("{e}. compute takes {{\"code\": \"<python 3 snippet>\"}}"))?;
-        return crate::compute::handle(request);
+        return crate::compute::handle_in(cwd, request);
     }
     if operation == "sources" {
         return handle_sources(
