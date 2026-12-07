@@ -18,7 +18,7 @@ concurrency:
 jobs:
   build:
     name: "Disk image (macOS, Apple Silicon)"
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - name: Check where it runs and the tag

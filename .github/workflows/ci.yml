@@ -46,7 +46,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             label: Linux x64
-          - os: macos-15
+          - os: macos-26
             label: macOS ARM64
     steps:
       - uses: actions/checkout@v7
@@ -100,7 +100,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             label: macOS ARM64
           - os: ubuntu-24.04
             label: Linux x64
@@ -154,7 +154,7 @@ jobs:
         include:
           - os: ubuntu-24.04-arm
             architecture: Linux ARM64
-          - os: macos-15-intel
+          - os: macos-26-intel
             architecture: macOS x64
           - os: windows-2025
             architecture: Windows x64
