@@ -368,6 +368,7 @@ pub(crate) struct Said {
     pub(crate) confidence: Option<Sureness>,
     pub(crate) source: Option<SourceState>,
     pub(crate) sees_source: bool,
+    pub(crate) own_ids: bool,
     pub(crate) disputes: Vec<Dispute>,
 }
 
@@ -480,6 +481,74 @@ pub(crate) fn last_shown(
 
 const SLIP: &str = ", a slip: it clears no pass and earns none";
 
+fn clock(at_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at_ms)
+        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn named_beside(
+    tx: &Connection,
+    item: &str,
+    task_no: Option<i64>,
+    now_ms: i64,
+) -> Result<Option<String>, String> {
+    let Some(task_no) = task_no else {
+        return Ok(None);
+    };
+    let found: Option<(i64, String, String)> = tx
+        .query_row(
+            "SELECT t.at_ms, x.how, x.item
+               FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+               JOIN touches x ON x.turn_no = k.turn_no AND x.item <> ?1
+              WHERE k.task_no = ?2
+                AND NOT EXISTS (SELECT 1 FROM touches y WHERE y.item = ?1 AND y.turn_no < k.turn_no)
+                AND NOT EXISTS (SELECT 1 FROM task_items i JOIN tasks j ON j.task_no = i.task_no
+                                 WHERE i.item = ?1 AND j.turn_no < k.turn_no)
+                AND NOT EXISTS (SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+                                 WHERE i.item = ?1 AND a.turn_no <= k.turn_no)
+              ORDER BY x.item, x.how LIMIT 1",
+            params![item, task_no],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    Ok(found
+        .filter(|(at, _, _)| crate::sittings::local_day(*at) >= crate::sittings::local_day(now_ms))
+        .map(|(at, how, other)| {
+            let how = match how.as_str() {
+                "hinted" => "hinted at",
+                "worked" => "worked",
+                "read" => "set reading on",
+                _ => "explained",
+            };
+            format!(
+                "first named in the reply at {} that {how} {other}: with no course map the record cannot tell the two apart",
+                clock(at)
+            )
+        }))
+}
+
+fn own_id_rule(
+    tx: &Connection,
+    own_ids: bool,
+    item: &str,
+    task_no: Option<i64>,
+    now_ms: i64,
+    outcome: &mut Outcome,
+) -> Result<(), String> {
+    if own_ids
+        && outcome.outcome == "pass"
+        && let Some(why) = named_beside(tx, item, task_no, now_ms)?
+    {
+        *outcome = Outcome {
+            outcome: "practised",
+            why,
+        };
+    }
+    Ok(())
+}
+
 pub(crate) fn decide(
     mark: Mark,
     answer: &AnswerRecord,
@@ -525,12 +594,7 @@ pub(crate) fn decide(
     match shown {
         Some(at) if day(at) >= day(now_ms) => Outcome {
             outcome: "practised",
-            why: format!(
-                "shown or asked earlier today, at {}",
-                chrono::DateTime::from_timestamp_millis(at)
-                    .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                    .unwrap_or_default()
-            ),
+            why: format!("shown or asked earlier today, at {}", clock(at)),
         },
         Some(at) => Outcome {
             outcome: "pass",
@@ -1112,6 +1176,7 @@ pub(crate) fn write(
         for item in &answer.items {
             let shown = last_shown(&tx, &item.item, turn_no, task_no)?;
             let mut outcome = decide(item.mark, answer, posed, shown, at_ms);
+            own_id_rule(&tx, said.own_ids, &item.item, task_no, at_ms, &mut outcome)?;
             if source_unsaid && outcome.why == "the source was open" {
                 outcome.why = SOURCE_UNSAID.into();
             }
@@ -1212,7 +1277,7 @@ pub(crate) fn write(
     let corrected = request
         .correct
         .iter()
-        .map(|correction| apply_correction(&tx, correction, turn_no, now_ms))
+        .map(|correction| apply_correction(&tx, correction, turn_no, said.own_ids, now_ms))
         .collect::<Result<Vec<_>, _>>()?;
     if request.end_sitting {
         tx.execute(
@@ -1444,6 +1509,7 @@ fn apply_correction(
     tx: &Connection,
     correction: &Correction,
     turn_no: i64,
+    own_ids: bool,
     now_ms: i64,
 ) -> Result<Corrected, String> {
     let item = correction.item.trim();
@@ -1507,6 +1573,7 @@ fn apply_correction(
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
     let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
+    own_id_rule(tx, own_ids, item, task_no, at_ms, &mut outcome)?;
     if correction.error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
         outcome.why.push_str(SLIP);
     }
@@ -1664,6 +1731,7 @@ pub(crate) fn commit(
         targets: &targets,
     };
     check_items(&request, &valid)?;
+    let own_ids = valid.items.is_none_or(|items| items.is_empty());
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
     let used = used_events(&conn, &thread)?;
@@ -1681,7 +1749,10 @@ pub(crate) fn commit(
     };
     let mut committed = match unsent {
         Some(unsent) => {
-            let said = said_of(workspace, unsent.learner_event.as_deref(), None);
+            let said = Said {
+                own_ids,
+                ..said_of(workspace, unsent.learner_event.as_deref(), None)
+            };
             write(
                 &mut conn,
                 &thread,
@@ -1700,11 +1771,14 @@ pub(crate) fn commit(
                 learner_event: captured.event.as_deref(),
                 reported: captured.reported,
             };
-            let said = said_of(
-                workspace,
-                captured.event.as_deref(),
-                request.learner_text.as_deref(),
-            );
+            let said = Said {
+                own_ids,
+                ..said_of(
+                    workspace,
+                    captured.event.as_deref(),
+                    request.learner_text.as_deref(),
+                )
+            };
             let committed = write(&mut conn, &thread, &request, row, said, now_ms)?;
             mark_handled(&learner, host, &turn_id, &captured);
             committed

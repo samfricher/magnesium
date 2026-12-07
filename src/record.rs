@@ -164,9 +164,11 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .ok()
         .flatten();
     let now_ms = crate::learner::store::now_ms();
+    let own_ids =
+        crate::course_map::record_view(workspace).is_none_or(|view| view.items.is_empty());
     let open_task = task.and_then(|(event, at_ms, task_no, posed)| {
         let text = search::event_text(workspace, &event?)?;
-        let check = posed != "step_supplied" && can_pass(&conn, task_no, now_ms);
+        let check = posed != "step_supplied" && can_pass(&conn, task_no, own_ids, now_ms);
         Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true, "check": check}))
     });
     let last_day: Option<String> = conn
@@ -190,7 +192,7 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
     }))
 }
 
-fn can_pass(conn: &Connection, task_no: i64, now_ms: i64) -> bool {
+fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {
     let today = crate::sittings::local_day(now_ms);
     let items: Vec<String> = conn
         .prepare("SELECT item FROM task_items WHERE task_no = ?1")
@@ -203,6 +205,9 @@ fn can_pass(conn: &Connection, task_no: i64, now_ms: i64) -> bool {
     items.iter().any(|item| {
         turn::last_shown(conn, item, i64::MAX, Some(task_no))
             .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
+            && !(own_ids
+                && turn::named_beside(conn, item, Some(task_no), now_ms)
+                    .is_ok_and(|beside| beside.is_some()))
     })
 }
 
