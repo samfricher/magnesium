@@ -19,7 +19,7 @@ use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
 use mg_core::{Manager, Store};
 use serde::Serialize;
-use tauri::{Emitter, Manager as _, RunEvent, State, WindowEvent};
+use tauri::{Emitter, Manager as _, State, WindowEvent};
 
 mod glass;
 mod harness;
@@ -672,9 +672,10 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("the window could not start")
-        .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event {
-                reveal::show(app, "window shown, Dock");
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                reveal::show(_app, "window shown, Dock");
             }
         });
 }
