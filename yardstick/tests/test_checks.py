@@ -241,6 +241,131 @@ class OutsideInstructions(unittest.TestCase):
             adapter.outside_instructions(Path(folder) / "runs" / "one")
 
 
+class UseCounts(unittest.TestCase):
+    def test_answers_after_a_pass_day_are_counted_by_how_many_pass_days_the_item_had(self):
+        rows = [
+            ("a", "practice", "right", "pass", "none", "2026-12-01", None),
+            ("a", "practice", "right", "practised", "none", "2026-12-01", None),
+            ("a", "practice", "right", "pass", "none", "2026-12-03", None),
+            ("a", "practice", "wrong", "missed", "none", "2026-12-05", "slip"),
+            ("a", "test", "right", "test", "none", "2026-12-06", None),
+            ("a", "practice", "partly", "missed", "none", "2026-12-08", None),
+            ("a", "practice", "right", "pass", "none", "2026-12-09", None),
+            ("b", "practice", "right", "pass", "none", "2026-12-01", None),
+            ("b", "practice", "right", "helped", "hint", "2026-12-02", None),
+            ("b", "practice", "right", "pass", "none", "2026-12-04", None),
+            ("b", "practice", "wrong", "missed", "none", "2026-12-06", "gap"),
+            ("c", "practice", "wrong", "missed", "none", "2026-12-01", None),
+        ]
+        later = check_use.after_passes(rows)
+        self.assertEqual(later["1"], {"answers": 3, "held": 1, "missed": 1, "slip": 0, "gap": 1, "no_kind": 0, "helped": 1, "other": 0,
+                                      "items_missed": 1})
+        self.assertEqual((later["2"]["answers"], later["2"]["missed"], later["2"]["slip"], later["2"]["held"]), (2, 1, 1, 1),
+                         "a slip does not clear the pass days, so the test's right mark is the third")
+        self.assertEqual((later["3"]["answers"], later["3"]["missed"], later["3"]["no_kind"], later["3"]["items_missed"]), (1, 1, 1, 1))
+        self.assertEqual(check_use.misses(rows), {"misses": 4, "slip": 1, "gap": 1, "no_kind": 2})
+
+    def test_minutes_a_task_are_from_its_setting_to_its_first_answer_and_odd_ones_are_left_out(self):
+        minute = 60_000
+        rows = [("as_source", 0, 4 * minute, 0), ("as_source", 0, 8 * minute, 1), ("as_source", 0, None, 0),
+                ("new_setting", 0, 10 * minute, 1), ("new_setting", 0, 200 * minute, 1), ("step_supplied", 0, 10_000, 0)]
+        found = check_use.task_minutes(rows)
+        self.assertEqual(found["as the source has it"], {"tasks": 3, "answered": 2, "timed": 2, "left_out": 0, "median_minutes": 6.0,
+                                                         "shortest": 4.0, "longest": 8.0})
+        self.assertEqual((found["a new setting"]["timed"], found["a new setting"]["left_out"], found["a new setting"]["median_minutes"]), (1, 1, 10.0))
+        self.assertEqual((found["a step supplied"]["left_out"], found["a step supplied"]["median_minutes"]), (1, None))
+        self.assertEqual((found["a check of an item answered before"]["tasks"], found["the first task on its items"]["tasks"]), (3, 3))
+        self.assertEqual(check_use.middle([]), None)
+        self.assertEqual(check_use.middle([3, 1, 2]), 2)
+
+    def test_days_with_a_sitting_count_only_messages_sent_in_a_lesson(self):
+        hour = 3_600_000
+        rows = [(0, "2026-12-01", 0, 0), (hour // 2, "2026-12-01", 0, 1), (hour, "2026-12-01", 0, 0), (5 * hour, "2026-12-01", 0, 0),
+                (72 * hour, "2026-12-04", 0, 0), (73 * hour, "2026-12-04", 0, 0), (30 * hour, "2026-12-02", 1, 0)]
+        found = check_use.sittings(rows)
+        self.assertEqual((found["days_with_a_sitting"], found["days_from_first_to_last"], found["first_day"], found["last_day"]),
+                         (2, 4, "2026-12-01", "2026-12-04"))
+        self.assertEqual((found["sittings"], found["median_minutes_a_sitting"], found["days_with_only_reported_turns"]), (4, 15.0, 1),
+                         "a recorded end closes a sitting, and so do three hours without a message")
+        self.assertEqual(check_use.sittings([])["days_with_a_sitting"], 0)
+
+    def test_the_counts_read_a_record_with_the_runtimes_own_schema(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "record.sqlite"
+            db = sqlite3.connect(record)
+            db.executescript(adapter.record_schema())
+            db.executescript("""
+                INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+                  (1, 't1', 'x', 0, '2026-12-01', 'talk', '{}'), (2, 't2', 'x', 300000, '2026-12-01', 'answer', '{}');
+                INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES (1, 1, 'x', 'r1', 'new_setting');
+                INSERT INTO task_items VALUES (1, 'a');
+                INSERT INTO answers(answer_no, answer_id, turn_no, task_no, kind, help, at_ms, day) VALUES (1, 'a1', 2, 1, 'practice', 'none', 300000, '2026-12-01');
+                INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES (1, 'a', 'wrong', 'missed', 'wrong');
+            """)
+            db.commit()
+            db.close()
+            self.assertEqual(check_use.misses(check_use.read(record, check_use.EVENTS)), {"misses": 1, "slip": 0, "gap": 0, "no_kind": 1})
+            self.assertEqual(check_use.task_minutes(check_use.read(record, check_use.TASKS))["a new setting"]["median_minutes"], 5.0)
+            self.assertEqual(check_use.sittings(check_use.read(record, check_use.TURNS))["days_with_a_sitting"], 1)
+
+
+class EvidenceOnTheRecord(unittest.TestCase):
+    def view(self):
+        leaf = lambda item, parent, title, record: {"id": item, "parent": parent, "leaf": True, "title": title, "file": "w1.md", "record": record}
+        return {"items": [
+            {"id": "s1", "parent": None, "leaf": False, "title": "Splitting data", "file": "w1.md"},
+            leaf("s1.a", "s1", "Train, validation and test", "before this record: 1 answer, right, unaided and cold; not a pass"),
+            leaf("s1.b", "s1", "Splitting by group", "not asked on this record yet"),
+            leaf("s1.c", "s1", "Leakage", "not asked on this record yet"),
+            leaf("s2", None, "Intervals", "2 answers, 1 from a blank page"),
+            leaf("s3", None, "Pivots", "not asked on this record yet"),
+        ]}
+
+    def attempts(self):
+        row = lambda n, day, label, item, **more: {"attempt_id": f"a-{n}", "answered_at": f"2026-11-{day} 10:00", "label": label, "kind": None,
+                                                   "item": item, "mark": "right", "help": "none", "cold": True, "from": "earlier", **more}
+        return [
+            row(1, 10, "splits", "s1.a"),
+            row(2, 11, "interval", "s2", mark="wrong", cold=False),
+            row(3, 12, "interval", "s2", help="hint"),
+            row(4, 13, "interval", "s2", **{"from": "record", "pass": 1}),
+            row(5, 14, "interval", "cut.9", cold=False),
+            row(6, 25, "splits", "s1.b"),
+            row(7, 12, "pivot", None),
+        ]
+
+    def asked(self):
+        return [{"id": "by-group", "label": "Split by group", "record_tags": ["SPLITS"]},
+                {"id": "interval", "label": "An interval", "record_tags": ["interval"]},
+                {"id": "pivot", "label": "A pivot", "record_tags": ["pivot"]},
+                {"id": "untagged", "label": "Never practised", "record_tags": []}]
+
+    def test_an_answer_is_counted_on_the_map_item_it_sits_on_and_only_before_the_test(self):
+        limit = check_evidence.moment("2026-11-20T09:00:00")
+        rows = {row["id"]: row for row in check_evidence.on_record(self.view(), self.attempts(), self.asked(), limit)}
+        split = rows["by-group"]
+        self.assertEqual((split["marked"], split["right_no_help_cold"], split["passes"]), (1, 1, 0))
+        self.assertEqual([place["id"] for place in split["placed_on"]], ["s1.a"])
+        self.assertEqual((split["leaves_around_asked"], split["leaves_around"]), (1, 3), "one leaf of the section was asked, of three")
+        self.assertIn("not a pass", split["the_records_words"])
+        interval = rows["interval"]
+        self.assertEqual((interval["marked"], interval["right_no_help_cold"], interval["helped"], interval["passes"]), (4, 1, 1, 1))
+        self.assertEqual([(place["id"], place["answers"], place["in_scope"]) for place in interval["placed_on"]],
+                         [("s2", 3, True), ("cut.9", 1, False)])
+        self.assertEqual(interval["last"], "2026-11-14 10:00")
+        pivot = rows["pivot"]
+        self.assertEqual((pivot["marked"], pivot["not_placed"], pivot["placed_on"], pivot["the_records_words"]), (1, 1, [], None))
+        self.assertEqual((rows["untagged"]["marked"], rows["untagged"]["leaves_around"]), (0, 0))
+
+    def test_the_leaves_around_an_item_are_its_sections_or_its_files_when_it_has_no_section(self):
+        items = {item["id"]: item for item in self.view()["items"]}
+        self.assertEqual(check_evidence.around(items, "s1.b"), ["s1.a", "s1.b", "s1.c"])
+        self.assertEqual(check_evidence.around(items, "s2"), ["s2", "s3"])
+        self.assertEqual(check_evidence.around(items, "cut.9"), ["cut.9"])
+        self.assertEqual(check_evidence.words_for(items, "cut.9"), "on cut.9, which is not in scope for this test")
+
+
 class Earlier(unittest.TestCase):
     def view(self):
         earlier = {"answers": 2, "right_unaided_cold": 1, "worked_on_earlier": True}
