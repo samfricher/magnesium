@@ -1929,6 +1929,70 @@ fn where_the_host_sees_the_source_a_missing_state_is_recorded_open_and_the_more_
     );
 }
 
+#[test]
+fn where_the_host_sees_the_source_the_tutors_own_closed_does_not_stand_in_for_a_line_the_window_never_sent()
+ {
+    let mut conn = store::in_memory().unwrap();
+    let unsent = || turn::Said {
+        source: None,
+        sees_source: true,
+        ..Default::default()
+    };
+    let claimed = |item: &str, source: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "source": source}]});
+    say(&mut conn, 1, task_only("a", "d1"), noon());
+    let closed = say_as(
+        &mut conn,
+        2,
+        claimed("a", "closed"),
+        unsent(),
+        noon() + MINUTE,
+    );
+    assert_eq!(
+        outcome(&closed, "a"),
+        "practised",
+        "the window sees the source and sent no line, so the tutor's closed earns no pass"
+    );
+    assert_eq!(
+        closed.answers[0].marks[0].2.why,
+        "the window did not say the source was closed"
+    );
+    say(&mut conn, 3, task_only("b", "d2"), noon() + 2 * MINUTE);
+    let peeked = say_as(
+        &mut conn,
+        4,
+        claimed("b", "peeked"),
+        unsent(),
+        noon() + 3 * MINUTE,
+    );
+    assert_eq!(outcome(&peeked, "b"), "practised");
+    assert_eq!(
+        peeked.answers[0].marks[0].2.why, "the source was peeked",
+        "what the tutor saw of an open source still stands"
+    );
+    say(&mut conn, 5, task_only("c", "d3"), noon() + 4 * MINUTE);
+    let terminal = say(&mut conn, 6, claimed("c", "closed"), noon() + 5 * MINUTE);
+    assert_eq!(
+        outcome(&terminal, "c"),
+        "pass",
+        "a host that cannot see the source leaves it to the tutor"
+    );
+    let kept: Vec<Option<String>> = conn
+        .prepare("SELECT source FROM answers ORDER BY answer_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            Some("open".to_owned()),
+            Some("peeked".to_owned()),
+            Some("closed".to_owned())
+        ]
+    );
+}
+
 fn missed_with(item: &str, note: &str, error: Option<&str>) -> Value {
     let mut part = json!({"item": item, "mark": "wrong", "note": note});
     if let Some(error) = error {
