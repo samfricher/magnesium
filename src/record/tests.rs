@@ -736,37 +736,111 @@ fn with_the_test_close_an_item_passed_today_stays_listed_and_is_due_on_the_test_
 }
 
 #[test]
-fn a_sitting_ends_when_the_learner_says_so_and_the_next_opens_on_its_written_tasks() {
+fn opening_tasks_are_written_at_a_sittings_start_and_the_end_of_a_sitting_takes_none() {
+    let task = json!({"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"});
+    let at_start: TurnRequest =
+        serde_json::from_value(json!({"message": "talk", "opening": [task.clone()]})).unwrap();
+    assert!(
+        super::turn::check_shape(&at_start).is_ok(),
+        "a task and its key are written before the task is posed, at any turn"
+    );
+    let at_end: TurnRequest =
+        serde_json::from_value(json!({"message": "talk", "end_sitting": true, "opening": [task]}))
+            .unwrap();
+    let refused = super::turn::check_shape(&at_end).unwrap_err();
+    assert!(refused.contains("end_sitting takes none"), "{refused}");
+}
+
+#[test]
+fn the_end_of_a_sitting_keeps_no_opening_task_and_says_what_is_due_next() {
     let mut conn = store::in_memory().unwrap();
     say(&mut conn, 1, set("x", "d1"), noon());
     say(&mut conn, 2, wrong("x"), noon() + MINUTE);
-    let refused: Result<TurnRequest, _> = serde_json::from_value(
-        json!({"message": "talk", "opening": [{"ref": "o1", "items": ["x"], "text": "Find it.", "key": "It is 4."}]}),
-    );
-    assert!(super::turn::check_shape(&refused.unwrap()).is_err());
-    let ending = json!({"message": "talk", "end_sitting": true,
-               "opening": [{"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]});
+    let ending = json!({"message": "talk", "end_sitting": true});
     let ended = say(&mut conn, 3, ending.clone(), noon() + 2 * MINUTE);
-    let ended_request: TurnRequest = serde_json::from_value(ending).unwrap();
-    let ended_result =
-        super::facts::result(&conn, None, &ended, &ended_request, noon() + 2 * MINUTE);
-    assert!(
-        ended_result["sitting_ended"]
-            .as_str()
-            .unwrap()
-            .contains("1 opening tasks kept"),
-        "{ended_result}"
+    let request: TurnRequest = serde_json::from_value(ending).unwrap();
+    let result = super::facts::result(&conn, None, &ended, &request, noon() + 2 * MINUTE);
+    let said = result["sitting_ended"].as_str().unwrap();
+    assert!(!said.contains("opening"), "{said}");
+    assert!(said.contains("Due at the next sitting: x"), "{said}");
+    let kept: i64 = conn
+        .query_row("SELECT count(*) FROM openings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[test]
+fn a_sitting_nobody_ended_opens_on_its_due_checks_and_asks_for_each_task_and_key_first() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    say(
+        &mut conn,
+        3,
+        json!({"message": "talk"}),
+        noon() + 2 * MINUTE,
     );
-    let later = noon() + 40 * MINUTE;
-    let next = say(&mut conn, 4, json!({"message": "talk"}), later);
-    assert_eq!(super::facts::sitting_start(&conn, later), later);
+    let later = noon() + DAY;
+    let first = say(&mut conn, 4, json!({"message": "talk"}), later);
     let talk: TurnRequest = serde_json::from_value(json!({"message": "talk"})).unwrap();
-    let result = super::facts::result(&conn, None, &next, &talk, later);
-    let state = result["state"].to_string();
+    let result = super::facts::result(&conn, None, &first, &talk, later);
+    let state: Vec<String> = result["state"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|line| line.as_str().map(str::to_owned))
+        .collect();
+    let ask = state
+        .iter()
+        .find(|line| line.starts_with("Ask these in this order"))
+        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+    assert!(ask.contains('x'), "{ask}");
     assert!(
-        state.contains("Find E(X) for the new die.") && state.contains("E(X) = 3.5"),
-        "{state}"
+        ask.contains("write its task and its key") && ask.contains("opening"),
+        "the line asks for each task and key before the first is posed: {ask}"
     );
+    assert!(
+        !state.iter().any(|line| line.starts_with("Opening tasks")),
+        "nothing was written yet: {state:#?}"
+    );
+}
+
+#[test]
+fn an_opening_task_written_this_sitting_gives_its_words_and_key_back_when_it_is_posed() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, wrong("x"), noon() + MINUTE);
+    say(&mut conn, 3, set("y", "d2"), noon() + 2 * MINUTE);
+    say(&mut conn, 4, wrong("y"), noon() + 3 * MINUTE);
+    let later = noon() + DAY;
+    let writing = json!({"message": "talk", "opening": [
+        {"ref": "o1", "items": ["x"], "text": "Find E(X) for the new die.", "key": "E(X) = 3.5"}]});
+    let wrote = say(&mut conn, 5, writing.clone(), later);
+    let request: TurnRequest = serde_json::from_value(writing).unwrap();
+    let result = super::facts::result(&conn, None, &wrote, &request, later);
+    let kept = result["opening"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{result}"));
+    assert!(
+        kept.contains("1 opening task kept") && kept.contains("o1"),
+        "{kept}"
+    );
+    assert!(
+        kept.contains("Due to ask on its own with no task written: y"),
+        "{kept}"
+    );
+    let posing = json!({"message": "talk", "reply": {"task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
+    let posed = say(&mut conn, 6, posing.clone(), later + MINUTE);
+    let request: TurnRequest = serde_json::from_value(posing).unwrap();
+    let result = super::facts::result(&conn, None, &posed, &request, later + MINUTE);
+    let written = &result["written"];
+    assert_eq!(written["task"], "Find E(X) for the new die.", "{result}");
+    assert_eq!(written["key"], "E(X) = 3.5", "{result}");
+    let other = json!({"message": "talk", "reply": {"task": {"ref": "d9", "items": ["y"], "posed": "as_source"}}});
+    let set = say(&mut conn, 7, other.clone(), later + 2 * MINUTE);
+    let request: TurnRequest = serde_json::from_value(other).unwrap();
+    let result = super::facts::result(&conn, None, &set, &request, later + 2 * MINUTE);
+    assert!(result.get("written").is_none(), "{result}");
 }
 
 #[test]

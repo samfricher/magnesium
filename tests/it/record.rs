@@ -1674,3 +1674,150 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
         "a read for a target gives each listed item's kind: {read}"
     );
 }
+
+#[test]
+fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_is_posed() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    ideas(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "What would you like to study?");
+    missed_before(
+        &e,
+        1,
+        "outline.ceiling",
+        "Mixed up a ceiling with a floor.",
+        27,
+    );
+    missed_before(
+        &e,
+        2,
+        "outline.midpoint",
+        "Divided by the starting price, not the midpoint.",
+        26,
+    );
+    let ends: i64 = record(&e)
+        .query_row("SELECT count(*) FROM sitting_ends", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(ends, 0, "nobody ended the sitting before this one");
+
+    prompt_in(&e, "bus", "b1", "/magnesium:learn pick up the midterm");
+    let opened = v2::tool(&e, "claude", "bus", "turn", json!({"message": "talk"}));
+    let state = lines_of(&opened["state"]);
+    let ask = state
+        .iter()
+        .find(|line| line.starts_with("Ask these in this order"))
+        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+    assert!(
+        ask.find("outline.ceiling") < ask.find("outline.midpoint"),
+        "the due checks, in order: {ask}"
+    );
+    assert!(
+        ask.contains("write its task and its key") && ask.contains("opening"),
+        "each task and its key are asked for before the first is posed: {ask}"
+    );
+
+    let rent = "Rent is capped below the market rent. Say what happens to the number of flats let, and why.";
+    let rent_key =
+        "Quantity supplied falls and quantity demanded rises, so fewer flats are let: a shortage.";
+    let bread =
+        "Bread goes from 2 to 3 and loaves sold from 120 to 80. Find the elasticity of demand.";
+    let bread_key = "Midpoint method: (-40/100) / (1/2.5) = -1.";
+    let written = v2::tool(
+        &e,
+        "claude",
+        "bus",
+        "turn",
+        json!({"message": "talk", "opening": [
+            {"ref": "o1", "items": ["outline.ceiling"], "text": rent, "key": rent_key},
+            {"ref": "o2", "items": ["outline.midpoint"], "text": bread, "key": bread_key}]}),
+    );
+    assert_eq!(
+        written["turn"], opened["turn"],
+        "they are added to the sitting's first message: {written}"
+    );
+    let kept = written["opening"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{written}"));
+    assert!(
+        kept.contains("2 opening tasks kept") && !kept.contains("with no task written"),
+        "{kept}"
+    );
+
+    let posed = v2::tool(
+        &e,
+        "claude",
+        "bus",
+        "turn",
+        json!({"message": "talk", "reply": {"task": {"ref": "o1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+    );
+    assert_eq!(posed["turn"], opened["turn"], "{posed}");
+    assert_eq!(posed["written"]["task"], rent, "{posed}");
+    assert_eq!(posed["written"]["key"], rent_key, "{posed}");
+    let input = json!({"session_id": "bus", "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": "b1", "stop_hook_active": false, "last_assistant_message": rent});
+    assert!(run_hook_off(&e, "stop", input).status.success());
+
+    prompt_in(
+        &e,
+        "bus",
+        "b2",
+        "fewer flats are let, landlords supply less and more people want one",
+    );
+    let answered = v2::tool(
+        &e,
+        "claude",
+        "bus",
+        "turn",
+        json!({"message": "answer",
+               "answers": [{"items": [{"item": "outline.ceiling", "mark": "right"}], "help": "none", "source": "closed"}]}),
+    );
+    assert!(
+        answered["recorded"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("a pass")),
+        "{answered}"
+    );
+    let (key, key_at, answer_at): (String, i64, i64) = record(&e)
+        .query_row(
+            "SELECT o.key, o.at_ms, a.at_ms FROM openings o, answers a JOIN answer_items i ON i.answer_no = a.answer_no
+              WHERE o.ref = 'o1' AND i.item = 'outline.ceiling' ORDER BY a.answer_no DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(key, rent_key);
+    assert!(key_at <= answer_at, "the key was kept before the answer");
+
+    prompt_in(&e, "tram", "c1", "/magnesium:learn carry on");
+    let elsewhere = v2::tool(&e, "claude", "tram", "turn", json!({"message": "talk"}));
+    let state = lines_of(&elsewhere["state"]);
+    let at = state
+        .iter()
+        .position(|line| line.starts_with("Opening tasks written this sitting and not posed yet"))
+        .unwrap_or_else(|| panic!("the task still to pose is not given to a new chat: {state:#?}"));
+    assert!(
+        state[at + 1].contains("o2")
+            && state[at + 1].contains(bread)
+            && state[at + 1].contains(bread_key),
+        "{state:#?}"
+    );
+    assert!(
+        !state.iter().any(|line| line.contains(rent_key)),
+        "a task already posed is not given again: {state:#?}"
+    );
+
+    let refused = v2::tool_output_with(
+        &e,
+        "claude",
+        "tram",
+        "turn",
+        json!({"message": "talk", "end_sitting": true, "opening": [{"ref": "o3", "items": ["outline.loss"], "text": "Where is the loss?", "key": "The triangle."}]}),
+        &[],
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stdout).contains("end_sitting takes none")
+            || String::from_utf8_lossy(&refused.stderr).contains("end_sitting takes none"),
+        "{refused:?}"
+    );
+}
