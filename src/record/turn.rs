@@ -424,6 +424,7 @@ pub(crate) fn said_in(text: &str) -> Said {
 }
 
 const SOURCE_UNSAID: &str = "the window did not say the source was closed";
+const SEVERAL_UNSAID: &str = "the window did not say the source was closed: a paper counts as closed when it is handed in from the window's timed sitting";
 
 fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> (AnswerRecord, bool) {
     if answer.kind == AnswerKind::Test {
@@ -1178,7 +1179,12 @@ pub(crate) fn write(
             let mut outcome = decide(item.mark, answer, posed, shown, at_ms);
             own_id_rule(&tx, said.own_ids, &item.item, task_no, at_ms, &mut outcome)?;
             if source_unsaid && outcome.why == "the source was open" {
-                outcome.why = SOURCE_UNSAID.into();
+                outcome.why = if single {
+                    SOURCE_UNSAID
+                } else {
+                    SEVERAL_UNSAID
+                }
+                .into();
             }
             let error = item.error.filter(|_| item.mark != Mark::Right);
             if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {

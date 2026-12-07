@@ -1346,7 +1346,10 @@ impl Manager {
             sitting.minutes,
             copied.join(", ")
         );
-        let papers = self.harness_for(self.chosen()).papers(&words);
+        let papers = format!(
+            "{}\n\nSource: closed",
+            self.harness_for(self.chosen()).papers(&words)
+        );
         Ok(Some((words, papers)))
     }
 

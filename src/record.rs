@@ -91,11 +91,55 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
+    state_of(workspace, &conn, target.as_deref(), now_ms)
+}
+
+fn state_of(
+    workspace: &Workspace,
+    conn: &rusqlite::Connection,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Option<String> {
     let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(&conn, view.as_ref(), target.as_deref(), now_ms, true);
-    lines.extend(adapt::sitting_lines(workspace, &conn, target.as_deref()));
-    lines.extend(open_task_words(workspace, &conn));
+    let mut lines = facts::state_lines(conn, view.as_ref(), target, now_ms, true);
+    lines.extend(adapt::sitting_lines(workspace, conn, target));
+    lines.extend(open_task_words(workspace, conn));
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+pub(crate) fn opening_facts(
+    workspace: &Workspace,
+    host: &HostContext,
+    now_ms: i64,
+) -> Option<String> {
+    let conn = store::open(workspace).ok()?;
+    let thread = turn::thread_key(host);
+    let on_thread: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
+            [&thread],
+            |r| r.get(0),
+        )
+        .ok()?;
+    if on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
+        return None;
+    }
+    let last: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()?;
+    let target = last.or_else(|| {
+        let view = crate::course_map::record_view(workspace)?;
+        match view.targets.as_slice() {
+            [only] => Some(only.slug.clone()),
+            _ => None,
+        }
+    });
+    state_of(workspace, &conn, target.as_deref(), now_ms)
 }
 
 const TASK_WORDS: usize = 600;
@@ -164,11 +208,13 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .ok()
         .flatten();
     let now_ms = crate::learner::store::now_ms();
-    let own_ids =
-        crate::course_map::record_view(workspace).is_none_or(|view| view.items.is_empty());
+    let view = crate::course_map::record_view(workspace);
+    let own_ids = view.as_ref().is_none_or(|view| view.items.is_empty());
     let open_task = task.and_then(|(event, at_ms, task_no, posed)| {
         let text = search::event_text(workspace, &event?)?;
-        let check = posed != "step_supplied" && can_pass(&conn, task_no, own_ids, now_ms);
+        let check = posed != "step_supplied"
+            && (can_pass(&conn, task_no, own_ids, now_ms)
+                || asked_again_today(&conn, view.as_ref(), target.as_deref(), task_no, now_ms));
         Some(json!({"kind": "task", "text": text, "posed_at_ms": at_ms, "whole_reply": true, "check": check}))
     });
     let last_day: Option<String> = conn
@@ -190,6 +236,42 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         "open_task": open_task,
         "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::learner::store::now_ms())),
     }))
+}
+
+fn asked_again_today(
+    conn: &Connection,
+    view: Option<&crate::course_map::RecordView>,
+    target: Option<&str>,
+    task_no: i64,
+    now_ms: i64,
+) -> bool {
+    let found =
+        target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
+    let posed_ms: i64 = conn
+        .query_row(
+            "SELECT t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no WHERE k.task_no = ?1",
+            [task_no],
+            |r| r.get(0),
+        )
+        .unwrap_or(now_ms);
+    let schedule = schedule::compute_in(
+        conn,
+        view,
+        found,
+        facts::sitting_start(conn, posed_ms),
+        posed_ms,
+    );
+    let items: Vec<String> = conn
+        .prepare("SELECT item FROM task_items WHERE task_no = ?1")
+        .and_then(|mut statement| {
+            statement
+                .query_map([task_no], |r| r.get(0))?
+                .collect::<Result<_, _>>()
+        })
+        .unwrap_or_default();
+    items
+        .iter()
+        .any(|item| schedule.items.get(item).is_some_and(|plan| plan.recheck))
 }
 
 fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {

@@ -369,7 +369,7 @@ pub(crate) fn after_turn(
             "target": slug,
             "brief": brief,
             "note": note,
-            "started_by": format!("the runtime: {why}, so a new order is being proposed. Tell the learner in a line, and go on teaching."),
+            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. Tell the learner in a line, and go on teaching."),
         });
         plan.replan_asked(slug, now_ms);
     }

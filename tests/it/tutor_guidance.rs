@@ -1340,3 +1340,18 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
         .expect("the predict format");
     assert!(predict.contains("before you explain"), "{predict}");
 }
+
+#[test]
+fn a_planning_run_the_runtime_starts_is_told_it_writes_the_order_and_holds_every_cut() {
+    let planning = include_str!("../../src/workspace/learning/workflows/planning.md");
+    let own = planning
+        .lines()
+        .find(|line| line.contains("the runtime starts you by itself"))
+        .expect("the line on a run nobody asked for");
+    assert!(
+        own.contains("the new order is yours to write")
+            && own.contains("every cut is written as not yet agreed")
+            && !own.contains("propose the new order"),
+        "{own}"
+    );
+}

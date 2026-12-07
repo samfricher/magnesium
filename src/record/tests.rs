@@ -1149,6 +1149,107 @@ fn on_the_last_day_and_the_test_day_an_item_never_passed_is_due_again_two_hours_
     assert!(on_the_day.items["y"].due_on(today));
 }
 
+fn right_with(item: &str, more: Value) -> Value {
+    let mut answer = json!({"items": [{"item": item, "mark": "right"}], "help": "none"});
+    answer
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    json!({"message": "answer", "answers": [answer]})
+}
+
+fn rechecked(answer: impl Fn(&str) -> Value, explained_first: bool) -> (Connection, i64) {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    let nine = noon() - 3 * 60 * MINUTE;
+    miss(&mut conn, &mut n, "x", nine);
+    let rested = nine + MINUTE + 120 * MINUTE;
+    if explained_first {
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "question", "reply": {"explained": ["x"]}}),
+            rested - 5 * MINUTE,
+        );
+    }
+    ask_again(&mut conn, &mut n, "x", rested);
+    n += 1;
+    let again = say(&mut conn, n, answer("x"), rested + 4 * MINUTE);
+    assert_ne!(outcome(&again, "x"), "pass", "the same day is never a pass");
+    (conn, rested + 4 * MINUTE)
+}
+
+#[test]
+fn on_the_last_day_an_item_answered_right_and_unaided_after_its_rest_is_not_asked_again_that_day() {
+    let tomorrow = target(1, None, vec![]);
+    let due_after = |conn: &Connection, answered: i64| {
+        let later = answered + 121 * MINUTE;
+        let then = super::schedule::compute(conn, Some(&tomorrow), later, later);
+        then.items["x"].due_on(then.today)
+    };
+
+    let (conn, answered) = rechecked(right, false);
+    assert!(
+        !due_after(&conn, answered),
+        "right, unaided and rested: one more check two hours on would only repeat it"
+    );
+    let next_day = answered + DAY;
+    let then = super::schedule::compute(&conn, Some(&tomorrow), next_day, next_day);
+    assert!(
+        then.items["x"].due_on(then.today),
+        "it is still never passed, so it is due on the test day, when a right answer can count"
+    );
+
+    let (conn, answered) = rechecked(wrong, false);
+    assert!(due_after(&conn, answered), "missed again, it comes back");
+    let (conn, answered) = rechecked(|item| right_with(item, json!({"help": "hint"})), false);
+    assert!(
+        due_after(&conn, answered),
+        "right with a hint, it comes back"
+    );
+    let (conn, answered) = rechecked(|item| right_with(item, json!({"source": "open"})), false);
+    assert!(
+        due_after(&conn, answered),
+        "right with the source open, it comes back"
+    );
+    let (conn, answered) = rechecked(right, true);
+    assert!(
+        due_after(&conn, answered),
+        "right five minutes after it was explained again is not a rested answer, so it comes back"
+    );
+}
+
+#[test]
+fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    let nine = noon() - 3 * 60 * MINUTE;
+    miss(&mut conn, &mut n, "x", nine);
+    let tomorrow = target(1, Some(60), vec![]);
+    let view = crate::course_map::RecordView {
+        items: Default::default(),
+        kinds: Default::default(),
+        sections: Default::default(),
+        targets: vec![tomorrow],
+    };
+    let now = nine + MINUTE + 120 * MINUTE;
+    let lines =
+        super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false).join("\n");
+    assert!(
+        lines.contains("asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today"),
+        "{lines}"
+    );
+    let next_day = now + DAY;
+    let lines =
+        super::schedule::sitting_lines(&conn, Some(&view), Some("m"), next_day, next_day, false)
+            .join("\n");
+    assert!(
+        lines.contains("x") && !lines.contains("asked again today"),
+        "due on a later day, it is an ordinary check: {lines}"
+    );
+}
+
 #[test]
 fn a_check_is_costed_from_answers_to_checks_and_never_above_half_the_minutes_for_checks() {
     let mut conn = store::in_memory().unwrap();

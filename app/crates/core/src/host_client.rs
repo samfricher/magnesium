@@ -16,6 +16,7 @@ const HOOK_LIMIT: Duration = Duration::from_secs(5);
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 pub const CALL_LIMIT_ENV: &str = "MAGNESIUM_APP_RUNTIME_CALL_MS";
 const CHECKS_ENV: &str = "MAGNESIUM_SITTING_CHECKS";
+const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
 const UNKNOWN: &str = "unknown outcome: ";
 
 pub fn unknown(error: &str) -> bool {
@@ -110,6 +111,7 @@ impl HostClient {
         command
             .current_dir(&self.folder)
             .env_remove(SESSION_ENV)
+            .env(FACTS_ENV, "1")
             .args(["_internal", "hook", event])
             .args(self.flags())
             .stdin(Stdio::piped())

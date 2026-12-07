@@ -91,6 +91,12 @@ pub(crate) fn checks_wanted() -> bool {
     std::env::var(CHECKS_ENV).is_ok_and(|value| value == "1")
 }
 
+pub(crate) const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
+
+pub(crate) fn facts_before_reply() -> bool {
+    std::env::var(FACTS_ENV).is_ok_and(|value| value == "1")
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Opener {
     pub(crate) text: String,
