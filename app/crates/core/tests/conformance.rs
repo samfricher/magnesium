@@ -3,7 +3,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use mg_core::store::Engine;
 use mg_core::{Manager, Store};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const GOAL: &str = "Quiz me on reading a, b and c from a quadratic";
 
@@ -316,23 +316,21 @@ fn normal(name: &str, value: Value, ids: &mut BTreeMap<String, String>) -> Value
         "thread" | "host_thread_id" | "session" => return json!("T"),
         _ => {}
     }
-    if name == "state" {
-        if let Some(inner) = value
+    if name == "state"
+        && let Some(inner) = value
             .as_str()
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        {
-            return timeless(inner);
-        }
+    {
+        return timeless(inner);
     }
-    if name.ends_with("_json") {
-        if let Some(text) = value.as_str() {
-            if let Ok(mut inner) = serde_json::from_str::<Value>(text) {
-                if let Some(fields) = inner.as_object_mut() {
-                    fields.remove("ticket");
-                }
-                return ids_in(inner, ids);
-            }
+    if name.ends_with("_json")
+        && let Some(text) = value.as_str()
+        && let Ok(mut inner) = serde_json::from_str::<Value>(text)
+    {
+        if let Some(fields) = inner.as_object_mut() {
+            fields.remove("ticket");
         }
+        return ids_in(inner, ids);
     }
     ids_in(value, ids)
 }
@@ -402,7 +400,7 @@ fn ids_in(value: Value, ids: &mut BTreeMap<String, String>) -> Value {
 #[test]
 fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
     let binary = runtime_binary();
-    std::env::set_var(mg_core::runtime::PROGRAM_ENV, &binary);
+    unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, &binary) };
 
     let terminal = Way::new(&binary);
     terminal.through_hooks(

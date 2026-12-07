@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, Answer, Decision};
 use mg_core::claude::ClaudeCode;
-use mg_core::{runtime, Manager, Store};
+use mg_core::{Manager, Store, runtime};
 
 struct Live {
     manager: Manager,
@@ -502,20 +502,24 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
     let folder = scratch.join("Course");
     let home = scratch.join("window");
     std::fs::create_dir_all(&home).unwrap();
-    assert!(std::process::Command::new("cp")
-        .arg("-R")
-        .arg(&source)
-        .arg(&folder)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&source)
+            .arg(&folder)
+            .status()
+            .unwrap()
+            .success()
+    );
     println!("study folder: {}", folder.display());
-    assert!(std::process::Command::new("magnesium")
-        .args(["init", "--upgrade-instructions"])
-        .current_dir(&folder)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("magnesium")
+            .args(["init", "--upgrade-instructions"])
+            .current_dir(&folder)
+            .status()
+            .unwrap()
+            .success()
+    );
     let minutes = |n: u64| Duration::from_secs(60 * n);
     let live = Live::new(&folder, &home);
     live.manager
@@ -547,7 +551,11 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                 AgentEvent::Working { doing: Some(doing) }
                     if replied && doing.contains("saving") =>
                 {
-                    println!("\n== {} . notes being saved after the reply, at {} ms; closing the lesson ==", n + 2, started.elapsed().as_millis());
+                    println!(
+                        "\n== {} . notes being saved after the reply, at {} ms; closing the lesson ==",
+                        n + 2,
+                        started.elapsed().as_millis()
+                    );
                     println!("reply: {}", text.chars().take(300).collect::<String>());
                     let before = saved_state(&folder);
                     live.manager.stop(None).unwrap();
@@ -556,7 +564,9 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                         std::thread::sleep(Duration::from_millis(500));
                     }
                     let after = saved_state(&folder);
-                    println!("session and memory revisions before {before:?}, 45 s after the close {after:?}");
+                    println!(
+                        "session and memory revisions before {before:?}, 45 s after the close {after:?}"
+                    );
                     assert_ne!(
                         after, before,
                         "the save in flight was lost when the lesson closed"
@@ -565,7 +575,11 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                     return;
                 }
                 AgentEvent::TurnEnded { ok, .. } => {
-                    println!("\n== {} . a turn that ended with no save after its reply (ok: {ok}), at {} ms ==", n + 2, started.elapsed().as_millis());
+                    println!(
+                        "\n== {} . a turn that ended with no save after its reply (ok: {ok}), at {} ms ==",
+                        n + 2,
+                        started.elapsed().as_millis()
+                    );
                     println!("reply: {}", text.chars().take(300).collect::<String>());
                     break;
                 }

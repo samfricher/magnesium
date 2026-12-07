@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use chrono::{Days, Local, NaiveDate};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use mg_core::study;
 use mg_core::Store;
+use mg_core::study;
 
 const THREAD: &str = "window-readers";
 const GAP_LOG: &str = "Study/midterm-1/gap-log.md";
@@ -284,7 +284,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         "a quick check was made: {answered}"
     );
 
-    std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper());
+    unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper()) };
     let store = Store::at(scratch.root.join("window"));
     let digest = scratch.run(&["digest"], None);
     let plan = &digest["plans"][0];

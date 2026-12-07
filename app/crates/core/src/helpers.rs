@@ -1,12 +1,12 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::Payment;
 use crate::host_client::HostClient;
@@ -322,12 +322,13 @@ fn run(
         .rev()
         .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok());
     match last {
-        Some(value) if value["is_error"] != true && value["subtype"] == "success" => Ok(value
-            ["result"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_owned()),
+        Some(value) if value["is_error"] != true && value["subtype"] == "success" => {
+            Ok(value["result"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned())
+        }
         Some(value) => Err(claude::clip(&claude::what_went_wrong(&value), 300)),
         None if status.success() => Err("it gave no result".into()),
         None => Err(claude::clip(

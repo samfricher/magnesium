@@ -247,13 +247,13 @@ impl Manager {
                 "That model is not on the agent's list now.".into(),
             ));
         }
-        if let (Some(row), Some(effort)) = (row, effort) {
-            if !row.efforts.iter().any(|level| level == effort) {
-                return Err(AgentError(format!(
-                    "{} does not take that effort.",
-                    row.name
-                )));
-            }
+        if let (Some(row), Some(effort)) = (row, effort)
+            && !row.efforts.iter().any(|level| level == effort)
+        {
+            return Err(AgentError(format!(
+                "{} does not take that effort.",
+                row.name
+            )));
         }
         let id = row.map_or(model, ModelOption::id).to_owned();
         let name = models::find(&list.models, &id)
@@ -373,13 +373,11 @@ impl Manager {
                 changed_live = true;
             }
         }
-        if !changed_live {
-            if let Some(id) = session {
-                self.store.note_session(&folder, id, |note| {
-                    note.model = Some(pick.model.clone());
-                    note.effort.clone_from(&pick.effort);
-                });
-            }
+        if !changed_live && let Some(id) = session {
+            self.store.note_session(&folder, id, |note| {
+                note.model = Some(pick.model.clone());
+                note.effort.clone_from(&pick.effort);
+            });
         }
         self.store.set_pick(pick);
         Ok(self.models_at(Some(&folder), session, live))
@@ -795,18 +793,20 @@ impl Manager {
                 AgentEvent::Models { models } => {
                     store.received_models(models.clone());
                     let model = lock(&buffer).model.clone();
-                    if let (Some(list), Some(model)) = (models, model) {
-                        if models::find(list, &model).is_none() {
-                            let name = store
-                                .pick()
-                                .filter(|pick| pick.model == model)
-                                .and_then(|pick| pick.name)
-                                .unwrap_or(model);
-                            also = Some(AgentEvent::Notice {
-                                kind: NoticeKind::Other,
-                                text: format!("{name} is not offered on your account now, so this lesson may not start. Start a new session and pick another model on its first line."),
-                            });
-                        }
+                    if let (Some(list), Some(model)) = (models, model)
+                        && models::find(list, &model).is_none()
+                    {
+                        let name = store
+                            .pick()
+                            .filter(|pick| pick.model == model)
+                            .and_then(|pick| pick.name)
+                            .unwrap_or(model);
+                        also = Some(AgentEvent::Notice {
+                            kind: NoticeKind::Other,
+                            text: format!(
+                                "{name} is not offered on your account now, so this lesson may not start. Start a new session and pick another model on its first line."
+                            ),
+                        });
                     }
                 }
                 AgentEvent::TextDelta { text } => lock(&buffer).writing.push_str(text),
@@ -835,24 +835,24 @@ impl Manager {
                         store.count_turn(study::today());
                     }
                     let intent = buffer.intent.take();
-                    if let Some(session) = buffer.session.clone().filter(|_| !unanswered) {
-                        if !tutor.trim().is_empty() || !learner.trim().is_empty() {
-                            let ms = Local::now().timestamp_millis();
-                            store.append_turn(
-                                &folder,
-                                &Turn {
-                                    session: session.clone(),
-                                    ms,
-                                    learner,
-                                    tutor,
-                                    interrupted: *interrupted,
-                                    intent,
-                                    ..Turn::default()
-                                },
-                            );
-                            buffer.last_ms = Some(ms);
-                            kept_turn = Some((session, ms));
-                        }
+                    if let Some(session) = buffer.session.clone().filter(|_| !unanswered)
+                        && (!tutor.trim().is_empty() || !learner.trim().is_empty())
+                    {
+                        let ms = Local::now().timestamp_millis();
+                        store.append_turn(
+                            &folder,
+                            &Turn {
+                                session: session.clone(),
+                                ms,
+                                learner,
+                                tutor,
+                                interrupted: *interrupted,
+                                intent,
+                                ..Turn::default()
+                            },
+                        );
+                        buffer.last_ms = Some(ms);
+                        kept_turn = Some((session, ms));
                     }
                 }
                 AgentEvent::SittingEnded => lock(&settling.watch).sitting_ended = true,
@@ -1511,10 +1511,11 @@ fn settle(
             }
             let began = store.note_step(&folder, session, *ms, step.clone());
             *stepped = Some(step);
-            if let Some(StepBegun { n, of, name }) = began {
-                if lock(&settling.watch).seq == seq && live() {
-                    out(AgentEvent::StepBegun { n, of, name });
-                }
+            if let Some(StepBegun { n, of, name }) = began
+                && lock(&settling.watch).seq == seq
+                && live()
+            {
+                out(AgentEvent::StepBegun { n, of, name });
             }
         };
         let (lesson, moved_on) = read_lesson();

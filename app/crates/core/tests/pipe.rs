@@ -1,7 +1,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -344,11 +344,13 @@ fn a_closed_lesson_is_resumed_with_its_earlier_turns() {
     let starts = bench.logged("start");
     assert_eq!(starts.len(), 2);
     let resume = format!("--resume={session}");
-    assert!(starts[1]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|a| a == resume.as_str()));
+    assert!(
+        starts[1]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == resume.as_str())
+    );
     assert_eq!(
         manager.store().folder(&bench.folder).stopped_at.as_deref(),
         Some("step 3: what result collects")
@@ -363,11 +365,13 @@ fn a_closed_lesson_is_resumed_with_its_earlier_turns() {
         "You said: /magnesium:learn teach me enzyme kinetics"
     );
     let starts = bench.logged("start");
-    assert!(!starts[2]["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|a| a.as_str().unwrap().starts_with("--resume")));
+    assert!(
+        !starts[2]["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a.as_str().unwrap().starts_with("--resume"))
+    );
 }
 
 #[test]
@@ -455,10 +459,12 @@ fn a_missing_plugin_is_reported_with_the_first_reply() {
     assert!(plugin_missing);
     assert_eq!(problems.len(), 1);
     assert!(problems[0].contains("plugin did not load"));
-    assert!(!events
-        .seen
-        .iter()
-        .any(|e| matches!(e, AgentEvent::Notice { .. })));
+    assert!(
+        !events
+            .seen
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Notice { .. }))
+    );
 }
 
 #[test]
@@ -830,9 +836,11 @@ fn a_running_session_changes_its_model_and_effort_at_once_and_keeps_them() {
     events.turn_end();
     assert_eq!(events.take_text(), "On claude-sonnet-5-5 at medium.");
 
-    assert!(manager
-        .set_model_at(Some(&folder), Some(&session_id), true, "haiku", Some("max"))
-        .is_err());
+    assert!(
+        manager
+            .set_model_at(Some(&folder), Some(&session_id), true, "haiku", Some("max"))
+            .is_err()
+    );
 
     let note = manager.store().folder(&folder).sessions[&session_id].clone();
     assert_eq!(note.model.as_deref(), Some("claude-sonnet-5-5"));

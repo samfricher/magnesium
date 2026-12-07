@@ -2,7 +2,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use mg_core::study::{self, HomeState};
-use mg_core::{runtime, Store};
+use mg_core::{Store, runtime};
 
 const RUNTIME: &str = r#"#!/bin/sh
 if [ "$1" = lesson ]; then
@@ -26,7 +26,7 @@ fn the_library_lists_every_folder_with_the_nearest_exam_first() {
     let program = dir.path().join("magnesium");
     fs::write(&program, RUNTIME).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(runtime::PROGRAM_ENV, &program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &program) };
 
     let folder = |name: &str, file: Option<(&str, &str)>| {
         let path = dir.path().join(name);

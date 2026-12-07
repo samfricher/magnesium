@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use mg_core::store::Engine;
 use mg_core::study::Paper;
 use mg_core::{Manager, Store};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,8 +49,8 @@ fn runtime_binary() -> PathBuf {
 fn point_readers_at_the_runtime() {
     static SET: OnceLock<()> = OnceLock::new();
     SET.get_or_init(|| {
-        std::env::set_var(mg_core::runtime::PROGRAM_ENV, runtime_binary());
-        std::env::set_var(mg_core::host_client::CALL_LIMIT_ENV, "2000");
+        unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, runtime_binary()) };
+        unsafe { std::env::set_var(mg_core::host_client::CALL_LIMIT_ENV, "2000") };
     });
 }
 
@@ -1104,8 +1104,8 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
 }
 
 #[test]
-fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept_beside_the_dispute(
-) {
+fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept_beside_the_dispute()
+ {
     let answer = "I multiplied it out and got x^2+2x-1 SECONDRIGHT";
     let (_script, path) = scripted(&json!([
         {"learner": "/magnesium:learn brackets",
@@ -1243,8 +1243,8 @@ fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
 }
 
 #[test]
-fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed(
-) {
+fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed()
+ {
     let goal = "Differentiate products";
     let open = "sin(3x) + 3x cos(3x)\n\nSource: open";
     let closed = "2x e^(2x) + 2x² e^(2x)\n\nSource: closed";

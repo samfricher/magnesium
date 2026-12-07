@@ -4,7 +4,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::paths;
 
@@ -427,10 +427,12 @@ mod tests {
         ]})
         .to_string();
         let marks = marks_from(&printed).unwrap();
-        assert!(marks[0]
-            .receipt
-            .as_deref()
-            .is_some_and(|text| text.starts_with("Not right on Tue 10 Nov")));
+        assert!(
+            marks[0]
+                .receipt
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Not right on Tue 10 Nov"))
+        );
         assert_eq!(marks[1].receipt, None);
     }
 

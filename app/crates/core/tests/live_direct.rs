@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -73,7 +73,7 @@ impl Scratch {
         )
         .unwrap();
         fs::set_permissions(&runtime, fs::Permissions::from_mode(0o755)).unwrap();
-        std::env::set_var(mg_core::runtime::PROGRAM_ENV, &runtime);
+        unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, &runtime) };
         let init = Command::new(&runtime)
             .current_dir(&folder)
             .args(["init", "--json"])

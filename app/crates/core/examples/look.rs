@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use mg_core::{study, Store};
+use mg_core::{Store, study};
 
 fn main() {
     let folder = std::env::args()

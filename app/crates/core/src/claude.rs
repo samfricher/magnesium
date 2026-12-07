@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Choice, Conversation, Decision,
@@ -87,17 +87,17 @@ pub fn lesson_args(
         args.push(plugin.display().to_string());
     }
     let mut folders = vec![folder.to_path_buf()];
-    if let Ok(real) = std::fs::canonicalize(folder) {
-        if real != folder {
-            folders.push(real);
-        }
+    if let Ok(real) = std::fs::canonicalize(folder)
+        && real != folder
+    {
+        folders.push(real);
     }
     let root = crate::direct::study_root(folder);
     let mut roots = vec![root.clone()];
-    if let Ok(real) = std::fs::canonicalize(&root) {
-        if real != root {
-            roots.push(real);
-        }
+    if let Ok(real) = std::fs::canonicalize(&root)
+        && real != root
+    {
+        roots.push(real);
     }
     let deny: Vec<String> = folders
         .iter()
@@ -460,7 +460,9 @@ impl Harness for ClaudeCode {
             Err(why) => Account {
                 name: NAME.into(),
                 installed: true,
-                problem: Some(format!("Claude Code could not say whether you are signed in ({why}). It may be too old: update it, then check again.")),
+                problem: Some(format!(
+                    "Claude Code could not say whether you are signed in ({why}). It may be too old: update it, then check again."
+                )),
                 ..Account::default()
             },
         }
@@ -802,10 +804,10 @@ fn handle(shared: &Arc<Shared>, value: &Value) {
         Some("control_request") => on_control_request(shared, value),
         Some("control_response") => on_control_response(shared, value),
         Some("control_cancel_request") => {
-            if let Some(id) = value["request_id"].as_str() {
-                if lock(&shared.pending).remove(id).is_some() {
-                    shared.emit(AgentEvent::Withdrawn { id: id.to_owned() });
-                }
+            if let Some(id) = value["request_id"].as_str()
+                && lock(&shared.pending).remove(id).is_some()
+            {
+                shared.emit(AgentEvent::Withdrawn { id: id.to_owned() });
             }
         }
         _ => {}
@@ -1320,14 +1322,9 @@ pub fn partial_text(input: &str) -> String {
                     'f' => '\u{c}',
                     'u' => {
                         let hex: String = chars.by_ref().take(4).collect();
-                        let Ok(unit) =
-                            u32::from_str_radix(&hex, 16).map_err(|_| ()).and_then(|u| {
-                                if hex.len() == 4 {
-                                    Ok(u)
-                                } else {
-                                    Err(())
-                                }
-                            })
+                        let Ok(unit) = u32::from_str_radix(&hex, 16)
+                            .map_err(|_| ())
+                            .and_then(|u| if hex.len() == 4 { Ok(u) } else { Err(()) })
                         else {
                             break;
                         };
@@ -1957,12 +1954,16 @@ mod tests {
         let key = json!({"apiKeySource": "ANTHROPIC_API_KEY"});
         assert_eq!(payment_notice(Payment::Plan, &plan), None);
         assert_eq!(payment_notice(Payment::ApiKey, &key), None);
-        assert!(payment_notice(Payment::Plan, &key)
-            .unwrap()
-            .contains("ANTHROPIC_API_KEY"));
-        assert!(payment_notice(Payment::ApiKey, &plan)
-            .unwrap()
-            .contains("Claude plan"));
+        assert!(
+            payment_notice(Payment::Plan, &key)
+                .unwrap()
+                .contains("ANTHROPIC_API_KEY")
+        );
+        assert!(
+            payment_notice(Payment::ApiKey, &plan)
+                .unwrap()
+                .contains("Claude plan")
+        );
         assert_eq!(payment_notice(Payment::Plan, &json!({})), None);
     }
 
@@ -2065,7 +2066,10 @@ mod tests {
         );
         assert!(!format!("{seen:?}").contains("--model"), "{seen:#?}");
         assert_eq!(
-            unavailable_words("There's an issue with the selected model (claude-nope-1).", &[]),
+            unavailable_words(
+                "There's an issue with the selected model (claude-nope-1).",
+                &[]
+            ),
             "This session’s model isn’t available to you. Pick another model, then send your message again."
         );
     }
@@ -2331,8 +2335,10 @@ mod tests {
         let init =
             |mode: &str| json!({"type": "system", "subtype": "init", "permissionMode": mode});
         assert_eq!(auto_notice(Permissions::Auto, &init("auto")), None);
-        assert!(auto_notice(Permissions::Auto, &init("default"))
-            .is_some_and(|text| text.contains("not available")));
+        assert!(
+            auto_notice(Permissions::Auto, &init("default"))
+                .is_some_and(|text| text.contains("not available"))
+        );
         assert_eq!(auto_notice(Permissions::Ask, &init("default")), None);
         assert_eq!(auto_notice(Permissions::Auto, &json!({})), None);
     }
@@ -2354,9 +2360,10 @@ mod tests {
         let own = lesson_args(folder, None, None, None, Permissions::Ask);
         assert!(!own.iter().any(|a| a == "--model" || a == "--effort"));
         let odd = lesson_args(folder, None, Some("--bare"), Some("--x"), Permissions::Ask);
-        assert!(!odd
-            .iter()
-            .any(|a| a == "--model" || a == "--effort" || a == "--bare"));
+        assert!(
+            !odd.iter()
+                .any(|a| a == "--model" || a == "--effort" || a == "--bare")
+        );
     }
 
     #[test]
@@ -2465,12 +2472,14 @@ mod tests {
             )]
         );
         assert!(said(true, None, &["mcp__plugin_magnesium_magnesium__context"]).is_empty());
-        assert!(said(
-            true,
-            Some("low"),
-            &["mcp__plugin_magnesium_magnesium__context"]
-        )
-        .is_empty());
+        assert!(
+            said(
+                true,
+                Some("low"),
+                &["mcp__plugin_magnesium_magnesium__context"]
+            )
+            .is_empty()
+        );
         assert!(said(false, None, &["Read"]).is_empty());
     }
 

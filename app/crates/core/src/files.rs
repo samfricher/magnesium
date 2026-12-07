@@ -399,11 +399,13 @@ mod tests {
             outside.path().file_name().unwrap().to_string_lossy()
         );
         assert!(inside(root.path(), &escape).is_err());
-        assert!(inside(
-            root.path(),
-            &outside.path().join("secret.png").to_string_lossy()
-        )
-        .is_err());
+        assert!(
+            inside(
+                root.path(),
+                &outside.path().join("secret.png").to_string_lossy()
+            )
+            .is_err()
+        );
 
         fs::create_dir_all(root.path().join("Study/m/papers")).unwrap();
         fs::write(root.path().join("Study/m/papers/PaperB-key.pdf"), b"x").unwrap();
@@ -568,19 +570,25 @@ mod tests {
                 "{key}: {refused_pdf}"
             );
         }
-        assert!(source(root.path(), "Study/stats/innocent.pdf")
-            .unwrap_err()
-            .contains("answer key"));
+        assert!(
+            source(root.path(), "Study/stats/innocent.pdf")
+                .unwrap_err()
+                .contains("answer key")
+        );
 
         assert!(source(root.path(), "../secret.pdf").is_err());
-        assert!(source(
-            root.path(),
-            &outside.path().join("secret.pdf").to_string_lossy()
-        )
-        .is_err());
-        assert!(source(root.path(), "Study/stats/link.pdf")
-            .unwrap_err()
-            .contains("outside"));
+        assert!(
+            source(
+                root.path(),
+                &outside.path().join("secret.pdf").to_string_lossy()
+            )
+            .is_err()
+        );
+        assert!(
+            source(root.path(), "Study/stats/link.pdf")
+                .unwrap_err()
+                .contains("outside")
+        );
         assert!(source_pdf(root.path(), "Study/stats/link.pdf").is_err());
         assert!(source(root.path(), "Study/stats/missing.pdf").is_err());
         assert!(source(root.path(), "Study/stats").is_err());
@@ -592,9 +600,11 @@ mod tests {
         fs::write(root.path().join("run.sh"), b"echo").unwrap();
         fs::write(root.path().join("deck.pptx"), b"x").unwrap();
         for name in ["run.sh", "deck.pptx"] {
-            assert!(source(root.path(), name)
-                .unwrap_err()
-                .contains("Other files stay closed"));
+            assert!(
+                source(root.path(), name)
+                    .unwrap_err()
+                    .contains("Other files stay closed")
+            );
         }
     }
 
