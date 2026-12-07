@@ -14,6 +14,7 @@ mod evaluation;
 mod manifest;
 mod readable;
 mod search;
+mod watch;
 pub(crate) use boundary::{RetrievalRequest, retrieve_workspace_sources};
 pub(crate) use coordinator::CoordinatorBudget;
 pub(crate) use coordinator::OperationCancellation;

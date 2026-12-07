@@ -18,6 +18,12 @@ pub(crate) const INDEX_SCHEMA_VERSION: i64 = 10;
 pub(crate) const INDEX_INITIALIZATION_BUDGET: Duration = Duration::from_secs(2);
 pub(crate) const INDEX_DIAGNOSTIC_BUDGET: Duration = Duration::from_secs(5);
 
+const READER_VERSION_UPGRADE: &str = "
+ALTER TABLE source_manifest ADD COLUMN reader_version INTEGER
+    CHECK (reader_version IS NULL OR reader_version >= 1);
+ALTER TABLE source_manifest ADD COLUMN reader_content_sha256 TEXT;
+";
+
 pub(crate) const INDEX_SCHEMA: &str = r#"
 CREATE TABLE source_index_metadata (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -50,7 +56,9 @@ CREATE TABLE source_manifest (
     extraction_method_version TEXT,
     extraction_coverage TEXT,
     extraction_missing_json TEXT,
-    extraction_warnings_json TEXT
+    extraction_warnings_json TEXT,
+    reader_version INTEGER CHECK (reader_version IS NULL OR reader_version >= 1),
+    reader_content_sha256 TEXT
 ) STRICT;
 
 -- This is the sole owner of source revisions. Material state changes invalidate
@@ -165,8 +173,45 @@ pub(crate) fn open_index_for_write(path: &Path) -> Result<Connection, ManifestEr
     let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, false)?;
     budget.finish(&checked, path, validate_identity(&checked, path))?;
     let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE, &budget, false)?;
-    budget.finish(&connection, path, validate_identity(&connection, path))?;
+    let result = validate_identity(&connection, path).and_then(|()| {
+        if has_reader_version(&connection, path)? {
+            return Ok(());
+        }
+        let transaction = begin_write(
+            &connection,
+            path,
+            "start source-index reader-version upgrade",
+            budget.deadline,
+            &budget.cancellation,
+        )?;
+        add_reader_version(&transaction, path)?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite(path, "commit source-index reader-version upgrade", source))
+    });
+    budget.finish(&connection, path, result)?;
     Ok(connection)
+}
+
+fn has_reader_version(connection: &Connection, path: &Path) -> Result<bool, ManifestError> {
+    connection
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('source_manifest')
+             WHERE name IN ('reader_version', 'reader_content_sha256')",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|columns| columns == 2)
+        .map_err(|source| sqlite(path, "inspect source-index reader version", source))
+}
+
+fn add_reader_version(connection: &Connection, path: &Path) -> Result<(), ManifestError> {
+    if has_reader_version(connection, path)? {
+        return Ok(());
+    }
+    connection
+        .execute_batch(READER_VERSION_UPGRADE)
+        .map_err(|source| sqlite(path, "add source-index reader version", source))
 }
 
 pub(crate) fn initialize_index(
@@ -215,6 +260,8 @@ pub(crate) fn initialize_index(
             transaction
                 .pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)
                 .map_err(|source| sqlite(path, "set source-index schema version", source))?;
+        } else {
+            add_reader_version(&transaction, path)?;
         }
         budget.check(path)?;
         transaction

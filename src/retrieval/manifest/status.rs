@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::schema::open_index;
 use super::{ExistingRecord, ManifestCoverage, ManifestError, sqlite};
@@ -137,6 +137,52 @@ pub(crate) fn current_generation(index_path: &Path) -> Result<i64, ManifestError
             |row| row.get(0),
         )
         .map_err(|source| sqlite(index_path, "read current source generation", source))
+}
+
+pub(crate) fn scan_position(index_path: &Path) -> Result<(i64, bool), ManifestError> {
+    let connection = open_index(index_path)?;
+    connection
+        .query_row(
+            "SELECT generation, EXISTS(SELECT 1 FROM source_reconciliation_state)
+             FROM source_index_metadata WHERE singleton = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|source| sqlite(index_path, "read source scan position", source))
+}
+
+pub(crate) fn present_source_within(
+    index_path: &Path,
+    paths: &[(PathBuf, bool)],
+) -> Result<bool, ManifestError> {
+    let connection = open_index(index_path)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT EXISTS(
+                 SELECT 1 FROM source_manifest
+                 WHERE present = 1 AND source_kind <> 'excluded'
+                   AND ((?4 AND path_key = ?1) OR (path_key >= ?2 AND path_key < ?3))
+             )",
+        )
+        .map_err(|source| sqlite(index_path, "prepare contained-source query", source))?;
+    for (path, including_itself) in paths {
+        let inside = native_path_key(&path.join(""));
+        let mut after = inside.clone();
+        match after.last_mut() {
+            Some(last) if *last < u8::MAX => *last += 1,
+            _ => continue,
+        }
+        let found: bool = statement
+            .query_row(
+                params![native_path_key(path), inside, after, including_itself],
+                |row| row.get(0),
+            )
+            .map_err(|source| sqlite(index_path, "query contained sources", source))?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn indexed_with_nothing_pending(index_path: &Path) -> bool {

@@ -306,7 +306,7 @@ fn rescan_once(cwd: &std::path::Path) {
         && !DONE.swap(true, Ordering::Relaxed)
         && let Ok(Some(workspace)) = crate::workspace::Workspace::discover(cwd)
     {
-        crate::retrieval::catch_up::schedule(workspace.root(), true);
+        crate::retrieval::catch_up::start(workspace.root());
     }
 }
 

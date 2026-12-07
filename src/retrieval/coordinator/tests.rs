@@ -1895,6 +1895,159 @@ fn request_cancellation_scope_is_observed_by_none_tokens_and_restored() {
     assert!(!OperationCancellation::none().is_cancelled());
 }
 
+fn reader_stamps(index: &Path) -> Vec<(String, Option<i64>, bool, i64)> {
+    let connection = Connection::open(index).expect("open source index");
+    let mut statement = connection
+        .prepare(
+            "SELECT display_path, reader_version, reader_content_sha256 IS content_sha256,
+                    source_revision
+             FROM source_manifest WHERE present = 1 AND index_status = 'indexed'
+             ORDER BY display_path",
+        )
+        .expect("prepare reader stamps");
+    statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .expect("query reader stamps")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("read reader stamps")
+}
+
+fn rescan(fixture: &Fixture) {
+    catch_up(
+        &fixture.root,
+        &OperationCancellation::none(),
+        &mut Skipped::new(),
+        true,
+    )
+    .expect("reconcile and index the folder");
+    assert_eq!(scan_active(&fixture.index()), 0);
+}
+
+#[test]
+fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
+    const NAMES: [&str; 7] = [
+        "lab.ipynb",
+        "notes.md",
+        "page.html",
+        "plain.txt",
+        "slides/deck.qmd",
+        "slides/lecture.pdf",
+        "week1.tex",
+    ];
+    const STRUCTURED: [&str; 4] = ["lab.ipynb", "notes.md", "slides/deck.qmd", "week1.tex"];
+    let fixture = Fixture::new("reader-version");
+    fixture.write(
+        "lab.ipynb",
+        b"{\"cells\": [{\"cell_type\": \"markdown\", \"source\": [\"# Lab\\n\", \"gradient text\"]}]}\n",
+    );
+    fixture.write("notes.md", b"# Notes\n\nestimator text\n");
+    fixture.write("page.html", b"<h1>Page</h1><p>web text</p>\n");
+    fixture.write("plain.txt", b"plain text\n");
+    fixture.write(
+        "slides/deck.qmd",
+        b"---\ntitle: Deck\n---\n\n## Slide\n\nslide text\n",
+    );
+    fixture.write("slides/lecture.pdf", &pdf_fixture());
+    fixture.write("week1.tex", b"\\section{Week one}\nlatex text\n");
+    drop(
+        crate::retrieval::initialize_index(
+            &fixture.index(),
+            Duration::from_secs(2),
+            &OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    rescan(&fixture);
+    let first = reader_stamps(&fixture.index());
+    assert_eq!(
+        first
+            .iter()
+            .map(|(path, version, current, _)| (path.as_str(), *version, *current))
+            .collect::<Vec<_>>(),
+        NAMES
+            .iter()
+            .map(|name| (
+                *name,
+                Some(if STRUCTURED.contains(name) { 2 } else { 1 }),
+                true
+            ))
+            .collect::<Vec<_>>()
+    );
+
+    rescan(&fixture);
+    assert_eq!(
+        reader_stamps(&fixture.index()),
+        first,
+        "a file read by the current reader is not read again"
+    );
+
+    let connection = Connection::open(fixture.index()).expect("open source index");
+    connection
+        .execute_batch(
+            "UPDATE source_manifest SET reader_version = NULL, reader_content_sha256 = NULL
+                 WHERE display_path IN ('notes.md', 'plain.txt', 'slides/lecture.pdf');
+             UPDATE source_manifest SET reader_version = 1
+                 WHERE display_path IN ('lab.ipynb', 'page.html');
+             UPDATE source_manifest SET reader_content_sha256 = content_sha256
+                 WHERE display_path IN ('lab.ipynb', 'page.html');
+             UPDATE source_manifest SET reader_content_sha256 = hex(zeroblob(32))
+                 WHERE display_path = 'slides/deck.qmd';
+             UPDATE source_manifest SET reader_version = 3 WHERE display_path = 'week1.tex';",
+        )
+        .expect("leave the stamps an older and a newer reader would leave");
+    drop(connection);
+    let before = reader_stamps(&fixture.index());
+    rescan(&fixture);
+    let after = reader_stamps(&fixture.index());
+    let reread = before
+        .iter()
+        .zip(&after)
+        .filter(|(old, new)| old.3 != new.3)
+        .map(|(_, new)| new.0.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(reread, ["lab.ipynb", "notes.md", "slides/deck.qmd"]);
+    assert_eq!(
+        after
+            .iter()
+            .map(|(path, version, current, _)| (path.as_str(), *version, *current))
+            .collect::<Vec<_>>(),
+        [
+            ("lab.ipynb", Some(2), true),
+            ("notes.md", Some(2), true),
+            ("page.html", Some(1), true),
+            ("plain.txt", None, false),
+            ("slides/deck.qmd", Some(2), true),
+            ("slides/lecture.pdf", None, false),
+            ("week1.tex", Some(3), true),
+        ]
+    );
+    let found = crate::retrieval::search::search_workspace_sources(
+        &fixture.root,
+        &fixture.index(),
+        Path::new(""),
+        &crate::retrieval::search::SourceSearchRequest {
+            query: "estimator".to_owned(),
+            path_prefix: None,
+            limit: 5,
+        },
+        budget(64),
+    )
+    .expect("search after the re-read");
+    assert_eq!(
+        found
+            .hits
+            .iter()
+            .map(|hit| (
+                hit.candidate.path.as_str(),
+                hit.candidate.structural_path.as_deref()
+            ))
+            .collect::<Vec<_>>(),
+        [("notes.md", Some("Notes"))]
+    );
+}
+
 fn finish_metadata_scan(fixture: &Fixture, budget: CoordinatorBudget) {
     for _ in 0..128 {
         coordinate_source_query(&fixture.root, &fixture.index(), Path::new(""), &[], budget)
