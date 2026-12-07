@@ -428,7 +428,12 @@ fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> (AnswerRecord, b
     if answer.kind == AnswerKind::Test {
         return (answer.clone(), false);
     }
-    let told = most_open(said.source, answer.source);
+    let unsent = said.sees_source && said.source.is_none();
+    let told = if unsent {
+        answer.source.filter(|state| *state != SourceState::Closed)
+    } else {
+        most_open(said.source, answer.source)
+    };
     let unsaid = told.is_none() && said.sees_source;
     let kept = AnswerRecord {
         confidence: if single {
