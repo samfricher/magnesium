@@ -205,9 +205,9 @@ fn active_policy_uses_descriptive_memory_without_retired_authority_gates() {
         "review_resolution",
         "model_reported",
         "end_sitting",
-        "without mandatory retesting",
-        "Stop retrieving once enough context",
-        "same operation and context",
+        "without requiring retesting",
+        "stop once you have enough",
+        "operation and context",
     ] {
         assert!(text.contains(required), "missing memory policy: {required}");
     }

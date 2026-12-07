@@ -91,7 +91,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
-    state_of(workspace, &conn, target.as_deref(), now_ms)
+    state_of(workspace, &conn, target.as_deref(), now_ms, false)
 }
 
 fn state_of(
@@ -99,10 +99,13 @@ fn state_of(
     conn: &rusqlite::Connection,
     target: Option<&str>,
     now_ms: i64,
+    checks_only: bool,
 ) -> Option<String> {
     let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(conn, view.as_ref(), target, now_ms, true);
-    lines.extend(adapt::sitting_lines(workspace, conn, target));
+    let mut lines = facts::state_lines(conn, view.as_ref(), target, now_ms, Some(checks_only));
+    if !checks_only {
+        lines.extend(adapt::sitting_lines(workspace, conn, target));
+    }
     lines.extend(open_task_words(workspace, conn));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -111,6 +114,7 @@ pub(crate) fn opening_facts(
     workspace: &Workspace,
     host: &HostContext,
     now_ms: i64,
+    checks_only: bool,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let thread = turn::thread_key(host);
@@ -139,7 +143,7 @@ pub(crate) fn opening_facts(
             _ => None,
         }
     });
-    state_of(workspace, &conn, target.as_deref(), now_ms)
+    state_of(workspace, &conn, target.as_deref(), now_ms, checks_only)
 }
 
 const TASK_WORDS: usize = 600;

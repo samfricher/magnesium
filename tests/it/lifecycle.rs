@@ -139,7 +139,8 @@ fn mcp_discards_oversized_frame_then_handles_queued_requests_and_shutdown() {
             "sources",
             "course_map",
             "turn",
-            "record"
+            "record",
+            "compute"
         ])
     );
     for id in 100..164 {

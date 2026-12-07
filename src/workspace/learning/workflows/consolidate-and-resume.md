@@ -1,23 +1,19 @@
 # Consolidate and resume
 
-Preserve the generating relationship, conditions, and next useful step. Distinguish explanations from demonstrated work.
+Keep checkpoints (`current_problem`, `working_diagnosis`, `next_action`, optional `plan_text`, `memory_refs`, `pending_task`) accurate; distinguish proposals, delivery, and help (skipped tasks ≠ failure).
 
-Checkpoint: current_problem, working_diagnosis, next_action, optional plan_text, memory_refs, pending_task. Distinguish proposal, observed delivery, and actual help. A planned task without a captured proposal stays in next_action/plan_text. Keep useful existing event-backed tasks when repairing a field; proposal alone does not establish delivery.
+On a new conversation, reload instructions and prepare memory. Explicitly `start` or `resume` the intended session (a valid native ticket works with either; `resume` keeps the session ID). Follow `next_call` on stale memory refs or `pending_evidence` before trusting old diagnoses; reading never binds or processes work.
 
-In a new conversation reload active instructions and prepare current memory; memory is independent of session choice. Explicitly start or resume the intended session; never guess which to mutate. A valid native ticket works with either transition. Resume retains the saved session ID. Read changed memories before reusing a diagnosis; do not submit known_revisions for absent text.
-
-Check pending_evidence even when memory revisions are unchanged: captured work may await interpretation. Page session_choices and inspect relevant pending events before treating a saved diagnosis as latest. Reading a session does not resume, bind, assess, or process it. Qualify context you cannot inspect. Before independent review withhold answer-bearing recap. Unknown delivery is not learner failure; do not repeat teaching solely because a checkpoint is older.
-
-When the learner is done for now, send end_sitting once and close in a line; the lesson stays open, and their next message in this conversation goes on with it, with no resume. “One more check then I'm done” permits that check and feedback, not another test. Declining review creates no failure observation or debt. Disclose a save limit once.
+When the learner stops for now, call `end_sitting` once and close in one line (the lesson stays open for their next message). Disclose save limits once.
 
 <!-- executable-recipe: end_sitting -->
 ```json
 {"schema":"learner-model/v2","action":"end_sitting"}
 ```
 
-## Pending raw chronology
+## Pending work and unbound capture
 
-pending_evidence counts are not assessments. Use pending_work for concise metadata, including earlier unbound input; follow the returned next_call unchanged. Read only relevant originals and retain origin, help, and uncertainty. Retrieval alone never processes work.
+Inspect `session_choices`, `pending_events`, and `pending_work` (`unbound_only: true`) as needed; read selected originals with `memory(read)`. Explicitly pass `selected_unbound_event_ids` on `start`/`resume` rather than pulling a backlog; `turn_ref` is context only.
 
 <!-- executable-recipe: pending_session_choices -->
 ```json
@@ -29,25 +25,19 @@ pending_evidence counts are not assessments. Use pending_work for concise metada
 {"schema":"learner-model/v2","action":"pending_events","session_id":"$PRIOR_SESSION_ID","limit":16}
 ```
 
-Read selected originals through memory(read); follow next_call for remaining refs:
-
 <!-- executable-recipe: pending_event_read -->
 ```json
 {"schema":"learner-model/v2","action":"read","refs":[{"kind":"event","id":"$PENDING_EVENT_ID"}]}
 ```
-
-## Assign unbound work deliberately
 
 <!-- executable-recipe: pending_unbound_work -->
 ```json
 {"schema":"learner-model/v2","action":"pending_work","unbound_only":true,"limit":16}
 ```
 
-Read relevant event refs first. start/resume associates new unbound capture or explicit selected_unbound_event_ids, never a thread backlog. Select a prior failed capture explicitly. turn_ref only references context; bound work retains its original lesson while supporting a new lesson's observations. Preserve host identity and capture time. Tutor delivery does not require a learner interpretation.
-
 ## Native resume
 
-Use the saved session and actual revision; keep exact ticket/text. Already captured input needs only turn_ref. Forks resume; use fails there. New input IDs exist only in returned captured_event_ids; never cite placeholders.
+Pass exact ticket/text and current revision (use `turn_ref` if already captured). Cite only returned `captured_event_ids`.
 
 <!-- executable-recipe: native_resume -->
 ```json

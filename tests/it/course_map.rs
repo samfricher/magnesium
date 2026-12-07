@@ -475,12 +475,12 @@ fn the_planning_guidance_covers_ideas_and_lets_the_planner_write_the_problem_wit
         assert!(!text.contains(gone), "still says: {gone}");
     }
     for kept in [
-        "A listed exercise is the first place to take a task from",
-        "It is not a thing that must itself be done",
-        "Write your own problem whenever it has more reach",
-        "first_task_not_top must be absent",
-        "a floor that every section in scope shares",
-        "the runtime starts you by itself when a block has run to twice its minutes",
+        "Prefer the instructor's listed exercises and past questions",
+        "stay on the map in reserve",
+        "author your own only for higher reach",
+        "first_task_not_top` must be absent",
+        "proportionally to section share",
+        "when the runtime starts you by itself",
     ] {
         assert!(text.contains(kept), "does not say: {kept}\n{text}");
     }

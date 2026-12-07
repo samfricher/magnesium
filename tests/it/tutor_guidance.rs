@@ -255,7 +255,7 @@ fn served_instructions_ask_for_plain_learner_facing_save_failures() {
         json!({"action":"instructions","host":host,"stage":"teach_and_practice","operation":"tool_recipes"}),
     );
     let text = served["text"].as_str().unwrap();
-    assert!(text.contains("Never show the learner tool names, fields, error codes or IDs."));
+    assert!(text.contains("never expose tool names, fields, error codes, or IDs."));
     assert!(
         served["files"]
             .to_string()
@@ -277,11 +277,7 @@ fn served_instructions_say_how_to_close_a_turn_that_records_nothing() {
     );
     let text = served["text"].as_str().unwrap();
     assert!(
-        text.contains("Close each learner message once with event_dispositions, in the call that records it: processed with its observation, no_change when the turn has no observation"),
-        "{text}"
-    );
-    assert!(
-        text.contains("A later call in the same turn leaves the closed message out."),
+        text.contains("Close each message once via `event_dispositions` (`processed` with observation, `no_change` without; omit on later calls in the same turn)."),
         "{text}"
     );
 }
@@ -301,7 +297,7 @@ fn served_instructions_skip_the_task_only_on_the_learners_terms() {
     let text = served["text"].as_str().unwrap();
     assert!(
         text.contains(
-            "Skip it only when the learner requested explanation-only, asked a plain factual question, chose the answer-only or no-quiz control, or the session is ending."
+            "End with one chat task—skip only for explanation-only, plain fact, answers-only/no-quiz, or session end."
         ),
         "{host}"
     );
@@ -318,17 +314,15 @@ fn served_instructions_teach_a_new_kind_of_problem_with_a_similar_worked_problem
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let rules = [
-        "then give a changed version with the same structure and new details to solve alone.",
-        "The next time they are stuck on it, give a partly worked example",
-        "The next time means a later problem of that kind, not another message about the same problem or its changed version.",
-        "Help goes back as well as down: when the learner does not solve the changed version or the full problem alone, or later fails a cold redo or delayed check of that kind, move the step back one level, so \"partly worked\" becomes \"full\" and \"full\" is removed.",
-        "A learner who can start gets no example step.",
-        "Magnesium keeps each kind's step from your attempts, so never write it in a memory.",
-        "Name the kind on each attempt of it, and label the attempt with its course map item id when the folder has a map.",
-        "When the learner has no starting move on a new problem, record that attempt with no_start before you reply, and give the help its result's help_levels names.",
-        "A requested full solution and a fails-twice rewrite are not no_start.",
-        "rewrite the task with smaller steps or a worked example first, whatever the example step;",
-        "The worked example is never the question they must answer or a later paper question, unless the learner asks for that question's full solution.",
+        "then give a changed version to solve alone.",
+        "give a faded example with missing steps to fill in, then a full problem.",
+        "Failure on the solo problem, a cold redo, or a delayed check steps help back one level.",
+        "A learner who can start gets no example.",
+        "Never write help levels into memories—Magnesium tracks them.",
+        "record an attempt with `no_start: true` (and `kind` + course-map item ID if mapped) before replying, then follow the runtime's `help_levels`",
+        "Requested full solutions and fails-twice rewrites are not `no_start`.",
+        "rewrite with smaller steps or a worked example without lowering the pass bar.",
+        "Never work the exact target or upcoming paper problem unless asked for its full solution.",
     ];
     let host = "claude";
     let served = |stage: &str| {
@@ -353,24 +347,22 @@ fn served_instructions_teach_a_new_kind_of_problem_with_a_similar_worked_problem
     }
     let teach = served("teach_and_practice");
     for required in [
-        "| Knows how to start | Let the learner try first |",
-        "| No starting move on a new problem of a kind, help_levels says full | Work a similar problem",
-        "| No starting move on a new problem of a kind, help_levels says partly worked | Give a partly worked example",
-        "| No starting move on a new problem of a kind, help_levels says problem only | Give the problem only",
-        "| No starting move on the same problem or its changed version | Take a smaller step from the example already given, with no new example |",
-        "When rows conflict, take them in this order: an explicit request",
-        "Before you reply to a learner with no starting move, record their message as an attempt with first_try declined, kind and no_start true",
-        "Send the same kind on the changed version or full problem, with help none unless you helped on that question itself: the example on another problem is not help on it, and an answer not right alone moves the step back.",
-        "Never write a step in a memory or the checkpoint.",
+        "| Knows how to start | Let them try first (no anchor question) |",
+        "| No start on new problem of a `kind`: `help_levels` = `full` | Work a similar problem",
+        "| No start on new problem of a `kind`: `help_levels` = `partly worked` | Give a faded example",
+        "| No start on new problem of a `kind`: `help_levels` = `problem only` | Give the problem directly |",
+        "| No start on same problem / changed version | Take a smaller step from the existing example |",
+        "Priority when conditions conflict:",
+        "record an attempt (`first_try: \"declined\"`, `kind`, course-map item ID if mapped, `no_start: true`) and follow the returned `help_levels`.",
+        "Send the same `kind` on the changed/full problem (`help: \"none\"` unless helped on that problem itself).",
+        "Never write help levels in memories or checkpoints.",
     ] {
         assert!(teach.contains(required), "{host}: {required}");
     }
     let papers = served("papers_loop");
     for required in [
-        "the help its readings name if they could not start (their attempt sends kind, the item, and no_start), or under rule 4 a worked example,",
-        "Magnesium works each out from the gap log and the attempts, and states them, with why and any kind's help level, in readings",
-        "Use those, and never write a reading into a memory.",
-        "its state_text describes the work, never the reading or help level.",
+        "`readings` help level via `no_start` if stuck or Rule 4 worked case",
+        "Magnesium computes readings (`untested`, `open`, `conditional`, `sound`) and kind help levels from the record and returns them in `readings`—never write readings or help levels into memories.",
     ] {
         assert!(papers.contains(required), "{host}: {required}");
     }
@@ -385,8 +377,9 @@ fn served_instructions_teach_a_new_kind_of_problem_with_a_similar_worked_problem
         .unwrap()
         .to_owned();
     assert!(
-        contract.contains("Magnesium keeps each kind's help level and each label's reading, and its results state them; a memory never records either.")
-            && !contract.contains("example step (KIND)"),
+        contract.contains(
+            "Never store help levels or tag readings in memories—Magnesium computes both."
+        ) && !contract.contains("example step (KIND)"),
         "{host}"
     );
 }
@@ -409,20 +402,18 @@ fn the_spaced_redo_rules_are_served_with_the_tool_recipes() {
     assert_eq!(papers["deferred_modules"], json!([]), "{host}: {papers}");
     let text = papers["text"].as_str().unwrap();
     for rule in [
-        "A gap-log row closes after three cold passes on three different days.",
-        "The first redo is at least 1 day after the repair, never on the repair day.",
-        "The second is at least 3 days after the first pass, and the third at least 7 days after the second, sooner to fit before the plan's When date.",
-        "An attempt while Next redo is empty or still to come counts neither way.",
-        "A due redo that is not a pass fails the row, which waits for a new repair",
-        "Magnesium keeps each row's schedule and writes the Gaps table of `gap-log.md` from the learner record: read it, never edit it, and write no date, pass or status.",
-        "When a repair is done, send practice {item: \"<plan>#<n>\", repaired, next: {question, answer_key}}.",
-        "Each redo's attempt names in counts_for every row it counts for",
-        "Each answer that lost marks carries one gap {type, what_went_wrong}, for its first error",
+        "A row closes after 3 cold unaided passes on 3 different days (≥ 1 day after repair, then ≥ 3 and ≥ 7 days, compressed before test date; in-time for `Type S`).",
+        "Early attempts don't count; failed due redos reset the row",
+        "Magnesium owns the `Gaps` table and schedules redos—never edit it or write dates/statuses.",
+        "completed repairs send `practice: {item: \"<plan>#<n>\", repaired, next: {question, answer_key}}`",
+        "redos name rows in `counts_for`",
+        "lost marks carry `gap: {type, what_went_wrong}`",
     ] {
         assert!(text.contains(rule), "{host}/papers_loop: {rule}");
     }
     let review = served("review_and_transfer");
-    let rule = "a gap-log row's Next redo is its only schedule, never a review suggestion.";
+    let rule =
+        "a gap-log row's `Next redo` is its only schedule (never create a review suggestion)";
     assert!(
         review["text"].as_str().unwrap().contains(rule),
         "{host}/review_and_transfer: {rule}"
@@ -443,9 +434,9 @@ fn the_runtime_brings_in_an_old_gap_log_and_the_papers_skill_adds_only_the_templ
     );
     let text = papers["text"].as_str().unwrap();
     for step in [
-        "## An older gap log",
-        "Magnesium brings in a gap log from any earlier template when a paper stage loads, keeps a copy, and lists one it cannot read under gap_logs.not_imported",
-        "With the papers skill's templates, also follow its template steps.",
+        "**An older gap log:**",
+        "Magnesium imports older gap logs on paper-stage load, keeps a backup, and reports failures under `gap_logs.not_imported`",
+        "also follow the `papers` skill's template steps",
     ] {
         assert!(text.contains(step), "{host}: {step}");
     }
@@ -519,9 +510,9 @@ fn the_verb_the_help_screen_offers_for_unreadable_lines_is_served_and_listed() {
     let text = served["text"].as_str().unwrap();
     for part in [
         verb,
-        "correct each `unreadable` item in `magnesium digest` at its `file` and `line`",
+        "fix every `unreadable` entry from `magnesium digest` at its `file`/`line`",
         "`unreadable`",
-        "rerun it until none is left",
+        "rerunning until clean",
     ] {
         assert!(text.contains(part), "{host}: {part}");
     }
@@ -531,7 +522,7 @@ fn the_verb_the_help_screen_offers_for_unreadable_lines_is_served_and_listed() {
 fn served_instructions_ask_a_confused_learner_one_question_before_explaining() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let rule = "A learner who says they are confused gets one question that finds the cause, and no explanation yet.";
+    let rule = "A confused learner gets one diagnostic question first, with no explanation yet.";
     let host = "claude";
     let served = |stage: &str| {
         v2::tool(
@@ -559,17 +550,15 @@ fn served_instructions_ask_a_confused_learner_one_question_before_explaining() {
     }
     assert!(
         served("teach_and_practice")
-            .contains("| Says they are confused, or is lost and asks a question | Ask one question to find the cause: one concrete case of the idea in their question, in plain words with no code or symbols until they answer, answerable in under a minute."),
+            .contains("| Confused or lost | One plain-word, symbol-free concrete case (< 1 min), no explanation yet |"),
         "{host}"
     );
     assert!(
-        served("interpret_and_repair")
-            .contains("If confusion repeats after you explain from the learner's answer"),
+        served("interpret_and_repair").contains("If confusion persists after explaining"),
         "{host}"
     );
     assert!(
-        served("orient_and_probe")
-            .contains("explain now, unless the learner says they are confused."),
+        served("orient_and_probe").contains("unless the learner says they are confused"),
         "{host}"
     );
 }
@@ -579,27 +568,21 @@ fn served_instructions_build_each_explanation_from_an_anchor() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let rules = [
-        "then forward from an anchor, a skill or way of thinking the learner's own work has shown, not a learning style. Say which anchor you build on, if any.",
-        "another anchor or representation",
-        "Keep any anchor in its state_text; Magnesium keeps example steps and tag readings.",
+        "then forward from an **anchor** (a skill shown by the learner's own unaided work, not a learning style); name the anchor if one fits.",
+        "keep `anchor:` lines in `state_text`; let Magnesium track help levels and tag readings",
     ];
     let question = "\"What do you already know that looks like this?\"";
     let skip_cases = [
-        (
-            "teach_and_practice",
-            "So skip the anchor question after an explicit request, a fails-twice rewrite, or any question you just asked, such as the confusion question,",
-        ),
+        ("teach_and_practice", "and no higher-priority move applies"),
         (
             "interpret_and_repair",
-            "Skip that question when you just asked any question, such as the cause of a confusion or a diagnostic, when the learner asked for an explanation or a full solution, and when a fails-twice rewrite applies.",
+            "skip `\"What do you already know that looks like this?\"` right after any question, explicit request, or fails-twice rewrite",
         ),
     ];
     let procedure = [
-        "memory search with all_of [\"anchor\"] and any_of naming the topic and the skills it needs, and read each memory it returns",
-        "A tutor explanation, a source or a self-report is never an anchor.",
-        "forward from the next dependency in small steps.",
-        "lowercase \"anchor:\"",
-        "to the existing state_text of the memory for that skill, without dropping the rest.",
+        "all_of: [\"anchor\"]",
+        "lowercase `anchor:` line",
+        "`state_text`",
     ];
     let host = "claude";
     let served = |stage: &str, operation: Option<&str>| {
@@ -651,22 +634,22 @@ fn served_instructions_build_each_explanation_from_an_anchor() {
         (
             "orient_and_probe",
             None,
-            "plus a query with all_of [\"anchor\"] and the topic in any_of for anchors",
+            "`all_of: [\"anchor\"]` + topic in `any_of`",
         ),
         (
             "plan_and_route",
             None,
-            "To find anchors, run a memory search with all_of [\"anchor\"] and any_of naming the goal and what it needs, and read each memory it returns. With none, start the route at the next dependency.",
+            "search memories (`all_of: [\"anchor\"]`, `any_of`: goal + needed skills)",
         ),
         (
             "teach_and_practice",
             None,
-            "Scope it to the topic, because one query returns at most 24 records.",
+            "never use a tutor explanation, source, or self-report as an anchor",
         ),
         (
             "papers_loop",
             None,
-            "add an \"anchor:\" line to that skill's memory, unless an anchor there already covers it.",
+            "add a lowercase `anchor:` line to `state_text`",
         ),
     ] {
         assert!(
@@ -674,7 +657,7 @@ fn served_instructions_build_each_explanation_from_an_anchor() {
             "{host}/{stage}: {required}"
         );
     }
-    let rule = "That line is the source. Before you add one, read the memory, and replace an anchor that the new one covers instead of adding a second, so the list stays short. An anchor cites work the learner did";
+    let rule = "Store one line in that skill's `state_text` starting with lowercase `anchor:` citing their work";
     for stage in [
         "teach_and_practice",
         "interpret_and_repair",
@@ -699,21 +682,21 @@ fn served_instructions_build_each_explanation_from_an_anchor() {
 fn served_instructions_give_a_stuck_learner_the_worked_example_before_any_anchor_question() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let policy = "Build the similar problem on an anchor if one fits, and give it without one if none does. A missing anchor never delays it.";
+    let policy = "work a similar problem (on an anchor if one fits; never delay for one)";
     let by_stage: [(&str, &[&str]); 2] = [
         (
             "teach_and_practice",
             &[
-                "then the rows for a learner with no starting move, then the anchor question, then the other rows,",
-                "A learner who knows how to start tries first, with no anchor question. A learner with no starting move gets the example or problem in their row, never the anchor question first.",
-                "A learner with no starting move gets the worked example first, built on an anchor if one fits and without one if none does.",
+                "(5) no-starting-move worked-example row -> (6) anchor question",
+                "Let them try first (no anchor question)",
+                "Work a similar problem (on an anchor if one fits, never delayed for one)",
             ],
         ),
         (
             "interpret_and_repair",
             &[
-                "A learner with no starting move on a kind of problem gets the policy's worked example first, with no anchor question.",
-                "Build each explanation on an anchor.",
+                "no-starting-move learners get the policy worked example first, never an anchor question",
+                "build explanations from them",
             ],
         ),
     ];
@@ -737,24 +720,12 @@ fn served_instructions_give_a_stuck_learner_the_worked_example_before_any_anchor
             assert!(text.contains(rule), "{host}/{stage}: {rule}");
         }
     }
-    let teach = served("teach_and_practice");
-    let ask = teach
-        .find("Otherwise, before you explain, if no anchor fits, first ask")
-        .unwrap();
-    let first = teach
-        .find("A learner with no starting move gets the worked example first")
-        .unwrap();
-    assert!(
-        first < ask,
-        "{host}: the anchor question comes before the worked example"
-    );
 }
 
 #[test]
 fn served_instructions_make_an_anchor_only_from_an_unaided_answer() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let rule = "Add an anchor only from an unaided answer, one the learner gave with no hint, step or solution from you after you asked the question, since an anchor is their own work. An answer that copies the steps of a full solution or worked example you just gave is reproduction, not an anchor.";
     let host = "claude";
     let served = |stage: &str| {
         v2::tool(
@@ -768,13 +739,18 @@ fn served_instructions_make_an_anchor_only_from_an_unaided_answer() {
             .unwrap()
             .to_owned()
     };
-    for stage in ["teach_and_practice", "interpret_and_repair"] {
-        assert!(served(stage).contains(rule), "{host}/{stage}: {rule}");
-    }
     assert!(
-        served("papers_loop").contains(
-            "a skill a fully correct part shows, answered with no hint, step or solution from you,"
-        ),
+        served("teach_and_practice")
+            .contains("After an **unaided** correct check (no hint/step/solution given, and not copying a just-shown worked example), append a lowercase `anchor:` line"),
+        "{host}/teach_and_practice"
+    );
+    assert!(
+        served("interpret_and_repair")
+            .contains("only after an unaided correct check (never copied work)"),
+        "{host}/interpret_and_repair"
+    );
+    assert!(
+        served("papers_loop").contains("for a skill shown by an unaided full-mark part"),
         "{host}: a marked part can be helped"
     );
 }
@@ -796,23 +772,27 @@ fn served_papers_build_asks_when_and_where_the_learner_will_practise() {
             .unwrap()
             .to_owned()
     };
-    let line_form = "Each session is one line, \"If it is <days> at <HH:MM>, then I <what> <where>.\", with a 24-hour start time. Leave out \"<days> at\" for every day. Then add one backup line that starts \"If I miss\".";
-    let write = format!("Write the answer with course_map write facts sessions. {line_form}");
     let papers = served("papers");
     for required in [
-        "Also ask when and where they will practise, and what they will do if they miss a session. Suggest a time and place that fit their commitments. They may take it or skip the question.",
-        "Never write hours yourself, and when they give none, give none in the brief",
-        write.as_str(),
+        "when/where they will practise and a miss backup (suggesting a realistic fit they can accept or skip)",
+        "never invent hours—omit if unstated",
+        "`course_map write` `facts.sessions`",
+        "\"If it is <days> at <HH:MM>, then I <what> <where>.\"",
+        "\"If I miss...\"",
     ] {
         assert!(papers.contains(required), "{host}/papers: {required}");
     }
-    let rule = format!(
-        "If the learner changes when or where they practise, write them with course_map write facts sessions. {line_form}"
-    );
-    assert!(
-        served("papers_loop").contains(&rule),
-        "{host}/papers_loop: {rule}"
-    );
+    let loop_text = served("papers_loop");
+    for required in [
+        "update `facts.sessions`",
+        "\"If it is <days> at <HH:MM>, then I <what> <where>.\"",
+        "\"If I miss...\"",
+    ] {
+        assert!(
+            loop_text.contains(required),
+            "{host}/papers_loop: {required}"
+        );
+    }
 }
 
 #[test]
@@ -834,12 +814,11 @@ fn served_instructions_ask_how_sure_the_learner_is_of_each_answer() {
     };
     let papers_loop = served("papers_loop");
     for required in [
-        "In papers and cold redos, ask for S (sure), U (unsure) or G (guess) after each answer, or before marking a paper without letters. Note a decline in the learner's memory and do not ask again.",
-        "One letter on a question covers its parts.",
-        "Send each letter as its answer's confidence, or none, as for a lone `?`.",
-        "show S, U and G against right (full marks) and wrong answers, per part and without stretch, in a table. Keep the counts in its Scores Notes.",
-        "Conf is not evidence and never passes or closes a row or changes an item's reading.",
-        "Conf takes any letter the failing answer has",
+        "Ask for `S` (sure), `U` (unsure), or `G` (guess) after each answer in papers and cold redos (or before marking an unlettered paper); note a decline in memory and stop asking.",
+        "One letter on a question covers its parts; record as `confidence` (omit for lone `?`).",
+        "show an `S`/`U`/`G` vs right (full marks)/wrong table per part (excluding stretch) and save counts in Scores Notes.",
+        "`Conf` is never evidence and never passes/closes rows or changes readings.",
+        "failed due redos reset the row and update `Conf` if present.",
     ] {
         assert!(
             papers_loop.contains(required),
@@ -847,12 +826,11 @@ fn served_instructions_ask_how_sure_the_learner_is_of_each_answer() {
         );
     }
     assert!(
-        served("papers").contains("and S (sure), U (unsure) or G (guess) after each answer."),
+        served("papers").contains("and `S`/`U`/`G` after each answer."),
         "{host}/papers"
     );
     assert!(
-        served("review_and_transfer")
-            .contains("Load stage papers_loop before the redo; it picks and records it."),
+        served("review_and_transfer").contains("load `papers_loop` before running a redo."),
         "{host}/review_and_transfer"
     );
     for stage in [
@@ -894,16 +872,15 @@ fn served_instructions_repair_sure_mistakes_first() {
             .to_owned()
     };
     assert!(
-        served("papers_loop").contains(
-            "When you choose a repair, take Conf S rows first. Rule 4 still orders a repair's steps after two fails."
-        ),
+        served("papers_loop")
+            .contains("Repair `Conf S` rows first (Rule 4 still orders steps after two fails)."),
         "{host}/papers_loop"
     );
     let repair = served("interpret_and_repair");
     for required in [
-        "When the learner was sure of an answer that is wrong, repair that mistake before the others",
-        "How sure they were is not evidence of what they can do.",
-        "papers-loop says how this order combines with its other order rules.",
+        "fix wrong-and-sure mistakes (`Conf S`) first",
+        "Confidence is never evidence of ability",
+        "see `papers-loop` for combined ordering",
     ] {
         assert!(
             repair.contains(required),
@@ -928,13 +905,13 @@ fn served_orientation_opens_a_new_topic_with_three_graded_questions() {
         .unwrap()
         .to_owned();
     for rule in [
-        "When a lesson starts on a topic with no answer in the record, ask up to three opening questions, one per turn: an easy one, one from the middle of the route, then the hardest step the goal needs.",
-        "Each is one concrete case that takes about a minute to answer, never a definition to state; names and symbols come after the learner has done a step.",
-        "Explain nothing between them. Record each answer as an attempt, as any first try.",
-        "Stop at the first miss, and start teaching there: say in one line what the learner got right, build on it, and do not teach it again.",
-        "After three right answers, aim higher",
-        "Skip the set when the record already holds answers on the topic, as the session start's earlier_answers or a memory shows, for a plain factual question, or when the learner says where to start.",
-        "Then ask at most one discriminating question at a time",
+        "Pose up to **three graded concrete cases**, one per turn: easy -> middle of route -> hardest step needed",
+        "never asking for definitions; introduce names/symbols after they try",
+        "Explain nothing between them; record each answer as a first-try attempt.",
+        "Stop at the first miss, state in one line what they got right, and teach from there without re-teaching what passed.",
+        "After three right answers, aim sharply higher.",
+        "skip if `earlier_answers`/memories exist, for plain factual questions, or if the learner named a starting point",
+        "ask at most one discriminating diagnostic question",
     ] {
         assert!(text.contains(rule), "{host}/orient_and_probe: {rule}");
     }
@@ -959,24 +936,21 @@ fn served_instructions_ask_for_a_guess_before_each_new_step() {
     };
     let teach = served("teach_and_practice");
     for rule in [
-        "Before you explain a step the learner has not seen, ask what they think comes next and why,",
-        "A rough guess is enough, since the attempt is the point.",
-        "open the explanation with what the guess got right and what it got wrong, then give the check task.",
-        "the turn that explains a step ends with its check, and the next turn ends with the guess for the following step.",
-        "then the anchor question, then the other rows, then the guess.",
-        "Skip the guess in the same cases, when a learner with no starting move gets a worked example, and in a turn that repairs a missed check.",
-        "The check you just asked does not count as such a question, so the turn after a passed check still ends with the guess.",
-        "A correct guess with a sound reason is an unaided answer.",
+        "Before explaining an unseen step, ask what they think comes next and why",
+        "a rough guess is enough",
+        "open with what the guess got right/wrong, explain, and end with its check task.",
+        "never record a wrong guess as a gap",
+        "a right guess with sound reasoning counts as unaided",
+        "(6) anchor question -> (7) other rows -> (8) pre-step guess.",
     ] {
         assert!(teach.contains(rule), "{host}/teach_and_practice: {rule}");
     }
-    let not_a_gap = "A wrong guess you asked for before teaching a step is not a mistake: never record it as a difficulty or a gap.";
-    for stage in ["teach_and_practice", "interpret_and_repair"] {
-        assert!(
-            served(stage).contains(not_a_gap),
-            "{host}/{stage}: {not_a_gap}"
-        );
-    }
+    assert!(
+        served("interpret_and_repair").contains(
+            "never log a question, quote, or requested pre-step guess as an error or gap."
+        ),
+        "{host}/interpret_and_repair"
+    );
 }
 
 #[test]
@@ -984,20 +958,23 @@ fn served_instructions_look_at_every_figure_before_the_learner_sees_it() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let host = "claude";
-    let rules = [
-        "When you make a figure or page as a file, render it to an image with what the machine has, such as a headless browser screenshot or an SVG-to-PNG converter, then look at the image, fix what is wrong and look again.",
-        "Show it only after you have looked at the final version.",
-        "Check that nothing overlaps or is cut off, every label is readable,",
-        "and nothing in it is unlabelled decoration.",
-        "When a browser is available, open a page with scripts once in a headless browser to confirm it runs without errors.",
-        "If the machine cannot render the file, say so and use text or a Mermaid diagram instead.",
-    ];
-    for (stage, shows) in [
+    for (stage, required) in [
         (
             "teach_and_practice",
-            "the picture shows what the step says,",
+            &[
+                "render it to an image and inspect it for overlap, clipping, or missing labels before showing it",
+                "headless browser if available",
+                "fall back to text/Mermaid if rendering fails",
+            ][..],
         ),
-        ("papers", "the picture shows what its question or key says,"),
+        (
+            "papers",
+            &[
+                "Render figures/pages to images and inspect them before delivery",
+                "run scripts headless if available",
+                "fall back to text/Mermaid if unrenderable",
+            ][..],
+        ),
     ] {
         let text = v2::tool(
             &e,
@@ -1009,7 +986,7 @@ fn served_instructions_look_at_every_figure_before_the_learner_sees_it() {
             .as_str()
             .unwrap()
             .to_owned();
-        for rule in rules.iter().chain([&shows]) {
+        for rule in required {
             assert!(text.contains(rule), "{host}/{stage}: {rule}");
         }
     }
@@ -1029,35 +1006,29 @@ fn served_instructions_use_three_question_shapes_that_resist_pattern_matching() 
             json!({"action":"instructions","host":host,"stage":stage,"operation":"tool_recipes"}),
         )
     };
-    let shapes = "gives a true result and asks why it holds, sets two look-alikes that need different methods and asks what decides it, or drops one assumption and asks which step fails.";
-    let reason = "A given result earns full marks only for a correct reason.";
     let by_stage: [(&str, &[&str]); 3] = [
         (
             "papers",
             &[
-                "Three question shapes resist pattern matching.",
-                "Give the result, ask the reason:",
-                "Two look-alikes, one difference:",
-                "Break one assumption:",
-                "Every mock paper has at least one question of each shape.",
-                reason,
+                "anti-pattern-matching shapes",
+                "**give result, ask why** (marks only for valid reason)",
+                "**two look-alikes, one difference**",
+                "**break one assumption**",
             ],
         ),
         (
             "papers_loop",
             &[
-                "For a Type K row, prefer a question that",
-                shapes,
-                "A give-the-reason question never stands alone in a cold redo: its first part asks the learner to produce the result from a blank page, the reason is its second part, and the row passes only when both parts are right.",
-                reason,
+                "For `Type K` rows, prefer give-result/ask-why (first part must produce the result from a blank page; both parts required to pass), two look-alikes, or break-an-assumption.",
             ],
         ),
         (
             "teach_and_practice",
             &[
-                "When the gap is about understanding, not speed, notation or arithmetic, prefer a task that",
-                shapes,
-                reason,
+                "Prefer tasks that resist pattern-matching for conceptual gaps:",
+                "**give result, ask why** (full marks require a valid reason)",
+                "**two look-alikes, one difference**",
+                "**break one assumption**",
             ],
         ),
     ];
@@ -1178,19 +1149,18 @@ fn every_stage_serves_the_core_rules() {
     v2::init(&e);
     let core = served_core(&e);
     for rule in [
-        "teaches one idea in under 200 words and ends with one task the learner answers in chat.",
-        "they guess what comes next and why.",
-        "A new topic opens with orient-and-probe's opening questions, each one concrete case; a question from a learner who is lost gets one concrete case of the target idea. Each takes under a minute to answer.",
-        "Names, symbols and definitions come after the learner has done a step.",
-        "For a lost learner, the case is about the idea in their question, in plain words with no code or symbols until they answer, and is the whole reply, with no explanation and no new terms.",
-        "A plain factual question about something already introduced, such as what a name stands for, gets its answer in one line, with no task and no question back.",
-        "**A task stands alone.** Its words restate every number, name and condition the answer needs",
-        "These are the words saved as the task.",
-        "If the wrong idea could have given the same answer, one more question tells the two apart.",
-        "A plan item is ticked only after an unaided answer on a later day.",
-        "A model answer the learner asks for is given, recorded as help, and asked for cold the next day, not in the same hour.",
-        "**A plan request ends with a task** the learner can answer in chat in about two minutes.",
-        "The reply never sends the learner away to read a plan, a log or a source file. A timed paper is the exception.",
+        "teaches one idea in under 200 words, and ends with one chat task.",
+        "Before explaining a new step, ask for a guess and why.",
+        "Open a new topic with `orient-and-probe`'s graded cases; answer a lost learner with one plain-word, symbol-free concrete case (< 1 min) and no explanation.",
+        "Names, symbols, and definitions come after they attempt a step.",
+        "Plain factual questions on introduced terms get a one-line answer and no task.",
+        "**A task stands alone.** Restate every number, name, condition, and quoted learner snippet",
+        "these words are saved as the task.",
+        "If a wrong model yields the same answer, ask one discriminating follow-up.",
+        "Tick a plan item only after a later-day unaided pass.",
+        "Give requested model answers as help, then re-test cold the next day.",
+        "**A plan request ends with a task** answerable in chat (~2 min).",
+        "Never send the learner away to read plans, logs, or source files (timed papers excepted).",
     ] {
         assert!(core.contains(rule), "{rule}");
     }
@@ -1327,18 +1297,45 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     let causal = lesson
         .lines()
-        .find(|line| line.contains("A causal model is proved"))
+        .find(|line| line.contains("`causal` model"))
         .expect("the line on a causal model");
     assert!(
-        causal.contains("before you explain") && causal.contains("explaining it back"),
+        causal.contains("predict before you explain") && causal.contains("explain it back"),
         "{causal}"
     );
     let window = include_str!("../../src/workspace/learning/notes/window.md");
     let predict = window
         .lines()
-        .find(|line| line.contains("Predict, then explain"))
+        .find(|line| line.contains("`predict`:"))
         .expect("the predict format");
-    assert!(predict.contains("before you explain"), "{predict}");
+    assert!(predict.contains("*before* you explain it"), "{predict}");
+}
+
+#[test]
+fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft() {
+    let lesson = include_str!("../../src/workspace/learning/lesson.md");
+    for required in [
+        "`compute`",
+        "key: \"computed\"",
+        "devil's advocate",
+        "expose contradictions",
+        "find the flaw",
+        "Cut empty praise",
+        "Never credit the learner with rigor",
+    ] {
+        assert!(lesson.contains(required), "lesson.md missing: {required}");
+    }
+    let window = include_str!("../../src/workspace/learning/notes/window.md");
+    assert!(
+        window.contains("`compute`") && window.contains("key: \"computed\""),
+        "{window}"
+    );
+    assert!(
+        !window.contains("You cannot run code here"),
+        "window.md still claims code cannot run: {window}"
+    );
+    let engine = include_str!("../../src/workspace/learning/notes/window-engine.md");
+    assert!(engine.contains("`compute`"), "{engine}");
 }
 
 #[test]

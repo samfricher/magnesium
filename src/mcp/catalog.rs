@@ -10,9 +10,9 @@ pub(crate) const CANONICAL_OPERATIONS: [&str; 6] = [
     "sources",
     "course_map",
 ];
-pub(crate) const RECORD_TOOLS: [&str; 2] = ["turn", "record"];
+pub(crate) const RECORD_TOOLS: [&str; 3] = ["turn", "record", "compute"];
 pub(crate) const UNLISTED: [&str; 1] = ["memory"];
-pub(crate) const CALLABLE_OPERATIONS: [&str; 8] = [
+pub(crate) const CALLABLE_OPERATIONS: [&str; 9] = [
     "context",
     "memory",
     "learning_step",
@@ -21,6 +21,7 @@ pub(crate) const CALLABLE_OPERATIONS: [&str; 8] = [
     "course_map",
     "turn",
     "record",
+    "compute",
 ];
 pub(crate) const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
@@ -71,6 +72,10 @@ fn tool_for(name: &str) -> Option<Tool> {
         "record" => (
             "Look up what happened before, in the learner's own words and yours. search finds messages and notes by words (all of them must appear); read gives a run of messages from an event id, or the latest; query runs one read-only SQL SELECT over the record (tables turns, touches, tasks, task_items, answers, answer_items, corrections, disputes, notes, choices, wishes under record., and learning_events for the verbatim log). Use it when the facts turn gives you are not enough: what they said about a topic, how an earlier answer went, what was set last time.",
             generated_schema::<crate::record::RecordRequest>(),
+        ),
+        "compute" => (
+            "Run a short Python 3 snippet in an isolated scratch environment (5 s limit, no network, no workspace access) to compute or verify numeric, symbolic, or algorithmic answer keys and check learner answers deterministically. Print the result to stdout, then mark keys verified this way with key \"computed\".",
+            generated_schema::<crate::compute::ComputeRequest>(),
         ),
         _ => return None,
     };

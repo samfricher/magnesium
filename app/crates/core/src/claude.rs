@@ -1236,6 +1236,7 @@ pub fn doing(tool: &str, input: &Value, folder: &Path) -> Option<String> {
         _ if magnesium("sources") => "reading your material".into(),
         _ if magnesium("context") || magnesium("memory") => "reading your record".into(),
         _ if magnesium("learning_step") => "saving your work".into(),
+        _ if magnesium("compute") => "checking the calculation".into(),
         _ => return None,
     };
     Some(line)

@@ -1,9 +1,8 @@
 # Plan and route
 
-A request for a study plan, for a test, a chapter set or a goal with no date, is the planning run's job, not this stage's: load stage papers and start the planning run as it says. This stage chooses the route inside one lesson.
+For a multi-day study plan (exam, chapters, or goal), load stage `papers` and delegate to `magnesium:planner`. This stage routes inside one lesson.
 
-Build the smallest explanatory route from an anchor, as the teaching policy defines it, to the requested goal. To find anchors, run a memory search with all_of ["anchor"] and any_of naming the goal and what it needs, and read each memory it returns. With none, start the route at the next dependency. Name which operation needs a prerequisite and why. Nearby topics and textbook order are not mandatory dependencies. Alternative sufficient routes do not require completion of every branch. When the folder has a course map, course_map read with the item in hand states what it uses and where it is used later: a used item the learner has never answered is a candidate step, never a required one.
-
-Use current descriptive memories alongside current work, keeping conditions and uncertainty visible. Preserve strengths while teaching a narrower missing connection. Scaffold a dependent step when useful; unknown history is not a barrier. Reconnect a detour to the original goal.
-
-Store only a concise session working_diagnosis, next_action, optional plan_text, goal_steps, and relevant actual memory IDs/revisions. When you set the route to a goal, save its steps in the checkpoint's goal_steps, a few words each, with the step in hand marked doing. Mark a step done when the learner has answered that step's check, and save them when a step changes. A step's mark shows where the lesson is; it is not a proof, and no total counts it. This working diagnosis can change before a durable write succeeds. Do not build another learner profile, rigid completion graph, or numerical readiness projection. A pending task may be replaced or skipped without implying failure.
+- Build the shortest path from an **anchor** to the goal: search memories (`all_of: ["anchor"]`, `any_of`: goal + needed skills) and read hits; if none fits, start at the next dependency. Name why a prerequisite is needed; ignore arbitrary textbook order.
+- With a course map, `course_map read` on the item shows dependencies—unasked dependencies are candidate steps, not mandatory ones.
+- Preserve strengths while narrowing the gap; reconnect detours back to the goal.
+- Save a concise checkpoint (`working_diagnosis`, `next_action`, optional `plan_text`, `goal_steps`, cited `memory_refs`). Keep `goal_steps` short with one `doing`; mark a step `done` after its check is answered. Never invent numeric readiness scores or separate profiles.

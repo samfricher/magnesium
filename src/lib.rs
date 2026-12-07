@@ -4,6 +4,7 @@ mod adapter;
 mod attempts;
 mod cli;
 mod closing;
+mod compute;
 mod course_map;
 mod diagnostics;
 mod digest;

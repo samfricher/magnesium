@@ -669,6 +669,11 @@ fn dispatch_inner(
             })?;
         return crate::record::handle_record(cwd, request);
     }
+    if operation == "compute" {
+        let request: crate::compute::ComputeRequest = serde_json::from_value(request)
+            .map_err(|e| format!("{e}. compute takes {{\"code\": \"<python 3 snippet>\"}}"))?;
+        return crate::compute::handle(request);
+    }
     if operation == "sources" {
         return handle_sources(
             cwd,
@@ -1011,6 +1016,7 @@ pub(crate) fn host_user_prompt_submit(
     if !crate::sittings::facts_before_reply() {
         return Ok(notice);
     }
+    let checks_only = crate::just_checks::asked_in_words(text);
     let facts = Workspace::discover(cwd)
         .ok()
         .flatten()
@@ -1019,6 +1025,7 @@ pub(crate) fn host_user_prompt_submit(
                 &workspace,
                 &host_context(host),
                 crate::learner::store::now_ms(),
+                checks_only,
             )
         });
     Ok(match (notice, facts) {

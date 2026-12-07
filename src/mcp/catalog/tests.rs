@@ -210,7 +210,8 @@ fn every_surface_is_offered_the_same_tools() {
             "sources",
             "course_map",
             "turn",
-            "record"
+            "record",
+            "compute"
         ]
         .map(String::from)
         .to_vec()

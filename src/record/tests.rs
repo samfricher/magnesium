@@ -253,7 +253,7 @@ fn with_no_course_map_the_tutor_names_items_itself() {
     assert!(check(Some(&empty)).is_ok());
     assert!(check(Some(&mapped)).is_err());
     let conn = store::in_memory().unwrap();
-    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon(), true);
+    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon(), Some(false));
     assert!(lines.iter().any(|line| line == super::facts::OWN_IDS));
 }
 
@@ -2139,7 +2139,7 @@ fn a_sittings_first_turn_lists_the_latest_twenty_misses_newest_first_with_a_coun
         noon() + 32 * MINUTE,
     );
     let now = noon() + DAY;
-    let lines = super::facts::state_lines(&conn, None, None, now, true);
+    let lines = super::facts::state_lines(&conn, None, None, now, Some(false));
     let at = lines
         .iter()
         .position(|line| line.starts_with("Latest misses"))
