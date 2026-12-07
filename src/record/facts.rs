@@ -568,7 +568,7 @@ pub(crate) fn state_lines(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
-    with_schedule: bool,
+    schedule: Option<bool>,
 ) -> Vec<String> {
     let since = sitting_start(conn, now_ms);
     let mut lines = Vec::new();
@@ -611,9 +611,14 @@ pub(crate) fn state_lines(
             lines.push(format!("- {item}: {facts}"));
         }
     }
-    if with_schedule {
+    if let Some(checks_only) = schedule {
         lines.extend(super::schedule::sitting_lines(
-            conn, view, target, since, now_ms, false,
+            conn,
+            view,
+            target,
+            since,
+            now_ms,
+            checks_only,
         ));
     }
     lines.extend(latest_misses(conn, view, now_ms));
@@ -854,7 +859,7 @@ pub(crate) fn result(
             view,
             committed.target.as_deref(),
             now_ms,
-            !just_checks,
+            (!just_checks).then_some(false),
         ));
     }
     out

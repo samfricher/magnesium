@@ -575,15 +575,16 @@ fn served_instructions_ask_for_an_attempt_and_open_each_sitting_with_what_is_due
                 .unwrap()
                 .to_owned()
         };
-        let review = served("review_and_transfer");
+        let lesson = served("lesson");
         for text in [
-            "with an attempt carrying the mark of every first try at a task you set, \"I don't know\" (declined, not wrong) and a right answer after a hint included (a guess gets none)",
-            "Most answers are ordinary: send only the observation and its attempt.",
-            "Each sitting opens with what is due: the runtime's sitting opener lists the quick checks and paper redos.",
-            "A decline is free and is recorded as the learner's; a no-quiz preference, refusal, skip or pause wins.",
+            "Honest marking.",
+            "Turn 1 lists due checks",
+            "Learner controls win immediately.",
+            "end_sitting",
+            "just_checks",
         ] {
-            assert!(review.contains(text), "{host}: {text}");
+            assert!(lesson.contains(text), "{host}: {text}");
         }
-        assert!(!review.contains("An overdue item is a suggestion, not an obligation."));
+        assert!(!lesson.contains("An overdue item is a suggestion, not an obligation."));
     }
 }

@@ -1,11 +1,11 @@
-const ORCHESTRATOR: &str = include_str!("../workspace/learning/MAGNESIUM.md");
-const HEADING: &str = "## Core rules\n\n";
+const LESSON: &str = include_str!("../workspace/learning/lesson.md");
+const HEADING: &str = "## How to teach, and why\n\n";
 
 pub(crate) fn text() -> &'static str {
-    let start = ORCHESTRATOR
+    let start = LESSON
         .find(HEADING)
-        .expect("MAGNESIUM.md has a core rules section");
-    let section = &ORCHESTRATOR[start..];
+        .expect("lesson.md has a teaching rules section");
+    let section = &LESSON[start..];
     let end = section[HEADING.len()..]
         .find("\n## ")
         .map_or(section.len(), |offset| offset + HEADING.len());
@@ -15,17 +15,21 @@ pub(crate) fn text() -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_core_is_one_section_of_the_served_orchestrator() {
+    fn the_core_is_one_section_of_the_served_lesson() {
         let core = super::text();
-        assert!(core.starts_with("## Core rules\n\n"), "{core}");
-        assert!(!core["## Core rules".len()..].contains("\n## "), "{core}");
+        assert!(core.starts_with("## How to teach, and why\n\n"), "{core}");
+        assert!(
+            !core["## How to teach, and why".len()..].contains("\n## "),
+            "{core}"
+        );
         for rule in [
-            "**Each turn**",
-            "**A task stands alone.**",
-            "**Start from one concrete case.**",
-            "**An answer counts only when it rules out the misunderstanding.**",
-            "**Done means done alone, on a later day.**",
-            "**A plan request ends with a task**",
+            "ICAP",
+            "metacognitive calibration",
+            "Cognitive Load Theory",
+            "expertise reversal",
+            "KLI",
+            "devil's advocate",
+            "cognitive conflict",
         ] {
             assert!(core.contains(rule), "{rule}");
         }

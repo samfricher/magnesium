@@ -163,7 +163,6 @@ pub(crate) struct InstructionRequest {
     pub action: InstructionAction,
     pub stage: crate::workspace::instruction_bundle::InstructionStage,
     pub host: crate::workspace::instruction_bundle::InstructionHost,
-    pub operation: Option<crate::workspace::instruction_bundle::InstructionOperation>,
 }
 #[allow(dead_code)]
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -179,7 +178,7 @@ pub(crate) fn host_context(host: &HostIdentity) -> crate::learner::HostContext {
         host_thread_id: host.stored_session_id(),
     }
 }
-const CONTEXT_SHAPES: &str = r#"context takes either an instruction load {"action":"instructions","host":"claude","stage":"orient_and_probe"|"plan_and_route"|"teach_and_practice"|"interpret_and_repair"|"review_and_transfer"|"consolidate_and_resume"|"papers"|"papers_loop"|"planning"} with optional "operation":"state_and_evidence"|"source_use"|"tool_recipes", or a learner-state read {"schema":"learner-model/v2","action":"status"|"prepare"|"session_choices"|"pending_events",...} without host or stage; with no action, a stage loads instructions and a goal prepares"#;
+const CONTEXT_SHAPES: &str = r#"context takes either an instruction load {"action":"instructions","host":"claude","stage":"lesson"|"window"|"window_engine"|"planning"}, or a learner-state read {"schema":"learner-model/v2","action":"status"|"prepare"|"session_choices"|"pending_events",...} without host or stage; with no action, a stage loads instructions and a goal prepares"#;
 const MEMORY_SHAPES: &str = r#"memory takes {"schema":"learner-model/v2","action":"search","goal":"<topic>","original_query":"<learner's words>"}, {"schema":"learner-model/v2","action":"read","refs":[{"kind":"current_memory"|"observation"|"event","id":"<id>"}]}, or {"schema":"learner-model/v2","action":"browse"} with optional "topic"; other actions are topics, history, reviews, observations and pending_work"#;
 fn tool_host() -> crate::learner::HostContext {
     if let Some(host) = host::process_host_identity() {
@@ -210,15 +209,40 @@ fn complete_context_request(
                 .or_insert_with(|| crate::learner::SCHEMA.into());
         }
     }
-    if fields.get("action").and_then(serde_json::Value::as_str) == Some("instructions")
-        && !fields.contains_key("host")
-    {
-        let kind = native_host
-            .and_then(|host| HostKind::parse(&host.host_kind).ok())
-            .or_else(|| host::process_host_identity().map(|host| host.kind()))
-            .or_else(host::launch_host);
-        if let Some(kind) = kind {
-            fields.insert("host".into(), kind.as_str().into());
+    if fields.get("action").and_then(serde_json::Value::as_str) == Some("instructions") {
+        if !fields.contains_key("host") {
+            let kind = native_host
+                .and_then(|host| HostKind::parse(&host.host_kind).ok())
+                .or_else(|| host::process_host_identity().map(|host| host.kind()))
+                .or_else(host::launch_host);
+            if let Some(kind) = kind {
+                fields.insert("host".into(), kind.as_str().into());
+            }
+        }
+        if let Some(stage) = fields.get("stage").and_then(serde_json::Value::as_str)
+            && matches!(
+                stage,
+                "orient_and_probe"
+                    | "plan_and_route"
+                    | "teach_and_practice"
+                    | "interpret_and_repair"
+                    | "review_and_transfer"
+                    | "consolidate_and_resume"
+                    | "papers"
+                    | "papers_loop"
+                    | "paper_build"
+                    | "paper_marking"
+                    | "test_debrief"
+            )
+        {
+            fields.insert("stage".into(), "lesson".into());
+        }
+        if fields
+            .get("operation")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|op| matches!(op, "state_and_evidence" | "source_use" | "tool_recipes"))
+        {
+            fields.remove("operation");
         }
     }
     request
@@ -641,7 +665,6 @@ fn dispatch_inner(
             &control,
             request.stage,
             request.host,
-            request.operation,
             "instruction_only",
         ));
     }
@@ -668,6 +691,11 @@ fn dispatch_inner(
                 format!("{e}. record takes {{\"action\": \"search\" | \"read\" | \"query\", ...}}")
             })?;
         return crate::record::handle_record(cwd, request);
+    }
+    if operation == "compute" {
+        let request: crate::compute::ComputeRequest = serde_json::from_value(request)
+            .map_err(|e| format!("{e}. compute takes {{\"code\": \"<python 3 snippet>\"}}"))?;
+        return crate::compute::handle(request);
     }
     if operation == "sources" {
         return handle_sources(
@@ -1011,6 +1039,7 @@ pub(crate) fn host_user_prompt_submit(
     if !crate::sittings::facts_before_reply() {
         return Ok(notice);
     }
+    let checks_only = crate::just_checks::asked_in_words(text);
     let facts = Workspace::discover(cwd)
         .ok()
         .flatten()
@@ -1019,6 +1048,7 @@ pub(crate) fn host_user_prompt_submit(
                 &workspace,
                 &host_context(host),
                 crate::learner::store::now_ms(),
+                checks_only,
             )
         });
     Ok(match (notice, facts) {

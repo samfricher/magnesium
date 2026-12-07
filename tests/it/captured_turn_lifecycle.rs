@@ -335,16 +335,8 @@ fn completed_native_resume_uses_same_session_and_exactly_one_new_event() {
     complete(&e, &session);
     let text = "Please resume the same quadratic lesson.";
     let ticket = native_ticket(&e, "resume-same-native", text);
-    let served = v2::tool(
-        &e,
-        "claude",
-        THREAD,
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"consolidate_and_resume","operation":"tool_recipes"}),
-    );
-    let recipe = served["text"]
-        .as_str()
-        .unwrap()
+    let recipes = include_str!("../fixtures/learner_model/v2-recipes.md");
+    let recipe = recipes
         .split_once("<!-- executable-recipe: native_resume -->\n```json\n")
         .unwrap()
         .1

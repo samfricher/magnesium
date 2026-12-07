@@ -139,6 +139,7 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
             "mcp__magnesium__sources",
             "mcp__magnesium__course_map",
             "mcp__magnesium__record",
+            "mcp__magnesium__compute",
         ]
         .iter()
         .map(|tool| (*tool).to_owned()),
@@ -328,7 +329,7 @@ mod tests {
              Edit(//study/Study/test-2/drills.md),Write(//study/Study/test-2/drills.md),\
              Edit(//study/Study/test-2/drills-key.md),Write(//study/Study/test-2/drills-key.md),\
              mcp__magnesium__context,mcp__magnesium__search_sources,mcp__magnesium__sources,\
-             mcp__magnesium__course_map,mcp__magnesium__record"
+             mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute"
         );
         assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's planning run."));
         assert!(!args.contains(&"--add-dir".to_owned()));

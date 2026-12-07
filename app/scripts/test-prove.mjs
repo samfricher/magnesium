@@ -25,7 +25,7 @@ const cases = [
   ["the window's packages", ["app/Cargo.lock"], `${WINDOW} rust`],
   ["the runtime", ["src/learner/practice.rs"], ALL],
   ["a runtime test", ["tests/it/sittings.rs"], ALL],
-  ["the tutor's instructions, which the runtime carries", ["src/workspace/learning/workflows/papers.md"], ALL],
+  ["the tutor's instructions, which the runtime carries", ["src/workspace/learning/lesson.md"], ALL],
   ["the plugin's skill, which the runtime carries", ["claude-plugin/skills/learn/SKILL.md"], ALL],
   ["the user guide, which the runtime carries", ["docs/user-guide.md"], ALL],
   ["the runtime's packages", ["Cargo.lock"], ALL],

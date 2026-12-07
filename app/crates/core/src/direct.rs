@@ -30,12 +30,13 @@ pub const REFUSED_TOOLS: [&str; 3] = [
     "mcp__magnesium__learning_step",
     "mcp__magnesium__memory",
 ];
-const LOOKUP_TOOLS: [&str; 5] = [
+const LOOKUP_TOOLS: [&str; 6] = [
     "mcp__magnesium__search_sources",
     "mcp__magnesium__sources",
     "mcp__magnesium__course_map",
     "mcp__magnesium__record",
     "mcp__magnesium__context",
+    "mcp__magnesium__compute",
 ];
 
 pub fn study_root(folder: &Path) -> PathBuf {
@@ -1493,7 +1494,7 @@ mod tests {
             "Read(//study/**),\
              Edit(//study/Study/*/papers/**),Write(//study/Study/*/papers/**),\
              mcp__magnesium__search_sources,mcp__magnesium__sources,mcp__magnesium__course_map,\
-             mcp__magnesium__record,mcp__magnesium__context",
+             mcp__magnesium__record,mcp__magnesium__context,mcp__magnesium__compute",
             "Read reaches the study root, Edit and Write its papers folders, and nothing else"
         );
         assert!(args.contains(&"--strict-mcp-config".to_owned()));

@@ -2039,3 +2039,81 @@ fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
     let miss = rows.iter().find(|row| row["mark"] == "wrong").unwrap();
     assert!(miss.get("receipt").is_none(), "{miss}");
 }
+
+#[test]
+fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_block_tasks() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p0", "/magnesium:learn");
+    turn(&e, json!({"message": "talk"}));
+    stop(&e, "p0", "Ready.");
+    let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let day = chrono::Local
+        .timestamp_millis_opt(earlier)
+        .unwrap()
+        .format("%Y-%m-%d")
+        .to_string();
+    let due_items: Vec<String> = (1..=4).map(|n| format!("due-item-{n}")).collect();
+    {
+        let conn = record(&e);
+        for (n, item) in due_items.iter().enumerate() {
+            let at = earlier + n as i64 * 60_000;
+            conn.execute(
+                "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
+                rusqlite::params![format!("earlier-{n}"), at, day],
+            )
+            .unwrap();
+            let turn_no = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day) VALUES(?1, ?2, 'practice', 'as_source', 'none', ?3, ?4)",
+                rusqlite::params![format!("earlier-a-{n}"), turn_no, at, day],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?1, ?2, 'wrong', 'missed', 'wrong')",
+                rusqlite::params![conn.last_insert_rowid(), item],
+            )
+            .unwrap();
+        }
+    }
+
+    let fresh_window = v2::context(&run_hook_for_the_windows_engine(
+        &e,
+        "user-prompt-submit",
+        json!({"session_id": "fresh-checks", "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "Just the quick checks.", "prompt_id": "w1"}),
+    ));
+    assert!(
+        fresh_window.contains("Just the checks: 4 due of 4 on the ask-again list."),
+        "{fresh_window}"
+    );
+    assert!(
+        !fresh_window.contains("Ask-again list:"),
+        "checks-only opening facts must not append the ordinary 1/3-capped list: {fresh_window}"
+    );
+    assert!(!fresh_window.contains("Not this sitting"), "{fresh_window}");
+    for item in &due_items {
+        assert!(
+            fresh_window.contains(item),
+            "missing {item} in {fresh_window}"
+        );
+    }
+
+    prompt(&e, "p-end", "That's me done for today.");
+    turn(&e, json!({"message": "talk", "end_sitting": true}));
+    stop(&e, "p-end", "See you next time.");
+    let reopened = v2::context(&run_hook_for_the_windows_engine(
+        &e,
+        "user-prompt-submit",
+        json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "Just the quick checks.", "prompt_id": "w2"}),
+    ));
+    assert!(
+        reopened.contains("Checks due: 4 to ask on their own"),
+        "{reopened}"
+    );
+    assert!(
+        reopened.contains("Just the checks: 4 due of 4 on the ask-again list."),
+        "{reopened}"
+    );
+    assert!(!reopened.contains("Ask-again list:"), "{reopened}");
+    assert!(!reopened.contains("Not this sitting"), "{reopened}");
+}

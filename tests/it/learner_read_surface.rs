@@ -38,10 +38,10 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
         tools.iter().find(|t| t["name"] == "context").unwrap()["inputSchema"].to_string();
     for required in [
         "instructions",
-        "orient_and_probe",
-        "prepare",
-        "session_choices",
-        "pending_events",
+        "lesson",
+        "window",
+        "window_engine",
+        "planning",
     ] {
         assert!(context_schema.contains(required), "missing {required}");
     }
@@ -49,17 +49,21 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
         !tools.iter().any(|t| t["name"] == "memory"),
         "memory is answered when called, and listed on no surface"
     );
+    assert!(
+        !tools.iter().any(|t| t["name"] == "learning_step"),
+        "learning_step is answered when called, and listed on no surface"
+    );
     let instructions = client.call_value(
         3,
         "context",
-        json!({"action":"instructions","host":"claude","stage":"orient_and_probe"}),
+        json!({"action":"instructions","host":"claude","stage":"lesson"}),
     );
     assert_eq!(instructions["status"], "served", "{instructions}");
     assert!(
         instructions["files"]
             .as_array()
             .unwrap()
-            .contains(&json!("workflows/orient-and-probe.md")),
+            .contains(&json!("lesson.md")),
         "{instructions}"
     );
     assert!(

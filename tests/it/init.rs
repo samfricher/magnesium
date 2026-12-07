@@ -512,7 +512,7 @@ fn init_bundled_plugin_materialization_and_status() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("claude-plugin/skills/learn/SKILL.md"),
     )
     .unwrap();
-    assert!(skill.contains("INSTRUCTIONS.md"));
+    assert!(skill.contains("Call `turn` first"));
     assert_eq!(
         skill, source_skill,
         "init must materialize the embedded skill verbatim"
@@ -520,13 +520,10 @@ fn init_bundled_plugin_materialization_and_status() {
     let (_, after_opening) = skill.split_once("---\n").unwrap();
     let (frontmatter, body) = after_opening.split_once("\n---\n").unwrap();
     assert!(frontmatter.contains("disable-model-invocation: true"));
-    assert!(body.contains("learner-model/v2"));
-    assert!(
-        body.contains("Repository work")
-            || body.contains("Ordinary implementation work remains neutral")
-    );
-    assert!(body.contains("context(action:\"instructions\",host:\"claude\""));
-    assert!(body.contains("teaching-policy/v2"));
+    assert!(body.contains("guidance"));
+    assert!(body.contains("end_sitting"));
+    assert!(body.contains("just_checks"));
+    assert!(!body.contains("learning_step"));
 }
 
 #[cfg(unix)]
