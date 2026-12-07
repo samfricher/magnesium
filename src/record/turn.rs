@@ -153,7 +153,7 @@ pub(crate) struct TurnRequest {
     pub(crate) dispute: Vec<Dispute>,
     #[serde(default)]
     #[schemars(
-        description = "true when the learner ends this sitting, such as \"done for now\". Send opening with it."
+        description = "true when the learner ends this sitting, such as \"done for now\". It closes the sitting and nothing else: the next sitting's checks are listed when it begins."
     )]
     pub(crate) end_sitting: bool,
     #[serde(default)]
@@ -163,7 +163,7 @@ pub(crate) struct TurnRequest {
     pub(crate) just_checks: bool,
     #[serde(default)]
     #[schemars(
-        description = "With end_sitting: the next sitting's opening tasks, written now so each key exists before the answer. One per item due at the next sitting: those this sitting did not reach and those missed today. A task may carry several due items; pose each whole."
+        description = "At a sitting's first turn, once its result has listed the checks due: the task and the key for each check, written now and before the first is posed, so each key exists before its answer. Send them in a turn call for the same message, before the reply. A task may carry several due items; pose each whole. When the reply sets one of them as its task, under the same ref, the result gives its words and its key back."
     )]
     pub(crate) opening: Vec<Opening>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -770,9 +770,9 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
             "turn: at most {ANSWERS_AT_MOST} disputed marks in one turn"
         ));
     }
-    if !request.opening.is_empty() && !request.end_sitting {
+    if !request.opening.is_empty() && request.end_sitting {
         return Err(
-            "turn: opening tasks are written with end_sitting, when the learner ends the sitting"
+            "turn: opening tasks are written when a sitting begins, before they are posed; end_sitting takes none"
                 .into(),
         );
     }
@@ -1215,21 +1215,21 @@ pub(crate) fn write(
             params![turn_no, now_ms],
         )
         .map_err(fail)?;
-        for opening in &request.opening {
-            tx.execute(
-                "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    turn_no,
-                    target,
-                    opening.reference.trim(),
-                    serde_json::to_string(&opening.items).map_err(fail)?,
-                    opening.text.trim(),
-                    opening.key.trim(),
-                    now_ms
-                ],
-            )
-            .map_err(fail)?;
-        }
+    }
+    for opening in &request.opening {
+        tx.execute(
+            "INSERT INTO openings(turn_no, target, ref, items_json, text, key, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                turn_no,
+                target,
+                opening.reference.trim(),
+                serde_json::to_string(&opening.items).map_err(fail)?,
+                opening.text.trim(),
+                opening.key.trim(),
+                now_ms
+            ],
+        )
+        .map_err(fail)?;
     }
     tx.commit().map_err(fail)?;
     Ok(Committed {
@@ -1346,7 +1346,7 @@ fn planning(request: &TurnRequest) -> Option<Value> {
 }
 
 fn adds_to_message(request: &TurnRequest) -> bool {
-    (request.reply.is_some() || !request.answers.is_empty())
+    (request.reply.is_some() || !request.answers.is_empty() || !request.opening.is_empty())
         && request.ticket.is_none()
         && request.answers_only.is_none()
         && request.leave.is_empty()
@@ -1354,7 +1354,6 @@ fn adds_to_message(request: &TurnRequest) -> bool {
         && request.dispute.is_empty()
         && !request.end_sitting
         && !request.just_checks
-        && request.opening.is_empty()
 }
 
 pub(crate) const REPLAYED: &str =

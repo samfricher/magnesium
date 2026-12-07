@@ -1910,7 +1910,7 @@ mod tests {
             r#"{"update_status":"committed","sitting_ended":true}"#
         )));
         assert!(ended(text(
-            r#"{"turn":"t-9","sitting_ended":"Sitting ended. 2 opening tasks kept for the next sitting."}"#
+            r#"{"turn":"t-9","sitting_ended":"Sitting ended. Due at the next sitting: mean. It lists them when it begins."}"#
         )));
         assert!(!ended(text(r#"{"sitting_ended":false}"#)));
         assert!(!ended(text(r#"{"sitting_ended":"  "}"#)));

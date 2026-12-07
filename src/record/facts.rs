@@ -349,56 +349,121 @@ fn target_line(view: Option<&RecordView>, target: Option<&str>, now_ms: i64) -> 
     Some(line)
 }
 
-fn opening_lines(conn: &Connection, since: i64) -> Vec<String> {
-    let Ok(Some((turn_no, at))) = conn
-        .query_row(
-            "SELECT turn_no, at_ms FROM sitting_ends WHERE at_ms < ?1 ORDER BY at_ms DESC LIMIT 1",
-            [since],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )
-        .optional()
-    else {
-        return Vec::new();
-    };
-    let between: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM turns WHERE at_ms > ?1 AND at_ms < ?2",
-            params![at, since],
-            |r| r.get(0),
-        )
-        .unwrap_or(1);
-    if between > 0 {
-        return Vec::new();
-    }
-    let tasks = rows(
+pub(crate) struct Written {
+    pub(crate) reference: String,
+    pub(crate) items: Vec<String>,
+    pub(crate) text: String,
+    pub(crate) key: String,
+    pub(crate) at_ms: i64,
+    pub(crate) posed: bool,
+}
+
+pub(crate) fn written_openings(conn: &Connection, since: i64) -> Vec<Written> {
+    rows(
         conn,
-        "SELECT ref, items_json, text, key FROM openings WHERE turn_no = ?1 ORDER BY opening_no",
-        [turn_no],
+        "SELECT o.ref, o.items_json, o.text, o.key, o.at_ms,
+                EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no)
+           FROM openings o
+          WHERE o.at_ms >= ?1
+            AND o.opening_no = (SELECT max(p.opening_no) FROM openings p
+                                 WHERE p.ref = o.ref AND p.at_ms >= ?1)
+          ORDER BY o.opening_no",
+        [since],
         |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
+            Ok(Written {
+                reference: r.get(0)?,
+                items: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
+                text: r.get(2)?,
+                key: r.get(3)?,
+                at_ms: r.get(4)?,
+                posed: r.get(5)?,
+            })
         },
-    );
-    if tasks.is_empty() {
+    )
+}
+
+fn opening_lines(conn: &Connection, since: i64) -> Vec<String> {
+    let waiting = written_openings(conn, since)
+        .into_iter()
+        .filter(|task| !task.posed)
+        .collect::<Vec<_>>();
+    if waiting.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![format!(
-        "Opening tasks, written when the last sitting ended ({}): pose them first, in order, each whole, and mark against its key.",
-        when(at, since)
-    )];
-    for (n, (reference, items, text, key)) in tasks.iter().enumerate() {
-        let items: Vec<String> = serde_json::from_str(items).unwrap_or_default();
+    let mut lines = vec![
+        "Opening tasks written this sitting and not posed yet, each with the key written before it: pose them in order, each whole, and mark against its key."
+            .to_owned(),
+    ];
+    for (n, task) in waiting.iter().enumerate() {
         lines.push(format!(
-            "{}. {reference} ({}): {text} Key: {key}",
+            "{}. {} ({}): {} Key: {}",
             n + 1,
-            items.join(", ")
+            task.reference,
+            task.items.join(", "),
+            task.text,
+            task.key
         ));
     }
     lines
+}
+
+fn just_checks_asked(conn: &Connection, since: i64) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM turns WHERE at_ms >= ?1
+                        AND json_extract(record_json, '$.just_checks') = 1)",
+        [since],
+        |r| r.get(0),
+    )
+    .unwrap_or(false)
+}
+
+fn opening_fact(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+    since: i64,
+    now_ms: i64,
+) -> String {
+    let written = written_openings(conn, since);
+    let covered: BTreeSet<&String> = written.iter().flat_map(|task| task.items.iter()).collect();
+    let mut text = format!(
+        "{} opening {} kept with {}, before any is posed: {}.",
+        written.len(),
+        if written.len() == 1 { "task" } else { "tasks" },
+        if written.len() == 1 {
+            "its key"
+        } else {
+            "their keys"
+        },
+        written
+            .iter()
+            .map(|task| format!("{} ({})", task.reference, task.items.join(", ")))
+            .collect::<Vec<_>>()
+            .join("; ")
+    );
+    let bare = super::schedule::checks_alone(
+        conn,
+        view,
+        target,
+        since,
+        now_ms,
+        just_checks_asked(conn, since),
+    )
+    .into_iter()
+    .filter(|item| !covered.contains(item))
+    .collect::<Vec<_>>();
+    if !bare.is_empty() {
+        text.push_str(&format!(
+            " Due to ask on {} with no task written: {}.",
+            if bare.len() == 1 {
+                "its own"
+            } else {
+                "their own"
+            },
+            bare.join(", ")
+        ));
+    }
+    text
 }
 
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time.";
@@ -684,36 +749,46 @@ pub(crate) fn result(
         out["answers_only"] = json!(true);
     }
     if request.end_sitting {
-        let kept: Vec<String> = rows(
-            conn,
-            "SELECT items_json FROM openings WHERE turn_no = ?1",
-            [committed.turn_no],
-            |r| r.get::<_, String>(0),
-        );
-        let covered: BTreeSet<String> = kept
-            .iter()
-            .flat_map(|items| serde_json::from_str::<Vec<String>>(items).unwrap_or_default())
-            .collect();
         let tomorrow = schedule.today + chrono::Duration::days(1);
-        let missing: Vec<String> = schedule
+        let due: Vec<String> = schedule
             .items
             .values()
             .filter(|p| p.on_list() && p.due.is_some_and(|d| d <= tomorrow))
-            .filter(|p| !covered.contains(&p.item))
             .map(|p| p.item.clone())
             .take(12)
             .collect();
-        let mut text = format!(
-            "Sitting ended. {} opening tasks kept for the next sitting.",
-            kept.len()
-        );
-        if !missing.is_empty() {
+        let mut text = "Sitting ended.".to_owned();
+        if !due.is_empty() {
             text.push_str(&format!(
-                " Due then with no opening task, so the next sitting lists them to pose on the spot: {}.",
-                missing.join(", ")
+                " Due at the next sitting: {}. It lists them when it begins.",
+                due.join(", ")
             ));
         }
         out["sitting_ended"] = json!(text);
+    }
+    if !request.opening.is_empty() {
+        out["opening"] = json!(opening_fact(
+            conn,
+            view,
+            committed.target.as_deref(),
+            since,
+            now_ms
+        ));
+    }
+    if let Some(task) = request.reply.as_ref().and_then(|reply| reply.task.as_ref())
+        && let Some(written) = written_openings(conn, since)
+            .into_iter()
+            .find(|written| written.reference == task.reference.trim())
+    {
+        out["written"] = json!({
+            "ref": written.reference,
+            "task": written.text,
+            "key": written.key,
+            "note": format!(
+                "Written at {}, before it was posed. Pose it in these words and mark the answer against this key.",
+                clock(written.at_ms)
+            ),
+        });
     }
     if committed.reported {
         out["learner"] = json!("no hook captured this message; it is kept as you reported it");

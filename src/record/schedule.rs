@@ -773,6 +773,18 @@ pub(crate) fn sitting_lines(
         ));
     }
     if !sitting.checks.is_empty() {
+        let written = super::facts::written_openings(conn, sitting_start);
+        let task_for = |item: &String| {
+            written
+                .iter()
+                .find(|task| task.items.contains(item))
+                .map(|task| task.reference.clone())
+        };
+        let unwritten = sitting
+            .checks
+            .iter()
+            .filter(|item| task_for(item).is_none())
+            .count();
         let lines_for = sitting
             .checks
             .iter()
@@ -780,6 +792,9 @@ pub(crate) fn sitting_lines(
                 let plan = &schedule.items[item];
                 let mut words = vec![title(view, item)];
                 words.extend(view.and_then(|v| v.knowledge(item)).map(str::to_owned));
+                if let Some(task) = task_for(item) {
+                    words.push(format!("its task and key are written as {task}"));
+                }
                 words.push(pass_words(plan, schedule.today));
                 if plan.new_setting_needed {
                     words.push("pose it in a new setting".into());
@@ -793,8 +808,17 @@ pub(crate) fn sitting_lines(
                 words.join(", ")
             })
             .collect::<Vec<_>>();
+        let write_first = match unwritten {
+            0 => "",
+            _ if unwritten == sitting.checks.len() => {
+                " For each one you will ask on its own, write its task and its key and send them in `opening`, in a turn call for this message, before you pose the first."
+            }
+            _ => {
+                " For each one with none written that you will ask on its own, write its task and its key and send them in `opening`, in a turn call for this message, before you pose it."
+            }
+        };
         lines.push(format!(
-            "Ask these in this order, each posed whole, and never name the method: {}. Where a larger task you are about to set asks one whole, name it in that task's items and ask no separate question; a question of its own is the last resort.",
+            "Ask these in this order, each posed whole, and never name the method: {}. Where a larger task you are about to set asks one whole, name it in that task's items and ask no separate question; a question of its own is the last resort.{write_first}",
             lines_for.join("; ")
         ));
     }
@@ -812,6 +836,26 @@ pub(crate) fn sitting_lines(
     lines.extend(unchecked_line(view, &sitting));
     lines.extend(super::evidence::errors_line(conn, view));
     lines
+}
+
+pub(crate) fn checks_alone(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+    sitting_start: i64,
+    now_ms: i64,
+    checks_only: bool,
+) -> Vec<String> {
+    let found =
+        target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
+    compute_in(conn, view, found, sitting_start, now_ms)
+        .sitting(
+            found,
+            view.map(|v| &v.sections),
+            pace(conn, now_ms),
+            checks_only,
+        )
+        .checks
 }
 
 pub(crate) fn due_fact(
