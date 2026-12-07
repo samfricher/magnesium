@@ -1809,7 +1809,7 @@ fn a_second_slip_without_a_new_pass_is_recorded_as_a_gap_and_clears_passes() {
 }
 
 #[test]
-fn a_settled_item_forecast_to_hold_on_the_test_day_is_not_asked_again_before_it() {
+fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_week_eleven() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     for (day, posed) in [
@@ -1823,40 +1823,28 @@ fn a_settled_item_forecast_to_hold_on_the_test_day_is_not_asked_again_before_it(
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, posed);
     }
     let goal = || target(77, None, vec![]);
-    for day in [73, 76] {
-        let row = row_of(&listed(&conn, Some(goal()), noon() + day * DAY), "x");
-        assert_eq!(row["settled"], true, "{row}");
-        assert_eq!(row["due_now"], false, "day {day}: {row}");
-        assert!(
-            row["forecast"]["recall_at_horizon"].as_f64().unwrap() >= 0.9,
-            "{row}"
-        );
-        assert!(
-            row["due"].as_str().unwrap() > day_after(77).as_str(),
-            "{row}"
-        );
-    }
-}
-
-#[test]
-fn a_settled_item_forecast_below_ninety_percent_on_the_test_day_falls_due_before_it() {
-    let mut conn = store::in_memory().unwrap();
-    let mut n = 0;
-    pass_on(&mut conn, &mut n, "x", noon() + 14 * DAY, "as_source");
-    pass_on(&mut conn, &mut n, "x", noon() + 15 * DAY, "new_setting");
-    let goal = || target(77, None, vec![]);
-    let row = row_of(&listed(&conn, Some(goal()), noon() + 16 * DAY), "x");
-    assert_eq!(row["settled"], true, "{row}");
-    assert!(
-        row["forecast"]["recall_at_horizon"].as_f64().unwrap() < 0.9,
-        "{row}"
+    let before = row_of(&listed(&conn, Some(goal()), noon() + 73 * DAY), "x");
+    assert_eq!(
+        before["due"],
+        day_after(74),
+        "the forecast alone would leave it past the test: {before}"
     );
-    let due = row["due"].as_str().unwrap().to_owned();
-    assert!(due.as_str() < day_after(77).as_str(), "{row}");
-    let on = chrono::NaiveDate::parse_from_str(&due, "%Y-%m-%d").unwrap();
-    let days = (on - crate::sittings::local_day(noon())).num_days();
-    let then = row_of(&listed(&conn, Some(goal()), noon() + days * DAY), "x");
-    assert_eq!(then["due_now"], true, "{then}");
+    assert!(
+        before["forecast"]["recall_at_horizon"].as_f64().unwrap() >= 0.9,
+        "{before}"
+    );
+    assert_eq!(before["settled"], true, "{before}");
+    assert_eq!(before["due_now"], false, "four days before: {before}");
+    for day in 74..=76 {
+        let row = row_of(&listed(&conn, Some(goal()), noon() + day * DAY), "x");
+        assert_eq!(row["due_now"], true, "day {day}: {row}");
+    }
+    pass_on(&mut conn, &mut n, "x", noon() + 74 * DAY, "as_source");
+    let after = row_of(
+        &listed(&conn, Some(goal()), noon() + 75 * DAY + 5 * MINUTE),
+        "x",
+    );
+    assert_eq!(after["due_now"], false, "it is due once: {after}");
 }
 
 #[test]

@@ -10,7 +10,6 @@ const SETTLED_NEVER_MISSED: usize = 2;
 const SETTLED_AFTER_A_MISS: usize = 3;
 #[cfg(test)]
 const GAPS: [i64; 5] = [1, 3, 7, 16, 35];
-#[cfg(test)]
 const LAST_DAYS: i64 = 3;
 const RETENTION_FOR_A_TEST: f64 = 0.90;
 const RETENTION_WITH_NO_TEST: f64 = 0.85;
@@ -568,10 +567,7 @@ pub(crate) fn compute_in(
         {
             due = due.min(test - Duration::days(1)).max(rest);
         }
-        #[cfg(test)]
-        if fixed_gaps()
-            && let Some(day) = last_pass
-        {
+        if let Some(day) = last_pass {
             for test in &tests {
                 let window = *test - Duration::days(LAST_DAYS);
                 if day < window {
