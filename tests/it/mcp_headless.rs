@@ -37,7 +37,6 @@ fn mcp_advertises_the_terminal_tools_and_serves_no_resources() {
             .collect::<Vec<_>>(),
         [
             "context",
-            "learning_step",
             "search_sources",
             "sources",
             "course_map",
@@ -50,7 +49,7 @@ fn mcp_advertises_the_terminal_tools_and_serves_no_resources() {
         assert!(tool.get("_meta").is_none(), "{tool}");
         assert_eq!(
             tool["annotations"]["readOnlyHint"],
-            !["learning_step", "course_map", "turn"].contains(&tool["name"].as_str().unwrap())
+            !["course_map", "turn"].contains(&tool["name"].as_str().unwrap())
         );
         assert_eq!(tool["annotations"]["destructiveHint"], false);
         if tool["name"] == "sources" {

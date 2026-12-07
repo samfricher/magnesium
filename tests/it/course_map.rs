@@ -475,12 +475,12 @@ fn the_planning_guidance_covers_ideas_and_lets_the_planner_write_the_problem_wit
         assert!(!text.contains(gone), "still says: {gone}");
     }
     for kept in [
-        "Prefer the instructor's listed exercises and past questions",
-        "stay on the map in reserve",
-        "author your own only for higher reach",
-        "first_task_not_top` must be absent",
+        "Prefer instructor exercises and past questions",
+        "stay on the map as repair reserves",
+        "Author drills only for higher reach",
+        "highest-reach problem posed whole",
         "proportionally to section share",
-        "when the runtime starts you by itself",
+        "autonomous runtime trigger",
     ] {
         assert!(text.contains(kept), "does not say: {kept}\n{text}");
     }

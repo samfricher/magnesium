@@ -134,7 +134,6 @@ fn mcp_discards_oversized_frame_then_handles_queued_requests_and_shutdown() {
         names,
         BTreeSet::from([
             "context",
-            "learning_step",
             "search_sources",
             "sources",
             "course_map",

@@ -20,17 +20,7 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
         }
     }
     for (name, expected) in [
-        (
-            "context",
-            vec![
-                "instructions",
-                "status",
-                "prepare",
-                "session_choices",
-                "pending_events",
-                "pending_work",
-            ],
-        ),
+        ("context", vec!["instructions"]),
         (
             "memory",
             vec![
@@ -197,15 +187,12 @@ fn generated_write_schema_advertises_only_valid_basis_and_closed_choices() {
 
 #[test]
 fn every_surface_is_offered_the_same_tools() {
-    let names: Vec<String> = tool_definitions()
-        .into_iter()
-        .map(|tool| tool.name.into_owned())
-        .collect();
+    let tools = tool_definitions();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
     assert_eq!(
         names,
         [
             "context",
-            "learning_step",
             "search_sources",
             "sources",
             "course_map",
@@ -216,7 +203,15 @@ fn every_surface_is_offered_the_same_tools() {
         .map(String::from)
         .to_vec()
     );
+    assert!(get_tool("learning_step").is_some());
+    assert!(get_tool("memory").is_some());
     assert!(get_tool("reply").is_none());
+    let serialized = serde_json::to_string(&tools).unwrap();
+    assert!(
+        serialized.len() < 26_000,
+        "advertised tools/list payload grew to {} bytes",
+        serialized.len()
+    );
 }
 
 #[test]
@@ -257,4 +252,92 @@ fn the_id_an_update_needs_is_said_where_the_tutor_reads_it() {
         start.session,
         Some(crate::learner::SessionEdit::Start(_))
     ));
+}
+
+#[test]
+fn learning_step_schema_explains_planned_tasks_and_proposal_delivery_refs() {
+    fn object_branch(node: &Value) -> &Value {
+        if node["properties"].is_object() {
+            return node;
+        }
+        node["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["properties"].is_object())
+            .unwrap()
+    }
+    let tool = get_tool("learning_step").unwrap();
+    let schema = Value::Object((*tool.input_schema).clone());
+    let update = schema["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["properties"]["checkpoint"].is_object())
+        .unwrap();
+    let checkpoint = object_branch(&update["properties"]["checkpoint"]);
+    let task_node = &checkpoint["properties"]["pending_task"];
+    let task = object_branch(task_node);
+    assert!(
+        task_node["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("next_action")
+    );
+    assert!(
+        checkpoint["properties"]["next_action"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("planned")
+    );
+    assert!(
+        task["properties"]["proposal_event_ref"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("captured")
+    );
+    assert!(
+        task["properties"]["observed_delivery_refs"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("observed")
+    );
+    assert_eq!(
+        task["required"],
+        serde_json::json!(["proposal_event_ref", "conditions"])
+    );
+    assert_eq!(task["additionalProperties"], false);
+    assert_eq!(task["properties"].as_object().unwrap().len(), 5);
+    assert_eq!(update["additionalProperties"], false);
+    let advertised = serde_json::to_string(&tool).unwrap();
+    for guidance in [
+        "record.current_basis selects 1–8 observations",
+        "Use self_report for an explicitly stated preference",
+        "This is not an append-only history",
+        "this object has no reason field",
+        "not in a metadata.image_path field",
+    ] {
+        assert!(
+            advertised.contains(guidance),
+            "missing guidance: {guidance}"
+        );
+    }
+    let session_variants = update["properties"]["session"]["anyOf"].as_array().unwrap();
+    assert!(session_variants.iter().any(|v| v["type"] == "null"));
+    let session = session_variants
+        .iter()
+        .find(|v| v["type"] != "null")
+        .unwrap();
+    for operation in session["oneOf"].as_array().unwrap() {
+        assert_eq!(operation["type"], "object");
+        assert_eq!(operation["additionalProperties"], false);
+    }
+    assert_eq!(
+        update["properties"]["checkpoint"]["type"],
+        serde_json::json!(["object", "null"])
+    );
+    assert_eq!(
+        update["properties"]["checkpoint"]["additionalProperties"],
+        false
+    );
 }

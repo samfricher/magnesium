@@ -91,8 +91,7 @@ fn run(mcp: bool) {
     let environment = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&environment);
     let mut client = Client::new(&environment, mcp);
-    let served = client.call("context", json!({"action":"instructions","host":"claude","stage":"interpret_and_repair","operation":"tool_recipes"}));
-    let text = served["text"].as_str().unwrap();
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let events: Vec<_> = (0..9).map(|i| json!({"external_event_key":format!("input-{i}"),"speaker":"learner","kind":"message","text":format!("Reported coefficient attempt {i}")})).collect();
     let start = client.update(json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"lesson","goal":"Coefficient roles"},"reported_events":events}));
     let session = &start["references"]["lesson"];

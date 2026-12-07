@@ -244,17 +244,10 @@ fn a_later_conversation_can_complete_a_lesson_it_never_joined() {
 #[test]
 fn served_end_sitting_recipe_keeps_the_lesson_open_in_the_current_conversation() {
     let (e, _) = lesson_started_in_original();
-    let served = v2::tool(
-        &e,
-        "claude",
-        ORIGINAL,
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"consolidate_and_resume"}),
-    );
-    let text = served["text"].as_str().unwrap();
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let recipe = text
         .split_once("<!-- executable-recipe: end_sitting -->\n```json\n")
-        .expect("end_sitting recipe is served")
+        .expect("end_sitting recipe exists")
         .1
         .split_once("\n```")
         .unwrap()

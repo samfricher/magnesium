@@ -67,7 +67,7 @@ fn claude_stop(e: &TestEnvironment, thread: &str, prompt_id: &str, reply: &str) 
     assert!(output.status.success(), "{output:?}");
 }
 
-const CORE_HEADING: &str = "## Core rules";
+const CORE_HEADING: &str = "## How to teach, and why";
 const REMINDER: &str = "Teaching reply: one idea, under 200 words, end with one task.";
 const WHEN_CONFUSED: &str =
     "If the learner is confused, ask one question to find out why before explaining.";
@@ -243,238 +243,7 @@ fn refused_dispositions_say_what_to_send_instead() {
 }
 
 #[test]
-fn served_instructions_ask_for_plain_learner_facing_save_failures() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = v2::tool(
-        &e,
-        host,
-        "plain-words",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"teach_and_practice","operation":"tool_recipes"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    assert!(text.contains("never expose tool names, fields, error codes, or IDs."));
-    assert!(
-        served["files"]
-            .to_string()
-            .contains("contracts/tool-recipes.md")
-    );
-}
-
-#[test]
-fn served_instructions_say_how_to_close_a_turn_that_records_nothing() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = v2::tool(
-        &e,
-        host,
-        "close-once",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"teach_and_practice"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    assert!(
-        text.contains("Close each message once via `event_dispositions` (`processed` with observation, `no_change` without; omit on later calls in the same turn)."),
-        "{text}"
-    );
-}
-
-#[test]
-fn served_instructions_skip_the_task_only_on_the_learners_terms() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = v2::tool(
-        &e,
-        host,
-        "task-exits",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"teach_and_practice"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    assert!(
-        text.contains(
-            "End with one chat task—skip only for explanation-only, plain fact, answers-only/no-quiz, or session end."
-        ),
-        "{host}"
-    );
-    for exit in ["already observed", "not yet usable"] {
-        assert!(
-            !text.contains(exit),
-            "{host} still skips the task when {exit}"
-        );
-    }
-}
-
-#[test]
-fn served_instructions_teach_a_new_kind_of_problem_with_a_similar_worked_problem() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let rules = [
-        "then give a changed version to solve alone.",
-        "give a faded example with missing steps to fill in, then a full problem.",
-        "Failure on the solo problem, a cold redo, or a delayed check steps help back one level.",
-        "A learner who can start gets no example.",
-        "Never write help levels into memories—Magnesium tracks them.",
-        "record an attempt with `no_start: true` (and `kind` + course-map item ID if mapped) before replying, then follow the runtime's `help_levels`",
-        "Requested full solutions and fails-twice rewrites are not `no_start`.",
-        "rewrite with smaller steps or a worked example without lowering the pass bar.",
-        "Never work the exact target or upcoming paper problem unless asked for its full solution.",
-    ];
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "worked-example",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    for stage in ["teach_and_practice", "papers_loop"] {
-        let text = served(stage);
-        for rule in rules {
-            assert!(text.contains(rule), "{host}/{stage}: {rule}");
-        }
-        assert!(!text.contains("example step ("), "{host}/{stage}");
-        assert!(!text.contains("record \"example step"), "{host}/{stage}");
-    }
-    let teach = served("teach_and_practice");
-    for required in [
-        "| Knows how to start | Let them try first (no anchor question) |",
-        "| No start on new problem of a `kind`: `help_levels` = `full` | Work a similar problem",
-        "| No start on new problem of a `kind`: `help_levels` = `partly worked` | Give a faded example",
-        "| No start on new problem of a `kind`: `help_levels` = `problem only` | Give the problem directly |",
-        "| No start on same problem / changed version | Take a smaller step from the existing example |",
-        "Priority when conditions conflict:",
-        "record an attempt (`first_try: \"declined\"`, `kind`, course-map item ID if mapped, `no_start: true`) and follow the returned `help_levels`.",
-        "Send the same `kind` on the changed/full problem (`help: \"none\"` unless helped on that problem itself).",
-        "Never write help levels in memories or checkpoints.",
-    ] {
-        assert!(teach.contains(required), "{host}: {required}");
-    }
-    let papers = served("papers_loop");
-    for required in [
-        "`readings` help level via `no_start` if stuck or Rule 4 worked case",
-        "Magnesium computes readings (`untested`, `open`, `conditional`, `sound`) and kind help levels from the record and returns them in `readings`—never write readings or help levels into memories.",
-    ] {
-        assert!(papers.contains(required), "{host}: {required}");
-    }
-    let contract = v2::tool(
-        &e,
-        host,
-        "worked-example",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"teach_and_practice","operation":"state_and_evidence"}),
-    )["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(
-        contract.contains(
-            "Never store help levels or tag readings in memories—Magnesium computes both."
-        ) && !contract.contains("example step (KIND)"),
-        "{host}"
-    );
-}
-
-#[test]
-fn the_spaced_redo_rules_are_served_with_the_tool_recipes() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "spaced-redos",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage,"operation":"tool_recipes"}),
-        )
-    };
-    let papers = served("papers_loop");
-    assert_eq!(papers["deferred_modules"], json!([]), "{host}: {papers}");
-    let text = papers["text"].as_str().unwrap();
-    for rule in [
-        "A row closes after 3 cold unaided passes on 3 different days (≥ 1 day after repair, then ≥ 3 and ≥ 7 days, compressed before test date; in-time for `Type S`).",
-        "Early attempts don't count; failed due redos reset the row",
-        "Magnesium owns the `Gaps` table and schedules redos—never edit it or write dates/statuses.",
-        "completed repairs send `practice: {item: \"<plan>#<n>\", repaired, next: {question, answer_key}}`",
-        "redos name rows in `counts_for`",
-        "lost marks carry `gap: {type, what_went_wrong}`",
-    ] {
-        assert!(text.contains(rule), "{host}/papers_loop: {rule}");
-    }
-    let review = served("review_and_transfer");
-    let rule =
-        "a gap-log row's `Next redo` is its only schedule (never create a review suggestion)";
-    assert!(
-        review["text"].as_str().unwrap().contains(rule),
-        "{host}/review_and_transfer: {rule}"
-    );
-}
-
-#[test]
-fn the_runtime_brings_in_an_old_gap_log_and_the_papers_skill_adds_only_the_template_steps() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let papers = v2::tool(
-        &e,
-        host,
-        "gap-log-upgrade",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"papers_loop","operation":"tool_recipes"}),
-    );
-    let text = papers["text"].as_str().unwrap();
-    for step in [
-        "**An older gap log:**",
-        "Magnesium imports older gap logs on paper-stage load, keeps a backup, and reports failures under `gap_logs.not_imported`",
-        "also follow the `papers` skill's template steps",
-    ] {
-        assert!(text.contains(step), "{host}: {step}");
-    }
-    for retired in [
-        "Rename `Cold-redo date`",
-        "## Upgrade an old gap log",
-        "tomorrow's date",
-    ] {
-        assert!(!text.contains(retired), "{host}: {retired}");
-    }
-    let skill = include_str!("../../claude-plugin/skills/papers/SKILL.md");
-    let (_, section) = skill.split_once("## Upgrade an old gap log").unwrap();
-    let section = section.split("\n## ").next().unwrap();
-    assert!(
-        section.contains("papers_loop") && section.contains("`## Gaps`"),
-        "{section}"
-    );
-    for served_step in [
-        "Cold-redo date",
-        "Passes",
-        "Dismiss",
-        "tomorrow",
-        "today",
-        "exactly",
-        "after `Type`",
-        "empty in every row",
-    ] {
-        assert!(
-            !section.contains(served_step),
-            "the papers skill repeats a served step of the upgrade ({served_step}): {section}"
-        );
-    }
-}
-
-#[test]
-fn the_verb_the_help_screen_offers_for_unreadable_lines_is_served_and_listed() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
+fn the_verb_the_help_screen_offers_for_unreadable_lines_is_listed_in_skills() {
     let verb = "fix my plan files";
     for (name, text) in [
         (
@@ -497,549 +266,8 @@ fn the_verb_the_help_screen_offers_for_unreadable_lines_is_served_and_listed() {
         .unwrap();
     assert!(
         loop_verbs.contains(verb),
-        "the papers skill's loop verbs, which the learner types after /magnesium:papers, do not list {verb:?}"
+        "papers skill loop verbs miss {verb:?}"
     );
-    let host = "claude";
-    let served = v2::tool(
-        &e,
-        host,
-        "fix-plan-files",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"papers_loop","operation":"tool_recipes"}),
-    );
-    let text = served["text"].as_str().unwrap();
-    for part in [
-        verb,
-        "fix every `unreadable` entry from `magnesium digest` at its `file`/`line`",
-        "`unreadable`",
-        "rerunning until clean",
-    ] {
-        assert!(text.contains(part), "{host}: {part}");
-    }
-}
-
-#[test]
-fn served_instructions_ask_a_confused_learner_one_question_before_explaining() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let rule = "A confused learner gets one diagnostic question first, with no explanation yet.";
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "confused",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    for stage in [
-        "orient_and_probe",
-        "plan_and_route",
-        "teach_and_practice",
-        "interpret_and_repair",
-        "review_and_transfer",
-        "consolidate_and_resume",
-        "papers",
-        "papers_loop",
-    ] {
-        assert!(served(stage).contains(rule), "{host}/{stage}: {rule}");
-    }
-    assert!(
-        served("teach_and_practice")
-            .contains("| Confused or lost | One plain-word, symbol-free concrete case (< 1 min), no explanation yet |"),
-        "{host}"
-    );
-    assert!(
-        served("interpret_and_repair").contains("If confusion persists after explaining"),
-        "{host}"
-    );
-    assert!(
-        served("orient_and_probe").contains("unless the learner says they are confused"),
-        "{host}"
-    );
-}
-
-#[test]
-fn served_instructions_build_each_explanation_from_an_anchor() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let rules = [
-        "then forward from an **anchor** (a skill shown by the learner's own unaided work, not a learning style); name the anchor if one fits.",
-        "keep `anchor:` lines in `state_text`; let Magnesium track help levels and tag readings",
-    ];
-    let question = "\"What do you already know that looks like this?\"";
-    let skip_cases = [
-        ("teach_and_practice", "and no higher-priority move applies"),
-        (
-            "interpret_and_repair",
-            "skip `\"What do you already know that looks like this?\"` right after any question, explicit request, or fails-twice rewrite",
-        ),
-    ];
-    let procedure = [
-        "all_of: [\"anchor\"]",
-        "lowercase `anchor:` line",
-        "`state_text`",
-    ];
-    let host = "claude";
-    let served = |stage: &str, operation: Option<&str>| {
-        let mut request = json!({"action":"instructions","host":host,"stage":stage});
-        if let Some(operation) = operation {
-            request["operation"] = json!(operation);
-        }
-        v2::tool(&e, host, "anchors", "context", request)["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    for stage in [
-        "orient_and_probe",
-        "plan_and_route",
-        "teach_and_practice",
-        "interpret_and_repair",
-        "review_and_transfer",
-        "consolidate_and_resume",
-        "papers",
-        "papers_loop",
-    ] {
-        let text = served(stage, None);
-        for rule in rules {
-            assert!(text.contains(rule), "{host}/{stage}: {rule}");
-        }
-        assert!(
-            !text.contains("literal_terms [\"anchor:\"]"),
-            "{host}/{stage} looks anchors up without the topic, and a search returns at most 24"
-        );
-        assert!(
-            !text.contains("the memory wins"),
-            "{host}/{stage} repeats the rule that belongs to the state_and_evidence contract"
-        );
-        let skip = skip_cases.iter().find(|(name, _)| *name == stage);
-        assert_eq!(
-            text.contains(question),
-            skip.is_some(),
-            "{host}/{stage} serves the anchor question only with its skip cases"
-        );
-        if let Some((_, skip)) = skip {
-            assert!(text.contains(skip), "{host}/{stage}: {skip}");
-            for step in procedure {
-                assert!(text.contains(step), "{host}/{stage}: {step}");
-            }
-        }
-    }
-    for (stage, operation, required) in [
-        (
-            "orient_and_probe",
-            None,
-            "`all_of: [\"anchor\"]` + topic in `any_of`",
-        ),
-        (
-            "plan_and_route",
-            None,
-            "search memories (`all_of: [\"anchor\"]`, `any_of`: goal + needed skills)",
-        ),
-        (
-            "teach_and_practice",
-            None,
-            "never use a tutor explanation, source, or self-report as an anchor",
-        ),
-        (
-            "papers_loop",
-            None,
-            "add a lowercase `anchor:` line to `state_text`",
-        ),
-    ] {
-        assert!(
-            served(stage, operation).contains(required),
-            "{host}/{stage}: {required}"
-        );
-    }
-    let rule = "Store one line in that skill's `state_text` starting with lowercase `anchor:` citing their work";
-    for stage in [
-        "teach_and_practice",
-        "interpret_and_repair",
-        "papers",
-        "papers_loop",
-    ] {
-        let text = v2::tool(
-            &e,
-            host,
-            "anchors",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage,"operation":"state_and_evidence"}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert!(text.contains(rule), "{host}/{stage}: {rule}");
-    }
-}
-
-#[test]
-fn served_instructions_give_a_stuck_learner_the_worked_example_before_any_anchor_question() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let policy = "work a similar problem (on an anchor if one fits; never delay for one)";
-    let by_stage: [(&str, &[&str]); 2] = [
-        (
-            "teach_and_practice",
-            &[
-                "(5) no-starting-move worked-example row -> (6) anchor question",
-                "Let them try first (no anchor question)",
-                "Work a similar problem (on an anchor if one fits, never delayed for one)",
-            ],
-        ),
-        (
-            "interpret_and_repair",
-            &[
-                "no-starting-move learners get the policy worked example first, never an anchor question",
-                "build explanations from them",
-            ],
-        ),
-    ];
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "example-first",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    for (stage, required) in by_stage {
-        let text = served(stage);
-        assert!(text.contains(policy), "{host}/{stage}: {policy}");
-        for rule in required {
-            assert!(text.contains(rule), "{host}/{stage}: {rule}");
-        }
-    }
-}
-
-#[test]
-fn served_instructions_make_an_anchor_only_from_an_unaided_answer() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "unaided",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert!(
-        served("teach_and_practice")
-            .contains("After an **unaided** correct check (no hint/step/solution given, and not copying a just-shown worked example), append a lowercase `anchor:` line"),
-        "{host}/teach_and_practice"
-    );
-    assert!(
-        served("interpret_and_repair")
-            .contains("only after an unaided correct check (never copied work)"),
-        "{host}/interpret_and_repair"
-    );
-    assert!(
-        served("papers_loop").contains("for a skill shown by an unaided full-mark part"),
-        "{host}: a marked part can be helped"
-    );
-}
-
-#[test]
-fn served_papers_build_asks_when_and_where_the_learner_will_practise() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "sessions",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let papers = served("papers");
-    for required in [
-        "when/where they will practise and a miss backup (suggesting a realistic fit they can accept or skip)",
-        "never invent hours—omit if unstated",
-        "`course_map write` `facts.sessions`",
-        "\"If it is <days> at <HH:MM>, then I <what> <where>.\"",
-        "\"If I miss...\"",
-    ] {
-        assert!(papers.contains(required), "{host}/papers: {required}");
-    }
-    let loop_text = served("papers_loop");
-    for required in [
-        "update `facts.sessions`",
-        "\"If it is <days> at <HH:MM>, then I <what> <where>.\"",
-        "\"If I miss...\"",
-    ] {
-        assert!(
-            loop_text.contains(required),
-            "{host}/papers_loop: {required}"
-        );
-    }
-}
-
-#[test]
-fn served_instructions_ask_how_sure_the_learner_is_of_each_answer() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "confidence",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let papers_loop = served("papers_loop");
-    for required in [
-        "Ask for `S` (sure), `U` (unsure), or `G` (guess) after each answer in papers and cold redos (or before marking an unlettered paper); note a decline in memory and stop asking.",
-        "One letter on a question covers its parts; record as `confidence` (omit for lone `?`).",
-        "show an `S`/`U`/`G` vs right (full marks)/wrong table per part (excluding stretch) and save counts in Scores Notes.",
-        "`Conf` is never evidence and never passes/closes rows or changes readings.",
-        "failed due redos reset the row and update `Conf` if present.",
-    ] {
-        assert!(
-            papers_loop.contains(required),
-            "{host}/papers_loop: {required}"
-        );
-    }
-    assert!(
-        served("papers").contains("and `S`/`U`/`G` after each answer."),
-        "{host}/papers"
-    );
-    assert!(
-        served("review_and_transfer").contains("load `papers_loop` before running a redo."),
-        "{host}/review_and_transfer"
-    );
-    for stage in [
-        "orient_and_probe",
-        "plan_and_route",
-        "teach_and_practice",
-        "interpret_and_repair",
-        "review_and_transfer",
-        "consolidate_and_resume",
-        "papers",
-        "papers_loop",
-    ] {
-        let text = served(stage);
-        for (at, _) in text.match_indices("S row") {
-            let before = &text[..at];
-            assert!(
-                before.ends_with("Type ") || before.ends_with("Conf "),
-                "{host}/{stage}: the bare S row at byte {at} could mean slow or sure"
-            );
-        }
-    }
-}
-
-#[test]
-fn served_instructions_repair_sure_mistakes_first() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "sure-first",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert!(
-        served("papers_loop")
-            .contains("Repair `Conf S` rows first (Rule 4 still orders steps after two fails)."),
-        "{host}/papers_loop"
-    );
-    let repair = served("interpret_and_repair");
-    for required in [
-        "fix wrong-and-sure mistakes (`Conf S`) first",
-        "Confidence is never evidence of ability",
-        "see `papers-loop` for combined ordering",
-    ] {
-        assert!(
-            repair.contains(required),
-            "{host}/interpret_and_repair: {required}"
-        );
-    }
-}
-
-#[test]
-fn served_orientation_opens_a_new_topic_with_three_graded_questions() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let text = v2::tool(
-        &e,
-        host,
-        "start-high",
-        "context",
-        json!({"action":"instructions","host":host,"stage":"orient_and_probe"}),
-    )["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    for rule in [
-        "Pose up to **three graded concrete cases**, one per turn: easy -> middle of route -> hardest step needed",
-        "never asking for definitions; introduce names/symbols after they try",
-        "Explain nothing between them; record each answer as a first-try attempt.",
-        "Stop at the first miss, state in one line what they got right, and teach from there without re-teaching what passed.",
-        "After three right answers, aim sharply higher.",
-        "skip if `earlier_answers`/memories exist, for plain factual questions, or if the learner named a starting point",
-        "ask at most one discriminating diagnostic question",
-    ] {
-        assert!(text.contains(rule), "{host}/orient_and_probe: {rule}");
-    }
-}
-
-#[test]
-fn served_instructions_ask_for_a_guess_before_each_new_step() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "guess-first",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let teach = served("teach_and_practice");
-    for rule in [
-        "Before explaining an unseen step, ask what they think comes next and why",
-        "a rough guess is enough",
-        "open with what the guess got right/wrong, explain, and end with its check task.",
-        "never record a wrong guess as a gap",
-        "a right guess with sound reasoning counts as unaided",
-        "(6) anchor question -> (7) other rows -> (8) pre-step guess.",
-    ] {
-        assert!(teach.contains(rule), "{host}/teach_and_practice: {rule}");
-    }
-    assert!(
-        served("interpret_and_repair").contains(
-            "never log a question, quote, or requested pre-step guess as an error or gap."
-        ),
-        "{host}/interpret_and_repair"
-    );
-}
-
-#[test]
-fn served_instructions_look_at_every_figure_before_the_learner_sees_it() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    for (stage, required) in [
-        (
-            "teach_and_practice",
-            &[
-                "render it to an image and inspect it for overlap, clipping, or missing labels before showing it",
-                "headless browser if available",
-                "fall back to text/Mermaid if rendering fails",
-            ][..],
-        ),
-        (
-            "papers",
-            &[
-                "Render figures/pages to images and inspect them before delivery",
-                "run scripts headless if available",
-                "fall back to text/Mermaid if unrenderable",
-            ][..],
-        ),
-    ] {
-        let text = v2::tool(
-            &e,
-            host,
-            "figures",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage}),
-        )["text"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        for rule in required {
-            assert!(text.contains(rule), "{host}/{stage}: {rule}");
-        }
-    }
-}
-
-#[test]
-fn served_instructions_use_three_question_shapes_that_resist_pattern_matching() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    let host = "claude";
-    let served = |stage: &str| {
-        v2::tool(
-            &e,
-            host,
-            "shapes",
-            "context",
-            json!({"action":"instructions","host":host,"stage":stage,"operation":"tool_recipes"}),
-        )
-    };
-    let by_stage: [(&str, &[&str]); 3] = [
-        (
-            "papers",
-            &[
-                "anti-pattern-matching shapes",
-                "**give result, ask why** (marks only for valid reason)",
-                "**two look-alikes, one difference**",
-                "**break one assumption**",
-            ],
-        ),
-        (
-            "papers_loop",
-            &[
-                "For `Type K` rows, prefer give-result/ask-why (first part must produce the result from a blank page; both parts required to pass), two look-alikes, or break-an-assumption.",
-            ],
-        ),
-        (
-            "teach_and_practice",
-            &[
-                "Prefer tasks that resist pattern-matching for conceptual gaps:",
-                "**give result, ask why** (full marks require a valid reason)",
-                "**two look-alikes, one difference**",
-                "**break one assumption**",
-            ],
-        ),
-    ];
-    for (stage, rules) in by_stage {
-        let loaded = served(stage);
-        assert_eq!(loaded["deferred_modules"], json!([]), "{host}/{stage}");
-        let text = loaded["text"].as_str().unwrap();
-        for rule in rules {
-            assert!(text.contains(rule), "{host}/{stage}: {rule}");
-        }
-    }
 }
 
 #[test]
@@ -1056,7 +284,7 @@ fn malformed_context_calls_name_both_complete_shapes() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         for required in [
             "{\"action\":\"instructions\",\"host\":",
-            "\"stage\":\"orient_and_probe\"|",
+            "\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"",
             "{\"schema\":\"learner-model/v2\",\"action\":\"status\"|\"prepare\"",
         ] {
             assert!(stderr.contains(required), "{request}: {stderr}");
@@ -1069,22 +297,14 @@ fn context_without_an_action_loads_a_stage_or_prepares_a_goal() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     for request in [
+        json!({"stage":"lesson"}),
+        json!({"host":"claude","stage":"lesson"}),
+        json!({"action":"instructions","stage":"lesson"}),
         json!({"stage":"orient_and_probe"}),
-        json!({"host":"claude","stage":"orient_and_probe"}),
-        json!({"action":"instructions","stage":"orient_and_probe"}),
     ] {
         let loaded = v2::tool(&e, "claude", "conv", "context", request.clone());
         assert_eq!(loaded["status"], "served", "{request}: {loaded}");
-        assert_eq!(
-            loaded["files"],
-            json!([
-                "MAGNESIUM.md",
-                "teaching-policy.md",
-                "adapters/claude.md",
-                "workflows/orient-and-probe.md"
-            ]),
-            "{request}: {loaded}"
-        );
+        assert_eq!(loaded["files"], json!(["lesson.md"]), "{request}: {loaded}");
     }
     for request in [
         json!({"goal":"confidence intervals"}),
@@ -1123,7 +343,7 @@ fn served_core(e: &TestEnvironment) -> String {
         "claude",
         "core-source",
         "context",
-        json!({"action":"instructions","host":"claude","stage":"plan_and_route"}),
+        json!({"action":"instructions","host":"claude","stage":"lesson"}),
     )["text"]
         .as_str()
         .unwrap()
@@ -1144,36 +364,22 @@ fn compaction(e: &TestEnvironment, thread: &str) -> std::process::Output {
 }
 
 #[test]
-fn every_stage_serves_the_core_rules() {
+fn every_lesson_stage_serves_the_core_rules() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let core = served_core(&e);
     for rule in [
-        "teaches one idea in under 200 words, and ends with one chat task.",
-        "Before explaining a new step, ask for a guess and why.",
-        "Open a new topic with `orient-and-probe`'s graded cases; answer a lost learner with one plain-word, symbol-free concrete case (< 1 min) and no explanation.",
-        "Names, symbols, and definitions come after they attempt a step.",
-        "Plain factual questions on introduced terms get a one-line answer and no task.",
-        "**A task stands alone.** Restate every number, name, condition, and quoted learner snippet",
-        "these words are saved as the task.",
-        "If a wrong model yields the same answer, ask one discriminating follow-up.",
-        "Tick a plan item only after a later-day unaided pass.",
-        "Give requested model answers as help, then re-test cold the next day.",
-        "**A plan request ends with a task** answerable in chat (~2 min).",
-        "Never send the learner away to read plans, logs, or source files (timed papers excepted).",
+        "ICAP",
+        "metacognitive calibration",
+        "Cognitive Load Theory",
+        "expertise reversal",
+        "KLI",
+        "devil's advocate",
+        "cognitive conflict",
     ] {
         assert!(core.contains(rule), "{rule}");
     }
-    for stage in [
-        "orient_and_probe",
-        "plan_and_route",
-        "teach_and_practice",
-        "interpret_and_repair",
-        "review_and_transfer",
-        "consolidate_and_resume",
-        "papers",
-        "papers_loop",
-    ] {
+    for stage in ["lesson", "window", "window_engine"] {
         let text = v2::tool(
             &e,
             "claude",
@@ -1231,7 +437,7 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
         claude.contains("After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md"),
         "{claude}"
     );
-    assert!(served_core(&e).contains("**Start from one concrete case.**"));
+    assert!(served_core(&e).contains("Cognitive Load Theory"));
 
     assert!(switch("on").starts_with("Core rules on"));
     let claude = v2::context(&compaction(&e, "claude-lesson"));
@@ -1248,7 +454,7 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
 }
 
 #[test]
-fn a_skill_names_the_older_tool_only_in_lines_that_say_they_are_for_where_turn_is_not_offered() {
+fn plugin_skills_use_turn_without_legacy_learning_step_branches() {
     for (name, skill) in [
         (
             "learn",
@@ -1263,31 +469,10 @@ fn a_skill_names_the_older_tool_only_in_lines_that_say_they_are_for_where_turn_i
             include_str!("../../claude-plugin/skills/checks/SKILL.md"),
         ),
     ] {
-        let with_turn = skill
-            .split("\n\n")
-            .find(|paragraph| paragraph.starts_with("When the turn tool is offered"))
-            .unwrap_or_else(|| panic!("{name} says nothing for where turn is offered"));
+        assert!(skill.contains("`turn`"), "{name} must guide turn use");
         assert!(
-            !with_turn.contains("learning_step") || with_turn.contains("learning_step is refused"),
-            "{name}: {with_turn}"
-        );
-        for paragraph in skill
-            .split("\n\n")
-            .filter(|paragraph| paragraph.contains("learning_step") && *paragraph != with_turn)
-        {
-            assert!(
-                paragraph.starts_with("Where turn is not offered"),
-                "{name} names the older tool in a line a lesson that records with turn can take as its own: {paragraph}"
-            );
-        }
-    }
-    for skill in [
-        include_str!("../../claude-plugin/skills/learn/SKILL.md"),
-        include_str!("../../claude-plugin/skills/papers/SKILL.md"),
-    ] {
-        assert!(
-            skill.contains("learning_step is refused"),
-            "the skill does not say what the runtime does with the older tool where turn is offered"
+            !skill.contains("learning_step"),
+            "{name} should not carry retired learning_step branches"
         );
     }
 }
@@ -1297,10 +482,10 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     let causal = lesson
         .lines()
-        .find(|line| line.contains("`causal` model"))
-        .expect("the line on a causal model");
+        .find(|line| line.contains("`causal`"))
+        .expect("the line on causal knowledge type");
     assert!(
-        causal.contains("predict before you explain") && causal.contains("explain it back"),
+        causal.contains("prediction-error") && causal.contains("self-explanation"),
         "{causal}"
     );
     let window = include_str!("../../src/workspace/learning/notes/window.md");
@@ -1308,7 +493,7 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
         .lines()
         .find(|line| line.contains("`predict`:"))
         .expect("the predict format");
-    assert!(predict.contains("*before* you explain it"), "{predict}");
+    assert!(predict.contains("pre-explanation"), "{predict}");
 }
 
 #[test]
@@ -1319,17 +504,15 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
         "key: \"computed\"",
         "devil's advocate",
         "expose contradictions",
-        "find the flaw",
+        "plausible-wrong",
         "Cut empty praise",
-        "Never credit the learner with rigor",
+        "Never credit unstated rigor",
+        "hypercorrection",
+        "discriminative contrast",
     ] {
         assert!(lesson.contains(required), "lesson.md missing: {required}");
     }
     let window = include_str!("../../src/workspace/learning/notes/window.md");
-    assert!(
-        window.contains("`compute`") && window.contains("key: \"computed\""),
-        "{window}"
-    );
     assert!(
         !window.contains("You cannot run code here"),
         "window.md still claims code cannot run: {window}"
@@ -1343,11 +526,11 @@ fn a_planning_run_the_runtime_starts_is_told_it_writes_the_order_and_holds_every
     let planning = include_str!("../../src/workspace/learning/workflows/planning.md");
     let own = planning
         .lines()
-        .find(|line| line.contains("the runtime starts you by itself"))
+        .find(|line| line.contains("autonomous runtime trigger"))
         .expect("the line on a run nobody asked for");
     assert!(
-        own.contains("the new order is yours to write")
-            && own.contains("every cut is written as not yet agreed")
+        own.contains("write your new order")
+            && own.contains("every cut unconfirmed")
             && !own.contains("propose the new order"),
         "{own}"
     );

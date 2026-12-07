@@ -3,77 +3,29 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 const REPRO: &str = include_str!("../fixtures/learner_model/pending-task-rejected-updates.json");
+const RECIPES: &str = include_str!("../fixtures/learner_model/v2-recipes.md");
 
 fn recipe(text: &str) -> Value {
     let body = text
         .split_once("<!-- executable-recipe: planned_task_after_failed_start -->\n```json\n")
-        .expect("planned task recipe is served")
+        .expect("planned task recipe exists")
         .1;
     serde_json::from_str(body.split_once("\n```").unwrap().0).unwrap()
 }
-fn object_branch(node: &Value) -> &Value {
-    if node["properties"].is_object() {
-        return node;
-    }
-    node["anyOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|branch| branch["properties"].is_object())
-        .unwrap()
-}
 #[test]
-fn generated_schema_explains_planned_tasks_and_real_proposal_delivery_refs() {
+fn learning_step_is_unlisted_from_mcp_tools_list() {
     let environment = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&environment);
     let mut client = McpClient::spawn(&environment, true);
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
-    let schema = &listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["name"] == "learning_step")
-        .unwrap()["inputSchema"];
-    let update = schema["anyOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|branch| branch["properties"]["checkpoint"].is_object())
-        .unwrap();
-    let checkpoint = object_branch(&update["properties"]["checkpoint"]);
-    let task_node = &checkpoint["properties"]["pending_task"];
-    let task = object_branch(task_node);
     assert!(
-        task_node["description"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("next_action")
+        !listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "learning_step")
     );
-    assert!(
-        checkpoint["properties"]["next_action"]["description"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("planned")
-    );
-    assert!(
-        task["properties"]["proposal_event_ref"]["description"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("captured")
-    );
-    assert!(
-        task["properties"]["observed_delivery_refs"]["description"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("observed")
-    );
-    assert_eq!(
-        task["required"],
-        json!(["proposal_event_ref", "conditions"])
-    );
-    assert_eq!(task["additionalProperties"], false);
-    assert_eq!(task["properties"].as_object().unwrap().len(), 5);
     client.close_cleanly();
 }
 
@@ -184,8 +136,7 @@ fn reproduce_and_repair(mcp: bool) {
         0
     );
 
-    let served=tools.call("context",json!({"action":"instructions","host":"claude","stage":"interpret_and_repair","operation":"tool_recipes"}));
-    let mut repaired = recipe(served["text"].as_str().unwrap());
+    let mut repaired = recipe(RECIPES);
     repaired["turn_ref"] = json!(event);
     assert_eq!(
         repaired["session"]["selected_unbound_event_ids"],

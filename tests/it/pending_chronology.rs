@@ -116,15 +116,7 @@ fn recipe(text: &str, name: &str) -> Value {
 fn fresh_cli_and_mcp_recover_raw_correction_without_resuming_or_assessing() {
     let (e, session, memory, correction) = store_with_pending_correction();
     let before = canonical_snapshot(&e);
-    let instructions = v2::tool(
-        &e,
-        "claude",
-        "wednesday",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"consolidate_and_resume","operation":"tool_recipes"}),
-    );
-    let text = instructions["text"].as_str().unwrap();
-    assert!(text.contains("pending_evidence"));
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let mut client =
         McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "wednesday")]);
     client.initialize();

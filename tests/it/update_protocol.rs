@@ -22,60 +22,13 @@ fn live_mcp_requires_current_v2_structured_fields_and_rejects_retired_fields() {
     );
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
-    let advertised = listed.to_string();
-    for guidance in [
-        "record.current_basis selects 1–8 observations",
-        "Use self_report for an explicitly stated preference",
-        "This is not an append-only history",
-        "this object has no reason field",
-        "not in a metadata.image_path field",
-    ] {
-        assert!(
-            advertised.contains(guidance),
-            "missing tool guidance: {guidance}"
-        );
-    }
-
-    let schema = &listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["name"] == "learning_step")
-        .unwrap()["inputSchema"];
-    assert_eq!(schema["type"], "object");
-    let update = schema["anyOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|branch| branch["properties"]["memory_edits"].is_object())
-        .unwrap();
-    assert_eq!(update["additionalProperties"], false);
-    let properties = &update["properties"];
-    for field in [
-        "reported_events",
-        "observations",
-        "memory_edits",
-        "event_dispositions",
-        "review_updates",
-    ] {
-        assert_eq!(properties[field]["type"], "array", "{field}");
-    }
-    let session_variants = properties["session"]["anyOf"].as_array().unwrap();
     assert!(
-        session_variants
+        !listed["result"]["tools"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|variant| variant["type"] == "null")
+            .any(|tool| tool["name"] == "learning_step")
     );
-    let session = session_variants
-        .iter()
-        .find(|variant| variant["type"] != "null")
-        .unwrap();
-    for operation in session["oneOf"].as_array().unwrap() {
-        assert_eq!(operation["type"], "object");
-        assert_eq!(operation["additionalProperties"], false);
-    }
-    assert_eq!(properties["checkpoint"]["type"], json!(["object", "null"]));
-    assert_eq!(properties["checkpoint"]["additionalProperties"], false);
     let valid = json!({
         "schema": "learner-model/v2",
         "action": "update",
@@ -188,34 +141,12 @@ fn live_mcp_role_and_disposition_repair_retains_native_capture_and_checkpoint() 
         McpClient::spawn_with_env(&environment, true, &[("CLAUDE_CODE_SESSION_ID", thread)]);
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
-    let schema = &listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|tool| tool["name"] == "learning_step")
-        .unwrap()["inputSchema"];
-    assert_eq!(schema["type"], "object");
-    let branches = schema["anyOf"].as_array().unwrap();
-    let update = branches
-        .iter()
-        .find(|branch| branch["properties"]["memory_edits"].is_object())
-        .unwrap();
-    let properties = &update["properties"];
-    assert_eq!(
-        properties["observations"]["items"]["properties"]["events"]["items"]["properties"]["role"]
-            ["enum"],
-        json!([
-            "learner_response",
-            "task_context",
-            "assistance",
-            "teaching_context",
-            "check_result",
-            "correction_context"
-        ])
-    );
-    assert_eq!(
-        properties["event_dispositions"]["items"]["properties"]["outcome"]["enum"],
-        json!(["processed", "no_change"])
+    assert!(
+        !listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "learning_step")
     );
 
     let checkpoint = json!({"current_problem":"A linear equation","working_diagnosis":"One successful rearrangement","next_action":"Ask for the reasoning","memory_refs":[{"memory_id":"memory","revision":"after_edit"}]});

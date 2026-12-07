@@ -102,86 +102,68 @@ pub(crate) fn wire<T: Serialize>(value: &T) -> String {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TurnRequest {
     #[serde(default)]
-    #[schemars(
-        description = "The test or goal this lesson is for: its slug, the folder name under Study/. Leave it out to keep the one the last turn used."
-    )]
+    #[schemars(description = "Study/<target> slug; omit to keep current.")]
     pub(crate) target: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "What the learner's message was: answer (an answer to a task), question (a question of their own), explain (a request for an explanation or a worked solution) or talk (anything else). With answers set, it is answer."
-    )]
+    #[schemars(description = "Learner message kind (defaults to answer if answers is non-empty).")]
     pub(crate) message: Option<Message>,
     #[serde(default)]
     #[schemars(
-        description = "The learner's message exactly as written, byte for byte. Send it with ticket when the notice carries a native_capture ticket, or alone when a turn result says no hook captured the message; otherwise leave it out."
+        description = "Exact learner message; omit unless paired with ticket or uncaptured."
     )]
     pub(crate) learner_text: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "The native_capture ticket from this message's notice, unchanged, when no lesson is open in this conversation yet. With learner_text it opens the lesson and keeps the message as the host saw it."
-    )]
+    #[schemars(description = "Native capture ticket from notice on lesson start.")]
     pub(crate) ticket: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "When the learner's message answers a task: its marks, as one entry. When it answers several at once, such as a paper returned whole or a real test's marks, one entry for each question, each with its ref, its own marks, help, confidence and source. Marks decided after this message's first turn call go in a later call, before the reply is sent: they are added to the same message, once."
+        description = "Task answers: one entry, or one per question (each with ref) for papers/tests."
     )]
     pub(crate) answers: Vec<AnswerRecord>,
     #[serde(default)]
     #[schemars(
-        description = "What the reply you are about to send does: the items it explains, hints at or shows worked, and the task it sets. Decided after this message's first turn call, it goes in a later call, before the reply is sent, and is added to the same message."
+        description = "What your upcoming reply explains, hints, works, reads, or sets as a task."
     )]
     pub(crate) reply: Option<ReplyRecord>,
     #[serde(default)]
     #[schemars(
-        description = "true when the learner asks for answers only: no tasks and no questions back. false when they ask for practice again. It ends with the sitting."
+        description = "true for answers-only mode (ends with sitting); false to resume practice."
     )]
     pub(crate) answers_only: Option<bool>,
     #[serde(default)]
-    #[schemars(
-        description = "The learner's choice to leave an item: set_aside (stuck or tired; it comes back at the next sitting), cut (dropped from this test for time; it leaves the plan) or back (they take it up again)."
-    )]
+    #[schemars(description = "Learner choice to set_aside, cut, or bring back an item.")]
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]
-    #[schemars(
-        description = "Your own earlier mark that was wrong, found later or after the learner disputed it: the answer id a turn result gave, the item, and the mark it should have had. The runtime decides its outcome again. The first mark and every correction are kept, and the latest stands."
-    )]
+    #[schemars(description = "Corrections to earlier wrong marks; latest stands, history kept.")]
     pub(crate) correct: Vec<Correction>,
     #[serde(default)]
     #[schemars(
-        description = "The learner says a mark of yours is wrong: the item, and the answer id when it is not their latest answer on that item. Send it whether or not you agree. Then look again at what they sent and at your key, and send correct if the mark was wrong."
+        description = "Learner disputes a mark; send regardless, then re-check and correct if wrong."
     )]
     pub(crate) dispute: Vec<Dispute>,
     #[serde(default)]
-    #[schemars(
-        description = "true when the learner ends this sitting, such as \"done for now\". It closes the sitting and nothing else: the next sitting's checks are listed when it begins."
-    )]
+    #[schemars(description = "true when learner ends this sitting.")]
     pub(crate) end_sitting: bool,
     #[serde(default)]
-    #[schemars(
-        description = "true when the learner asks for only the checks that are due, such as /magnesium:checks or \"just the checks\". The result's checks then list every due check for the whole sitting."
-    )]
+    #[schemars(description = "true when learner asks for due checks only.")]
     pub(crate) just_checks: bool,
     #[serde(default)]
     #[schemars(
-        description = "At a sitting's first turn, once its result has listed the checks due: the task and the key for each check, written now and before the first is posed, so each key exists before its answer. Send them in a turn call for the same message, before the reply. A task may carry several due items; pose each whole. When the reply sets one of them as its task, under the same ref, the result gives its words and its key back."
+        description = "Sitting turn 1: pre-commit task and key for each due check before posing."
     )]
     pub(crate) opening: Vec<Opening>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "In the study window, which has no Agent tool: the brief for a planning run, when the learner names a test or goal or asks to re-plan. The window starts the planner with it and brings back its report. It may be sent alone. Elsewhere, start the magnesium:planner agent yourself."
-    )]
+    #[schemars(description = "Study window only: brief to launch magnesium:planner.")]
     pub(crate) plan: Option<PlanBrief>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlanBrief {
-    #[schemars(
-        description = "The target's slug, such as midterm-1: the folder name under Study/."
-    )]
+    #[schemars(description = "Target slug under Study/.")]
     pub(crate) target: String,
     #[schemars(
-        description = "The brief, in lines: the learner's own words about the test or goal (what, when, how long, aids), the hours they have in their words or none, when and where they practise, and what they have already agreed or refused."
+        description = "Target details, stated hours (or none), schedule, and prior agreements."
     )]
     pub(crate) brief: String,
 }
@@ -192,45 +174,38 @@ pub(crate) const PLANNER_BRIEF_BYTES: usize = 4000;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Opening {
     #[serde(rename = "ref")]
-    #[schemars(
-        description = "The task's own reference: a listed exercise's number, a drill's id, or a short name."
-    )]
+    #[schemars(description = "Task reference (exercise, drill id, or short name).")]
     pub(crate) reference: String,
-    #[schemars(description = "The items it asks the learner to use, by item id.")]
+    #[schemars(description = "Tested item ids.")]
     pub(crate) items: Vec<String>,
-    #[schemars(description = "The task exactly as it will be posed.")]
+    #[schemars(description = "Exact task text to pose.")]
     pub(crate) text: String,
-    #[schemars(
-        description = "Its answer: each step and the result, enough to mark every item against."
-    )]
+    #[schemars(description = "Full answer key to mark against.")]
     pub(crate) key: String,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Correction {
-    #[schemars(description = "The answer id a turn result gave.")]
+    #[schemars(description = "Answer id from turn result.")]
     pub(crate) answer: String,
-    #[schemars(description = "The item whose mark was wrong.")]
+    #[schemars(description = "Item id.")]
     pub(crate) item: String,
     pub(crate) mark: Mark,
     #[serde(default)]
-    #[schemars(description = "For a mark other than right: one line on what broke.")]
+    #[schemars(description = "One line on what broke (non-right marks).")]
     pub(crate) note: Option<String>,
     #[serde(default)]
-    #[schemars(description = "As on a mark.")]
     pub(crate) error: Option<ErrorKind>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Dispute {
-    #[schemars(description = "The item whose mark the learner disputes.")]
+    #[schemars(description = "Disputed item id.")]
     pub(crate) item: String,
     #[serde(default)]
-    #[schemars(
-        description = "The answer id a turn result gave. Leave it out for their latest answer on the item."
-    )]
+    #[schemars(description = "Answer id; omit for latest on item.")]
     pub(crate) answer: Option<String>,
 }
 
@@ -238,60 +213,40 @@ pub(crate) struct Dispute {
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRecord {
     #[serde(rename = "ref", default)]
-    #[schemars(
-        description = "The question this entry answers: the course map's item id for it, such as task.mocka.q3 for a paper's question on the map, or its number on the paper, such as q3. Needed on each entry when there are several, each different. Leave it out for an answer to the open task."
-    )]
+    #[schemars(description = "Question id/number (required when answers has multiple entries).")]
     pub(crate) reference: Option<String>,
-    #[schemars(
-        description = "Each item the answer had to use, with its mark: right, partly, wrong, or blank when that part was not attempted. Use the map's item ids, or your own short ids while there is no map."
-    )]
+    #[schemars(description = "Per-item marks.")]
     pub(crate) items: Vec<ItemMark>,
-    #[schemars(
-        description = "The most help given on this question before the answer: none, hint, step (a step of this task worked for them) or solution. A worked example of another problem is not help on this one."
-    )]
+    #[schemars(description = "Highest help given on this task before the answer.")]
     pub(crate) help: Help,
     #[serde(default)]
-    #[schemars(
-        description = "The learner's own sure, unsure or guess for this question, given before they saw the mark, such as the S, U or G they wrote beside it on a paper. Leave it out when they gave none."
-    )]
+    #[schemars(description = "Pre-mark learner confidence, if stated.")]
     pub(crate) confidence: Option<Sureness>,
     #[serde(default)]
-    #[schemars(
-        description = "closed, open or peeked: whether the source was open while they answered this question, only where you saw it or they said."
-    )]
+    #[schemars(description = "Source state while answering, if known.")]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
-    #[schemars(
-        description = "practice, or test for marks from a real test the learner sat, entered in a debrief."
-    )]
+    #[schemars(description = "practice or real test mark.")]
     pub(crate) kind: AnswerKind,
     #[serde(default)]
-    #[schemars(description = "For kind test: the test's name.")]
+    #[schemars(description = "Test name when kind is test.")]
     pub(crate) test: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "How this question was posed, when no task is open or it differs from the open task's: step_supplied (it gave a step it tests), as_source (as the material poses it) or new_setting (the source's form with one thing changed)."
-    )]
+    #[schemars(description = "Task framing if no task open or different from open task.")]
     pub(crate) posed: Option<Posed>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ItemMark {
-    #[schemars(
-        description = "A course map item id. With no course map yet, a short id of your own for the idea, such as variance-definition, the same every time."
-    )]
+    #[schemars(description = "Map item id (or stable short id if unmapped).")]
     pub(crate) item: String,
     pub(crate) mark: Mark,
     #[serde(default)]
-    #[schemars(
-        description = "For a part marked partly, wrong or blank, or done with help: one line on what broke, in your words. It is written once and never changed."
-    )]
+    #[schemars(description = "One-line note on what broke (non-right or assisted).")]
     pub(crate) note: Option<String>,
     #[serde(default)]
-    #[schemars(
-        description = "For a part not marked right. slip: the method was right and the error was arithmetic, a sign or copying; it clears no pass. gap: the method or idea was wrong or missing."
-    )]
+    #[schemars(description = "Non-right: slip (right method, arithmetic/sign/copy slip) or gap.")]
     pub(crate) error: Option<ErrorKind>,
 }
 
@@ -299,21 +254,19 @@ pub(crate) struct ItemMark {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplyRecord {
     #[serde(default)]
-    #[schemars(description = "Items the reply explains.")]
+    #[schemars(description = "Items explained.")]
     pub(crate) explained: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "Items the reply hints at without explaining.")]
+    #[schemars(description = "Items hinted.")]
     pub(crate) hinted: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "Items the reply shows worked in full, in this problem or another.")]
+    #[schemars(description = "Items worked in full.")]
     pub(crate) worked: Vec<String>,
     #[serde(default)]
-    #[schemars(
-        description = "Items the reply has the learner read worked out, such as the worked solutions a block opens with."
-    )]
+    #[schemars(description = "Items given as worked solutions to read.")]
     pub(crate) read: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "The task the reply sets, if it sets one.")]
+    #[schemars(description = "Task posed by reply, if any.")]
     pub(crate) task: Option<TaskRecord>,
 }
 
@@ -321,21 +274,15 @@ pub(crate) struct ReplyRecord {
 #[serde(deny_unknown_fields)]
 pub(crate) struct TaskRecord {
     #[serde(rename = "ref")]
-    #[schemars(
-        description = "The task's name: a map item id for a listed exercise or past question, or a drill's ref such as d3."
-    )]
+    #[schemars(description = "Task ref (map item id or drill ref).")]
     pub(crate) reference: String,
-    #[schemars(
-        description = "The items the task asks the learner to use, named as in an answer's items."
-    )]
+    #[schemars(description = "Tested item ids.")]
     pub(crate) items: Vec<String>,
-    #[schemars(
-        description = "step_supplied (the task gives a step it tests), as_source (as the material poses it) or new_setting (the source's form with one thing changed)."
-    )]
+    #[schemars(description = "step_supplied, as_source, or new_setting.")]
     pub(crate) posed: Posed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "For a task with a numeric or symbolic final answer, how its key was made before the task was posed: computed (you ran code that worked the answer) or written (you worked it without running code). Leave it out for a task with no such answer."
+        description = "How numeric/symbolic key was verified before posing: computed or written."
     )]
     pub(crate) key: Option<KeyHow>,
 }
@@ -343,15 +290,11 @@ pub(crate) struct TaskRecord {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Leave {
-    #[schemars(
-        description = "A course map item id. With no course map yet, a short id of your own for the idea, such as variance-definition, the same every time."
-    )]
+    #[schemars(description = "Item id.")]
     pub(crate) item: String,
     pub(crate) choice: Choice,
     #[serde(default)]
-    #[schemars(
-        description = "For cut: what the learner keeps of it, in their words, such as \"the rule only, not the reason\"."
-    )]
+    #[schemars(description = "For cut: what the learner keeps, in their words.")]
     pub(crate) holds: Option<String>,
 }
 

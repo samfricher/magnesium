@@ -195,14 +195,14 @@ fn fresh_initialization_installs_instructions_and_preserves_study_materials() {
     initialize(&environment);
     let response = cli_instruction_request(
         &environment,
-        &json!({"action":"instructions","stage":"orient_and_probe","host":"claude"}),
+        &json!({"action":"instructions","stage":"lesson","host":"claude"}),
     );
     assert_eq!(response["status"], "served");
     assert!(
         response["files"]
             .as_array()
             .unwrap()
-            .contains(&json!("workflows/orient-and-probe.md"))
+            .contains(&json!("lesson.md"))
     );
     assert!(response.get("stage_metadata").is_none());
     assert!(
@@ -265,7 +265,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     );
     let request = json!({
         "action": "instructions",
-        "stage": "teach_and_practice",
+        "stage": "lesson",
         "host": "claude"
     });
 
@@ -308,12 +308,12 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
         "CLI and MCP must return the same semantic response"
     );
     assert_eq!(cli["status"], "served");
-    assert_eq!(cli["recommended_stage"], "teach_and_practice");
+    assert_eq!(cli["recommended_stage"], "lesson");
     assert!(cli.get("stage_metadata").is_none());
     assert!(
         cli["text"]
             .as_str()
-            .is_some_and(|text| text.contains("# Magnesium")),
+            .is_some_and(|text| text.contains("# Lesson")),
         "approved v2 text must be served"
     );
     assert_eq!(event_count(&database), events_before);
