@@ -20,7 +20,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `scenes` | Seven short lessons from real sessions, three runs each. Does the tutor do the right thing? | yes |
 | `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
 | `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
-| `use` | Counts from real use, read from a copy of a record: the marks made, the marks the learner disputed, and the share the tutor later corrected. | no |
+| `use` | Counts from real use, read from a copy of a record: the share of marks corrected, what happened to items after they passed, minutes per task by kind, and the days with a sitting. | no |
 | `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
 
 Examples, from the repository root:
@@ -35,6 +35,7 @@ python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary ta
 python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
 python3 yardstick/run.py use --folder <a copy of a study folder> --binary target/release/magnesium
+python3 yardstick/run.py evidence --adapter turn --fixture <fixture> --earlier-store <fixture>/store --map-from <a map.sqlite a planning run built for it> --binary target/release/magnesium
 python3 yardstick/run.py plan-build --mode live --planning own-run --adapter turn --fixture <fixture> --earlier-store <fixture>/store --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py earlier --folder <the folder that build worked in> --binary target/release/magnesium
 ```
@@ -44,6 +45,8 @@ python3 yardstick/run.py earlier --folder <the folder that build worked in> --bi
 **Coverage.** One row per item the test asked. "Taught before" is written by hand in the fixture, with its evidence. The other columns are worked out. Today Magnesium has no course map, so it flags nothing, and the check says so. It prints "Links: none" where a later version will report how items use one another.
 
 **Evidence.** One row per item: how many answers were marked before the test, how many were right with no help and cold (today's nearest thing to answering from a blank page), how many had help, the last date, and Magnesium's own words for the item from `magnesium progress --json`. The check says which answer fields it read.
+
+With `--adapter turn` the same question is put to the record. It needs `--map-from`: a `map.sqlite` (or a folder holding one) that a planning run built for this fixture, such as the one `plan-build --mode live --earlier-store` leaves behind, because the record counts by item of the course map. `--earlier-store` puts the fixture's older answers in the copy. For each thing the test asked it takes the answers before the test whose label is one of the fixture's `record_tags`, the same answers the older count uses, and follows each to the item it sits on. A row gives how many were marked, how many were right with no help and cold, how many are passes from a blank page on the record, how many map items they are spread over, how many of the leaves around those items (same parent, or same file) have any answer, and the record's own words for the item with the most answers. Under the table it lists what was marked twice or more with no pass from a blank page, what among those was never once right with no help and cold, what was asked on one leaf of several, and what has no answer under its tags. An answer from before the record is never a pass, so on a folder studied only before the record the pass column is all zero, and the check says how many answers are on the record itself.
 
 **Turn cost.** From a lesson transcript, one row per day: learner messages, Magnesium tool calls, record calls (`learning_step`) per message, and the characters that came back per call. It gives the characters as the tutor received them and also pretty-printed, because the earlier count of 7,000 to 9,000 was made on pretty-printed text. In `--mode scripted` it drives an invented ten-message lesson through the real binary, as the tutor's instructions say a lesson should go, and prints the same numbers.
 
@@ -77,6 +80,14 @@ With `--earlier-store <folder>` a live build starts with an older store in the c
 A second model judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
 
 **Use.** One row for practice answers and one for real-test marks: how many marks the record holds (a mark is one item of one answer), how many the learner disputed, how many the tutor later corrected, that share, how many were corrected after a dispute, and what the corrections changed (such as "2 wrong to right"). Nobody marks an answer a second time, so this share is the measure of whether a second marking is worth building. `--folder` counts a study folder directly: it is copied first, and only the copy is opened.
+
+Three more counts follow, each worked out by the rules the schedule itself uses.
+
+- **After a pass.** Every answer given on a later day than an item's latest pass day, grouped by how many pass days the item had by then (1, 2, 3 or more): how many held, how many missed and whether the miss was called a slip or a gap, how many had help, and how many items missed at least once. A pass day is a practice answer the record counts as a pass, or a real-test mark of right. A miss that is not a slip clears the item's pass days, as it does on the ask-again list. This is the count that says whether the number of pass days asked for is too few or too many.
+- **Minutes per task.** The minutes from the turn that posed a task to its first answer, by how the task was posed (`step_supplied`, `as_source`, `new_setting`) and by whether it was a check of an item answered before or the first task on its items. Tasks answered in under half a minute or after more than ninety are counted and left out of the median, the same limits the schedule's own pace uses. A task with no answer is counted as unanswered.
+- **Days with a sitting.** The days on which the learner sent a message, out of the days from the first to the last, the sittings (a new one after three hours without a message, or after a recorded end) and their median length. Turns the tutor reported for an earlier day are not sittings and are counted apart.
+
+A count needs real use to mean anything. Run on an invented or a live-check record it only shows that the count works.
 
 ## Live runs
 
