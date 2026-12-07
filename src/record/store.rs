@@ -370,6 +370,61 @@ SELECT i.answer_no AS answer_no, i.item AS item,
                            WHERE d.answer_no = i.answer_no AND d.item = i.item);
 "#;
 
+const CHECK_TABLES: &str = r#"
+CREATE TABLE IF NOT EXISTS task_words(
+  task_no INTEGER PRIMARY KEY REFERENCES tasks(task_no),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS task_words_kept BEFORE DELETE ON task_words
+BEGIN SELECT RAISE(ABORT, 'the record keeps every task as it was posed'); END;
+CREATE TRIGGER IF NOT EXISTS task_words_written_once BEFORE UPDATE ON task_words
+BEGIN SELECT RAISE(ABORT, 'a task''s words are written once'); END;
+
+CREATE TABLE IF NOT EXISTS checks(
+  check_no INTEGER PRIMARY KEY,
+  task_no INTEGER UNIQUE REFERENCES tasks(task_no),
+  opening_no INTEGER UNIQUE REFERENCES openings(opening_no),
+  kind TEXT NOT NULL CHECK (kind IN ('expr','script')),
+  source TEXT NOT NULL CHECK (length(trim(source)) > 0),
+  expected TEXT NOT NULL,
+  at_ms INTEGER NOT NULL,
+  CHECK ((task_no IS NULL) <> (opening_no IS NULL))
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS checks_kept BEFORE DELETE ON checks
+BEGIN SELECT RAISE(ABORT, 'the record keeps every check written before a task was posed'); END;
+CREATE TRIGGER IF NOT EXISTS checks_written_once BEFORE UPDATE ON checks
+BEGIN SELECT RAISE(ABORT, 'a check is written once, before its task is answered'); END;
+
+CREATE TABLE IF NOT EXISTS answer_checks(
+  answer_no INTEGER PRIMARY KEY REFERENCES answers(answer_no),
+  check_no INTEGER NOT NULL REFERENCES checks(check_no),
+  given TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('pass','fail','error')),
+  expected TEXT,
+  why TEXT,
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS answer_checks_kept BEFORE DELETE ON answer_checks
+BEGIN SELECT RAISE(ABORT, 'the record keeps every check''s verdict'); END;
+CREATE TRIGGER IF NOT EXISTS answer_checks_written_once BEFORE UPDATE ON answer_checks
+BEGIN SELECT RAISE(ABORT, 'a check''s verdict is written once'); END;
+
+CREATE TABLE IF NOT EXISTS second_opinions(
+  opinion_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  dispute_no INTEGER REFERENCES disputes(dispute_no),
+  verdict TEXT NOT NULL CHECK (verdict IN ('right','partly','wrong','unclear')),
+  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS second_opinions_answer ON second_opinions(answer_no, opinion_no);
+CREATE TRIGGER IF NOT EXISTS second_opinions_kept BEFORE DELETE ON second_opinions
+BEGIN SELECT RAISE(ABORT, 'the record keeps every second marking'); END;
+CREATE TRIGGER IF NOT EXISTS second_opinions_written_once BEFORE UPDATE ON second_opinions
+BEGIN SELECT RAISE(ABORT, 'a second marking is written once'); END;
+"#;
+
 pub(crate) fn fail(error: impl std::fmt::Display) -> String {
     format!("record: {error}")
 }
@@ -503,6 +558,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     conn.execute_batch(SCHEMA).map_err(fail)?;
     conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
     add_answer_ref(&conn)?;
+    conn.execute_batch(CHECK_TABLES).map_err(fail)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }
@@ -526,6 +582,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(FROM_3_TO_4).map_err(fail)?;
     }
     if version(&tx)? == 4 {
+        tx.execute_batch(CHECK_TABLES).map_err(fail)?;
         tx.execute_batch(FROM_4_TO_5).map_err(fail)?;
     }
     tx.commit().map_err(fail)

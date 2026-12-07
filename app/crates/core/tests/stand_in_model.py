@@ -68,10 +68,18 @@ def helper_run():
     prompt = sys.stdin.read()
     system = flag_value("--system-prompt")
     role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
+    if system.startswith("You are a second marker"):
+        role = "second"
     log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
     if role == "planner":
         target = re.search(r"Target: (\S+)", prompt)
         said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
+    elif role == "second":
+        packet = json.loads(prompt)
+        verdict = "right" if "SECONDRIGHT" in packet["submission"] else "wrong"
+        said = "Here is my marking.\n```json\n" + json.dumps({"second": [
+            {"answer": question["answer"], "verdict": verdict, "reason": "Read from the working alone."}
+            for question in packet["questions"]]}) + "\n```"
     else:
         said = "Done."
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))

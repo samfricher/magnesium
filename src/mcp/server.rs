@@ -146,7 +146,7 @@ where
             Ok(None) => {}
         }
         let result = match dispatch_tool_call(&cwd, &work.name, work.arguments, host) {
-            Ok(value) => tool_success(value),
+            Ok(value) => tool_success(&work.name, value),
             Err((action, error)) => tool_error(&action, &error),
         };
         if work.name == "search_sources"

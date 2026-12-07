@@ -160,6 +160,11 @@ pub(crate) struct TurnRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Study window only: brief to launch magnesium:planner.")]
     pub(crate) plan: Option<PlanBrief>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "Second marker's verdicts for a second_marker packet; alone or with correct."
+    )]
+    pub(crate) second: Vec<super::check::SecondMark>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -187,6 +192,12 @@ pub(crate) struct Opening {
     pub(crate) text: String,
     #[schemars(description = "Full answer key to mark against.")]
     pub(crate) key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "As reply.task.check_expr.")]
+    pub(crate) check_expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "As reply.task.check_script.")]
+    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -248,6 +259,11 @@ pub(crate) struct AnswerRecord {
         description = "Task framing if no task is open or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
     )]
     pub(crate) posed: Option<Posed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1, 2.145), when the task has a check; omit for prose. The result's symbolic_verdict is advice: you mark."
+    )]
+    pub(crate) expr: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -308,6 +324,19 @@ pub(crate) struct TaskRecord {
         description = "Receipt returned by the compute tool (cmp_...) proving key: computed."
     )]
     pub(crate) receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Exact task words as posed; kept for a second marker.")]
+    pub(crate) text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Expected final answer as one unrounded SymPy expression, run sandboxed now and compared with answers.expr later: (x+1)**2, Rational(1,2), stats.t.ppf(0.975, 14). A check that fails to run refuses the turn."
+    )]
+    pub(crate) check_expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Instead of check_expr, for sets, intervals or several parts: Python defining expected (a right answer as the learner would write it) and accept(answer) -> True/False for the answer text, raising on text it cannot read; parse(text, symbols='') and equiv(answer, key) are preloaded and raise on prose."
+    )]
+    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -924,7 +953,7 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
     {
         return Err("turn: learner_text is too long for one message".into());
     }
-    Ok(())
+    super::check::shape(request)
 }
 
 fn choose_target(
@@ -1553,6 +1582,7 @@ fn plan_only(request: &TurnRequest) -> bool {
         && !request.end_sitting
         && !request.just_checks
         && request.opening.is_empty()
+        && request.second.is_empty()
 }
 
 pub(crate) const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
@@ -1570,11 +1600,13 @@ fn planning(request: &TurnRequest) -> Option<Value> {
 }
 
 fn adds_to_message(request: &TurnRequest) -> bool {
-    (request.reply.is_some() || !request.answers.is_empty() || !request.opening.is_empty())
+    (request.reply.is_some()
+        || !request.answers.is_empty()
+        || !request.opening.is_empty()
+        || !request.correct.is_empty())
         && request.ticket.is_none()
         && request.answers_only.is_none()
         && request.leave.is_empty()
-        && request.correct.is_empty()
         && request.dispute.is_empty()
         && !request.end_sitting
         && !request.just_checks
@@ -1725,6 +1757,7 @@ fn apply_correction(
         kind: unwire(&kind)?,
         test,
         posed: None,
+        expr: None,
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
     let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
@@ -1886,6 +1919,9 @@ pub(crate) fn commit(
     }
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;
+    if super::check::second_alone(&request) {
+        return Ok(super::check::second_result(&conn, &request, now_ms));
+    }
     let view = crate::course_map::record_view(workspace);
     let targets = view
         .as_ref()
@@ -1912,6 +1948,7 @@ pub(crate) fn commit(
     } else {
         None
     };
+    let prepared = super::check::prepare(&conn, &request, now_ms)?;
     let mut committed = match unsent {
         Some(unsent) => {
             let said = Said {
@@ -1984,6 +2021,15 @@ pub(crate) fn commit(
         ));
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
+    super::check::finish(
+        &conn,
+        &|event| super::search::event_text(workspace, event),
+        &committed,
+        &request,
+        prepared,
+        &mut out,
+        now_ms,
+    );
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()

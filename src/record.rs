@@ -1,4 +1,5 @@
 mod adapt;
+mod check;
 mod earlier;
 mod evidence;
 mod facts;

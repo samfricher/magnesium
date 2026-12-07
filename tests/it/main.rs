@@ -4,6 +4,7 @@ mod adapter_call;
 mod attempts;
 mod captured_turn_lifecycle;
 mod checkpoint_recovery;
+mod checks;
 mod closing;
 mod conversation_handoff;
 mod course_map;
