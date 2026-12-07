@@ -1276,3 +1276,67 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
         .unwrap();
     assert!(!refused.status.success(), "{refused:?}");
 }
+
+#[test]
+fn a_skill_names_the_older_tool_only_in_lines_that_say_they_are_for_where_turn_is_not_offered() {
+    for (name, skill) in [
+        (
+            "learn",
+            include_str!("../../claude-plugin/skills/learn/SKILL.md"),
+        ),
+        (
+            "papers",
+            include_str!("../../claude-plugin/skills/papers/SKILL.md"),
+        ),
+        (
+            "checks",
+            include_str!("../../claude-plugin/skills/checks/SKILL.md"),
+        ),
+    ] {
+        let with_turn = skill
+            .split("\n\n")
+            .find(|paragraph| paragraph.starts_with("When the turn tool is offered"))
+            .unwrap_or_else(|| panic!("{name} says nothing for where turn is offered"));
+        assert!(
+            !with_turn.contains("learning_step") || with_turn.contains("learning_step is refused"),
+            "{name}: {with_turn}"
+        );
+        for paragraph in skill
+            .split("\n\n")
+            .filter(|paragraph| paragraph.contains("learning_step") && *paragraph != with_turn)
+        {
+            assert!(
+                paragraph.starts_with("Where turn is not offered"),
+                "{name} names the older tool in a line a lesson that records with turn can take as its own: {paragraph}"
+            );
+        }
+    }
+    for skill in [
+        include_str!("../../claude-plugin/skills/learn/SKILL.md"),
+        include_str!("../../claude-plugin/skills/papers/SKILL.md"),
+    ] {
+        assert!(
+            skill.contains("learning_step is refused"),
+            "the skill does not say what the runtime does with the older tool where turn is offered"
+        );
+    }
+}
+
+#[test]
+fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() {
+    let lesson = include_str!("../../src/workspace/learning/lesson.md");
+    let causal = lesson
+        .lines()
+        .find(|line| line.contains("A causal model is proved"))
+        .expect("the line on a causal model");
+    assert!(
+        causal.contains("before you explain") && causal.contains("explaining it back"),
+        "{causal}"
+    );
+    let window = include_str!("../../src/workspace/learning/notes/window.md");
+    let predict = window
+        .lines()
+        .find(|line| line.contains("Predict, then explain"))
+        .expect("the predict format");
+    assert!(predict.contains("before you explain"), "{predict}");
+}

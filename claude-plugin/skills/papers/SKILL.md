@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 The learner turned Magnesium on for this session by typing `/magnesium:papers`. Any words after it are their request, such as a test to plan for or a loop verb.
 
-When the turn tool is offered, call turn for this message before anything else, with the target, and read what it returns. The first turn result in a conversation brings `guidance`: the lesson's instructions. Follow them, and load the note they name for the job: `paper_build`, `paper_marking` or `test_debrief`. A target the course map does not have yet gets its plan built first, as the guidance says. Below, Templates, Optional tools and the LaTeX build still apply; the gap log, drills and the gap-log upgrade do not, because the record keeps what to ask again.
+When the turn tool is offered, call turn for this message before anything else, with the target, and read what it returns. The first turn result in a conversation brings `guidance`: the lesson's instructions. Follow them, and load the note they name for the job: `paper_build`, `paper_marking` or `test_debrief`. A target the course map does not have yet gets its plan built first, as the guidance says. Below, Templates, Optional tools and the LaTeX build still apply; the gap log, drills and the gap-log upgrade do not, because the record keeps what to ask again. Nor does the line on stopping under the next heading: learning_step is refused in a conversation that records with turn, and a sitting is ended in a turn call, as the guidance says.
 
 ## Where turn is not offered
 
@@ -16,7 +16,7 @@ Open the nearest initialized workspace `.magnesium/INSTRUCTIONS.md` with the Rea
 
 During this Magnesium session, the prompt notice usually repeats the teaching rule and can say that the previous reply had 200 words or more. The rule is for teaching replies. A marking report or a plan change runs as long as this stage needs and needs no task, so ignore that feedback after one.
 
-When the learner says they are stopping for now (for today, they have to go, that is enough), send learning_step `{"schema":"learner-model/v2","action":"end_sitting"}` once, before your reply, and follow its note. Magnesium then shows the learner, under your reply, what their record says of today; never say it yourself, and set no task.
+Where turn is not offered, when the learner says they are stopping for now (for today, they have to go, that is enough), send learning_step `{"schema":"learner-model/v2","action":"end_sitting"}` once, before your reply, and follow its note. Magnesium then shows the learner, under your reply, what their record says of today; never say it yourself, and set no task.
 
 ## Choose the target and the mode
 

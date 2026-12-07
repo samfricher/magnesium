@@ -114,6 +114,7 @@ pub(crate) struct Sitting {
     pub(crate) minutes_from: &'static str,
     pub(crate) check_minutes: i64,
     pub(crate) per_check: f64,
+    pub(crate) pace: Option<f64>,
     pub(crate) checks: Vec<String>,
     pub(crate) carried: Vec<(String, String)>,
     pub(crate) tasks: Vec<(String, Vec<String>)>,
@@ -564,6 +565,7 @@ impl Schedule {
             minutes_from,
             check_minutes,
             per_check: (per_check * 10.0).round() / 10.0,
+            pace: pace_minutes,
             checks,
             carried,
             tasks: tasks
@@ -702,6 +704,40 @@ fn unchecked_line(view: Option<&RecordView>, sitting: &Sitting) -> Option<String
     ))
 }
 
+fn plain(minutes: f64) -> String {
+    let rounded = (minutes * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{rounded:.0}")
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+fn minutes_words(minutes: f64) -> String {
+    match plain(minutes).as_str() {
+        "1" => "a minute".to_owned(),
+        other => format!("{other} minutes"),
+    }
+}
+
+fn minutes_line(checks: usize, pace: Option<f64>) -> String {
+    let those = if checks == 1 {
+        "the one to ask on its own".to_owned()
+    } else {
+        format!("the {checks} to ask on their own")
+    };
+    match pace {
+        Some(pace) => format!(
+            "About {} for {those}: the median of this learner's timed checks is {} each.",
+            minutes_words((checks as f64 * pace).round().max(1.0)),
+            minutes_words(pace)
+        ),
+        None => format!(
+            "No time is measured for {those}: fewer than {PACE_ANSWERS} of this learner's checks have been timed."
+        ),
+    }
+}
+
 pub(crate) fn sitting_lines(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -752,20 +788,32 @@ pub(crate) fn sitting_lines(
     }
     let mut lines = vec![if checks_only {
         format!(
-            "Just the checks: {due} due of {on_list} on the ask-again list. This sitting has about {} minutes ({}), about {} minutes a check. Teach nothing new and set no other task; after the last is answered or declined, send end_sitting.",
-            sitting.minutes, sitting.minutes_from, sitting.per_check
+            "Just the checks: {due} due of {on_list} on the ask-again list. This sitting has about {} minutes ({}). Teach nothing new and set no other task; after the last is answered or declined, send end_sitting.",
+            sitting.minutes, sitting.minutes_from
         )
     } else {
         format!(
-            "Ask-again list: {on_list} items, {due} due. This sitting has about {} minutes ({}); checks set on their own get at most {} of them, about {} minutes each.",
-            sitting.minutes, sitting.minutes_from, sitting.check_minutes, sitting.per_check
+            "Ask-again list: {on_list} items, {due} due. This sitting has about {} minutes ({}); checks set on their own get at most {} of them.",
+            sitting.minutes, sitting.minutes_from, sitting.check_minutes
         )
     }];
     if !sitting.tasks.is_empty() {
+        let place = |task: &String| {
+            found
+                .and_then(|t| t.next_tasks.iter().position(|(name, _)| name == task))
+                .unwrap_or(usize::MAX)
+        };
+        let mut planned: Vec<&(String, Vec<String>)> = sitting.tasks.iter().collect();
+        planned.sort_by_key(|(task, _)| place(task));
+        let neediest = match (sitting.tasks.first(), planned.first()) {
+            (Some((top, _)), Some((first, _))) if top != first => {
+                format!(" {top} carries what most needs a check, should the sitting run short.")
+            }
+            _ => String::new(),
+        };
         lines.push(format!(
-            "Due, and carried by the plan's next tasks, so ask no separate question; a part done unaided there counts. The tasks, first the one that carries what most needs a check: {}.",
-            sitting
-                .tasks
+            "Due, and carried by the plan's next tasks, so ask no separate question; a part done unaided there counts. The tasks, in the plan's order: {}.{neediest}",
+            planned
                 .iter()
                 .map(|(task, items)| format!("{task} carries {}", items.join(", ")))
                 .collect::<Vec<_>>()
@@ -773,6 +821,7 @@ pub(crate) fn sitting_lines(
         ));
     }
     if !sitting.checks.is_empty() {
+        lines.push(minutes_line(sitting.checks.len(), sitting.pace));
         let written = super::facts::written_openings(conn, sitting_start);
         let task_for = |item: &String| {
             written
@@ -880,11 +929,14 @@ pub(crate) fn due_fact(
     );
     let mut parts = Vec::new();
     if !sitting.checks.is_empty() {
-        parts.push(format!(
-            "{} to ask on their own (about {} min each)",
-            sitting.checks.len(),
-            sitting.per_check
-        ));
+        parts.push(match sitting.pace {
+            Some(pace) => format!(
+                "{} to ask on their own (about {} min each)",
+                sitting.checks.len(),
+                plain(pace)
+            ),
+            None => format!("{} to ask on their own", sitting.checks.len()),
+        });
     }
     if !sitting.carried.is_empty() {
         parts.push(format!(
