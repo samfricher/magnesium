@@ -1263,7 +1263,6 @@ pub(crate) fn closing(
     };
     let mut closing = crate::closing::Closing {
         today,
-        settled: true,
         ..Default::default()
     };
     let mut next: BTreeMap<NaiveDate, Vec<String>> = BTreeMap::new();

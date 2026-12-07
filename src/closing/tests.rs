@@ -13,7 +13,6 @@ fn closing(earned: &[&str], proved: &[&str], next: &[(&str, &[&str])]) -> Closin
         today: day(TODAY),
         earned: named(earned),
         proved: named(proved),
-        settled: true,
         next: next
             .iter()
             .map(|(on, names)| (day(on), named(names)))

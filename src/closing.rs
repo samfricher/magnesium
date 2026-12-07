@@ -14,18 +14,13 @@ pub(crate) struct Closing {
     pub(crate) today: NaiveDate,
     pub(crate) earned: Vec<String>,
     pub(crate) proved: Vec<String>,
-    pub(crate) settled: bool,
     pub(crate) next: Vec<(NaiveDate, Vec<String>)>,
 }
 
 impl Closing {
     pub(crate) fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        let done = if self.settled {
-            "Settled today: "
-        } else {
-            "Proven today: "
-        };
+        let done = "Settled today: ";
         let first = match (self.earned.is_empty(), self.proved.is_empty()) {
             (true, true) => None,
             (false, true) => Some(fit("Earned today: a pass on ", &self.earned, ".")),
