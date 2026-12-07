@@ -1420,6 +1420,35 @@ fn text_view(value: &Value) -> String {
     text
 }
 
+pub(crate) fn exported<T>(
+    workspace: &Workspace,
+    read: impl FnOnce(&rusqlite::Connection) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let Some(store) = MapStore::open_existing(workspace)? else {
+        return Ok(None);
+    };
+    let snapshot = store.conn.unchecked_transaction().map_err(store::fail)?;
+    read(&snapshot).map(Some)
+}
+
+#[cfg(test)]
+pub(crate) fn name_files(
+    workspace: &Workspace,
+    files: &[(&str, Option<&str>)],
+) -> Result<(), String> {
+    let store = MapStore::open(workspace)?;
+    for (at, (path, sha)) in files.iter().enumerate() {
+        store
+            .conn
+            .execute(
+                "INSERT INTO files(code, path, content_sha256, readable, added_ms) VALUES (?1, ?2, ?3, 1, 0)",
+                rusqlite::params![format!("f{at}"), path, sha],
+            )
+            .map_err(store::fail)?;
+    }
+    Ok(())
+}
+
 pub(crate) struct RecordTarget {
     pub(crate) slug: String,
     pub(crate) label: String,

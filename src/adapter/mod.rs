@@ -3,6 +3,7 @@ use crate::workspace::Workspace;
 use std::borrow::Cow;
 use std::path::Path;
 pub(crate) mod cli;
+mod end_sitting;
 pub(crate) mod helpers;
 pub(crate) mod host;
 pub(crate) mod native_capture;
@@ -149,7 +150,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 #[serde(untagged)]
 pub(crate) enum LearningStepRequest {
     Update(Box<crate::learner::UpdateRequest>),
-    EndSitting(crate::closing::EndSittingRequest),
+    EndSitting(end_sitting::EndSittingRequest),
     JustChecks(crate::just_checks::JustChecksRequest),
 }
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -271,15 +272,15 @@ pub(crate) fn dispatch_with_host(
         .clone()
         .or_else(|| host::process_host_identity().map(|host| host_context(&host)));
     if operation == "learning_step"
-        && (crate::closing::is_end_request(&request) || crate::just_checks::is_request(&request))
+        && (end_sitting::is_end_request(&request) || crate::just_checks::is_request(&request))
         && let Some(host) = caller.as_ref()
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
         && crate::record::thread_uses_turn(&workspace, host)
     {
         return Err(crate::record::RECORDED_BY_TURN.into());
     }
-    if operation == "learning_step" && crate::closing::is_end_request(&request) {
-        return crate::closing::end_from_tool(cwd, caller.as_ref());
+    if operation == "learning_step" && end_sitting::is_end_request(&request) {
+        return end_sitting::end_from_tool(cwd, caller.as_ref());
     }
     if operation == "learning_step" && crate::just_checks::is_request(&request) {
         let by = caller.as_ref().map(|host| host.host_thread_id.as_str());
@@ -961,7 +962,7 @@ fn hook_notice(
             clauses.push((Clause::Required, CLAUDE_RELOAD_GUIDANCE.into()));
         }
         if matches!(hook, NoticeHook::SessionStart { .. }) {
-            clauses.push((Clause::Required, crate::closing::END_GUIDANCE.into()));
+            clauses.push((Clause::Required, end_sitting::END_GUIDANCE.into()));
         }
     } else {
         clauses.push((Clause::Required, CLAUDE_START_GUIDANCE.into()));

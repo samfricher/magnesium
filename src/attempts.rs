@@ -1,43 +1,8 @@
-use crate::learner::store::LearnerStore;
-use crate::workspace::{Workspace, reject_symlink_components};
+use crate::workspace::Workspace;
 use chrono::{Local, TimeZone};
-use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::process::ExitCode;
-
-pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut statement = conn.prepare(
-        "SELECT attempt_id,answered_at_ms,question,paper,paper_question,mark,marks,out_of,
-                help,confidence,cold,seconds,label,observation_id,response_event_id,session_id,
-                problem_kind,no_start
-         FROM attempts ORDER BY answered_at_ms,attempt_no",
-    )?;
-    statement
-        .query_map([], |r| {
-            Ok(json!({
-                "attempt_id": r.get::<_, String>(0)?,
-                "answered_at": local_time(r.get(1)?),
-                "question": r.get::<_, String>(2)?,
-                "paper": r.get::<_, Option<String>>(3)?,
-                "paper_question": r.get::<_, Option<String>>(4)?,
-                "mark": r.get::<_, String>(5)?,
-                "marks": r.get::<_, Option<f64>>(6)?,
-                "out_of": r.get::<_, Option<f64>>(7)?,
-                "help": r.get::<_, String>(8)?,
-                "confidence": r.get::<_, Option<String>>(9)?,
-                "cold": r.get::<_, bool>(10)?,
-                "seconds": r.get::<_, Option<i64>>(11)?,
-                "label": r.get::<_, String>(12)?,
-                "observation_id": r.get::<_, String>(13)?,
-                "response_event_id": r.get::<_, String>(14)?,
-                "session_id": r.get::<_, Option<String>>(15)?,
-                "kind": r.get::<_, Option<String>>(16)?,
-                "no_start": r.get::<_, bool>(17)?,
-            }))
-        })?
-        .collect()
-}
 
 pub(crate) fn local_time(ms: i64) -> String {
     Local
@@ -145,34 +110,17 @@ pub(crate) fn placed(label: &str, items: &BTreeMap<String, String>) -> Option<St
     found.next().is_none().then_some(first)
 }
 
-pub(crate) fn earlier(
-    workspace: &Workspace,
-    skip: &BTreeSet<String>,
-) -> Result<Vec<Value>, String> {
+pub(crate) fn earlier(workspace: &Workspace) -> Result<Vec<Value>, String> {
     let placing = crate::course_map::placing(workspace);
-    earlier_with(workspace, skip, placing.as_ref())
+    earlier_with(workspace, placing.as_ref())
 }
 
 pub(crate) fn earlier_with(
     workspace: &Workspace,
-    skip: &BTreeSet<String>,
     placing: Option<&crate::course_map::Placing>,
 ) -> Result<Vec<Value>, String> {
-    let path = workspace.store_path();
-    reject_symlink_components(&path, workspace.control()).map_err(|e| e.to_string())?;
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Vec::new());
-    }
-    let id = workspace.id().map_err(|e| e.to_string())?;
-    let store = LearnerStore::open(&path, &id).map_err(|e| e.to_string())?;
-    Ok(list(store.connection())
-        .map_err(|e| e.to_string())?
+    Ok(crate::record::earlier_answers(workspace)?
         .into_iter()
-        .filter(|row| {
-            row["response_event_id"]
-                .as_str()
-                .is_none_or(|event| !skip.contains(event))
-        })
         .map(|mut row| {
             let (item, by) = placing
                 .map(|placing| {
@@ -195,16 +143,10 @@ fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let now_ms = crate::learner::store::now_ms();
-    let record = crate::record::answer_rows(&workspace, now_ms)?;
-    let skip = record
-        .as_ref()
-        .map(|r| r.learner_events.clone())
-        .unwrap_or_default();
-    let mut rows = earlier(&workspace, &skip)?;
-    if let Some(record) = record {
-        rows.extend(record.rows);
-    }
+    let mut rows = earlier(&workspace)?;
+    rows.extend(
+        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default(),
+    );
     rows.sort_by(|a, b| {
         a["answered_at"]
             .as_str()

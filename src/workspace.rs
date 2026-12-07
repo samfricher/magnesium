@@ -76,6 +76,13 @@ impl Workspace {
         self.control.join("state.sqlite")
     }
 
+    pub(crate) fn upgrade_needed(&self) -> Result<bool, String> {
+        Ok(
+            crate::learner::store::needs_upgrade(&self.store_path()).map_err(|e| e.to_string())?
+                || instruction_bundle::earlier_bundle_active(&self.control),
+        )
+    }
+
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }

@@ -277,9 +277,21 @@ fn a_folder_studied_before_the_record_has_its_earlier_answers_placed_on_the_map_
             .all(|r| r["from"] == "earlier" && r["pass"].is_null() && r["outcome"].is_null()),
         "{rows:?}"
     );
-    assert!(
-        !e.workspace.join(".magnesium/record.sqlite").exists(),
-        "placing earlier answers starts no record"
+    let record = rusqlite::Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    let kept = |table: &str| -> i64 {
+        record
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            kept("earlier_answers"),
+            kept("turns"),
+            kept("answers"),
+            kept("answer_items")
+        ),
+        (4, 0, 0, 0),
+        "the record holds the earlier answers and nothing else: no turn, no answer, no mark"
     );
     let plan = std::fs::read_to_string(e.workspace.join("Study/m/plan.md")).unwrap();
     assert!(
@@ -610,5 +622,466 @@ fn a_planning_run_is_told_of_earlier_answers_before_there_is_a_map_and_at_each_w
         String::from_utf8_lossy(&refused.stdout).contains("no course map yet")
             || String::from_utf8_lossy(&refused.stderr).contains("no course map yet"),
         "{refused:?}"
+    );
+}
+
+fn folder_with_earlier_answers() -> TestEnvironment {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::start(&e, "claude", "old");
+    for (id, label, question, first_try, cold) in [
+        (
+            "o1",
+            "sem",
+            "A sample of 49 has s = 14. Find the standard error.",
+            "right",
+            true,
+        ),
+        (
+            "o2",
+            "sem",
+            "Why does the standard error shrink as n grows?",
+            "wrong",
+            false,
+        ),
+        (
+            "o3",
+            "pval",
+            "A test gives p = 0.03 at alpha = 0.05. Conclude.",
+            "wrong",
+            true,
+        ),
+        (
+            "o4",
+            "bayes",
+            "Two coins, one fair: chance of the fair one given a head.",
+            "right",
+            true,
+        ),
+    ] {
+        answered_before(&e, id, label, question, first_try, cold);
+    }
+    e
+}
+
+fn older_store(e: &TestEnvironment) -> std::path::PathBuf {
+    e.workspace.join(".magnesium/state.sqlite")
+}
+
+fn older_bytes(e: &TestEnvironment) -> Vec<Option<Vec<u8>>> {
+    ["", "-wal", "-journal"]
+        .iter()
+        .map(|suffix| {
+            let mut name = older_store(e).into_os_string();
+            name.push(suffix);
+            std::fs::read(name).ok()
+        })
+        .collect()
+}
+
+fn older_ids(e: &TestEnvironment) -> Vec<String> {
+    let older =
+        Connection::open_with_flags(older_store(e), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut statement = older
+        .prepare("SELECT attempt_id FROM attempts ORDER BY answered_at_ms, attempt_no")
+        .unwrap();
+    statement
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn copied(e: &TestEnvironment) -> Vec<(String, String, i64)> {
+    let path = e.workspace.join(".magnesium/record.sqlite");
+    if !path.exists() {
+        return Vec::new();
+    }
+    let record = Connection::open(path).unwrap();
+    let held: bool = record
+        .query_row(
+            "SELECT count(*) = 1 FROM sqlite_master WHERE name = 'earlier_answers'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if !held {
+        return Vec::new();
+    }
+    let mut statement = record
+        .prepare("SELECT answer, mark, imported_ms FROM earlier_answers ORDER BY rowid")
+        .unwrap();
+    statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn record_count(e: &TestEnvironment, table: &str) -> i64 {
+    Connection::open(e.workspace.join(".magnesium/record.sqlite"))
+        .unwrap()
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+fn schedule(e: &TestEnvironment, as_of: &str, target: Option<&str>) -> Value {
+    let mut command = e.command();
+    command.args(["schedule", "--json", "--as-of", as_of]);
+    if let Some(target) = target {
+        command.args(["--target", target]);
+    }
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is_left_byte_for_byte()
+ {
+    let e = folder_with_earlier_answers();
+    let ids = older_ids(&e);
+    assert_eq!(ids.len(), 4);
+    assert!(
+        copied(&e).is_empty(),
+        "nothing is copied until something reads"
+    );
+    let before = older_bytes(&e);
+
+    assert_eq!(attempts(&e).len(), 4);
+    let first = copied(&e);
+    assert_eq!(
+        first.iter().map(|row| row.0.clone()).collect::<Vec<_>>(),
+        ids,
+        "each copy keeps the id the older store gave the answer"
+    );
+    assert_eq!(
+        first.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(),
+        ["right", "wrong", "wrong", "right"]
+    );
+    assert_eq!(
+        older_bytes(&e),
+        before,
+        "copying reads the older store and writes nothing to it"
+    );
+
+    assert_eq!(attempts(&e).len(), 4);
+    map(
+        &e,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "idea", "title": "Standard error of a mean", "ref": "se"}]}),
+    );
+    full_view(&e);
+    let progress = e.command().args(["progress", "--json"]).output().unwrap();
+    assert!(progress.status.success(), "{progress:?}");
+    let destination = e.root.join("export");
+    let exported = e
+        .command()
+        .arg("export")
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(exported.status.success(), "{exported:?}");
+    assert_eq!(
+        copied(&e),
+        first,
+        "a second read copies nothing and changes no copy"
+    );
+    assert_eq!(record_count(&e, "earlier_corrections"), 0);
+    assert_eq!(
+        older_ids(&e),
+        ids,
+        "the older store still holds every answer"
+    );
+    let data: Value =
+        serde_json::from_slice(&std::fs::read(destination.join("learner.json")).unwrap()).unwrap();
+    assert_eq!(
+        data["record"]["earlier_answers"].as_array().unwrap().len(),
+        4,
+        "an export holds each earlier answer once"
+    );
+}
+
+#[test]
+fn an_answer_kept_the_older_way_afterwards_is_copied_by_the_next_read_and_a_change_to_one_is_added_beside_it()
+ {
+    let e = folder_with_earlier_answers();
+    attempts(&e);
+    let first = copied(&e);
+    assert_eq!(first.len(), 4);
+
+    answered_before(
+        &e,
+        "o5",
+        "interval",
+        "Give a 95% interval for a mean of 20 with standard error 2.",
+        "wrong",
+        true,
+    );
+    assert_eq!(
+        copied(&e),
+        first,
+        "the older way writes nothing to the record"
+    );
+    let rows = attempts(&e);
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    let second = copied(&e);
+    assert_eq!(
+        second[..4],
+        first[..],
+        "the first copies stay as they were written"
+    );
+    let late = older_ids(&e)[4].clone();
+    assert_eq!(second[4].0, late);
+    assert_eq!(second[4].1, "wrong");
+
+    let corrected = v2::tool(
+        &e,
+        "claude",
+        "old",
+        "learning_step",
+        json!({"schema": "learner-model/v2", "action": "update", "request_id": "fix",
+               "attempt_corrections": [{"attempt_id": late, "first_try": "right", "reason": "The key was misread; the interval was right."}]}),
+    );
+    assert_eq!(corrected["update_status"], "committed", "{corrected}");
+    let rows = attempts(&e);
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    let shown = rows
+        .iter()
+        .find(|r| r["attempt_id"] == late.as_str())
+        .unwrap();
+    assert_eq!(
+        shown["mark"], "right",
+        "the answer is shown as it now stands: {shown}"
+    );
+    assert!(
+        shown["pass"].is_null() && shown["outcome"].is_null(),
+        "{shown}"
+    );
+    assert_eq!(
+        copied(&e),
+        second,
+        "the copy first written is never rewritten"
+    );
+    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    let change: (String, String) = record
+        .query_row("SELECT answer, mark FROM earlier_corrections", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(change, (late, "right".to_owned()));
+    attempts(&e);
+    assert_eq!(
+        record_count(&e, "earlier_corrections"),
+        1,
+        "a change is added once"
+    );
+}
+
+#[test]
+fn the_record_refuses_to_change_or_drop_an_earlier_answer() {
+    let e = folder_with_earlier_answers();
+    attempts(&e);
+    let id = older_ids(&e)[0].clone();
+    let corrected = v2::tool(
+        &e,
+        "claude",
+        "old",
+        "learning_step",
+        json!({"schema": "learner-model/v2", "action": "update", "request_id": "fix",
+               "attempt_corrections": [{"attempt_id": id, "first_try": "wrong", "reason": "A sign was dropped."}]}),
+    );
+    assert_eq!(corrected["update_status"], "committed", "{corrected}");
+    attempts(&e);
+    let before = copied(&e);
+    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    for (statement, refusal) in [
+        (
+            "UPDATE earlier_answers SET mark = 'right'",
+            "an earlier answer is written once",
+        ),
+        (
+            "DELETE FROM earlier_answers",
+            "the record keeps every earlier answer",
+        ),
+        (
+            "UPDATE earlier_corrections SET mark = 'right'",
+            "a correction of an earlier answer is written once",
+        ),
+        (
+            "DELETE FROM earlier_corrections",
+            "the record keeps every correction of an earlier answer",
+        ),
+    ] {
+        let refused = record.execute(statement, []).unwrap_err().to_string();
+        assert!(refused.contains(refusal), "{statement}: {refused}");
+    }
+    drop(record);
+    assert_eq!(copied(&e), before);
+    assert_eq!(record_count(&e, "earlier_corrections"), 1);
+}
+
+#[test]
+fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says() {
+    let e = folder_with_earlier_answers();
+    let as_of = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+
+    assert_eq!(schedule(&e, &as_of, None), json!({"record": "none"}));
+    assert!(copied(&e).is_empty());
+    attempts(&e);
+    assert_eq!(copied(&e).len(), 4);
+    let empty = schedule(&e, &as_of, None);
+    assert_eq!(
+        (
+            &empty["items"],
+            &empty["ranked"],
+            &empty["sitting"]["checks"],
+            &empty["sitting"]["carried"],
+            &empty["unchecked"]
+        ),
+        (&json!([]), &json!([]), &json!([]), &json!([]), &Value::Null),
+        "the copy made the record file, as a first lesson does, and its schedule holds nothing: {empty}"
+    );
+
+    crate::support::lessons::map(
+        &e,
+        "m",
+        "Midterm",
+        &[("se", "Standard error of a mean"), ("pv", "P-values")],
+    );
+    crate::support::lessons::study(&e, 1, &[("task.se", "right")]);
+    answered_before(&e, "o5", "task.pv", "P-values", "right", true);
+    answered_before(
+        &e,
+        "o6",
+        "task.se",
+        "Standard error of a mean",
+        "wrong",
+        true,
+    );
+    assert_eq!(
+        copied(&e).len(),
+        4,
+        "the two late answers are not copied yet"
+    );
+    let before = (schedule(&e, &as_of, None), schedule(&e, &as_of, Some("m")));
+    let marks = (
+        record_count(&e, "answers"),
+        record_count(&e, "answer_items"),
+    );
+    assert_eq!(marks, (1, 1));
+
+    let rows = attempts(&e);
+    assert_eq!(copied(&e).len(), 6);
+    assert_eq!(
+        (schedule(&e, &as_of, None), schedule(&e, &as_of, Some("m"))),
+        before,
+        "an earlier answer, even one named for an item and marked right and cold, moves no check"
+    );
+    assert_eq!(
+        (
+            record_count(&e, "answers"),
+            record_count(&e, "answer_items")
+        ),
+        marks
+    );
+    let items = before.1["items"].as_array().unwrap();
+    let pv = items.iter().find(|i| i["item"] == "task.pv");
+    assert!(
+        pv.is_none_or(|i| i["passes"] == 0 && i["on_list"] != true),
+        "an item only ever answered the older way has no pass and is not on the ask-again list: {pv:?}"
+    );
+    let se = items.iter().find(|i| i["item"] == "task.se").unwrap();
+    assert_eq!(se["slips"].as_i64().unwrap_or(0), 0, "{se}");
+    assert!(
+        rows.iter()
+            .filter(|r| r["from"] == "earlier")
+            .all(|r| r["pass"].is_null() && r["outcome"].is_null()),
+        "{rows:?}"
+    );
+    assert_eq!(rows.iter().filter(|r| r["from"] == "earlier").count(), 6);
+}
+
+#[test]
+fn a_placement_written_before_the_answers_were_copied_still_finds_its_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::start(&e, "claude", "old");
+    map(
+        &e,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "idea", "title": "Standard error of a mean", "ref": "se"},
+                         {"kind": "idea", "title": "P-values", "ref": "pvalue"}],
+               "scope": [{"ref": "outline.se", "state": "in"}, {"ref": "outline.pvalue", "state": "in"}]}),
+    );
+    answered_before(
+        &e,
+        "o1",
+        "sem",
+        "A sample of 49 has s = 14. Find the standard error.",
+        "right",
+        true,
+    );
+    answered_before(
+        &e,
+        "o2",
+        "pval",
+        "A test gives p = 0.03 at alpha = 0.05. Conclude.",
+        "wrong",
+        true,
+    );
+    answered_before(
+        &e,
+        "o3",
+        "bayes",
+        "Two coins, one fair: chance of the fair one given a head.",
+        "right",
+        true,
+    );
+    let ids = older_ids(&e);
+    assert!(
+        copied(&e).is_empty(),
+        "the placements below are written before any copy exists"
+    );
+    let placed = Connection::open(e.workspace.join(".magnesium/map.sqlite")).unwrap();
+    for (answer, item) in [
+        (&ids[0], Some("outline.se")),
+        (&ids[1], Some("outline.pvalue")),
+        (&ids[2], None),
+    ] {
+        placed
+            .execute(
+                "INSERT INTO earlier_placements(answer, item, made_by, at_ms) VALUES (?1, ?2, 'model', 1)",
+                rusqlite::params![answer, item],
+            )
+            .unwrap();
+    }
+    drop(placed);
+
+    let view = full_view(&e);
+    assert_eq!(copied(&e).len(), 3);
+    assert_eq!(view["earlier"]["total"], 3, "{view}");
+    assert_eq!(view["earlier"]["placed"], 2, "{view}");
+    assert_eq!(
+        view["earlier"]["unsorted"].as_array().unwrap().len(),
+        1,
+        "{view}"
+    );
+    let se = &item(&view, "outline.se")["evidence"];
+    assert_eq!(se["earlier"]["answers"], 1, "{se}");
+    assert_eq!(se["earlier"]["right_unaided_cold"], 1, "{se}");
+    assert_eq!(se["passes"], 0, "{se}");
+    let by: Vec<(Value, Value)> = attempts(&e)
+        .iter()
+        .map(|r| (r["attempt_id"].clone(), r["item"].clone()))
+        .collect();
+    assert_eq!(
+        by,
+        [
+            (json!(ids[0]), json!("outline.se")),
+            (json!(ids[1]), json!("outline.pvalue")),
+            (json!(ids[2]), Value::Null)
+        ]
     );
 }

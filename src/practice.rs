@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use chrono::{Local, NaiveDate};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -27,23 +27,6 @@ impl Item {
     pub(crate) fn name(&self) -> String {
         self.facts.name()
     }
-
-    pub(crate) fn can_pass_on(&self, day: NaiveDate, answered: &BTreeSet<String>) -> bool {
-        self.state.due_on(day) && !answered.contains(&crate::learner::label_key(&self.facts.label))
-    }
-}
-
-pub(crate) fn answered_on(conn: &Connection, day: NaiveDate) -> rusqlite::Result<BTreeSet<String>> {
-    let mut statement = conn.prepare("SELECT label_key, answered_at_ms FROM attempts")?;
-    let rows = statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-    let mut keys = BTreeSet::new();
-    for row in rows {
-        let (key, ms) = row?;
-        if crate::learner::practice::local_day(ms) == day {
-            keys.insert(key);
-        }
-    }
-    Ok(keys)
 }
 
 pub(crate) fn open_store(workspace: &Workspace) -> Result<LearnerStore, String> {
@@ -1004,46 +987,6 @@ fn remember(conn: &Connection, plan: &str, section: &str) {
         "UPDATE gap_logs SET rendered_sha256=?2, updated_at_ms=?3 WHERE plan=?1",
         params![plan, sha256(section), crate::learner::store::now_ms()],
     );
-}
-
-pub(crate) fn plan_gaps(
-    conn: &Connection,
-    root: &Path,
-    plan: &str,
-    today: NaiveDate,
-) -> Option<Value> {
-    let taken: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM gap_logs WHERE plan=?1)",
-            [plan],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or(false);
-    if !taken {
-        return None;
-    }
-    let items = snapshot(conn, root).ok()?;
-    let rows = items
-        .iter()
-        .filter(|item| item.facts.plan.as_deref() == Some(plan) && !item.state.closed())
-        .collect::<Vec<_>>();
-    let answered = answered_on(conn, today).ok()?;
-    let mut due = rows
-        .iter()
-        .filter(|item| item.can_pass_on(today, &answered))
-        .collect::<Vec<_>>();
-    due.sort_by_key(|item| (item.state.next_on, item.facts.row_no));
-    let first_due = due.first().map(|item| {
-        json!({"paper": item.facts.paper, "question": item.facts.paper_question, "more_due": due.len() - 1})
-    });
-    Some(json!({
-        "unfixed_gaps": rows.len(),
-        "redos_due": due.len(),
-        "first_due": first_due,
-    }))
 }
 
 #[cfg(test)]

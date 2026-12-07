@@ -199,7 +199,6 @@ fn init_enables_the_claude_plugin_for_this_folder_only() {
         "hooks/hooks.json",
         "skills/learn/SKILL.md",
         "skills/papers/SKILL.md",
-        "skills/papers/templates/gap-log.md",
         "skills/papers/templates/drills.md",
         "skills/papers/templates/past-papers-README.md",
         "skills/papers/templates/preamble.tex",

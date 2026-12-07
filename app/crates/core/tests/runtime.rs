@@ -288,7 +288,14 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let store = Store::at(scratch.root.join("window"));
     let digest = scratch.run(&["digest"], None);
     let plan = &digest["plans"][0];
-    assert_eq!(plan["gap_log_from"], "record", "{plan}");
+    assert_eq!(plan["scores"][0]["score"], "17/30", "{plan}");
+    assert!(
+        plan.get("unfixed_gaps").is_none()
+            && plan.get("redos_due").is_none()
+            && plan.get("first_due").is_none(),
+        "the rows of a log kept the older way are counted nowhere: {plan}"
+    );
+    assert_eq!(digest["record"]["checks"]["due"], 0, "{digest}");
 
     assert!(mg_core::runtime::fits_window(&scratch.wrapper()));
 

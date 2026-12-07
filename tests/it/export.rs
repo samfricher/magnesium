@@ -42,7 +42,40 @@ fn written_workspace() -> (TestEnvironment, String) {
         json!({"schema":"learner-model/v2","action":"update","request_id":"describe","turn_ref":event,"observations":[{"client_ref":"o","kind":"learner_question","description":"Substitution succeeds; coefficient identification needs clarification.","events":[{"event_id":event,"role":"learner_response","excerpts":[]}],"source_refs":[{"path":"allowed.txt","available_form":"original"},{"path":"ignored.txt","available_form":"original"},{"path":".env","available_form":"original"},{"path":"missing.txt","available_form":"unavailable"}]}],"memory_edits":[{"operation":"create","client_ref":"m","record":{"title":"Coefficient roles","scope":"Quadratics","summary":"Preserve formula application strength.","state_text":"The learner has not yet distinguished b from the constant c.","current_basis":[{"new_observation":"o"}]},"reason":"Original learner explanation","change_basis":[{"new_observation":"o"}]}],"event_dispositions":[{"event_id":event,"outcome":"processed"}]}),
     );
     let id = memory["references"]["m"].as_str().unwrap().to_owned();
+    name_course_files(
+        &env,
+        &[
+            ("allowed.txt", None),
+            ("ignored.txt", None),
+            (".env", None),
+            ("missing.txt", None),
+        ],
+    );
     (env, id)
+}
+
+fn name_course_files(env: &TestEnvironment, files: &[(&str, Option<&str>)]) {
+    let path = env
+        .workspace
+        .join(crate::support::CONTROL_DIR)
+        .join("map.sqlite");
+    if !path.exists() {
+        crate::support::lessons::map(
+            env,
+            "algebra",
+            "Algebra test",
+            &[("t1", "Solve a quadratic")],
+        );
+    }
+    let map = rusqlite::Connection::open(path).unwrap();
+    for (file, hash) in files {
+        map.execute(
+            "INSERT INTO files(code, path, content_sha256, readable, added_ms)
+             VALUES (lower(hex(randomblob(8))), ?1, ?2, 1, 0)",
+            rusqlite::params![file, hash],
+        )
+        .unwrap();
+    }
 }
 fn export(env: &TestEnvironment, destination: &Path, extra: &[&str]) -> std::process::Output {
     env.command()
@@ -133,80 +166,84 @@ fn zip_entries(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
     entries
 }
 #[test]
-fn cli_export_preserves_original_work_memory_history_and_exact_context_packets() {
+fn cli_export_holds_the_record_the_map_and_the_captured_words_and_says_what_it_leaves_out() {
     let _one_source_test = crate::support::sources::source_test_guard();
     let (env, id) = written_workspace();
-    let packet = v2::tool(
-        &env,
-        "claude",
-        "export-thread",
-        "context",
-        json!({"schema":"learner-model/v2","action":"prepare"}),
-    );
+    crate::support::lessons::study(&env, 1, &[("task.t1", "right")]);
     let destination = env.root.join("export");
     successful(export(&env, &destination, &[]));
-    let data = read_json(&destination.join("learner.json"));
-    assert_eq!(data["learner_memories"][0]["memory_id"], id);
-    assert_eq!(data["memory_changes"][0]["revision"], 1);
-    assert_eq!(data["learning_events"][0]["origin"], "model_reported");
-    assert!(
-        data["learning_events"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("confused b")
-    );
-    let receipt: Value = serde_json::from_str(
-        data["context_receipts"][0]["response_json"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(receipt, packet);
-    assert!(
-        fs::read_to_string(destination.join("README.md"))
-            .unwrap()
-            .contains("formula application strength")
-    );
-    assert!(!destination.join("sources").exists());
+    let text = fs::read_to_string(destination.join("learner.json")).unwrap();
+    let data: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         data.as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from([
-            "anchors",
-            "attempt_corrections",
-            "attempts",
-            "context_receipts",
-            "gap_logs",
-            "help_levels",
-            "host_bindings",
-            "imported_readings",
-            "learner_memories",
-            "learning_events",
-            "learning_sessions",
-            "memory_changes",
-            "memory_observations",
-            "memory_topics",
-            "observation_events",
-            "observations",
-            "operation_receipts",
-            "practice_events",
-            "practice_items",
-            "review_items",
-            "workspace_meta",
-        ])
-    );
-    let sittings = read_json(&destination.join("sittings.json"));
-    assert_eq!(
-        sittings
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
             .collect::<Vec<_>>(),
-        ["sitting_ends", "sitting_items", "sittings"]
+        ["captured", "map", "record"]
+    );
+    let answers = data["record"]["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    let marks = data["record"]["answer_items"].as_array().unwrap();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0]["item"], "task.t1");
+    assert_eq!(marks[0]["mark"], "right");
+    assert!(data["record"]["earlier_answers"].is_array());
+    assert_eq!(data["map"]["targets"][0]["slug"], "algebra");
+    assert_eq!(
+        data["map"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([".env", "allowed.txt", "ignored.txt", "missing.txt"])
+    );
+    let captured = data["captured"].as_array().unwrap();
+    assert!(
+        captured
+            .iter()
+            .any(|event| event["origin"] == "model_reported"
+                && event["text"].as_str().unwrap().contains("confused b")),
+        "{captured:?}"
+    );
+    assert!(
+        captured
+            .iter()
+            .any(|event| event["speaker"] == "learner" && event["text"] == "my answer, I'm sure"),
+        "{captured:?}"
+    );
+    assert!(
+        !text.contains(&id),
+        "an older note is not part of the export"
+    );
+    assert!(!text.contains("formula application strength"));
+    let readme = fs::read_to_string(destination.join("README.md")).unwrap();
+    assert!(
+        readme.contains("1 answers marked on the record"),
+        "{readme}"
+    );
+    assert!(readme.contains("## Not in this export"), "{readme}");
+    assert!(readme.contains(".magnesium/state.sqlite"), "{readme}");
+    assert!(!readme.contains("formula application strength"));
+    assert!(!destination.join("sources").exists());
+    assert!(!destination.join("sittings.json").exists());
+    let manifest = read_json(&destination.join("manifest.json"));
+    assert_eq!(manifest["schema"], "magnesium-record/1");
+    assert_eq!(manifest["serializer"], "magnesium-export-v3");
+    assert!(
+        manifest["tables"]["record"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|table| table == "answers")
+    );
+    assert!(
+        manifest["tables"]["map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|table| table == "files")
     );
     #[cfg(unix)]
     {
@@ -249,13 +286,19 @@ fn cli_source_copies_are_explicit_scoped_and_honestly_report_missing_material() 
 #[test]
 fn cli_zip_exports_open_without_magnesium_and_overwrite_retains_previous_artifact() {
     let _one_source_test = crate::support::sources::source_test_guard();
-    let (env, id) = written_workspace();
+    let (env, _) = written_workspace();
     let dest = env.root.join("export.zip");
     successful(export(&env, &dest, &["--format", "zip"]));
     let bytes = fs::read(&dest).unwrap();
     let entries = zip_entries(&bytes);
     let data: Value = serde_json::from_slice(&entries["learner.json"]).unwrap();
-    assert_eq!(data["learner_memories"][0]["memory_id"], id);
+    assert_eq!(data["map"]["files"].as_array().unwrap().len(), 4);
+    assert!(
+        data["captured"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("confused b")
+    );
     assert!(!export(&env, &dest, &["--format", "zip"]).status.success());
     assert_eq!(fs::read(&dest).unwrap(), bytes);
     let output = successful(export(&env, &dest, &["--format", "zip", "--overwrite"]));
@@ -337,7 +380,7 @@ fn cli_directory_exports_remain_private_after_rename_copy_and_overwrite() {
     assert!(destination.join(".magnesium-export").is_file());
     let data = fs::read(destination.join("learner.json")).unwrap();
     assert!(
-        !read_json(&destination.join("learner.json"))["memory_changes"]
+        !read_json(&destination.join("learner.json"))["captured"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -591,35 +634,8 @@ fn prepare_pdf_source(environment: &TestEnvironment, path: &str, expected_bytes:
     hash
 }
 
-fn record_pdf_reference(environment: &TestEnvironment, path: &str, hash: &str) {
-    let captured = v2::tool(
-        environment,
-        "claude",
-        "export-thread",
-        "learning_step",
-        json!({
-            "schema":"learner-model/v2", "action":"update", "request_id":"pdf-question",
-            "reported_events":[{"external_event_key":"pdf-question","speaker":"learner","kind":"message","text":"Explain the WAL end mark."}]
-        }),
-    );
-    let event = captured["captured_event_ids"][0].as_str().unwrap();
-    let written = v2::tool(
-        environment,
-        "claude",
-        "export-thread",
-        "learning_step",
-        json!({
-            "schema":"learner-model/v2", "action":"update", "request_id":"pdf-reference", "turn_ref":event,
-            "observations":[{"client_ref":"pdf-observation","kind":"learner_question","description":"Asks about the cited original PDF.",
-            "events":[{"event_id":event,"role":"learner_response"}],
-            "source_refs":[{"path":path,"hash":hash,"available_form":"original"}]}],
-            "event_dispositions":[{"event_id":event,"outcome":"processed"}]
-        }),
-    );
-    assert!(
-        written["references"]["pdf-observation"].is_string(),
-        "{written}"
-    );
+fn name_pdf_on_the_map(environment: &TestEnvironment, path: &str, hash: &str) {
+    name_course_files(environment, &[(path, Some(hash))]);
 }
 
 fn exact_pdf_filenames() -> Vec<String> {
@@ -770,7 +786,7 @@ fn check_exact_pdf_filename(relative: &str) {
             }
             client.close_cleanly();
         }
-        record_pdf_reference(&env, relative, &hash);
+        name_pdf_on_the_map(&env, relative, &hash);
         let before = export_canonical_snapshot(&env);
         let references = env.root.join("references-only");
         successful(export(&env, &references, &[]));
@@ -797,7 +813,7 @@ fn cli_exact_pdf_copy_refuses_wrong_reference_hash() {
     let pdf = valid_pdf("Alpha WAL end mark payload");
     fs::write(env.workspace.join(relative), &pdf).unwrap();
     let reference_hash = "0".repeat(64);
-    record_pdf_reference(&env, relative, &reference_hash);
+    name_pdf_on_the_map(&env, relative, &reference_hash);
     let before = export_canonical_snapshot(&env);
     let refused = env.root.join("refused-copy");
     successful(export(&env, &refused, &["--include-source-copies"]));
@@ -932,7 +948,7 @@ fn cli_unicode_pdf_export_preserves_exact_bytes_and_current_authorization() {
                 .contains("Alpha WAL end mark payload"),
             "{inspected}"
         );
-        record_pdf_reference(&env, &relative, &hash);
+        name_pdf_on_the_map(&env, &relative, &hash);
         let ordinary = env.root.join("pdf-export-no-optin");
         successful(export(&env, &ordinary, &[]));
         assert!(!ordinary.join("sources").exists());
@@ -1068,7 +1084,7 @@ fn cli_sensitive_compressed_pdf_refuses_copy_despite_matching_raw_hash() {
     fs::write(env.workspace.join("compressed.pdf"), &pdf).unwrap();
     let hash = crate::support::sources::fixture_hash(&pdf);
     prepare_sensitive_pdf_source(&env, "compressed.pdf", &hash);
-    record_pdf_reference(&env, "compressed.pdf", &hash);
+    name_pdf_on_the_map(&env, "compressed.pdf", &hash);
     let destination = env.root.join("sensitive-pdf-export");
     successful(export(&env, &destination, &["--include-source-copies"]));
     assert!(!destination.join("sources/compressed.pdf").exists());

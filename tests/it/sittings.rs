@@ -552,10 +552,6 @@ fn loading_a_paper_stage_brings_in_an_older_gap_log_even_with_the_opener_off() {
     let after = std::fs::read_to_string(&path).unwrap();
     assert_ne!(before, after);
     assert!(after.contains("| Passes | Next redo | Status |"), "{after}");
-    let digest = e.command().arg("digest").output().unwrap();
-    let digest: Value = serde_json::from_slice(&digest.stdout).unwrap();
-    assert_eq!(digest["plans"][0]["redos_due"], 1, "{digest}");
-    assert_eq!(digest["plans"][0]["unreadable"], json!([]), "{digest}");
 }
 
 #[test]

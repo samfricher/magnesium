@@ -23,7 +23,7 @@ const PUBLIC_COMMANDS: [(&str, &str); 15] = [
     ),
     (
         "progress",
-        "Show each skill's passes, the level, what is due, and the days with a marked answer",
+        "Show, for each test on the course map, the days each idea has a pass on, what is due, and the days with a marked answer",
     ),
     (
         "map",
@@ -41,7 +41,10 @@ const PUBLIC_COMMANDS: [(&str, &str); 15] = [
         "searchable",
         "Report whether the tutor's source search will read each named file, and why not",
     ),
-    ("export", "Export a readable scope-safe learner-data copy"),
+    (
+        "export",
+        "Export a readable, scope-safe copy of the record of answers and the course map",
+    ),
     ("memory", "Maintain workspace learner-memory search"),
     (
         "core-rules",
@@ -106,7 +109,7 @@ pub(crate) fn command() -> ClapCommand {
                             "info" => "Print the status as JSON on one line instead of pretty-printed",
                             "attempts" => "Print the answers as JSON instead of text",
                             "closing" => "Print the lines, their facts and the current sitting as JSON instead of text",
-                            _ => "Print the skills, the level and the days as JSON instead of text",
+                            _ => "Print the tests, their ideas, what is due and the days as JSON instead of text",
                         })
                         .action(ArgAction::SetTrue),
                 )

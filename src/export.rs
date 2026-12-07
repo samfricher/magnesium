@@ -1,14 +1,10 @@
-use crate::{
-    learner::store::LearnerStore,
-    workspace::{Workspace, create_private_dir, reject_symlink_components, restrict_private_path},
-};
+use crate::workspace::{Workspace, create_private_dir, restrict_private_path};
 use rusqlite::{Connection, types::ValueRef};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::ExitCode,
-    time::Duration,
 };
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ExportFormat {
@@ -37,30 +33,11 @@ impl From<crate::retrieval::DiscoveryError> for CopyFailure {
 }
 
 const EXPORT_MARKER_CONTENT: &[u8] = b"magnesium-export-v2\n";
+const SERIALIZER: &str = "magnesium-export-v3";
+const EARLIER_SERIALIZER: &str = "magnesium-export-v2";
+const SCHEMA: &str = "magnesium-record/1";
+const EARLIER_SCHEMA: &str = "learner-model/v2";
 
-const TABLES: &[&str] = &[
-    "workspace_meta",
-    "learning_sessions",
-    "host_bindings",
-    "learning_events",
-    "observations",
-    "observation_events",
-    "learner_memories",
-    "memory_topics",
-    "memory_observations",
-    "memory_changes",
-    "operation_receipts",
-    "review_items",
-    "context_receipts",
-    "attempts",
-    "practice_items",
-    "practice_events",
-    "gap_logs",
-    "attempt_corrections",
-    "help_levels",
-    "imported_readings",
-    "anchors",
-];
 fn workspace(root: &Path) -> Result<Workspace, String> {
     Workspace::discover(root)
         .map_err(|e| e.to_string())?
@@ -68,7 +45,7 @@ fn workspace(root: &Path) -> Result<Workspace, String> {
 }
 fn rows(conn: &Connection, table: &str) -> Result<Value, String> {
     let mut statement = conn
-        .prepare(&format!("SELECT * FROM {table}"))
+        .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
         .map_err(|e| e.to_string())?;
     let names: Vec<String> = statement
         .column_names()
@@ -95,37 +72,51 @@ fn rows(conn: &Connection, table: &str) -> Result<Value, String> {
         .map_err(|e| e.to_string())?;
     Ok(json!(result))
 }
-fn sittings_data(w: &Workspace) -> Result<Option<Value>, String> {
-    let path = w.control().join(crate::sittings::STORE_FILE);
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(None);
-    }
-    reject_symlink_components(&path, w.control()).map_err(|e| e.to_string())?;
-    let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+fn tables(conn: &Connection) -> Result<Value, String> {
+    let names: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .and_then(|mut statement| statement.query_map([], |r| r.get(0))?.collect())
         .map_err(|e| e.to_string())?;
-    conn.busy_timeout(Duration::from_secs(2))
-        .map_err(|e| e.to_string())?;
-    let snapshot = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let mut data = serde_json::Map::new();
-    for table in [
-        "items",
-        "attempts",
-        "sittings",
-        "sitting_items",
-        "sitting_ends",
-    ] {
-        let exists: bool = snapshot
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
-                [table],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if exists {
-            data.insert(table.into(), rows(&snapshot, table)?);
-        }
+    for name in names {
+        let found = rows(conn, &name)?;
+        data.insert(name, found);
     }
-    Ok(Some(Value::Object(data)))
+    Ok(Value::Object(data))
+}
+fn names(data: &Value) -> Vec<&String> {
+    data.as_object()
+        .map(|tables| tables.keys().collect())
+        .unwrap_or_default()
+}
+fn count(data: &Value, table: &str) -> usize {
+    data[table].as_array().map_or(0, Vec::len)
+}
+fn readable(record: &Value, map: &Value, captured: usize) -> String {
+    let mut text = String::from(
+        "# Magnesium export\n\nA private copy of this study folder's record and course map, as they stood when it was made. `learner.json` holds every row: `record` is the record of turns, tasks, answers and marks, `map` is the course map, and `captured` is what was typed and replied, word for word.\n\n",
+    );
+    text.push_str(&format!(
+        "## Answers\n\n{} answers marked on the record, each a row of `answers` with its marks in `answer_items`. {} answers kept from before the record, each a row of `earlier_answers`: none of them counts as a pass. `magnesium attempts` lists both.\n\n",
+        count(record, "answers"),
+        count(record, "earlier_answers"),
+    ));
+    text.push_str(&format!(
+        "## Course map\n\n{} tests or goals, {} items and {} course files, in `targets`, `items` and `files`.\n\n",
+        count(map, "targets"),
+        count(map, "items"),
+        count(map, "files"),
+    ));
+    text.push_str(&format!(
+        "## Messages\n\n{captured} messages and replies kept word for word, in `captured`.\n\n"
+    ));
+    text.push_str(&format!(
+        "## Not in this export\n\nAn earlier version of Magnesium kept its notes about the learner, its review list, its practice items and its lesson checkpoints in `{}/state.sqlite`. That file stays in the study folder, unchanged, and is not copied here. Its marked answers are here, as `earlier_answers`.\n",
+        crate::workspace::CONTROL_DIR
+    ));
+    text
 }
 fn validate_export_directory(destination: &Path) -> Result<(), String> {
     let manifest = destination.join("manifest.json");
@@ -136,7 +127,10 @@ fn validate_export_directory(destination: &Path) -> Result<(), String> {
     }
     let manifest: Value = serde_json::from_slice(&fs::read(&manifest).map_err(|e| e.to_string())?)
         .map_err(|_| "overwrite requires an existing Magnesium export manifest")?;
-    if manifest["schema"] != "learner-model/v2" || manifest["serializer"] != "magnesium-export-v2" {
+    let this = manifest["schema"] == SCHEMA && manifest["serializer"] == SERIALIZER;
+    let earlier =
+        manifest["schema"] == EARLIER_SCHEMA && manifest["serializer"] == EARLIER_SERIALIZER;
+    if !this && !earlier {
         return Err("overwrite requires an existing Magnesium export directory".into());
     }
     Ok(())
@@ -175,8 +169,12 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
     cancellation.check().map_err(|error| error.to_string())?;
     let w = workspace(root)?;
     let id = w.id().map_err(|e| e.to_string())?;
-    reject_symlink_components(&w.store_path(), w.control()).map_err(|e| e.to_string())?;
-    let store = LearnerStore::open(&w.store_path(), &id).map_err(|e| e.to_string())?;
+    if w.upgrade_needed()? {
+        return Err(
+            "this folder's record is from an earlier version: run magnesium init --upgrade-instructions first"
+                .into(),
+        );
+    }
     let parent = options
         .destination
         .parent()
@@ -210,41 +208,17 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error.to_string()),
     };
-    let mut snapshot = Connection::open_in_memory().map_err(|e| e.to_string())?;
-    {
-        let backup =
-            rusqlite::backup::Backup::new(&store.conn, &mut snapshot).map_err(|e| e.to_string())?;
-        backup
-            .run_to_completion(128, Duration::from_millis(5), None)
-            .map_err(|e| e.to_string())?;
-    }
-    let mut data = serde_json::Map::new();
-    for table in TABLES {
-        cancellation.check().map_err(|error| error.to_string())?;
-        data.insert((*table).into(), rows(&snapshot, table)?);
-    }
-    let mut readable = String::from(
-        "# Magnesium learner-model export\n\nPrivate workspace snapshot. Current descriptions differ from historical revisions and from packets prepared for earlier tutor turns. Context receipts establish prepared output; host traces are needed to establish delivery.\n\n",
-    );
-    if let Some(memories) = data["learner_memories"].as_array() {
-        for memory in memories {
-            readable.push_str(&format!(
-                "## {} (revision {}, {})\n\nMemory: {}\n\n{}\n\n{}\n\nReview note: {}\n\nSupport: {}\n\n",
-                memory["title"].as_str().unwrap_or(""),
-                memory["revision"],
-                memory["lifecycle"].as_str().unwrap_or(""),
-                memory["memory_id"].as_str().unwrap_or(""),
-                memory["summary"].as_str().unwrap_or(""),
-                memory["state_text"].as_str().unwrap_or(""),
-                memory["review_note"].as_str().unwrap_or("none"),
-                memory["current_basis_json"].as_str().unwrap_or("")
-            ));
-        }
-    }
-    readable.push_str(&format!(
-        "## Answers\n\n{} answers marked. Each is a row of `attempts` in learner.json, and `magnesium attempts` lists them.\n\n",
-        data["attempts"].as_array().map_or(0, Vec::len)
-    ));
+    cancellation.check().map_err(|error| error.to_string())?;
+    let record = crate::record::exported(&w, tables)?.unwrap_or_else(|| json!({}));
+    cancellation.check().map_err(|error| error.to_string())?;
+    let map = crate::course_map::exported(&w, tables)?.unwrap_or_else(|| json!({}));
+    cancellation.check().map_err(|error| error.to_string())?;
+    let captured = crate::record::captured_log(&w)?;
+    let readable = readable(&record, &map, captured.len());
+    let listed = json!({"record": names(&record), "map": names(&map)});
+    let mut references: Vec<Value> = map["files"].as_array().cloned().unwrap_or_default();
+    references.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    let data = json!({"record": record, "map": map, "captured": captured});
     let mut files = vec![
         (
             crate::retrieval::EXPORT_BOUNDARY_MARKER.to_owned(),
@@ -256,22 +230,12 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
         ),
         ("README.md".to_owned(), readable.into_bytes()),
     ];
-    if let Some(sittings) = sittings_data(&w)? {
-        files.push((
-            "sittings.json".to_owned(),
-            serde_json::to_vec_pretty(&sittings).map_err(|e| e.to_string())?,
-        ));
-    }
     let mut source_coverage = Vec::new();
     let mut copied_paths = std::collections::BTreeSet::new();
     if options.include_source_copies {
         let mut seen = std::collections::BTreeSet::new();
-        for observation in data["observations"].as_array().into_iter().flatten() {
-            cancellation.check().map_err(|error| error.to_string())?;
-            let references: Value =
-                serde_json::from_str(observation["source_refs_json"].as_str().unwrap_or("[]"))
-                    .map_err(|e| e.to_string())?;
-            for reference in references.as_array().into_iter().flatten() {
+        {
+            for reference in &references {
                 #[cfg(test)]
                 crate::request::test_checkpoint("export_before_source_copy");
                 cancellation.check().map_err(|error| error.to_string())?;
@@ -280,7 +244,7 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
                 };
                 if !seen.insert((
                     path.to_owned(),
-                    reference["hash"].as_str().map(str::to_owned),
+                    reference["content_sha256"].as_str().map(str::to_owned),
                 )) {
                     continue;
                 }
@@ -330,7 +294,7 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
                         .iter()
                         .map(|b| format!("{b:02x}"))
                         .collect::<String>();
-                    if let Some(expected) = reference["hash"].as_str()
+                    if let Some(expected) = reference["content_sha256"].as_str()
                         && hash != expected
                     {
                         return Err(CopyFailure::Unavailable("source_changed".into()));
@@ -370,18 +334,20 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
                     Ok(bytes) => {
                         cancellation.check().map_err(|error| error.to_string())?;
                         if copied_paths.insert(path.to_owned()){files.push((format!("sources/{path}"), bytes));}
-                        source_coverage.push(json!({"path":path,"requested_hash":reference["hash"],"status":"copied_current"}));
+                        source_coverage.push(json!({"path":path,"requested_hash":reference["content_sha256"],"status":"copied_current"}));
                     }
                     Err(CopyFailure::Source(error)) => return Err(error.to_string()),
                     Err(CopyFailure::Unavailable(error)) => source_coverage
-                        .push(json!({"path":path,"requested_hash":reference["hash"],"status":"unavailable","reason":error})),
+                        .push(json!({"path":path,"requested_hash":reference["content_sha256"],"status":"unavailable","reason":error})),
                 }
             }
         }
     }
-    files.push(("manifest.json".into(),serde_json::to_vec_pretty(&json!({"schema":"learner-model/v2","workspace_id":id,"serializer":"magnesium-export-v2","tables":TABLES,"source_coverage":source_coverage})).map_err(|e|e.to_string())?));
-    let stage = parent
-        .join(crate::learner::store::new_id(".magnesium-export-stage").map_err(|e| e.to_string())?);
+    files.push(("manifest.json".into(),serde_json::to_vec_pretty(&json!({"schema":SCHEMA,"workspace_id":id,"serializer":SERIALIZER,"tables":listed,"source_coverage":source_coverage})).map_err(|e|e.to_string())?));
+    let stage = parent.join(format!(
+        ".magnesium-export-stage-{}",
+        crate::workspace::os_random_hex(16).map_err(|e| e.to_string())?
+    ));
     let publication = (|| -> Result<Option<PathBuf>, String> {
         cancellation.check().map_err(|error| error.to_string())?;
         match options.format {
@@ -415,10 +381,10 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
         }
         cancellation.check().map_err(|error| error.to_string())?;
         let backup = if existing {
-            let backup = parent.join(
-                crate::learner::store::new_id(".magnesium-export-previous")
-                    .map_err(|e| e.to_string())?,
-            );
+            let backup = parent.join(format!(
+                ".magnesium-export-previous-{}",
+                crate::workspace::os_random_hex(16).map_err(|e| e.to_string())?
+            ));
             let metadata = fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
             if metadata.file_type().is_symlink() {
                 return Err("export destination changed to a symlink".into());
@@ -470,7 +436,7 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
     }
     let previous_export_backup = publication?;
     Ok(
-        json!({"schema":"learner-model/v2","workspace_id":id,"destination":destination.to_string_lossy(),"previous_export_backup":previous_export_backup.as_ref().map(|p|p.to_string_lossy()),"format":match options.format{ExportFormat::Dir=>"dir",ExportFormat::Zip=>"zip"},"files":files.iter().map(|x|&x.0).collect::<Vec<_>>()}),
+        json!({"schema":SCHEMA,"workspace_id":id,"destination":destination.to_string_lossy(),"previous_export_backup":previous_export_backup.as_ref().map(|p|p.to_string_lossy()),"format":match options.format{ExportFormat::Dir=>"dir",ExportFormat::Zip=>"zip"},"files":files.iter().map(|x|&x.0).collect::<Vec<_>>()}),
     )
 }
 pub(crate) fn run(
