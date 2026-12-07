@@ -30,6 +30,7 @@ impl Rollover {
             .map(Self)
     }
 
+    #[cfg(test)]
     pub(crate) const fn hour(self) -> u8 {
         self.0
     }

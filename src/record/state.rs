@@ -544,6 +544,7 @@ pub(crate) fn projected(conn: &Connection) -> Result<BTreeMap<String, ItemState>
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn projection_text(conn: &Connection) -> Result<String, String> {
     let mut out = String::new();
     for (table, order) in [
