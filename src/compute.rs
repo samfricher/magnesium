@@ -610,13 +610,10 @@ pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, St
     if result["ok"] == true
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
     {
-        let receipt = format!(
-            "cmp_{}",
-            os_random_hex(8).map_err(|e| format!("compute: receipt entropy failed: {e}"))?
-        );
+        let receipt = crate::ids::ComputeReceipt::new()?;
         let now_ms = crate::learner::store::now_ms();
         crate::record::store::record_compute_receipt(&workspace, &receipt, now_ms)?;
-        result["receipt"] = Value::String(receipt);
+        result["receipt"] = Value::String(receipt.to_string());
     }
     Ok(result)
 }

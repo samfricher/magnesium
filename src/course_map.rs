@@ -16,7 +16,6 @@ use chrono::{Local, NaiveDate};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::ids::TargetSlug;
 use crate::workspace::{Workspace, reject_symlink_components, source_index_path};
 pub(crate) use earlier::Placing;
 use facts::{Counts, Evidence, Map, days_left, planned, reach_of};
@@ -288,7 +287,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
             let written = report.targets.iter().next();
-            let evidence = evidence_for(&workspace, &store, &map, written.map(TargetSlug::as_str));
+            let evidence = evidence_for(&workspace, &store, &map, written.map(|slug| &**slug));
             if let Some(slug) = written {
                 value["coverage"] = target_counts(&map, &evidence, slug);
                 if report.blocks.is_some()
@@ -1086,7 +1085,7 @@ fn reach(
                 })
                 .cloned(),
         );
-        for block in map.blocks.get(slug.as_str()).into_iter().flatten() {
+        for block in map.blocks.get(&*slug).into_iter().flatten() {
             for task in &block.tasks {
                 if !ids.contains(task) {
                     ids.push(task.clone());

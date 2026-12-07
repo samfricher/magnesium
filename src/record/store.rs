@@ -590,7 +590,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
 
 pub(crate) fn record_compute_receipt(
     workspace: &Workspace,
-    receipt: &str,
+    receipt: &crate::ids::ComputeReceipt,
     at_ms: i64,
 ) -> Result<(), String> {
     let conn = open(workspace)?;

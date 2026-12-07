@@ -256,7 +256,7 @@ const TABLES: [&str; 6] = [
 
 fn written(conn: &mut Connection, n: u32, request: &Value, amend: bool, at: i64) -> Committed {
     let parsed: TurnRequest = serde_json::from_value(request.clone()).expect("a turn request");
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = if amend {
         Row::Unsent(
@@ -272,7 +272,9 @@ fn written(conn: &mut Connection, n: u32, request: &Value, amend: bool, at: i64)
             reported: false,
         }
     };
-    turn::write(conn, THREAD, &parsed, row, turn::Said::default(), at)
+    let checked =
+        turn::checked(&parsed).unwrap_or_else(|error| panic!("{request} was refused: {error}"));
+    turn::write(conn, THREAD, &checked, row, turn::Said::default(), at)
         .unwrap_or_else(|error| panic!("{request} was refused: {error}"))
 }
 

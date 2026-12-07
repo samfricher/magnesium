@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::facts;
 use super::store::fail;
+use crate::ids::{ComputeReceipt, ItemId, TurnId};
 use crate::learner::{HostContext, LearnerStore};
 use crate::study_day::{PassWait, Rollover, pass_wait};
 use crate::workspace::Workspace;
@@ -801,9 +802,6 @@ fn question_of(answer: &AnswerRecord) -> Option<&str> {
 pub(super) const NAME_ITEMS: &str = "turn: an answer names each item it used, with its mark: a course map item id, or with no course map yet a short id of your own for the idea, such as variance-definition. Send this turn again with them: an answer sent as talk is not recorded.";
 
 pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Result<(), String> {
-    let Some(known) = valid.items.filter(|items| !items.is_empty()) else {
-        return Ok(());
-    };
     let mut named = Vec::new();
     for answer in &request.answers {
         named.extend(answer.items.iter().map(|i| i.item.as_str()));
@@ -817,8 +815,16 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         }
     }
     named.extend(request.leave.iter().map(|l| l.item.as_str()));
-    let unknown = named
-        .into_iter()
+    let mut ids = BTreeSet::new();
+    for name in named {
+        ids.insert(ItemId::parse(name).map_err(|why| format!("turn: {why}"))?);
+    }
+    let Some(known) = valid.items.filter(|items| !items.is_empty()) else {
+        return Ok(());
+    };
+    let unknown = ids
+        .iter()
+        .map(|id| &**id)
         .filter(|id| !known.contains_key(*id))
         .collect::<BTreeSet<_>>();
     if unknown.is_empty() {
@@ -828,6 +834,46 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         "turn: not on the course map: {}. Use the map's item ids (course_map read), or add the item with course_map write first.",
         unknown.into_iter().collect::<Vec<_>>().join(", ")
     ))
+}
+
+pub(crate) struct Shaped<'a>(&'a TurnRequest);
+
+pub(crate) struct Checked<'a>(&'a TurnRequest);
+
+impl<'a> Shaped<'a> {
+    pub(crate) fn of(request: &'a TurnRequest) -> Result<Self, String> {
+        check_shape(request)?;
+        Ok(Self(request))
+    }
+
+    pub(crate) fn on_the_map(self, valid: &Validation<'_>) -> Result<Checked<'a>, String> {
+        check_items(self.0, valid)?;
+        Ok(Checked(self.0))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn checked(request: &TurnRequest) -> Result<Checked<'_>, String> {
+    Shaped::of(request)?.on_the_map(&Validation {
+        items: None,
+        targets: &[],
+    })
+}
+
+impl std::ops::Deref for Shaped<'_> {
+    type Target = TurnRequest;
+
+    fn deref(&self) -> &TurnRequest {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Checked<'_> {
+    type Target = TurnRequest;
+
+    fn deref(&self) -> &TurnRequest {
+        self.0
+    }
 }
 
 pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
@@ -1013,7 +1059,7 @@ pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
-    pub(crate) turn_id: String,
+    pub(crate) turn_id: TurnId,
     pub(crate) first: bool,
     pub(crate) amended: bool,
     pub(crate) reported: bool,
@@ -1025,7 +1071,7 @@ pub(crate) struct Committed {
 
 pub(crate) enum Row<'a> {
     New {
-        id: &'a str,
+        id: &'a TurnId,
         target: Option<String>,
         learner_event: Option<&'a str>,
         reported: bool,
@@ -1036,7 +1082,7 @@ pub(crate) enum Row<'a> {
 pub(crate) struct Unsent {
     learner_event: Option<String>,
     turn_no: i64,
-    turn_id: String,
+    turn_id: TurnId,
     target: Option<String>,
     at_ms: i64,
     day: String,
@@ -1050,7 +1096,13 @@ pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unse
     conn.query_row(UNSENT, [thread], |r| {
         Ok(Unsent {
             turn_no: r.get(0)?,
-            turn_id: r.get(1)?,
+            turn_id: TurnId::parse(&r.get::<_, String>(1)?).map_err(|why| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    why.into(),
+                )
+            })?,
             target: r.get(2)?,
             at_ms: r.get(3)?,
             day: r.get(4)?,
@@ -1064,11 +1116,12 @@ pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unse
 pub(crate) fn write(
     conn: &mut Connection,
     thread: &str,
-    request: &TurnRequest,
+    request: &Checked<'_>,
     row: Row<'_>,
     said: Said,
     now_ms: i64,
 ) -> Result<Committed, String> {
+    let request: &TurnRequest = request;
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
     let projected = super::state::projections_current(&tx);
     let amended = matches!(row, Row::Unsent(_));
@@ -1460,7 +1513,7 @@ fn verified_key(
         .as_deref()
         .map(str::trim)
         .filter(|r| !r.is_empty());
-    let has_receipt = match receipt {
+    let has_receipt = match receipt.and_then(|text| ComputeReceipt::parse(text).ok()) {
         Some(receipt) => tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM computes WHERE receipt = ?1 AND at_ms <= ?2)",
@@ -1913,7 +1966,7 @@ pub(crate) fn commit(
     request: TurnRequest,
     now_ms: i64,
 ) -> Result<Value, String> {
-    check_shape(&request)?;
+    let shaped = Shaped::of(&request)?;
     if plan_only(&request) {
         return Ok(json!({"planning": planning(&request)}));
     }
@@ -1931,7 +1984,7 @@ pub(crate) fn commit(
         items: view.as_ref().map(|v| &v.items),
         targets: &targets,
     };
-    check_items(&request, &valid)?;
+    let checked = shaped.on_the_map(&valid)?;
     let own_ids = valid.items.is_none_or(|items| items.is_empty());
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
@@ -1958,14 +2011,14 @@ pub(crate) fn commit(
             write(
                 &mut conn,
                 &thread,
-                &request,
+                &checked,
                 Row::Unsent(unsent),
                 said,
                 now_ms,
             )?
         }
         None => {
-            let turn_id = new_id("t")?;
+            let turn_id = TurnId::new()?;
             let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
             let row = Row::New {
                 id: &turn_id,
@@ -1981,7 +2034,7 @@ pub(crate) fn commit(
                     request.learner_text.as_deref(),
                 )
             };
-            let committed = write(&mut conn, &thread, &request, row, said, now_ms)?;
+            let committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
             mark_handled(&learner, host, &turn_id, &captured);
             committed
         }

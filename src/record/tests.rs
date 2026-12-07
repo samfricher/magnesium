@@ -16,7 +16,7 @@ pub(super) fn noon() -> i64 {
 
 pub(super) fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = Row::New {
         id: &id,
@@ -27,7 +27,7 @@ pub(super) fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Com
     turn::write(
         conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request).unwrap(),
         row,
         turn::Said::default(),
         at,
@@ -277,7 +277,7 @@ fn marks_of(conn: &Connection, answer: &str, item: &str) -> (String, String) {
 
 fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Committed, String> {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = Row::New {
         id: &id,
@@ -288,7 +288,7 @@ fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Commit
     turn::write(
         conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request)?,
         row,
         turn::Said::default(),
         at,
@@ -428,7 +428,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     )
     .unwrap();
     let row = Row::New {
-        id: "t3",
+        id: &crate::ids::TurnId::parse("t3").unwrap(),
         target: None,
         learner_event: Some("e3"),
         reported: false,
@@ -436,7 +436,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     let clicked = turn::write(
         &mut conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request).unwrap(),
         row,
         from_window,
         noon() + 2 * MINUTE,
@@ -2174,14 +2174,25 @@ fn due_on_the_course_map_is_worked_out_for_the_target_being_viewed() {
 
 fn say_as(conn: &mut Connection, n: u32, request: Value, said: turn::Said, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let (id, event) = (format!("t{n}"), format!("e{n}"));
+    let (id, event) = (
+        crate::ids::TurnId::parse(&format!("t{n}")).unwrap(),
+        format!("e{n}"),
+    );
     let row = Row::New {
         id: &id,
         target: Some("m".into()),
         learner_event: Some(&event),
         reported: false,
     };
-    turn::write(conn, "claude:lesson", &request, row, said, at).unwrap()
+    turn::write(
+        conn,
+        "claude:lesson",
+        &turn::checked(&request).unwrap(),
+        row,
+        said,
+        at,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -2806,7 +2817,7 @@ fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() 
     turn::write(
         &mut conn,
         "claude:lesson",
-        &amended,
+        &turn::checked(&amended).unwrap(),
         Row::Unsent(unsent),
         turn::Said::default(),
         noon() + MINUTE,
@@ -2870,4 +2881,20 @@ fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wa
     }
     drop(conn);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_turn_that_names_an_item_across_two_lines_is_refused_before_it_is_written() {
+    let request: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
+        {"items": [{"item": "mean\nmedian", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+    .unwrap();
+    let refused = turn::checked(&request).err().expect("the id is refused");
+    assert!(
+        refused.contains("an item id is a short name on one line"),
+        "{refused}"
+    );
+    let kept: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
+        {"items": [{"item": "mean", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+    .unwrap();
+    assert!(turn::checked(&kept).is_ok());
 }

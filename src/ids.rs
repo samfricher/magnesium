@@ -17,12 +17,6 @@ macro_rules! text_id {
         #[serde(try_from = "String", into = "String")]
         pub(crate) struct $name(String);
 
-        impl $name {
-            pub(crate) fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
         impl TryFrom<String> for $name {
             type Error = String;
 
@@ -188,7 +182,7 @@ mod tests {
     #[test]
     fn an_item_id_is_trimmed_and_holds_one_line() {
         assert_eq!(ItemId::parse(" lec08.6 ").unwrap(), "lec08.6");
-        assert_eq!(ItemId::parse("sign of b").unwrap().as_str(), "sign of b");
+        assert_eq!(&*ItemId::parse("sign of b").unwrap(), "sign of b");
         for bad in ["", "  ", "a\nb", "a\tb"] {
             assert!(ItemId::parse(bad).is_err(), "{bad:?}");
         }
@@ -213,7 +207,7 @@ mod tests {
     #[test]
     fn a_receipt_is_only_what_compute_gives_out() {
         let made = ComputeReceipt::new().unwrap();
-        assert_eq!(ComputeReceipt::parse(made.as_str()).unwrap(), made);
+        assert_eq!(ComputeReceipt::parse(&made).unwrap(), made);
         for bad in [
             "",
             "cmp_",

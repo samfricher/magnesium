@@ -20,7 +20,7 @@ fn noon() -> i64 {
 
 fn say(conn: &mut Connection, n: u32, request: Value, at: i64) {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = Row::New {
         id: &id,
@@ -31,7 +31,7 @@ fn say(conn: &mut Connection, n: u32, request: Value, at: i64) {
     turn::write(
         conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request).unwrap(),
         row,
         turn::Said::default(),
         at,
