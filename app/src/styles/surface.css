@@ -846,13 +846,21 @@ button.line-end:hover { color: var(--text); }
 }
 
 .line.lesson .maths-echo {
+  display: flex;
+  align-items: baseline;
+  gap: 1.25rem;
   margin: 0 0 0.35rem;
   font: 400 1rem/1.6 var(--read);
   color: var(--text);
-  overflow-x: auto;
-  overflow-y: hidden;
 }
+.line.lesson .maths-drawn { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-x: auto; overflow-y: hidden; }
 .line.lesson .maths-echo math { font-size: 1.12em; }
+.line.lesson .maths-as-typed { flex: none; font: 400 0.765rem/1.6 var(--app); color: var(--hint); white-space: nowrap; opacity: 0; transition: opacity 120ms ease-out; }
+.line.lesson .maths-echo:hover .maths-as-typed,
+.line.lesson .maths-as-typed:focus-visible,
+.line.lesson .maths-echo.as-typed .maths-as-typed { opacity: 1; }
+.line.lesson .maths-as-typed:hover { color: var(--text); }
+.line.lesson .maths-echo.as-typed { font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
 .line.lesson .maths-row { margin-top: 0.3rem; }
 .line.lesson .maths-field {
   display: block;
@@ -899,6 +907,10 @@ button.line-end:hover { color: var(--text); }
 .maths-word.found.on { background: var(--ink-soft); }
 .maths-word.found.on kbd { color: var(--text); }
 .maths-none { color: var(--quiet); }
+.maths-word.put { font: inherit; color: inherit; padding: 0.05rem 0.4rem; margin: 0 -0.4rem; border: 0; border-radius: 6px; background: transparent; cursor: default; }
+.maths-word.put:hover { background: var(--ink-soft); }
+.maths-find-open { color: var(--hint); }
+.maths-find-open:hover { color: var(--text); }
 .maths-find-keys { margin-left: auto; white-space: nowrap; }
 :root[data-hints="off"] .maths-find-keys { display: none; }
 

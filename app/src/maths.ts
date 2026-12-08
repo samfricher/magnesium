@@ -101,6 +101,7 @@ const RELS: Record<string, string> = { "=": "=", "==": "=", "<": "<", ">": ">", 
 const TAIL = /[.?:]+$/;
 const NEVER = new Set(["N/A", "n/a", "I/O", "24/7", "w/o", "and/or"]);
 const DATE = /^\d{1,4}\/\d{1,2}\/\d{2,4}$/;
+const COUNTED = new Set(["page", "pages", "pp", "p", "question", "q", "part", "step", "week", "chapter", "section", "slide", "problem", "exercise", "lecture", "version", "attempt", "try"]);
 const INVERSE: Record<string, string> = { sin: "asin", cos: "acos", tan: "atan", sec: "asec", csc: "acsc", cot: "acot", sinh: "asinh", cosh: "acosh", tanh: "atanh" };
 
 function plainUnicode(word: string): string {
@@ -233,9 +234,16 @@ function tokens(src: string): Tok[] {
   let from = 0;
   const plain = (start: number, stop: number) => {
     const piece = src.slice(start, stop);
+    let counted = false;
     for (const found of piece.matchAll(/\S+/g)) {
       const at = start + found.index;
       let word = found[0];
+      const numbered = counted && /^\d+\/\d+[.,;:?!)]*$/.test(word);
+      counted = COUNTED.has(word.toLowerCase().replace(/[.:]+$/, ""));
+      if (numbered) {
+        text(at, at + word.length);
+        continue;
+      }
       const tail = NEVER.has(word.replace(TAIL, "")) ? null : TAIL.exec(word);
       if (tail && tail.index > 0) word = word.slice(0, tail.index);
       const flat = plainUnicode(word);
@@ -1018,7 +1026,7 @@ function enclosed(text: string): boolean {
 
 function wrapped(given: string): string {
   const text = given.trim();
-  return /^[A-Za-z0-9.]+$/.test(text) || enclosed(text) ? text : `(${text})`;
+  return text === "" || /^[A-Za-z0-9.]+$/.test(text) || enclosed(text) ? text : `(${text})`;
 }
 
 export function fromTex(given: string): string | null {
@@ -1055,6 +1063,11 @@ export function fromTex(given: string): string | null {
       at += name.length + 1;
       if (name === "frac" || name === "dfrac" || name === "tfrac") return `(${wrapped(group())}/${wrapped(group())})`;
       if (name === "binom") return `((${group()}) choose (${group()}))`;
+      if (name === "placeholder") {
+        const skipped = /^(\[[^\]]*\])?\{[^}]*\}/.exec(src.slice(at));
+        if (skipped) at += skipped[0].length;
+        return "";
+      }
       if (name === "sqrt") {
         const index = /^\[\s*(\d+)\s*\]/.exec(src.slice(at));
         if (peek() === "[" && !index) throw new NoRead();
@@ -1239,6 +1252,13 @@ export function buildUp(before: string, typed: string): string | null {
   return changed ? text : null;
 }
 
+export function builtInput(old: string, value: string, caret: number): { after: string; at: number } | null {
+  const added = value.length - old.length;
+  if (added <= 0 || caret < added || old.slice(0, caret - added) !== value.slice(0, caret - added) || old.slice(caret - added) !== value.slice(caret)) return null;
+  const shown = buildUp(value.slice(0, caret), value.slice(caret - added, caret));
+  return shown === null ? null : { after: shown + value.slice(caret), at: shown.length };
+}
+
 export type MathsWord = { tex: string; type: string };
 
 export type MathsFound = { tex: string; type: string | null; put: string; tight: boolean };
@@ -1356,9 +1376,8 @@ export function lineFromTex(latex: string): string {
   const kept = `$${fieldMaths(latex).tex}$`;
   const short = fromTex(latex);
   if (short === null || short.trim() === "") return kept;
-  const read = readLine(short);
-  const whole = read.expr !== null || (read.any && read.parts.every((part) => (part.kind === "maths" ? part.whole : part.text.trim() === "")));
-  if (!whole) return kept;
+  const read = readLine(short, true);
+  if (read.expr === null && !(read.any && read.parts.every((part) => part.kind === "maths" || part.text.trim() === ""))) return kept;
   const tidy = short.replace(/([(/^_]) /g, "$1").replace(/ \)/g, ")");
   return enclosed(tidy) ? tidy.slice(1, -1) : tidy;
 }

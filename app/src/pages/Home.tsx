@@ -3,6 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { mark } from "../harness";
 import { selecting } from "../selection";
 import { homeDraftFor, keepHomeDraft } from "../homeDraft";
+import { builtInput, previewOf } from "../maths";
+import { renderPlain } from "../render";
 import { checksAlone, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, type Next } from "../next";
 import { Line, Rich } from "../surface/Rich";
 import { Cue, Part, Row, useMargin } from "./Margin";
@@ -358,11 +360,45 @@ export function HomePage(props: Props) {
     const words = answer.trim();
     props.onChecks(lead.folder, words === "" || !question ? undefined : { words, question: question.text, id: question.id });
   };
+  const readsMaths = document.documentElement.dataset.maths !== "plain";
+  const builtAnswer = useRef<{ after: string; raw: string; caret: number; at: number } | null>(null);
+  const answerCaret = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (answerCaret.current === null || !answerBox.current) return;
+    answerBox.current.setSelectionRange(answerCaret.current, answerCaret.current);
+    answerCaret.current = null;
+  });
+  const onAnswerInput = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const el = event.target;
+    const native = event.nativeEvent as InputEvent;
+    let value = el.value;
+    builtAnswer.current = null;
+    if (readsMaths && !native.isComposing && native.inputType !== "insertFromPaste" && native.inputType !== "insertFromDrop") {
+      const caret = el.selectionStart;
+      const shown = el.selectionEnd === caret ? builtInput(answer, value, caret) : null;
+      if (shown !== null) {
+        builtAnswer.current = { ...shown, raw: value, caret };
+        value = shown.after;
+        answerCaret.current = shown.at;
+      }
+    }
+    setAnswer(value);
+  };
   const onAnswerKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const el = event.currentTarget;
+    const undo = builtAnswer.current;
+    if (event.key === "Backspace" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && undo && el.value === undo.after && el.selectionStart === undo.at && el.selectionEnd === undo.at) {
+      event.preventDefault();
+      builtAnswer.current = null;
+      answerCaret.current = undo.caret;
+      setAnswer(undo.raw);
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     sendAnswer();
   };
+  const answerDrawn = readsMaths ? previewOf(answer, true) : null;
 
   const course = lead ? displayName(lead.name) : "";
   const carries = next ? next.carried !== null : recent?.latest !== undefined && recent?.latest !== null;
@@ -417,6 +453,11 @@ export function HomePage(props: Props) {
       </div>
       <div className="foot home-foot">
         <div className={`line lesson first${answer.trim() !== "" ? " typed" : ""}`}>
+          {answerDrawn !== null && (
+            <p className="maths-echo" data-role="maths-echo">
+              <span className="maths-drawn" aria-live="polite" aria-label="Your answer, drawn" dangerouslySetInnerHTML={{ __html: renderPlain(answerDrawn) }} />
+            </p>
+          )}
           <div className="field-row">
             <textarea
               ref={answerBox}
@@ -428,7 +469,7 @@ export function HomePage(props: Props) {
               spellCheck
               placeholder="Your answer"
               value={answer}
-              onChange={(event) => setAnswer(event.target.value)}
+              onChange={onAnswerInput}
               onKeyDown={onAnswerKey}
             />
             <span className="line-tools">

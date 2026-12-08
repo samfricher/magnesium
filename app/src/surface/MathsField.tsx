@@ -36,6 +36,7 @@ export function loadMathsField(): Promise<void> {
 
 type Props = {
   label: string;
+  initial?: string;
   onChange: (latex: string) => void;
   onKey: (event: KeyboardEvent, empty: boolean) => void;
 };
@@ -62,6 +63,13 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
     el.smartMode = false;
     el.menuItems = [];
     el.inlineShortcuts = fieldShortcuts(el.inlineShortcuts);
+    if (latest.current.initial) {
+      el.setValue(latest.current.initial);
+      if (latest.current.initial.includes("\\placeholder")) {
+        el.executeCommand("moveToMathfieldStart");
+        el.executeCommand("moveToNextPlaceholder");
+      } else el.executeCommand("moveToMathfieldEnd");
+    }
     const onInput = () => latest.current.onChange(el.getValue("latex"));
     const onKey = (event: KeyboardEvent) => latest.current.onKey(event, el.getValue("latex").trim() === "");
     let tries = 40;
@@ -95,5 +103,5 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
   }));
 
   if (!ready) return <span className="field maths-field waiting" aria-hidden="true" />;
-  return createElement("math-field", { ref: field, class: "field maths-field", "data-drive": "maths-field", "aria-label": props.label });
+  return createElement("math-field", { ref: field, class: "field maths-field", "data-drive": "maths-field", "aria-label": props.label, placeholder: "\\text{Maths here. esc goes back to words}" });
 });

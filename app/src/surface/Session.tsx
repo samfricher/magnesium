@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { sentMaths } from "../maths";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
@@ -966,9 +967,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const goes = heldAnswerGoes(held, { posed: held.id ? held.posed : undefined, task: task?.text ?? null, taskUnseen: task === null && taskMayBeOpen(session), reply: turns[turns.length - 1]?.tutor ?? "" });
     if (goes === "line") return withdrawHomeAnswer(true);
     const { words, ms } = held;
+    const drawn = props.prefs.maths === "built" ? sentMaths(words) : { text: words, expr: null };
+    const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
     setHomeAnswer({ ...held, sending: true });
-    fromLine.current = words;
-    void sayRef.current(words, goes === "answer" ? "answer" : undefined, task?.text, ms, goes === "answer" ? { source: "closed" } : {}).then(() => {
+    fromLine.current = drawn.text;
+    void sayRef.current(drawn.text, goes === "answer" ? "answer" : undefined, task?.text, ms, goes === "answer" ? { source: "closed", ...expr } : {}).then(() => {
       if (!now.current.session.earlier.some((turn) => turn.ms === ms) && now.current.session.live?.since !== ms) {
         setHomeAnswer(null);
         lineRef.current?.write(words);
@@ -1486,7 +1489,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 )}
                 {[
                   ...sittingTurns,
-                  ...(homeAnswer && !homeAnswerSent ? [{ session: "", ms: homeAnswer.ms, learner: homeAnswer.words, tutor: "", interrupted: false, said: "answer" } satisfies LessonTurn] : []),
+                  ...(homeAnswer && !homeAnswerSent ? [{ session: "", ms: homeAnswer.ms, learner: props.prefs.maths === "built" ? sentMaths(homeAnswer.words).text : homeAnswer.words, tutor: "", interrupted: false, said: "answer" } satisfies LessonTurn] : []),
                 ].map((turn, at, drawn) => {
                   const index = shownFrom + at;
                   const live = index === turns.length - 1 && session.live !== null;

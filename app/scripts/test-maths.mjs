@@ -139,13 +139,14 @@ for (const row of symbolRows()) {
   assert.equal(symbolRows().filter((each) => each.put === row.put).length, 1, `${row.put} is listed twice`);
 }
 
-const untouched = ["What is the mean?", "That is wrong", "No", "YEP", "LOW", "95% CI", "sum of squares", "root cause", "12/08/2026", "12/08", "10 cm", "the sum I get is 5"];
+const untouched = ["see page 3/4", "Question 2/5 is wrong", "on p. 3/4.", "What is the mean?", "That is wrong", "No", "YEP", "LOW", "95% CI", "sum of squares", "root cause", "12/08/2026", "12/08", "10 cm", "the sum I get is 5"];
 for (const line of untouched) assert.deepEqual(sentMaths(line), { text: line, expr: null }, line);
 assert.deepEqual(sentMaths("Is x^2 = 4?"), { text: "Is $x^{2} = 4$?", expr: null });
 assert.deepEqual(sentMaths("So 1/2"), { text: "So $\\frac{1}{2}$", expr: null });
 assert.deepEqual(sentMaths("If x >= 0"), { text: "If $x \\ge 0$", expr: null });
 assert.deepEqual(sentMaths("In 3/4 of cases"), { text: "In $\\frac{3}{4}$ of cases", expr: null });
 assert.deepEqual(sentMaths("I'm 3/4 done"), { text: "I'm $\\frac{3}{4}$ done", expr: null });
+assert.deepEqual(sentMaths("the odds are 3/4"), { text: "the odds are $\\frac{3}{4}$", expr: null });
 assert.equal(sentMaths("np = 5").expr, "Eq(n*p, 5)");
 assert.equal(sentMaths("F = ma").expr, "Eq(F, m*a)");
 

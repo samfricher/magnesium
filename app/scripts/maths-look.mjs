@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 import { APP, openRun } from "./window.mjs";
 
-const { previewOf, typeOnto } = await import("../src/maths.ts");
+const { lineFromTex, previewOf, typeOnto } = await import("../src/maths.ts");
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 
 const LOOKS = { soft: "Soft field", ruled: "Ruled line", bare: "Bare line" };
@@ -123,6 +123,68 @@ for (const look of quick ? ["bare"] : Object.keys(LOOKS)) {
   if (look === "bare") photos.push(...(await shoot(w, "find-bare-put", "the symbol on the line", ["light"])));
   await clear("built");
 }
+
+await step(w, "focus the line for the backslash", { op: "focus", target: "composer", by: "drive" });
+await step(w, "words before the backslash", { op: "type", text: "as n -> " });
+await step(w, "a backslash on the line", { op: "key", key: "\\" });
+await settle(w, 300);
+const slashed = await step(w, "the finder from a backslash", { op: "maths" });
+if (!slashed.finding || !slashed.find_focused) problem(`a backslash did not open the finder (${slashed.focused})`);
+await step(w, "name the symbol after the backslash", { op: "type", text: "infin" });
+await settle(w, 300);
+photos.push(...(await shoot(w, "find-slash-bare", "the finder opened by a backslash", ["light"])));
+await step(w, "put it on the line", { op: "key", key: "Enter" });
+await settle(w, 300);
+const slashPut = await step(w, "the line after the backslash finder", { op: "maths" });
+seen.push({ way: "backslash", line: slashPut.line, focused: slashPut.focused });
+if (slashPut.line !== "as n → ∞ ") problem(`after the backslash finder the line holds ${JSON.stringify(slashPut.line)}`);
+await clear("built");
+
+await step(w, "focus the line for a bracket", { op: "focus", target: "composer", by: "drive" });
+await step(w, "an opening bracket", { op: "key", key: "(" });
+await settle(w, 150);
+const paired = await step(w, "the line after a bracket", { op: "maths" });
+if (paired.line !== "()") problem(`an opening bracket left ${JSON.stringify(paired.line)} on the line`);
+await step(w, "backspace in the empty pair", { op: "key", key: "Backspace" });
+await settle(w, 150);
+const unpaired = await step(w, "the line after backspace", { op: "maths" });
+if (unpaired.line !== "") problem(`backspace in an empty pair left ${JSON.stringify(unpaired.line)}`);
+seen.push({ way: "brackets", paired: paired.line, unpaired: unpaired.line });
+
+await step(w, "words and an unfinished fraction", { op: "type", text: "so z is (xbar-mu)/" });
+await openField();
+const movedIn = await step(w, "the fraction moved into the field", { op: "maths" });
+if (movedIn.line !== "so z is " || !/^\\frac\{\\bar\{x\}\s*-\s*\\mu\}/.test(movedIn.field ?? "")) problem(`opening the field left the line ${JSON.stringify(movedIn.line)} and the field ${movedIn.field}`);
+if (!movedIn.field_focused) problem(`the field with the moved fraction does not hold the keyboard: ${movedIn.focused}`);
+await step(w, "finish the fraction in the field", { op: "type", text: "sigma" });
+await settle(w, 400);
+const finished = await step(w, "the finished fraction", { op: "maths" });
+photos.push(...(await shoot(w, "field-carried-in", "the line's fraction, finished in the field", ["light"])));
+await step(w, "back to words", { op: "key", key: "Escape" });
+await settle(w, 400);
+const movedOut = await step(w, "the fraction back on the line", { op: "maths" });
+const backOnLine = typeOnto("so z is ", `${lineFromTex(finished.field ?? "")} `);
+seen.push({ way: "field and back", in: movedIn.field, finished: finished.field, line: movedOut.line, focused: movedOut.focused });
+if (movedOut.field !== null || movedOut.line !== backOnLine) problem(`leaving the field left the line ${JSON.stringify(movedOut.line)}, not ${JSON.stringify(backOnLine)} (field ${movedOut.field})`);
+if (!movedOut.echo_drawn) problem("the fraction that came back from the field is not drawn above the line");
+photos.push(...(await shoot(w, "field-back-on-line", "the same fraction back on the line", ["light"])));
+await clear("built");
+
+await step(w, "a fraction in a sentence", { op: "type", text: "the odds are 3/4" });
+await settle(w, 300);
+const read = await step(w, "the sentence, read as maths", { op: "maths" });
+if (!read.echo_drawn) problem("a fraction in a sentence is not drawn above the line");
+await step(w, "send it as typed", { op: "click", target: "as-typed", by: "drive" });
+await settle(w, 300);
+const plain = await step(w, "the sentence, as typed", { op: "maths" });
+if (plain.echo_drawn || !plain.as_typed) problem("As typed left the drawing above the line");
+photos.push(...(await shoot(w, "as-typed-bare", "a line marked to go as typed", ["light"])));
+await step(w, "focus the line to send as typed", { op: "focus", target: "composer", by: "drive" });
+await step(w, "send as typed", { op: "key", key: "Enter" });
+await step(w, "the reply to the line as typed", { op: "wait_idle", timeout_ms: TURN_MS, quiet_ms: 2500 });
+const sentPlain = await step(w, "what was said as typed", { op: "maths" });
+seen.push({ way: "as typed", last_said: sentPlain.last_said, drawn: sentPlain.last_said_drawn });
+if (sentPlain.last_said_drawn || !String(sentPlain.last_said ?? "").includes("3/4")) problem(`the line sent as typed reads ${JSON.stringify(sentPlain.last_said)}`);
 
 for (const way of quick ? [] : Object.keys(WAYS)) {
   for (const answer of answers) {
