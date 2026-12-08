@@ -585,3 +585,45 @@ fn an_answer_equal_to_the_key_for_positive_values_only_is_left_to_the_tutor() {
             .contains("for positive values only")
     );
 }
+
+#[test]
+fn a_rounded_answer_is_accepted_only_when_it_keeps_two_significant_figures() {
+    if !has("sympy") {
+        return;
+    }
+    use Verdict::{Fail, Pass};
+    let traps: Vec<(Check, Vec<(&str, Verdict)>)> = vec![
+        (
+            expr("1.96"),
+            vec![("2.0", Pass), ("2.00", Fail), ("2", Fail)],
+        ),
+        (
+            expr("0.4512"),
+            vec![("0.45", Pass), ("0.451", Pass), ("0.5", Fail)],
+        ),
+        (
+            expr("0.0472"),
+            vec![("0.047", Pass), ("0.0", Fail), ("0.05", Fail)],
+        ),
+        (expr("1.6"), vec![("2", Fail), ("2.0", Fail)]),
+        (expr("37.4"), vec![("40.0", Fail), ("37", Fail)]),
+        (expr("12345.67"), vec![("12345.7", Pass), ("12346", Fail)]),
+        (expr("0.5"), vec![("0.5", Pass), ("0.50", Pass)]),
+        (
+            expr("(0.4512, 1.96)"),
+            vec![("(0.45, 2.0)", Pass), ("(0.5, 2.0)", Fail)],
+        ),
+        (
+            script(
+                "expected = '0.4512'\ndef accept(answer):\n    return equiv(answer, '0.4512')\n",
+            ),
+            vec![("0.45", Pass), ("0.5", Fail)],
+        ),
+    ];
+    for (check, cases) in &traps {
+        let answers: Vec<&str> = cases.iter().map(|(answer, _)| *answer).collect();
+        for ((answer, wanted), got) in cases.iter().zip(verdicts(check, &answers)) {
+            assert_eq!(got, *wanted, "{} against {answer:?}", check.source);
+        }
+    }
+}

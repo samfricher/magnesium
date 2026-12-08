@@ -185,8 +185,14 @@ def _magnesium_check(_payload):
             return None
         if text.startswith("(") and text.endswith(")"):
             text = text[1:-1]
-        found = [decimal_shape.match(part.strip()) for part in text.split(",")]
-        return [len(one.group(1)) if one else None for one in found]
+        return [rounded_to(part.strip()) for part in text.split(",")]
+
+    def rounded_to(part):
+        found = decimal_shape.match(part)
+        if not found:
+            return None
+        figures = part.lstrip("+-").replace(".", "").lstrip("0")
+        return len(found.group(1)) if len(figures) >= 2 else None
 
     def one(expected, given, digits):
         extra = given.free_symbols - expected.free_symbols
