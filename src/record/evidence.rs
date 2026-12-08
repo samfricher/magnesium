@@ -209,6 +209,16 @@ pub(crate) fn errors_line(conn: &Connection, view: Option<&RecordView>) -> Optio
     ))
 }
 
+pub(crate) const LATER_CHECKS_FOR_A_SENTENCE: u64 = 7;
+
+pub(crate) fn sure_later(conn: &Connection) -> Option<serde_json::Value> {
+    let found = sureness(conn);
+    let sure = found.as_array()?.iter().find(|row| row["said"] == "sure")?;
+    let asked = sure["asked_later"].as_u64()?;
+    (asked >= LATER_CHECKS_FOR_A_SENTENCE)
+        .then(|| serde_json::json!({"asked": asked, "held": sure["held"]}))
+}
+
 pub(crate) fn sureness(conn: &Connection) -> serde_json::Value {
     let marked: Vec<(Option<String>, String, String, String, String)> = rows(
         conn,

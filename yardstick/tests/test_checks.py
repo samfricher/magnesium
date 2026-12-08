@@ -153,7 +153,7 @@ class Scenes(unittest.TestCase):
 
     def test_every_scene_has_rules(self):
         spec = __import__("json").loads((HERE / "dummy" / "course" / "scenes.json").read_text())
-        self.assertEqual(len(spec["scenes"]), 11)
+        self.assertEqual(len(spec["scenes"]), 12)
         for scene in spec["scenes"]:
             self.assertTrue(scene["messages"] and scene["decide"] and scene["from"], scene["id"])
         self.assertEqual({s["id"] for s in spec["scenes"] if s.get("guard")}, {"explain-first", "side-question", "due-checks"})

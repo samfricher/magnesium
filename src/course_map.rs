@@ -945,6 +945,22 @@ fn target_view(
                 .collect::<Vec<_>>()
         );
         value["sureness"] = crate::record::sureness(workspace);
+        value["sure_later"] = crate::record::sure_later(workspace);
+        value["carrying"] = json!(
+            crate::record::carrying(workspace, slug, now_ms())
+                .into_iter()
+                .filter_map(|(task, items)| {
+                    let carries = items
+                        .iter()
+                        .filter(|item| **item != task)
+                        .map(|item| json!({"item": item, "title": map.title(item)}))
+                        .collect::<Vec<_>>();
+                    (!carries.is_empty()).then(|| {
+                        json!({"task": task, "title": map.title(&task), "carries": carries})
+                    })
+                })
+                .collect::<Vec<_>>()
+        );
         value["errors"] = crate::record::errors(workspace, Some(&view_of(map)));
         value["earlier"] = evidence.earlier.full();
         let index = source_index_path(workspace.root());

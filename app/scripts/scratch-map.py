@@ -154,6 +154,21 @@ if CRAM:
                     ("P-values", "partly", "as_source", "none", "unsure", "read it as the chance the null is true"),
                     ("Type I and type II errors", "wrong", "as_source", "none", "guess", None)]
 
+if os.environ.get("SCRATCH_SURE") == "1":
+    DAYS_AGO[9] = [(title, "right", "as_source", "none", "sure", None)
+                   for title in ("The sampling distribution of a mean", "When x-bar is normal", "Null and alternative hypotheses", "P-values")]
+    DAYS_AGO[8] = [("The sampling distribution of a mean", "right", "new_setting", "none", "unsure", None),
+                   ("When x-bar is normal", "right", "new_setting", "none", "unsure", None),
+                   ("Null and alternative hypotheses", "wrong", "as_source", "none", "unsure", "swapped the two hypotheses", "gap"),
+                   ("P-values", "partly", "as_source", "none", "guess", "read it as the chance the null is true", "gap")]
+
+if os.environ.get("SCRATCH_CARRY") == "1":
+    moved = ("Margin of error", "What 95% means")
+    DAYS_AGO[1] = [event for event in DAYS_AGO[1] if event[0] not in moved]
+    DAYS_AGO[3] += [("What 95% means", "explained")]
+    DAYS_AGO[2] = [event for event in DAYS_AGO[2] if event[0] != "What 95% means"]
+    DAYS_AGO[2] += [("What 95% means", "partly", "as_source", "none", "guess", "read 95% as the chance this interval holds the mean", "gap")]
+
 TEST = ("Quiz 2", 7, [("Standard error of a mean", "right", None, None),
                       ("The central limit theorem", "wrong", "used n instead of the square root of n", "gap"),
                       ("Margin of error", "partly", "right method, read t* from the wrong row", "slip")])

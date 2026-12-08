@@ -1,4 +1,4 @@
-import type { CourseMap, EarlierRow, Errors, MapEvidence, MapItem, Sureness } from "./types";
+import type { Carrying, CourseMap, EarlierRow, Errors, MapEvidence, MapItem, SureLater, Sureness } from "./types";
 
 export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "earlier" | "shown" | "new";
 
@@ -78,7 +78,7 @@ export function earlierLines(e: MapEvidence, today = isoToday()): string[] {
   return lines;
 }
 
-export function detailLines(e: MapEvidence, today = isoToday()): string[] {
+export function detailLines(e: MapEvidence, today = isoToday(), carrier: string | null = null): string[] {
   const lines: string[] = [];
   const before = earlierLines(e, today);
   if (e.answers === 0) {
@@ -96,7 +96,7 @@ export function detailLines(e: MapEvidence, today = isoToday()): string[] {
   lines.push(...before);
   if (e.choice === "cut") lines.push("You cut it from this test.");
   if (e.choice === "set_aside") lines.push("You set it aside; it comes back next sitting.");
-  if (e.due) lines.push("Due today: it is on the ask-again list.");
+  if (e.due) lines.push(carrier ? `Due today: ${carrier}, next in the plan, carries it, so it gets no question of its own.` : "Due today: it is on the ask-again list.");
   return lines;
 }
 
@@ -200,6 +200,29 @@ export function surenessRow(row: Sureness): { name: string; words: string } {
   const then = `${row.right} of ${row.parts} right then`;
   const later = row.asked_later > 0 ? `${row.held} of ${row.asked_later} held on a later day` : "none asked again yet";
   return { name: SAID[row.said], words: `${then}; ${later}` };
+}
+
+export function sureLaterWords(later: SureLater | null | undefined): string | null {
+  if (!later || later.asked <= 0) return null;
+  const right = later.held === later.asked ? `all ${later.asked}` : later.held === 0 ? "none" : `${later.held}`;
+  return `You were sure on ${later.asked} answers that came up again on a later day, and right on ${right} of them with no help.`;
+}
+
+function listed(names: string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+export function carryingWords(carrying: Carrying): string {
+  const n = carrying.carries.length;
+  const ideas = listed(carrying.carries.map((idea) => idea.title));
+  return n === 1
+    ? `${carrying.title}, next in the plan, carries 1 idea due today: ${ideas}. It gets no question of its own.`
+    : `${carrying.title}, next in the plan, carries ${n} ideas due today: ${ideas}. They get no question of their own.`;
+}
+
+export function carriedBy(map: CourseMap, id: string): Carrying | null {
+  return (map.carrying ?? []).find((each) => each.carries.some((idea) => idea.item === id)) ?? null;
 }
 
 export function errorRows(errors: Errors | null | undefined): { key: string; name: string; words: string }[] {

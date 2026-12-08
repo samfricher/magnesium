@@ -2264,3 +2264,63 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     assert!(!reopened.contains("Ask-again list:"), "{reopened}");
     assert!(!reopened.contains("Not this sitting"), "{reopened}");
 }
+
+fn map_page(e: &TestEnvironment) -> Value {
+    let output = e
+        .command()
+        .args(["map", "--target", "m", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn the_map_page_names_the_planned_task_that_carries_ideas_due_today() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    ideas(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m",
+               "items": [{"kind": "task", "title": "Rent control, the whole problem", "ref": "rent"}],
+               "links": [{"item": "task.rent", "uses": ["outline.ceiling", "outline.surplus", "outline.loss"]}]}),
+    );
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m",
+               "blocks": [{"title": "Price controls", "sections": [], "tasks": ["task.rent"], "minutes": 60}]}),
+    );
+    prompt(&e, "p1", "/magnesium:learn price controls");
+    turn(&e, json!({"message": "talk", "target": "m"}));
+    stop(&e, "p1", "Hello.");
+    assert_eq!(map_page(&e)["carrying"], json!([]));
+    let yesterday = clock::study_days_ago(1);
+    missed_before(&e, 1, "outline.ceiling", "said demand falls", yesterday);
+    missed_before(&e, 2, "outline.surplus", "gave the producer's side", yesterday);
+    missed_before(&e, 3, "outline.midpoint", "divided by the old price", yesterday);
+    let page = map_page(&e);
+    assert_eq!(
+        page["carrying"],
+        json!([{"task": "task.rent", "title": "Rent control, the whole problem",
+                "carries": [{"item": "outline.ceiling", "title": "Why a price ceiling causes a shortage"},
+                            {"item": "outline.surplus", "title": "What consumer surplus is"}]}]),
+        "{page}"
+    );
+    prompt(&e, "p2", "carry on");
+    turn(&e, json!({"message": "talk", "target": "m"}));
+    stop(&e, "p2", "On we go.");
+    let told = schedule(&e);
+    assert_eq!(
+        told["sitting"]["tasks"],
+        json!([{"task": "task.rent", "carries": ["outline.ceiling", "outline.surplus"]}]),
+        "the page and the tutor's facts name the same task and ideas: {told}"
+    );
+    assert_eq!(page["sure_later"], Value::Null);
+}

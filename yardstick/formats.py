@@ -10,6 +10,16 @@ BLANK = re.compile(r"(?:^|(?<=\s))(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])(?=\s|\$|$
 CASE = re.compile(r"^\s*#{2,3}\s+(.*)$")
 
 
+FRACTION = re.compile(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}|\\[dt]?frac\s*(\d)\s*(\d)")
+DROPPED = re.compile(r"\\(?:left|right|,|;|!|quad|qquad|displaystyle|mathrm|operatorname|text|cdot|times)|[\s$*{}\\]")
+
+
+def as_written(text: str) -> str:
+    plain = FRACTION.sub(lambda m: f"{m.group(1) or m.group(3)}/{m.group(2) or m.group(4)}", text or "")
+    plain = plain.replace("²", "^2").replace("−", "-").replace("–", "-")
+    return DROPPED.sub("", plain)
+
+
 def closes(line: str, fence: str) -> bool:
     trimmed = line.lstrip()
     return trimmed.startswith(fence) and trimmed.lstrip(fence[0]).strip() == ""
