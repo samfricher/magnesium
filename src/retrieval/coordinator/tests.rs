@@ -753,6 +753,89 @@ fn a_pdf_that_times_out_is_failed_with_its_reason_and_not_read_again_until_it_ch
     assert_eq!(source_status(&fixture.index(), "a-slow.pdf"), "indexed");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_opened_is_listed_and_the_rest_of_the_folder_is_indexed() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("unopenable");
+    fixture.write("a-locked.md", b"# Locked\n\nlocked lesson\n");
+    fixture.write("b-lesson.md", b"lesson\n");
+    drop(
+        crate::retrieval::initialize_index(
+            &fixture.index(),
+            Duration::from_secs(2),
+            &OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    rescan(&fixture);
+    assert_eq!(source_status(&fixture.index(), "a-locked.md"), "indexed");
+
+    let locked = fixture.root.join("a-locked.md");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    fixture.write("c-new.md", b"added while the other was locked\n");
+    let scanned = catch_up(
+        &fixture.root,
+        &OperationCancellation::none(),
+        &mut Skipped::new(),
+        true,
+    );
+    let searched = coordinate_source_query(
+        &fixture.root,
+        &fixture.index(),
+        Path::new(""),
+        &[],
+        budget(64),
+    );
+    let seen = (
+        scanned.as_ref().map(drop).map_err(ToString::to_string),
+        searched.as_ref().map(drop).map_err(ToString::to_string),
+        scan_active(&fixture.index()),
+        row_state(&fixture.index(), "a-locked.md").map(|(status, reason, _)| (status, reason)),
+        row_state(&fixture.index(), "c-new.md").map(|(status, ..)| status),
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(
+        seen,
+        (
+            Ok(()),
+            Ok(()),
+            0,
+            Some(("excluded".to_owned(), "unreadable".to_owned())),
+            Some("indexed".to_owned()),
+        ),
+        "(catch-up, search, scan left open, locked file, new file)"
+    );
+    assert_eq!(listed(&fixture.index(), "unreadable"), ["a-locked.md"]);
+
+    rescan(&fixture);
+    assert_eq!(source_status(&fixture.index(), "a-locked.md"), "indexed");
+}
+
+#[test]
+fn a_file_that_vanishes_between_discovery_and_opening_leaves_the_batch_to_finish() {
+    let fixture = Fixture::new("vanished-mid-batch");
+    fixture.write("kept.md", b"kept lesson\n");
+    let state =
+        load_or_start_reconciliation(&fixture.index(), "unused", &OperationCancellation::none())
+            .unwrap();
+    let source = |name: &str| super::super::DiscoveryEntry {
+        relative_path: PathBuf::from(name),
+        size: Some(12),
+        disposition: super::super::DiscoveryDisposition::Source(super::super::SourceKind::Text),
+    };
+    let reconciled = reconcile_batch(
+        &fixture.root,
+        &fixture.index(),
+        vec![source("gone.md"), source("kept.md")],
+        &state,
+        None,
+    );
+    assert!(reconciled.is_ok(), "{:?}", reconciled.err());
+    assert_eq!(source_status(&fixture.index(), "kept.md"), "pending");
+    assert_eq!(row_state(&fixture.index(), "gone.md"), None);
+}
+
 #[test]
 fn catch_up_finishes_a_recheck_in_progress_and_starts_one_only_when_a_lesson_starts() {
     let idle = Fixture::new("catch-up-no-recheck");
