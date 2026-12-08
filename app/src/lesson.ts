@@ -405,6 +405,7 @@ export type Line = {
   confidence: string | null;
   source: SourceState | null;
   ask: { prefix: string } | null;
+  expr?: string | null;
   place: "rest" | "lesson";
   taskOpen: boolean;
   talk: boolean;
@@ -437,6 +438,7 @@ export function sentWords(line: Line): { text: string; talk: boolean; signals?: 
   const signals: Signals = {};
   if (line.confidence && answers) signals.confidence = line.confidence as Signals["confidence"];
   if (line.source && answers) signals.source = line.source;
+  if (line.expr && answers && line.files.length === 0) signals.expr = line.expr;
   return { text, talk, signals };
 }
 

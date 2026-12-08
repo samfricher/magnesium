@@ -1,5 +1,5 @@
 import { core, isDemo } from "./bridge";
-import type { AgentEvent, Intent } from "./types";
+import type { AgentEvent, Intent, Signals } from "./types";
 
 type Config = { drive: boolean; perf: boolean; started_ms: number };
 type Op = { id: number; op: string; [key: string]: unknown };
@@ -200,6 +200,30 @@ function insert(target: HTMLElement, text: string): void {
   }
 }
 
+type MathsField = HTMLElement & { executeCommand: (command: unknown) => boolean };
+
+function mathsField(): MathsField | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active.tagName === "MATH-FIELD" ? (active as MathsField) : null;
+}
+
+const SHIFTED: Record<string, string> = { "(": "Digit9", ")": "Digit0", _: "Minus", "^": "Digit6", "<": "Comma", ">": "Period", "|": "Backslash", "+": "Equal", "*": "Digit8", "!": "Digit1", "%": "Digit5", "{": "BracketLeft", "}": "BracketRight" };
+const UNSHIFTED: Record<string, string> = { " ": "Space", "-": "Minus", "/": "Slash", "=": "Equal", ",": "Comma", ";": "Semicolon", ".": "Period", "[": "BracketLeft", "]": "BracketRight", "'": "Quote" };
+
+function typeMaths(field: MathsField, text: string): void {
+  const sink = field.shadowRoot?.querySelector<HTMLElement>("[part=keyboard-sink]");
+  if (!sink) return;
+  for (const c of text) {
+    const code = /[a-z]/i.test(c) ? `Key${c.toUpperCase()}` : /\d/.test(c) ? `Digit${c}` : (SHIFTED[c] ?? UNSHIFTED[c] ?? "");
+    const init = { key: c, code, shiftKey: /[A-Z]/.test(c) || SHIFTED[c] !== undefined, bubbles: true, composed: true, cancelable: true };
+    if (sink.dispatchEvent(new KeyboardEvent("keydown", init))) {
+      sink.textContent = c;
+      sink.dispatchEvent(new InputEvent("input", { data: c, inputType: "insertText", bubbles: true, composed: true }));
+    }
+    sink.dispatchEvent(new KeyboardEvent("keyup", init));
+  }
+}
+
 function keyEvent(type: string, key: string, mods: { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean }): KeyboardEvent {
   const code = key.length === 1 ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : /\d/.test(key) ? `Digit${key}` : "") : key;
   return new KeyboardEvent(type, {
@@ -323,7 +347,7 @@ let stepsBegun = 0;
 let marksSeen = 0;
 
 type Entry =
-  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string }
+  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals }
   | { at: string; kind: "reply"; text: string; ok: boolean; interrupted: boolean; error: string | null }
   | { at: string; kind: "marked"; mark: unknown }
   | { at: string; kind: "plan_changed"; what: string[] }
@@ -382,9 +406,9 @@ async function listen(): Promise<void> {
   const send = c.send.bind(c);
   const sendNewLesson = c.sendNewLesson.bind(c);
   const sendShown = c.sendShown.bind(c);
-  c.send = (text: string, intent?: Intent) => {
-    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null });
-    return send(text, intent);
+  c.send = (text: string, intent?: Intent, signals?: Signals) => {
+    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}) });
+    return send(text, intent, signals);
   };
   c.sendNewLesson = (goal: string) => {
     transcript.push({ at: new Date().toISOString(), kind: "new_lesson", text: goal, intent: null, from: new Error().stack?.split("\n").slice(1, 9).join(" | ") });
@@ -440,6 +464,11 @@ async function waitIdle(timeoutMs: number, quietMs = QUIET_MS): Promise<Result> 
 async function run(op: Op): Promise<Result> {
   switch (op.op) {
     case "type": {
+      const maths = mathsField();
+      if (maths) {
+        typeMaths(maths, String(op.text ?? ""));
+        return { ok: true };
+      }
       const target = document.activeElement as HTMLElement | null;
       const field = target && target !== document.body ? (editable(target) ?? composer()) : composer();
       if (!target || !field) return { ok: false, error: "no text field has focus" };
@@ -448,6 +477,11 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "key": {
+      const maths = mathsField();
+      if (maths && op.key === "Tab" && !op.meta && !op.ctrl && !op.alt) {
+        maths.executeCommand(op.shift ? "moveToPreviousGroup" : "moveToNextGroup");
+        return { ok: true, focused: describe(document.activeElement) };
+      }
       press(String(op.key ?? ""), op as { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean });
       return { ok: true, focused: describe(document.activeElement) };
     }
@@ -576,6 +610,28 @@ async function run(op: Op): Promise<Result> {
       const text = document.body.innerText;
       if (!was) root.removeAttribute("data-whole");
       return { ok: true, text };
+    }
+    case "maths": {
+      const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;
+      const field = line?.querySelector<HTMLElement & { getValue: (format: string) => string }>("math-field") ?? null;
+      const said = Array.from(document.querySelectorAll<HTMLElement>(".session.in-front .you")).pop() ?? null;
+      return {
+        ok: line !== null,
+        way: document.documentElement.dataset.maths ?? null,
+        focused: describe(document.activeElement),
+        field_focused: field !== null && document.activeElement === field,
+        field_sink: field?.shadowRoot?.querySelector("[part=keyboard-sink]")?.tagName ?? null,
+        window_focused: document.hasFocus(),
+        field_load_ms: performance.getEntriesByName("maths-field-load")[0]?.duration ?? null,
+        look: document.documentElement.dataset.field ?? null,
+        line: line?.querySelector<HTMLTextAreaElement>("[data-drive=composer]")?.value ?? null,
+        echo: line?.querySelector(".maths-echo")?.textContent ?? null,
+        echo_drawn: (line?.querySelectorAll(".maths-echo math").length ?? 0) > 0,
+        field: field ? field.getValue("latex") : null,
+        words: Array.from(line?.querySelectorAll(".maths-word kbd") ?? []).map((each) => each.textContent),
+        last_said: said?.textContent ?? null,
+        last_said_drawn: (said?.querySelectorAll("math").length ?? 0) > 0,
+      };
     }
     case "perf": {
       const measured = await measureInput();

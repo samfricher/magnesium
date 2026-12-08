@@ -233,6 +233,12 @@ fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
                 answer: answer.trim().to_owned(),
                 item: item.trim().to_owned(),
             });
+        } else if let Some(expression) = line
+            .strip_prefix("Expression: ")
+            .map(str::trim)
+            .filter(|expression| !expression.is_empty())
+        {
+            said.expression = Some(expression.to_owned());
         } else {
             return None;
         }

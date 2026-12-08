@@ -410,3 +410,38 @@ fn a_hostile_answer_expression_is_never_run_and_never_judged() {
     assert!(!written.exists());
     assert!(listener.accept().is_err(), "an answer reached the network");
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn typed_maths_expressions_pass_the_check_and_wrong_ones_fail() {
+    if !has("sympy") {
+        return;
+    }
+    let held: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/typed-maths-answers.json"
+    ))
+    .unwrap();
+    let mut seen = 0;
+    for answer in held["answers"].as_array().unwrap() {
+        if answer["record"] != true {
+            continue;
+        }
+        let check = expr(answer["key"].as_str().unwrap());
+        let typed = judge(&check, answer["expr"].as_str().unwrap());
+        assert_eq!(
+            typed.verdict,
+            Verdict::Pass,
+            "{}: {typed:?}",
+            answer["name"]
+        );
+        let wrong = judge(&check, answer["not"].as_str().unwrap());
+        assert_eq!(
+            wrong.verdict,
+            Verdict::Fail,
+            "{}: {wrong:?}",
+            answer["name"]
+        );
+        seen += 1;
+    }
+    assert_eq!(seen, 3);
+}

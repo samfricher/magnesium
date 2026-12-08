@@ -122,12 +122,25 @@ pub struct Signals {
     pub source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispute: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
 }
+
+const EXPR_LIMIT: usize = 400;
 
 pub const WINDOW_SAYS: &str = "(Study window)";
 
 impl Signals {
     pub fn check(&self) -> AgentResult<()> {
+        if let Some(expr) = &self.expr
+            && (expr.trim().is_empty()
+                || expr.len() > EXPR_LIMIT
+                || expr.contains(char::is_control))
+        {
+            return Err(AgentError(
+                "That expression cannot go with the answer: it is not one short line.".into(),
+            ));
+        }
         match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
             None => Ok(()),
             Some(Some((answer, item)))
@@ -163,6 +176,10 @@ impl Signals {
         if let Some(mark) = &self.dispute {
             sent.push_str("\nMark disputed: ");
             sent.push_str(mark.trim());
+        }
+        if let Some(expr) = &self.expr {
+            sent.push_str("\nExpression: ");
+            sent.push_str(expr.trim());
         }
         sent
     }

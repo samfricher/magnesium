@@ -827,7 +827,7 @@ pub struct EventMetadata {
 }
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(
-    description = "Set by the host alone, from what the learner chose in the study window beside\ntheir words: how sure, whether the source was closed, and any mark they dispute.\nAbsent from the tool schema, and refused on a model-reported event."
+    description = "Set by the host alone, from what the learner chose in the study window beside\ntheir words: how sure, whether the source was closed, any mark they dispute, and the\nexpression the window read from maths they typed.\nAbsent from the tool schema, and refused on a model-reported event."
 )]
 #[serde(deny_unknown_fields)]
 pub struct WindowSaid {
@@ -837,6 +837,8 @@ pub struct WindowSaid {
     pub source: Option<SourceSeen>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disputes: Vec<WindowDispute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

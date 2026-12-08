@@ -5,7 +5,7 @@ import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
 import { answerAsk } from "../formats";
-import { coverage, hasTask, heldAnswerGoes, poses } from "../render";
+import { coverage, hasTask, heldAnswerGoes, liftMath, poses } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
@@ -940,6 +940,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return live ? [...session.earlier, live] : session.earlier;
   }, [session]);
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
+  const taskMaths = useMemo(() => (task ? liftMath(task.text).math.map((each) => each.tex) : []), [task?.text]);
   const ask = useMemo(() => (task ? answerAsk(task.text) : null), [task?.text]);
   const openAt = task?.at ?? -1;
   now.current.task = task;
@@ -1546,6 +1547,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       check={task?.check === true}
                       source={sourceOf(task, peeked)}
                       ask={ask}
+                      maths={props.prefs.maths}
+                      taskMaths={taskMaths}
                       stopKey={stopKey}
                       toolBeside={picker.list}
                       more={moreRows}

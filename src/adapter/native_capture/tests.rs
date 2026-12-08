@@ -244,6 +244,7 @@ fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
             confidence: Some(Confidence::Unsure),
             source: Some(SourceSeen::Peeked),
             disputes: vec![],
+            expression: None,
         })
     );
     assert_eq!(said(&host, pasted), None);
@@ -264,6 +265,20 @@ fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
         }])
     );
 
+    let typed = format!(
+        "$\\frac{{1}}{{1 + \\frac{{1}}{{x}}}}$\n\n{WINDOW_SAYS}\nSource: closed\nExpression: 1/(1 + 1/x)"
+    );
+    assert_eq!(learner_text(&host, &typed), "$\\frac{1}{1 + \\frac{1}{x}}$");
+    assert_eq!(
+        said(&host, &typed),
+        Some(WindowSaid {
+            confidence: None,
+            source: Some(SourceSeen::Closed),
+            disputes: vec![],
+            expression: Some("1/(1 + 1/x)".into()),
+        })
+    );
+
     let twice = format!("{WINDOW_SAYS}\nConfidence: sure\n\n{WINDOW_SAYS}\nSource: open");
     assert_eq!(
         learner_text(&host, &twice),
@@ -275,6 +290,7 @@ fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
             confidence: None,
             source: Some(SourceSeen::Open),
             disputes: vec![],
+            expression: None,
         })
     );
 

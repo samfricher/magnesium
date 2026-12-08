@@ -201,3 +201,40 @@ fn compute_fails_closed_on_unsupported_os() {
         "{err}"
     );
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn each_typed_maths_answer_is_equivalent_to_its_key_and_not_to_a_wrong_one() {
+    let held: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/typed-maths-answers.json"
+    ))
+    .unwrap();
+    let answers = held["answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 8);
+    let probe = handle(ComputeRequest {
+        code: "print(1)\n".into(),
+    })
+    .unwrap();
+    let has_sympy = probe["libraries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|library| library == "sympy");
+    if !has_sympy {
+        return;
+    }
+    let mut code = String::new();
+    for answer in answers {
+        let (expr, key, wrong) = (&answer["expr"], &answer["key"], &answer["not"]);
+        code.push_str(&format!(
+            "print(equiv({expr}, {key}), equiv({expr}, {wrong}))\n"
+        ));
+    }
+    let result = handle(ComputeRequest { code }).unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+    let lines: Vec<&str> = result["stdout"].as_str().unwrap().lines().collect();
+    for (answer, line) in answers.iter().zip(&lines) {
+        assert_eq!(*line, "True False", "{}: {result}", answer["name"]);
+    }
+    assert_eq!(lines.len(), answers.len());
+}

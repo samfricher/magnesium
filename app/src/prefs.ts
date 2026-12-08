@@ -45,12 +45,15 @@ export type Prefs = {
   textDark: string;
   hints: boolean;
   line: LineLook;
+  maths: MathsWay;
   glass: number;
   keys: Record<KeyAction, string>;
 };
 
 export type LineLook = "bare" | "ruled" | "soft";
 export const LINE_LOOKS: LineLook[] = ["bare", "ruled", "soft"];
+export type MathsWay = "plain" | "drawn" | "built" | "field";
+export const MATHS_WAYS: MathsWay[] = ["plain", "drawn", "built", "field"];
 
 export const KEY_ACTIONS: [KeyAction, string][] = [
   ["home", "Home"],
@@ -97,6 +100,7 @@ export const DEFAULTS: Prefs = {
   textDark: "",
   hints: true,
   line: "soft",
+  maths: "plain",
   glass: 0,
   keys: {
     home: "cmd+1",
@@ -235,6 +239,7 @@ export function cleanPrefs(raw: Partial<Prefs>): Prefs {
     textDark: str(raw.textDark, ""),
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULTS.hints,
     line: LINE_LOOKS.includes(raw.line as LineLook) ? (raw.line as LineLook) : DEFAULTS.line,
+    maths: MATHS_WAYS.includes(raw.maths as MathsWay) ? (raw.maths as MathsWay) : DEFAULTS.maths,
     glass: num(raw.glass, -10, 10, DEFAULTS.glass),
     keys,
   };
@@ -272,6 +277,7 @@ export function applyPrefs(prefs: Prefs, schemeChanged = false): void {
   set("--text-d", colour(prefs.textDark, true));
   root.dataset.hints = prefs.hints ? "on" : "off";
   root.dataset.field = prefs.line;
+  root.dataset.maths = prefs.maths;
   if (prefs.scheme !== "system") root.dataset.scheme = prefs.scheme;
   else if (schemeChanged) delete root.dataset.scheme;
 }
