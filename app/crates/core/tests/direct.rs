@@ -170,6 +170,14 @@ impl Bench {
     }
 
     fn manager(&self) -> (Manager, Events) {
+        self.manager_of(self.tutor())
+    }
+
+    fn tutor(&self) -> DirectTutor {
+        DirectTutor::with_programs(self.model.clone(), self.runtime.clone())
+    }
+
+    fn manager_of(&self, tutor: DirectTutor) -> (Manager, Events) {
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
         let store = Arc::new(Store::at(self.window.clone()));
@@ -180,10 +188,7 @@ impl Bench {
                 let _ = sender.lock().unwrap().send(event);
             }),
         )
-        .with_direct(Arc::new(DirectTutor::with_programs(
-            self.model.clone(),
-            self.runtime.clone(),
-        )));
+        .with_direct(Arc::new(tutor));
         manager.set_engine(Engine::Direct);
         manager.open_folder(&self.folder).unwrap();
         (
@@ -469,6 +474,30 @@ fn a_block_the_record_refuses_goes_back_with_the_runtimes_reason() {
     );
     let turns = bench.turns();
     assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].0, "talk");
+    manager.shut_down();
+}
+
+#[test]
+fn a_refused_block_rewritten_after_the_save_budget_has_passed_is_still_kept() {
+    let budget = Duration::from_secs(4);
+    let bench = Bench::new(None, &[("STAND_IN_FIX_DELAY", "5")]);
+    let (manager, mut events) = bench.manager_of(bench.tutor().saving_within(budget));
+    manager.open_session(false).unwrap();
+    let sent = Instant::now();
+    manager.send_new_lesson("BADBLOCK SLOWFIX").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(sent.elapsed() > budget, "{:?}", sent.elapsed());
+    let states = bench.states();
+    assert_eq!(states.len(), 2, "{states:#?}");
+    assert!(
+        states[1].contains("turn block was not recorded: Magnesium could not invoke turn"),
+        "{}",
+        states[1]
+    );
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    let turns = bench.turns();
+    assert_eq!(turns.len(), 1, "{turns:#?}");
     assert_eq!(turns[0].0, "talk");
     manager.shut_down();
 }

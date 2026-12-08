@@ -444,6 +444,8 @@ def reply_for(learner, state):
     if not learner and "Write only the corrected turn block" in state:
         if "NEVERBLOCK" in last_learner[0]:
             return "I cannot.", False
+        if "SLOWFIX" in last_learner[0]:
+            time.sleep(float(os.environ.get("STAND_IN_FIX_DELAY", "0")))
         if "BADBLOCK" in last_learner[0]:
             return fence({"message": "talk"}).strip(), False
         return json.dumps({"message": "talk", "reply": {"explained": [], "task": task_of(FIRST)}}), False

@@ -207,6 +207,7 @@ fn instructions(host: &HostClient) -> AgentResult<String> {
 pub struct DirectTutor {
     claude: ClaudeCode,
     runtime: Option<PathBuf>,
+    save_budget: Duration,
 }
 
 impl Default for DirectTutor {
@@ -220,6 +221,7 @@ impl DirectTutor {
         Self {
             claude: ClaudeCode::new(),
             runtime: None,
+            save_budget: SAVE_BUDGET,
         }
     }
 
@@ -227,7 +229,13 @@ impl DirectTutor {
         Self {
             claude: ClaudeCode::with_program(claude),
             runtime: Some(runtime),
+            save_budget: SAVE_BUDGET,
         }
+    }
+
+    pub fn saving_within(mut self, budget: Duration) -> Self {
+        self.save_budget = budget;
+        self
     }
 
     fn runtime(&self) -> AgentResult<PathBuf> {
@@ -371,6 +379,7 @@ impl Harness for DirectTutor {
             initialize: Mutex::new(None),
             models: Mutex::new(Vec::new()),
             asked: crate::models::Asked::default(),
+            save_budget: self.save_budget,
         });
         if let Some(mut stderr) = stderr {
             let shared = Arc::clone(&shared);
@@ -615,6 +624,7 @@ struct Shared {
     initialize: Mutex<Option<String>>,
     models: Mutex<Vec<crate::models::ModelOption>>,
     asked: crate::models::Asked,
+    save_budget: Duration,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1276,17 +1286,17 @@ fn record(
     capture: Capture<'_>,
     words: &str,
 ) -> (Option<Value>, bool) {
-    let deadline = Instant::now() + SAVE_BUDGET;
     let facts_given = !matches!(capture, Capture::Missed);
     let mut request = request_of(cutter.block());
     let mut ended = false;
     for attempt in 0..2 {
         let why = match request {
             Ok(found) => {
-                match shared
-                    .host
-                    .call_by("turn", with_capture(found, capture, words), deadline)
-                {
+                match shared.host.call_by(
+                    "turn",
+                    with_capture(found, capture, words),
+                    Instant::now() + shared.save_budget,
+                ) {
                     Ok(result) => {
                         *lock(&shared.told) = Some(told_of(&result, facts_given));
                         return (Some(result), ended);
@@ -1454,7 +1464,7 @@ impl Conversation for DirectConversation {
         if self.shared.phase.load(Ordering::SeqCst) == SAVING
             && !self
                 .shared
-                .wait_idle(SAVE_BUDGET * 2 + Duration::from_secs(2))
+                .wait_idle(self.shared.save_budget * 2 + Duration::from_secs(2))
         {
             self.shared
                 .note("the lesson ended before its last record was kept");
