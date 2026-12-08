@@ -14,9 +14,9 @@ use super::{
     CoordinatorBudget, IndexCoverage, ManifestError, OnceGate, OperationCancellation,
     ReconciliationOutcome, coordinate_source_query, coordinate_source_query_with_allowlist,
     coordinate_source_query_with_allowlist_and_cancellation, enter_request_cancellation,
-    install_cursor_load_hook, load_or_start_reconciliation,
-    prepare_source_query_with_allowlist_and_cancellation, reconcile_batch,
-    run_fallback_extractions,
+    extract_for_search, install_cursor_load_hook, load_or_start_reconciliation,
+    prepare_source_query_reading_with, prepare_source_query_with_allowlist_and_cancellation,
+    reconcile_batch, run_fallback_extractions,
 };
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
@@ -515,6 +515,47 @@ fn a_watcher_whose_scan_a_search_finished_reads_every_waiting_file_before_it_is_
     for name in names {
         assert_eq!(source_status(&fixture.index(), name), "indexed", "{name}");
     }
+}
+
+#[test]
+fn a_search_that_tried_a_waiting_file_and_left_it_waiting_says_work_was_put_off() {
+    let fixture = Fixture::new("search-left-a-file-waiting");
+    fixture.write("a-lesson.md", b"a lesson\n");
+    finish_metadata_scan(&fixture, budget(8));
+    assert_eq!(source_status(&fixture.index(), "a-lesson.md"), "pending");
+
+    let prepare = |read: bool| {
+        prepare_source_query_reading_with(
+            &fixture.root,
+            &fixture.index(),
+            Path::new(""),
+            &[],
+            budget(8),
+            None,
+            false,
+            &OperationCancellation::none(),
+            |root, index, relative, token| {
+                if read {
+                    extract_for_search(root, index, relative, token).map(drop)
+                } else {
+                    Ok(())
+                }
+            },
+        )
+        .expect("prepare the search")
+    };
+
+    let raced = prepare(false);
+    assert_eq!(
+        raced.reconciliation,
+        ReconciliationOutcome::DeferredConcurrentUpdate,
+        "another reader had the file and it is still waiting"
+    );
+    assert_eq!(source_status(&fixture.index(), "a-lesson.md"), "pending");
+
+    let read = prepare(true);
+    assert_eq!(read.reconciliation, ReconciliationOutcome::Reconciled);
+    assert_eq!(source_status(&fixture.index(), "a-lesson.md"), "indexed");
 }
 
 #[test]

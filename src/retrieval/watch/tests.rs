@@ -85,7 +85,7 @@ impl Folder {
             (observed.scans >= scans && observed.synced).then_some(())
         })
         .expect("the folder scan finishes");
-        assert!(covers(&self.root));
+        assert!(covers(&self.root, PATIENCE));
     }
 
     fn batches(&self) -> usize {
@@ -242,13 +242,64 @@ fn a_change_waiting_to_be_read_or_being_read_is_not_covered() {
 }
 
 #[test]
+fn a_search_waits_for_a_change_the_watcher_is_holding_and_does_not_wait_out_the_quiet_period() {
+    let shared = Arc::new(Shared {
+        state: Mutex::new(State {
+            live: true,
+            synced: true,
+            ..State::default()
+        }),
+        wake: Condvar::new(),
+        stopped: Arc::new(AtomicBool::new(false)),
+    });
+    let root = Path::new("/course");
+    let edited = Event::new(EventKind::Modify(ModifyKind::Data(
+        notify::event::DataChange::Content,
+    )))
+    .add_path(root.join("notes/week-1.md"));
+    shared.record(root, Ok(edited));
+    shared.change(|state| {
+        let far = Instant::now() + PATIENCE;
+        state.first = Some(far);
+        state.last = Some(far);
+    });
+    assert!(
+        !shared.settled(Duration::ZERO),
+        "with no patience a waiting change is not covered"
+    );
+
+    let worker = {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            let asked = Instant::now();
+            let Job::Apply(batch, _) = shared.next() else {
+                panic!("the search hurries the edit along");
+            };
+            let waited = asked.elapsed();
+            shared.change(|state| state.applying = false);
+            (batch.len(), waited)
+        })
+    };
+    assert!(
+        shared.settled(PATIENCE),
+        "the search goes on once the edit is read"
+    );
+    let (read, waited) = worker.join().unwrap();
+    assert_eq!(read, 1);
+    assert!(
+        waited < PATIENCE / 2,
+        "the edit was read when the search asked, not when its quiet period closed: {waited:?}"
+    );
+}
+
+#[test]
 fn a_folder_that_cannot_be_watched_is_left_to_the_scan() {
     let missing = std::env::temp_dir().join(format!(
         "magnesium-watch-{}-never-created",
         std::process::id()
     ));
     assert!(!start(&missing));
-    assert!(!covers(&missing));
+    assert!(!covers(&missing, Duration::ZERO));
 }
 
 #[test]
@@ -327,7 +378,7 @@ fn created_edited_renamed_and_deleted_files_reach_search_without_another_scan() 
     assert_eq!(folder.search("asymptotic")["coverage"], "complete");
 
     stop(&folder.root);
-    assert!(!covers(&folder.root));
+    assert!(!covers(&folder.root, Duration::ZERO));
     folder.write(
         "week1/later.md",
         "# Later\n\nwritten with nothing watching\n",

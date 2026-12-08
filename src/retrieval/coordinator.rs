@@ -452,6 +452,31 @@ fn prepare_source_query_with_policy(
     trust_watcher: bool,
     cancellation: &OperationCancellation,
 ) -> Result<PreparedSourceQuery, ManifestError> {
+    prepare_source_query_reading_with(
+        workspace_root,
+        index_path,
+        query_scope,
+        likely_paths,
+        budget,
+        allowed_source_paths,
+        trust_watcher,
+        cancellation,
+        |root, index, relative, token| extract_for_search(root, index, relative, token).map(drop),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_source_query_reading_with(
+    workspace_root: &Path,
+    index_path: &Path,
+    query_scope: &Path,
+    likely_paths: &[PathBuf],
+    budget: CoordinatorBudget,
+    allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    trust_watcher: bool,
+    cancellation: &OperationCancellation,
+    extract: impl Fn(&Path, &Path, &Path, &OperationCancellation) -> Result<(), ManifestError>,
+) -> Result<PreparedSourceQuery, ManifestError> {
     let deadline = Instant::now() + budget.max_duration;
     let extraction_cutoff = deadline - budget.max_duration / 2;
     let preparation_cancellation = if budget.max_duration.is_zero() {
@@ -460,11 +485,11 @@ fn prepare_source_query_with_policy(
         cancellation.with_earlier_deadline(deadline)
     };
     let watched = if trust_watcher {
-        watched_generation(workspace_root, index_path)?
+        watched_generation(workspace_root, index_path, budget.max_duration / 2)?
     } else {
         None
     };
-    let report = match watched {
+    let mut report = match watched {
         Some(generation) if allowed_source_paths.is_none() => Prepared {
             generation,
             reconciliation: ReconciliationOutcome::Reconciled,
@@ -508,12 +533,16 @@ fn prepare_source_query_with_policy(
             }
         }
         let already_used = report.on_demand_used;
+        let mut still_waiting = false;
         let (used, outcome) = run_fallback_extractions(
             &pending,
             &preparation_cancellation,
             |used| may_start_on_demand(already_used + used, extraction_cutoff),
             |relative, token| {
-                extract_for_search(workspace_root, index_path, relative, token).map(|_| ())
+                extract(workspace_root, index_path, relative, token)?;
+                still_waiting |= source_status_and_size(index_path, relative)?
+                    .is_some_and(|(status, _)| status == "pending");
+                Ok(())
             },
         );
         fallback_count = used;
@@ -524,6 +553,9 @@ fn prepare_source_query_with_policy(
                 return deferred_budget_preparation(index_path);
             }
             other => other?,
+        }
+        if still_waiting {
+            report.reconciliation = ReconciliationOutcome::DeferredConcurrentUpdate;
         }
     }
     let coverage = if report.reconciliation.deferred() {
@@ -548,8 +580,9 @@ struct Prepared {
 fn watched_generation(
     workspace_root: &Path,
     index_path: &Path,
+    patience: Duration,
 ) -> Result<Option<i64>, ManifestError> {
-    if !super::watch::covers(workspace_root) {
+    if !super::watch::covers(workspace_root, patience) {
         return Ok(None);
     }
     let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {

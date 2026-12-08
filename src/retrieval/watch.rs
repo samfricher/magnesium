@@ -85,6 +85,7 @@ struct State {
     live: bool,
     synced: bool,
     applying: bool,
+    hurried: bool,
     watched_from: Option<(i64, bool)>,
     #[cfg(test)]
     observed: Observed,
@@ -188,10 +189,15 @@ impl Shared {
             let now = Instant::now();
             let mut wait = None;
             if let (Some(first), Some(last)) = (state.first, state.last) {
-                let closes = (last + QUIET).min(first + LONGEST_HOLD);
+                let closes = if state.hurried {
+                    now
+                } else {
+                    (last + QUIET).min(first + LONGEST_HOLD)
+                };
                 if now >= closes {
                     state.first = None;
                     state.last = None;
+                    state.hurried = false;
                     state.applying = true;
                     return Job::Apply(state.queued.drain().collect(), closes);
                 }
@@ -221,6 +227,32 @@ impl Shared {
                     .wait(state)
                     .unwrap_or_else(PoisonError::into_inner),
             };
+        }
+    }
+
+    fn settled(&self, patience: Duration) -> bool {
+        let deadline = Instant::now() + patience;
+        let mut state = self.state();
+        loop {
+            if state.caught_up() {
+                return true;
+            }
+            if !(state.live && state.synced) {
+                return false;
+            }
+            if !state.queued.is_empty() && !state.hurried {
+                state.hurried = true;
+                self.wake.notify_all();
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            state = self
+                .wake
+                .wait_timeout(state, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -392,17 +424,21 @@ pub(crate) fn start(workspace_root: &Path) -> bool {
     true
 }
 
-pub(crate) fn covers(workspace_root: &Path) -> bool {
-    let running = running();
-    if running.is_empty() {
-        return false;
-    }
-    let Ok(root) = fs::canonicalize(workspace_root) else {
-        return false;
+pub(crate) fn covers(workspace_root: &Path, patience: Duration) -> bool {
+    let shared = {
+        let running = running();
+        if running.is_empty() {
+            return false;
+        }
+        let Ok(root) = fs::canonicalize(workspace_root) else {
+            return false;
+        };
+        match running.get(&root) {
+            Some(watching) => Arc::clone(&watching.shared),
+            None => return false,
+        }
     };
-    running
-        .get(&root)
-        .is_some_and(|watching| watching.shared.state().caught_up())
+    shared.settled(patience)
 }
 
 fn retire(watching: Running) -> JoinHandle<()> {
