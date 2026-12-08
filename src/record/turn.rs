@@ -137,7 +137,7 @@ pub(crate) struct TurnRequest {
     pub(crate) answers_only: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "Learner choice on an item: set_aside (skip for this sitting; returns as due at the next sitting), cut (drop from this target's plan; keep holds), or back (restore to active checks)."
+        description = "Learner choice on an item: set_aside (skip this sitting; due each sitting after until answered), cut (drop from this target's plan; keep holds), or back (restore to active checks)."
     )]
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]

@@ -644,6 +644,8 @@ pub(crate) fn state_lines(
         "SELECT c.item FROM choices c
           WHERE c.choice = 'set_aside'
             AND c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)
+            AND NOT EXISTS(SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+                            WHERE i.item = c.item AND a.at_ms > c.at_ms AND coalesce(a.guess, 0) = 0)
           ORDER BY c.choice_no DESC LIMIT ?1",
         [LISTED as i64],
         |r| r.get::<_, String>(0),

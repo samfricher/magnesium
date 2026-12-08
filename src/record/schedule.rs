@@ -584,7 +584,9 @@ pub(crate) fn compute_in(
         if recheck {
             due = today;
         }
-        let choice = chosen.get(&item);
+        let choice = chosen
+            .get(&item)
+            .filter(|(c, at)| c != "set_aside" || last_at <= *at);
         let cut = target.is_some_and(|t| t.cut.contains(&item))
             || choice.is_some_and(|(c, _)| c == "cut");
         let aside = choice.is_some_and(|(c, _)| c == "set_aside");

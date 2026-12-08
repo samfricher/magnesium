@@ -22,6 +22,8 @@ mod replay_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
+mod schedule_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
