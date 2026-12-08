@@ -19,7 +19,7 @@ BEGIN SELECT RAISE(ABORT, 'a value a fact had is written once; a later one is ad
 CREATE VIEW IF NOT EXISTS facts_now AS
 SELECT slug AS target, 'label' AS fact, label AS value FROM targets
 UNION ALL SELECT slug, 'at', at FROM targets WHERE at IS NOT NULL
-UNION ALL SELECT slug, 'hours', CAST(hours AS TEXT) FROM targets WHERE hours IS NOT NULL
+UNION ALL SELECT slug, 'hours', format('%g', hours) FROM targets WHERE hours IS NOT NULL
 UNION ALL SELECT slug, 'length_minutes', CAST(length_minutes AS TEXT) FROM targets WHERE length_minutes IS NOT NULL
 UNION ALL SELECT slug, 'goal', goal FROM targets WHERE goal IS NOT NULL
 UNION ALL SELECT slug, 'aids', aids FROM targets WHERE aids IS NOT NULL

@@ -1672,8 +1672,8 @@ fn a_changed_test_date_keeps_the_earlier_one_closed_at_the_time_it_changed() {
     assert_eq!(
         spans(&store, "m", "hours"),
         vec![
-            (Some("12.0".into()), 1_000, Some(9_000)),
-            (Some("8.0".into()), 9_000, None),
+            (Some("12".into()), 1_000, Some(9_000)),
+            (Some("8".into()), 9_000, None),
         ]
     );
     assert_eq!(spans(&store, "m", "label").len(), 1);
@@ -1691,8 +1691,8 @@ fn a_changed_test_date_keeps_the_earlier_one_closed_at_the_time_it_changed() {
         held(&store, 5_000, "m", "at").as_deref(),
         Some("2026-12-14 09:00")
     );
-    assert_eq!(held(&store, 6_000, "m", "hours").as_deref(), Some("12.0"));
-    assert_eq!(held(&store, 9_500, "m", "hours").as_deref(), Some("8.0"));
+    assert_eq!(held(&store, 6_000, "m", "hours").as_deref(), Some("12"));
+    assert_eq!(held(&store, 9_500, "m", "hours").as_deref(), Some("8"));
 
     let now = super::history::as_of(&store.conn, 20_000).unwrap();
     assert!(
