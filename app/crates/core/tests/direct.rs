@@ -1285,6 +1285,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
         confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         dispute: None,
+        expr: Some("x**2 + 2*x + 1".into()),
     };
     manager
         .send_beside(pasted, Some(Intent::Answer), Some(chosen.clone()))
@@ -1313,10 +1314,9 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     assert_eq!(last.signals, Some(chosen));
     let told = bench.logged("message");
     assert!(
-        told.last().unwrap()["learner"]
-            .as_str()
-            .unwrap()
-            .ends_with("(Study window)\nConfidence: unsure\nSource: peeked"),
+        told.last().unwrap()["learner"].as_str().unwrap().ends_with(
+            "(Study window)\nConfidence: unsure\nSource: peeked\nExpression: x**2 + 2*x + 1"
+        ),
         "the tutor is told what the learner chose: {told:#?}"
     );
     assert!(

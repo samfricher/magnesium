@@ -11,6 +11,7 @@ import { whenShown } from "./shown";
 import { rebuild } from "./surface/Session";
 import type { Core, Mark, Turn as SavedTurn } from "./types";
 import { withoutPaths } from "./words";
+import { boxOf } from "./lineBox";
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
@@ -422,7 +423,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         throw new Error(`the running session did not change its model: ${JSON.stringify(steps.lessonModel)}`);
     }
 
-    const writing = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    const writing = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     writing.focus();
     await wait(2100);
     await actions.session()!.say("PERMISSION", "talk");
@@ -445,16 +446,15 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await until("the reply after the permission", () => session().cards.length === 0 && idle());
 
     const writeOn = (value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(writing, value);
-      writing.dispatchEvent(new Event("input", { bubbles: true }));
+      boxOf(writing)!.put(value);
     };
     writing.focus();
     writeOn("and the second part");
     await actions.session()!.say("PERMISSION", "talk");
     await until("the second permission card", () => session().cards.length > 0);
     await wait(100);
-    steps.cardKeys = { stayed: document.activeElement === writing, words: writing.value };
-    if (document.activeElement !== writing || writing.value !== "and the second part")
+    steps.cardKeys = { stayed: document.activeElement === writing, words: boxOf(writing)!.value() };
+    if (document.activeElement !== writing || boxOf(writing)!.value() !== "and the second part")
       throw new Error(`a card took the keyboard from words on the line: ${JSON.stringify(steps.cardKeys)}`);
     press("Tab", { shift: true });
     if (document.activeElement?.getAttribute("data-drive") !== "allow") throw new Error(`⇧⇥ from the line did not reach the card: ${document.activeElement?.outerHTML.slice(0, 80)}`);
@@ -471,10 +471,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!document.querySelector(".session.in-front .sent-files")?.textContent?.includes(kept.split("/").pop() ?? kept)) throw new Error("the file sent was not named under the message");
 
     {
-      const line = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const line = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const write = (value: string) => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line, value);
-        line.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line)!.put(value);
       };
       const press = (init: KeyboardEventInit) => line.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
       if (actions.session()?.probe().task !== null) throw new Error("a task is open before one was set");
@@ -498,20 +497,19 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await actions.session()!.say("A task, please.\n\n**Task.** What is 2 + 2?", "talk");
     await until("the task open", () => idle() && actions.session()?.probe().task !== null, 10_000);
     actions.run("symbols");
-    await until("the symbols", () => document.querySelector(".session.in-front .symbols") !== null, 3000);
-    const field = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    await until("the symbols", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words.finding") !== null, 3000);
+    const field = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     const setField = (value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+      boxOf(field)!.put(value);
     };
     const onField = (init: KeyboardEventInit) => field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
     field.focus();
     setField("√4");
     onField({ key: "Escape" });
-    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols") === null, 3000);
+    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words.finding") === null, 3000);
     onField({ key: "Escape" });
     await wait(100);
-    const onLine = field.value;
+    const onLine = boxOf(field)!.value();
     steps.escape = { onLine, away: document.activeElement !== field };
     if (onLine !== "√4") throw new Error(`Esc lost the words on the line: ${onLine}`);
     if (document.activeElement === field) throw new Error("a second Esc did not put the line away");
@@ -650,12 +648,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (probe?.line === "raised") throw new Error("a reopened session opened with its line raised over the page");
 
     {
-      const lineNow = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const lineNow = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
       const write = (value: string) => {
         const line = lineNow();
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line, value);
-        line.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line)!.put(value);
       };
       const frame = () =>
         within("drawing the window's next frame (a covered window draws none)", new Promise<void>((done) => requestAnimationFrame(() => done())), 10_000);
@@ -684,11 +681,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await until("the reply that opens the session again", () => idle() && session().live?.learner === "Before that.", 15_000);
       lineNow().focus();
       write("the caret stays in these words");
-      lineNow().setSelectionRange(9, 9);
+      boxOf(lineNow())!.select(9);
       void actions.session()!.say("By the way.", "talk");
       await until("the reply that ends while words are on the line", () => idle() && session().live?.learner === "By the way.", 15_000);
       await wait(300);
-      const caret = lineNow().selectionStart;
+      const caret = boxOf(lineNow())!.from();
       write("");
 
       const tall = `SLOW\n${Array.from({ length: 60 }, (_, n) => `row ${n + 1}`).join("\n")}`;
@@ -734,16 +731,15 @@ export async function run(api: Core, actions: Actions): Promise<void> {
 
     const keptTurns = async () => (await api.lessonTurns(folder, sessions[0].session)).length;
     const keptBefore = await keptTurns();
-    const lessonLine = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    const lessonLine = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     lessonLine().focus();
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(lessonLine(), "EXPIRED 10");
-    lessonLine().dispatchEvent(new Event("input", { bubbles: true }));
+    boxOf(lessonLine())!.put("EXPIRED 10");
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the notice that Claude Code is signed out", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.kind === "sign_in"), 15_000);
     await wait(300);
     const signedOut = {
       shownAsReply: document.querySelector(".session.in-front .now.lesson")?.textContent?.includes("Failed to authenticate") ?? true,
-      onLine: lessonLine().value,
+      onLine: boxOf(lessonLine())!.value(),
       task: actions.session()?.probe().task ?? null,
       kept: (await keptTurns()) - keptBefore,
       signIn: document.querySelector('.session.in-front [data-drive="sign-in"]') !== null,
@@ -772,7 +768,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the reply to the answer sent again", () => idle() && (session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
-    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: lessonLine().value };
+    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: boxOf(lessonLine())!.value() };
     steps.sentAgain = sentAgain;
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
 
@@ -824,10 +820,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     {
       const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
       const frame = () => within("drawing the window's next frame (a covered window draws none)", new Promise<void>((done) => requestAnimationFrame(() => done())), 10_000);
-      const line = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const line = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const writeLine = (value: string) => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line(), value);
-        line().dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line())!.put(value);
       };
       const key = (init: KeyboardEventInit, on: EventTarget = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
       const paragraphs = (name: string, count: number) =>
@@ -989,7 +984,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await frame();
       await frame();
       const sameFrame = Math.round(topOf(held) - (before + 300));
-      line().focus();
+      boxOf(line())!.focus();
       writeLine("w");
       await frame();
       const raised = document.querySelector(".session.in-front .foot.raised") !== null;

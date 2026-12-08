@@ -1,13 +1,16 @@
-import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
 import type { Signals } from "../types";
-import { keepPlace, type KeyAction } from "../prefs";
+import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
+import { keepPlace, type KeyAction, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
-import { whenShown } from "../shown";
+import type { LineBox } from "../lineBox";
+import { AnswerLine, type LineKey, type LinePaste } from "./AnswerLine";
 import { LineMenu, type LineRow } from "./LineMenu";
+import { MathsField, type MathsFieldHandle } from "./MathsField";
 
 export type Place = "rest" | "lesson";
 
@@ -50,8 +53,7 @@ function inMath(before: string): boolean {
   return display || inline;
 }
 
-const composing = (event: React.KeyboardEvent) => event.nativeEvent.isComposing || event.keyCode === 229;
-
+const composing = (event: LineKey) => event.isComposing || event.keyCode === 229;
 
 export type Passage = { text: string; fromTask: boolean };
 
@@ -78,12 +80,16 @@ type Props = {
   check?: boolean;
   source?: SourceState | null;
   ask?: { label: string; prefix: string } | null;
+  maths?: MathsWay;
+  taskMaths?: string[];
   placeholder?: string;
   end?: { keys: string; what: string } | null;
   toolBeside?: ReactNode;
   more?: LineRow[];
   moreHeld?: boolean;
   keyFor?: (action: KeyAction) => string;
+  takenKey?: (event: KeyboardEvent) => boolean;
+  shown?: boolean;
   stopKey?: string;
   onSend: (sending: Sending) => void;
   onNote: (text: string) => void;
@@ -109,42 +115,35 @@ export const Composer = memo(
     const [files, setFiles] = useState<string[]>([]);
     const [queued, setQueued] = useState<null | { talk: boolean }>(null);
     const [symbols, setSymbols] = useState(false);
+    const [fieldOpen, setFieldOpen] = useState(false);
+    const [fieldTex, setFieldTex] = useState("");
+    const [fieldBelow, setFieldBelow] = useState(false);
+    const [query, setQuery] = useState("");
+    const [picked, setPicked] = useState(0);
+    const [asTyped, setAsTyped] = useState(false);
+    const [fieldStart, setFieldStart] = useState("");
+    const findBox = useRef<HTMLInputElement>(null);
+    const lineCaret = useRef<{ from: number; to: number } | null>(null);
+    const slashed = useRef(false);
+    const pairs = useRef(0);
+    const mathsField = useRef<MathsFieldHandle>(null);
+    const way: MathsWay = props.place === "lesson" ? (props.maths ?? "plain") : "plain";
+    const reads = way === "built" && !asTyped;
     const [menu, setMenu] = useState<"stuck" | "more" | null>(null);
     const stuckRef = useRef<HTMLButtonElement>(null);
     const moreRef = useRef<HTMLButtonElement>(null);
-    const box = useRef<HTMLTextAreaElement>(null);
-    const length = useRef(props.initial.length);
-    const shrunk = useRef(false);
+    const box = useRef<LineBox>(null);
     const caretAt = useRef<number | null>(null);
     const latest = useRef(props);
     latest.current = props;
-    const held = useRef({ text, quote, files });
-    held.current = { text, quote, files };
+    const held = useRef({ text, quote, files, fieldTex });
+    held.current = { text, quote, files, fieldTex };
     const answering = () => held.current.quote === null || held.current.quote.fromTask;
 
     useLayoutEffect(() => {
-      const el = box.current;
-      if (!el) return;
-      if (text.length < length.current || text === "") shrunk.current = true;
-      length.current = text.length;
-      return whenShown(el, () => {
-        if (shrunk.current) {
-          const row = el.parentElement;
-          if (row) row.style.minHeight = `${row.offsetHeight}px`;
-          el.style.height = "auto";
-          el.style.height = `${el.scrollHeight}px`;
-          if (row) row.style.minHeight = "";
-        } else if (el.scrollHeight > el.clientHeight) {
-          el.style.height = `${el.scrollHeight}px`;
-        }
-        shrunk.current = false;
-      });
-    }, [text]);
-
-    useEffect(() => {
       if (caretAt.current === null || !box.current) return;
-      box.current.focus({ preventScroll: true });
-      box.current.setSelectionRange(caretAt.current, caretAt.current);
+      box.current.focus();
+      box.current.select(caretAt.current);
       caretAt.current = null;
     });
 
@@ -153,12 +152,17 @@ export const Composer = memo(
       const el = box.current;
       if (!el) return;
       const active = document.activeElement;
-      if (active === el) return;
-      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side")) return;
+      if (el.focused()) return;
+      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words")) return;
       if (selecting()) return;
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(el.value.length, el.value.length);
+      el.focus();
+      el.select(el.value().length);
     }, [props.active, props.paused, props.busy]);
+
+    const finding = way === "built" && symbols && !fieldOpen;
+    useLayoutEffect(() => {
+      if (finding) findBox.current?.focus({ preventScroll: true });
+    }, [finding]);
 
     const keep = (value: string) => {
       const { placeKey, place } = latest.current;
@@ -170,12 +174,24 @@ export const Composer = memo(
       setText(value);
       keep(value);
       if (bare(value) && held.current.files.length === 0) setConfidence(null);
+      if (value === "") setAsTyped(false);
       if (latest.current.place === "lesson" && bare(value) !== bare(held.current.text)) latest.current.onEdit?.();
       if (latest.current.place === "lesson" && value !== "") latest.current.onWrite?.(answering());
     };
 
-    const typed = !bare(text);
+    const inField = way === "built" && fieldOpen && fieldTex.trim() !== "";
+    const said = inField ? `${text.trim()} $${fieldTex}$`.trim() : text;
+    const typed = !bare(said);
     const content = typed || files.length > 0;
+    const command = text.trimStart().startsWith("/");
+    const draws = useMemo(() => reads && !command && text.split("\n").some((each) => previewOf(each, true) !== null), [reads, text, command]);
+    const amongWords = useMemo(() => draws && mathsAmongWords(text), [draws, text]);
+    const fieldOnLine = way === "built" && fieldOpen && !fieldBelow;
+    const words = useMemo(
+      () => (way === "plain" || !props.taskOpen || finding ? [] : wordsFor(props.taskMaths ?? [], fieldOpen)),
+      [way, props.taskOpen, props.taskMaths, finding, fieldOpen],
+    );
+    const found = useMemo(() => (finding ? findSymbols(query, props.taskMaths ?? []) : []), [finding, query, props.taskMaths]);
     useEffect(() => {
       if (!content) setConfidence(null);
     }, [content]);
@@ -192,7 +208,19 @@ export const Composer = memo(
         return;
       }
       const { ask, source } = latest.current;
-      const sent = sentWords({ text, files, quote: quote?.text ?? null, confidence, source: source ?? null, ask: ask ?? null, place, taskOpen, talk });
+      let line = text;
+      let expr: string | null = null;
+      if (reads && !command) {
+        const drawn = sentMaths(text);
+        line = drawn.text;
+        expr = drawn.expr;
+      }
+      if (inField) {
+        const drawn = fieldMaths(mathsField.current?.latex() ?? fieldTex);
+        expr = line.trim() === "" ? drawn.expr : null;
+        line = [line.trim(), "$" + drawn.tex + "$"].filter((each) => each !== "").join(" ");
+      }
+      const sent = sentWords({ text: line, files, quote: quote?.text ?? null, confidence, source: source ?? null, ask: ask ?? null, expr, place, taskOpen, talk });
       latest.current.onSend({ text: sent.text, place, talk: sent.talk, ...(sent.signals ? { signals: sent.signals } : {}) });
       setText("");
       setQuote(null);
@@ -200,8 +228,19 @@ export const Composer = memo(
       setFiles([]);
       setQueued(null);
       setSymbols(false);
+      setQuery("");
+      setPicked(0);
       setMenu(null);
-      length.current = 0;
+      setAsTyped(false);
+      pairs.current = 0;
+      slashed.current = false;
+      if (fieldOpen) {
+        setFieldOpen(false);
+        setFieldTex("");
+        setFieldStart("");
+        setFieldBelow(false);
+        caretAt.current = 0;
+      }
       keep("");
     };
 
@@ -225,16 +264,16 @@ export const Composer = memo(
       } catch (error) {
         latest.current.onNote(String(error));
       }
-      box.current?.focus({ preventScroll: true });
+      box.current?.focus();
     };
 
     useImperativeHandle(ref, () => ({
-      focus: () => box.current?.focus({ preventScroll: true }),
+      focus: () => box.current?.focus(),
       pick: () => void pick(),
       add,
       toggleSymbols: () => {
         latest.current.onWrite?.(answering());
-        setSymbols((open) => !open);
+        toggleMaths();
       },
       write: (chars, passage) => {
         if (passage && passage.text !== "") {
@@ -244,16 +283,150 @@ export const Composer = memo(
         const next = held.current.text + chars;
         caretAt.current = next.length;
         if (chars !== "") change(next);
-        else box.current?.focus({ preventScroll: true });
+        else box.current?.focus();
         latest.current.onWrite?.(answering());
       },
-      holds: () => !bare(held.current.text) || held.current.files.length > 0 || held.current.quote !== null,
+      holds: () => !bare(held.current.text) || held.current.fieldTex.trim() !== "" || held.current.files.length > 0 || held.current.quote !== null,
     }));
 
-    const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      const images = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/") || file.type === "application/pdf");
+    const closeField = () => {
+      const latex = mathsField.current?.latex() ?? held.current.fieldTex;
+      const line = held.current.text;
+      setFieldOpen(false);
+      setFieldTex("");
+      setFieldStart("");
+      if (latex.trim() === "") {
+        caretAt.current = line.length;
+        return;
+      }
+      const back = lineFromTex(latex);
+      const head = line === "" || /\s$/.test(line) ? line : `${line} `;
+      const next = back.startsWith("$") ? `${head}${back} ` : typeOnto(head, `${back} `);
+      caretAt.current = next.length;
+      change(next);
+    };
+
+    const openField = () => {
+      const moved = asTyped || held.current.text.trimStart().startsWith("/") ? null : fieldFromLine(held.current.text);
+      setAsTyped(false);
+      const line = moved ? moved.before : held.current.text;
+      slashed.current = false;
+      setSymbols(false);
+      setQuery("");
+      setPicked(0);
+      setFieldStart(moved ? moved.tex : "");
+      setFieldTex(moved ? moved.tex : "");
+      if (moved) change(line);
+      setFieldBelow(!bare(line));
+      setFieldOpen(true);
+    };
+
+    const closeFind = (literal = false) => {
+      const at = lineCaret.current;
+      const line = held.current.text;
+      const kept = literal && slashed.current && at ? `\\${query}` : "";
+      slashed.current = false;
+      setSymbols(false);
+      setQuery("");
+      setPicked(0);
+      if (kept !== "" && at) {
+        caretAt.current = at.from + kept.length;
+        change(line.slice(0, at.from) + kept + line.slice(at.to));
+        return;
+      }
+      caretAt.current = at?.to ?? line.length;
+    };
+
+    const toggleMaths = () => {
+      if (way === "plain") return void setSymbols((open) => !open);
+      if (fieldOpen) return closeField();
+      if (symbols) return closeFind();
+      const el = box.current;
+      lineCaret.current = el ? { from: el.from(), to: el.to() } : null;
+      slashed.current = false;
+      setSymbols(true);
+    };
+
+    const putWord = (type: string) => {
+      const el = box.current;
+      if (fieldOpen || !el) return;
+      const line = held.current.text;
+      const { put, tight } = putFor(type);
+      const head = line.slice(0, el.from());
+      const shown = tight ? head + put : typeOnto(head, put);
+      caretAt.current = shown.length;
+      change(shown + line.slice(el.to()));
+    };
+
+    const putFound = (each: MathsFound) => {
+      const line = held.current.text;
+      const at = lineCaret.current ?? { from: line.length, to: line.length };
+      const shown = each.tight ? line.slice(0, at.from) + each.put : typeOnto(line.slice(0, at.from), each.put);
+      slashed.current = false;
+      setSymbols(false);
+      setQuery("");
+      setPicked(0);
+      caretAt.current = shown.length;
+      change(shown + line.slice(at.to));
+    };
+
+    const onFindKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+      if (event.nativeEvent.isComposing) return;
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      if (!plain) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const each = found[picked] ?? found[0];
+        if (each) putFound(each);
+        else closeFind();
+      } else if (event.key === "Escape" || (event.key === "Backspace" && query === "")) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeFind(event.key === "Escape");
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp" || (query === "" && (event.key === "ArrowRight" || event.key === "ArrowLeft"))) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
+        setPicked((old) => (found.length === 0 ? 0 : (old + step + found.length) % found.length));
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        openField();
+      }
+    };
+
+    const onFieldKey = (event: KeyboardEvent, empty: boolean) => {
+      if (event.isComposing) return;
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+      const { place, taskOpen, taskUnseen } = latest.current;
+      if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        send(place === "lesson" && event.altKey && (taskOpen || taskUnseen === true));
+        return;
+      }
+      if ((event.key === "Escape" && plain) || (event.key === "Backspace" && plain && empty)) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeField();
+        return;
+      }
+      const digit = /^Digit([123])$/.exec(event.code);
+      if (digit && event.altKey && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        const { text, files, quote, fieldTex } = held.current;
+        const words = fieldTex.trim() === "" ? text : `${text.trim()} $${fieldTex}$`.trim();
+        if (!canSaySure({ text: words, files, quote: quote?.text ?? null, place, taskOpen })) return;
+        const picked = CONFIDENCE[Number(digit[1]) - 1];
+        setConfidence((old) => (old === picked ? null : picked));
+      }
+    };
+
+    const onPaste = (event: LinePaste) => {
+      const data = event.clipboardData;
+      if (!data) return;
+      const images = Array.from(data.files).filter((file) => file.type.startsWith("image/") || file.type === "application/pdf");
       if (images.length === 0 || !latest.current.onPasteImage) return;
-      if (event.clipboardData.getData("text/plain").trim() === "") event.preventDefault();
+      if (data.getData("text/plain").trim() === "") event.preventDefault();
       void (async () => {
         for (const file of images) {
           try {
@@ -270,8 +443,8 @@ export const Composer = memo(
     const insert = (symbol: (typeof SYMBOLS)[number]) => {
       const el = box.current;
       if (!el) return;
-      const from = el.selectionStart;
-      const to = el.selectionEnd;
+      const from = el.from();
+      const to = el.to();
       if (!symbol.tex) {
         caretAt.current = from + symbol.insert.length;
         change(`${text.slice(0, from)}${symbol.insert}${text.slice(to)}`);
@@ -285,9 +458,8 @@ export const Composer = memo(
       change(`${text.slice(0, from)}${wrap}${snippet}${wrap}${text.slice(to)}`);
     };
 
-    const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const onKeyDown = (event: LineKey, el: LineBox) => {
       if (composing(event)) return;
-      const el = event.currentTarget;
       const { place, taskOpen, taskUnseen } = latest.current;
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
       if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
@@ -295,8 +467,8 @@ export const Composer = memo(
         send(place === "lesson" && event.altKey && (taskOpen || taskUnseen === true));
         return;
       }
-      if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && el.closest(".foot.asking")) {
-        const choice = el.closest(".session")?.querySelector<HTMLElement>(".card .act");
+      if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && el.el.closest(".foot.asking")) {
+        const choice = el.el.closest(".session")?.querySelector<HTMLElement>(".card .act");
         if (choice) {
           event.preventDefault();
           choice.focus();
@@ -315,26 +487,76 @@ export const Composer = memo(
         latest.current.onPutAway?.();
         return;
       }
-      if (event.key === "Backspace" && plain && el.value === "" && quote !== null) {
+      if (event.key === "Backspace" && plain && el.value() === "" && quote !== null) {
         event.preventDefault();
         setQuote(null);
         return;
       }
+      if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") pairs.current = 0;
+      if (reads && !event.metaKey && !event.ctrlKey && !event.altKey && !el.value().trimStart().startsWith("/") && onMathsKey(event, el)) return;
       const digit = /^Digit([123])$/.exec(event.code);
-      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && canSaySure({ text, files, quote: quote?.text ?? null, place, taskOpen })) {
+      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen })) {
         event.preventDefault();
         const picked = CONFIDENCE[Number(digit[1]) - 1];
         setConfidence((old) => (old === picked ? null : picked));
       }
     };
 
-    const onBlur = (event: React.FocusEvent<HTMLTextAreaElement>) => {
-      const to = event.relatedTarget as HTMLElement | null;
+    const onMathsKey = (event: LineKey, el: LineBox): boolean => {
+      const from = el.from();
+      const to = el.to();
+      const line = el.value();
+      const before = line.slice(0, from);
+      const after = line.slice(to);
+      const put = (head: string, tail: string) => {
+        event.preventDefault();
+        if (head + tail === line) el.select(head.length);
+        else {
+          caretAt.current = head.length;
+          change(head + tail);
+        }
+        return true;
+      };
+      const typedOn = (key: string) => buildUp(before + key, key) ?? before + key;
+      if (inMath(before) || /`[^`]*$/.test(before)) return false;
+      if (event.key === "\\" && !event.shiftKey) {
+        event.preventDefault();
+        lineCaret.current = { from, to };
+        slashed.current = true;
+        setSymbols(true);
+        return true;
+      }
+      if (from !== to && (event.key === "(" || event.key === "/" || event.key === "^")) {
+        const picked = line.slice(from, to);
+        const whole = /^[\p{L}\p{M}\p{N}.]+$/u.test(picked) || enclosed(picked);
+        if (event.key === "(") return put(typeOnto(`${before}(${picked}`, ")"), after);
+        return put(typeOnto(`${before}${whole ? "" : "("}${picked}`, `${whole ? "" : ")"}${event.key}`), after);
+      }
+      if (from !== to) return false;
+      const closer = event.key === "(" ? ")" : event.key === "[" ? "]" : null;
+      if (closer && (after === "" || /^[\s)\]},;]/.test(after))) {
+        pairs.current += 1;
+        return put(typedOn(event.key), closer + after);
+      }
+      if ((event.key === ")" || event.key === "]") && pairs.current > 0 && after.startsWith(event.key)) {
+        pairs.current -= 1;
+        return put(typedOn(event.key), after.slice(1));
+      }
+      if (event.key === "Backspace" && !event.shiftKey && pairs.current > 0 && /[([]$/.test(before) && after.startsWith(before.endsWith("(") ? ")" : "]")) {
+        pairs.current -= 1;
+        return put(before.slice(0, -1), after.slice(1));
+      }
+      return false;
+    };
+
+    const onBlur = (to: HTMLElement | null) => {
+      pairs.current = 0;
       if (!to || to.closest(".line")) return;
       if (!(!bare(held.current.text) || held.current.files.length > 0 || held.current.quote !== null)) latest.current.onLeftEmpty?.();
     };
 
     const { place } = props;
+    const field = <MathsField ref={mathsField} label="Your answer in maths" initial={fieldStart} onChange={setFieldTex} onKey={onFieldKey} />;
     const help = (words: string) => {
       setMenu(null);
       latest.current.onHelp?.(words);
@@ -344,10 +566,10 @@ export const Composer = memo(
     const key = (action: KeyAction) => props.keyFor?.(action) || undefined;
     const closeMenu = (back: boolean) => {
       setMenu(null);
-      if (back) box.current?.focus({ preventScroll: true });
+      if (back) box.current?.focus();
     };
     const rest = place === "rest";
-    const taps = props.check === true && canSaySure({ text, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
+    const taps = props.check === true && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
       { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
@@ -359,7 +581,17 @@ export const Composer = memo(
         ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
         : []),
       { id: "attach", label: "Attach a photo or PDF", keys: key("attach"), group: "line", run: () => (setMenu(null), void pick()) },
-      { id: "symbols", label: symbols ? "Hide symbols" : "Symbols", keys: key("symbols"), group: "line", run: () => (closeMenu(true), setSymbols((open) => !open)) },
+      {
+        id: "symbols",
+        label: way === "plain" ? (symbols ? "Hide symbols" : "Symbols") : fieldOpen ? "Back to words" : symbols ? "Hide the symbol finder" : "Find a symbol",
+        keys: key("symbols"),
+        group: "line",
+        run: () => (closeMenu(way === "plain"), toggleMaths()),
+      },
+      ...(way === "built" && !fieldOpen ? [{ id: "maths-field", label: "Maths field", group: "line", run: () => (setMenu(null), openField()) }] : []),
+      ...(way === "built" && !fieldOpen && (draws || asTyped)
+        ? [{ id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: () => (closeMenu(true), setAsTyped((old) => !old)) }]
+        : []),
       ...(props.more ?? []).map((row) => ({ ...row, run: () => (setMenu(null), row.run()) })),
     ];
     const word = (which: "stuck" | "more", label: string, ref: React.RefObject<HTMLButtonElement>, held = false) => (
@@ -390,6 +622,21 @@ export const Composer = memo(
           <span className="keys">{props.end.keys}</span> {props.end.what}
         </span>,
       );
+    if (way === "built" && !fieldOpen && (asTyped || amongWords))
+      tools.push(
+        <button
+          key="as-typed"
+          type="button"
+          className="quiet-act maths-as-typed"
+          data-drive={asTyped ? "as-maths" : "as-typed"}
+          data-role={asTyped ? "maths-as-typed" : undefined}
+          title={asTyped ? "Draw the maths on the line again" : "Send the line as you typed it, with no maths drawn"}
+          onMouseDown={keep_}
+          onClick={() => setAsTyped((old) => !old)}
+        >
+          {asTyped ? "Read as maths" : "As typed"}
+        </button>,
+      );
     if (props.onHelp && !rest) tools.push(word("stuck", "Stuck", stuckRef));
     tools.push(word("more", "More", moreRef, props.moreHeld));
 
@@ -410,24 +657,30 @@ export const Composer = memo(
               </span>
             ))}
           </span>
-          <textarea
+          <AnswerLine
             ref={box}
-            className="field"
-            data-drive="composer"
-            aria-label={rest ? "Start, or say what to work on" : quote !== null ? "Say something about the passage" : props.taskOpen ? "Your answer, or anything else to say" : "Say something to the tutor"}
-            rows={1}
+            drawn={way === "built"}
+            reads={reads}
+            hidden={fieldOnLine}
+            drive="composer"
+            label={rest ? "Start, or say what to work on" : quote !== null ? "Say something about the passage" : props.taskOpen ? "Your answer, or anything else to say" : "Say something to the tutor"}
             value={text}
-            spellCheck
             placeholder={props.ask && !rest ? props.ask.label : (props.placeholder ?? "")}
-            onChange={(event) => change(event.target.value)}
-            onKeyDown={onKeyDown}
+            onChange={change}
+            onKey={onKeyDown}
+            takenKey={props.takenKey}
+            shown={props.shown}
             onPaste={onPaste}
             onBlur={onBlur}
+            onPress={() => (pairs.current = 0)}
           />
+          {fieldOnLine && field}
           <span className="line-tools" role="group" aria-label="The line's tools">
             {tools}
           </span>
         </div>
+        {way === "built" && fieldOpen && fieldBelow && <div className="maths-row">{field}</div>}
+
         {menu === "more" && <LineMenu label="More" rows={moreRows} opener={moreRef} onClose={closeMenu} />}
         {props.toolBeside}
         {taps && (
@@ -460,7 +713,70 @@ export const Composer = memo(
             <span className="keys">⇧⇥</span> answer the tutor
           </p>
         )}
-        {symbols && (
+        {finding && (
+          <p className="with maths-words asked finding" data-role="maths-find">
+            <input
+              ref={findBox}
+              className="maths-find"
+              data-drive="maths-find"
+              aria-label="Name a symbol to put on the line"
+              placeholder="Name a symbol"
+              value={query}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              onChange={(event) => {
+                const asked = event.target.value;
+                if (slashed.current && /[{}_^$\\]/.test(asked)) {
+                  const at = lineCaret.current ?? { from: held.current.text.length, to: held.current.text.length };
+                  const line = held.current.text;
+                  const kept = `\\${asked}`;
+                  slashed.current = false;
+                  setSymbols(false);
+                  setQuery("");
+                  setPicked(0);
+                  caretAt.current = at.from + kept.length;
+                  change(line.slice(0, at.from) + kept + line.slice(at.to));
+                  return;
+                }
+                setQuery(asked);
+                setPicked(0);
+              }}
+              onKeyDown={onFindKey}
+            />
+            {found.map((each, n) => (
+              <button key={each.put} type="button" className={`maths-word found${n === picked ? " on" : ""}`} aria-pressed={n === picked} onMouseDown={keep_} onClick={() => putFound(each)}>
+                <span dangerouslySetInnerHTML={{ __html: renderPlain("$" + each.tex + "$") }} />
+                {each.type !== null && <kbd>{each.type}</kbd>}
+              </button>
+            ))}
+            {found.length === 0 && <span className="maths-none">No symbol by that name</span>}
+            <span className="maths-find-keys" aria-hidden="true">
+              <span className="keys">↩</span> on the line <span className="keys">↑↓</span> choose <span className="keys">⇥</span> maths field
+            </span>
+          </p>
+        )}
+        {words.length > 0 && (
+          <p className="with maths-words" data-role="maths-words" aria-label="What to type for the maths here">
+            {words.map((each) =>
+              fieldOpen ? (
+                <span key={each.type} className="maths-word">
+                  <span dangerouslySetInnerHTML={{ __html: renderPlain(`$${each.tex}$`) }} /> <kbd>{each.type}</kbd>
+                </span>
+              ) : (
+                <button key={each.type} type="button" className="maths-word put" title="Put it on the line" onMouseDown={keep_} onClick={() => putWord(each.type)}>
+                  <span dangerouslySetInnerHTML={{ __html: renderPlain(`$${each.tex}$`) }} /> <kbd>{each.type}</kbd>
+                </button>
+              ),
+            )}
+            {!fieldOpen && (
+              <button type="button" className="maths-word put maths-find-open" data-drive="maths-find-open" onMouseDown={keep_} onClick={toggleMaths}>
+                Find a symbol{key("symbols") ? <span className="keys"> {key("symbols")}</span> : null}
+              </button>
+            )}
+          </p>
+        )}
+        {symbols && way === "plain" && (
           <p className="symbols" role="group" aria-label="Symbols">
             {SYMBOLS.map((symbol) => (
               <button key={symbol.name} className="symbol" title={symbol.name} aria-label={symbol.name} onMouseDown={keep_} onClick={() => insert(symbol)}>

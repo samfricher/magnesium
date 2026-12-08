@@ -1,11 +1,12 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { sentMaths } from "../maths";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
 import { answerAsk } from "../formats";
-import { coverage, hasTask, heldAnswerGoes, poses } from "../render";
+import { coverage, hasTask, heldAnswerGoes, liftMath, poses } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
@@ -554,7 +555,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { session, props } = now.current;
     if (!held) withdrawHomeAnswer();
     setOtherCheck(null);
-    const fromHome = held ?? (withdrawn.current?.words === text.trim() ? withdrawn.current : null);
+    const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
     let shown = false;
     try {
       if (!session.open || !props.live) {
@@ -960,6 +961,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return live ? [...session.earlier, live] : session.earlier;
   }, [session]);
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
+  const taskMaths = useMemo(() => (task ? liftMath(task.text).math.map((each) => each.tex) : []), [task?.text]);
   const ask = useMemo(() => (task ? answerAsk(task.text) : null), [task?.text]);
   const openAt = task?.at ?? -1;
   now.current.task = task;
@@ -985,9 +987,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const goes = heldAnswerGoes(held, { posed: held.id ? held.posed : undefined, task: task?.text ?? null, taskUnseen: task === null && taskMayBeOpen(session), reply: turns[turns.length - 1]?.tutor ?? "" });
     if (goes === "line") return withdrawHomeAnswer(true);
     const sending = { ...held, sending: true };
+    const drawn = props.prefs.maths === "built" ? sentMaths(held.words) : { text: held.words, expr: null };
+    const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
     setHomeAnswer(sending);
-    fromLine.current = held.words;
-    void sayRef.current(held.words, goes === "answer" ? "answer" : undefined, task?.text, sending, goes === "answer" ? { source: "closed" } : {}).then((shown) => {
+    fromLine.current = drawn.text;
+    void sayRef.current(drawn.text, goes === "answer" ? "answer" : undefined, task?.text, sending, goes === "answer" ? { source: "closed", ...expr } : {}).then((shown) => {
       const still = homeAnswerNow.current;
       if (shown || still?.key !== sending.key) return;
       withdrawn.current = still;
@@ -1370,6 +1374,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const stopKey = keyName(props.prefs.keys["stop-reply"]) || "esc";
   const keys = props.prefs.keys;
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
+  const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const moreRows = useMemo<LineRow[]>(
     () => [{ id: "model", label: "Model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
     [picker.name],
@@ -1446,6 +1451,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     more={moreRows}
                     moreHeld={picker.open}
                     keyFor={keyFor}
+                    takenKey={takenKey}
+                    shown={props.active}
                     active
                     busy={false}
                     paused={paused}
@@ -1503,7 +1510,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     <Rich text={task.text} final linksOpen={false} opensNow={isPaper} onSource={onSource} onNote={note} />
                   </div>
                 )}
-                {withHeld(sittingTurns, homeAnswer, session).map((turn, at, drawn) => {
+                {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
                   const index = shownFrom + at;
                   const live = index === turns.length - 1 && session.live !== null;
                   const before = index > 0 ? turns[index - 1] : null;
@@ -1563,11 +1570,15 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       check={task?.check === true}
                       source={sourceOf(task, peeked)}
                       ask={ask}
+                      maths={props.prefs.maths}
+                      taskMaths={taskMaths}
                       stopKey={stopKey}
                       toolBeside={picker.list}
                       more={moreRows}
                       moreHeld={picker.open}
                       keyFor={keyFor}
+                      takenKey={takenKey}
+                      shown={props.active}
                       onSend={onSend}
                       onNote={note}
                       onAttach={onAttach}

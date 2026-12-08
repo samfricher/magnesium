@@ -2,14 +2,20 @@ import { memo, useEffect, useRef, useState } from "react";
 
 import { asShown, isHelp, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { useHangs } from "../hangs";
+import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
+import { boxOf } from "../lineBox";
 import { Line, Rich } from "./Rich";
 
+const ONE_FORMULA = /^\$([^$]+)\$$/;
+
 function Said({ text, className }: { text: string; className: string }) {
-  return <div className={className} dangerouslySetInnerHTML={{ __html: renderPlain(text) }} />;
+  const alone = ONE_FORMULA.exec(text.trim());
+  const shown = alone ? "$" + largeTex(alone[1]) + "$" : text;
+  return <div className={className} dangerouslySetInnerHTML={{ __html: renderPlain(shown) }} />;
 }
 
 function Sent({ files, working }: { files: string[]; working: boolean }) {
@@ -319,8 +325,9 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  if (!(at instanceof HTMLTextAreaElement) || at.dataset.drive !== "composer") return false;
-  return at.value.trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
+  const line = at instanceof HTMLElement && at.dataset.drive === "composer" ? boxOf(at) : null;
+  if (!line) return false;
+  return line.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }
 
 function useFirstChoice() {

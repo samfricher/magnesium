@@ -3,6 +3,7 @@ import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, 
 import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS } from "./lesson";
 import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import { boxOf } from "./lineBox";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -739,10 +740,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "line-stuck-typing":
       await answered(actions);
       if (has("line-stuck-typing")) {
-        const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+        const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
         if (field) {
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-          field.dispatchEvent(new Event("input", { bubbles: true }));
+          boxOf(field)!.put("Kₘ = 4 × 0.5 =");
         }
         await wait(100);
       }
@@ -750,10 +750,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       return wait(150);
     case "line-more-typing": {
       await answered(actions);
-      const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+      const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
       if (field) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(field)!.put("Kₘ = 4 × 0.5 =");
       }
       await wait(100);
       document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();

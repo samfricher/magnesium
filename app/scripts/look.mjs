@@ -6,12 +6,13 @@ import { APP, openRun } from "./window.mjs";
 
 const PLACES = ["home", "workspace", "session", "task", "marked", "settings"];
 const LOOKS = { bare: "Bare line", soft: "Soft field", ruled: "Ruled line" };
+const MATHS = { plain: "Symbols row", built: "Built in the line" };
 const ANSWER = "The standard error is s/√n = 10/√25 = 2 minutes.";
 const TURN_MS = 60_000;
 
 function usage(problem) {
   if (problem) console.error(`look: ${problem}`);
-  console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--size WxH] [--big] [--scheme light|dark|both]");
+  console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--maths plain|built] [--size WxH] [--big] [--scheme light|dark|both]");
   console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [--map] [step ...]");
   console.error(`       places: ${PLACES.join(", ")}`);
   console.error("       steps, done in order once the place is reached: click:<target> focus:<target> type:<text>");
@@ -26,6 +27,7 @@ for (let n = 0; n < args.length; n++) {
   const value = () => args[++n] ?? usage(`${arg} needs a value`);
   if (arg === "--at") options.at = value();
   else if (arg === "--line") options.line = value();
+  else if (arg === "--maths") options.maths = value();
   else if (arg === "--size") options.size = value();
   else if (arg === "--big") options.big = true;
   else if (arg === "--scheme") options.scheme = value();
@@ -41,6 +43,7 @@ for (let n = 0; n < args.length; n++) {
 }
 if (!PLACES.includes(options.at)) usage(`--at is one of ${PLACES.join(", ")}`);
 if (options.line !== "all" && !LOOKS[options.line]) usage("--line is bare, soft, ruled or all");
+if (options.maths && !MATHS[options.maths]) usage("--maths is plain or built");
 const schemes = { light: ["light"], dark: ["dark"], both: ["dark", "light"] }[options.scheme] ?? usage("--scheme is light, dark or both");
 const size = options.size ? /^(\d+)x(\d+)$/.exec(options.size) ?? usage("--size is written 720x560") : null;
 if (options.keep && (options.base || options.line === "all")) usage("--keep leaves one window open, so it goes with neither --base nor --line all");
@@ -88,6 +91,10 @@ async function look({ binary, runtimeProgram }, tag, lineName) {
   if (options.big) for (let n = 0; n < 11; n++) await w.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   if (lineName !== "soft" && !["home", "workspace"].includes(options.at)) {
     await lineLook(w, LOOKS[lineName]);
+    await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
+  }
+  if (options.maths && options.maths !== "built" && !["home", "workspace"].includes(options.at)) {
+    await lineLook(w, MATHS[options.maths]);
     await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
   }
   const to = async (label, op, ms = 600) => {

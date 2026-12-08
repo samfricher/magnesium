@@ -374,6 +374,17 @@ export function SettingsPage(props: Props) {
               onPick={(line) => change({ line })}
             />
           </Setting>
+          <Setting name="Typing maths">
+            <Choice
+              name="Typing maths"
+              options={[
+                ["built", "Built in the line"],
+                ["plain", "Symbols row"],
+              ]}
+              value={prefs.maths}
+              onPick={(maths) => change({ maths })}
+            />
+          </Setting>
         </section>
 
         <section id="settings-appearance" aria-labelledby="h-appearance">
