@@ -1365,7 +1365,7 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     prompt(&e, "p2", "x = 2");
     let answered = turn(
         &e,
-        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "source": "closed"}]}),
     );
     stop(&e, "p2", "Right.");
     assert!(!answered.to_string().contains("older record"), "{answered}");

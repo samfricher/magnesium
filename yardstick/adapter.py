@@ -655,7 +655,8 @@ def item_of(label: str) -> str:
 def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
     attempt = step.get("attempt")
     if attempt:
-        answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none")}
+        answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none"),
+                  "source": attempt.get("source", "closed")}
         if attempt.get("confidence"):
             answer["confidence"] = attempt["confidence"]
         request = {"message": "answer", "answers": [answer]}

@@ -383,3 +383,78 @@ fn a_message_sent_as_talk_carries_no_marks_but_keeps_everything_else() {
         .unwrap();
     assert_eq!(answers, 1);
 }
+
+#[test]
+fn outside_the_window_an_answer_that_does_not_say_its_source_is_practice() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    let unsaid = said_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none"}]}),
+        noon() + DAY,
+    );
+    assert_eq!(outcome_of(&unsaid, 0, "x"), "practised");
+    assert!(
+        unsaid.answers[0].marks[0].2.why.contains("not said"),
+        "{}",
+        unsaid.answers[0].marks[0].2.why
+    );
+    assert!(
+        unsaid
+            .warnings
+            .iter()
+            .any(|w| w.contains("source") && w.contains("closed, open or peeked")),
+        "{:?}",
+        unsaid.warnings
+    );
+
+    said_in(
+        &mut conn,
+        lesson,
+        3,
+        pose("d2", &["y"], "as_source"),
+        noon(),
+    );
+    let said = said_in(
+        &mut conn,
+        lesson,
+        4,
+        json!({"message": "answer", "answers": [{"items": [closed("y", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY + MINUTE,
+    );
+    assert_eq!(outcome_of(&said, 0, "y"), "pass");
+    assert!(said.warnings.is_empty(), "{:?}", said.warnings);
+
+    said_in(
+        &mut conn,
+        lesson,
+        5,
+        pose("d3", &["z"], "as_source"),
+        noon(),
+    );
+    let missed = said_in(
+        &mut conn,
+        lesson,
+        6,
+        json!({"message": "answer", "answers": [{"items": [closed("z", "wrong")], "help": "none"}]}),
+        noon() + DAY + 2 * MINUTE,
+    );
+    assert_eq!(outcome_of(&missed, 0, "z"), "missed");
+    let test = said_in(
+        &mut conn,
+        lesson,
+        7,
+        json!({"message": "answer", "answers": [{"items": [closed("w", "right")], "help": "none", "kind": "test", "test": "Quiz 1"}]}),
+        noon() + DAY + 3 * MINUTE,
+    );
+    assert_eq!(outcome_of(&test, 0, "w"), "test");
+}

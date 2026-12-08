@@ -358,7 +358,7 @@ impl StateMachineTest for Record {
                         assert_eq!(mark, "right");
                         assert_eq!(help, "none");
                         assert_ne!(posed, "step_supplied");
-                        assert!(!matches!(source, Some("open" | "peeked")));
+                        assert_eq!(source, Some("closed"));
                         if let Some(shown) = told.shown_before {
                             assert!(
                                 at - shown >= PASS_GAP_MS,

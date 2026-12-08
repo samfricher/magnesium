@@ -248,7 +248,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) confidence: Option<Sureness>,
     #[serde(default)]
     #[schemars(
-        description = "Source state while answering, if known: closed (no notes/solutions open), open (notes/solutions visible), or peeked (checked mid-task)."
+        description = "Source state while answering: closed (no notes/solutions open), open (notes/solutions visible), or peeked (checked mid-task). Unsaid, a right answer is practice, not a pass."
     )]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
@@ -423,6 +423,9 @@ pub(crate) fn said_in(text: &str) -> Said {
 }
 
 const SOURCE_UNSAID: &str = "the window did not say the source was closed";
+const SOURCE_NOT_SAID: &str =
+    "the source's state was not said: a pass needs the notes and solutions closed";
+const SEND_SOURCE: &str = "an answer came without its source: send source (closed, open or peeked) with each answer, as only a closed-book answer can earn a pass";
 const SEVERAL_UNSAID: &str = "the window did not say the source was closed: a paper counts as closed when it is handed in from the window's timed sitting";
 
 fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> (AnswerRecord, bool) {
@@ -607,6 +610,10 @@ pub(crate) fn decide(
                 clock(shown_ms),
                 moment(from_ms, now_ms)
             ),
+        },
+        PassWait::Open if answer.source.is_none() => Outcome {
+            outcome: "practised",
+            why: SOURCE_NOT_SAID.into(),
         },
         PassWait::Open => match shown {
             Some(at) => Outcome {
@@ -1279,6 +1286,12 @@ pub(crate) fn write(
     for sent in &request.answers {
         let (answer, source_unsaid) = as_said(sent, &said, single);
         let answer = &answer;
+        if answer.kind == AnswerKind::Practice
+            && answer.source.is_none()
+            && !warnings.iter().any(|w| w == SEND_SOURCE)
+        {
+            warnings.push(SEND_SOURCE.into());
+        }
         let on_task = match &open {
             Some(task) if task.takes(&tx, question_of(answer))? => Some(task),
             _ => None,
