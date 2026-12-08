@@ -147,7 +147,7 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
         json!({
             "message": "talk",
             "learner_text": "ready",
-            "reply": {"task": {"ref": "q1", "items": ["fact-1"], "posed": "as_source", "key": "computed", "receipt": receipt}}
+            "reply": {"explained": [], "task": {"ref": "q1", "items": ["fact-1"], "posed": "as_source", "key": "computed", "receipt": receipt}}
         }),
     );
     assert!(verified.get("warnings").is_none(), "{verified}");
@@ -157,7 +157,7 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
         json!({
             "message": "talk",
             "learner_text": "next",
-            "reply": {"task": {"ref": "q2", "items": ["fact-1"], "posed": "as_source", "key": "computed"}}
+            "reply": {"explained": [], "task": {"ref": "q2", "items": ["fact-1"], "posed": "as_source", "key": "computed"}}
         }),
     );
     assert!(

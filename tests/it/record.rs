@@ -50,7 +50,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     assert_eq!(v2::count(&e, "learning_events"), 1);
     let first = turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     assert!(first.get("learner").is_none(), "{first}");
     assert!(first["state"].is_array(), "{first}");
@@ -208,7 +208,7 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Here is drill one: solve it.");
 
@@ -297,7 +297,7 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
     assert!(!notice.contains("set no task"), "{notice}");
     turn(
         &e,
-        json!({"message": "talk", "answers_only": false, "reply": {"task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+        json!({"message": "talk", "answers_only": false, "reply": {"explained": [], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
     );
     stop(&e, "p5", "Find the mean of 2, 4, 9.");
     let notice = prompt(&e, "p6", "is it 5?");
@@ -365,7 +365,7 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
         "claude",
         THREAD,
         "turn",
-        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "as_source"}}}),
+        json!({"reply": {"explained": [], "task": {"ref": "mean.q2", "items": ["mean"], "posed": "as_source"}}}),
     );
     let said =
         String::from_utf8_lossy(&late.stdout).to_string() + &String::from_utf8_lossy(&late.stderr);
@@ -380,7 +380,7 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
     prompt(&e, "p2", "is it 5?");
     let next = turn(
         &e,
-        json!({"reply": {"task": {"ref": "mean.q2", "items": ["mean"], "posed": "new_setting"}}}),
+        json!({"reply": {"explained": [], "task": {"ref": "mean.q2", "items": ["mean"], "posed": "new_setting"}}}),
     );
     assert!(next.get("amended").is_none(), "{next}");
     assert_ne!(next["turn"], first["turn"], "{next}");
@@ -668,7 +668,7 @@ fn a_lesson_in_the_window_records_with_turn_and_the_window_reads_its_open_task_f
         "claude",
         THREAD,
         "turn",
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
         &window,
     );
     assert!(output.status.success(), "{output:?}");
@@ -733,13 +733,13 @@ fn a_turn_sent_again_for_the_same_message_is_kept_once_and_a_repeated_message_is
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Here is drill one: solve it.");
 
     prompt(&e, "p2", "x equals two");
     let answer = json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "source": "closed"}],
-                        "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}});
+                        "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}});
     let first = turn(&e, answer.clone());
     let again = turn(&e, answer.clone());
     assert!(first.get("replayed").is_none(), "{first}");
@@ -825,7 +825,7 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
     prompt(&e, "p1", "mock A please");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "mocka", "items": ["mean", "mode", "median", "variance"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "mocka", "items": ["mean", "mode", "median", "variance"], "posed": "as_source"}}}),
     );
     stop(
         &e,
@@ -959,7 +959,7 @@ fn several_answers_each_name_their_question_once() {
     prompt(&e, "p1", "/magnesium:papers");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "mocka", "items": ["mean", "median"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "mocka", "items": ["mean", "median"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Mock A: two questions.");
     prompt(&e, "p2", "Q1: 5 S. Q2: 3 U");
@@ -1084,7 +1084,7 @@ fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_wh
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Drill one: solve x + 1 = 3.");
     assert!(
@@ -1096,7 +1096,7 @@ fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_wh
     turn(
         &e,
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
-               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "step_supplied"}}}),
+               "reply": {"explained": [], "task": {"ref": "task.d2", "items": ["task.d2"], "posed": "step_supplied"}}}),
     );
     stop(
         &e,
@@ -1122,7 +1122,7 @@ fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_wh
     turn(
         &e,
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d2", "mark": "right"}], "help": "none", "confidence": "unsure"}],
-               "reply": {"task": {"ref": "task.d3", "items": ["task.d3"], "posed": "as_source"}}}),
+               "reply": {"explained": [], "task": {"ref": "task.d3", "items": ["task.d3"], "posed": "as_source"}}}),
     );
     stop(&e, "p3", "Right. Drill three.");
     let kept: String = record(&e)
@@ -1162,7 +1162,7 @@ fn what_the_window_chose_is_recorded_and_lines_the_learner_pasted_stay_their_wor
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Drill one: solve x + 1 = 3.");
 
@@ -1175,7 +1175,7 @@ fn what_the_window_chose_is_recorded_and_lines_the_learner_pasted_stay_their_wor
     turn(
         &e,
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
-               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
+               "reply": {"explained": [], "task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
     );
     stop(&e, "p2", "Right. Now drill two.");
     let chosen = |e: &TestEnvironment| -> (Option<String>, Option<String>) {
@@ -1245,7 +1245,7 @@ fn a_message_the_window_sent_with_nothing_chosen_has_no_choice_read_out_of_its_w
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Drill one: solve x + 1 = 3.");
 
@@ -1257,7 +1257,7 @@ fn a_message_the_window_sent_with_nothing_chosen_has_no_choice_read_out_of_its_w
     turn(
         &e,
         json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
-               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
+               "reply": {"explained": [], "task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
     );
     stop(&e, "p2", "Right. Now drill two.");
     let chosen = |e: &TestEnvironment| -> (Option<String>, Option<String>) {
@@ -1359,7 +1359,7 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     prompt(&e, "p1", "/magnesium:learn the first drill");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Drill one: solve x + 1 = 3.");
     prompt(&e, "p2", "x = 2");
@@ -1568,7 +1568,7 @@ fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was
     let window = Window { e: &e };
     let task = |n: usize| json!({"ref": format!("task.d{n}"), "items": [format!("task.d{n}")], "posed": "as_source"});
     window.said("p1", "/magnesium:learn the drills");
-    window.turn(json!({"message": "talk", "reply": {"task": task(1)}}));
+    window.turn(json!({"message": "talk", "reply": {"explained": [], "task": task(1)}}));
     window.replied("p1", "Drill one: solve x + 1 = 3.");
     for (at, (line, source, outcome)) in [
         ("", "open", "practised"),
@@ -1583,7 +1583,7 @@ fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was
         window.said(&id, &format!("x = 2{line}"));
         window.turn(json!({"message": "answer",
             "answers": [{"items": [{"item": format!("task.d{drill}"), "mark": "right"}], "help": "none"}],
-            "reply": {"task": task(drill + 1)}}));
+            "reply": {"explained": [], "task": task(drill + 1)}}));
         window.replied(&id, "Right. The next drill.");
         let (kept, counted, why) = last_answer(&e, &format!("task.d{drill}"));
         assert_eq!(
@@ -1624,7 +1624,7 @@ fn an_engine_that_replies_before_it_records_is_given_a_sittings_facts_with_its_f
         "a folder with a course map and no lesson yet: {opening}"
     );
     let first = window.turn(
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     assert!(
         lines_of(&first["state"])
@@ -1821,7 +1821,7 @@ fn a_re_check_on_the_last_day_is_a_check_for_the_window_and_a_right_answer_is_pr
 
     window.said("p2", "ask me that drill again");
     let asked = window.turn(
-        json!({"message": "talk", "target": "m", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "target": "m", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     window.replied("p2", "Drill one again: solve x + 1 = 3.");
     assert!(
@@ -1889,7 +1889,7 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
         "claude",
         "bus",
         "turn",
-        json!({"message": "talk", "reply": {"task": {"ref": "t1", "items": ["outline.surplus", "outline.loss"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "t1", "items": ["outline.surplus", "outline.loss"], "posed": "as_source"}}}),
     );
     let state = lines_of(&opened["state"]);
     let ask = state
@@ -1961,7 +1961,7 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
         "turn",
         json!({"message": "answer",
                "answers": [{"items": [{"item": "outline.surplus", "mark": "right"}, {"item": "outline.loss", "mark": "blank"}], "help": "none"}],
-               "reply": {"task": {"ref": "t2", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+               "reply": {"explained": [], "task": {"ref": "t2", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
     );
     assert!(
         answered["items"]["outline.ceiling"]
@@ -2071,7 +2071,7 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
         "claude",
         "bus",
         "turn",
-        json!({"message": "talk", "reply": {"task": {"ref": "o1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "o1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
     );
     assert_eq!(posed["turn"], opened["turn"], "{posed}");
     assert_eq!(posed["written"]["task"], rent, "{posed}");
@@ -2165,7 +2165,7 @@ fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
     prompt(&e, "p1", "/magnesium:learn the midterm");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "c1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "c1", "items": ["outline.ceiling"], "posed": "new_setting"}}}),
     );
     stop(
         &e,

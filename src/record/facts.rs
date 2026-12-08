@@ -748,7 +748,12 @@ pub(crate) fn result(
         }
     }
     if let Some(reply) = &request.reply {
-        for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
+        for list in [
+            reply.explained.as_deref().unwrap_or_default(),
+            &reply.hinted,
+            &reply.worked,
+            &reply.read,
+        ] {
             named.extend(list.iter().cloned());
         }
         if let Some(task) = &reply.task {

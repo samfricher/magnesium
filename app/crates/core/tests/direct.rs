@@ -1373,7 +1373,7 @@ fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
     let mut turn = json!({"message": "answer", "answers": [{"help": "none", "items": [
         {"item": first, "mark": "right"}, {"item": second, "mark": "right"}]}]});
     if let Some((task, carried)) = next {
-        turn["reply"] = json!({"task": {"ref": task, "items": ["product-rule", carried], "posed": "new_setting"}});
+        turn["reply"] = json!({"explained": [], "task": {"ref": task, "items": ["product-rule", carried], "posed": "new_setting"}});
     }
     turn
 }

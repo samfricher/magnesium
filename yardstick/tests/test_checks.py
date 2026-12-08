@@ -230,7 +230,7 @@ class TurnRequest(unittest.TestCase):
         self.assertEqual(request["message"], "answer")
         self.assertEqual(request["answers"], [{"items": [{"item": "variance-shortcut", "mark": "blank"}], "help": "hint", "source": "closed",
                                                "confidence": "unsure"}])
-        self.assertEqual(request["reply"]["task"], {"ref": "t3", "items": ["linear-change"], "posed": "as_source"})
+        self.assertEqual(request["reply"], {"explained": [], "task": {"ref": "t3", "items": ["linear-change"], "posed": "as_source"}})
 
     def test_a_question_with_no_task_is_talk_with_no_reply_record(self):
         request = adapter.turn_request({"learner": "Why doesn't the 32 matter?", "tutor": "It shifts."}, None, 6, "Variance")

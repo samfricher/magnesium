@@ -669,6 +669,7 @@ def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
         reply["explained"] = [item_of(label) for label in step["explains"]]
     if step.get("task"):
         label = ((following or {}).get("attempt") or {}).get("label") or goal
+        reply.setdefault("explained", [])
         reply["task"] = {"ref": f"t{n}", "items": [item_of(label)], "posed": step.get("posed", "as_source")}
     if reply:
         request["reply"] = reply

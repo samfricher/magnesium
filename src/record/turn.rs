@@ -288,9 +288,11 @@ pub(crate) struct ItemMark {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplyRecord {
-    #[serde(default)]
-    #[schemars(description = "Items explained.")]
-    pub(crate) explained: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Items this reply explains, shows or works through for the learner, method included. Required with task: list what the reply taught before setting it, or [] when the task is asked cold. An item taught here is practice today, not a pass."
+    )]
+    pub(crate) explained: Option<Vec<String>>,
     #[serde(default)]
     #[schemars(description = "Items hinted.")]
     pub(crate) hinted: Vec<String>,
@@ -868,6 +870,8 @@ fn question_of(answer: &AnswerRecord) -> Option<&str> {
         .filter(|r| !r.is_empty())
 }
 
+pub(crate) const EXPLAINED_FIRST: &str = "turn: the reply sets a task, so say what it explained first: list the items it explained or showed in reply.explained, or send an empty list when the task is asked cold.";
+
 pub(super) const NAME_ITEMS: &str = "turn: an answer names each item it used, with its mark: a course map item id, or with no course map yet a short id of your own for the idea, such as variance-definition. Send this turn again with them: an answer sent as talk is not recorded.";
 
 pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Result<(), String> {
@@ -876,7 +880,12 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         named.extend(answer.items.iter().map(|i| i.item.as_str()));
     }
     if let Some(reply) = &request.reply {
-        for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
+        for list in [
+            reply.explained.as_deref().unwrap_or_default(),
+            &reply.hinted,
+            &reply.worked,
+            &reply.read,
+        ] {
             named.extend(list.iter().map(String::as_str));
         }
         if let Some(task) = &reply.task {
@@ -1054,6 +1063,12 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
         if answer.items.len() > 40 {
             return Err("turn: an answer names at most 40 items".into());
         }
+    }
+    if let Some(reply) = &request.reply
+        && reply.task.is_some()
+        && reply.explained.is_none()
+    {
+        return Err(EXPLAINED_FIRST.into());
     }
     if let Some(task) = request.reply.as_ref().and_then(|r| r.task.as_ref()) {
         if task.items.is_empty() {
@@ -1647,10 +1662,10 @@ fn write_reply(
     warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     for (how, items) in [
-        ("explained", &reply.explained),
-        ("hinted", &reply.hinted),
-        ("worked", &reply.worked),
-        ("read", &reply.read),
+        ("explained", reply.explained.as_deref().unwrap_or_default()),
+        ("hinted", reply.hinted.as_slice()),
+        ("worked", reply.worked.as_slice()),
+        ("read", reply.read.as_slice()),
     ] {
         for item in items {
             tx.execute(

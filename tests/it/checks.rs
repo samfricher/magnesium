@@ -91,7 +91,7 @@ fn a_check_written_with_a_task_gives_a_verdict_on_the_answer_and_never_changes_t
     prompt(&e, "p1", "/magnesium:learn expanding brackets");
     let broken = refused(
         &e,
-        json!({"message": "talk", "reply": {"task": task("expand.q1", "Expand (x+1)^2.", "(x+1")}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": task("expand.q1", "Expand (x+1)^2.", "(x+1")}}),
     );
     assert!(
         broken.contains("the check on task expand.q1 was refused")
@@ -103,7 +103,7 @@ fn a_check_written_with_a_task_gives_a_verdict_on_the_answer_and_never_changes_t
     assert_eq!(count(&e, "SELECT count(*) FROM turns"), 0);
     let both = refused(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "expand.q1", "items": ["mean"], "posed": "as_source", "check_expr": "1", "check_script": "expected = '1'"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "expand.q1", "items": ["mean"], "posed": "as_source", "check_expr": "1", "check_script": "expected = '1'"}}}),
     );
     assert!(
         both.contains("check_expr or check_script, not both"),
@@ -139,7 +139,7 @@ fn a_check_written_with_a_task_gives_a_verdict_on_the_answer_and_never_changes_t
     let passed = turn(
         &e,
         json!({"message": "answer", "answers": [answer("right", Some("x^2+2x+1"))],
-               "reply": {"task": task("half.q1", "What is 3/6 in lowest terms?", "Rational(1, 2)")}}),
+               "reply": {"explained": [], "task": task("half.q1", "What is 3/6 in lowest terms?", "Rational(1, 2)")}}),
     );
     assert_eq!(passed["checked"][0]["symbolic_verdict"], "pass", "{passed}");
     assert_eq!(passed["checked"][0]["expected"], "(x + 1)**2", "{passed}");
@@ -152,7 +152,7 @@ fn a_check_written_with_a_task_gives_a_verdict_on_the_answer_and_never_changes_t
     let clashed = turn(
         &e,
         json!({"message": "answer", "answers": [answer("right", Some("2/5"))],
-               "reply": {"task": task("cutoff.q1", "Give the mean of 1, 2 and 4 to two places.", "Rational(7, 3)")}}),
+               "reply": {"explained": [], "task": task("cutoff.q1", "Give the mean of 1, 2 and 4 to two places.", "Rational(7, 3)")}}),
     );
     assert_eq!(
         clashed["checked"][0]["symbolic_verdict"], "fail",
@@ -210,7 +210,7 @@ fn a_check_written_with_a_task_gives_a_verdict_on_the_answer_and_never_changes_t
     let prose = turn(
         &e,
         json!({"message": "answer", "answers": [answer("partly", Some("a bit over two"))],
-               "reply": {"task": task("cutoff.q2", "Give the mean of 1, 2 and 4 to two places.", "Rational(7, 3)")}}),
+               "reply": {"explained": [], "task": task("cutoff.q2", "Give the mean of 1, 2 and 4 to two places.", "Rational(7, 3)")}}),
     );
     assert_eq!(prose["checked"][0]["symbolic_verdict"], "error", "{prose}");
     assert!(
@@ -432,7 +432,7 @@ fn a_marked_paper_goes_to_the_second_marker_and_ordinary_turns_never_do() {
         &e,
         json!({"message": "talk", "opening": [first,
             {"ref": "m2", "items": ["median"], "text": "Say why the median resists outliers.", "key": "TUTOR-KEY-TWO: it depends on rank, not size."}],
-            "reply": {"task": {"ref": "mock", "items": ["mean", "median"], "posed": "new_setting"}}}),
+            "reply": {"explained": [], "task": {"ref": "mock", "items": ["mean", "median"], "posed": "new_setting"}}}),
     );
     assert!(opened.get("second_marker").is_none(), "{opened}");
     stop(&e, "p1", "TUTOR-POSED-THE-PAPER. Q m1 and Q m2.");
@@ -510,7 +510,7 @@ fn a_paper_posed_as_one_task_gives_the_second_marker_the_whole_task_for_each_que
     let whole = "Q1. Find the mean of 1 and 0. Q2. Say why the median resists outliers.";
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "mock", "items": ["mean", "median"],
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "mock", "items": ["mean", "median"],
             "posed": "new_setting", "text": whole}}}),
     );
     stop(&e, "p1", "TUTOR-POSED-THE-PAPER.");
@@ -556,7 +556,7 @@ fn two_opening_checks_answered_in_one_message_are_not_a_paper() {
         json!({"message": "talk", "opening": [
             {"ref": "c1", "items": ["mean"], "text": "Find the mean of 1 and 0.", "key": "1/2."},
             {"ref": "c2", "items": ["median"], "text": "Find the median of 1, 2 and 9.", "key": "2."}],
-            "reply": {"task": {"ref": "c1", "items": ["mean"], "posed": "as_source"}}}),
+            "reply": {"explained": [], "task": {"ref": "c1", "items": ["mean"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "First check: find the mean of 1 and 0.");
     prompt(&e, "p2", "c1: 0.5, and the median of 1, 2 and 9 is 2");
@@ -644,7 +644,7 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
     prompt(&e, "p1", "/magnesium:learn means");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Find the mean of 1 and 0.");
     {
@@ -664,7 +664,7 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
     }
     turn(
         &e,
-        json!({"message": "answer", "answers": [answer("right", None)], "reply": {"task": next}}),
+        json!({"message": "answer", "answers": [answer("right", None)], "reply": {"explained": [], "task": next}}),
     );
     let db = record(&e);
     let (version, turns, tasks, words, old): (String, i64, i64, i64, i64) = db

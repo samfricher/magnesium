@@ -317,7 +317,7 @@ impl StateMachineTest for Record {
                 written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "talk", "reply": {"task": {"ref": format!("k{n}"), "items": [ITEMS[item]], "posed": posed}}}),
+                    &json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("k{n}"), "items": [ITEMS[item]], "posed": posed}}}),
                     false,
                     at,
                 );

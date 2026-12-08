@@ -415,7 +415,9 @@ def block(**record):
         request["message"] = "question"
         request["reply"] = {"hinted": open_items(skill)}
     if record.get("task"):
-        request.setdefault("reply", {})["task"] = task_of(record["task"], skill)
+        reply = request.setdefault("reply", {})
+        reply.setdefault("explained", [])
+        reply["task"] = task_of(record["task"], skill)
     if record.get("sitting_ends"):
         request["end_sitting"] = True
     just_posed[0] = record.get("task")
@@ -444,7 +446,7 @@ def reply_for(learner, state):
             return "I cannot.", False
         if "BADBLOCK" in last_learner[0]:
             return fence({"message": "talk"}).strip(), False
-        return json.dumps({"message": "talk", "reply": {"task": task_of(FIRST)}}), False
+        return json.dumps({"message": "talk", "reply": {"explained": [], "task": task_of(FIRST)}}), False
     last_learner[0] = learner
     if learner.startswith("<agent-message"):
         return "Your plan is ready. How many hours a day can you study?", False
@@ -481,11 +483,11 @@ def reply_for(learner, state):
         return "I am building your plan for the midterm now. Meanwhile: " + FIRST + fence({
             "message": "talk",
             "plan": {"target": "midterm-1", "brief": "Midterm 1 on Monday, 50 minutes, no aids. Hours: none given."},
-            "reply": {"task": task_of(FIRST)}}), False
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
     if "BADBLOCK" in learner:
         return "A reply with a block the record refuses." + fence({
             "message": "talk", "plan": {"target": "Not A Slug", "brief": "x"},
-            "reply": {"task": task_of(FIRST)}}), False
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
     if "change the plan" in lower:
         said = change_plan()
         if said is None:

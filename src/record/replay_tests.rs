@@ -144,7 +144,7 @@ fn learner(seed: u64, fixed: bool, checks_a_day: usize) -> Run {
             say(
                 &mut conn,
                 n,
-                json!({"message": "talk", "reply": {"task": {"ref": format!("k{n}"), "items": [item], "posed": if new_setting { "new_setting" } else { "as_source" }}}}),
+                json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("k{n}"), "items": [item], "posed": if new_setting { "new_setting" } else { "as_source" }}}}),
                 when,
             );
             n += 1;

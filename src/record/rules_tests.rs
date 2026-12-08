@@ -458,3 +458,77 @@ fn outside_the_window_an_answer_that_does_not_say_its_source_is_practice() {
     );
     assert_eq!(outcome_of(&test, 0, "w"), "test");
 }
+
+fn right_closed(item: &str) -> Value {
+    json!({"message": "answer", "answers": [{"items": [closed(item, "right")], "help": "none", "source": "closed"}]})
+}
+
+#[test]
+fn a_reply_that_sets_a_task_says_what_it_explained() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    let refused = sent_in(
+        &mut conn,
+        lesson,
+        1,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["x"], "posed": "as_source"}}}),
+        noon(),
+    )
+    .err()
+    .expect("a task with no word on what the reply explained");
+    assert_eq!(refused, turn::EXPLAINED_FIRST);
+    let tasks: i64 = conn
+        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tasks, 0);
+    assert!(
+        sent_in(
+            &mut conn,
+            lesson,
+            2,
+            json!({"message": "explain", "reply": {"explained": ["x"]}}),
+            noon()
+        )
+        .is_ok(),
+        "a reply that sets no task need not say"
+    );
+}
+
+#[test]
+fn a_task_asked_cold_still_passes_and_one_taught_in_the_same_reply_is_practice() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["a"], "as_source"),
+        noon(),
+    );
+    let later = said_in(&mut conn, lesson, 2, right_closed("a"), noon() + DAY);
+    assert_eq!(outcome_of(&later, 0, "a"), "pass");
+
+    said_in(
+        &mut conn,
+        lesson,
+        3,
+        pose("d2", &["b"], "as_source"),
+        noon(),
+    );
+    let same_day = said_in(&mut conn, lesson, 4, right_closed("b"), noon() + MINUTE);
+    assert_eq!(outcome_of(&same_day, 0, "b"), "pass");
+    assert_eq!(
+        same_day.answers[0].marks[0].2.why,
+        "from a blank page, never shown or asked before"
+    );
+
+    said_in(
+        &mut conn,
+        lesson,
+        5,
+        json!({"message": "talk", "reply": {"explained": ["c"], "task": {"ref": "d3", "items": ["c"], "posed": "as_source"}}}),
+        noon() + 2 * MINUTE,
+    );
+    let taught = said_in(&mut conn, lesson, 6, right_closed("c"), noon() + 3 * MINUTE);
+    assert_eq!(outcome_of(&taught, 0, "c"), "practised");
+}

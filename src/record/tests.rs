@@ -105,7 +105,7 @@ fn a_right_answer_on_a_later_day_is_a_pass_in_the_same_turn() {
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a", "b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a", "b"], "posed": "as_source"}}}),
         noon() + DAY,
     );
     let answered = say(
@@ -134,7 +134,7 @@ fn help_a_supplied_step_or_an_open_source_is_never_a_pass() {
     say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
         noon(),
     );
     let stepped = say(&mut conn, 2, right("a"), noon() + DAY);
@@ -142,7 +142,7 @@ fn help_a_supplied_step_or_an_open_source_is_never_a_pass() {
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["b"], "posed": "as_source"}}}),
         noon() + 2 * DAY,
     );
     let helped = say(
@@ -155,7 +155,7 @@ fn help_a_supplied_step_or_an_open_source_is_never_a_pass() {
     say(
         &mut conn,
         5,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["c"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["c"], "posed": "as_source"}}}),
         noon() + 4 * DAY,
     );
     let open = say(
@@ -512,20 +512,20 @@ fn a_task_says_whether_its_key_was_computed_or_written() {
     let verified = say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_0000000000000001"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_0000000000000001"}}}),
         noon(),
     );
     assert!(verified.warnings.is_empty(), "{:?}", verified.warnings);
     say(
         &mut conn,
         2,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "written"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "written"}}}),
         noon() + MINUTE,
     );
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["a"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     let keys: Vec<Option<String>> = conn
@@ -562,7 +562,7 @@ fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_w
     let missing = say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
         noon(),
     );
     assert!(
@@ -576,7 +576,7 @@ fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_w
     let forged = say(
         &mut conn,
         2,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_forged"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_forged"}}}),
         noon() + MINUTE,
     );
     assert!(
@@ -590,7 +590,7 @@ fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_w
     let future = say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_future0000000001"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_future0000000001"}}}),
         noon() + 2 * MINUTE,
     );
     assert!(
@@ -720,7 +720,7 @@ pub(super) fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, p
     say(
         conn,
         *n,
-        json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": posed}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("p{n}"), "items": [item], "posed": posed}}}),
         at,
     );
     *n += 1;
@@ -772,7 +772,7 @@ fn a_due_item_answered_inside_a_larger_task_earns_its_pass_with_no_question_of_i
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
         noon() + DAY,
     );
     say(
@@ -942,14 +942,14 @@ fn an_opening_task_written_this_sitting_gives_its_words_and_key_back_when_it_is_
         kept.contains("Due to ask on its own with no task written: y"),
         "{kept}"
     );
-    let posing = json!({"message": "talk", "reply": {"task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
+    let posing = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
     let posed = say(&mut conn, 6, posing.clone(), later + MINUTE);
     let request: TurnRequest = serde_json::from_value(posing).unwrap();
     let result = super::facts::result(&conn, None, &posed, &request, later + MINUTE);
     let written = &result["written"];
     assert_eq!(written["task"], "Find E(X) for the new die.", "{result}");
     assert_eq!(written["key"], "E(X) = 3.5", "{result}");
-    let other = json!({"message": "talk", "reply": {"task": {"ref": "d9", "items": ["y"], "posed": "as_source"}}});
+    let other = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d9", "items": ["y"], "posed": "as_source"}}});
     let set = say(&mut conn, 7, other.clone(), later + 2 * MINUTE);
     let request: TurnRequest = serde_json::from_value(other).unwrap();
     let result = super::facts::result(&conn, None, &set, &request, later + 2 * MINUTE);
@@ -969,7 +969,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["b"], "posed": "as_source"}}}),
         noon() + DAY + 10 * MINUTE,
     );
     n += 1;
@@ -1135,7 +1135,7 @@ fn ask_again(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
     say(
         conn,
         *n,
-        json!({"message": "talk", "reply": {"task": {"ref": format!("c{n}"), "items": [item], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("c{n}"), "items": [item], "posed": "as_source"}}}),
         at,
     );
 }
@@ -1665,7 +1665,7 @@ fn a_right_answer_the_learner_was_unsure_of_comes_due_sooner_than_a_sure_one() {
         say(
             &mut conn,
             n,
-            json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
+            json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
             noon(),
         );
         n += 1;
@@ -2036,7 +2036,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
 }
 
 fn task_only(item: &str, task: &str) -> Value {
-    json!({"message": "talk", "reply": {"task": {"ref": task, "items": [item], "posed": "as_source"}}})
+    json!({"message": "talk", "reply": {"explained": [], "task": {"ref": task, "items": [item], "posed": "as_source"}}})
 }
 
 fn tasks_in(conn: &Connection) -> i64 {
@@ -2051,7 +2051,7 @@ fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_
     say(
         &mut conn,
         2,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     let answered = say(&mut conn, 3, right("a"), noon() + 5 * MINUTE);
@@ -2071,7 +2071,7 @@ fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_
     say(
         &mut conn,
         5,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
         noon() + 7 * MINUTE,
     );
     assert_eq!(tasks_in(&conn), 3, "posed another way, it is a new task");
@@ -2084,7 +2084,7 @@ fn a_task_sent_again_with_one_more_item_keeps_its_row_and_gains_the_item() {
     say(
         &mut conn,
         2,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a", "b"], "posed": "as_source"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a", "b"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     assert_eq!(tasks_in(&conn), 1);
@@ -2456,7 +2456,7 @@ fn an_open_task_line_cut_short_in_the_notice_says_so_and_a_short_one_does_not() 
     say(
         &mut conn,
         2,
-        json!({"message": "talk", "reply": {"task": {"ref": "big", "items": items, "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "big", "items": items, "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     let long = super::facts::turn_facts(&conn, None, "claude:lesson", noon() + 3 * MINUTE, false);
@@ -2844,7 +2844,7 @@ fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() 
     say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
         noon(),
     );
     assert_eq!(

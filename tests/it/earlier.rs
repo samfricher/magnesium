@@ -538,7 +538,7 @@ fn the_plan_checks_an_item_worked_on_earlier_before_it_teaches_it_and_stops_once
         "claude",
         "new",
         "turn",
-        json!({"message": "talk", "target": "m", "reply": {"task": {"ref": "task.d1", "items": ["outline.se"], "posed": "as_source"}}}),
+        json!({"message": "talk", "target": "m", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["outline.se"], "posed": "as_source"}}}),
     );
     replied(
         &e,
