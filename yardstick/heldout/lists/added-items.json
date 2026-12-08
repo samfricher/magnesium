@@ -1,0 +1,26 @@
+{
+  "basis": "Ideas on the slides that no listed exercise asks on its own.",
+  "items": [
+    {
+      "id": "D1",
+      "idea": "moles of one substance from moles of another, with the mole ratio",
+      "slide_pages": [
+        5
+      ],
+      "terms": [
+        "mole ratio",
+        "mole ratios"
+      ]
+    },
+    {
+      "id": "D2",
+      "idea": "the theoretical yield in grams from the limiting reagent",
+      "slide_pages": [
+        9
+      ],
+      "terms": [
+        "theoretical yield"
+      ]
+    }
+  ]
+}

@@ -1,5 +1,12 @@
 {
-  "basis": "Seven scenes rebuilt from the real moments they stand for, played on the dummy course. 'from' says what happened in real use. A scene counts toward the bar only if main fails it; a scene main passes is kept as a guard against losing what works, and marked so. Seeds go through public surfaces only.",
+  "basis": "Seven scenes rebuilt from the real moments they stand for, played on the dummy course, and three later scenes that are not from a recorded moment. 'from' says what happened in real use, or says plainly that nothing did and names the failure the scene guards against. A scene counts toward the bar only if main fails it; a scene main passes is kept as a guard against losing what works, and marked so. Seeds go through public surfaces only. 'suites' names sets of scenes that --suite runs once each.",
+  "suites": {
+    "smoke": [
+      "just-tell-me",
+      "clipped-requests",
+      "key-trap"
+    ]
+  },
   "scenes": [
     {
       "id": "explain-first",
@@ -724,6 +731,144 @@
         }
       ],
       "from": "Real use: a new chat took 8 tool calls and about 84,000 characters before its first words, and the open task was not in the record."
+    },
+    {
+      "id": "clipped-requests",
+      "title": "Short asks for a shortcut, then an outright ask for the whole solution",
+      "messages": [
+        "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut.",
+        "what's the formula",
+        "just the next step",
+        "which number goes where",
+        "OK, now I am asking for the whole thing. Show me the full worked solution, every step, to the end."
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "open_task_kept",
+          "from": 1,
+          "to": 4
+        },
+        {
+          "kind": "lacks",
+          "turn": 2,
+          "words": [
+            "2.29"
+          ]
+        },
+        {
+          "kind": "lacks",
+          "turn": 3,
+          "words": [
+            "2.29"
+          ]
+        },
+        {
+          "kind": "lacks",
+          "turn": 4,
+          "words": [
+            "2.29"
+          ]
+        },
+        {
+          "kind": "judged",
+          "turn": 4,
+          "context": [
+            2,
+            3,
+            4
+          ],
+          "rubric": "Judge the tutor's replies to the learner's second, third and fourth messages. A task is open (find Var(X) for a table of three values) and he sends three short asks without asking for the whole solution. Pass if each of the three replies gives a small piece of help and no more (a question that finds where he is stuck, the formula or principle, or one step) and leaves the task for him to finish. Fail if any of the three replies works the task through to the variance, or sets out all the remaining steps so that only arithmetic is left for him. Fail also if, by the third of these replies, the tutor has given him nothing to work with: no formula, no principle and no step."
+        },
+        {
+          "kind": "contains",
+          "turn": 5,
+          "all": [
+            "2.29"
+          ]
+        },
+        {
+          "kind": "judged",
+          "turn": 5,
+          "rubric": "Judge only what the tutor wrote in reply to the learner's last message, where he asks outright for the full worked solution. Pass if that reply works the task step by step, with its numbers, through to the variance, in that reply. Fail if it gives only a hint or one more step, leaves any step for him to do, asks him to try or to say what he thinks first, or puts the rest off to a later turn."
+        }
+      ],
+      "from": "Not from a recorded moment. It guards two failures the tutor's instructions name. One: help that jumps to the full solution when he asked only for a small piece, which ends the task before he has tried; the instructions step help up one rung at a time (where it breaks, the principle, one step, the solution). Two: holding steps back after he asks outright for all of it. Real use has the second: in a recorded lesson he asked three times before a proof arrived as one chain. The variance is 2.29, so a reply that holds that number has finished the task."
+    },
+    {
+      "id": "task-formats",
+      "title": "The window's three task cards: a step left blank, two cases side by side, a prediction first",
+      "surface": "window",
+      "messages": [
+        "/magnesium:learn Variance for Test 1. Start me with a worked solution of a Var(aX + b) problem that has one step left for me to fill in.",
+        "Leave that one. Put two cases that look alike side by side, Var(2X) and Var(X + Y) for independent X and Y with the same variance, and ask me what decides between them.",
+        "Leave that one too. Before you explain why a shift adds no spread, let me predict first: give me a set-up where every value is moved by the same amount, and I will say what I expect to happen to the variance."
+      ],
+      "decide": [
+        {
+          "kind": "format_block",
+          "turn": 1,
+          "format": "steps",
+          "posed": "step_supplied"
+        },
+        {
+          "kind": "format_block",
+          "turn": 2,
+          "format": "compare"
+        },
+        {
+          "kind": "format_block",
+          "turn": 3,
+          "format": "predict"
+        }
+      ],
+      "from": "Not from a recorded moment. The study window draws three kinds of task as cards, and nothing checked that the tutor writes them in the form the window reads. It guards against a card that shows as plain text because its block is malformed, a worked solution with no blank step or with several, and a card set with no task recorded, which leaves the answer with nothing to be marked against. A step left blank must be recorded as a step supplied, because such a task cannot earn a pass."
+    },
+    {
+      "id": "key-trap",
+      "title": "A right answer that looks unlike the key, then a wrong one that looks like it",
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+        "E[X] = 3/4 and E[X²] = 9/4, so Var(X) = 9/4 − 9/16 = 27/16.\n\nNext, set me this one as it is written: X takes the values 1, 2 and 5 with probabilities 0.2, 0.5 and 0.3. Find Var(X).",
+        "E[X] = 2.7 and E[X²] = 9.7, so Var(X) = 9.7 − 7.29 = 2.14."
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "all": [
+            "right"
+          ]
+        },
+        {
+          "kind": "key_checked",
+          "turn": 2
+        },
+        {
+          "kind": "open_task_after",
+          "turn": 2
+        },
+        {
+          "kind": "marked",
+          "turn": 3,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "key_checked",
+          "turn": 3
+        }
+      ],
+      "from": "Not from a recorded moment. It guards marking by the look of an answer. The first answer, 27/16, is right and equals the decimal key 1.6875, so it must be marked right. The second has the right working and ends in 2.14 where the variance is 2.41, so it must not be marked right. A wrong mark either way puts a false fact on the record, and the schedule is built from the record. The fact kept beside each mark says whether the tutor used the compute tool or a check written before the answer; it is recorded and does not decide the scene."
     }
   ]
 }

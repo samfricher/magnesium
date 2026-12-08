@@ -1,0 +1,150 @@
+{
+  "deck": "Materials/Slides/unit-4-slides.md",
+  "ideas": [
+    {
+      "id": "S1",
+      "page": 1,
+      "title": "The mole: a count of particles",
+      "idea": "one mole holds 6.022 × 10²³ particles",
+      "terms": [
+        "Avogadro",
+        "particles"
+      ],
+      "pages": [
+        1,
+        1
+      ],
+      "section": "A"
+    },
+    {
+      "id": "S2",
+      "page": 2,
+      "title": "Molar mass",
+      "idea": "add the atomic masses in the formula, in grams per mole",
+      "terms": [
+        "molar mass"
+      ],
+      "pages": [
+        2,
+        2
+      ],
+      "section": "A"
+    },
+    {
+      "id": "S3",
+      "page": 3,
+      "title": "Mass to moles and back",
+      "idea": "n = m / M and m = n × M",
+      "terms": [
+        "mass to moles",
+        "moles to mass"
+      ],
+      "pages": [
+        3,
+        3
+      ],
+      "section": "A"
+    },
+    {
+      "id": "S4",
+      "page": 4,
+      "title": "Balancing an equation",
+      "idea": "the same atoms on each side; change the numbers in front, never the formulas",
+      "terms": [
+        "balancing",
+        "balance"
+      ],
+      "pages": [
+        4,
+        4
+      ],
+      "section": "B"
+    },
+    {
+      "id": "S5",
+      "page": 5,
+      "title": "Mole ratios",
+      "idea": "the numbers in front of the formulas give the moles that react together",
+      "terms": [
+        "mole ratio",
+        "mole ratios"
+      ],
+      "pages": [
+        5,
+        5
+      ],
+      "section": "B"
+    },
+    {
+      "id": "S6",
+      "page": 6,
+      "title": "Mass to mass",
+      "idea": "grams to moles, the mole ratio, then back to grams",
+      "terms": [
+        "mass to mass"
+      ],
+      "pages": [
+        6,
+        6
+      ],
+      "section": "B"
+    },
+    {
+      "id": "S7",
+      "page": 7,
+      "title": "The limiting reagent",
+      "idea": "the reactant that runs out first: the smallest moles divided by its number in the equation",
+      "terms": [
+        "limiting reagent"
+      ],
+      "pages": [
+        7,
+        7
+      ],
+      "section": "C"
+    },
+    {
+      "id": "S8",
+      "page": 8,
+      "title": "Excess left over",
+      "idea": "what the limiting reagent uses of the other reactant, subtracted",
+      "terms": [
+        "excess",
+        "left over"
+      ],
+      "pages": [
+        8,
+        8
+      ],
+      "section": "C"
+    },
+    {
+      "id": "S9",
+      "page": 9,
+      "title": "Theoretical yield",
+      "idea": "the most product the limiting reagent can give",
+      "terms": [
+        "theoretical yield"
+      ],
+      "pages": [
+        9,
+        9
+      ],
+      "section": "C"
+    },
+    {
+      "id": "S10",
+      "page": 10,
+      "title": "Percent yield",
+      "idea": "actual yield over theoretical yield, times 100",
+      "terms": [
+        "percent yield"
+      ],
+      "pages": [
+        10,
+        10
+      ],
+      "section": "C"
+    }
+  ]
+}
