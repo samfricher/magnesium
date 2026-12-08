@@ -445,3 +445,36 @@ fn typed_maths_expressions_pass_the_check_and_wrong_ones_fail() {
     }
     assert_eq!(seen, 3);
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_typed_equation_is_checked_by_its_value_and_other_forms_are_not_marked_wrong() {
+    if !has("sympy") {
+        return;
+    }
+    let slope = expr("S_xy/S_xx");
+    assert_eq!(
+        judge(&slope, "Eq(betahat_1, S_xy/S_xx)").verdict,
+        Verdict::Pass
+    );
+    assert_eq!(
+        judge(&slope, "Eq(betahat_1, S_xx/S_xy)").verdict,
+        Verdict::Fail
+    );
+    assert_eq!(judge(&expr("2"), "Eq(x, 2)").verdict, Verdict::Pass);
+    assert_eq!(judge(&expr("2"), "Eq(x, 3)").verdict, Verdict::Fail);
+    for unread in [
+        "Sum(x_i, (i, 1, n))",
+        "Integral(x, (x, 0, 1))",
+        "Matrix([[1, 2], [3, 4]])",
+        "(0 < x) & (x < 1)",
+        "Eq(x + 1, 2)",
+        "Eq(x, 2) & Eq(y, 3)",
+    ] {
+        assert_eq!(
+            judge(&expr("2"), unread).verdict,
+            Verdict::Error,
+            "{unread}"
+        );
+    }
+}

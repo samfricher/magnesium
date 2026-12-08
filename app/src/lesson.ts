@@ -425,6 +425,8 @@ export function sourceOf(task: { check?: boolean } | null, peeked: boolean): Sou
   return peeked ? "peeked" : "closed";
 }
 
+const EXPR_BYTES = 400;
+
 export function sentWords(line: Line): { text: string; talk: boolean; signals?: Signals } {
   const typed = !bareLine(line.text);
   const talk = line.talk || line.quote !== null;
@@ -438,7 +440,7 @@ export function sentWords(line: Line): { text: string; talk: boolean; signals?: 
   const signals: Signals = {};
   if (line.confidence && answers) signals.confidence = line.confidence as Signals["confidence"];
   if (line.source && answers) signals.source = line.source;
-  if (line.expr && answers && line.files.length === 0) signals.expr = line.expr;
+  if (line.expr && answers && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
   return { text, talk, signals };
 }
 

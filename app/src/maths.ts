@@ -6,17 +6,18 @@ type Tok = {
   sp: boolean;
   at: number;
   end: number;
-  kind?: "letter" | "greek" | "upright";
+  kind?: "letter" | "greek" | "upright" | "sign";
   accent?: Accent;
+  loose?: boolean;
 };
 
 type N =
   | { t: "num"; v: string }
-  | { t: "sym"; v: string; kind: "letter" | "greek" | "upright"; accent?: Accent }
+  | { t: "sym"; v: string; kind: "letter" | "greek" | "upright" | "sign"; accent?: Accent }
   | { t: "inf" }
   | { t: "hole" }
   | { t: "neg"; a: N; pm?: boolean }
-  | { t: "add"; op: "+" | "-" | "pm"; a: N; b: N }
+  | { t: "add"; op: "+" | "-" | "pm" | "cup" | "cap"; a: N; b: N }
   | { t: "mul"; a: N; b: N; dot: boolean }
   | { t: "frac"; a: N; b: N }
   | { t: "pow"; a: N; b: N }
@@ -29,7 +30,7 @@ type N =
   | { t: "apply"; f: N; primes: number; args: N }
   | { t: "rel"; ops: string[]; parts: N[] }
   | { t: "big"; op: "sum" | "prod" | "int" | "lim"; v?: N; lo?: N; hi?: N; body: N }
-  | { t: "post"; op: "!" | "%" | "'"; a: N }
+  | { t: "post"; op: "!" | "%" | "'" | "°"; a: N }
   | { t: "given"; a: N; b: N }
   | { t: "binom"; a: N; b: N };
 
@@ -75,8 +76,10 @@ const SUBBED: Record<string, [string, string]> = { Sxx: ["S", "xx"], Sxy: ["S", 
 const ACCENTS: Accent[] = ["bar", "hat", "tilde", "dot", "vec"];
 const STOP = new Set([
   "am", "an", "as", "at", "be", "by", "do", "go", "he", "if", "in", "is", "it", "me", "my", "no", "of", "ok", "on", "or", "so", "up", "us", "we",
-  "hi", "ha", "oh", "ah", "um", "eh", "yo", "ya", "id", "that", "what", "chat", "OK", "NO", "YES", "IDK", "WHY", "HOW", "THE", "AND", "NOT",
+  "hi", "ha", "oh", "ah", "um", "eh", "yo", "ya", "id", "ie", "eg", "vs", "that", "what", "chat", "yes", "idk", "why", "how", "the", "and", "not",
+  "cm", "mm", "km", "kg", "ml", "hr", "ft", "lb", "oz",
 ]);
+const stopped = (word: string): boolean => STOP.has(word.toLowerCase());
 const MARKS: Record<string, Accent> = { "̄": "bar", "̅": "bar", "̂": "hat", "̃": "tilde", "̇": "dot", "⃗": "vec" };
 const SUPER: Record<string, string> = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁺": "+", "⁻": "-", "ⁿ": "n", "ⁱ": "i" };
 const SUBS: Record<string, string> = {
@@ -84,12 +87,21 @@ const SUBS: Record<string, string> = {
   "ₐ": "a", "ₑ": "e", "ₕ": "h", "ᵢ": "i", "ⱼ": "j", "ₖ": "k", "ₗ": "l", "ₘ": "m", "ₙ": "n", "ₒ": "o", "ₚ": "p", "ᵣ": "r", "ₛ": "s", "ₜ": "t", "ᵤ": "u", "ᵥ": "v", "ₓ": "x",
 };
 const UNI_OPS: Record<string, string> = { "−": "-", "–": "-", "×": "*", "·": "*", "⋅": "*", "÷": "/", "≤": "<=", "≥": ">=", "≠": "!=", "≈": "~~", "±": "+-", "→": "->", "∣": "|" };
+const SIGN_SYMS: Record<string, string> = {
+  "∅": "\\varnothing", "∂": "\\partial", "∇": "\\nabla", "∀": "\\forall", "∃": "\\exists", "∴": "\\therefore",
+  "ℝ": "\\mathbb{R}", "ℕ": "\\mathbb{N}", "ℤ": "\\mathbb{Z}", "ℚ": "\\mathbb{Q}",
+};
+const SIGN_RELS: Record<string, string> = { "∈": "\\in", "∉": "\\notin", "⊂": "\\subset", "∝": "\\propto", "⊥": "\\perp", "⇒": "\\Rightarrow", "⇔": "\\Leftrightarrow" };
+const SIGN_OPS = "∪∩°";
+const BINDS = new Set(["+", "-", "*", "/", "^", "=", "==", "<", ">", "<=", ">=", "!=", "~~", "~", "->", "+-", "∪", "∩", ...Object.keys(SIGN_RELS)]);
 const UNI_WORDS: Record<string, string> = { "√": "sqrt", "∑": "sum", "∏": "prod", "∫": "int", "∞": "inf" };
 const TWO = ["<=", ">=", "!=", "+-", "->", "~~", "**", "=="];
 const ONE = "+-*/^_=<>()[]{}|,;!~%'";
-const RELS: Record<string, string> = { "=": "=", "==": "=", "<": "<", ">": ">", "<=": "\\le", ">=": "\\ge", "!=": "\\ne", "~~": "\\approx", "~": "\\sim", "->": "\\to" };
+const RELS: Record<string, string> = { "=": "=", "==": "=", "<": "<", ">": ">", "<=": "\\le", ">=": "\\ge", "!=": "\\ne", "~~": "\\approx", "~": "\\sim", "->": "\\to", ...SIGN_RELS };
 const TAIL = /[.?:]+$/;
 const NEVER = new Set(["N/A", "n/a", "I/O", "24/7", "w/o", "and/or"]);
+const DATE = /^\d{1,4}\/\d{1,2}\/\d{2,4}$/;
+const INVERSE: Record<string, string> = { sin: "asin", cos: "acos", tan: "atan", sec: "asec", csc: "acsc", cot: "acot", sinh: "asinh", cosh: "acosh", tanh: "atanh" };
 
 function plainUnicode(word: string): string {
   let out = "";
@@ -107,10 +119,10 @@ function plainUnicode(word: string): string {
   return out;
 }
 
-function letters(run: string, at: number, sp: boolean): Tok[] | null {
+function letters(run: string, at: number, sp: boolean, alone: boolean): Tok[] | null {
   const one = (v: string, offset: number, tight: boolean, more: Partial<Tok> = {}): Tok => ({ k: "sym", v, kind: "letter", sp: tight ? false : sp, at: at + offset, end: at + offset + v.length, ...more });
   const whole = (more: Partial<Tok>): Tok[] => [{ k: "sym", v: run, sp, at, end: at + run.length, ...more } as Tok];
-  if (STOP.has(run)) return null;
+  if (stopped(run)) return null;
   if (KEYWORDS.has(run)) return whole({ k: "kw" });
   if (GREEK[run]) return whole({ kind: "greek" });
   if (FUNCS[run]) return whole({ k: "fn" });
@@ -127,7 +139,7 @@ function letters(run: string, at: number, sp: boolean): Tok[] | null {
     if (GREEK[stem]) return whole({ v: stem, kind: "greek", accent });
   }
   if (run.length === 1) return [one(run, 0, false)];
-  if (run.length === 2 || /^[A-Z]{3}$/.test(run)) return Array.from(run, (c, n) => one(c, n, n > 0));
+  if (run.length === 2 || /^[A-Z]{3}$/.test(run)) return Array.from(run, (c, n) => one(c, n, n > 0, alone ? { loose: true } : {}));
   return null;
 }
 
@@ -144,6 +156,7 @@ function wordTokens(word: string, at: number): Tok[] | null {
     const here = at + i;
     const number = /^(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+(?![\d.A-Za-z]))?/.exec(word.slice(i));
     if (number && !(c === "." && out.length > 0 && out[out.length - 1].k === "num")) {
+      if (/^0\d/.test(number[0])) return null;
       push({ k: "num", v: number[0], at: here, end: here + number[0].length });
       i += number[0].length;
       continue;
@@ -158,7 +171,7 @@ function wordTokens(word: string, at: number): Tok[] | null {
     }
     const run = /^[A-Za-z]+/.exec(word.slice(i));
     if (run) {
-      const found = letters(run[0], here, sp);
+      const found = letters(run[0], here, sp, run[0].length === word.length);
       if (!found) return null;
       out.push(...found);
       sp = false;
@@ -178,6 +191,16 @@ function wordTokens(word: string, at: number): Tok[] | null {
       i += 1;
       continue;
     }
+    if (SIGN_SYMS[c]) {
+      push({ k: "sym", v: c, kind: "sign", at: here, end: here + 1 });
+      i += 1;
+      continue;
+    }
+    if (SIGN_RELS[c] || SIGN_OPS.includes(c)) {
+      push({ k: "op", v: c, at: here, end: here + 1 });
+      i += 1;
+      continue;
+    }
     if (UNI_WORDS[c]) {
       const v = UNI_WORDS[c];
       push({ k: FUNCS[v] ? "fn" : "kw", v, at: here, end: here + 1 });
@@ -191,6 +214,7 @@ function wordTokens(word: string, at: number): Tok[] | null {
       continue;
     }
     if (ONE.includes(c)) {
+      if (c === "'" && /[A-Za-z]/.test(word[i + 1] ?? "")) return null;
       push({ k: "op", v: c, at: here, end: here + 1 });
       i += 1;
       continue;
@@ -215,7 +239,7 @@ function tokens(src: string): Tok[] {
       const tail = NEVER.has(word.replace(TAIL, "")) ? null : TAIL.exec(word);
       if (tail && tail.index > 0) word = word.slice(0, tail.index);
       const flat = plainUnicode(word);
-      const made = NEVER.has(word) ? null : wordTokens(flat, 0);
+      const made = NEVER.has(word) || DATE.test(word) ? null : wordTokens(flat, 0);
       if (!made) {
         text(at, at + found[0].length);
         continue;
@@ -230,6 +254,25 @@ function tokens(src: string): Tok[] {
     from = found.index + found[0].length;
   }
   plain(from, src.length);
+  return settled(out, src);
+}
+
+function settled(toks: Tok[], src: string): Tok[] {
+  const out: Tok[] = [];
+  const binds = (tok: Tok | undefined) => tok !== undefined && tok.k === "op" && BINDS.has(tok.v);
+  for (let i = 0; i < toks.length; i++) {
+    const tok = toks[i];
+    if (!tok.loose) {
+      out.push(tok);
+      continue;
+    }
+    let end = i;
+    while (toks[end + 1]?.loose && toks[end + 1].at === tok.at) end += 1;
+    const differential = tok.v === "d" && end === i + 1 && out.some((each) => each.k === "kw" && each.v === "int");
+    if (differential || binds(toks[i - 1]) || binds(toks[end + 1])) out.push(...toks.slice(i, end + 1));
+    else out.push({ k: "text", v: src.slice(tok.at, tok.end), sp: true, at: tok.at, end: tok.end });
+    i = end;
+  }
   return out;
 }
 
@@ -312,7 +355,7 @@ class Parser {
     while (this.tok?.k === "op" || this.is("pm", "kw")) {
       const tok = this.tok!;
       if (tight && tok.sp) break;
-      const op = tok.v === "+" ? "+" : tok.v === "-" ? "-" : tok.v === "+-" || tok.v === "pm" ? "pm" : null;
+      const op = tok.v === "+" ? "+" : tok.v === "-" ? "-" : tok.v === "+-" || tok.v === "pm" ? "pm" : tok.v === "∪" ? "cup" : tok.v === "∩" ? "cap" : null;
       if (!op) break;
       this.at += 1;
       a = { t: "add", op, a, b: this.mul(tight) };
@@ -371,9 +414,9 @@ class Parser {
       } else if (tok.k === "num" && !tok.sp && a.t === "sym" && a.kind !== "upright" && /^\d+$/.test(tok.v)) {
         this.at += 1;
         a = { t: "sub", a, b: { t: "num", v: tok.v } };
-      } else if (tok.k === "op" && (tok.v === "!" || tok.v === "%" || (tok.v === "'" && !tok.sp))) {
+      } else if (tok.k === "op" && (tok.v === "!" || tok.v === "%" || tok.v === "°" || (tok.v === "'" && !tok.sp))) {
         this.at += 1;
-        a = { t: "post", op: tok.v as "!" | "%" | "'", a };
+        a = { t: "post", op: tok.v as "!" | "%" | "'" | "°", a };
       } else break;
     }
     return a;
@@ -452,6 +495,9 @@ class Parser {
     if (tok.k === "sym") {
       if (this.differential()) return this.hole();
       const sym = this.symbol();
+      if (tok.kind === "sign" && (tok.v === "∂" || tok.v === "∇") && this.tok && !this.tok.sp && this.operand() && this.tok.k !== "op") {
+        return { t: "mul", a: sym, b: this.postfix(this.atom()), dot: false };
+      }
       let primes = 0;
       while (this.is("'") && !this.tok!.sp && this.toks[this.at + 1]?.v === "(") {
         primes += 1;
@@ -590,7 +636,7 @@ function tex(node: N): string {
     case "num":
       return texNum(node.v);
     case "sym": {
-      const base = node.kind === "greek" ? `\\${node.v}` : node.kind === "upright" ? `\\mathrm{${node.v}}` : node.v;
+      const base = node.kind === "greek" ? `\\${node.v}` : node.kind === "upright" ? `\\mathrm{${node.v}}` : node.kind === "sign" ? SIGN_SYMS[node.v] : node.v;
       return node.accent ? `\\${node.accent}{${base}}` : base;
     }
     case "inf":
@@ -600,7 +646,7 @@ function tex(node: N): string {
     case "neg":
       return `${node.pm ? "\\pm " : "-"}${tex(node.a)}`;
     case "add":
-      return `${tex(node.a)} ${node.op === "pm" ? "\\pm" : node.op} ${tex(node.b)}`;
+      return `${tex(node.a)} ${node.op === "pm" ? "\\pm" : node.op === "cup" ? "\\cup" : node.op === "cap" ? "\\cap" : node.op} ${tex(node.b)}`;
     case "mul": {
       const right = node.b.t === "neg" ? `\\left(${tex(node.b)}\\right)` : tex(node.b);
       const first = leading(node.b);
@@ -630,7 +676,7 @@ function tex(node: N): string {
       return `\\left| ${tex(node.a)} \\right|`;
     case "fn": {
       const fn = FUNCS[node.name];
-      if (fn.py === "sqrt") return `\\sqrt{${node.args.map((arg) => tex(inner(arg))).join(", ")}}`;
+      if (fn.py === "sqrt") return `\\sqrt${node.base ? `[${tex(inner(node.base))}]` : ""}{${node.args.map((arg) => tex(inner(arg))).join(", ")}}`;
       const head = `${fn.tex}${node.base ? `_{${tex(inner(node.base))}}` : ""}${node.power ? `^{${tex(inner(node.power))}}` : ""}`;
       return node.paren ? `${head}\\left( ${node.args.map(tex).join(", ")} \\right)` : `${head} ${tex(node.args[0])}`;
     }
@@ -647,7 +693,7 @@ function tex(node: N): string {
       return `${head}${limits} ${tex(node.body)}${node.v ? ` \\, d${tex(node.v)}` : ""}`;
     }
     case "post":
-      return `${tex(node.a)}${node.op === "%" ? "\\%" : node.op}`;
+      return `${tex(node.a)}${node.op === "%" ? "\\%" : node.op === "°" ? "^{\\circ}" : node.op}`;
     case "given":
       return `${tex(node.a)} \\mid ${tex(node.b)}`;
     case "binom":
@@ -688,6 +734,7 @@ function py(node: N, need: number): string {
     case "num":
       return node.v.startsWith(".") ? `0${node.v}` : node.v;
     case "sym":
+      if (node.kind === "sign") throw new NoClean();
       if (node.kind === "letter" && node.v === "e" && !node.accent) return "E";
       return pyName(node);
     case "inf":
@@ -698,9 +745,10 @@ function py(node: N, need: number): string {
       if (node.pm) throw new NoClean();
       return at(1, `-${py(node.a, 2)}`);
     case "add":
-      if (node.op === "pm") throw new NoClean();
+      if (node.op !== "+" && node.op !== "-") throw new NoClean();
       return at(1, `${py(node.a, 1)} ${node.op} ${py(node.b, 2)}`);
     case "mul":
+      if (!node.dot && node.a.t === "post" && node.a.op === "%") throw new NoClean();
       return at(2, `${py(node.a, 2)}*${py(node.b, 3)}`);
     case "frac":
       return at(2, `${py(node.a, 2)}/${py(node.b, 3)}`);
@@ -724,9 +772,16 @@ function py(node: N, need: number): string {
       return `Abs(${py(node.a, 0)})`;
     case "fn": {
       const args = node.args.map((arg) => py(arg, 0));
-      if (node.base) args.push(py(node.base, 0));
-      const called = `${FUNCS[node.name].py}(${args.join(", ")})`;
-      return node.power ? at(4, `${called}**${py(node.power, 4)}`) : called;
+      let name = FUNCS[node.name].py;
+      if (node.base) {
+        if (name === "sqrt" && args.length === 1) name = "root";
+        else if (node.name !== "log" || args.length !== 1) throw new NoClean();
+        args.push(py(node.base, 0));
+      }
+      const power = node.power;
+      if (power && power.t === "neg" && !power.pm && power.a.t === "num" && power.a.v === "1" && INVERSE[name]) return `${INVERSE[name]}(${args.join(", ")})`;
+      const called = `${name}(${args.join(", ")})`;
+      return power ? at(4, `${called}**${py(power, 4)}`) : called;
     }
     case "apply": {
       const name = pyName(node.f);
@@ -778,7 +833,7 @@ function drawn(node: N): boolean {
     case "hole":
       return false;
     case "sym":
-      return node.kind === "greek" || node.accent !== undefined;
+      return node.kind === "greek" || node.kind === "sign" || node.accent !== undefined;
     case "inf":
     case "frac":
     case "pow":
@@ -790,7 +845,7 @@ function drawn(node: N): boolean {
     case "neg":
       return node.pm === true || drawn(node.a);
     case "add":
-      return node.op === "pm" || drawn(node.a) || drawn(node.b);
+      return (node.op !== "+" && node.op !== "-") || drawn(node.a) || drawn(node.b);
     case "mul":
       return drawn(node.a) || drawn(node.b);
     case "group":
@@ -805,7 +860,7 @@ function drawn(node: N): boolean {
     case "rel":
       return node.ops.some((op) => op !== "=" && op !== "<" && op !== ">") || node.parts.some(drawn);
     case "post":
-      return drawn(node.a);
+      return node.op === "°" || drawn(node.a);
     case "given":
       return drawn(node.a) || drawn(node.b);
   }
@@ -845,6 +900,24 @@ function trimmed(run: Run, first: boolean): Run {
 
 export function readLine(src: string, open = false): MathsLine {
   if (src.trimStart().startsWith("/")) return { parts: src === "" ? [] : [{ kind: "text", text: src }], any: false, expr: null };
+  if (!src.includes("\n")) return readOne(src, open);
+  const lines = src.split("\n");
+  const parts: MathsPart[] = [];
+  let any = false;
+  let expr: string | null = null;
+  lines.forEach((each, n) => {
+    const read = readOne(each, open && n === lines.length - 1);
+    if (n > 0) parts.push({ kind: "text", text: "\n" });
+    parts.push(...read.parts);
+    any = any || read.any;
+    if (each.trim() !== "") expr = read.expr;
+  });
+  return { parts, any, expr };
+}
+
+const BIG = ["sum", "prod", "int", "lim"];
+
+function readOne(src: string, open: boolean): MathsLine {
   const toks = tokens(src);
   const runs: Run[] = [];
   let current: Tok[] = [];
@@ -853,7 +926,8 @@ export function readLine(src: string, open = false): MathsLine {
     current = [];
   };
   for (const tok of toks) {
-    if (tok.k === "text") close();
+    const loose = tok.k === "kw" && (tok.v === "to" || tok.v === "from") && !current.some((each) => each.k === "kw" && BIG.includes(each.v));
+    if (tok.k === "text" || loose) close();
     else current.push(tok);
   }
   close();
@@ -873,13 +947,16 @@ export function readLine(src: string, open = false): MathsLine {
     if (run.toks.some((tok) => tok.k === "kw" && tok.v === "choose") && lead.k === "sym" && lead.v === "I") return;
     const read = parseRun(run.toks);
     if (!read) return;
+    const top = read.node;
+    if (top.t === "big" && top.op !== "int" && !top.lo && !top.hi && top.body.t === "sym" && !top.body.accent && ["I", "a", "A"].includes(top.body.v)) return;
     const whole = read.holes === 0;
     if (!whole && !(open && last)) return;
     const alone = src.slice(0, run.from).trim() === "" && src.slice(run.to).trim() === "";
     let expr: string | null = null;
     if (whole) {
       try {
-        expr = py(read.node, 0);
+        const chain = top.t === "rel" && top.ops.length > 1 && top.ops.every((op) => op === "=" || op === "==");
+        expr = py(chain ? top.parts[top.parts.length - 1] : top, 0);
       } catch (error) {
         if (!(error instanceof NoClean)) throw error;
       }
@@ -917,13 +994,32 @@ const TEX_OPS: Record<string, string> = {
   cdot: "*", times: "*", div: "/", infty: " inf ", lbrack: "[", rbrack: "]", vert: "|", lvert: "|", rvert: "|", mid: "|",
   differentialD: "d", exponentialE: "e", imaginaryI: "i", sum: " sum", prod: " prod", int: " int", lim: " lim", displaystyle: "",
   quad: " ", left: "", right: "", lparen: "(", rparen: ")",
+  in: " ∈ ", notin: " ∉ ", cup: " ∪ ", cap: " ∩ ", subset: " ⊂ ", varnothing: " ∅ ", emptyset: " ∅ ", partial: " ∂", nabla: " ∇",
+  forall: " ∀", exists: " ∃", propto: " ∝ ", perp: " ⊥ ", therefore: " ∴ ", Rightarrow: " ⇒ ", implies: " ⇒ ", Leftrightarrow: " ⇔ ", iff: " ⇔ ",
 };
+const TEX_SETS: Record<string, string> = { R: "ℝ", N: "ℕ", Z: "ℤ", Q: "ℚ" };
 const TEX_ACCENTS: Record<string, Accent> = { bar: "bar", overline: "bar", hat: "hat", widehat: "hat", tilde: "tilde", widetilde: "tilde", dot: "dot", vec: "vec" };
 
 class NoRead extends Error {}
 
 const plainSubs = (tex: string): string =>
   tex.replace(/_\s*\{\s*\\(?:mathrm|text|operatorname|mathit)\s*\{\s*([A-Za-z]+)\s*\}\s*\}/g, "_{$1}").replace(/_\s*\{\s*\\(max|min)\s*\}/g, "_{$1}");
+
+function enclosed(text: string): boolean {
+  if (!text.startsWith("(") || !text.endsWith(")")) return false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")") depth -= 1;
+    if (depth === 0 && i < text.length - 1) return false;
+  }
+  return depth === 0;
+}
+
+function wrapped(given: string): string {
+  const text = given.trim();
+  return /^[A-Za-z0-9.]+$/.test(text) || enclosed(text) ? text : `(${text})`;
+}
 
 export function fromTex(given: string): string | null {
   const src = plainSubs(given);
@@ -957,11 +1053,18 @@ export function fromTex(given: string): string | null {
     const name = command();
     if (name !== null) {
       at += name.length + 1;
-      if (name === "frac" || name === "dfrac" || name === "tfrac") return `((${group()})/(${group()}))`;
+      if (name === "frac" || name === "dfrac" || name === "tfrac") return `(${wrapped(group())}/${wrapped(group())})`;
       if (name === "binom") return `((${group()}) choose (${group()}))`;
       if (name === "sqrt") {
-        if (peek() === "[") throw new NoRead();
-        return ` sqrt(${group()})`;
+        const index = /^\[\s*(\d+)\s*\]/.exec(src.slice(at));
+        if (peek() === "[" && !index) throw new NoRead();
+        if (index) at += index[0].length;
+        return ` sqrt${index ? `_${index[1]}` : ""}(${group()})`;
+      }
+      if (name === "mathbb") {
+        const set = TEX_SETS[word()];
+        if (!set) throw new NoRead();
+        return ` ${set} `;
       }
       if (TEX_ACCENTS[name]) {
         const stem = group().trim();
@@ -1065,8 +1168,8 @@ export function fieldMaths(latex: string): { tex: string; expr: string | null } 
   return { tex, expr: line.expr };
 }
 
-const BUILT_WORDS: Record<string, string> = { sqrt: "√", root: "√", sum: "∑", prod: "∏", int: "∫", inf: "∞", infinity: "∞", oo: "∞" };
-const BUILT_OPS: [string, string][] = [["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+-", "±"], ["->", "→"]];
+const BUILT_WORDS: Record<string, string> = { sqrt: "√", prod: "∏", int: "∫", inf: "∞", infinity: "∞", oo: "∞" };
+const BUILT_OPS: [string, string][] = [["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["+-", "±"], ["->", "→"], ["~~", "≈"]];
 const MARK_OF: Record<Accent, string> = { bar: "̄", hat: "̂", tilde: "̃", dot: "̇", vec: "⃗" };
 const UP: Record<string, string> = Object.fromEntries(Object.entries(SUPER).map(([raised, flat]) => [flat, raised]));
 const DOWN: Record<string, string> = Object.fromEntries(Object.entries(SUBS).map(([lowered, flat]) => [flat, lowered]));
@@ -1077,23 +1180,40 @@ function builtWord(word: string): string | null {
   for (const accent of ACCENTS) {
     if (!word.endsWith(accent) || word.length === accent.length) continue;
     const stem = word.slice(0, -accent.length);
-    if (stem.length === 1 && !STOP.has(word)) return `${stem}${MARK_OF[accent]}`;
+    if (stem.length === 1 && !stopped(word)) return `${stem}${MARK_OF[accent]}`;
     if (GREEK[stem]) return `${GREEK[stem]}${MARK_OF[accent]}`;
   }
   return null;
 }
 
+function readAsMaths(line: string, from: number, to: number): boolean {
+  let at = 0;
+  for (const part of readLine(line, true).parts) {
+    const length = part.kind === "text" ? part.text.length : part.src.length;
+    if (part.kind === "maths" && at <= from && to <= at + length) return true;
+    at += length;
+  }
+  return false;
+}
+
 function buildStep(before: string): string | null {
   for (const [typed, shown] of BUILT_OPS) if (before.endsWith(typed)) return `${before.slice(0, -typed.length)}${shown}`;
   const last = before[before.length - 1];
-  if (last === undefined || /[A-Za-z]/.test(last)) return null;
+  if (last === undefined) return null;
+  const summed = /(^|\s)sum (\S*)$/.exec(before);
+  if (summed && /[\d=_^(]/.test(last) && !/[$`\\]/.test(before)) {
+    const at = summed.index + summed[1].length;
+    return `${before.slice(0, at)}∑${before.slice(at + 4)}`;
+  }
+  if (/[A-Za-z]/.test(last)) return null;
   const word = /(^|[^A-Za-z\\$`])([A-Za-z]+)$/.exec(before.slice(0, -1));
   if (word) {
     const shown = builtWord(word[2]);
     const head = before.slice(0, before.length - 1 - word[2].length);
-    const chunk = /\S*$/.exec(head)![0];
-    const prose = tokens(head.slice(0, head.length - chunk.length)).some((tok) => tok.k === "text") || (chunk !== "" && wordTokens(plainUnicode(chunk), 0) === null);
-    if (shown && !prose && !/[$`\\]/.test(head)) return `${head}${shown}${last === " " && /[√∑∏∫]$/.test(shown) ? "" : last}`;
+    const line = before.slice(0, -1);
+    const start = line.lastIndexOf("\n") + 1;
+    const maths = shown !== null && readAsMaths(line.slice(start), head.length - start, line.length - start);
+    if (shown && maths && !/[$`\\]/.test(head.slice(start))) return `${head}${shown}${last === " " && /[√∏∫]$/.test(shown) ? "" : last}`;
   }
   if (/[\w(.]/.test(last)) return null;
   const script = /([\^_])(-?\d+|[a-z])$/.exec(before.slice(0, -1));
@@ -1150,6 +1270,7 @@ const FIND: FindRow[] = [
   { tex: "\\tilde{x}", type: "xtilde", put: "xtilde ", names: "tilde median" },
   { tex: "\\dot{x}", type: "xdot", put: "xdot ", names: "dot time derivative" },
   { tex: "\\vec{x}", type: "xvec", put: "xvec ", names: "vector arrow" },
+  { tex: "\\chi^{2}", type: "chi^2", put: "chi^2 ", names: "chi squared square chisq chi2 chisquare" },
 ];
 
 const SIGNS: FindRow[] = [
@@ -1161,10 +1282,10 @@ const SIGNS: FindRow[] = [
   { tex: "\\cup", put: "∪", names: "union or", tight: true },
   { tex: "\\cap", put: "∩", names: "intersection and both", tight: true },
   { tex: "\\subset", put: "⊂", names: "subset contained", tight: true },
-  { tex: "\\varnothing", put: "∅", names: "empty set nothing null", tight: true },
+  { tex: "\\varnothing", put: "∅", names: "empty set nothing null emptyset", tight: true },
   { tex: "\\partial", put: "∂", names: "partial derivative", tight: true },
   { tex: "\\nabla", put: "∇", names: "nabla gradient del", tight: true },
-  { tex: "{}^{\\circ}", put: "°", names: "degree degrees angle", tight: true },
+  { tex: "{}^{\\circ}", put: "°", names: "degree degrees deg angle", tight: true },
   { tex: "\\Rightarrow", put: "⇒", names: "implies so then", tight: true },
   { tex: "\\Leftrightarrow", put: "⇔", names: "if and only if equivalent iff", tight: true },
   { tex: "\\forall", put: "∀", names: "for all every", tight: true },
@@ -1173,10 +1294,13 @@ const SIGNS: FindRow[] = [
   { tex: "\\perp", put: "⊥", names: "perpendicular independent orthogonal", tight: true },
   { tex: "\\therefore", put: "∴", names: "therefore hence", tight: true },
   { tex: "\\mathbb{R}", put: "ℝ", names: "real numbers reals", tight: true },
+  { tex: "\\mathbb{N}", put: "ℕ", names: "natural numbers naturals counting", tight: true },
+  { tex: "\\mathbb{Z}", put: "ℤ", names: "integers whole numbers", tight: true },
+  { tex: "\\mathbb{Q}", put: "ℚ", names: "rational numbers rationals", tight: true },
 ];
 
 const GREEK_USES: Record<string, string> = {
-  mu: "mean population", sigma: "standard deviation spread", pi: "circle", alpha: "significance level", beta: "slope coefficient",
+  mu: "mean population", sigma: "standard deviation spread std stddev sd", pi: "circle", alpha: "significance level", beta: "slope coefficient",
   lambda: "rate", theta: "angle parameter", rho: "correlation", chi: "chi squared", epsilon: "error small", delta: "change small", Delta: "change difference",
   Sigma: "covariance", nu: "degrees of freedom", tau: "time", omega: "frequency", phi: "angle", gamma: "gamma",
 };
@@ -1199,14 +1323,20 @@ export function findSymbols(query: string, taskTex: string[] = [], most = 8): Ma
   const add = (row: FindRow) => {
     if (found.length < most && !found.some((each) => each.put === row.put)) found.push({ tex: row.tex, type: row.type ?? null, put: row.put, tight: row.tight === true });
   };
-  const asked = query.trim().toLowerCase().split(/\s+/).filter((each) => each !== "");
+  const asked = query.trim().toLowerCase().split(/[\s-]+/).filter((each) => each !== "");
   if (asked.length === 0) {
     for (const word of wordsFor(taskTex)) add(FIND_ALL.find((row) => row.type === word.type) ?? { tex: word.tex, type: word.type, put: `${word.type} `, names: "" });
     for (const type of FIRST_SHOWN) add(FIND_ALL.find((row) => row.type === type)!);
     return found;
   }
   const said = (row: FindRow) => `${row.names} ${row.type ?? ""}`.toLowerCase().split(/\s+/).filter((each) => each !== "");
-  const exact = (row: FindRow) => (row.type ?? "").toLowerCase() === asked.join(" ") || row.put.trim() === query.trim();
+  const joined = query.trim().replace(/[\s-]+/g, "");
+  const exact = (row: FindRow) => [asked.join(" "), joined.toLowerCase()].includes((row.type ?? "").toLowerCase()) || row.put.trim() === query.trim();
+  const marked = new RegExp(`^(.+?)(${ACCENTS.join("|")})$`).exec(joined);
+  if (marked && !stopped(joined) && (/^[A-Za-z]$/.test(marked[1]) || GREEK[marked[1]])) {
+    const stem = GREEK[marked[1]] ? `\\${marked[1]}` : marked[1];
+    add({ tex: `\\${marked[2]}{${stem}}`, type: joined, put: `${joined} `, names: "" });
+  }
   for (const row of FIND_ALL) if (exact(row)) add(row);
   for (const row of FIND_ALL) if (asked.every((each) => said(row).includes(each))) add(row);
   for (const row of FIND_ALL) if (asked.every((each) => said(row).some((word) => word.startsWith(each)))) add(row);
@@ -1215,6 +1345,34 @@ export function findSymbols(query: string, taskTex: string[] = [], most = 8): Ma
 
 export function symbolRows(): MathsFound[] {
   return FIND_ALL.map((row) => ({ tex: row.tex, type: row.type ?? null, put: row.put, tight: row.tight === true }));
+}
+
+export function putFor(type: string): { put: string; tight: boolean } {
+  const row = FIND_ALL.find((each) => each.type === type);
+  return row ? { put: row.put, tight: row.tight === true } : { put: `${type} `, tight: false };
+}
+
+export function lineFromTex(latex: string): string {
+  const kept = `$${fieldMaths(latex).tex}$`;
+  const short = fromTex(latex);
+  if (short === null || short.trim() === "") return kept;
+  const read = readLine(short);
+  const whole = read.expr !== null || (read.any && read.parts.every((part) => (part.kind === "maths" ? part.whole : part.text.trim() === "")));
+  if (!whole) return kept;
+  const tidy = short.replace(/([(/^_]) /g, "$1").replace(/ \)/g, ")");
+  return enclosed(tidy) ? tidy.slice(1, -1) : tidy;
+}
+
+export function fieldFromLine(src: string): { before: string; tex: string } | null {
+  const end = src.trimEnd().length;
+  if (end === 0 || src.includes("\n")) return null;
+  let at = 0;
+  for (const part of readLine(src, true).parts) {
+    const length = part.kind === "text" ? part.text.length : part.src.length;
+    if (part.kind === "maths" && at + length >= end) return { before: src.slice(0, at), tex: part.tex.replace(/\\square/g, "\\placeholder{}") };
+    at += length;
+  }
+  return null;
 }
 
 export function typeOnto(before: string, word: string): string {
@@ -1232,7 +1390,7 @@ export function wordsFor(taskTex: string[], field = false): MathsWord[] {
     if (found.length < 6 && !found.some((each) => each.type === type)) found.push({ tex, type });
   };
   const all = plainSubs(taskTex.join(" "));
-  for (const hit of all.matchAll(/\\(bar|overline|hat|widehat|tilde)\s*\{?\s*(\\[A-Za-z]+|[A-Za-z])\s*\}?/g)) {
+  for (const hit of all.matchAll(/\\(bar|overline|hat|widehat|tilde|widetilde|dot|vec)\s*\{?\s*(\\[A-Za-z]+|[A-Za-z])\s*\}?/g)) {
     const accent = TEX_ACCENTS[hit[1]];
     const stem = hit[2].replace("\\", "");
     if (stem.length === 1 || GREEK[stem]) add(`\\${accent}{${hit[2]}}`, `${stem}${accent}`);
@@ -1247,8 +1405,15 @@ export function wordsFor(taskTex: string[], field = false): MathsWord[] {
   if (/\\infty/.test(all)) add("\\infty", "inf");
   if (/\\(le|leq)(?![A-Za-z])/.test(all)) add("\\le", "<=");
   if (/\\(ge|geq)(?![A-Za-z])/.test(all)) add("\\ge", ">=");
+  if (/\\(ne|neq)(?![A-Za-z])/.test(all)) add("\\ne", "!=");
+  if (/\\approx/.test(all)) add("\\approx", "~~");
   if (/\\pm/.test(all)) add("\\pm", "+-");
-  if (/\\binom/.test(all)) add("\\binom{n}{k}", field ? "n choose k" : "n choose k");
+  if (/\\(to|rightarrow)(?![A-Za-z])/.test(all)) add("\\to", "->");
+  if (/\\sim(?![A-Za-z])/.test(all)) add("\\sim", "~");
+  if (/\\prod/.test(all)) add("\\prod_{i=1}^{n}", field ? "prod" : "prod i=1 to n");
+  if (/\\lim(?![A-Za-z])/.test(all) && !field) add("\\lim_{x \\to 0}", "lim x->0");
+  if (/\\binom/.test(all) && !field) add("\\binom{n}{k}", "n choose k");
+  if (/\\begin\{[pb]?matrix\}/.test(all) && !field) add("\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}", "[1,2;3,4]");
   for (const sub of all.matchAll(/(^|[^\\A-Za-z])([A-Za-z])_(?:\{([A-Za-z0-9]+)\}|([A-Za-z0-9]))/g)) {
     const under = sub[3] ?? sub[4];
     add(`${sub[2]}_{${under.length > 2 ? `\\mathrm{${under}}` : under}}`, `${sub[2]}_${under}`);
@@ -1257,12 +1422,14 @@ export function wordsFor(taskTex: string[], field = false): MathsWord[] {
   return found;
 }
 
-const FIELD_MARKS = ["bar", "hat", "tilde"];
+const FIELD_MARKS = ["bar", "hat", "tilde", "dot", "vec"];
 
 export function fieldShortcuts(given: Record<string, unknown>): Record<string, unknown> {
   const mine = { ...given };
   delete mine.xx;
-  for (const letter of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") for (const mark of FIELD_MARKS) mine[`${letter}${mark}`] = `\\${mark}{${letter}}`;
+  for (const letter of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+    for (const mark of FIELD_MARKS) if (!stopped(`${letter}${mark}`)) mine[`${letter}${mark}`] = `\\${mark}{${letter}}`;
+  }
   for (const name of Object.keys(GREEK)) for (const mark of FIELD_MARKS) mine[`${name}${mark}`] = `\\${mark}{\\${name}}`;
   mine.inf = "\\infty";
   return mine;

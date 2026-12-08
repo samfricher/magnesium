@@ -52,6 +52,7 @@ def _magnesium_check(_payload):
     }
     name_shape = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
     decimal_shape = re.compile(r"[+-]?\d*\.(\d+)\Z")
+    named_equation = re.compile(r"Eq\(\s*[A-Za-z][A-Za-z0-9_]{0,31}\s*,(.+)\)\Z", re.S)
 
     class Unread(Exception):
         pass
@@ -70,6 +71,9 @@ def _magnesium_check(_payload):
             left, right = text.split("=")
             if name_shape.match(left.strip()):
                 text = right.strip()
+        named = named_equation.match(text)
+        if named:
+            text = named.group(1).strip()
         if not text or len(text) > 400 or "__" in text or "\n" in text:
             raise Unread("not an expression")
         return text

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, fieldMaths, fieldShortcuts, findSymbols, fromTex, previewOf, readLine, sentMaths, symbolRows, typeOnto, wordsFor } = await import("../src/maths.ts");
+const { buildUp, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
+  await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
 
@@ -69,11 +70,17 @@ assert.equal(typedInto("(xbar - mu)/(sigma/sqrt n) "), "(x̄ - μ)/(σ/√n) ");
 assert.equal(typedInto("x^2 + y_1 "), "x² + y₁ ");
 assert.equal(typedInto("a <= b"), "a ≤ b");
 assert.equal(typedInto("betahat_1 = Sxy/Sxx "), "β̂₁ = Sxy/Sxx ");
-for (const prose of ["the sum of squares ", "summary pi ", "it's mu ", "what is that ", "chat about it "]) assert.equal(typedInto(prose), prose, prose);
+for (const prose of ["the sum of squares ", "sum of ", "root cause ", "what is that ", "What is That ", "chat about it ", "the sum is 10 "]) assert.equal(typedInto(prose), prose, prose);
+assert.equal(typedInto("as n -> inf "), "as n → ∞ ");
+assert.equal(typedInto("the mean is mu "), "the mean is μ ");
+assert.equal(typedInto("x ~~ 2 "), "x ≈ 2 ");
+assert.equal(typedInto("sum i=1 to n x_i "), "∑i=1 to n xᵢ ");
+assert.equal(typedInto("the total is sum x_i "), "the total is ∑xᵢ ");
+assert.equal(typedInto("first line\nthe mean is mu "), "first line\nthe mean is μ ");
 assert.equal(buildUp("mu", "u"), null);
 assert.equal(buildUp("mu ", " "), "μ ");
 
-assert.equal(fromTex("\\frac{a}{b}"), "((a)/(b))");
+assert.equal(fromTex("\\frac{a}{b}"), "(a/b)");
 assert.equal(fromTex("\\weird{a}"), null);
 assert.equal(fieldMaths("\\frac{\\placeholder{}}{2}").expr, null);
 assert.match(fieldMaths("\\frac{\\placeholder{}}{2}").tex, /\\square/);
@@ -112,7 +119,6 @@ assert.equal(cleanPrefs({ maths: "drawn" }).maths, "built");
 assert.equal(cleanPrefs({ maths: "grid" }).maths, "built");
 assert.equal(cleanPrefs({}).maths, "built");
 assert.equal(cleanPrefs({ maths: "plain" }).maths, "plain");
-assert.equal(sentMaths("s/sqrt(n) = 10/5 = 2").expr, null);
 assert.equal(sentMaths("x = 2").expr, "Eq(x, 2)");
 assert.equal(sentMaths("0 < x < 1").expr, "(0 < x) & (x < 1)");
 
@@ -132,5 +138,78 @@ for (const row of symbolRows()) {
   if (row.type !== null && !row.tight) assert.notEqual(previewOf(row.type), null, `the finder teaches ${row.type}, which the reader does not draw`);
   assert.equal(symbolRows().filter((each) => each.put === row.put).length, 1, `${row.put} is listed twice`);
 }
+
+const untouched = ["What is the mean?", "That is wrong", "No", "YEP", "LOW", "95% CI", "sum of squares", "root cause", "12/08/2026", "12/08", "10 cm", "the sum I get is 5"];
+for (const line of untouched) assert.deepEqual(sentMaths(line), { text: line, expr: null }, line);
+assert.deepEqual(sentMaths("Is x^2 = 4?"), { text: "Is $x^{2} = 4$?", expr: null });
+assert.deepEqual(sentMaths("So 1/2"), { text: "So $\\frac{1}{2}$", expr: null });
+assert.deepEqual(sentMaths("If x >= 0"), { text: "If $x \\ge 0$", expr: null });
+assert.deepEqual(sentMaths("In 3/4 of cases"), { text: "In $\\frac{3}{4}$ of cases", expr: null });
+assert.deepEqual(sentMaths("I'm 3/4 done"), { text: "I'm $\\frac{3}{4}$ done", expr: null });
+assert.equal(sentMaths("np = 5").expr, "Eq(n*p, 5)");
+assert.equal(sentMaths("F = ma").expr, "Eq(F, m*a)");
+
+assert.deepEqual(sentMaths("equal to x^2"), { text: "equal to $x^{2}$", expr: null });
+assert.deepEqual(sentMaths("tends to inf"), { text: "tends to $\\infty$", expr: null });
+assert.deepEqual(sentMaths("from 0 to 1/2"), { text: "from 0 to $\\frac{1}{2}$", expr: null });
+assert.equal(sentMaths("sum i=1 to n x_i").expr, "Sum(x_i, (i, 1, n))");
+assert.equal(sentMaths("int from 0 to 1 x dx").expr, "Integral(x, (x, 0, 1))");
+
+assert.deepEqual(sentMaths("x = 1/2\ny = 3/4"), { text: "$x = \\frac{1}{2}$\n$y = \\frac{3}{4}$", expr: "Eq(y, 3/4)" });
+assert.deepEqual(sentMaths("1/2\n3/4"), { text: "$\\frac{1}{2}$\n$\\frac{3}{4}$", expr: "3/4" });
+assert.deepEqual(sentMaths("I think\n\n2"), { text: "I think\n\n2", expr: "2" });
+assert.equal(sentMaths("s/sqrt(n) = 10/5 = 2").expr, "2");
+assert.equal(sentMaths("SE = s/sqrt(n) = 10/sqrt(25) = 2").expr, "2");
+assert.equal(sentMaths("0 < x < 1").expr, "(0 < x) & (x < 1)");
+
+assert.equal(sentMaths("sin^-1(x)").expr, "asin(x)");
+assert.equal(sentMaths("cos^-1 x").expr, "acos(x)");
+assert.equal(sentMaths("sin^2(x)").expr, "sin(x)**2");
+assert.deepEqual(sentMaths("sqrt_3(x)"), { text: "$\\sqrt[3]{x}$", expr: "root(x, 3)" });
+assert.equal(sentMaths("log_2(8)").expr, "log(8, 2)");
+assert.equal(sentMaths("ln_2(8)").expr, null);
+
+assert.deepEqual(sentMaths("∀x ∈ ℝ, x^2 >= 0"), { text: "$\\forall x \\in \\mathbb{R}, x^{2} \\ge 0$", expr: null });
+assert.deepEqual(sentMaths("∂f/∂x"), { text: "$\\frac{\\partial f}{\\partial x}$", expr: null });
+assert.deepEqual(sentMaths("A ∪ B"), { text: "$A \\cup B$", expr: null });
+assert.deepEqual(sentMaths("90°"), { text: "$90^{\\circ}$", expr: null });
+for (const row of symbolRows()) if (row.type === null && !"×·÷".includes(row.put)) assert.notEqual(previewOf(`x ${row.put} y`) ?? previewOf(`${row.put} x`) ?? previewOf(`x${row.put}`), null, `${row.put} is not drawn`);
+
+assert.equal(lineFromTex("\\frac{\\bar{x}-\\mu}{\\frac{\\sigma}{\\sqrt{n}}}"), "(xbar - mu)/(sigma/(sqrt(n)))");
+assert.equal(lineFromTex("\\frac{1}{2}"), "1/2");
+assert.equal(lineFromTex("\\weird{a}"), "$\\weird{a}$");
+assert.equal(lineFromTex("x\\in\\mathbb{R}"), "x ∈ ℝ");
+for (const answer of answers) {
+  const back = lineFromTex(answer.field.latex);
+  if (!back.startsWith("$")) assert.equal(sentMaths(back).expr, fieldMaths(answer.field.latex).expr, `${answer.name}: field to line`);
+}
+assert.deepEqual(fieldFromLine("(xbar - mu)/"), { before: "", tex: "\\frac{\\bar{x} - \\mu}{\\placeholder{}}" });
+assert.deepEqual(fieldFromLine("so z is (xbar-mu)/sigma"), { before: "so z is ", tex: "\\frac{\\bar{x} - \\mu}{\\sigma}" });
+assert.equal(fieldFromLine("hello there"), null);
+
+for (const [asked, type] of [["std", "sigma"], ["stddev", "sigma"], ["x-bar", "xbar"], ["p-hat", "phat"], ["y-hat", "yhat"], ["Y bar", "Ybar"], ["chi2", "chi^2"], ["chisq", "chi^2"]]) {
+  assert.equal(findSymbols(asked)[0]?.type, type, asked);
+}
+for (const [asked, put] of [["deg", "°"], ["reals", "ℝ"], ["naturals", "ℕ"], ["integers", "ℤ"], ["empty", "∅"]]) assert.equal(findSymbols(asked)[0]?.put, put, asked);
+assert.equal(findSymbols("what").length, 0);
+assert.deepEqual(putFor("a/b"), { put: "/", tight: true });
+assert.deepEqual(putFor("K_m"), { put: "K_m ", tight: false });
+
+const shortcuts = fieldShortcuts({});
+for (const word of ["what", "that", "chat", "What", "That", "Chat"]) assert.equal(shortcuts[word], undefined, word);
+assert.equal(shortcuts.xdot, "\\dot{x}");
+assert.equal(shortcuts.xvec, "\\vec{x}");
+assert.deepEqual(
+  wordsFor(["\\dot{x} \\ne \\vec{v} \\approx 2 \\to 0"]).map((each) => each.type),
+  ["xdot", "vvec", "!=", "~~", "->"],
+);
+
+const long = Array.from({ length: 90 }, (_, n) => `x^${n + 2}`).join(" + ");
+const sentLong = sentMaths(long);
+assert.ok(new TextEncoder().encode(sentLong.expr).length > 400);
+assert.equal(sentWords({ ...line, text: sentLong.text, expr: sentLong.expr }).signals?.expr, undefined);
+assert.match(sentWords({ ...line, text: sentLong.text, expr: sentLong.expr }).text, /^\$x\^\{2\}/);
+assert.equal(sentWords({ ...line, expr: "μ".repeat(201) }).signals?.expr, undefined);
+assert.equal(sentWords({ ...line, expr: "x".repeat(400) }).signals?.expr, "x".repeat(400));
 
 console.log("maths: ok");
