@@ -20,6 +20,8 @@ mod metrics_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
@@ -132,22 +134,30 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
-    state_of(workspace, &conn, target.as_deref(), now_ms, false)
+    state_of(workspace, &conn, &thread, target.as_deref(), now_ms, false)
 }
 
 fn state_of(
     workspace: &Workspace,
     conn: &rusqlite::Connection,
+    thread: &str,
     target: Option<&str>,
     now_ms: i64,
     checks_only: bool,
 ) -> Option<String> {
     let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(conn, view.as_ref(), target, now_ms, Some(checks_only));
+    let mut lines = facts::state_lines(
+        conn,
+        view.as_ref(),
+        Some(thread),
+        target,
+        now_ms,
+        Some(checks_only),
+    );
     if !checks_only {
         lines.extend(adapt::sitting_lines(workspace, conn, target));
     }
-    lines.extend(open_task_words(workspace, conn));
+    lines.extend(open_task_words(workspace, conn, Some(thread)));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -184,17 +194,30 @@ pub(crate) fn opening_facts(
             _ => None,
         }
     });
-    state_of(workspace, &conn, target.as_deref(), now_ms, checks_only)
+    state_of(
+        workspace,
+        &conn,
+        &thread,
+        target.as_deref(),
+        now_ms,
+        checks_only,
+    )
 }
 
 const TASK_WORDS: usize = 600;
 
-fn open_task_words(workspace: &Workspace, conn: &rusqlite::Connection) -> Option<String> {
+fn open_task_words(
+    workspace: &Workspace,
+    conn: &rusqlite::Connection,
+    thread: Option<&str>,
+) -> Option<String> {
     let event: String = conn
         .query_row(
             "SELECT t.reply_event FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
-            [],
+              WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [thread],
             |r| r.get(0),
         )
         .optional()
@@ -245,8 +268,10 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
     let task: Option<(Option<String>, i64, i64, String)> = conn
         .query_row(
             "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
-            [],
+              WHERE k.closed_turn IS NULL
+                AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [&thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()

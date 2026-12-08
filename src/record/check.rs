@@ -421,10 +421,12 @@ fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
     .flatten()
 }
 
-fn open_task(conn: &Connection) -> Option<(i64, String)> {
+fn open_task(conn: &Connection, thread: &str) -> Option<(i64, String)> {
     conn.query_row(
-        "SELECT task_no, ref FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
-        [],
+        "SELECT k.task_no, k.ref FROM tasks k WHERE k.closed_turn IS NULL
+            AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+          ORDER BY k.task_no DESC LIMIT 1",
+        [thread],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .optional()
@@ -447,6 +449,7 @@ pub(crate) struct Prepared {
 
 pub(crate) fn prepare(
     conn: &Connection,
+    thread: &str,
     request: &TurnRequest,
     now_ms: i64,
 ) -> Result<Prepared, String> {
@@ -463,7 +466,7 @@ pub(crate) fn prepare(
         ..Prepared::default()
     };
     let alone = request.answers.len() == 1;
-    let open = open_task(conn);
+    let open = open_task(conn, thread);
     let since = super::facts::sitting_start(conn, now_ms);
     let guesses: Vec<Option<Stored>> = request
         .answers
@@ -685,8 +688,8 @@ fn keep_posed(
     if let Some(task) = request.reply.as_ref().and_then(|r| r.task.as_ref()) {
         let task_no: Option<i64> = conn
             .query_row(
-                "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND ref = ?1 ORDER BY task_no DESC LIMIT 1",
-                [task.reference.trim()],
+                "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND ref = ?1 AND thread = ?2 ORDER BY task_no DESC LIMIT 1",
+                params![task.reference.trim(), committed.thread],
                 |r| r.get(0),
             )
             .optional()

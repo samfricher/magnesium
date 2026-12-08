@@ -233,7 +233,9 @@ pub(crate) struct Dispute {
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRecord {
     #[serde(rename = "ref", default)]
-    #[schemars(description = "Question id/number (required when answers has multiple entries).")]
+    #[schemars(
+        description = "Question id/number (required when answers has multiple entries); a question of the open task is named <task ref>.<question>, such as mocka.q3."
+    )]
     pub(crate) reference: Option<String>,
     #[schemars(description = "Per-item marks.")]
     pub(crate) items: Vec<ItemMark>,
@@ -257,7 +259,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) test: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Task framing if no task is open or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
+        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
     )]
     pub(crate) posed: Option<Posed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -633,8 +635,58 @@ fn moment(at_ms: i64, now_ms: i64) -> String {
 
 struct OpenTask {
     task_no: i64,
+    turn_no: i64,
     reference: String,
     posed: Posed,
+}
+
+const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
+
+impl OpenTask {
+    fn takes(&self, tx: &Connection, reference: Option<&str>) -> Result<bool, String> {
+        let Some(reference) = reference else {
+            return Ok(true);
+        };
+        let whole = self.reference.trim().to_lowercase();
+        let named = reference.trim().to_lowercase();
+        if named == whole
+            || named
+                .strip_prefix(&whole)
+                .is_some_and(|rest| rest.starts_with(PART_MARKS))
+        {
+            return Ok(true);
+        }
+        let written: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?2)
+                    AND NOT EXISTS(SELECT 1 FROM openings WHERE turn_no = ?1 AND lower(trim(ref)) = ?3)",
+                params![self.turn_no, named, whole],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if written {
+            return Ok(true);
+        }
+        let words: Option<String> = tx
+            .query_row(
+                "SELECT text FROM task_words WHERE task_no = ?1",
+                [self.task_no],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)?;
+        Ok(words.is_some_and(|words| names_a_part(&words.to_lowercase(), &named)))
+    }
+}
+
+fn names_a_part(words: &str, named: &str) -> bool {
+    !named.is_empty()
+        && words.match_indices(named).any(|(at, _)| {
+            let before = words[..at].chars().next_back();
+            let after = words[at + named.len()..].chars().next();
+            before.is_none_or(|c| !c.is_alphanumeric())
+                && after.is_none_or(|c| !c.is_alphanumeric())
+        })
 }
 
 fn posed_from(text: &str) -> Posed {
@@ -645,16 +697,19 @@ fn posed_from(text: &str) -> Posed {
     }
 }
 
-fn open_task(tx: &Connection, turn_no: i64) -> Result<Option<OpenTask>, String> {
+fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenTask>, String> {
     tx.query_row(
-        "SELECT task_no, ref, posed FROM tasks WHERE turn_no < ?1 AND (closed_turn IS NULL OR closed_turn = ?1)
-          ORDER BY task_no DESC LIMIT 1",
-        [turn_no],
+        "SELECT task_no, turn_no, ref, posed FROM tasks k
+          WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
+            AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2 AND m.turn_no < ?1))
+          ORDER BY k.task_no DESC LIMIT 1",
+        params![turn_no, thread],
         |r| {
             Ok(OpenTask {
                 task_no: r.get(0)?,
-                reference: r.get(1)?,
-                posed: posed_from(&r.get::<_, String>(2)?),
+                turn_no: r.get(1)?,
+                reference: r.get(2)?,
+                posed: posed_from(&r.get::<_, String>(3)?),
             })
         },
     )
@@ -1062,6 +1117,7 @@ pub(crate) struct Disputed {
 }
 
 pub(crate) struct Committed {
+    pub(crate) thread: String,
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
@@ -1213,25 +1269,33 @@ pub(crate) fn write(
     };
     let mut warnings = Vec::new();
     let mut answered = Vec::new();
-    let open = open_task(&tx, turn_no)?;
-    let task_no = open.as_ref().map(|t| t.task_no);
+    let open = open_task(&tx, thread, turn_no)?;
+    let mut answered_open = false;
     let single = request.answers.len() == 1;
     for sent in &request.answers {
         let (answer, source_unsaid) = as_said(sent, &said, single);
         let answer = &answer;
-        let question = question_of(answer).map(str::to_owned).or_else(|| {
-            open.as_ref()
-                .filter(|_| single)
-                .map(|t| t.reference.clone())
-        });
-        let posed = match (&open, answer.posed) {
+        let on_task = match &open {
+            Some(task) if task.takes(&tx, question_of(answer))? => Some(task),
+            _ => None,
+        };
+        let task_no = on_task.map(|t| t.task_no);
+        answered_open |= on_task.is_some();
+        let question = question_of(answer)
+            .map(str::to_owned)
+            .or_else(|| on_task.map(|t| t.reference.clone()));
+        let posed = match (on_task, answer.posed) {
             (_, Some(posed)) => posed,
             (Some(task), None) => task.posed,
             (None, None) if answer.kind == AnswerKind::Test => Posed::AsSource,
             (None, None) => {
-                return Err(match question_of(answer) {
-                    Some(q) => format!("turn: no task is open, so say how {q} was posed: posed step_supplied, as_source or new_setting"),
-                    None => "turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into(),
+                return Err(match (&open, question_of(answer)) {
+                    (Some(task), Some(q)) => {
+                        let whole = task.reference.trim();
+                        format!("turn: the open task is {whole}, and {q} is neither {whole} nor a part of it (a part is named {whole}.{q}), so say how {q} was posed: posed step_supplied, as_source or new_setting")
+                    }
+                    (None, Some(q)) => format!("turn: no task is open, so say how {q} was posed: posed step_supplied, as_source or new_setting"),
+                    (_, None) => "turn: no task is open, so say how this one was posed: posed step_supplied, as_source or new_setting".into(),
                 });
             }
         };
@@ -1322,7 +1386,7 @@ pub(crate) fn write(
             marks,
         });
     }
-    if let Some(task) = task_no.filter(|_| !answered.is_empty()) {
+    if let Some(task) = open.as_ref().map(|t| t.task_no).filter(|_| answered_open) {
         tx.execute(
             "UPDATE tasks SET closed_turn = ?2 WHERE task_no = ?1 AND closed_turn IS NULL",
             params![task, turn_no],
@@ -1410,6 +1474,7 @@ pub(crate) fn write(
     super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
     Ok(Committed {
+        thread: thread.to_owned(),
         corrected,
         disputed,
         turn_no,
@@ -1600,8 +1665,8 @@ fn write_reply(
         }
         let key = verified_key(tx, task, now_ms, warnings)?;
         tx.execute(
-            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL",
-            params![turn_no],
+            "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
+            params![turn_no, thread],
         )
         .map_err(fail)?;
         tx.execute(
@@ -1725,7 +1790,7 @@ fn replay(
     if ended > 0 {
         out["sitting_ended"] = json!("Sitting ended.");
     }
-    if let Some(task) = facts::open_task(conn) {
+    if let Some(task) = facts::open_task(conn, thread) {
         out["open_task"] = json!(task);
     }
     if let Some(plan) = planning(request) {
@@ -2041,7 +2106,7 @@ pub(crate) fn commit(
     } else {
         None
     };
-    let prepared = super::check::prepare(&conn, &request, now_ms)?;
+    let prepared = super::check::prepare(&conn, &thread, &request, now_ms)?;
     let mut committed = match unsent {
         Some(unsent) => {
             let said = Said {
@@ -2127,7 +2192,7 @@ pub(crate) fn commit(
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
-        && let Some(words) = super::open_task_words(workspace, &conn)
+        && let Some(words) = super::open_task_words(workspace, &conn, Some(&thread))
     {
         lines.push(json!(words));
     }

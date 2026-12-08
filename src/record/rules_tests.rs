@@ -1,0 +1,330 @@
+use super::store;
+use super::tests::{DAY, MINUTE, noon};
+use super::turn::{self, Committed, Row, TurnRequest};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+fn sent_in(
+    conn: &mut Connection,
+    thread: &str,
+    n: u32,
+    request: Value,
+    at: i64,
+) -> Result<Committed, String> {
+    let request: TurnRequest = serde_json::from_value(request).map_err(|e| e.to_string())?;
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
+    let event = format!("e{n}");
+    let row = Row::New {
+        id: &id,
+        target: Some("m".into()),
+        learner_event: Some(&event),
+        reported: false,
+    };
+    turn::write(
+        conn,
+        thread,
+        &turn::checked(&request)?,
+        row,
+        turn::Said::default(),
+        at,
+    )
+}
+
+fn said_in(conn: &mut Connection, thread: &str, n: u32, request: Value, at: i64) -> Committed {
+    sent_in(conn, thread, n, request, at).unwrap()
+}
+
+fn pose(task: &str, items: &[&str], posed: &str) -> Value {
+    json!({"message": "talk", "reply": {"explained": [], "task": {"ref": task, "items": items, "posed": posed}}})
+}
+
+fn closed(item: &str, mark: &str) -> Value {
+    json!({"item": item, "mark": mark})
+}
+
+fn task_no(conn: &Connection, reference: &str) -> i64 {
+    conn.query_row(
+        "SELECT task_no FROM tasks WHERE ref = ?1 ORDER BY task_no DESC LIMIT 1",
+        [reference],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn still_open(conn: &Connection, reference: &str) -> bool {
+    conn.query_row(
+        "SELECT closed_turn IS NULL FROM tasks WHERE ref = ?1 ORDER BY task_no DESC LIMIT 1",
+        [reference],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+fn stored(conn: &Connection, answer: &str) -> (Option<String>, String, Option<i64>) {
+    conn.query_row(
+        "SELECT ref, posed, task_no FROM answers WHERE answer_id = ?1",
+        [answer],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+fn outcome_of(committed: &Committed, answer: usize, item: &str) -> &'static str {
+    committed.answers[answer]
+        .marks
+        .iter()
+        .find(|(i, _, _, _)| i == item)
+        .map(|(_, _, o, _)| o.outcome)
+        .unwrap()
+}
+
+#[test]
+fn two_conversations_in_one_study_folder_each_keep_their_own_open_task() {
+    let mut conn = store::in_memory().unwrap();
+    said_in(
+        &mut conn,
+        "claude:a",
+        1,
+        pose("a1", &["x"], "as_source"),
+        noon(),
+    );
+    said_in(
+        &mut conn,
+        "claude:b",
+        2,
+        pose("b1", &["y"], "new_setting"),
+        noon() + MINUTE,
+    );
+    assert!(
+        still_open(&conn, "a1"),
+        "a task posed in one conversation leaves the other's open"
+    );
+    let in_a = said_in(
+        &mut conn,
+        "claude:a",
+        3,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY,
+    );
+    assert_eq!(
+        stored(&conn, &in_a.answers[0].id),
+        (
+            Some("a1".to_owned()),
+            "as_source".to_owned(),
+            Some(task_no(&conn, "a1"))
+        )
+    );
+    assert!(
+        still_open(&conn, "b1"),
+        "answering in a leaves b's task open"
+    );
+    let in_b = said_in(
+        &mut conn,
+        "claude:b",
+        4,
+        json!({"message": "answer", "answers": [{"items": [closed("y", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY + MINUTE,
+    );
+    assert_eq!(
+        stored(&conn, &in_b.answers[0].id),
+        (
+            Some("b1".to_owned()),
+            "new_setting".to_owned(),
+            Some(task_no(&conn, "b1"))
+        )
+    );
+}
+
+#[test]
+fn a_new_conversation_that_has_set_no_task_picks_up_the_one_left_open() {
+    let mut conn = store::in_memory().unwrap();
+    said_in(
+        &mut conn,
+        "claude:old",
+        1,
+        pose("a1", &["x"], "new_setting"),
+        noon(),
+    );
+    let picked = said_in(
+        &mut conn,
+        "claude:new",
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY,
+    );
+    assert_eq!(
+        stored(&conn, &picked.answers[0].id),
+        (
+            Some("a1".to_owned()),
+            "new_setting".to_owned(),
+            Some(task_no(&conn, "a1"))
+        )
+    );
+    assert!(!still_open(&conn, "a1"));
+}
+
+#[test]
+fn a_paper_handed_in_while_an_unrelated_lesson_task_is_open_says_how_it_was_posed() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "step_supplied"),
+        noon(),
+    );
+    let paper = |posed: Option<&str>| {
+        let mut answers = json!([
+            {"ref": "q1", "items": [closed("mean", "right")], "help": "none", "source": "closed"},
+            {"ref": "q2", "items": [closed("median", "right")], "help": "none", "source": "closed"}
+        ]);
+        if let Some(posed) = posed {
+            for answer in answers.as_array_mut().unwrap() {
+                answer["posed"] = json!(posed);
+            }
+        }
+        json!({"message": "answer", "answers": answers})
+    };
+    let refused = sent_in(&mut conn, lesson, 2, paper(None), noon() + DAY)
+        .err()
+        .expect("answers to another paper do not take the open task's framing");
+    assert!(
+        refused.contains("d1") && refused.contains("q1") && refused.contains("posed"),
+        "{refused}"
+    );
+    let answers: i64 = conn
+        .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(answers, 0);
+
+    let marked = said_in(
+        &mut conn,
+        lesson,
+        3,
+        paper(Some("as_source")),
+        noon() + DAY + MINUTE,
+    );
+    assert_eq!(outcome_of(&marked, 0, "mean"), "pass");
+    assert_eq!(outcome_of(&marked, 1, "median"), "pass");
+    assert_eq!(
+        stored(&conn, &marked.answers[0].id),
+        (Some("q1".to_owned()), "as_source".to_owned(), None)
+    );
+    assert!(
+        still_open(&conn, "d1"),
+        "the lesson's task is still the open one"
+    );
+
+    let lone = said_in(
+        &mut conn,
+        lesson,
+        4,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY + 2 * MINUTE,
+    );
+    assert_eq!(outcome_of(&lone, 0, "x"), "practised");
+    assert_eq!(
+        stored(&conn, &lone.answers[0].id),
+        (
+            Some("d1".to_owned()),
+            "step_supplied".to_owned(),
+            Some(task_no(&conn, "d1"))
+        )
+    );
+}
+
+#[test]
+fn a_papers_own_parts_take_its_framing_and_its_task() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("MockA", &["mean", "median"], "new_setting"),
+        noon(),
+    );
+    let marked = said_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [
+            {"ref": "MockA.1", "items": [closed("mean", "right")], "help": "none", "source": "closed"},
+            {"ref": "mocka q2", "items": [closed("median", "wrong")], "help": "none", "source": "closed"}]}),
+        noon() + DAY,
+    );
+    let mock = task_no(&conn, "MockA");
+    for (at, reference) in [(0, "MockA.1"), (1, "mocka q2")] {
+        assert_eq!(
+            stored(&conn, &marked.answers[at].id),
+            (
+                Some(reference.to_owned()),
+                "new_setting".to_owned(),
+                Some(mock)
+            )
+        );
+    }
+    assert_eq!(outcome_of(&marked, 0, "mean"), "pass");
+    assert!(!still_open(&conn, "MockA"));
+
+    said_in(
+        &mut conn,
+        lesson,
+        3,
+        json!({"message": "talk", "opening": [
+            {"ref": "m1", "items": ["mean"], "text": "Find the mean of 1 and 0.", "key": "1/2"},
+            {"ref": "m2", "items": ["median"], "text": "Find the median of 1, 2 and 9.", "key": "2"}],
+            "reply": {"explained": [], "task": {"ref": "mock", "items": ["mean", "median"], "posed": "new_setting"}}}),
+        noon() + 2 * DAY,
+    );
+    let sat = said_in(
+        &mut conn,
+        lesson,
+        4,
+        json!({"message": "answer", "answers": [
+            {"ref": "m1", "items": [closed("mean", "right")], "help": "none", "source": "closed"},
+            {"ref": "m2", "items": [closed("median", "right")], "help": "none", "source": "closed"}]}),
+        noon() + 3 * DAY,
+    );
+    let mock = task_no(&conn, "mock");
+    for (at, reference) in [(0, "m1"), (1, "m2")] {
+        assert_eq!(
+            stored(&conn, &sat.answers[at].id),
+            (
+                Some(reference.to_owned()),
+                "new_setting".to_owned(),
+                Some(mock)
+            ),
+            "a question written as an opening with the paper is a part of it"
+        );
+    }
+}
+
+#[test]
+fn due_checks_written_together_are_not_parts_of_the_first_one_posed() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        json!({"message": "talk", "opening": [
+            {"ref": "c1", "items": ["mean"], "text": "Find the mean of 1 and 0.", "key": "1/2"},
+            {"ref": "c2", "items": ["median"], "text": "Find the median of 1, 2 and 9.", "key": "2"}],
+            "reply": {"explained": [], "task": {"ref": "c1", "items": ["mean"], "posed": "step_supplied"}}}),
+        noon(),
+    );
+    let refused = sent_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [
+            {"ref": "c1", "items": [closed("mean", "right")], "help": "none", "source": "closed"},
+            {"ref": "c2", "items": [closed("median", "right")], "help": "none", "source": "closed"}]}),
+        noon() + DAY,
+    )
+    .err()
+    .expect("c2 is its own check");
+    assert!(refused.contains("c2"), "{refused}");
+}

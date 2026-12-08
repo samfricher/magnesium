@@ -217,8 +217,8 @@ pub(crate) fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<
     Some(text)
 }
 
-pub(crate) fn open_task(conn: &Connection) -> Option<String> {
-    open_task_with(conn, None)
+pub(crate) fn open_task(conn: &Connection, thread: &str) -> Option<String> {
+    open_task_with(conn, None, Some(thread))
 }
 
 fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
@@ -228,11 +228,17 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
     }
 }
 
-fn open_task_with(conn: &Connection, view: Option<&RecordView>) -> Option<String> {
+fn open_task_with(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: Option<&str>,
+) -> Option<String> {
     let (task_no, reference, posed): (i64, String, String) = conn
         .query_row(
-            "SELECT task_no, ref, posed FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
-            [],
+            "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
@@ -491,7 +497,7 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
-    if let Some(task) = open_task(conn) {
+    if let Some(task) = open_task(conn, thread) {
         let line = if task.chars().count() > OPEN_TASK_CHARS {
             format!(
                 " Open task: {} (cut short; the turn's result gives it whole).",
@@ -541,7 +547,9 @@ pub(crate) fn turn_facts(
     let in_hand: Option<(i64, i64)> = conn
         .query_row(
             "WITH open AS (SELECT item FROM task_items WHERE task_no =
-                 (SELECT task_no FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1))
+                 (SELECT k.task_no FROM tasks k WHERE k.closed_turn IS NULL
+                     AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2))
+                   ORDER BY k.task_no DESC LIMIT 1))
              SELECT min(t.at_ms), count(*) FROM turns t
               WHERE t.at_ms >= ?1 AND (
                     EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item IN open)
@@ -549,8 +557,11 @@ pub(crate) fn turn_facts(
                             WHERE a.turn_no = t.turn_no AND i.item IN open)
                  OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
                             WHERE k.turn_no = t.turn_no AND i.item IN open))",
-            [since],
-            |r| Ok(r.get::<_, Option<i64>>(0)?.map(|first| (first, r.get::<_, i64>(1).unwrap_or(0)))),
+            params![since, thread],
+            |r| {
+                Ok(r.get::<_, Option<i64>>(0)?
+                    .map(|first| (first, r.get::<_, i64>(1).unwrap_or(0))))
+            },
         )
         .optional()
         .ok()
@@ -572,6 +583,7 @@ pub(crate) fn turn_facts(
 pub(crate) fn state_lines(
     conn: &Connection,
     view: Option<&RecordView>,
+    thread: Option<&str>,
     target: Option<&str>,
     now_ms: i64,
     schedule: Option<bool>,
@@ -583,7 +595,7 @@ pub(crate) fn state_lines(
         lines.push(OWN_IDS.into());
     }
     lines.extend(opening_lines(conn, since));
-    if let Some(task) = open_task_with(conn, view) {
+    if let Some(task) = open_task_with(conn, view, thread) {
         lines.push(format!("Open task: {task}."));
     }
     if answers_only(conn, since) {
@@ -804,7 +816,7 @@ pub(crate) fn result(
     if let Some(wrapper) = exam_wrapper(conn, view, committed, request) {
         out["exam_wrapper"] = wrapper;
     }
-    if let Some(task) = open_task_with(conn, view) {
+    if let Some(task) = open_task_with(conn, view, Some(&committed.thread)) {
         out["open_task"] = json!(task);
     }
     let found = committed
@@ -949,6 +961,7 @@ pub(crate) fn result(
         out["state"] = json!(state_lines(
             conn,
             view,
+            Some(&committed.thread),
             committed.target.as_deref(),
             now_ms,
             (!just_checks).then_some(false),

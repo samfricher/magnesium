@@ -835,13 +835,24 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
 
     let returned = "Q1: 5, 4 S. Q2: 2 S. Q3: 1 U. Q4: 4, 2 G";
     prompt(&e, "p2", returned);
+    let unnamed = refused(
+        &e,
+        json!({"message": "answer", "answers": [
+            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}], "help": "none", "source": "closed"},
+            {"ref": "q2", "items": [{"item": "variance", "mark": "wrong"}], "help": "none", "source": "closed"}
+        ]}),
+    );
+    assert!(
+        unnamed.contains("the open task is mocka") && unnamed.contains("mocka.q1"),
+        "{unnamed}"
+    );
     let marked = turn(
         &e,
         json!({"message": "answer", "answers": [
-            {"ref": "q1", "items": [{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"},
-            {"ref": "q2", "items": [{"item": "variance", "mark": "wrong", "note": "divided by n, not n - 1"}], "help": "none", "confidence": "sure", "source": "closed"},
-            {"ref": "q3", "items": [{"item": "median", "mark": "wrong", "note": "took the middle value before sorting"}], "help": "none", "confidence": "unsure", "source": "closed"},
-            {"ref": "q4", "items": [{"item": "mean", "mark": "wrong", "note": "added to 8"}, {"item": "median", "mark": "right"}], "help": "none", "confidence": "guess", "source": "closed", "posed": "new_setting"}
+            {"ref": "mocka.q1", "items": [{"item": "mean", "mark": "right"}, {"item": "mode", "mark": "right"}], "help": "none", "confidence": "sure", "source": "closed"},
+            {"ref": "mocka.q2", "items": [{"item": "variance", "mark": "wrong", "note": "divided by n, not n - 1"}], "help": "none", "confidence": "sure", "source": "closed"},
+            {"ref": "mocka.q3", "items": [{"item": "median", "mark": "wrong", "note": "took the middle value before sorting"}], "help": "none", "confidence": "unsure", "source": "closed"},
+            {"ref": "mocka.q4", "items": [{"item": "mean", "mark": "wrong", "note": "added to 8"}, {"item": "median", "mark": "right"}], "help": "none", "confidence": "guess", "source": "closed", "posed": "new_setting"}
         ]}),
     );
     let ids = marked["answers"].as_array().unwrap();
@@ -855,15 +866,15 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
     };
     let recorded = marked["recorded"].to_string();
     for line in [
-        "q2: variance wrong (sure): not a pass, wrong",
-        "q3: median wrong (unsure): not a pass, wrong",
-        "q1: mean right (sure): a pass, from a blank page",
-        "q4: mean wrong (guess): not a pass, wrong",
+        "mocka.q2: variance wrong (sure): not a pass, wrong",
+        "mocka.q3: median wrong (unsure): not a pass, wrong",
+        "mocka.q1: mean right (sure): a pass, from a blank page",
+        "mocka.q4: mean wrong (guess): not a pass, wrong",
     ] {
         assert!(recorded.contains(line), "{line}: {recorded}");
     }
     assert!(marked.get("second_marking").is_none(), "{marked}");
-    assert!(id("q1").starts_with('a'), "{marked}");
+    assert!(id("mocka.q1").starts_with('a'), "{marked}");
     assert!(marked.get("open_task").is_none(), "{marked}");
     stop(
         &e,
@@ -901,10 +912,10 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
     assert_eq!(
         questions,
         [
-            "q1 sure as_source",
-            "q2 sure as_source",
-            "q3 unsure as_source",
-            "q4 guess new_setting"
+            "mocka.q1 sure as_source",
+            "mocka.q2 sure as_source",
+            "mocka.q3 unsure as_source",
+            "mocka.q4 guess new_setting"
         ]
     );
     assert!(
