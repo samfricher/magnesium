@@ -801,6 +801,22 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       if (cited.shades !== 1 || !cited.startsAfterTheFirstWord || !cited.endsWithTheLine || !cited.onTheLine || !cited.inView) throw new Error(`the words a link cites were not lit up where they are: ${JSON.stringify(cited)}`);
       panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
       await until("the cited document to close", () => (panel()?.querySelector(".doc-page") ?? null) === null, 3000);
+
+      void actions.session()!.say("[Week 1 notes](Study/materials/Week%201%20notes.md#q=the+spread+of+the+sample+mean)", "talk");
+      const citingNotes = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=the+spread"]');
+      await until("the reply that cites words in a text file", () => idle() && citingNotes() !== null, 15_000);
+      citingNotes()!.click();
+      const litUp = () => Array.from((CSS.highlights.get("doc-cited") ?? new Highlight()).values())[0] as Range | undefined;
+      await until("the cited words lit up in the text file", () => panel()?.querySelector(".doc-flow") != null && litUp() !== undefined, 10_000);
+      const flow = panel()!.querySelector<HTMLElement>(".doc-flow")!.getBoundingClientRect();
+      const litBox = litUp()!.getBoundingClientRect();
+      const citedText = { words: litUp()!.toString(), inView: litBox.height > 0 && litBox.top >= flow.top && litBox.bottom <= flow.bottom, scrolled: panel()!.querySelector<HTMLElement>(".doc-flow")!.scrollTop > 0 };
+      steps.citedText = citedText;
+      if (citedText.words !== "the spread of the sample mean") throw new Error(`the words cited in a text file were not the ones lit up: ${JSON.stringify(citedText)}`);
+      if (!citedText.inView || !citedText.scrolled) throw new Error(`the words cited in a text file were not brought into view: ${JSON.stringify(citedText)}`);
+      panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
+      await until("the cited text file to close", () => (panel()?.querySelector(".doc-flow") ?? null) === null, 3000);
+      if (CSS.highlights.has("doc-cited")) throw new Error("the shade of a closed text file was left behind");
       if (!shownBefore && panel() !== null) document.querySelector<HTMLElement>('[data-drive="plan-toggle"]')?.click();
       await until("the panel as it was before the cited page", () => (panel() !== null) === shownBefore, 3000);
     }

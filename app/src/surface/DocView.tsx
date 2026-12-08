@@ -32,6 +32,7 @@ const INK_SCALE = 0.5;
 const INK_BELOW = 235;
 const SETTLE_MS = 180;
 const CITED_FROM_TOP = 0.12;
+const CITED_NAME = "doc-cited";
 const shownOnce = new WeakSet<Cited>();
 
 type Size = { width: number; height: number };
@@ -448,7 +449,7 @@ const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf
   );
 });
 
-function FlowDoc({ shown, doc, onPlace }: { shown: Source; doc: OpenDoc; onPlace: (change: Partial<OpenDoc>) => void }) {
+function FlowDoc({ shown, doc, find, onPlace }: { shown: Source; doc: OpenDoc; find?: Cited | null; onPlace: (change: Partial<OpenDoc>) => void }) {
   const box = useRef<HTMLDivElement>(null);
   const markdown = /\.(md|markdown)$/i.test(doc.path);
   const page = useMemo(() => (markdown ? renderMarkdown(shown.text ?? "") : ""), [markdown, shown.text]);
@@ -456,6 +457,26 @@ function FlowDoc({ shown, doc, onPlace }: { shown: Source; doc: OpenDoc; onPlace
     const el = box.current;
     if (el) el.scrollTop = doc.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
   }, []);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const lit = typeof CSS !== "undefined" && "highlights" in CSS ? CSS.highlights : null;
+    const wanted = find && find.path === doc.path ? find : null;
+    if (!el || !wanted) return;
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode as Text);
+    const found = citedIn(nodes.map((node) => node.data), wanted.text);
+    if (!found) return;
+    const range = document.createRange();
+    range.setStart(nodes[found.first.piece], found.first.from);
+    range.setEnd(nodes[found.last.piece], found.last.to);
+    lit?.set(CITED_NAME, new Highlight(range));
+    if (!shownOnce.has(wanted)) {
+      shownOnce.add(wanted);
+      el.scrollTop += range.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight * CITED_FROM_TOP;
+    }
+    return () => void lit?.delete(CITED_NAME);
+  }, [find, doc.path, page, shown.text]);
   const timer = useRef<number | null>(null);
   useEffect(() => () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -542,7 +563,7 @@ export const DocView = forwardRef<DocHandle, Props>(function DocView(props, ref)
   if (pdf) return <PdfDoc ref={pages} pdf={pdf} {...props} />;
   return (
     <div className="doc-holder" ref={flow}>
-      <FlowDoc shown={shown} doc={doc} onPlace={props.onPlace} />
+      <FlowDoc shown={shown} doc={doc} find={props.find} onPlace={props.onPlace} />
     </div>
   );
 });

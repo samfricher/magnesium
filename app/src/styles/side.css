@@ -132,6 +132,7 @@
 .textLayer span.markedContent { top: 0; height: 0; }
 .textLayer ::selection { background: color-mix(in srgb, var(--ink-l) 28%, transparent); }
 .textLayer br::selection { background: transparent; }
+.doc-flow ::highlight(doc-cited) { background-color: color-mix(in srgb, var(--ink-l) 22%, transparent); }
 .textLayer > .doc-cited { position: absolute; z-index: 0; border-radius: 2px; background: color-mix(in srgb, var(--ink-l) 22%, transparent); pointer-events: none; }
 .textLayer .endOfContent {
   display: block;
