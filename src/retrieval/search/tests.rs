@@ -1441,6 +1441,41 @@ fn sources_that_fail_extraction_do_not_fail_a_search_over_the_others() {
 }
 
 #[test]
+fn a_search_under_a_path_reads_the_waiting_files_there_before_any_other() {
+    let fixture = Fixture::new("wanted-path-first");
+    for name in ["a", "b", "c", "d", "e"] {
+        fixture.write(&format!("{name}.md"), b"another lesson\n");
+    }
+    fixture.write("z-wanted.md", b"prefixneedle in the lesson asked for\n");
+    let report = search_workspace_sources(
+        &fixture.root,
+        &fixture.index(),
+        Path::new(""),
+        &SourceSearchRequest {
+            query: "prefixneedle".into(),
+            path_prefix: Some(PathBuf::from("z-wanted.md")),
+            limit: 10,
+        },
+        CoordinatorBudget {
+            max_metadata_entries: 128,
+            max_duration: Duration::from_secs(5),
+            max_on_demand: 4,
+        },
+    )
+    .expect("search under a path");
+    assert_eq!(
+        report
+            .hits
+            .iter()
+            .map(|hit| hit.candidate.path.as_str())
+            .collect::<Vec<_>>(),
+        ["z-wanted.md"],
+        "{:?}",
+        manifest_statuses(&fixture.index())
+    );
+}
+
+#[test]
 fn source_named_by_the_query_that_fails_extraction_does_not_fail_the_search() {
     let fixture = fixture_with_unextractable_sources("unextractable-on-demand");
     for named in ["broken.pdf", "garbled.md", "panics.pdf"] {

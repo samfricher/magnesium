@@ -750,6 +750,36 @@ fn cli_exact_pdf_filename_matrix_copies_current_bytes_without_filename_search() 
     });
 }
 
+fn index_rows(env: &TestEnvironment) -> String {
+    let path = env.workspace.join(".magnesium/index/source-search.sqlite");
+    let Ok(index) =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return "no index".to_owned();
+    };
+    let Ok(mut statement) = index.prepare(
+        "SELECT display_path, source_kind, index_status, present, source_revision, observed_generation,
+                coalesce(last_error, '') FROM source_manifest ORDER BY display_path",
+    ) else {
+        return "no manifest".to_owned();
+    };
+    statement
+        .query_map([], |row| {
+            Ok(format!(
+                "{} kind={} status={} present={} revision={} generation={} error={}",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
 fn check_exact_pdf_filename(relative: &str) {
     for warm in [false, true] {
         let (env, _) = written_workspace();
@@ -763,11 +793,23 @@ fn check_exact_pdf_filename(relative: &str) {
             client.initialize();
             let deadline = std::time::Instant::now() + crate::support::DEFERRED_RETRY;
             for attempt in 0.. {
-                let response = client.call_value(
+                let raw = client.request(
                     100 + attempt,
-                    "search_sources",
-                    json!({"query":"WAL end mark", "path_prefix":relative, "limit":20}),
+                    "tools/call",
+                    json!({"name":"search_sources","arguments":{"query":"WAL end mark", "path_prefix":relative, "limit":20}}),
                 );
+                let text = raw["result"]["content"][0]["text"]
+                    .as_str()
+                    .expect("tool text");
+                if raw["result"]["isError"] == true {
+                    assert!(
+                        std::time::Instant::now() < deadline
+                            && text.contains("source_search_budget_exhausted"),
+                        "content query failed for {relative}: {raw}"
+                    );
+                    continue;
+                }
+                let response: Value = serde_json::from_str(text).expect("tool result JSON");
                 if response["hits"].as_array().unwrap().iter().any(|hit| {
                     hit["path"] == relative
                         && hit["content_sha256"] == hash
@@ -781,7 +823,8 @@ fn check_exact_pdf_filename(relative: &str) {
                             response["reconciliation"].as_str(),
                             Some("deferred_budget" | "deferred_concurrent_update")
                         ),
-                    "content query did not prepare {relative}: {response}"
+                    "content query did not prepare {relative}: {response}\n{}",
+                    index_rows(&env)
                 );
             }
             client.close_cleanly();

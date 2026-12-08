@@ -527,7 +527,7 @@ fn prepare_source_query_reading_with(
     {
         let remaining = budget.max_on_demand.saturating_sub(report.on_demand_used);
         let mut pending = Vec::new();
-        for relative in pending_source_paths(index_path, query_scope, remaining)? {
+        for relative in pending_source_paths(index_path, query_scope, likely_paths, remaining)? {
             if !super::source_relative_path_is_excluded(workspace_root, &relative)? {
                 pending.push(relative);
             }

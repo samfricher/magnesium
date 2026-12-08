@@ -174,7 +174,14 @@ pub(crate) fn search_workspace_sources_with_allowlist_and_cancellation(
     let likely_paths = if allowed_source_paths.is_some() {
         Vec::new()
     } else {
-        likely_path(workspace_root, query_scope, &request.query)
+        let mut likely = likely_path(workspace_root, query_scope, &request.query);
+        if let Some(prefix) = &request.path_prefix
+            && !prefix.as_os_str().is_empty()
+            && !likely.contains(prefix)
+        {
+            likely.push(prefix.clone());
+        }
+        likely
     };
     let prepared = prepare_search_query(
         workspace_root,

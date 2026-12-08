@@ -30,6 +30,7 @@ pub(crate) fn source_status_and_size(
 pub(crate) fn pending_source_paths(
     index_path: &Path,
     query_scope: &Path,
+    wanted_first: &[PathBuf],
     maximum: usize,
 ) -> Result<Vec<PathBuf>, ManifestError> {
     if maximum == 0 {
@@ -47,18 +48,29 @@ pub(crate) fn pending_source_paths(
         .query_map([], |row| row.get::<_, Vec<u8>>(0))
         .map_err(|source| sqlite(index_path, "query pending sources", source))?;
     let mut selected = Vec::with_capacity(maximum);
+    let mut others = Vec::new();
     for path_key in paths {
-        if selected.len() == maximum {
+        if selected.len() == maximum || (wanted_first.is_empty() && others.len() == maximum) {
             break;
         }
         let relative = decode_native_path(
             &path_key.map_err(|source| sqlite(index_path, "read pending source", source))?,
         )
         .map_err(ManifestError::Invalid)?;
-        if query_scope.as_os_str().is_empty() || relative.starts_with(query_scope) {
+        if !(query_scope.as_os_str().is_empty() || relative.starts_with(query_scope)) {
+            continue;
+        }
+        if wanted_first
+            .iter()
+            .any(|wanted| relative.starts_with(wanted))
+        {
             selected.push(relative);
+        } else if others.len() < maximum {
+            others.push(relative);
         }
     }
+    let room = maximum - selected.len();
+    selected.extend(others.into_iter().take(room));
     Ok(selected)
 }
 

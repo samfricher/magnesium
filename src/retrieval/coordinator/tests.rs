@@ -518,6 +518,34 @@ fn a_watcher_whose_scan_a_search_finished_reads_every_waiting_file_before_it_is_
 }
 
 #[test]
+fn the_waiting_files_a_search_asked_for_are_listed_before_the_others() {
+    let fixture = Fixture::new("waiting-files-wanted-first");
+    for name in ["a", "b", "c", "d", "e"] {
+        fixture.write(&format!("{name}.md"), b"another lesson\n");
+    }
+    fixture.write("notes/z-wanted.md", b"the lesson asked for\n");
+    finish_metadata_scan(&fixture, budget(64));
+    let listed = |wanted: &[PathBuf], most: usize| {
+        super::super::manifest::pending_source_paths(&fixture.index(), Path::new(""), wanted, most)
+            .expect("list waiting files")
+            .into_iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(listed(&[], 4), ["a.md", "b.md", "c.md", "d.md"]);
+    assert_eq!(
+        listed(&[PathBuf::from("notes")], 4),
+        ["notes/z-wanted.md", "a.md", "b.md", "c.md"]
+    );
+    assert_eq!(
+        listed(&[PathBuf::from("notes/z-wanted.md")], 1),
+        ["notes/z-wanted.md"]
+    );
+    assert_eq!(listed(&[PathBuf::from("missing")], 2), ["a.md", "b.md"]);
+}
+
+#[test]
 fn a_search_that_tried_a_waiting_file_and_left_it_waiting_says_work_was_put_off() {
     let fixture = Fixture::new("search-left-a-file-waiting");
     fixture.write("a-lesson.md", b"a lesson\n");
