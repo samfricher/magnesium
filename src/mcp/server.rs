@@ -146,7 +146,7 @@ where
             Ok(None) => {}
         }
         let result = match dispatch_tool_call(&cwd, &work.name, work.arguments, host) {
-            Ok(value) => tool_success(value),
+            Ok(value) => tool_success(&work.name, value),
             Err((action, error)) => tool_error(&action, &error),
         };
         if work.name == "search_sources"
@@ -306,7 +306,7 @@ fn rescan_once(cwd: &std::path::Path) {
         && !DONE.swap(true, Ordering::Relaxed)
         && let Ok(Some(workspace)) = crate::workspace::Workspace::discover(cwd)
     {
-        crate::retrieval::catch_up::schedule(workspace.root(), true);
+        crate::retrieval::catch_up::start(workspace.root());
     }
 }
 

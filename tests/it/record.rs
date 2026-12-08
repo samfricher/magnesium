@@ -1,7 +1,6 @@
 use crate::support::{
-    TestEnvironment, run_hook_for_the_windows_engine, run_hook_in_window, run_hook_off, v2,
+    TestEnvironment, clock, run_hook_for_the_windows_engine, run_hook_in_window, run_hook_off, v2,
 };
-use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -515,11 +514,7 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     turn(&e, json!({"message": "talk"}));
     stop(&e, "p0", "What would you like to study?");
     let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
-    let day = chrono::Local
-        .timestamp_millis_opt(earlier)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(earlier).to_string();
     {
         let conn = record(&e);
         for (n, item) in ["sign-of-b", "units-of-a-rate"].iter().enumerate() {
@@ -627,9 +622,14 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
         lines.starts_with("Earned today: a pass on sign-of-b."),
         "{lines}"
     );
+    let next = (chrono::Local::now().naive_local() - chrono::Duration::hours(4)).date()
+        + chrono::Duration::days(3);
     assert!(
-        lines.contains("Can count from tomorrow: sign-of-b."),
-        "{lines}"
+        lines.contains(&format!(
+            "Can count from {}: sign-of-b.",
+            next.format("%a %-d %b")
+        )),
+        "a pass the day after a miss, with no test ahead, comes due three study days on: {lines}"
     );
     let output = e.command().args(["closing", "--json"]).output().unwrap();
     let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -778,11 +778,7 @@ fn refused(e: &TestEnvironment, request: Value) -> String {
 
 fn taught_yesterday(e: &TestEnvironment, items: &[&str]) {
     let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
-    let day = chrono::Local
-        .timestamp_millis_opt(at)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(at).to_string();
     let conn = record(e);
     conn.execute(
         "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES('yesterday', 'earlier', ?1, ?2, 'explain', '{}')",
@@ -1240,8 +1236,10 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     );
     assert_eq!(
         mine["next_day"],
-        (chrono::Local::now().date_naive() + chrono::Duration::days(1)).to_string(),
-        "and the item is due again the next day: {mine}"
+        ((chrono::Local::now().naive_local() - chrono::Duration::hours(4)).date()
+            + chrono::Duration::days(2))
+        .to_string(),
+        "and with a test ahead the item is due again two study days on: {mine}"
     );
     assert_eq!(mine["settled"], false, "{mine}");
 }
@@ -1251,11 +1249,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
-    let day = chrono::DateTime::from_timestamp_millis(at)
-        .unwrap()
-        .with_timezone(&chrono::Local)
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(at).to_string();
     {
         let conn = record(&e);
         conn.execute_batch(include_str!("../../src/record/schema_1.sql"))
@@ -1308,7 +1302,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "5");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(
@@ -1603,11 +1597,7 @@ fn ideas(e: &TestEnvironment) {
 
 fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, hours_ago: i64) {
     let at = chrono::Local::now().timestamp_millis() - hours_ago * 60 * 60 * 1000 + n * 1000;
-    let day = chrono::Local
-        .timestamp_millis_opt(at)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(at).to_string();
     let conn = record(e);
     conn.execute(
         "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
@@ -1996,9 +1986,7 @@ fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
         "Said a ceiling raises the quantity supplied.",
         72,
     );
-    let missed_on = (chrono::Local::now() - chrono::Duration::hours(72))
-        .format("%a %-d %b")
-        .to_string();
+    let missed_on = clock::study_day(72).format("%a %-d %b").to_string();
 
     prompt(&e, "p1", "/magnesium:learn the midterm");
     turn(
@@ -2048,11 +2036,7 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     turn(&e, json!({"message": "talk"}));
     stop(&e, "p0", "Ready.");
     let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
-    let day = chrono::Local
-        .timestamp_millis_opt(earlier)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(earlier).to_string();
     let due_items: Vec<String> = (1..=4).map(|n| format!("due-item-{n}")).collect();
     {
         let conn = record(&e);

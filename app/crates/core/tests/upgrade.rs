@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use mg_core::claude::ClaudeCode;
 use mg_core::study::HomeState;
-use mg_core::{runtime, Manager, Store};
+use mg_core::{Manager, Store, runtime};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -67,7 +67,7 @@ fn a_folder_an_earlier_version_set_up_is_upgraded_only_after_a_yes() {
     )
     .unwrap();
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(runtime::PROGRAM_ENV, &wrapper);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &wrapper) };
 
     runtime::init(&folder).unwrap();
     let store_path = folder.join(".magnesium/state.sqlite");

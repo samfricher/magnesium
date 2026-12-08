@@ -1,6 +1,6 @@
 use super::*;
 use crate::learner::update::field_error;
-use chrono::{Days, Local, NaiveDate, TimeZone};
+use chrono::{Days, NaiveDate};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -148,10 +148,7 @@ impl ItemState {
 }
 
 pub(crate) fn local_day(ms: i64) -> NaiveDate {
-    Local
-        .timestamp_millis_opt(ms)
-        .single()
-        .map_or(NaiveDate::MIN, |time| time.date_naive())
+    crate::study_day::StudyDay::at(ms).date()
 }
 
 fn days_after(day: NaiveDate, days: u64) -> NaiveDate {

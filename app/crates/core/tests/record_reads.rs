@@ -4,9 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use chrono::{Days, Local};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use mg_core::{plan, runtime, study, Store};
+use mg_core::{Store, plan, runtime, study};
 
 fn stand_in(dir: &Path) {
     let program = dir.join("magnesium");
@@ -16,7 +16,7 @@ fn stand_in(dir: &Path) {
     );
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(runtime::PROGRAM_ENV, &program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &program) };
 }
 
 fn says(dir: &Path, command: &str, value: &Value) {
@@ -167,7 +167,9 @@ fn what_the_window_says_of_progress_is_read_from_the_record_and_never_from_the_o
     let pass = marks.iter().find(|mark| mark.pass == Some(1)).unwrap();
     assert_eq!(
         pass.receipt.as_deref(),
-        Some("Not right on Mon 1 Dec: divided by n. It held through the 2 days since you last answered it."),
+        Some(
+            "Not right on Mon 1 Dec: divided by n. It held through the 2 days since you last answered it."
+        ),
         "{pass:#?}"
     );
     let earlier = marks.iter().find(|mark| mark.id == "a-older").unwrap();

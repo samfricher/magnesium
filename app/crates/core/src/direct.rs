@@ -3,14 +3,14 @@ use std::env;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
@@ -557,6 +557,7 @@ pub fn told_of(result: &Value, facts_given: bool) -> String {
     let mut result = result.clone();
     if let Some(fields) = result.as_object_mut() {
         fields.remove("guidance");
+        fields.remove("second_marker");
         if facts_given {
             fields.remove("state");
         }
@@ -578,6 +579,8 @@ const NOT_KEPT: &str =
     "Your last message's record could not be kept, so it is not marked. The lesson goes on.";
 const NOT_KNOWN: &str = "Your record did not answer in time, so your last message may not be marked. The lesson goes on.";
 const FROM_PLANNER: &str = "This message is from the planning run, not from the learner, and nothing of it is recorded as theirs. Tell the learner in your reply what it means for them, and ask the questions it lists. Write no turn block after this reply.";
+
+const FROM_SECOND: &str = "This message is from the second marker, not from the learner, and nothing of it is recorded as theirs. Write no turn block after this reply.";
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
 
@@ -1062,10 +1065,27 @@ fn local_now() -> String {
     Local::now().format("%a %-d %b %Y, %H:%M").to_string()
 }
 
-pub fn lesson_state(now: &str, notice: Option<&str>, told: Option<&str>, planner: bool) -> String {
+pub struct LessonState(String);
+
+impl std::ops::Deref for LessonState {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+pub fn lesson_state(
+    now: &str,
+    notice: Option<&str>,
+    told: Option<&str>,
+    sender: Option<&str>,
+) -> LessonState {
     let mut lines = vec![format!("Now: {now}.")];
-    if planner {
-        lines.push(FROM_PLANNER.to_owned());
+    match sender {
+        Some(helpers::SECOND_FROM) => lines.push(FROM_SECOND.to_owned()),
+        Some(_) => lines.push(FROM_PLANNER.to_owned()),
+        None => {}
     }
     if let Some(notice) = notice.map(str::trim).filter(|n| !n.is_empty()) {
         lines.push(notice.to_owned());
@@ -1073,10 +1093,11 @@ pub fn lesson_state(now: &str, notice: Option<&str>, told: Option<&str>, planner
     if let Some(told) = told {
         lines.push(format!("<turn-result>\n{told}\n</turn-result>"));
     }
-    lines.join("\n\n")
+    LessonState(lines.join("\n\n"))
 }
 
-pub fn message(state: &str, words: &str, planner: bool) -> String {
+pub fn message(state: &LessonState, words: &str, planner: bool) -> String {
+    let state: &str = state;
     if planner {
         format!("<lesson-state>\n{state}\n</lesson-state>\n\n{words}")
     } else {
@@ -1085,7 +1106,8 @@ pub fn message(state: &str, words: &str, planner: bool) -> String {
 }
 
 fn turn(shared: &Arc<Shared>, words: &str) -> bool {
-    let planner = helpers::is_from_planner(words);
+    let sender = helpers::sender(words);
+    let planner = sender.is_some();
     let turn_no = shared.turn_no.fetch_add(1, Ordering::SeqCst) + 1;
     let prompt_id = format!("{}-{turn_no}-{}", shared.session, shared.next_id());
     let (notice, missed) = if planner {
@@ -1113,7 +1135,7 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
     );
     let ticket = notice.as_deref().and_then(host_client::ticket);
     let told = lock(&shared.told).take();
-    let state = lesson_state(&local_now(), notice.as_deref(), told.as_deref(), planner);
+    let state = lesson_state(&local_now(), notice.as_deref(), told.as_deref(), sender);
     {
         let _gate = lock(&shared.gate);
         if shared.interrupting.swap(false, Ordering::SeqCst) {
@@ -1272,8 +1294,8 @@ fn record(
                     Err(why) if host_client::unknown(&why) => {
                         shared.note(&format!("the turn's outcome is unknown: {why}"));
                         *lock(&shared.told) = Some(format!(
-                        "The window could not tell whether your last turn block was recorded ({why}). Do not send it again; the facts above say what the record holds."
-                    ));
+                            "The window could not tell whether your last turn block was recorded ({why}). Do not send it again; the facts above say what the record holds."
+                        ));
                         shared.emit(AgentEvent::Notice {
                             kind: NoticeKind::Turn,
                             text: NOT_KNOWN.into(),
@@ -1499,9 +1521,11 @@ mod tests {
         );
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert!(args.contains(&"--disable-slash-commands".to_owned()));
-        assert!(!args
-            .iter()
-            .any(|arg| arg == "--plugin-dir" || arg == "--model" || arg == "--effort"));
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg == "--plugin-dir" || arg == "--model" || arg == "--effort")
+        );
         let server: Value = serde_json::from_str(&after("--mcp-config")).unwrap();
         assert_eq!(
             server["mcpServers"]["magnesium"]["command"],
@@ -1571,12 +1595,16 @@ mod tests {
             request_of(None).unwrap_err(),
             "the reply has no turn block after it"
         );
-        assert!(request_of(Some("[1, 2]"))
-            .unwrap_err()
-            .contains("not one JSON object"));
-        assert!(request_of(Some("{\"message\": "))
-            .unwrap_err()
-            .contains("not one JSON object"));
+        assert!(
+            request_of(Some("[1, 2]"))
+                .unwrap_err()
+                .contains("not one JSON object")
+        );
+        assert!(
+            request_of(Some("{\"message\": "))
+                .unwrap_err()
+                .contains("not one JSON object")
+        );
         assert_eq!(
             request_of(Some("```json\n{\"message\": \"talk\"}\n```")).unwrap(),
             json!({"message": "talk"})
@@ -1618,18 +1646,24 @@ mod tests {
             "Fri 4 Dec 2026, 10:00",
             Some("Facts: one task open."),
             Some(&told),
-            false,
+            None,
         );
         assert_eq!(
             message(&state, "x = 2", false),
-            format!("<lesson-state>\nNow: Fri 4 Dec 2026, 10:00.\n\nFacts: one task open.\n\n<turn-result>\n{told}\n</turn-result>\n</lesson-state>\n\n<learner>\nx = 2\n</learner>")
+            format!(
+                "<lesson-state>\nNow: Fri 4 Dec 2026, 10:00.\n\nFacts: one task open.\n\n<turn-result>\n{told}\n</turn-result>\n</lesson-state>\n\n<learner>\nx = 2\n</learner>"
+            )
         );
         let report = helpers::from_planner("Plan built.");
-        let state = lesson_state("now", None, None, true);
+        let state = lesson_state("now", None, None, helpers::sender(&report));
         assert!(state.contains(FROM_PLANNER));
+        let found =
+            helpers::from_second("- q1: you marked wrong, the second marker finds it right");
+        let state = lesson_state("now", None, None, helpers::sender(&found));
+        assert!(state.contains(FROM_SECOND) && !state.contains(FROM_PLANNER));
         assert_eq!(
             message(&state, &report, true),
-            format!("<lesson-state>\n{state}\n</lesson-state>\n\n{report}")
+            format!("<lesson-state>\n{}\n</lesson-state>\n\n{report}", &*state)
         );
     }
 

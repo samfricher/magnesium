@@ -70,6 +70,11 @@ pub fn tool(
     assert!(output.status.success(), "{output:?}");
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(value.get("error").is_none(), "{value}");
+    if let Some(schema) = super::mcp::McpClient::output_schemas(environment).get(name)
+        && let Err(why) = super::mcp::fits_output_schema(schema, &value)
+    {
+        panic!("{name}: {why}. Declare it in src/mcp/catalog.rs: {value}");
+    }
     value
 }
 pub fn start(environment: &TestEnvironment, host: &str, thread: &str) -> Value {

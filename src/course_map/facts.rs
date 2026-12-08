@@ -45,6 +45,13 @@ pub(crate) struct Target {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct StudyRule {
+    pub(crate) target: String,
+    pub(crate) rule: String,
+    pub(crate) at_ms: i64,
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct ScopeRow {
     pub(crate) reference: String,
     pub(crate) state: String,
@@ -88,6 +95,8 @@ pub(crate) struct Map {
     pub(crate) children: BTreeMap<String, Vec<String>>,
     pub(crate) uses: BTreeMap<String, Vec<String>>,
     pub(crate) used_by: BTreeMap<String, Vec<String>>,
+    pub(crate) confusable: BTreeMap<String, Vec<String>>,
+    pub(crate) rules: Vec<StudyRule>,
     pub(crate) targets: Vec<Target>,
     pub(crate) scope: BTreeMap<String, Vec<ScopeRow>>,
     pub(crate) blocks: BTreeMap<String, Vec<Block>>,
@@ -185,6 +194,32 @@ impl Map {
                 .push(item.clone());
             map.uses.entry(item).or_default().push(used);
         }
+        let mut statement = conn
+            .prepare("SELECT a, b FROM confusable_with ORDER BY a, b")
+            .map_err(fail)?;
+        for row in statement
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(fail)?
+        {
+            let (a, b) = row.map_err(fail)?;
+            map.confusable.entry(a.clone()).or_default().push(b.clone());
+            map.confusable.entry(b).or_default().push(a);
+        }
+        map.confusable.values_mut().for_each(|list| list.sort());
+        let mut statement = conn
+            .prepare("SELECT target, rule, at_ms FROM study_rules ORDER BY rule_no DESC")
+            .map_err(fail)?;
+        map.rules = statement
+            .query_map([], |r| {
+                Ok(StudyRule {
+                    target: r.get(0)?,
+                    rule: r.get(1)?,
+                    at_ms: r.get(2)?,
+                })
+            })
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?;
         let mut statement = conn
             .prepare("SELECT slug, label, at, hours, length_minutes, goal, aids, words, sessions FROM targets ORDER BY slug")
             .map_err(fail)?;

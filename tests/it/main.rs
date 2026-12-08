@@ -4,6 +4,8 @@ mod adapter_call;
 mod attempts;
 mod captured_turn_lifecycle;
 mod checkpoint_recovery;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod checks;
 mod closing;
 mod conversation_handoff;
 mod course_map;

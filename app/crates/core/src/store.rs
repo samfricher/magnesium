@@ -450,15 +450,15 @@ impl Store {
         let mut kept = data.models.clone().unwrap_or_default();
         match models {
             Some(models) => {
-                if data.pick.is_none() {
-                    if let Some(default) = crate::models::default_of(&models) {
-                        let shown = crate::models::find(&models, default.id()).unwrap_or(default);
-                        data.pick = Some(Pick {
-                            model: default.id().to_owned(),
-                            name: Some(shown.name.clone()),
-                            effort: None,
-                        });
-                    }
+                if data.pick.is_none()
+                    && let Some(default) = crate::models::default_of(&models)
+                {
+                    let shown = crate::models::find(&models, default.id()).unwrap_or(default);
+                    data.pick = Some(Pick {
+                        model: default.id().to_owned(),
+                        name: Some(shown.name.clone()),
+                        effort: None,
+                    });
                 }
                 kept = ModelList {
                     models,
@@ -591,11 +591,7 @@ impl Store {
             known,
         };
         append_line(&self.step_notes(folder), &note);
-        if began {
-            note.step
-        } else {
-            None
-        }
+        if began { note.step } else { None }
     }
 
     pub fn append_turn(&self, folder: &Path, turn: &Turn) {
@@ -708,7 +704,7 @@ fn append_line(path: &Path, value: &impl Serialize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{ModelOption, EARLIER};
+    use crate::models::{EARLIER, ModelOption};
 
     fn listed(value: &str, resolved: &str, name: &str) -> ModelOption {
         ModelOption {
@@ -899,9 +895,11 @@ mod tests {
         let text = fs::read_to_string(store.transcript(folder.path())).unwrap();
         assert!(!text.contains("mark_ids"), "{text}");
         let notes = fs::read_to_string(store.marks_notes(folder.path())).unwrap();
-        assert!(notes
-            .lines()
-            .all(|line| serde_json::from_str::<Turn>(line).is_err()));
+        assert!(
+            notes
+                .lines()
+                .all(|line| serde_json::from_str::<Turn>(line).is_err())
+        );
     }
 
     #[test]

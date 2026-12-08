@@ -681,7 +681,8 @@ fn non_empty_env(name: &str) -> Option<OsString> {
 
 const CLAUDE_PLUGIN_ID: &str = "magnesium@magnesium";
 const CLAUDE_MCP_RULE: &str = "mcp__plugin_magnesium_magnesium__*";
-const RETIRED_CLAUDE_PLUGIN_FILES: &[&str] = &["agents/marker.md"];
+const RETIRED_CLAUDE_PLUGIN_FILES: &[&str] =
+    &["agents/marker.md", "skills/papers/templates/gap-log.md"];
 
 const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
     (
@@ -706,10 +707,6 @@ const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
         include_str!("../../claude-plugin/skills/papers/SKILL.md"),
     ),
     (
-        "skills/papers/templates/gap-log.md",
-        include_str!("../../claude-plugin/skills/papers/templates/gap-log.md"),
-    ),
-    (
         "skills/papers/templates/drills.md",
         include_str!("../../claude-plugin/skills/papers/templates/drills.md"),
     ),
@@ -732,6 +729,10 @@ const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
     (
         "agents/planner.md",
         include_str!("../../claude-plugin/agents/planner.md"),
+    ),
+    (
+        "agents/second-marker.md",
+        include_str!("../../claude-plugin/agents/second-marker.md"),
     ),
     (
         "skills/checks/SKILL.md",

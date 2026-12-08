@@ -1,7 +1,5 @@
-use crate::learner::store::LearnerStore;
-use crate::workspace::{Workspace, reject_symlink_components};
+use crate::workspace::Workspace;
 use chrono::{Local, NaiveDate, TimeZone};
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -13,8 +11,6 @@ const MAX_LISTED_FILES: usize = 60;
 const MAX_SCANNED_ENTRIES: usize = 2000;
 const MAX_TEXT_CHARS: usize = 300;
 const MAX_RECENT_SESSIONS: usize = 3;
-const MAX_READY_PURPOSES: usize = 3;
-const MAX_QUOTED_CHARS: usize = 40;
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
@@ -52,12 +48,7 @@ pub(crate) fn print_digest() -> ExitCode {
 
 fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
-    let id = workspace.id().map_err(|e| e.to_string())?;
-    reject_symlink_components(&workspace.store_path(), workspace.control())
-        .map_err(|e| e.to_string())?;
-    if crate::learner::store::needs_upgrade(&workspace.store_path()).map_err(|e| e.to_string())?
-        || crate::workspace::instruction_bundle::earlier_bundle_active(workspace.control())
-    {
+    if workspace.upgrade_needed()? {
         return Ok(json!({
             "active": true,
             "upgrade_needed": true,
@@ -65,27 +56,30 @@ fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
             "study_folder": workspace.root().to_string_lossy(),
         }));
     }
-    let store = LearnerStore::open(&workspace.store_path(), &id).map_err(|e| e.to_string())?;
-    let snapshot = store
-        .conn
-        .unchecked_transaction()
-        .map_err(|e| e.to_string())?;
-    let sessions = sessions(&snapshot, today).map_err(|e| e.to_string())?;
-    let reviews = reviews(&snapshot, now_ms, today).map_err(|e| e.to_string())?;
-    let memories: i64 = snapshot
-        .query_row(
-            "SELECT count(*) FROM learner_memories WHERE lifecycle='active'",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    let plans = plans(workspace.root(), today, &sessions, &snapshot);
+    let view = crate::course_map::record_view(workspace);
+    let sessions = sessions(workspace, view.as_ref(), today)?;
+    let mut plans = plans(workspace.root(), today, &sessions);
+    for plan in &mut plans {
+        let Some(target) = plan["target"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        let known = view
+            .as_ref()
+            .is_some_and(|view| view.targets.iter().any(|found| found.slug == target));
+        if !known {
+            continue;
+        }
+        let schedule = crate::record::schedule_value(workspace, Some(&target), now_ms)?;
+        let checks = checks(schedule.as_ref(), view.as_ref(), Some(&target));
+        plan["checks_due"] = checks["due"].clone();
+        plan["first_check"] = checks["first"].clone();
+    }
+    let now = crate::record::schedule_value(workspace, None, now_ms)?;
     let recent = sessions
         .iter()
         .take(MAX_RECENT_SESSIONS)
         .map(|s| s.value.clone())
         .collect::<Vec<_>>();
-    drop(snapshot);
     Ok(json!({
         "active": true,
         "today": today.to_string(),
@@ -93,11 +87,40 @@ fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
         "files": files(workspace.root()),
         "plans": plans,
         "record": {
-            "memories": memories,
             "sessions": recent,
-            "reviews": reviews,
+            "checks": checks(now.as_ref(), view.as_ref(), None),
         },
     }))
+}
+
+fn checks(
+    schedule: Option<&Value>,
+    view: Option<&crate::course_map::RecordView>,
+    target: Option<&str>,
+) -> Value {
+    let target = target.and_then(|slug| view?.targets.iter().find(|found| found.slug == slug));
+    let due: Vec<&Value> = schedule
+        .and_then(|value| value["ranked"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|row| row["due_now"] == true)
+        .filter(|row| {
+            target.is_none_or(|target| {
+                row["item"].as_str().is_some_and(|item| {
+                    !target.cut.contains(item)
+                        && (target.scope.is_empty() || target.scope.contains(item))
+                })
+            })
+        })
+        .collect();
+    json!({
+        "due": due.len(),
+        "first": due.first().map(|row| json!({
+            "item": row["item"],
+            "title": row["title"],
+            "more_due": due.len() - 1,
+        })),
+    })
 }
 
 fn local_date(ms: i64) -> Option<NaiveDate> {
@@ -164,73 +187,42 @@ fn files(root: &Path) -> Value {
 }
 
 struct Session {
-    goal: String,
+    target: Option<String>,
     value: Value,
 }
 
-fn sessions(conn: &Connection, today: NaiveDate) -> rusqlite::Result<Vec<Session>> {
-    let mut statement = conn.prepare(
-        "SELECT goal,status,checkpoint_json,updated_at_ms FROM learning_sessions ORDER BY updated_at_ms DESC, session_id LIMIT 50",
-    )?;
-    let rows = statement.query_map([], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, i64>(3)?,
-        ))
-    })?;
-    rows.map(|row| {
-        let (goal, status, checkpoint, updated_at_ms) = row?;
-        let checkpoint: Value = serde_json::from_str(&checkpoint).unwrap_or(Value::Null);
-        let field = |name: &str| {
-            checkpoint[name]
-                .as_str()
-                .filter(|s| !s.trim().is_empty())
-                .map(clip)
-        };
-        let last = local_date(updated_at_ms);
-        Ok(Session {
-            value: json!({
-                "goal": clip(&goal),
-                "status": status,
-                "last_active": last.map(|d| d.to_string()),
-                "days_ago": last.map(|d| (today - d).num_days()),
-                "current_problem": field("current_problem"),
-                "next_action": field("next_action"),
-                "plan": field("plan_text"),
-                "has_pending_task": !checkpoint["pending_task"].is_null(),
-            }),
-            goal,
-        })
-    })
-    .collect()
-}
-
-fn reviews(conn: &Connection, now_ms: i64, today: NaiveDate) -> rusqlite::Result<Value> {
-    let mut statement = conn.prepare(
-        "SELECT r.purpose,r.due_at_ms FROM review_items r JOIN learner_memories m ON m.memory_id=r.memory_id \
-         WHERE r.status='suggested' AND m.lifecycle='active' ORDER BY coalesce(r.due_at_ms,0), r.review_id",
-    )?;
-    let rows = statement
-        .query_map([], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let (ready, later): (Vec<_>, Vec<_>) = rows
+fn sessions(
+    workspace: &Workspace,
+    view: Option<&crate::course_map::RecordView>,
+    today: NaiveDate,
+) -> Result<Vec<Session>, String> {
+    Ok(crate::record::conversations(workspace)?
         .into_iter()
-        .partition(|(_, due_at)| due_at.is_none_or(|ms| ms <= now_ms));
-    let next = later.first().and_then(|(_, ms)| ms.and_then(local_date));
-    Ok(json!({
-        "ready_purposes": ready.iter().take(MAX_READY_PURPOSES).map(|(p, _)| clip(p)).collect::<Vec<_>>(),
-        "ready": ready.len(),
-        "later": later.len(),
-        "next_ready": next.map(|d| d.to_string()),
-        "next_ready_in_days": next.map(|d| (d - today).num_days()),
-    }))
+        .map(|found| {
+            let title = found.target.as_deref().and_then(|slug| {
+                view?
+                    .targets
+                    .iter()
+                    .find(|target| target.slug == slug)
+                    .map(|target| target.label.clone())
+            });
+            let last = local_date(found.last_ms);
+            Session {
+                value: json!({
+                    "goal": clip(&title.or_else(|| found.target.clone()).unwrap_or_else(|| "Lesson".to_owned())),
+                    "target": found.target,
+                    "status": "active",
+                    "last_active": last.map(|d| d.to_string()),
+                    "days_ago": last.map(|d| (today - d).num_days()),
+                    "has_pending_task": found.open_task,
+                }),
+                target: found.target,
+            }
+        })
+        .collect())
 }
 
-fn plans(root: &Path, today: NaiveDate, sessions: &[Session], store: &Connection) -> Vec<Value> {
+fn plans(root: &Path, today: NaiveDate, sessions: &[Session]) -> Vec<Value> {
     let study = root.join("Study");
     let Ok(entries) = fs::read_dir(&study) else {
         return Vec::new();
@@ -247,36 +239,14 @@ fn plans(root: &Path, today: NaiveDate, sessions: &[Session], store: &Connection
         .filter_map(|target| {
             let dir = study.join(&target);
             let plan = read_small(&dir.join("plan.md"))?;
-            let gap_path = dir.join("gap-log.md");
-            let gaps = read_small(&gap_path);
-            let mut value = plan_digest(
+            let gaps = read_small(&dir.join("gap-log.md"));
+            Some(plan_digest(
                 &target,
                 &plan,
                 gaps.as_deref().unwrap_or_default(),
                 today,
                 sessions,
-            );
-            if let Some(recorded) = crate::practice::plan_gaps(store, root, &target, today) {
-                for field in ["unfixed_gaps", "redos_due", "first_due"] {
-                    value[field] = recorded[field].clone();
-                }
-                value["gap_log_from"] = json!("record");
-                if let Some(list) = value["unreadable"].as_array_mut() {
-                    list.retain(|item| item["file"] != json!(gap_log_file(&target)));
-                }
-                return Some(value);
-            }
-            value["gap_log_from"] = json!("file");
-            if gaps.is_none() && fs::symlink_metadata(&gap_path).is_ok() {
-                let unreadable = Unreadable::file(
-                    gap_log_file(&target),
-                    "the file is too large, not text, or not a regular file",
-                );
-                if let Some(list) = value["unreadable"].as_array_mut() {
-                    list.push(unreadable.to_json());
-                }
-            }
-            Some(value)
+            ))
         })
         .collect()
 }
@@ -336,18 +306,6 @@ fn plan_digest(
         .filter_map(|row| plan_blocks.cell(row, "Block"))
         .filter(|block| !is_placeholder(block))
         .collect::<Vec<_>>();
-    let gap_table = Table::parse(section(gaps, "Gaps"));
-    let GapLog {
-        unfixed,
-        unreadable,
-    } = GapLog::read(&gap_log_file(target), &gap_table);
-    let due = unfixed
-        .iter()
-        .filter(|gap| gap.next_redo.is_some_and(|date| date <= today))
-        .collect::<Vec<_>>();
-    let first_due = due.iter().min_by_key(|gap| gap.next_redo).map(
-        |gap| json!({"paper": gap.paper, "question": gap.question, "more_due": due.len() - 1}),
-    );
     let score_rows = Table::parse(section(gaps, "Scores"));
     let scores = score_rows
         .rows
@@ -365,7 +323,7 @@ fn plan_digest(
         .collect::<Vec<_>>();
     let session = sessions
         .iter()
-        .find(|s| names_target(&s.goal, target, title.as_deref()))
+        .find(|s| s.target.as_deref() == Some(target))
         .map(|s| s.value.clone());
     let planned = sessions::read(&plan_file(target), plan, today);
     json!({
@@ -376,15 +334,12 @@ fn plan_digest(
         "date": date.map(|d| d.to_string()),
         "days_left": date.map(|d| (d - today).num_days()),
         "blocks": blocks,
-        "unfixed_gaps": unfixed.len(),
-        "redos_due": due.len(),
-        "first_due": first_due,
         "scores": scores,
         "planned_sessions_today": planned.today,
         "session": session,
-        "unreadable": unreadable
+        "unreadable": planned
+            .unreadable
             .iter()
-            .chain(&planned.unreadable)
             .map(Unreadable::to_json)
             .collect::<Vec<_>>(),
     })
@@ -406,15 +361,6 @@ struct Unreadable {
 }
 
 impl Unreadable {
-    fn file(file: String, reason: &str) -> Self {
-        Self {
-            file,
-            section: None,
-            line: None,
-            reason: reason.to_owned(),
-        }
-    }
-
     fn at(file: &str, section: &'static str, line: usize, reason: String) -> Self {
         Self {
             file: file.to_owned(),
@@ -431,105 +377,6 @@ impl Unreadable {
             "line": self.line,
             "reason": self.reason,
         })
-    }
-}
-
-fn quoted(cell: &str) -> String {
-    match cell.char_indices().nth(MAX_QUOTED_CHARS) {
-        Some((end, _)) => format!("\"{}...\"", &cell[..end]),
-        None => format!("\"{cell}\""),
-    }
-}
-
-struct Gap<'a> {
-    paper: Option<&'a str>,
-    question: Option<&'a str>,
-    next_redo: Option<NaiveDate>,
-}
-
-struct GapLog<'a> {
-    unfixed: Vec<Gap<'a>>,
-    unreadable: Vec<Unreadable>,
-}
-
-impl<'a> GapLog<'a> {
-    fn read(file: &str, table: &'a Table) -> Self {
-        let mut log = Self::read_rows(file, table);
-        for &line in &table.later_rows {
-            let reason = "the row comes after a break in the Gaps table, such as a blank line";
-            log.unreadable
-                .push(Unreadable::at(file, "Gaps", line, reason.to_owned()));
-        }
-        log
-    }
-
-    fn read_rows(file: &str, table: &'a Table) -> Self {
-        let mut log = Self {
-            unfixed: Vec::new(),
-            unreadable: Vec::new(),
-        };
-        if table.rows.is_empty() {
-            return log;
-        }
-        let note = |line, reason: String| Unreadable::at(file, "Gaps", line, reason);
-        let mut cannot_count = false;
-        for name in ["Date", "Status"] {
-            if table.column(name).is_none() {
-                cannot_count = true;
-                let reason = format!("the Gaps table has no {name} column");
-                log.unreadable.push(note(table.header_line, reason));
-            }
-        }
-        if table.column("Next redo").is_none() {
-            let reason = "the Gaps table has no Next redo column, so no redo can be due";
-            log.unreadable
-                .push(note(table.header_line, reason.to_owned()));
-        }
-        if cannot_count {
-            return log;
-        }
-        for row in &table.rows {
-            if row.cells.len() != table.header.len() {
-                let reason = format!(
-                    "the row has {} cells but the header has {} columns",
-                    row.cells.len(),
-                    table.header.len()
-                );
-                log.unreadable.push(note(row.line, reason));
-                continue;
-            }
-            let cell = |name| table.cell(row, name).filter(|c| !is_placeholder(c));
-            if cell("Date").is_none() {
-                if cell("Paper").is_some() || cell("Q").is_some() {
-                    log.unreadable
-                        .push(note(row.line, "the row has no Date".to_owned()));
-                }
-                continue;
-            }
-            if cell("Status").is_some_and(says_closed) {
-                continue;
-            }
-            let next_redo = match cell("Next redo") {
-                None => None,
-                Some(text) => {
-                    let Some(date) = first_date(text) else {
-                        let reason = format!(
-                            "Next redo {} is not a date written as YYYY-MM-DD",
-                            quoted(text)
-                        );
-                        log.unreadable.push(note(row.line, reason));
-                        continue;
-                    };
-                    Some(date)
-                }
-            };
-            log.unfixed.push(Gap {
-                paper: cell("Paper"),
-                question: cell("Q"),
-                next_redo,
-            });
-        }
-        log
     }
 }
 

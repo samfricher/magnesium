@@ -9,6 +9,7 @@ use super::request::{
     ScopeWrite, TargetFacts, TraceWrite,
 };
 use super::store::{bump, fail};
+use crate::ids::TargetSlug;
 
 pub(crate) const MAX_TITLE: usize = 200;
 pub(crate) const MAX_NOTE: usize = 600;
@@ -30,12 +31,14 @@ pub(crate) struct Report {
     pub(crate) items_removed: usize,
     pub(crate) links_added: usize,
     pub(crate) links_removed: usize,
+    pub(crate) confusable_added: usize,
+    pub(crate) confusable_removed: usize,
     pub(crate) scope_rows: usize,
     pub(crate) blocks: Option<usize>,
     pub(crate) carried: Option<usize>,
     pub(crate) traces: usize,
     pub(crate) warnings: Vec<String>,
-    pub(crate) targets: BTreeSet<String>,
+    pub(crate) targets: BTreeSet<TargetSlug>,
 }
 
 impl Report {
@@ -52,6 +55,8 @@ impl Report {
             ("items_removed", self.items_removed),
             ("links_added", self.links_added),
             ("links_removed", self.links_removed),
+            ("confusable_added", self.confusable_added),
+            ("confusable_removed", self.confusable_removed),
             ("scope_rows", self.scope_rows),
             ("traces", self.traces),
         ] {
@@ -77,20 +82,8 @@ pub(crate) fn clean_text(text: &str, limit: usize) -> String {
     one.chars().take(limit).collect()
 }
 
-pub(crate) fn valid_slug(slug: &str) -> Result<String, String> {
-    let slug = slug.trim().to_lowercase();
-    if slug.is_empty()
-        || slug.len() > 40
-        || !slug
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
-        || slug.starts_with(['-', '_', '.'])
-    {
-        return Err(format!(
-            "target {slug:?} is not a short slug: use lowercase letters, digits and hyphens, such as test-2"
-        ));
-    }
-    Ok(slug)
+pub(crate) fn valid_slug(slug: &str) -> Result<TargetSlug, String> {
+    TargetSlug::parse(slug)
 }
 
 fn valid_code(code: &str) -> Option<String> {
@@ -1025,12 +1018,40 @@ fn link(
             report.links_removed += changed;
         }
     }
+    for other in &write.confusable_with {
+        let other = need_item(tx, other)?;
+        if other == item {
+            continue;
+        }
+        let (a, b) = if item < other {
+            (&item, &other)
+        } else {
+            (&other, &item)
+        };
+        let changed = if add {
+            tx.execute(
+                "INSERT OR IGNORE INTO confusable_with(a, b) VALUES (?1, ?2)",
+                params![a, b],
+            )
+        } else {
+            tx.execute(
+                "DELETE FROM confusable_with WHERE a = ?1 AND b = ?2",
+                params![a, b],
+            )
+        }
+        .map_err(fail)?;
+        if add {
+            report.confusable_added += changed;
+        } else {
+            report.confusable_removed += changed;
+        }
+    }
     Ok(())
 }
 
 fn set_facts(
     tx: &Transaction<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     facts: &TargetFacts,
     now: i64,
 ) -> Result<(), String> {
@@ -1047,7 +1068,7 @@ fn set_facts(
             .as_deref()
             .map(|l| clean_text(l, MAX_TITLE))
             .filter(|l| !l.is_empty())
-            .unwrap_or_else(|| slug.to_owned());
+            .unwrap_or_else(|| slug.to_string());
         tx.execute(
             "INSERT INTO targets(slug, label, updated_ms) VALUES (?1, ?2, ?3)",
             params![slug, label, now],
@@ -1135,6 +1156,15 @@ fn set_facts(
         )
         .map_err(fail)?;
     }
+    if let Some(rule) = text(&facts.study_rule).filter(|rule| !rule.is_empty()) {
+        tx.execute(
+            "INSERT INTO study_rules(target, rule, at_ms)
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS(
+               SELECT 1 FROM study_rules WHERE target = ?1 AND rule = ?2)",
+            params![slug, rule, now],
+        )
+        .map_err(fail)?;
+    }
     tx.execute(
         "UPDATE targets SET updated_ms = ?2 WHERE slug = ?1",
         params![slug, now],
@@ -1143,7 +1173,7 @@ fn set_facts(
     Ok(())
 }
 
-fn need_target(tx: &Transaction<'_>, slug: &str) -> Result<(), String> {
+fn need_target(tx: &Transaction<'_>, slug: &TargetSlug) -> Result<(), String> {
     let exists: bool = tx
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM targets WHERE slug = ?1)",
@@ -1242,7 +1272,7 @@ fn sectioned_copy(
 fn apply_scope(
     tx: &Transaction<'_>,
     source: &Source<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     rows: &[ScopeWrite],
     report: &mut Report,
 ) -> Result<(), String> {
@@ -1335,7 +1365,7 @@ fn valid_day(text: &str) -> Result<String, String> {
         .map_err(|_| format!("done {text:?} must be a date as YYYY-MM-DD"))
 }
 
-fn stamp_schedule(tx: &Transaction<'_>, slug: &str, now_ms: i64) -> Result<(), String> {
+fn stamp_schedule(tx: &Transaction<'_>, slug: &TargetSlug, now_ms: i64) -> Result<(), String> {
     tx.execute(
         "DELETE FROM planned WHERE target = ?1 AND task NOT IN
            (SELECT t.value FROM blocks b, json_each(b.tasks) t WHERE b.target = ?1)",
@@ -1359,7 +1389,7 @@ fn stamp_schedule(tx: &Transaction<'_>, slug: &str, now_ms: i64) -> Result<(), S
 
 fn set_blocks(
     tx: &Transaction<'_>,
-    slug: &str,
+    slug: &TargetSlug,
     blocks: &[BlockWrite],
     now_ms: i64,
     report: &mut Report,
@@ -1448,7 +1478,11 @@ fn set_blocks(
     stamp_schedule(tx, slug, now_ms)
 }
 
-fn set_carried(tx: &Transaction<'_>, slug: &str, carried: &[CarryWrite]) -> Result<(), String> {
+fn set_carried(
+    tx: &Transaction<'_>,
+    slug: &TargetSlug,
+    carried: &[CarryWrite],
+) -> Result<(), String> {
     need_target(tx, slug)?;
     tx.execute("DELETE FROM carried WHERE target = ?1", [slug])
         .map_err(fail)?;

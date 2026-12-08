@@ -287,7 +287,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
             let written = report.targets.iter().next();
-            let evidence = evidence_for(&workspace, &store, &map, written.map(String::as_str));
+            let evidence = evidence_for(&workspace, &store, &map, written.map(|slug| &**slug));
             if let Some(slug) = written {
                 value["coverage"] = target_counts(&map, &evidence, slug);
                 if report.blocks.is_some()
@@ -637,6 +637,15 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> Beside {
     }
 }
 
+fn study_rules(map: &Map) -> Option<Value> {
+    (!map.rules.is_empty()).then(|| {
+        json!({
+            "rules": map.rules.iter().take(8).map(|r| json!({"rule": r.rule, "after": r.target})).collect::<Vec<_>>(),
+            "note": "Rules the learner set for themselves after a test, newest first. Build each into this plan: say in the block's note which task practises it.",
+        })
+    })
+}
+
 fn target_view(
     workspace: &Workspace,
     map: &Map,
@@ -725,6 +734,9 @@ fn target_view(
         "cuts": cuts,
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
     });
+    if let Some(rules) = study_rules(map) {
+        value["study_rules"] = rules;
+    }
     let weights = facts::weights(map, slug);
     value["sections"] = json!(
         weights
@@ -907,6 +919,7 @@ fn target_view(
                 "asked_by_plan": plan.asked(id),
                 "uses": map.uses.get(id).cloned().unwrap_or_default(),
                 "used_by": map.used_by.get(id).cloned().unwrap_or_default(),
+                "confusable_with": map.confusable.get(id).cloned().unwrap_or_default(),
                 "reach": reach_of(map, evidence, id),
             })
         }).collect::<Vec<_>>());
@@ -982,6 +995,9 @@ fn file_view(
             if let Some(by) = map.used_by.get(&i.id) {
                 value["used_by"] = json!(by);
             }
+            if let Some(with) = map.confusable.get(&i.id) {
+                value["confusable_with"] = json!(with);
+            }
             value
         })
         .collect::<Vec<_>>();
@@ -1020,6 +1036,7 @@ fn item_view(
         "note": item.note,
         "uses": map.uses.get(&id).cloned().unwrap_or_default().iter().map(|u| item_line(map, evidence, u)).collect::<Vec<_>>(),
         "used_by": map.used_by.get(&id).cloned().unwrap_or_default().iter().map(|u| item_line(map, evidence, u)).collect::<Vec<_>>(),
+        "confusable_with": map.confusable.get(&id).cloned().unwrap_or_default().iter().map(|u| item_line(map, evidence, u)).collect::<Vec<_>>(),
         "record": evidence.phrase(&id),
         "reach": reach_of(map, evidence, &id),
     });
@@ -1068,7 +1085,7 @@ fn reach(
                 })
                 .cloned(),
         );
-        for block in map.blocks.get(&slug).into_iter().flatten() {
+        for block in map.blocks.get(&*slug).into_iter().flatten() {
             for task in &block.tasks {
                 if !ids.contains(task) {
                     ids.push(task.clone());
@@ -1420,6 +1437,35 @@ fn text_view(value: &Value) -> String {
     text
 }
 
+pub(crate) fn exported<T>(
+    workspace: &Workspace,
+    read: impl FnOnce(&rusqlite::Connection) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let Some(store) = MapStore::open_existing(workspace)? else {
+        return Ok(None);
+    };
+    let snapshot = store.conn.unchecked_transaction().map_err(store::fail)?;
+    read(&snapshot).map(Some)
+}
+
+#[cfg(test)]
+pub(crate) fn name_files(
+    workspace: &Workspace,
+    files: &[(&str, Option<&str>)],
+) -> Result<(), String> {
+    let store = MapStore::open(workspace)?;
+    for (at, (path, sha)) in files.iter().enumerate() {
+        store
+            .conn
+            .execute(
+                "INSERT INTO files(code, path, content_sha256, readable, added_ms) VALUES (?1, ?2, ?3, 1, 0)",
+                rusqlite::params![format!("f{at}"), path, sha],
+            )
+            .map_err(store::fail)?;
+    }
+    Ok(())
+}
+
 pub(crate) struct RecordTarget {
     pub(crate) slug: String,
     pub(crate) label: String,
@@ -1431,12 +1477,17 @@ pub(crate) struct RecordTarget {
     pub(crate) cut: BTreeSet<String>,
     pub(crate) scope: BTreeSet<String>,
     pub(crate) shares: BTreeMap<String, f64>,
+    pub(crate) rule_at: Option<i64>,
 }
 
+#[derive(Default)]
 pub(crate) struct RecordView {
     pub(crate) items: BTreeMap<String, String>,
     pub(crate) kinds: BTreeMap<String, String>,
     pub(crate) sections: BTreeMap<String, String>,
+    pub(crate) uses: BTreeMap<String, Vec<String>>,
+    pub(crate) used_by: BTreeMap<String, Vec<String>>,
+    pub(crate) confusable: BTreeMap<String, Vec<String>>,
     pub(crate) targets: Vec<RecordTarget>,
 }
 
@@ -1662,6 +1713,12 @@ fn view_of(map: &Map) -> RecordView {
                 cut: scoped.cut.into_iter().collect(),
                 scope: scoped.items.into_iter().collect(),
                 shares,
+                rule_at: map
+                    .rules
+                    .iter()
+                    .filter(|rule| rule.target == target.slug)
+                    .map(|rule| rule.at_ms)
+                    .max(),
             }
         })
         .collect();
@@ -1669,6 +1726,9 @@ fn view_of(map: &Map) -> RecordView {
         items,
         kinds,
         sections,
+        uses: map.uses.clone(),
+        used_by: map.used_by.clone(),
+        confusable: map.confusable.clone(),
         targets,
     }
 }

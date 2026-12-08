@@ -317,7 +317,9 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
                 .and_then(|day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok());
             Some(Last {
                 goal: goal_of(&lesson.goal, &plans),
-                days_ago: last_active.map(|active| (today() - active).num_days()),
+                days_ago: lesson
+                    .days_ago
+                    .or_else(|| last_active.map(|active| (today() - active).num_days())),
                 stopped_at: stopped_at(last_active),
                 next_action: None,
             })

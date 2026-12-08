@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 
 use super::facts;
 use super::store::fail;
+use crate::ids::{ComputeReceipt, ItemId, TurnId};
 use crate::learner::{HostContext, LearnerStore};
+use crate::study_day::{PassWait, Rollover, pass_wait};
 use crate::workspace::Workspace;
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
@@ -159,6 +161,11 @@ pub(crate) struct TurnRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Study window only: brief to launch magnesium:planner.")]
     pub(crate) plan: Option<PlanBrief>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(
+        description = "Second marker's verdicts for a second_marker packet; alone or with correct."
+    )]
+    pub(crate) second: Vec<super::check::SecondMark>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -186,6 +193,12 @@ pub(crate) struct Opening {
     pub(crate) text: String,
     #[schemars(description = "Full answer key to mark against.")]
     pub(crate) key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "As reply.task.check_expr.")]
+    pub(crate) check_expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "As reply.task.check_script.")]
+    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -247,6 +260,11 @@ pub(crate) struct AnswerRecord {
         description = "Task framing if no task is open or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
     )]
     pub(crate) posed: Option<Posed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1, 2.145), when the task has a check; omit for prose. The result's symbolic_verdict is advice: you mark."
+    )]
+    pub(crate) expr: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -307,6 +325,19 @@ pub(crate) struct TaskRecord {
         description = "Receipt returned by the compute tool (cmp_...) proving key: computed."
     )]
     pub(crate) receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Exact task words as posed; kept for a second marker.")]
+    pub(crate) text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Expected final answer as one unrounded SymPy expression, run sandboxed now and compared with answers.expr later: (x+1)**2, Rational(1,2), stats.t.ppf(0.975, 14). A check that fails to run refuses the turn."
+    )]
+    pub(crate) check_expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Instead of check_expr, for sets, intervals or several parts: Python defining expected (a right answer as the learner would write it) and accept(answer) -> True/False for the answer text, raising on text it cannot read; parse(text, symbols='') and equiv(answer, key) are preloaded and raise on prose."
+    )]
+    pub(crate) check_script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -480,7 +511,7 @@ pub(crate) fn named_beside(
         .optional()
         .map_err(fail)?;
     Ok(found
-        .filter(|(at, _, _)| crate::sittings::local_day(*at) >= crate::sittings::local_day(now_ms))
+        .filter(|(at, _, _)| !pass_wait(Some(*at), now_ms, Rollover::current()).is_open())
         .map(|(at, how, other)| {
             let how = match how.as_str() {
                 "hinted" => "hinted at",
@@ -557,19 +588,46 @@ pub(crate) fn decide(
             why: format!("the source was {}", wire(&source)),
         };
     }
-    match shown {
-        Some(at) if day(at) >= day(now_ms) => Outcome {
+    match pass_wait(shown, now_ms, Rollover::current()) {
+        PassWait::SameDay { shown_ms, from_ms } => Outcome {
             outcome: "practised",
-            why: format!("shown or asked earlier today, at {}", clock(at)),
+            why: format!(
+                "shown or asked earlier today, at {}: it can count from {}",
+                clock(shown_ms),
+                moment(from_ms, now_ms)
+            ),
         },
-        Some(at) => Outcome {
-            outcome: "pass",
-            why: format!("from a blank page, last shown or asked {}", day(at)),
+        PassWait::TooSoon { shown_ms, from_ms } => Outcome {
+            outcome: "practised",
+            why: format!(
+                "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from {}",
+                clock(shown_ms),
+                moment(from_ms, now_ms)
+            ),
         },
-        None => Outcome {
-            outcome: "pass",
-            why: "from a blank page, never shown or asked before".into(),
+        PassWait::Open => match shown {
+            Some(at) => Outcome {
+                outcome: "pass",
+                why: format!("from a blank page, last shown or asked {}", day(at)),
+            },
+            None => Outcome {
+                outcome: "pass",
+                why: "from a blank page, never shown or asked before".into(),
+            },
         },
+    }
+}
+
+fn moment(at_ms: i64, now_ms: i64) -> String {
+    let day = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms)
+            .map(|t| t.with_timezone(&chrono::Local).date_naive())
+    };
+    match (day(at_ms), day(now_ms)) {
+        (Some(at), Some(now)) if at == now => clock(at_ms),
+        (Some(at), Some(now)) if at.pred_opt() == Some(now) => format!("{} tomorrow", clock(at_ms)),
+        (Some(at), _) => format!("{} on {at}", clock(at_ms)),
+        _ => clock(at_ms),
     }
 }
 
@@ -744,9 +802,6 @@ fn question_of(answer: &AnswerRecord) -> Option<&str> {
 pub(super) const NAME_ITEMS: &str = "turn: an answer names each item it used, with its mark: a course map item id, or with no course map yet a short id of your own for the idea, such as variance-definition. Send this turn again with them: an answer sent as talk is not recorded.";
 
 pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Result<(), String> {
-    let Some(known) = valid.items.filter(|items| !items.is_empty()) else {
-        return Ok(());
-    };
     let mut named = Vec::new();
     for answer in &request.answers {
         named.extend(answer.items.iter().map(|i| i.item.as_str()));
@@ -760,8 +815,16 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         }
     }
     named.extend(request.leave.iter().map(|l| l.item.as_str()));
-    let unknown = named
-        .into_iter()
+    let mut ids = BTreeSet::new();
+    for name in named {
+        ids.insert(ItemId::parse(name).map_err(|why| format!("turn: {why}"))?);
+    }
+    let Some(known) = valid.items.filter(|items| !items.is_empty()) else {
+        return Ok(());
+    };
+    let unknown = ids
+        .iter()
+        .map(|id| &**id)
         .filter(|id| !known.contains_key(*id))
         .collect::<BTreeSet<_>>();
     if unknown.is_empty() {
@@ -771,6 +834,46 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         "turn: not on the course map: {}. Use the map's item ids (course_map read), or add the item with course_map write first.",
         unknown.into_iter().collect::<Vec<_>>().join(", ")
     ))
+}
+
+pub(crate) struct Shaped<'a>(&'a TurnRequest);
+
+pub(crate) struct Checked<'a>(&'a TurnRequest);
+
+impl<'a> Shaped<'a> {
+    pub(crate) fn of(request: &'a TurnRequest) -> Result<Self, String> {
+        check_shape(request)?;
+        Ok(Self(request))
+    }
+
+    pub(crate) fn on_the_map(self, valid: &Validation<'_>) -> Result<Checked<'a>, String> {
+        check_items(self.0, valid)?;
+        Ok(Checked(self.0))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn checked(request: &TurnRequest) -> Result<Checked<'_>, String> {
+    Shaped::of(request)?.on_the_map(&Validation {
+        items: None,
+        targets: &[],
+    })
+}
+
+impl std::ops::Deref for Shaped<'_> {
+    type Target = TurnRequest;
+
+    fn deref(&self) -> &TurnRequest {
+        self.0
+    }
+}
+
+impl std::ops::Deref for Checked<'_> {
+    type Target = TurnRequest;
+
+    fn deref(&self) -> &TurnRequest {
+        self.0
+    }
 }
 
 pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
@@ -896,7 +999,7 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
     {
         return Err("turn: learner_text is too long for one message".into());
     }
-    Ok(())
+    super::check::shape(request)
 }
 
 fn choose_target(
@@ -956,7 +1059,7 @@ pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
-    pub(crate) turn_id: String,
+    pub(crate) turn_id: TurnId,
     pub(crate) first: bool,
     pub(crate) amended: bool,
     pub(crate) reported: bool,
@@ -968,7 +1071,7 @@ pub(crate) struct Committed {
 
 pub(crate) enum Row<'a> {
     New {
-        id: &'a str,
+        id: &'a TurnId,
         target: Option<String>,
         learner_event: Option<&'a str>,
         reported: bool,
@@ -979,7 +1082,7 @@ pub(crate) enum Row<'a> {
 pub(crate) struct Unsent {
     learner_event: Option<String>,
     turn_no: i64,
-    turn_id: String,
+    turn_id: TurnId,
     target: Option<String>,
     at_ms: i64,
     day: String,
@@ -989,11 +1092,17 @@ const UNSENT: &str = "SELECT turn_no, turn_id, target, at_ms, day, learner_event
   WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1)
     AND reply_event IS NULL AND learner_reported = 0";
 
-fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
+pub(crate) fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String> {
     conn.query_row(UNSENT, [thread], |r| {
         Ok(Unsent {
             turn_no: r.get(0)?,
-            turn_id: r.get(1)?,
+            turn_id: TurnId::parse(&r.get::<_, String>(1)?).map_err(|why| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    1,
+                    rusqlite::types::Type::Text,
+                    why.into(),
+                )
+            })?,
             target: r.get(2)?,
             at_ms: r.get(3)?,
             day: r.get(4)?,
@@ -1007,12 +1116,14 @@ fn unsent_turn(conn: &Connection, thread: &str) -> Result<Option<Unsent>, String
 pub(crate) fn write(
     conn: &mut Connection,
     thread: &str,
-    request: &TurnRequest,
+    request: &Checked<'_>,
     row: Row<'_>,
     said: Said,
     now_ms: i64,
 ) -> Result<Committed, String> {
+    let request: &TurnRequest = request;
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
+    let projected = super::state::projections_current(&tx);
     let amended = matches!(row, Row::Unsent(_));
     let (turn_no, turn_id, target, first, reported, at_ms, day) = match row {
         Row::New {
@@ -1285,6 +1396,12 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    let mut touched: BTreeSet<String> = answered
+        .iter()
+        .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
+        .collect();
+    touched.extend(corrected.iter().map(|correction| correction.item.clone()));
+    super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
     Ok(Committed {
         corrected,
@@ -1396,7 +1513,7 @@ fn verified_key(
         .as_deref()
         .map(str::trim)
         .filter(|r| !r.is_empty());
-    let has_receipt = match receipt {
+    let has_receipt = match receipt.and_then(|text| ComputeReceipt::parse(text).ok()) {
         Some(receipt) => tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM computes WHERE receipt = ?1 AND at_ms <= ?2)",
@@ -1518,6 +1635,7 @@ fn plan_only(request: &TurnRequest) -> bool {
         && !request.end_sitting
         && !request.just_checks
         && request.opening.is_empty()
+        && request.second.is_empty()
 }
 
 pub(crate) const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
@@ -1535,11 +1653,13 @@ fn planning(request: &TurnRequest) -> Option<Value> {
 }
 
 fn adds_to_message(request: &TurnRequest) -> bool {
-    (request.reply.is_some() || !request.answers.is_empty() || !request.opening.is_empty())
+    (request.reply.is_some()
+        || !request.answers.is_empty()
+        || !request.opening.is_empty()
+        || !request.correct.is_empty())
         && request.ticket.is_none()
         && request.answers_only.is_none()
         && request.leave.is_empty()
-        && request.correct.is_empty()
         && request.dispute.is_empty()
         && !request.end_sitting
         && !request.just_checks
@@ -1690,6 +1810,7 @@ fn apply_correction(
         kind: unwire(&kind)?,
         test,
         posed: None,
+        expr: None,
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
     let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
@@ -1845,12 +1966,15 @@ pub(crate) fn commit(
     request: TurnRequest,
     now_ms: i64,
 ) -> Result<Value, String> {
-    check_shape(&request)?;
+    let shaped = Shaped::of(&request)?;
     if plan_only(&request) {
         return Ok(json!({"planning": planning(&request)}));
     }
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;
+    if super::check::second_alone(&request) {
+        return Ok(super::check::second_result(&conn, &request, now_ms));
+    }
     let view = crate::course_map::record_view(workspace);
     let targets = view
         .as_ref()
@@ -1860,7 +1984,7 @@ pub(crate) fn commit(
         items: view.as_ref().map(|v| &v.items),
         targets: &targets,
     };
-    check_items(&request, &valid)?;
+    let checked = shaped.on_the_map(&valid)?;
     let own_ids = valid.items.is_none_or(|items| items.is_empty());
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
@@ -1877,6 +2001,7 @@ pub(crate) fn commit(
     } else {
         None
     };
+    let prepared = super::check::prepare(&conn, &request, now_ms)?;
     let mut committed = match unsent {
         Some(unsent) => {
             let said = Said {
@@ -1886,14 +2011,14 @@ pub(crate) fn commit(
             write(
                 &mut conn,
                 &thread,
-                &request,
+                &checked,
                 Row::Unsent(unsent),
                 said,
                 now_ms,
             )?
         }
         None => {
-            let turn_id = new_id("t")?;
+            let turn_id = TurnId::new()?;
             let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
             let row = Row::New {
                 id: &turn_id,
@@ -1909,7 +2034,7 @@ pub(crate) fn commit(
                     request.learner_text.as_deref(),
                 )
             };
-            let committed = write(&mut conn, &thread, &request, row, said, now_ms)?;
+            let committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
             mark_handled(&learner, host, &turn_id, &captured);
             committed
         }
@@ -1931,6 +2056,14 @@ pub(crate) fn commit(
                 .push(format!("{item} was not cut from the plan: {error}"));
         }
     }
+    if request.end_sitting
+        && super::fit::due(&conn, now_ms)
+        && let Err(error) = super::fit::run(&mut conn, now_ms)
+    {
+        committed.warnings.push(format!(
+            "the spacing weights were not fitted to this record: {error}"
+        ));
+    }
     let mut closing = None;
     if request.end_sitting {
         match crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms) {
@@ -1941,6 +2074,15 @@ pub(crate) fn commit(
         }
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
+    super::check::finish(
+        &conn,
+        &|event| super::search::event_text(workspace, event),
+        &committed,
+        &request,
+        prepared,
+        &mut out,
+        now_ms,
+    );
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()

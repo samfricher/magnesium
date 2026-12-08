@@ -19,6 +19,7 @@ use super::{
     ExistingRecord, ManifestError, ManifestReport, MovePolicy, ReconcileProgress,
     ReconciliationState, io_error, sqlite, to_i64,
 };
+use crate::retrieval::chunking::{BASELINE_READER_VERSION, reader_version};
 use crate::retrieval::{
     DiscoveryDisposition, DiscoveryEntry, DiscoveryReport, ExclusionReason, OperationCancellation,
     SensitivityClass,
@@ -78,6 +79,7 @@ pub(crate) fn load_or_start_reconciliation(
             .map_err(|source| {
                 sqlite(index_path, "persist initial reconciliation cursor", source)
             })?;
+        reread_outdated_sources(&transaction, index_path, cancellation)?;
         ReconciliationState {
             generation,
             cursor_json: initial_cursor_json.to_owned(),
@@ -87,6 +89,49 @@ pub(crate) fn load_or_start_reconciliation(
         .commit()
         .map_err(|source| sqlite(index_path, "commit reconciliation cursor", source))?;
     Ok(state)
+}
+
+fn reread_outdated_sources(
+    transaction: &Transaction<'_>,
+    index_path: &Path,
+    cancellation: &OperationCancellation,
+) -> Result<(), ManifestError> {
+    let mut statement = transaction
+        .prepare(
+            "SELECT manifest_id, source_kind, display_path,
+                    CASE WHEN reader_content_sha256 IS content_sha256 THEN reader_version END
+             FROM source_manifest
+             WHERE present = 1 AND index_status = 'indexed' AND source_kind <> 'excluded'",
+        )
+        .map_err(|source| sqlite(index_path, "prepare reader-version query", source))?;
+    let outdated = statement
+        .query_map([], |row| {
+            let read_by = row
+                .get::<_, Option<i64>>(3)?
+                .unwrap_or(BASELINE_READER_VERSION);
+            let current = reader_version(
+                &row.get::<_, String>(1)?,
+                Path::new(&row.get::<_, String>(2)?),
+            );
+            Ok((read_by < current).then_some(row.get::<_, i64>(0)?))
+        })
+        .map_err(|source| sqlite(index_path, "query reader versions", source))?
+        .filter_map(Result::transpose)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|source| sqlite(index_path, "read reader versions", source))?;
+    drop(statement);
+    for manifest_id in outdated {
+        cancellation.check()?;
+        stale_candidates(transaction, manifest_id, index_path)?;
+        transaction
+            .execute(
+                "UPDATE source_manifest SET index_status = 'pending', last_error = NULL
+                 WHERE manifest_id = ?1",
+                [manifest_id],
+            )
+            .map_err(|source| sqlite(index_path, "queue source for the current reader", source))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -125,6 +170,59 @@ pub(crate) fn reconcile_batch_with_policy(
     advance: ReconciliationAdvance<'_>,
     cancellation: &OperationCancellation,
 ) -> Result<ManifestReport, ManifestError> {
+    reconcile(
+        workspace_root,
+        index_path,
+        entries,
+        Pass::Scan(state, advance),
+        cancellation,
+    )
+}
+
+pub(crate) fn reconcile_changed(
+    workspace_root: &Path,
+    index_path: &Path,
+    entries: Vec<DiscoveryEntry>,
+    cancellation: &OperationCancellation,
+) -> Result<ManifestReport, ManifestError> {
+    reconcile(
+        workspace_root,
+        index_path,
+        entries,
+        Pass::Changed,
+        cancellation,
+    )
+}
+
+pub(crate) fn reconcile_selected(
+    workspace_root: &Path,
+    index_path: &Path,
+    entries: Vec<DiscoveryEntry>,
+    cancellation: &OperationCancellation,
+) -> Result<ManifestReport, ManifestError> {
+    reconcile(
+        workspace_root,
+        index_path,
+        entries,
+        Pass::Selected,
+        cancellation,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Pass<'a> {
+    Scan(&'a ReconciliationState, ReconciliationAdvance<'a>),
+    Changed,
+    Selected,
+}
+
+fn reconcile(
+    workspace_root: &Path,
+    index_path: &Path,
+    entries: Vec<DiscoveryEntry>,
+    pass: Pass<'_>,
+    cancellation: &OperationCancellation,
+) -> Result<ManifestReport, ManifestError> {
     cancellation.check()?;
     let workspace_root = fs::canonicalize(workspace_root)
         .map_err(|source| io_error("resolve reconciliation workspace", workspace_root, source))?;
@@ -156,35 +254,64 @@ pub(crate) fn reconcile_batch_with_policy(
         )
         .optional()
         .map_err(|source| sqlite(index_path, "verify reconciliation cursor", source))?;
-    if persisted.as_ref() != Some(&(state.generation, state.cursor_json.clone())) {
-        return Err(ManifestError::ReconciliationConflict);
-    }
+    let generation = match (pass, persisted) {
+        (Pass::Scan(state, _), Some(persisted))
+            if persisted == (state.generation, state.cursor_json.clone()) =>
+        {
+            state.generation
+        }
+        (Pass::Scan(..), _) => return Err(ManifestError::ReconciliationConflict),
+        (_, Some((scanning, _))) => scanning,
+        (_, None) => {
+            let completed: i64 = transaction
+                .query_row(
+                    "SELECT generation FROM source_index_metadata WHERE singleton = 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|source| sqlite(index_path, "read completed generation", source))?;
+            if completed < 1 {
+                return Err(ManifestError::ReconciliationConflict);
+            }
+            completed
+        }
+    };
 
     let existing = load_existing(&transaction, index_path, cancellation)?;
     let current_keys = discovery
         .entries
         .iter()
+        .filter(|entry| !is_missing_entry(entry))
         .map(|entry| native_path_key(&entry.relative_path))
         .collect::<HashSet<_>>();
+    let selected = matches!(
+        pass,
+        Pass::Selected | Pass::Scan(_, ReconciliationAdvance::PreserveSelected)
+    );
     let mut progress = ReconcileProgress {
         cancellation,
         moved_ids: HashSet::new(),
-        moves: match advance {
-            ReconciliationAdvance::PreserveSelected => MovePolicy::Isolated,
-            _ => MovePolicy::MissingOnly,
+        moves: if selected {
+            MovePolicy::Isolated
+        } else {
+            MovePolicy::MissingOnly
         },
         report: ManifestReport {
             content_reads: hashed.len(),
             content_bytes: hashed_bytes,
-            ..empty_report(state.generation)
+            ..empty_report(generation)
         },
         hashed,
         missing: std::collections::HashMap::new(),
         after_open: &mut after_open,
     };
-    for entry in &discovery.entries {
+    let (gone, found): (Vec<_>, Vec<_>) = discovery
+        .entries
+        .iter()
+        .partition(|entry| is_missing_entry(entry));
+    for entry in found.into_iter().chain(gone) {
         cancellation.check()?;
-        if matches!(advance, ReconciliationAdvance::PreserveSelected)
+        if selected
             && let DiscoveryDisposition::Excluded(ExclusionReason::Unreadable(kind)) =
                 entry.disposition
             && kind != io::ErrorKind::NotFound
@@ -206,9 +333,10 @@ pub(crate) fn reconcile_batch_with_policy(
         )?;
     }
 
-    match advance {
-        ReconciliationAdvance::PreserveSelected => (),
-        ReconciliationAdvance::Cursor(next_cursor_json) => {
+    match pass {
+        Pass::Changed | Pass::Selected | Pass::Scan(_, ReconciliationAdvance::PreserveSelected) => {
+        }
+        Pass::Scan(state, ReconciliationAdvance::Cursor(next_cursor_json)) => {
             let updated = transaction
                 .execute(
                     "UPDATE source_reconciliation_state SET cursor_json = ?1
@@ -220,7 +348,7 @@ pub(crate) fn reconcile_batch_with_policy(
                 return Err(ManifestError::ReconciliationConflict);
             }
         }
-        ReconciliationAdvance::CompleteScan => {
+        Pass::Scan(state, ReconciliationAdvance::CompleteScan) => {
             let mut statement = transaction
                 .prepare(
                     "SELECT manifest_id FROM source_manifest
@@ -390,7 +518,9 @@ pub(crate) fn reconcile_entry(
     let display_path = entry.relative_path.to_string_lossy();
     if is_missing_entry(entry) {
         confirm_selected_absence(&discovery.workspace_root, &entry.relative_path)?;
-        if let Some(record) = existing.get(&path_key) {
+        if let Some(record) = existing.get(&path_key)
+            && !progress.moved_ids.contains(&record.manifest_id)
+        {
             tombstone_source(
                 transaction,
                 index_path,

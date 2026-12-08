@@ -27,7 +27,7 @@ rusqlite = { version = "=0.40.2", default-features = false, features = ["backup"
 same-file = "=1.0.6"
 schemars = { version = "=1.2.2", default-features = false, features = ["derive", "std"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = { version = "=1.0.151", features = ["raw_value"] }
 serde_path_to_error = "=0.1.20"
 sha2 = "=0.11.0"
 hmac = "=0.13.0"
@@ -35,6 +35,9 @@ tokio = { version = "=1.53.1", default-features = false, features = ["io-std", "
 toml_edit = "=0.25.13"
 unicode-normalization = "=0.1.25"
 getrandom = { version = "=0.2.17", default-features = false }
+fsrs = { version = "=7.0.0", default-features = false }
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+notify = { version = "=9.0.0", default-features = false, features = ["macos_fsevent"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "=1.1.4", default-features = false, features = ["std", "fs"] }
@@ -49,6 +52,8 @@ atomicwrites = "=0.4.4"
 windows-permissions = "=0.2.4"
 
 [dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+proptest-state-machine = "=0.9.0"
 rusqlite = { version = "=0.40.2", default-features = false, features = ["trace"] }
 
 [build-dependencies]

@@ -4,63 +4,35 @@ fn day(text: &str) -> NaiveDate {
     NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
 }
 
-fn answered(_id: &str, key: &str, on: &str, declined: bool) -> Answered {
-    Answered {
-        key: key.into(),
-        day: day(on),
-        declined,
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| (*name).to_owned()).collect()
+}
+
+fn closing(earned: &[&str], proved: &[&str], next: &[(&str, &[&str])]) -> Closing {
+    Closing {
+        today: day(TODAY),
+        earned: named(earned),
+        proved: named(proved),
+        next: next
+            .iter()
+            .map(|(on, names)| (day(on), named(names)))
+            .collect(),
     }
-}
-
-fn skill(name: &str, (passes, before): (i64, i64), proven: bool, next_on: Option<&str>) -> Value {
-    json!({
-        "skill": name,
-        "passes": passes,
-        "passes_before_today": before,
-        "proven": proven,
-        "next_on": next_on,
-    })
-}
-
-fn record(plan: Vec<Value>, other: Vec<Value>) -> Value {
-    json!({
-        "active": true,
-        "plans": [{"plan": "midterm-1", "from": "record", "skills": plan}],
-        "other": {"skills": other},
-    })
 }
 
 const TODAY: &str = "2026-11-16";
 const LONG: &str = "when to use the t distribution rather than the normal, for a small sample whose standard deviation is not known";
 
 #[test]
-fn nothing_shows_when_no_answer_was_marked_today() {
-    let progress = record(
-        vec![skill("slope and Km", (1, 1), false, Some("2026-11-18"))],
-        vec![],
-    );
-    let answers = [answered("a1", "slope and km", "2026-11-14", false)];
-    assert_eq!(from_record(&progress, &answers, day(TODAY)), None);
-    let declined = [answered("d1", "slope and km", TODAY, true)];
-    assert_eq!(from_record(&progress, &declined, day(TODAY)), None);
-}
-
-#[test]
 fn a_pass_today_and_the_first_day_another_can_count_make_two_lines() {
-    let progress = record(
-        vec![
-            skill("slope and Km", (2, 1), false, Some("2026-11-19")),
-            skill("rate equation", (0, 0), false, Some("2026-11-17")),
-            skill("Hill coefficient", (0, 0), false, None),
+    let closing = closing(
+        &["slope and Km"],
+        &[],
+        &[
+            ("2026-11-17", &["rate equation"]),
+            ("2026-11-19", &["slope and Km"]),
         ],
-        vec![],
     );
-    let answers = [
-        answered("a0", "slope and km", "2026-11-12", false),
-        answered("a1", "slope and km", TODAY, false),
-        answered("w1", "rate equation", TODAY, false),
-    ];
-    let closing = from_record(&progress, &answers, day(TODAY)).unwrap();
     assert_eq!(
         closing.lines(),
         [
@@ -68,67 +40,40 @@ fn a_pass_today_and_the_first_day_another_can_count_make_two_lines() {
             "Can count from tomorrow: rate equation.",
         ]
     );
-    assert_eq!(closing.next.len(), 2, "the data keeps every day");
+    assert_eq!(
+        closing.to_json()["next"].as_array().unwrap().len(),
+        2,
+        "the data keeps every day"
+    );
 }
 
 #[test]
 fn a_wrong_answer_earns_nothing_but_names_its_next_day() {
-    let progress = record(
-        vec![],
-        vec![skill("units of a rate", (0, 0), false, Some("2026-11-17"))],
-    );
-    let answers = [answered("w1", "units of a rate", TODAY, false)];
-    let closing = from_record(&progress, &answers, day(TODAY)).unwrap();
+    let closing = closing(&[], &[], &[("2026-11-19", &["units of a rate"])]);
     assert_eq!(
         closing.lines(),
-        ["Can count from tomorrow: units of a rate."]
+        ["Can count from Thu 19 Nov: units of a rate."]
     );
 }
 
 #[test]
-fn a_skill_proved_today_leads_and_the_other_passes_are_counted() {
-    let progress = record(
-        vec![
-            skill("rate equation", (3, 2), true, None),
-            skill("slope and Km", (1, 0), false, Some("2026-11-17")),
-        ],
-        vec![],
+fn an_idea_settled_today_leads_and_the_other_passes_are_counted() {
+    let both = closing(
+        &["slope and Km"],
+        &["rate equation"],
+        &[("2026-11-17", &["slope and Km"])],
     );
-    let answers = [
-        answered("s1", "slope and km", TODAY, false),
-        answered("p3", "rate equation", TODAY, false),
-    ];
-    let lines = from_record(&progress, &answers, day(TODAY))
-        .unwrap()
-        .lines();
     assert_eq!(
-        lines,
+        both.lines(),
         [
-            "Proven today: rate equation, and a pass on 1 more.",
+            "Settled today: rate equation, and a pass on 1 more.",
             "Can count from tomorrow: slope and Km.",
         ]
     );
-    let progress = record(vec![skill("rate equation", (3, 2), true, None)], vec![]);
-    let lines = from_record(&progress, &answers[1..], day(TODAY))
-        .unwrap()
-        .lines();
-    assert_eq!(lines, ["Proven today: rate equation."]);
-}
-
-#[test]
-fn a_pass_lost_to_a_later_miss_today_is_not_named() {
-    let progress = record(
-        vec![],
-        vec![skill("units of a rate", (0, 0), false, Some("2026-11-17"))],
+    assert_eq!(
+        closing(&[], &["rate equation"], &[]).lines(),
+        ["Settled today: rate equation."]
     );
-    let answers = [
-        answered("r1", "units of a rate", TODAY, false),
-        answered("w1", "units of a rate", TODAY, false),
-    ];
-    let lines = from_record(&progress, &answers, day(TODAY))
-        .unwrap()
-        .lines();
-    assert_eq!(lines, ["Can count from tomorrow: units of a rate."]);
 }
 
 #[test]
@@ -146,20 +91,7 @@ fn every_line_fits_whatever_the_names_and_their_number() {
             let chosen: Vec<&str> = (0..count)
                 .map(|at| names[(start + at) % names.len()])
                 .collect();
-            let other: Vec<Value> = chosen
-                .iter()
-                .enumerate()
-                .map(|(at, name)| {
-                    let passes = if at == 0 { (3, 2) } else { (1, 0) };
-                    skill(name, passes, at == 0, (at > 0).then_some("2026-11-17"))
-                })
-                .collect();
-            let answers: Vec<Answered> = chosen
-                .iter()
-                .enumerate()
-                .map(|(at, name)| answered(&format!("x{at}"), &label_key(name), TODAY, false))
-                .collect();
-            let closing = from_record(&record(vec![], other), &answers, day(TODAY)).unwrap();
+            let closing = closing(&chosen[1..], &chosen[..1], &[("2026-11-17", &chosen[1..])]);
             for line in closing.lines() {
                 assert!(
                     line.chars().count() <= LINE_CHARS,
@@ -210,49 +142,11 @@ fn names_that_fit_are_named_and_the_rest_counted() {
     assert_eq!(clip_at_word("normal, for a small", 8), "normal");
 }
 
-#[test]
-fn a_skill_in_a_plan_and_out_of_one_is_named_once_and_a_file_plan_is_skipped() {
-    let mut progress = record(
-        vec![skill("Slope and Km", (1, 0), false, Some("2026-11-18"))],
-        vec![skill("slope  and km", (1, 0), false, Some("2026-11-18"))],
-    );
-    progress["plans"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"plan": "final", "from": "file"}));
-    let answers = [answered("a1", "slope and km", TODAY, false)];
-    let lines = from_record(&progress, &answers, day(TODAY))
-        .unwrap()
-        .lines();
-    assert_eq!(
-        lines,
-        [
-            "Earned today: a pass on Slope and Km.",
-            "Can count from Wed 18 Nov: Slope and Km.",
-        ]
-    );
-}
-
-#[test]
-fn nothing_shows_when_there_is_no_pass_and_no_day() {
-    let progress = record(vec![skill("Hill coefficient", (0, 0), false, None)], vec![]);
-    let answers = [answered("w1", "hill coefficient", TODAY, false)];
-    assert_eq!(from_record(&progress, &answers, day(TODAY)), None);
-}
-
-#[test]
-fn only_an_end_sitting_request_ends_the_sitting() {
-    assert!(!is_end_request(
-        &json!({"action": "control", "control": "pause"})
-    ));
-    assert!(is_end_request(
-        &json!({"schema": "learner-model/v2", "action": "end_sitting"})
-    ));
-    assert!(!is_end_request(&json!({"action": "update"})));
-}
-
 fn fixture() -> (std::path::PathBuf, Workspace) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("closing-test").unwrap());
+    let root = std::env::temp_dir().join(format!(
+        "closing-test-{}",
+        crate::workspace::os_random_hex(16).unwrap()
+    ));
     std::fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
     std::fs::write(
         root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -260,7 +154,6 @@ fn fixture() -> (std::path::PathBuf, Workspace) {
     )
     .unwrap();
     let workspace = Workspace::discover(&root).unwrap().unwrap();
-    crate::learner::LearnerStore::initialize(&workspace.store_path(), "closing-test").unwrap();
     (root, workspace)
 }
 

@@ -1,16 +1,14 @@
 use super::*;
-use crate::learner::{HostContext, RawEvent};
 struct Fixture {
     root: PathBuf,
     workspace: Workspace,
-    store: LearnerStore,
-    host: HostContext,
-    memory: String,
 }
 impl Fixture {
     fn new() -> Self {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("consumer-test").unwrap());
+        let root = std::env::temp_dir().join(format!(
+            "export-test-{}",
+            crate::workspace::os_random_hex(16).unwrap()
+        ));
         fs::create_dir_all(root.join("workspace").join(crate::workspace::CONTROL_DIR)).unwrap();
         fs::write(
             root.join("workspace")
@@ -20,36 +18,31 @@ impl Fixture {
         )
         .unwrap();
         let workspace = workspace(&root.join("workspace")).unwrap();
-        let store = LearnerStore::initialize(&workspace.store_path(), "consumer-test").unwrap();
-        let host = HostContext {
-            host_kind: "test".into(),
-            host_thread_id: "monday".into(),
-        };
-        store.update(&host,json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"quadratics"}})).unwrap();
-        let event = store
-            .capture(
-                &host,
-                &[RawEvent {
-                    external_event_key: "q1".into(),
-                    speaker: crate::learner::Speaker::Learner,
-                    kind: "message".into(),
-                    text: "I applied the formula correctly, but what does b stand for?".into(),
-                    metadata: Some(crate::learner::EventMetadata::default()),
-                    occurred_at_ms: Some(100),
-                }],
-                "model_reported",
-                false,
-            )
-            .unwrap()
-            .remove(0);
-        let result=store.update(&host,json!({"schema":"learner-model/v2","action":"update","request_id":"memory","turn_ref":event,"observations":[{"client_ref":"o","kind":"learner_question","description":"Formula substitution is available; coefficient roles uncertain.","events":[{"event_id":event,"role":"learner_response","excerpts":[]}]}],"memory_edits":[{"operation":"create","client_ref":"m","record":{"title":"Coefficient roles","scope":"Quadratics","summary":"Formula application works; symbol roles need explanation.","state_text":"Preserve the substitution strength. The question does not establish a broad algebra difficulty.","current_basis":[{"new_observation":"o"}]},"reason":"Learner question","change_basis":[{"new_observation":"o"}]}],"event_dispositions":[{"event_id":event,"outcome":"processed"}]})).unwrap();
-        Self {
-            root,
-            workspace,
-            store,
-            host,
-            memory: result.references["m"].clone(),
-        }
+        let conn = crate::record::store::open(&workspace).unwrap();
+        conn.execute_batch(
+            "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json)
+             VALUES('t1', 'test:monday', 100, '2026-11-02', 'answer', '{}');
+             INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
+             VALUES('a1', 1, 'practice', 'as_source', 'none', 100, '2026-11-02');
+             INSERT INTO answer_items(answer_no, item, mark, outcome, why)
+             VALUES(1, 'idea.b', 'right', 'pass', 'a first pass');",
+        )
+        .unwrap();
+        Self { root, workspace }
+    }
+    fn name_sources(&self, files: &[(&str, Option<&str>)]) {
+        crate::course_map::name_files(&self.workspace, files).unwrap();
+    }
+    fn export(&self, name: &str, copies: bool, overwrite: bool) -> Result<Value, String> {
+        export_learner_data(
+            self.workspace.root(),
+            &ExportOptions {
+                destination: self.root.join(name),
+                format: ExportFormat::Dir,
+                include_source_copies: copies,
+                overwrite,
+            },
+        )
     }
 }
 impl Drop for Fixture {
@@ -58,63 +51,75 @@ impl Drop for Fixture {
     }
 }
 #[test]
-fn export_uses_writer_records_and_exact_prepared_context() {
+fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out() {
     let f = Fixture::new();
-    let packet = crate::learner::read::test_support::execute(
-        &f.store.conn,
-        "test",
-        "monday",
-        json!({"schema":"learner-model/v2","action":"prepare"}),
-    )
-    .unwrap();
-    let later = f
-        .store
-        .capture(
-            &f.host,
-            &[RawEvent {
-                external_event_key: "later-challenge".into(),
-                speaker: crate::learner::Speaker::Learner,
-                kind: "message".into(),
-                text: "Please revisit whether I truly understand b.".into(),
-                metadata: Some(crate::learner::EventMetadata::default()),
-                occurred_at_ms: Some(200),
-            }],
-            "model_reported",
-            false,
-        )
-        .unwrap()
-        .remove(0);
-    f.store.update(&f.host,json!({"schema":"learner-model/v2","action":"update","request_id":"later-review","turn_ref":later,"memory_edits":[{"operation":"flag","memory_id":f.memory,"expected_revision":1,"review_note":"Recheck coefficient understanding","reason":"Learner requests reconsideration","change_basis":[{"event_id":later}]}],"event_dispositions":[{"event_id":later,"outcome":"processed"}]})).unwrap();
+    f.name_sources(&[("notes.txt", None)]);
+    f.export("export", false, false).unwrap();
     let destination = f.root.join("export");
-    export_learner_data(
-        f.workspace.root(),
-        &ExportOptions {
-            destination: destination.clone(),
-            format: ExportFormat::Dir,
-            include_source_copies: false,
-            overwrite: false,
-        },
-    )
-    .unwrap();
     let data: Value =
         serde_json::from_slice(&fs::read(destination.join("learner.json")).unwrap()).unwrap();
-    assert_eq!(data["learner_memories"][0]["memory_id"], f.memory);
-    assert_eq!(data["learner_memories"][0]["revision"], 2);
-    assert_eq!(data["memory_changes"].as_array().unwrap().len(), 2);
-    assert_eq!(data["learning_events"][0]["origin"], "model_reported");
-    let saved: Value = serde_json::from_str(
-        data["context_receipts"][0]["response_json"]
-            .as_str()
+    assert_eq!(
+        data.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["captured", "map", "record"]
+    );
+    assert_eq!(data["record"]["turns"][0]["turn_id"], "t1");
+    assert_eq!(data["record"]["answers"][0]["answer_id"], "a1");
+    assert_eq!(data["record"]["answer_items"][0]["outcome"], "pass");
+    assert_eq!(data["record"]["earlier_answers"], json!([]));
+    assert_eq!(data["map"]["files"][0]["path"], "notes.txt");
+    assert_eq!(data["captured"], json!([]));
+    for older in [
+        "learner_memories",
+        "observations",
+        "review_items",
+        "attempts",
+    ] {
+        assert!(data.get(older).is_none() && data["record"].get(older).is_none());
+    }
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["schema"], SCHEMA);
+    assert_eq!(manifest["serializer"], SERIALIZER);
+    assert!(
+        manifest["tables"]["record"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("earlier_answers"))
+    );
+    assert!(
+        manifest["tables"]["map"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("earlier_placements"))
+    );
+    let readme = fs::read_to_string(destination.join("README.md")).unwrap();
+    assert!(
+        readme.contains("1 answers marked on the record"),
+        "{readme}"
+    );
+    assert!(readme.contains("state.sqlite"), "{readme}");
+    assert!(!destination.join("sittings.json").exists());
+}
+#[test]
+fn an_export_made_by_an_earlier_version_can_be_replaced() {
+    let f = Fixture::new();
+    f.export("replace", false, false).unwrap();
+    fs::write(
+        f.root.join("replace/manifest.json"),
+        serde_json::to_vec(&json!({"schema": EARLIER_SCHEMA, "serializer": EARLIER_SERIALIZER}))
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(saved, packet);
-    assert_eq!(data["memory_changes"][0]["revision"], 1);
-    assert!(!data.as_object().unwrap().contains_key("capability_states"));
+    f.export("replace", false, true).unwrap();
+    fs::write(
+        f.root.join("replace/manifest.json"),
+        serde_json::to_vec(&json!({"schema": EARLIER_SCHEMA, "serializer": SERIALIZER})).unwrap(),
+    )
+    .unwrap();
     assert!(
-        fs::read_to_string(destination.join("README.md"))
-            .unwrap()
-            .contains("substitution strength")
+        f.export("replace", false, true)
+            .unwrap_err()
+            .contains("Magnesium export")
     );
 }
 #[test]
@@ -132,41 +137,6 @@ fn zip_and_existing_destination_are_safe() {
     assert_eq!(&bytes[..4], b"PK\x03\x04");
     assert!(export_learner_data(f.workspace.root(), &options).is_err());
     assert_eq!(fs::read(&destination).unwrap(), bytes);
-}
-impl Fixture {
-    fn add_memory(&self, title: &str, sources: Value) -> String {
-        let key = crate::learner::store::new_id("evidence").unwrap();
-        let event = self
-            .store
-            .capture(
-                &self.host,
-                &[RawEvent {
-                    external_event_key: key.clone(),
-                    speaker: crate::learner::Speaker::Learner,
-                    kind: "message".into(),
-                    text: format!("My explanation about {title}"),
-                    metadata: Some(crate::learner::EventMetadata::default()),
-                    occurred_at_ms: None,
-                }],
-                "model_reported",
-                false,
-            )
-            .unwrap()
-            .remove(0);
-        let result=self.store.update(&self.host,json!({"schema":"learner-model/v2","action":"update","request_id":key,"turn_ref":event,"observations":[{"client_ref":"o","kind":"learner_question","description":title,"events":[{"event_id":event,"role":"learner_response","excerpts":[]}],"source_refs":sources}],"memory_edits":[{"operation":"create","client_ref":"m","record":{"title":title,"scope":"algebra","summary":title,"state_text":title,"current_basis":[{"new_observation":"o"}]},"reason":"New learner explanation","change_basis":[{"new_observation":"o"}]}],"event_dispositions":[{"event_id":event,"outcome":"processed"}]})).unwrap();
-        result.references["m"].clone()
-    }
-    fn export(&self, name: &str, copies: bool, overwrite: bool) -> Result<Value, String> {
-        export_learner_data(
-            self.workspace.root(),
-            &ExportOptions {
-                destination: self.root.join(name),
-                format: ExportFormat::Dir,
-                include_source_copies: copies,
-                overwrite,
-            },
-        )
-    }
 }
 
 #[test]
@@ -187,10 +157,7 @@ fn cancelled_copy_read_staging_and_publication_preserve_previous_export() {
             "coefficient explanation",
         )
         .unwrap();
-        f.add_memory(
-            "Source exercise",
-            json!([{"path":"allowed.txt","available_form":"original"}]),
-        );
+        f.name_sources(&[("allowed.txt", None)]);
         f.export("replace", false, false).unwrap();
         fs::write(f.root.join("replace/user-note.txt"), "keep user addition").unwrap();
         let before = fs::read(f.root.join("replace/learner.json")).unwrap();
@@ -241,20 +208,17 @@ fn optional_pdf_copy_propagates_cache_failure_and_halts_later_optional_work() {
     };
     let f = Fixture::new();
     let pdf = include_bytes!("../../tests/fixtures/interaction/statistics/source-pages.pdf");
-    fs::write(f.workspace.root().join("source.pdf"), pdf).unwrap();
+    fs::write(f.workspace.root().join("b-source.pdf"), pdf).unwrap();
     fs::write(
-        f.workspace.root().join("later.txt"),
+        f.workspace.root().join("c-later.txt"),
         "later optional source",
     )
     .unwrap();
-    f.add_memory(
-        "Source exercise",
-        json!([
-            {"path":"missing.txt","available_form":"original"},
-            {"path":"source.pdf","available_form":"original"},
-            {"path":"later.txt","available_form":"original"}
-        ]),
-    );
+    f.name_sources(&[
+        ("a-missing.txt", None),
+        ("b-source.pdf", None),
+        ("c-later.txt", None),
+    ]);
     let index = f
         .workspace
         .root()
@@ -290,11 +254,11 @@ fn optional_pdf_copy_propagates_cache_failure_and_halts_later_optional_work() {
         fs::read(f.root.join("replace/learner.json")).unwrap(),
         previous
     );
-    assert!(!f.root.join("replace/sources/later.txt").exists());
+    assert!(!f.root.join("replace/sources/c-later.txt").exists());
 }
 
 #[test]
-fn actual_writer_source_refs_obey_exclusions_versions_and_copy_opt_in() {
+fn the_maps_course_files_obey_exclusions_versions_and_copy_opt_in() {
     let f = Fixture::new();
     let root = f.workspace.root();
     fs::write(root.join("allowed.txt"), "coefficient explanation").unwrap();
@@ -324,24 +288,24 @@ fn actual_writer_source_refs_obey_exclusions_versions_and_copy_opt_in() {
         "nested workspace private data",
     )
     .unwrap();
-    let mut refs = vec![];
-    for path in [
-        "allowed.txt",
-        "ignored.txt",
-        ".env",
-        "secret.txt",
-        "nested/private.txt",
-        "missing.txt",
-    ] {
-        refs.push(json!({"path":path,"available_form":"original"}));
-    }
-    refs.push(json!({"path":"allowed.txt","hash":"0".repeat(64),"available_form":"original"}));
+    fs::write(root.join("changed.txt"), "rewritten since the map read it").unwrap();
+    let never = "0".repeat(64);
+    let mut refs = vec![
+        ("allowed.txt", None),
+        ("ignored.txt", None),
+        (".env", None),
+        ("secret.txt", None),
+        ("nested/private.txt", None),
+        ("missing.txt", None),
+        ("changed.txt", Some(never.as_str())),
+        ("../outside.txt", None),
+    ];
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(root.join("allowed.txt"), root.join("alias.txt")).unwrap();
-        refs.push(json!({"path":"alias.txt","available_form":"original"}));
+        refs.push(("alias.txt", None));
     }
-    f.add_memory("Source exercise", json!(refs));
+    f.name_sources(&refs);
     f.export("no-copies", false, false).unwrap();
     assert!(!f.root.join("no-copies/sources").exists());
     f.export("with-copies", true, false).unwrap();
@@ -355,6 +319,7 @@ fn actual_writer_source_refs_obey_exclusions_versions_and_copy_opt_in() {
         "secret.txt",
         "nested/private.txt",
         "missing.txt",
+        "changed.txt",
         "alias.txt",
     ] {
         assert!(
@@ -370,7 +335,21 @@ fn actual_writer_source_refs_obey_exclusions_versions_and_copy_opt_in() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["path"] == "allowed.txt" && entry["reason"] == "source_changed")
+            .any(|entry| entry["path"] == "changed.txt" && entry["reason"] == "source_changed")
+    );
+    assert!(
+        manifest["source_coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["path"] == "../outside.txt" && entry["status"] == "invalid_path")
+    );
+    assert_eq!(
+        fs::read_dir(f.root.join("with-copies/sources"))
+            .unwrap()
+            .count(),
+        1,
+        "only the one allowed file is copied"
     );
 }
 #[test]

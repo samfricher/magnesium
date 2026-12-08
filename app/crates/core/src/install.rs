@@ -166,7 +166,9 @@ fn refuse_too_old(setup: &mut RuntimeSetup) {
         }
         None => {
             setup.state = RuntimeState::TooOld;
-            format!("Ask Claude Code to install the newest Magnesium with {INSTALL_GUIDE}, then check again. Until then no lesson starts.")
+            format!(
+                "Ask Claude Code to install the newest Magnesium with {INSTALL_GUIDE}, then check again. Until then no lesson starts."
+            )
         }
     };
     setup.message = Some(format!("{this} {fix}"));
@@ -225,7 +227,10 @@ fn finish(store: &Store, bundled: &Program, target: &Path) -> RuntimeSetup {
                 setup.message = Some(format!(
                     "Magnesium was installed in {}, but another copy at {} comes first on this Mac. Remove that copy, then open the window again.",
                     shown(target),
-                    setup.installed.as_ref().map_or(String::new(), |p| p.shown_path.clone())
+                    setup
+                        .installed
+                        .as_ref()
+                        .map_or(String::new(), |p| p.shown_path.clone())
                 ));
             } else {
                 setup.installed_now = true;
@@ -318,10 +323,12 @@ mod tests {
         std::os::unix::fs::symlink(&elsewhere, &target).unwrap();
 
         install(&source, &target, "0.3.0+abc").unwrap();
-        assert!(!fs::symlink_metadata(&target)
-            .unwrap()
-            .file_type()
-            .is_symlink());
+        assert!(
+            !fs::symlink_metadata(&target)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert_eq!(identify(&target).version, "0.3.0+abc");
         assert_eq!(
             identify(&elsewhere).version,

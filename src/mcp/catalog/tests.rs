@@ -341,3 +341,90 @@ fn learning_step_schema_explains_planned_tasks_and_proposal_delivery_refs() {
         false
     );
 }
+
+#[test]
+fn turn_and_compute_declare_every_field_of_their_result_and_no_other_tool_declares_one() {
+    let declared: Vec<String> = CALLABLE_OPERATIONS
+        .iter()
+        .filter_map(|name| get_tool(name))
+        .filter(|tool| tool.output_schema.is_some())
+        .map(|tool| tool.name.to_string())
+        .collect();
+    assert_eq!(declared, ["turn", "compute"]);
+    for name in ["turn", "compute"] {
+        let schema = Value::Object((*get_tool(name).unwrap().output_schema.unwrap()).clone());
+        assert_eq!(schema["type"], "object", "{name}");
+        assert_eq!(schema["additionalProperties"], false, "{name}");
+        assert!(
+            schema.get("required").is_none(),
+            "{name}: every field is optional"
+        );
+        for (field, declared) in schema["properties"].as_object().unwrap() {
+            let kinds = match &declared["type"] {
+                Value::String(kind) => vec![kind.as_str()],
+                Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).collect(),
+                other => panic!("{name}.{field} has no type: {other}"),
+            };
+            assert!(
+                kinds.iter().all(|kind| {
+                    [
+                        "string", "array", "object", "boolean", "integer", "number", "null",
+                    ]
+                    .contains(kind)
+                }),
+                "{name}.{field}: {kinds:?}"
+            );
+        }
+        assert_eq!(schema["properties"]["other"]["type"], "object", "{name}");
+    }
+    let turn = Value::Object((*get_tool("turn").unwrap().output_schema.unwrap()).clone());
+    for field in [
+        "turn",
+        "recorded",
+        "open_task",
+        "checked",
+        "recheck",
+        "second",
+        "second_marker",
+        "hypercorrection",
+        "foundation_risk",
+    ] {
+        assert!(turn["properties"].get(field).is_some(), "{field}");
+    }
+    let compute = Value::Object((*get_tool("compute").unwrap().output_schema.unwrap()).clone());
+    assert_eq!(
+        compute["properties"]["exit_code"]["type"],
+        serde_json::json!(["integer", "null"])
+    );
+}
+
+#[test]
+fn a_structured_result_always_fits_its_schema_and_loses_nothing() {
+    let whole = serde_json::json!({"turn": "t-1", "recorded": ["mean right"], "answers_only": true,
+        "items": {"mean": "1 answer"}, "checked": [{"answer": "a-1", "symbolic_verdict": "pass"}]});
+    assert_eq!(structured("turn", &whole), Some(whole.clone()));
+    let timed_out = serde_json::json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "timed out",
+        "timed_out": true, "truncated": false, "libraries": ["sympy"]});
+    assert_eq!(structured("compute", &timed_out), Some(timed_out.clone()));
+
+    let drifted = serde_json::json!({"turn": "t-1", "open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"});
+    assert_eq!(
+        structured("turn", &drifted),
+        Some(serde_json::json!({"turn": "t-1",
+            "other": {"open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"}}))
+    );
+    assert_eq!(
+        structured("compute", &serde_json::json!("plain")),
+        Some(serde_json::json!({"other": {"value": "plain"}}))
+    );
+    for name in [
+        "context",
+        "search_sources",
+        "sources",
+        "course_map",
+        "record",
+        "memory",
+    ] {
+        assert_eq!(structured(name, &whole), None, "{name}");
+    }
+}

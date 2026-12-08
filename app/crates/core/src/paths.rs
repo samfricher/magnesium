@@ -76,10 +76,10 @@ pub fn child_path() -> OsString {
             }
         };
         env::split_paths(&current).for_each(&mut add);
-        if !looks_like_a_terminal_path(&current) {
-            if let Some(from_shell) = shell_path() {
-                env::split_paths(&from_shell).for_each(&mut add);
-            }
+        if !looks_like_a_terminal_path(&current)
+            && let Some(from_shell) = shell_path()
+        {
+            env::split_paths(&from_shell).for_each(&mut add);
         }
         usual_folders().into_iter().for_each(&mut add);
         env::join_paths(folders).unwrap_or_else(|_| OsString::from(current))

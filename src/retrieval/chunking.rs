@@ -75,20 +75,57 @@ pub(super) struct ChunkDraft {
     pub(super) references: Vec<SymbolReference>,
 }
 
-pub(super) fn chunk_text(path: &Path, text: &str) -> Vec<ChunkDraft> {
+pub(crate) const BASELINE_READER_VERSION: i64 = 1;
+const MARKDOWN_READER_VERSION: i64 = 2;
+const NOTEBOOK_READER_VERSION: i64 = 2;
+const LATEX_READER_VERSION: i64 = 2;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Format {
+    Markdown,
+    Html,
+    Latex,
+    Notebook,
+    Plain,
+}
+
+fn format(path: &Path) -> Format {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
         .map(str::to_ascii_lowercase);
     match extension.as_deref() {
-        Some("md" | "markdown" | "mdx" | "qmd" | "rmd") => {
-            chunk_sections(text, &markdown_headings(text))
-        }
-        Some("html" | "htm") => chunk_sections(text, &html_headings(text)),
-        Some("tex") => chunk_sections(text, &latex_headings(text)),
-        Some("ipynb") => chunk_notebook(text)
+        Some("md" | "markdown" | "mdx" | "qmd" | "rmd") => Format::Markdown,
+        Some("html" | "htm") => Format::Html,
+        Some("tex") => Format::Latex,
+        Some("ipynb") => Format::Notebook,
+        _ => Format::Plain,
+    }
+}
+
+pub(crate) fn reader_version(source_kind: &str, path: &Path) -> i64 {
+    if source_kind != "text" {
+        return BASELINE_READER_VERSION;
+    }
+    match format(path) {
+        Format::Markdown => MARKDOWN_READER_VERSION,
+        Format::Notebook => NOTEBOOK_READER_VERSION,
+        Format::Latex => LATEX_READER_VERSION,
+        Format::Html | Format::Plain => BASELINE_READER_VERSION,
+    }
+}
+
+pub(super) fn chunk_text(path: &Path, text: &str) -> Vec<ChunkDraft> {
+    match format(path) {
+        Format::Markdown => chunk_outlined(text, markdown::outline),
+        Format::Html => chunk_outlined(text, |text, lines| Outline {
+            headings: html_headings(text, lines),
+            keep: Vec::new(),
+        }),
+        Format::Latex => chunk_outlined(text, latex::outline),
+        Format::Notebook => notebook::chunks(text)
             .unwrap_or_else(|| bounded_chunks(text, 1, ChunkKind::Fallback, None)),
-        _ => bounded_chunks(text, 1, ChunkKind::Fallback, None),
+        Format::Plain => bounded_chunks(text, 1, ChunkKind::Fallback, None),
     }
 }
 
@@ -167,30 +204,39 @@ pub(super) fn page_chunk(page: u32, body: String, title: Option<String>) -> Chun
 
 type Heading = Option<(usize, String)>;
 
-fn chunk_sections(text: &str, headings: &[Heading]) -> Vec<ChunkDraft> {
-    let lines = line_ranges(text);
+struct Outline {
+    headings: Vec<Heading>,
+    keep: Vec<(usize, usize)>,
+}
+
+fn chunk_outlined(
+    text: &str,
+    outline: impl FnOnce(&str, &[LineRange]) -> Outline,
+) -> Vec<ChunkDraft> {
+    let lines = line_ranges(text, 1);
     if lines.is_empty() {
         return bounded_chunks(text, 1, ChunkKind::Fallback, None);
     }
+    let outline = outline(text, &lines);
     let mut stack = Vec::new();
     let mut chunks = Vec::new();
-    emit_sections(text, &lines, headings, 0, &mut stack, &mut chunks);
+    emit_sections(text, &lines, &outline, &mut stack, &mut chunks);
     chunks
 }
 
 fn emit_sections(
     text: &str,
     lines: &[LineRange],
-    headings: &[Heading],
-    line_offset: u32,
+    outline: &Outline,
     stack: &mut Vec<(usize, String)>,
     chunks: &mut Vec<ChunkDraft>,
 ) {
+    let keep = disjoint(&outline.keep, lines.len());
     let mut sections = Vec::new();
     let mut start = 0;
     let mut current_path = heading_path(stack);
     let mut opens = false;
-    for (index, heading) in headings.iter().enumerate().take(lines.len()) {
+    for (index, heading) in outline.headings.iter().enumerate().take(lines.len()) {
         let Some((level, title)) = heading else {
             continue;
         };
@@ -209,23 +255,51 @@ fn emit_sections(
         sections.push((start, lines.len(), current_path, opens));
     }
     for (start, end, path, opens) in sections {
-        let body = &text[lines[start].start..lines[end - 1].end];
         let kind = if path.is_some() && opens {
             ChunkKind::Heading
         } else {
             ChunkKind::Fallback
         };
+        let within = keep
+            .iter()
+            .filter(|(from, to)| *from < end && *to > start)
+            .map(|(from, to)| ((*from).max(start) - start, (*to).min(end) - start))
+            .collect::<Vec<_>>();
         let first = chunks.len();
-        chunks.extend(bounded_chunks(
-            body,
-            lines[start].number.saturating_add(line_offset),
-            kind,
-            path,
-        ));
+        chunks.extend(bounded_lines(text, &lines[start..end], kind, path, &within));
         for continuation in chunks.iter_mut().skip(first + 1) {
             continuation.kind = ChunkKind::Fallback;
         }
     }
+}
+
+fn disjoint(ranges: &[(usize, usize)], limit: usize) -> Vec<(usize, usize)> {
+    let mut sorted = ranges
+        .iter()
+        .map(|(from, to)| (*from, (*to).min(limit)))
+        .filter(|(from, to)| to.saturating_sub(*from) > 1)
+        .collect::<Vec<_>>();
+    sorted.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
+    for (from, to) in sorted {
+        match merged.last_mut() {
+            Some(last) if from < last.1 => last.1 = last.1.max(to),
+            _ => merged.push((from, to)),
+        }
+    }
+    merged
+}
+
+fn line_at(lines: &[LineRange], offset: usize) -> usize {
+    lines
+        .partition_point(|line| line.end <= offset)
+        .min(lines.len().saturating_sub(1))
+}
+
+fn kept_lines(lines: &[LineRange], start: usize, end: usize) -> (usize, usize) {
+    let first = line_at(lines, start);
+    let last = line_at(lines, end.saturating_sub(1).max(start));
+    (first, last + 1)
 }
 
 fn heading_path(stack: &[(usize, String)]) -> Option<String> {
@@ -241,53 +315,7 @@ fn heading_path(stack: &[(usize, String)]) -> Option<String> {
     })
 }
 
-fn markdown_headings(text: &str) -> Vec<Heading> {
-    let mut fence = None;
-    line_ranges(text)
-        .iter()
-        .map(|line| {
-            let content = text[line.start..line.end].trim_end_matches(['\r', '\n']);
-            let trimmed = content.trim_start();
-            if let Some((marker, width)) = fence {
-                if trimmed.bytes().take_while(|byte| *byte == marker).count() >= width {
-                    fence = None;
-                }
-                return None;
-            }
-            let marker = trimmed.as_bytes().first().copied();
-            let width = marker
-                .filter(|marker| matches!(marker, b'`' | b'~'))
-                .map(|marker| trimmed.bytes().take_while(|byte| *byte == marker).count())
-                .unwrap_or(0);
-            if width >= 3 {
-                fence = marker.map(|marker| (marker, width));
-                return None;
-            }
-            markdown_heading(content)
-        })
-        .collect()
-}
-
-fn markdown_heading(line: &str) -> Heading {
-    let level = line.bytes().take_while(|byte| *byte == b'#').count();
-    if !(1..=6).contains(&level) || line.as_bytes().get(level) != Some(&b' ') {
-        return None;
-    }
-    let mut heading = line[level + 1..].trim();
-    if heading.ends_with('}')
-        && let Some(open) = heading.rfind(" {")
-    {
-        heading = heading[..open].trim_end();
-    }
-    let unclosed = heading.trim_end_matches('#');
-    if unclosed.len() < heading.len() && (unclosed.is_empty() || unclosed.ends_with(' ')) {
-        heading = unclosed.trim_end();
-    }
-    (!heading.is_empty()).then(|| (level, heading.to_owned()))
-}
-
-fn html_headings(text: &str) -> Vec<Heading> {
-    let lines = line_ranges(text);
+fn html_headings(text: &str, lines: &[LineRange]) -> Vec<Heading> {
     let mut headings = vec![None; lines.len()];
     let lower = text.to_ascii_lowercase();
     let mut at = 0;
@@ -413,61 +441,6 @@ fn decode_entities(text: &str) -> String {
     out
 }
 
-fn latex_headings(text: &str) -> Vec<Heading> {
-    const COMMANDS: &[(&str, usize)] = &[
-        ("\\chapter", 1),
-        ("\\section", 2),
-        ("\\subsection", 3),
-        ("\\subsubsection", 4),
-        ("\\begin{frame}", 5),
-        ("\\frametitle", 5),
-    ];
-    line_ranges(text)
-        .iter()
-        .map(|line| {
-            let content = text[line.start..line.end].trim_end_matches(['\r', '\n']);
-            let code = content.split('%').next().unwrap_or("");
-            COMMANDS.iter().find_map(|(command, level)| {
-                let at = code.find(command)?;
-                let after = &code[at + command.len()..];
-                if after
-                    .chars()
-                    .next()
-                    .is_some_and(|next| next.is_ascii_alphabetic())
-                {
-                    return None;
-                }
-                let after = after.strip_prefix('*').unwrap_or(after).trim_start();
-                let after = match after.strip_prefix('[') {
-                    Some(options) => &options[options.find(']')? + 1..],
-                    None => after,
-                }
-                .trim_start();
-                let title = latex_text(braced(after)?);
-                (!title.is_empty()).then_some((*level, title))
-            })
-        })
-        .collect()
-}
-
-fn braced(text: &str) -> Option<&str> {
-    let inner = text.strip_prefix('{')?;
-    let mut depth = 1_usize;
-    for (index, character) in inner.char_indices() {
-        match character {
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(&inner[..index]);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn latex_text(source: &str) -> String {
     let mut text = String::new();
     let mut chars = source.chars().peekable();
@@ -512,80 +485,26 @@ fn latex_text(source: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn chunk_notebook(text: &str) -> Option<Vec<ChunkDraft>> {
-    let notebook: serde_json::Value = serde_json::from_str(text).ok()?;
-    let cells = notebook.get("cells")?.as_array()?;
-    let raw = line_ranges(text);
-    let mut cursor = 0;
-    let mut stack = Vec::new();
-    let mut chunks = Vec::new();
-    for cell in cells {
-        let pieces = match cell.get("source")? {
-            serde_json::Value::Array(pieces) => pieces
-                .iter()
-                .map(|piece| piece.as_str().map(str::to_owned))
-                .collect::<Option<Vec<_>>>()?,
-            serde_json::Value::String(whole) if !whole.contains('\n') => vec![whole.clone()],
-            serde_json::Value::String(whole) if whole.is_empty() => Vec::new(),
-            _ => return None,
-        };
-        if pieces.is_empty() {
-            continue;
-        }
-        let first = serde_json::to_string(&pieces[0]).ok()?;
-        let found = (cursor..raw.len()).find(|&index| {
-            text[raw[index].start..raw[index].end]
-                .trim_start()
-                .starts_with(&first)
-        })?;
-        for (offset, piece) in pieces.iter().enumerate().skip(1) {
-            let encoded = serde_json::to_string(piece).ok()?;
-            let line = raw.get(found + offset)?;
-            if !text[line.start..line.end]
-                .trim_start()
-                .starts_with(&encoded)
-            {
-                return None;
-            }
-            if !pieces[offset - 1].ends_with('\n') {
-                return None;
-            }
-        }
-        cursor = found + pieces.len();
-        let mut body = pieces.concat();
-        if !body.ends_with('\n') {
-            body.push('\n');
-        }
-        let lines = line_ranges(&body);
-        let headings =
-            if cell.get("cell_type").and_then(serde_json::Value::as_str) == Some("markdown") {
-                markdown_headings(&body)
-            } else {
-                vec![None; lines.len()]
-            };
-        let line_offset = raw[found].number - 1;
-        emit_sections(
-            &body,
-            &lines,
-            &headings,
-            line_offset,
-            &mut stack,
-            &mut chunks,
-        );
-    }
-    (!chunks.is_empty()).then_some(chunks)
-}
-
 fn bounded_chunks(
     text: &str,
     base_line: u32,
     kind: ChunkKind,
     structural_path: Option<String>,
 ) -> Vec<ChunkDraft> {
-    let lines = line_ranges(text);
+    let lines = line_ranges(text, base_line);
     if lines.is_empty() {
         return vec![empty_chunk(base_line, kind, structural_path)];
     }
+    bounded_lines(text, &lines, kind, structural_path, &[])
+}
+
+fn bounded_lines(
+    text: &str,
+    lines: &[LineRange],
+    kind: ChunkKind,
+    structural_path: Option<String>,
+    keep: &[(usize, usize)],
+) -> Vec<ChunkDraft> {
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < lines.len() {
@@ -598,8 +517,8 @@ fn bounded_chunks(
                     end.max(byte + text[byte..].chars().next().map(char::len_utf8).unwrap_or(1));
                 chunks.push(draft(
                     kind,
-                    base_line.saturating_add(first.number - 1),
-                    base_line.saturating_add(first.number - 1),
+                    first.number,
+                    first.number,
                     text[byte..end].to_owned(),
                     structural_path.clone(),
                 ));
@@ -615,10 +534,20 @@ fn bounded_chunks(
         {
             end += 1;
         }
+        if end < lines.len()
+            && let Some((from, to)) = keep.iter().find(|(from, to)| *from < end && end < *to)
+        {
+            if *from > start {
+                end = *from;
+            } else if lines[*to - 1].end - first.start <= MAX_CHUNK_BYTES {
+                end = *to;
+            }
+        }
+        let numbers = lines[start..end].iter().map(|line| line.number);
         chunks.push(draft(
             kind,
-            base_line.saturating_add(first.number - 1),
-            base_line.saturating_add(lines[end - 1].number - 1),
+            numbers.clone().min().unwrap_or(first.number),
+            numbers.max().unwrap_or(first.number),
             text[first.start..lines[end - 1].end].to_owned(),
             structural_path.clone(),
         ));
@@ -630,7 +559,11 @@ fn bounded_chunks(
         } else {
             0
         };
-        start = end.saturating_sub(overlap).max(start + 1);
+        let mut next = end.saturating_sub(overlap).max(start + 1);
+        if let Some((_, to)) = keep.iter().find(|(from, to)| *from < next && next < *to) {
+            next = (*to).min(end);
+        }
+        start = next;
     }
     chunks
 }
@@ -666,13 +599,13 @@ struct LineRange {
     number: u32,
 }
 
-fn line_ranges(text: &str) -> Vec<LineRange> {
+fn line_ranges(text: &str, first_number: u32) -> Vec<LineRange> {
     if text.is_empty() {
         return Vec::new();
     }
     let mut lines = Vec::new();
     let mut start = 0;
-    let mut number = 1_u32;
+    let mut number = first_number;
     for (index, byte) in text.bytes().enumerate() {
         if byte == b'\n' {
             lines.push(LineRange {
@@ -705,6 +638,10 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
     let end = utf8_boundary_at_or_before(value, value.len().min(max_bytes));
     value[..end].to_owned()
 }
+
+mod latex;
+mod markdown;
+mod notebook;
 
 #[cfg(test)]
 mod tests;

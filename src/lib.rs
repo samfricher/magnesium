@@ -10,6 +10,7 @@ mod diagnostics;
 mod digest;
 mod export;
 mod hooks;
+mod ids;
 mod just_checks;
 pub(crate) mod learner;
 mod lesson;
@@ -22,6 +23,7 @@ mod record;
 mod request;
 mod retrieval;
 mod sittings;
+mod study_day;
 mod update;
 mod workspace;
 
@@ -66,6 +68,7 @@ pub fn run() -> ExitCode {
             matches.get_one::<String>("target").map(String::as_str),
             matches.get_one::<String>("as-of").map(String::as_str),
             matches.get_flag("json"),
+            matches.get_flag("fit"),
         ),
         Some(("closing", matches)) => closing::print_closing(matches.get_flag("json")),
         Some(("searchable", matches)) => {

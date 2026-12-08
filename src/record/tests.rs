@@ -4,19 +4,19 @@ use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-const MINUTE: i64 = 60 * 1000;
-const DAY: i64 = 24 * 60 * MINUTE;
+pub(super) const MINUTE: i64 = 60 * 1000;
+pub(super) const DAY: i64 = 24 * 60 * MINUTE;
 
-fn noon() -> i64 {
+pub(super) fn noon() -> i64 {
     chrono::Local
         .with_ymd_and_hms(2026, 12, 1, 12, 0, 0)
         .unwrap()
         .timestamp_millis()
 }
 
-fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
+pub(super) fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = Row::New {
         id: &id,
@@ -27,7 +27,7 @@ fn say(conn: &mut Connection, n: u32, request: Value, at: i64) -> Committed {
     turn::write(
         conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request).unwrap(),
         row,
         turn::Said::default(),
         at,
@@ -44,11 +44,11 @@ fn outcome(committed: &Committed, item: &str) -> &'static str {
         .unwrap()
 }
 
-fn set(item: &str, task: &str) -> Value {
+pub(super) fn set(item: &str, task: &str) -> Value {
     json!({"message": "explain", "reply": {"explained": [item], "task": {"ref": task, "items": [item], "posed": "as_source"}}})
 }
 
-fn right(item: &str) -> Value {
+pub(super) fn right(item: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none"}]})
 }
 
@@ -58,6 +58,43 @@ fn explained_in_one_turn_and_answered_in_the_next_is_practice_not_a_pass() {
     say(&mut conn, 1, set("a", "d1"), noon());
     let answered = say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
     assert_eq!(outcome(&answered, "a"), "practised");
+}
+
+#[test]
+fn practice_on_the_day_an_item_was_shown_is_no_review_for_the_forecast() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    let same_day = say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
+    assert_eq!(outcome(&same_day, "a"), "practised");
+    say(&mut conn, 3, set("a", "d2"), noon() + DAY - 2 * 60 * MINUTE);
+    let too_soon = say(&mut conn, 4, right("a"), noon() + DAY);
+    assert_eq!(outcome(&too_soon, "a"), "practised");
+    let reviews = |conn: &Connection, now: i64| {
+        let events = super::state::events(conn, now);
+        super::fit::reviews(&events["a"])
+            .iter()
+            .map(|(review, _, _)| (review.rating, review.delta_t))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reviews(&conn, noon() + DAY),
+        [],
+        "neither a same-day answer nor one under six hours after a showing is a check"
+    );
+
+    say(&mut conn, 5, set("a", "d3"), noon() + 2 * DAY);
+    let passed = say(
+        &mut conn,
+        6,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed"}]}),
+        noon() + 3 * DAY,
+    );
+    assert_eq!(outcome(&passed, "a"), "pass");
+    assert_eq!(
+        reviews(&conn, noon() + 3 * DAY),
+        [(3, 0.0)],
+        "the first pass is the first review"
+    );
 }
 
 #[test]
@@ -277,7 +314,7 @@ fn marks_of(conn: &Connection, answer: &str, item: &str) -> (String, String) {
 
 fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Committed, String> {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let id = format!("t{n}");
+    let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
     let row = Row::New {
         id: &id,
@@ -288,7 +325,7 @@ fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Commit
     turn::write(
         conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request)?,
         row,
         turn::Said::default(),
         at,
@@ -428,7 +465,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     )
     .unwrap();
     let row = Row::New {
-        id: "t3",
+        id: &crate::ids::TurnId::parse("t3").unwrap(),
         target: None,
         learner_event: Some("e3"),
         reported: false,
@@ -436,7 +473,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     let clicked = turn::write(
         &mut conn,
         "claude:lesson",
-        &request,
+        &turn::checked(&request).unwrap(),
         row,
         from_window,
         noon() + 2 * MINUTE,
@@ -645,11 +682,11 @@ fn a_record_made_with_second_markings_is_decided_by_the_tutors_mark_and_keeps_ev
     );
 }
 
-fn wrong(item: &str) -> Value {
+pub(super) fn wrong(item: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none"}]})
 }
 
-fn target(
+pub(super) fn target(
     test_in_days: i64,
     minutes: Option<i64>,
     tasks: Vec<(&str, Vec<&str>)>,
@@ -674,10 +711,11 @@ fn target(
         cut: Default::default(),
         scope: Default::default(),
         shares: Default::default(),
+        rule_at: None,
     }
 }
 
-fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str) {
+pub(super) fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, posed: &str) {
     *n += 1;
     say(
         conn,
@@ -1081,11 +1119,11 @@ fn each_pass_is_counted_as_its_day_a_first_sight_pass_too_and_a_miss_starts_the_
     assert_eq!(again.values().filter(|d| **d == 1).count(), 3, "{again:?}");
 }
 
-fn wrong_and(item: &str, sure: &str) -> Value {
+pub(super) fn wrong_and(item: &str, sure: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "confidence": sure}]})
 }
 
-fn miss(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
+pub(super) fn miss(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
     *n += 1;
     say(conn, *n, set(item, &format!("d{n}")), at);
     *n += 1;
@@ -1118,8 +1156,19 @@ fn a_due_item_never_passed_is_asked_before_one_passed_twice_at_seven_three_and_o
         let now = noon() + 5 * DAY;
         let goal = target(5 + days_to_test, None, vec![]);
         let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
+        let order = due_order(&schedule);
         assert_eq!(
-            due_order(&schedule),
+            order.first().map(String::as_str),
+            Some("new"),
+            "{days_to_test} days before the test: {order:?}"
+        );
+        if days_to_test == 1 {
+            assert_eq!(order, ["new", "old"], "the day before the test");
+        }
+        let mut ranked: Vec<_> = schedule.items.values().collect();
+        ranked.sort_by(|a, b| super::schedule::order(a, b));
+        assert_eq!(
+            ranked.iter().map(|p| p.item.as_str()).collect::<Vec<_>>(),
             ["new", "old"],
             "{days_to_test} days before the test"
         );
@@ -1146,7 +1195,7 @@ fn due_checks_come_sure_and_wrong_first_then_never_passed_then_one_pass_then_mor
     say(&mut conn, n, set("sure", "s1"), day + 20 * MINUTE);
     n += 1;
     say(&mut conn, n, wrong_and("sure", "sure"), day + 22 * MINUTE);
-    let now = noon() + 5 * DAY + 60 * MINUTE;
+    let now = noon() + 40 * DAY + 60 * MINUTE;
     let schedule = super::schedule::compute(&conn, None, now, now);
     assert_eq!(
         due_order(&schedule),
@@ -1306,6 +1355,9 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
         items: Default::default(),
         kinds: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![tomorrow],
     };
     let now = nine + MINUTE + 120 * MINUTE;
@@ -1382,6 +1434,9 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -1406,37 +1461,43 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
 }
 
 #[test]
-fn no_estimate_is_worked_out_or_shown_and_the_facts_are_given_instead() {
+fn the_forecast_orders_the_checks_and_is_said_to_nobody() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     miss(&mut conn, &mut n, "x", noon());
     pass_on(&mut conn, &mut n, "x", noon() + DAY, "as_source");
-    let now = noon() + 2 * DAY;
+    let now = noon() + 5 * DAY;
     let value = super::schedule::to_json(&conn, None, None, now);
     let row = &value["items"][0];
     for gone in ["estimate", "readiness", "gain_per_minute"] {
         assert!(row.get(gone).is_none(), "{gone} is still given: {row}");
     }
+    assert!(
+        row["forecast"]["recall_today"].as_f64().is_some(),
+        "the forecast is kept for the schedule command: {row}"
+    );
+    assert_eq!(value["spacing"]["model"], "FSRS-6", "{value}");
     assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1));
     assert_eq!(row["last"]["mark"], "right", "{row}");
-    assert_eq!(row["due"], crate::sittings::local_day(now).to_string());
+    assert_eq!(row["due_now"], true, "{row}");
     let lines = super::schedule::sitting_lines(&conn, None, None, now, now, false);
     assert!(
-        lines
-            .iter()
-            .all(|l| !l.contains("estimate") && !l.contains('%')),
+        lines.iter().all(|l| !l.contains("estimate")
+            && !l.contains('%')
+            && !l.contains("recall")
+            && !l.contains("stability")
+            && !l.contains("0.")),
         "{lines:#?}"
     );
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("x, passes on 1 of 3 days (yesterday)")
-                && l.contains("last answer right yesterday")),
+            .any(|l| l.contains("x, passes on 1 of 3 days") && l.contains("last answer right")),
         "{lines:#?}"
     );
     let text = super::schedule::text(&value);
     assert!(
-        !text.contains("gain per minute") && !text.contains("estimate"),
+        !text.contains("gain") && !text.contains("estimate") && !text.contains("recall"),
         "{text}"
     );
 }
@@ -1552,6 +1613,9 @@ fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now:
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     });
     let slug = view.as_ref().map(|_| "m");
@@ -1579,12 +1643,47 @@ fn a_first_right_answer_from_a_blank_page_is_a_pass_and_is_due_again() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     pass_on(&mut conn, &mut n, "x", noon(), "as_source");
-    let now = noon() + DAY;
-    let row = row_of(&listed(&conn, None, now), "x");
+    let row = row_of(&listed(&conn, None, noon() + DAY), "x");
     assert_eq!(row["on_list"], true, "{row}");
     assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(1), "{row}");
-    assert_eq!(row["due"], day_after(1), "{row}");
-    assert_eq!(row["due_now"], true, "{row}");
+    assert_eq!(row["due"], day_after(4), "with no test: {row}");
+    assert_eq!(row["due_now"], false, "{row}");
+    let later = row_of(&listed(&conn, None, noon() + 4 * DAY), "x");
+    assert_eq!(later["due_now"], true, "{later}");
+    let goal = target(30, None, vec![]);
+    let tested = row_of(&listed(&conn, Some(goal), noon() + DAY), "x");
+    assert_eq!(tested["due"], day_after(2), "with a test ahead: {tested}");
+}
+
+#[test]
+fn a_right_answer_the_learner_was_unsure_of_comes_due_sooner_than_a_sure_one() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    for (item, sure) in [("firm", "sure"), ("shaky", "unsure")] {
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
+            noon(),
+        );
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "confidence": sure}]}),
+            noon() + MINUTE,
+        );
+    }
+    let listed = listed(&conn, None, noon() + DAY);
+    let due = |item: &str| row_of(&listed, item)["due"].as_str().unwrap().to_owned();
+    assert!(due("shaky") < due("firm"), "{listed}");
+    assert_eq!(
+        row_of(&listed, "shaky")["pass_days"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
 }
 
 #[test]
@@ -1638,22 +1737,24 @@ fn after_each_pass_the_next_check_falls_due_after_a_longer_gap() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     let mut day = 0;
+    let mut gaps = Vec::new();
     pass_on(&mut conn, &mut n, "x", noon(), "as_source");
-    for (passes, gap) in [(1, 1), (2, 3), (3, 7), (4, 16), (5, 35), (6, 35)] {
+    for passes in 1..=5 {
         let row = row_of(&listed(&conn, None, noon() + day * DAY + 5 * MINUTE), "x");
         assert_eq!(
             row["pass_days"].as_array().map(Vec::len),
             Some(passes),
             "{row}"
         );
-        assert_eq!(
-            row["due"],
-            day_after(day + gap),
-            "after {passes} pass days: {row}"
-        );
+        let due =
+            chrono::NaiveDate::parse_from_str(row["due"].as_str().unwrap(), "%Y-%m-%d").unwrap();
+        let gap = (due - crate::sittings::local_day(noon() + day * DAY)).num_days();
+        gaps.push(gap);
         day += gap;
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, "new_setting");
     }
+    assert!(gaps.windows(2).all(|pair| pair[1] > pair[0]), "{gaps:?}");
+    assert_eq!(gaps[0], 4, "{gaps:?}");
 }
 
 #[test]
@@ -1763,8 +1864,11 @@ fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_
     assert_eq!(
         before["due"],
         day_after(74),
-        "the gap alone would say {}: {before}",
-        day_after(95)
+        "the forecast alone would leave it past the test: {before}"
+    );
+    assert!(
+        before["forecast"]["recall_at_horizon"].as_f64().unwrap() >= 0.9,
+        "{before}"
     );
     assert_eq!(before["settled"], true, "{before}");
     assert_eq!(before["due_now"], false, "four days before: {before}");
@@ -1887,7 +1991,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "4");
+    assert_eq!(version, "5");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2063,6 +2167,9 @@ fn two_tests() -> crate::course_map::RecordView {
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![
             crate::course_map::RecordTarget {
                 slug: "near".into(),
@@ -2104,14 +2211,25 @@ fn due_on_the_course_map_is_worked_out_for_the_target_being_viewed() {
 
 fn say_as(conn: &mut Connection, n: u32, request: Value, said: turn::Said, at: i64) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
-    let (id, event) = (format!("t{n}"), format!("e{n}"));
+    let (id, event) = (
+        crate::ids::TurnId::parse(&format!("t{n}")).unwrap(),
+        format!("e{n}"),
+    );
     let row = Row::New {
         id: &id,
         target: Some("m".into()),
         learner_event: Some(&event),
         reported: false,
     };
-    turn::write(conn, "claude:lesson", &request, row, said, at).unwrap()
+    turn::write(
+        conn,
+        "claude:lesson",
+        &turn::checked(&request).unwrap(),
+        row,
+        said,
+        at,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -2540,7 +2658,7 @@ fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_ho
     timed_checks(&mut conn, &mut n, noon());
     miss(&mut conn, &mut n, "x", noon() + DAY + 2 * 60 * MINUTE);
     miss(&mut conn, &mut n, "y", noon() + DAY + 3 * 60 * MINUTE);
-    let now = noon() + 2 * DAY;
+    let now = noon() + 4 * DAY;
     assert_eq!(super::schedule::pace(&conn, now), Some(3.0));
     let checks = super::schedule::checks_alone(&conn, None, None, now, now, false).len();
     assert_eq!(checks, 5);
@@ -2596,6 +2714,9 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         kinds: Default::default(),
         items: Default::default(),
         sections: Default::default(),
+        uses: Default::default(),
+        used_by: Default::default(),
+        confusable: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -2613,4 +2734,202 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         line.contains("task.second carries what most needs a check"),
         "{line}"
     );
+}
+
+#[test]
+fn a_check_for_the_fit_is_an_unaided_answer_on_a_later_day_than_the_one_before() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
+    let cold = |mark: &str, source: &str| json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark}], "help": "none", "posed": "as_source", "source": source}]});
+    say(&mut conn, 3, cold("right", "closed"), noon() + 6 * MINUTE);
+    say(&mut conn, 4, cold("right", "closed"), noon() + DAY);
+    say(&mut conn, 5, cold("right", "open"), noon() + 2 * DAY);
+    say(&mut conn, 6, cold("wrong", "closed"), noon() + 4 * DAY);
+    let found = super::fit::checks(&conn, i64::MAX);
+    let shape: Vec<Vec<(u32, f32)>> = found
+        .iter()
+        .map(|item| item.reviews.iter().map(|r| (r.rating, r.delta_t)).collect())
+        .collect();
+    assert_eq!(
+        shape,
+        vec![vec![(3, 0.0), (1, 3.0)]],
+        "the two answers of the first day are practice and the one with the source open is no check"
+    );
+    assert!(!super::fit::due(&conn, noon() + 5 * DAY));
+    let fit = super::fit::run(&mut conn, noon() + 5 * DAY).unwrap();
+    assert_eq!(fit.checks, 1);
+    assert!(!fit.personal);
+    assert_eq!(super::fit::last(&conn), Some(fit));
+    assert!(!super::state::Model::load(&conn).personal());
+    assert!(super::state::projections_current(&conn));
+    let shown = super::schedule::to_json(&conn, None, Some("m"), noon() + 5 * DAY);
+    assert_eq!(shown["spacing"]["weights"], "standard");
+    assert_eq!(shown["spacing"]["fit"]["checks"], 1);
+    assert_eq!(shown["spacing"]["fit"]["checks_needed"], 500);
+}
+
+fn at_clock(day: u32, hour: u32, minute: u32) -> i64 {
+    chrono::Local
+        .with_ymd_and_hms(2026, 12, day, hour, minute, 0)
+        .unwrap()
+        .timestamp_millis()
+}
+
+fn cold(item: &str) -> Value {
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}]})
+}
+
+#[test]
+fn an_answer_just_after_midnight_to_what_was_shown_just_before_it_is_practice() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), at_clock(10, 23, 55));
+    let answered = say(&mut conn, 2, cold("a"), at_clock(11, 0, 5));
+    assert_eq!(outcome(&answered, "a"), "practised");
+    assert_eq!(
+        why(&answered, "a"),
+        "shown or asked earlier today, at 23:55: it can count from 05:55"
+    );
+    let early = say(&mut conn, 3, cold("a"), at_clock(11, 5, 0));
+    assert_eq!(outcome(&early, "a"), "practised");
+    assert_eq!(
+        why(&early, "a"),
+        "shown or asked at 00:05, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 06:05"
+    );
+    let same_day = say(&mut conn, 4, cold("a"), at_clock(11, 12, 10));
+    assert_eq!(outcome(&same_day, "a"), "practised");
+    let next = say(&mut conn, 5, cold("a"), at_clock(12, 9, 0));
+    assert_eq!(outcome(&next, "a"), "pass");
+    let mut slept = store::in_memory().unwrap();
+    say(&mut slept, 1, set("b", "d1"), at_clock(10, 23, 55));
+    say(&mut slept, 2, cold("b"), at_clock(11, 0, 5));
+    let morning = say(&mut slept, 3, cold("b"), at_clock(11, 6, 10));
+    assert_eq!(outcome(&morning, "b"), "pass");
+}
+
+#[test]
+fn an_answer_before_four_in_the_morning_belongs_to_the_night_it_follows() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), at_clock(11, 1, 30));
+    let same_night = say(&mut conn, 2, cold("a"), at_clock(11, 3, 30));
+    assert_eq!(outcome(&same_night, "a"), "practised");
+    assert!(
+        why(&same_night, "a").starts_with("shown or asked earlier today, at 01:30"),
+        "{}",
+        why(&same_night, "a")
+    );
+    let mut fresh = store::in_memory().unwrap();
+    say(&mut fresh, 1, set("b", "d1"), at_clock(11, 1, 30));
+    let new_day_too_soon = say(&mut fresh, 2, cold("b"), at_clock(11, 4, 30));
+    assert_eq!(outcome(&new_day_too_soon, "b"), "practised");
+    assert_eq!(
+        why(&new_day_too_soon, "b"),
+        "shown or asked at 01:30, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 07:30"
+    );
+    let mut slept = store::in_memory().unwrap();
+    say(&mut slept, 1, set("c", "d1"), at_clock(10, 23, 55));
+    let morning = say(&mut slept, 2, cold("c"), at_clock(11, 8, 0));
+    assert_eq!(outcome(&morning, "c"), "pass");
+}
+
+#[test]
+fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() {
+    let mut conn = store::in_memory().unwrap();
+    say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        noon(),
+    );
+    assert_eq!(
+        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
+        Some("this sitting: 1 turn over 0 min")
+    );
+    let amended: TurnRequest =
+        serde_json::from_value(json!({"message": "explain", "reply": {"explained": ["a"]}}))
+            .unwrap();
+    let unsent = turn::unsent_turn(&conn, "claude:lesson").unwrap().unwrap();
+    turn::write(
+        &mut conn,
+        "claude:lesson",
+        &turn::checked(&amended).unwrap(),
+        Row::Unsent(unsent),
+        turn::Said::default(),
+        noon() + MINUTE,
+    )
+    .unwrap();
+    assert_eq!(
+        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
+        Some("this sitting: 1 turn over 0 min, 1 explanation asked for")
+    );
+    let kinds: Vec<(String, String)> = conn
+        .prepare("SELECT t.message, k.message FROM turns t JOIN turn_kinds k USING (turn_no)")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(kinds, [("talk".to_owned(), "explain".to_owned())]);
+}
+
+#[test]
+fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wait() {
+    let folder = std::env::temp_dir().join(format!(
+        "magnesium-record-{}",
+        crate::workspace::os_random_hex(16).unwrap()
+    ));
+    std::fs::create_dir(&folder).unwrap();
+    let conn =
+        store::brought_up_to_date(Connection::open(folder.join("record.sqlite")).unwrap()).unwrap();
+    let text = |pragma: &str| -> String {
+        conn.query_row(&format!("PRAGMA {pragma}"), [], |r| {
+            r.get::<_, rusqlite::types::Value>(0)
+        })
+        .map(|value| match value {
+            rusqlite::types::Value::Integer(n) => n.to_string(),
+            rusqlite::types::Value::Text(text) => text,
+            other => format!("{other:?}"),
+        })
+        .unwrap()
+    };
+    assert_eq!(text("journal_mode"), "wal");
+    assert_eq!(text("foreign_keys"), "1");
+    assert_eq!(text("busy_timeout"), "5000");
+    assert_eq!(text("temp_store"), "2");
+    assert_eq!(
+        text("synchronous"),
+        if crate::workspace::syncs_to_disk() {
+            "1"
+        } else {
+            "0"
+        }
+    );
+    for table in ["item_state_proj", "calibration_proj"] {
+        let strict: i64 = conn
+            .query_row(
+                "SELECT strict FROM pragma_table_list WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(strict, 1, "{table}");
+    }
+    drop(conn);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_turn_that_names_an_item_across_two_lines_is_refused_before_it_is_written() {
+    let request: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
+        {"items": [{"item": "mean\nmedian", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+    .unwrap();
+    let refused = turn::checked(&request).err().expect("the id is refused");
+    assert!(
+        refused.contains("an item id is a short name on one line"),
+        "{refused}"
+    );
+    let kept: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
+        {"items": [{"item": "mean", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+    .unwrap();
+    assert!(turn::checked(&kept).is_ok());
 }

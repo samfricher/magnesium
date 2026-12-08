@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use mg_core::store::Engine;
 use mg_core::study::Paper;
 use mg_core::{Manager, Store};
 use rusqlite::{Connection, OpenFlags};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,8 +49,8 @@ fn runtime_binary() -> PathBuf {
 fn point_readers_at_the_runtime() {
     static SET: OnceLock<()> = OnceLock::new();
     SET.get_or_init(|| {
-        std::env::set_var(mg_core::runtime::PROGRAM_ENV, runtime_binary());
-        std::env::set_var(mg_core::host_client::CALL_LIMIT_ENV, "2000");
+        unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, runtime_binary()) };
+        unsafe { std::env::set_var(mg_core::host_client::CALL_LIMIT_ENV, "2000") };
     });
 }
 
@@ -1116,6 +1116,128 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     manager.shut_down();
 }
 
+#[test]
+fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept_beside_the_dispute()
+ {
+    let answer = "I multiplied it out and got x^2+2x-1 SECONDRIGHT";
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "TUTOR-POSES. Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": ["expanding"],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"learner": answer, "tutor": "TUTOR-MARKS. Not quite.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [
+                  {"item": "expanding", "mark": "wrong", "note": "TUTOR-NOTE on the sign"}]}]}},
+        {"starts": "I think this mark is wrong", "tutor": "I looked again and the mark stands.",
+         "turn": {"message": "talk"}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    manager.send_with(answer, Some(Intent::Answer)).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let first = mark_sent(&mut events);
+    assert!(
+        bench.logged("helper").is_empty(),
+        "an ordinary marked answer starts no second marker"
+    );
+    events.drain();
+    events.clear();
+    manager
+        .send_with(
+            &format!("I think this mark is wrong.\n\nMark disputed: {}", first.id),
+            Some(Intent::Talk),
+        )
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let end = done(&manager, &mut events);
+    assert!(ended_well(&end), "{end:?}");
+
+    let helpers = bench.logged("helper");
+    assert_eq!(helpers.len(), 1, "{helpers:#?}");
+    assert_eq!(helpers[0]["role"], "second");
+    let prompt = helpers[0]["prompt"].as_str().unwrap();
+    let packet: Value = serde_json::from_str(prompt).unwrap();
+    let mut keys: Vec<&str> = packet
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["questions", "submission"], "{packet}");
+    assert_eq!(packet["submission"], answer);
+    assert_eq!(packet["questions"][0]["question"], "Expand (x+1)^2.");
+    for absent in ["TUTOR", "mark", "stands", "expanding", "lesson-state"] {
+        assert!(
+            !prompt.contains(absent),
+            "{absent} reached the second marker: {prompt}"
+        );
+    }
+    let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
+    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+    assert_eq!(after("--tools"), "");
+    assert_eq!(after("--mcp-config"), r#"{"mcpServers":{}}"#);
+    assert!(
+        !args
+            .iter()
+            .any(|a| a.contains("mcp__magnesium") || a == "--add-dir"),
+        "{args:?}"
+    );
+    let cwd = PathBuf::from(helpers[0]["cwd"].as_str().unwrap());
+    assert!(
+        !cwd.starts_with(&bench.root) && !bench.root.starts_with(&cwd),
+        "the second marker runs outside the study folder: {cwd:?}"
+    );
+
+    let conn = bench.record();
+    let kept: (i64, String, Option<i64>, String) = conn
+        .query_row(
+            "SELECT count(*), verdict, dispute_no, reason FROM second_opinions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (kept.0, kept.1.as_str(), kept.2.is_some(), kept.3.as_str()),
+        (1, "right", true, "Read from the working alone.")
+    );
+    let marks: Vec<String> = conn
+        .prepare("SELECT mark FROM marks")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(marks, ["wrong"], "the second marker changes no mark");
+
+    let messages = bench.logged("message");
+    let last = messages.last().unwrap();
+    let delivered = last["learner"].as_str().unwrap();
+    assert!(
+        delivered.starts_with("<agent-message from=\"magnesium:second-marker\">")
+            && delivered.contains("you marked wrong, the second marker finds it right")
+            && delivered.contains("send correct"),
+        "{last:#?}"
+    );
+    assert!(
+        last["state"]
+            .as_str()
+            .unwrap()
+            .contains("This message is from the second marker, not from the learner"),
+        "{last:#?}"
+    );
+    assert!(
+        !last["state"].as_str().unwrap().contains("planning run"),
+        "{last:#?}"
+    );
+    assert_eq!(bench.turns().len(), 3, "the finding is no learner message");
+    assert_eq!(bench.learner_words().len(), 3);
+    manager.shut_down();
+}
+
 fn scripted(steps: &Value) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("script.json");
@@ -1134,8 +1256,8 @@ fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
 }
 
 #[test]
-fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed(
-) {
+fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed()
+ {
     let goal = "Differentiate products";
     let open = "sin(3x) + 3x cos(3x)\n\nSource: open";
     let closed = "2x e^(2x) + 2x² e^(2x)\n\nSource: closed";

@@ -3,13 +3,13 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, Intent};
 use mg_core::claude::ClaudeCode;
-use mg_core::{runtime, Manager, Store};
+use mg_core::{Manager, Store, runtime};
 use serde_json::json;
 
 fn executable(path: &Path, script: &str) {
@@ -72,7 +72,7 @@ fn each_turn_keeps_the_marks_shown_for_its_message() {
         &runtime_program,
         "#!/bin/sh\n[ \"$1\" = attempts ] || exit 2\ncat attempts.json 2>/dev/null || echo '{\"attempts\": []}'\n",
     );
-    std::env::set_var(runtime::PROGRAM_ENV, &runtime_program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &runtime_program) };
     let agent = dir.path().join("claude");
     executable(
         &agent,

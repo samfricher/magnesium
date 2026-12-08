@@ -1537,3 +1537,79 @@ fn a_map_made_before_tasks_were_stamped_gets_their_planned_time_when_it_is_opene
     let store = MapStore::open(&workspace).unwrap();
     assert_eq!(Map::load(&store.conn).unwrap().written["m"].at_ms, asked);
 }
+
+#[test]
+fn two_items_marked_easily_confused_are_one_row_whichever_is_named_first() {
+    let (mut store, folder) = course();
+    let first = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "links": [
+            {"item": "lec08.5", "confusable_with": ["lec08.2", "lec08.5"]},
+            {"item": "lec08.2", "confusable_with": ["lec08.5"]}
+        ]}),
+    )
+    .unwrap();
+    assert_eq!(first["confusable_added"], 1);
+    let rows: Vec<(String, String)> = store
+        .conn
+        .prepare("SELECT a, b FROM confusable_with")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(rows, [("lec08.2".to_owned(), "lec08.5".to_owned())]);
+    assert!(
+        store
+            .conn
+            .execute(
+                "INSERT INTO confusable_with(a, b) VALUES ('lec08.5', 'lec08.2')",
+                []
+            )
+            .is_err()
+    );
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.confusable["lec08.2"], ["lec08.5"]);
+    assert_eq!(map.confusable["lec08.5"], ["lec08.2"]);
+    let view = super::view_of(&map);
+    assert_eq!(view.confusable["lec08.5"], ["lec08.2"]);
+    let unknown = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "links": [{"item": "lec08.5", "confusable_with": ["no.such"]}]}),
+    );
+    assert!(unknown.is_err());
+    let gone = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "unlink": [{"item": "lec08.5", "confusable_with": ["lec08.2"]}]}),
+    )
+    .unwrap();
+    assert_eq!(gone["confusable_removed"], 1);
+    assert!(Map::load(&store.conn).unwrap().confusable.is_empty());
+}
+
+#[test]
+fn a_rule_the_learner_set_after_a_test_is_kept_once_and_read_back_for_the_next_plan() {
+    let (mut store, folder) = course();
+    let rule = "If a question gives the result and asks why, then I list the assumptions first.";
+    for at in [5, 9] {
+        write_at(
+            &mut store,
+            &folder,
+            at,
+            json!({"action": "write", "target": "midterm", "facts": {"label": "Midterm", "study_rule": rule}}),
+        )
+        .unwrap();
+    }
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.rules.len(), 1);
+    assert_eq!(map.rules[0].rule, rule);
+    let view = super::view_of(&map);
+    let target = view.targets.iter().find(|t| t.slug == "midterm").unwrap();
+    assert_eq!(target.rule_at, Some(5));
+    let read = super::study_rules(&map).unwrap();
+    assert_eq!(read["rules"][0]["rule"], rule);
+    assert_eq!(read["rules"][0]["after"], "midterm");
+}

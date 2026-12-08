@@ -66,7 +66,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\",\"key\":\"computed\",\"receipt\":\"cmp_0123456789abcdef\"}}}.".to_owned(),
+            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, second, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\",\"key\":\"computed\",\"receipt\":\"cmp_0123456789abcdef\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
@@ -95,7 +95,124 @@ fn tool_for(name: &str) -> Option<Tool> {
             ))
             .destructive(false),
     );
-    Some(tool)
+    Some(match output_schema(name) {
+        Some(output) => tool.with_raw_output_schema(output),
+        None => tool,
+    })
+}
+
+const OTHER: &str = "other";
+const TURN_OUTPUT: &[(&str, &str)] = &[
+    ("turn", "string"),
+    ("amended", "string"),
+    ("replayed", "string"),
+    ("guidance", "string"),
+    ("state", "array"),
+    ("checks", "array"),
+    ("recorded", "array"),
+    ("answer", "string"),
+    ("answers", "array"),
+    ("corrected", "array"),
+    ("disputed", "object"),
+    ("checked", "array"),
+    ("recheck", "string"),
+    ("second", "array"),
+    ("second_marker", "object"),
+    ("hypercorrection", "array"),
+    ("hypercorrection_note", "string"),
+    ("foundation_risk", "array"),
+    ("exam_wrapper", "object"),
+    ("open_task", "string"),
+    ("items", "object"),
+    ("written", "object"),
+    ("opening", "string"),
+    ("answers_only", "boolean"),
+    ("skipped", "string"),
+    ("planning", "object"),
+    ("reply", "string"),
+    ("learner", "string"),
+    ("warnings", "array"),
+    ("sitting_ended", "string"),
+    ("closing", "string"),
+];
+const COMPUTE_OUTPUT: &[(&str, &str)] = &[
+    ("ok", "boolean"),
+    ("exit_code", "integer?"),
+    ("stdout", "string"),
+    ("stderr", "string"),
+    ("timed_out", "boolean"),
+    ("truncated", "boolean"),
+    ("libraries", "array"),
+    ("receipt", "string"),
+];
+
+fn output_fields(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match name {
+        "turn" => Some(TURN_OUTPUT),
+        "compute" => Some(COMPUTE_OUTPUT),
+        _ => None,
+    }
+}
+
+fn output_schema(name: &str) -> Option<Arc<JsonObject>> {
+    let fields = output_fields(name)?;
+    let mut properties = serde_json::Map::new();
+    for (key, kind) in fields {
+        let kind = match kind.strip_suffix('?') {
+            Some(kind) => serde_json::json!([kind, "null"]),
+            None => serde_json::json!(kind),
+        };
+        properties.insert((*key).to_owned(), serde_json::json!({"type": kind}));
+    }
+    properties.insert(OTHER.to_owned(), serde_json::json!({"type": "object"}));
+    let schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": properties,
+    });
+    schema.as_object().cloned().map(Arc::new)
+}
+
+fn fits(kind: &str, value: &Value) -> bool {
+    let (kind, null) = match kind.strip_suffix('?') {
+        Some(kind) => (kind, true),
+        None => (kind, false),
+    };
+    match value {
+        Value::Null => null,
+        Value::Bool(_) => kind == "boolean",
+        Value::Number(number) => kind == "number" || (kind == "integer" && !number.is_f64()),
+        Value::String(_) => kind == "string",
+        Value::Array(_) => kind == "array",
+        Value::Object(_) => kind == "object",
+    }
+}
+
+pub(crate) fn structured(name: &str, value: &Value) -> Option<Value> {
+    let fields = output_fields(name)?;
+    let mut kept = serde_json::Map::new();
+    let mut other = serde_json::Map::new();
+    match value {
+        Value::Object(given) => {
+            for (key, value) in given {
+                let declared = fields
+                    .iter()
+                    .any(|(field, kind)| field == key && fits(kind, value));
+                if declared {
+                    kept.insert(key.clone(), value.clone());
+                } else {
+                    other.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        value => {
+            other.insert("value".to_owned(), value.clone());
+        }
+    }
+    if !other.is_empty() {
+        kept.insert(OTHER.to_owned(), Value::Object(other));
+    }
+    Some(Value::Object(kept))
 }
 
 fn compute_description() -> String {

@@ -610,13 +610,10 @@ pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, St
     if result["ok"] == true
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
     {
-        let receipt = format!(
-            "cmp_{}",
-            os_random_hex(8).map_err(|e| format!("compute: receipt entropy failed: {e}"))?
-        );
+        let receipt = crate::ids::ComputeReceipt::new()?;
         let now_ms = crate::learner::store::now_ms();
         crate::record::store::record_compute_receipt(&workspace, &receipt, now_ms)?;
-        result["receipt"] = Value::String(receipt);
+        result["receipt"] = Value::String(receipt.to_string());
     }
     Ok(result)
 }
@@ -626,6 +623,10 @@ pub(crate) fn handle(request: ComputeRequest) -> Result<Value, String> {
     run_with_timeout(request, TIMEOUT)
 }
 
+pub(crate) fn run_harness(code: String) -> Result<Value, String> {
+    run_code(code, TIMEOUT)
+}
+
 fn run_with_timeout(request: ComputeRequest, timeout: Duration) -> Result<Value, String> {
     if request.code.trim().is_empty() {
         return Err("compute: code must not be empty".into());
@@ -633,6 +634,10 @@ fn run_with_timeout(request: ComputeRequest, timeout: Duration) -> Result<Value,
     if request.code.len() > MAX_CODE_BYTES {
         return Err(format!("compute: code exceeds {MAX_CODE_BYTES} bytes"));
     }
+    run_code(request.code, timeout)
+}
+
+fn run_code(code: String, timeout: Duration) -> Result<Value, String> {
     let python = resolve_python()?;
     let scratch = ScratchDir::new().map_err(|e| format!("compute: scratch dir failed: {e}"))?;
     let mut command = sandboxed_command(&python, scratch.path())?;
@@ -656,7 +661,7 @@ fn run_with_timeout(request: ComputeRequest, timeout: Duration) -> Result<Value,
         .spawn()
         .map_err(|e| format!("compute: could not start sandboxed python3: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let code = request.code.into_bytes();
+        let code = code.into_bytes();
         thread::spawn(move || {
             let _ = stdin.write_all(&code);
         });

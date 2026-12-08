@@ -115,6 +115,162 @@ fn wal_peer_process_helper() {
     });
 }
 
+fn manifest_columns(connection: &Connection) -> Vec<(String, String, i64, Option<String>)> {
+    connection
+        .prepare(
+            "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('source_manifest')",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn an_index_from_before_reader_versions_gains_them_in_place_and_keeps_its_rows() {
+    let fresh = Fixture::new("reader-version-fresh");
+    let expected = manifest_columns(
+        &initialize_index(
+            &fresh.index(),
+            INDEX_INITIALIZATION_BUDGET,
+            &crate::retrieval::coordinator::OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        expected[expected.len() - 2..]
+            .iter()
+            .map(|column| (column.0.as_str(), column.1.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader_version", "INTEGER"),
+            ("reader_content_sha256", "TEXT")
+        ]
+    );
+    let earlier = INDEX_SCHEMA.replace(
+        ",\n    reader_version INTEGER CHECK (reader_version IS NULL OR reader_version >= 1),\n    reader_content_sha256 TEXT\n",
+        "\n",
+    );
+    assert_ne!(earlier, INDEX_SCHEMA);
+    type Upgrade = fn(&Path) -> Result<Connection, ManifestError>;
+    let upgrades: [(&str, Upgrade); 2] = [
+        ("write", |index| open_index_for_write(index)),
+        ("initialize", |index| {
+            initialize_index(
+                index,
+                INDEX_INITIALIZATION_BUDGET,
+                &crate::retrieval::coordinator::OperationCancellation::none(),
+            )
+        }),
+    ];
+    for (name, upgrade) in upgrades {
+        let fixture = Fixture::new(&format!("reader-version-{name}"));
+        fixture.write("notes.md", b"# Notes\n\nestimator text\n");
+        let index = fixture.index();
+        let owner = Connection::open(&index).unwrap();
+        owner.execute_batch(&earlier).unwrap();
+        owner
+            .pragma_update(None, "application_id", INDEX_APPLICATION_ID)
+            .unwrap();
+        owner
+            .pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)
+            .unwrap();
+        owner.pragma_update(None, "journal_mode", "WAL").unwrap();
+        owner
+            .execute_batch(
+                "UPDATE source_index_metadata SET generation = 7;
+                 INSERT INTO source_manifest(
+                     manifest_id, path_key, display_path, source_kind, file_size,
+                     modified_unix_ns, content_sha256, index_status, present, observed_generation
+                 ) VALUES (41, x'6e6f7465732e6d64', 'notes.md', 'text', 1, 1,
+                           hex(zeroblob(32)), 'indexed', 1, 7);
+                 INSERT INTO source_candidates(
+                     candidate_id, manifest_id, content_sha256, anchor_kind, anchor_start,
+                     anchor_end, body, status
+                 ) VALUES (hex(randomblob(32)), 41, hex(zeroblob(32)), 'line', 1, 3,
+                           'earlier body', 'current');",
+            )
+            .unwrap();
+        drop(owner);
+        let row = |connection: &Connection| -> (i64, String, String, i64) {
+            connection
+                .query_row(
+                    "SELECT manifest.manifest_id, manifest.index_status, candidate.body,
+                            manifest.source_revision
+                     FROM source_manifest AS manifest
+                     JOIN source_candidates AS candidate USING (manifest_id)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        let reader = open_index(&index).unwrap();
+        assert_eq!(
+            manifest_columns(&reader).len(),
+            expected.len() - 2,
+            "{name}"
+        );
+        assert_eq!(manifest_coverage(&index).unwrap().pending, 0, "{name}");
+        let before = row(&reader);
+        drop(reader);
+
+        let upgraded = upgrade(&index).unwrap();
+        assert_eq!(manifest_columns(&upgraded), expected, "{name}");
+        assert_eq!(row(&upgraded), before, "{name}");
+        assert_eq!(
+            upgraded
+                .query_row(
+                    "SELECT reader_version, reader_content_sha256,
+                            (SELECT generation FROM source_index_metadata)
+                     FROM source_manifest",
+                    [],
+                    |row| Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, i64>(2)?
+                    )),
+                )
+                .unwrap(),
+            (None, None, 7),
+            "{name}"
+        );
+        assert!(
+            upgraded
+                .execute("UPDATE source_manifest SET reader_version = 0", [])
+                .is_err(),
+            "{name}"
+        );
+        drop(upgraded);
+
+        let (again, statements) = sql_trace::record(|| upgrade(&index));
+        drop(again.unwrap());
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.to_ascii_lowercase().contains("alter table")),
+            "{name}: {statements:#?}"
+        );
+
+        let report = reconcile_manifest(&fixture.root, &index).unwrap();
+        assert_eq!((report.created, report.changed), (0, 1), "{name}");
+        extract_source(&fixture.root, &index, Path::new("notes.md")).unwrap();
+        let stamped: (i64, bool, String) = Connection::open(&index)
+            .unwrap()
+            .query_row(
+                "SELECT reader_version, reader_content_sha256 IS content_sha256, index_status
+                 FROM source_manifest WHERE manifest_id = 41",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(stamped, (2, true, "indexed".to_owned()), "{name}");
+    }
+}
+
 #[test]
 fn fresh_source_index_creates_final_schema_directly() {
     let fixture = Fixture::new("direct-final-schema");

@@ -264,7 +264,7 @@ fn index_workspace(fixture: &WorkspaceFixture) {
     finish_scan(fixture, budget, 256);
 
     for _ in 0..256 {
-        let Some(source) = pending_source_paths(&fixture.index(), Path::new(""), 1)
+        let Some(source) = pending_source_paths(&fixture.index(), Path::new(""), &[], 1)
             .expect("read pending evaluation source")
             .into_iter()
             .next()

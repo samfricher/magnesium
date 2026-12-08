@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use chrono::{Days, Local, NaiveDate};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use mg_core::study;
 use mg_core::Store;
+use mg_core::study;
 
 const THREAD: &str = "window-readers";
 const GAP_LOG: &str = "Study/midterm-1/gap-log.md";
@@ -222,6 +222,8 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let scratch = Scratch::new(runtime_binary());
     let today = Local::now().date_naive();
     let d = |offset| day(today, offset);
+    let study_today = (Local::now().naive_local() - chrono::Duration::hours(4)).date();
+    let s = |offset| day(study_today, offset);
 
     scratch.run(&["init", "--json"], None);
 
@@ -284,11 +286,18 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         "a quick check was made: {answered}"
     );
 
-    std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper());
+    unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper()) };
     let store = Store::at(scratch.root.join("window"));
     let digest = scratch.run(&["digest"], None);
     let plan = &digest["plans"][0];
-    assert_eq!(plan["gap_log_from"], "record", "{plan}");
+    assert_eq!(plan["scores"][0]["score"], "17/30", "{plan}");
+    assert!(
+        plan.get("unfixed_gaps").is_none()
+            && plan.get("redos_due").is_none()
+            && plan.get("first_due").is_none(),
+        "the rows of a log kept the older way are counted nowhere: {plan}"
+    );
+    assert_eq!(digest["record"]["checks"]["due"], 0, "{digest}");
 
     assert!(mg_core::runtime::fits_window(&scratch.wrapper()));
 
@@ -364,7 +373,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
             .execute(
                 "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json)
                  VALUES('before', 'before', 'midterm-1', ?1, ?2, 'answer', '{}')",
-                rusqlite::params![at, d(-3)],
+                rusqlite::params![at, s(-3)],
             )
             .unwrap();
         let turn_no = record.last_insert_rowid();
@@ -372,7 +381,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
             .execute(
                 "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
                  VALUES('a-before', ?1, 'practice', 'as_source', 'none', ?2, ?3)",
-                rusqlite::params![turn_no, at, d(-3)],
+                rusqlite::params![turn_no, at, s(-3)],
             )
             .unwrap();
         let answer_no = record.last_insert_rowid();
@@ -400,7 +409,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let first = home.first_due.as_ref().expect("the first check's name");
     assert_eq!(
         (first.name.as_str(), first.day.as_deref()),
-        ("Reading Vmax from the intercept", Some(d(-3).as_str())),
+        ("Reading Vmax from the intercept", Some(s(-3).as_str())),
         "{home:#?}"
     );
     assert!(
@@ -440,7 +449,11 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         .find(|mark| mark.record && mark.mark == "right")
         .unwrap_or_else(|| panic!("no answer from the record in {marks:#?}"));
     assert_eq!(pass.pass, Some(1), "{pass:#?}");
-    assert_eq!(pass.next_day.as_deref(), Some(d(1).as_str()), "{pass:#?}");
+    assert_eq!(
+        pass.next_day.as_deref(),
+        Some(s(2).as_str()),
+        "a first pass, right and sure, is next due in two days: {pass:#?}"
+    );
     let receipt = pass
         .receipt
         .as_deref()

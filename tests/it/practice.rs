@@ -84,13 +84,7 @@ fn row(text: &str, n: i64) -> String {
         .to_owned()
 }
 
-fn digest(e: &TestEnvironment) -> Value {
-    let output = e.command().arg("digest").output().unwrap();
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-const TEMPLATE: &str = include_str!("../../claude-plugin/skills/papers/templates/gap-log.md");
+const TEMPLATE: &str = include_str!("../fixtures/gap-log-from-an-earlier-version.md");
 
 #[test]
 fn a_row_passed_on_three_allowed_days_closes_with_no_date_written_by_the_tutor() {
@@ -193,9 +187,6 @@ fn a_row_passed_on_three_allowed_days_closes_with_no_date_written_by_the_tutor()
     assert!(closed.ends_with("|  | closed |"), "{closed}");
     assert_eq!(closed.matches(" pass").count(), 3, "{closed}");
     assert!(closed.contains("taught reading the intercept"), "{closed}");
-    let digest = digest(&e);
-    assert_eq!(digest["plans"][0]["unfixed_gaps"], 0, "{digest}");
-    assert_eq!(digest["plans"][0]["gap_log_from"], "record");
 }
 
 #[test]
@@ -214,17 +205,11 @@ fn breaking_the_markdown_table_by_hand_changes_nothing_about_what_is_due() {
         json!({"action":"instructions","host":"claude","stage":"papers_loop"}),
     );
     assert_eq!(load["gap_logs"]["imported"], json!([GAP_LOG]), "{load}");
-    let before = digest(&e);
-    assert_eq!(before["plans"][0]["redos_due"], 1, "{before}");
 
     let path = e.workspace.join(GAP_LOG);
     let text = gap_log(&e);
     let broken = text.replace(&row(&text, 1), "| 1 | soon | closed |");
     std::fs::write(&path, &broken).unwrap();
-    let after = digest(&e);
-    assert_eq!(after["plans"][0]["redos_due"], 1, "{after}");
-    assert_eq!(after["plans"][0]["unfixed_gaps"], 1);
-    assert_eq!(after["plans"][0]["unreadable"], json!([]), "{after}");
 
     let reload = v2::tool(
         &e,
@@ -247,7 +232,7 @@ fn breaking_the_markdown_table_by_hand_changes_nothing_about_what_is_due() {
 }
 
 #[test]
-fn a_due_redo_answered_today_without_a_pass_is_not_due_again_until_tomorrow() {
+fn a_due_redo_answered_today_but_not_cold_counts_for_nothing_and_stays_open() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     plan(
@@ -261,40 +246,21 @@ fn a_due_redo_answered_today_without_a_pass_is_not_due_again_until_tomorrow() {
         "context",
         json!({"action":"instructions","host":"claude","stage":"papers_loop"}),
     );
-    assert_eq!(digest(&e)["plans"][0]["redos_due"], 1);
     v2::start(&e, "claude", THREAD);
-    answer(
+    let answered = answer(
         &e,
         "redo-1",
         "Km is 2",
         json!({"label":"km","question":"Find Km from the plot.","first_try":"right","help":"none","cold":false,
             "counts_for":["midterm-1#1"]}),
     );
-    let digest = digest(&e);
-    assert_eq!(digest["plans"][0]["redos_due"], 0, "{digest}");
-    assert_eq!(digest["plans"][0]["unfixed_gaps"], 1, "{digest}");
-    let output = e.command().args(["progress", "--json"]).output().unwrap();
-    let progress: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(progress["due"]["redos"], 0, "{progress}");
-    let km = progress["plans"][0]["skills"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|skill| skill["skill"] == "km")
-        .unwrap_or_else(|| panic!("no km in {progress}"));
-    let tomorrow = chrono::Local::now()
-        .date_naive()
-        .succ_opt()
-        .unwrap()
-        .to_string();
     assert_eq!(
-        (
-            km["due"].clone(),
-            km["next_on"].clone(),
-            km["needs_repair"].clone()
-        ),
-        (json!(false), json!(tomorrow), json!(false)),
-        "{km}"
+        answered["practice"]["attempts"][0]["items"][0]["effect"], "no_count",
+        "{answered}"
+    );
+    assert_eq!(
+        answered["practice"]["items"][0]["status"], "open",
+        "{answered}"
     );
 }
 
@@ -331,9 +297,6 @@ fn a_gap_log_from_an_earlier_template_is_brought_in_with_its_rows_and_dates() {
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
         .collect::<Vec<_>>();
     assert_eq!(backups, vec![old.to_owned()]);
-    let digest = digest(&e);
-    assert_eq!(digest["plans"][0]["redos_due"], 1, "{digest}");
-    assert_eq!(digest["plans"][0]["unfixed_gaps"], 2);
     v2::start(&e, "claude", THREAD);
     let passed = answer(
         &e,
@@ -503,7 +466,6 @@ fn a_gap_log_made_after_other_practice_is_still_brought_in_and_one_it_cannot_rea
         json!({"action":"instructions","host":"claude","stage":"papers_loop"}),
     );
     assert_eq!(load["gap_logs"]["imported"], json!([GAP_LOG]), "{load}");
-    assert_eq!(digest(&e)["plans"][0]["redos_due"], 1);
     let bytes = [b'#', b' ', 0xff, 0xfe, b'\n'];
     std::fs::write(e.workspace.join(GAP_LOG), bytes).unwrap();
     step(

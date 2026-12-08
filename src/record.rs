@@ -1,11 +1,21 @@
 mod adapt;
+mod check;
+mod earlier;
 mod evidence;
 mod facts;
+mod fit;
 mod schedule;
 mod search;
+mod state;
 pub(crate) mod store;
 mod turn;
 
+#[cfg(test)]
+mod links_tests;
+#[cfg(test)]
+mod machine_tests;
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 mod tests;
 
@@ -230,10 +240,15 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .optional()
         .ok()
         .flatten();
+    let days_ago = last_day
+        .as_deref()
+        .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+        .map(|day| (crate::sittings::local_day(now_ms) - day).num_days());
     Some(json!({
         "thread": thread,
         "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
         "last_day": last_day,
+        "days_ago": days_ago,
         "status": "active",
         "learning_on": true,
         "steps": [],
@@ -279,7 +294,7 @@ fn asked_again_today(
 }
 
 fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool {
-    let today = crate::sittings::local_day(now_ms);
+    let rollover = crate::study_day::Rollover::current();
     let items: Vec<String> = conn
         .prepare("SELECT item FROM task_items WHERE task_no = ?1")
         .and_then(|mut statement| {
@@ -290,7 +305,7 @@ fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool
         .unwrap_or_default();
     items.iter().any(|item| {
         turn::last_shown(conn, item, i64::MAX, Some(task_no))
-            .is_ok_and(|shown| shown.is_none_or(|at| crate::sittings::local_day(at) < today))
+            .is_ok_and(|shown| crate::study_day::pass_eligible(shown, now_ms, rollover))
             && !(own_ids
                 && turn::named_beside(conn, item, Some(task_no), now_ms)
                     .is_ok_and(|beside| beside.is_some()))
@@ -401,6 +416,7 @@ pub(crate) fn print_schedule(
     target: Option<&str>,
     as_of: Option<&str>,
     as_json: bool,
+    fit_first: bool,
 ) -> std::process::ExitCode {
     let result = (|| -> Result<Value, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -411,28 +427,11 @@ pub(crate) fn print_schedule(
                 .timestamp_millis(),
             None => crate::learner::store::now_ms(),
         };
-        let Some(conn) = store::open_read(&workspace)? else {
-            return Ok(serde_json::json!({"record": "none"}));
-        };
-        let target = match target {
-            Some(slug) => Some(slug.to_owned()),
-            None => conn
-                .query_row(
-                    "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
-                    [now_ms],
-                    |r| r.get::<_, Option<String>>(0),
-                )
-                .optional()
-                .map_err(store::fail)?
-                .flatten(),
-        };
-        let view = crate::course_map::record_view(&workspace);
-        Ok(schedule::to_json(
-            &conn,
-            view.as_ref(),
-            target.as_deref(),
-            now_ms,
-        ))
+        if fit_first && store::open_read(&workspace)?.is_some() {
+            fit::run(&mut store::open(&workspace)?, now_ms)?;
+        }
+        Ok(schedule_value(&workspace, target, now_ms)?
+            .unwrap_or_else(|| serde_json::json!({"record": "none"})))
     })();
     match result {
         Ok(value) if as_json => {
@@ -453,15 +452,10 @@ pub(crate) fn print_schedule(
     }
 }
 
-pub(crate) struct AnswerRows {
-    pub(crate) rows: Vec<Value>,
-    pub(crate) learner_events: std::collections::BTreeSet<String>,
-}
-
 pub(crate) fn answer_rows(
     workspace: &Workspace,
     now_ms: i64,
-) -> Result<Option<AnswerRows>, String> {
+) -> Result<Option<Vec<Value>>, String> {
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(None);
     };
@@ -484,7 +478,7 @@ pub(crate) fn answer_rows(
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error
+                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error, a.day
                FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no
@@ -510,6 +504,7 @@ pub(crate) fn answer_rows(
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
                 r.get::<_, Option<String>>(14)?,
+                r.get::<_, Option<String>>(15)?,
             ))
         })
         .map_err(store::fail)?
@@ -551,6 +546,7 @@ pub(crate) fn answer_rows(
         source,
         task,
         error,
+        kept_day,
     ) in &found
     {
         let pass = pass_day.get(&(*answer_no, item.clone())).copied();
@@ -594,7 +590,13 @@ pub(crate) fn answer_rows(
             "pass": pass,
             "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
-        let day = crate::sittings::local_day(*at_ms);
+        let day = kept_day
+            .as_deref()
+            .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+            .unwrap_or_else(|| crate::sittings::local_day(*at_ms));
+        if let Some(row) = rows.last_mut() {
+            row["day"] = json!(day.to_string());
+        }
         let earlier = before.entry(item.clone()).or_default();
         if pass.is_some() {
             let receipt = crate::pass_receipts::Receipt {
@@ -645,37 +647,86 @@ pub(crate) fn answer_rows(
         rows[last]["settled"] = json!(found.settled);
         rows[last]["new_setting"] = json!(found.new_setting_needed);
     }
-    let learner_events = found
-        .iter()
-        .filter_map(|row| row.11.clone())
-        .chain(
-            conn.prepare("SELECT learner_event FROM turns WHERE learner_event IS NOT NULL")
-                .map_err(store::fail)?
-                .query_map([], |r| r.get::<_, String>(0))
-                .map_err(store::fail)?
-                .flatten(),
-        )
-        .collect();
-    Ok(Some(AnswerRows {
-        rows,
-        learner_events,
-    }))
+    Ok(Some(rows))
 }
 
-pub(crate) fn answered_on_record(workspace: &Workspace) -> std::collections::BTreeSet<String> {
-    store::open_read(workspace)
-        .ok()
-        .flatten()
-        .and_then(|conn| {
-            let mut statement = conn
-                .prepare("SELECT learner_event FROM turns WHERE learner_event IS NOT NULL")
-                .ok()?;
-            let events = statement
-                .query_map([], |r| r.get::<_, String>(0))
-                .ok()?
-                .flatten()
-                .collect::<std::collections::BTreeSet<_>>();
-            Some(events)
+pub(crate) fn earlier_answers(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    earlier::rows(workspace)
+}
+
+pub(crate) struct Conversation {
+    pub(crate) target: Option<String>,
+    pub(crate) last_ms: i64,
+    pub(crate) open_task: bool,
+}
+
+pub(crate) fn conversations(workspace: &Workspace) -> Result<Vec<Conversation>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(Vec::new());
+    };
+    let mut statement = conn
+        .prepare(
+            "SELECT (SELECT u.target FROM turns u WHERE u.thread = t.thread AND u.target IS NOT NULL
+                      ORDER BY u.turn_no DESC LIMIT 1),
+                    max(t.at_ms),
+                    EXISTS(SELECT 1 FROM tasks k WHERE k.thread = t.thread AND k.closed_turn IS NULL)
+               FROM turns t GROUP BY t.thread ORDER BY max(t.at_ms) DESC, max(t.turn_no) DESC LIMIT 50",
+        )
+        .map_err(store::fail)?;
+    statement
+        .query_map([], |r| {
+            Ok(Conversation {
+                target: r.get(0)?,
+                last_ms: r.get(1)?,
+                open_task: r.get(2)?,
+            })
         })
-        .unwrap_or_default()
+        .map_err(store::fail)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(store::fail)
+}
+
+pub(crate) fn schedule_value(
+    workspace: &Workspace,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<Value>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(None);
+    };
+    let target = match target {
+        Some(slug) => Some(slug.to_owned()),
+        None => conn
+            .query_row(
+                "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
+                [now_ms],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(store::fail)?
+            .flatten(),
+    };
+    let view = crate::course_map::record_view(workspace);
+    Ok(Some(schedule::to_json(
+        &conn,
+        view.as_ref(),
+        target.as_deref(),
+        now_ms,
+    )))
+}
+
+pub(crate) fn exported<T>(
+    workspace: &Workspace,
+    read: impl FnOnce(&Connection) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    earlier::import(workspace, crate::learner::store::now_ms())?;
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(None);
+    };
+    let snapshot = conn.unchecked_transaction().map_err(store::fail)?;
+    read(&snapshot).map(Some)
+}
+
+pub(crate) fn captured_log(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    search::log(workspace)
 }

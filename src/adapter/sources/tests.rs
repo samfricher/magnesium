@@ -56,6 +56,19 @@ fn initialized_source_environment() -> TestEnvironment {
     environment
 }
 
+fn launch_the_built_worker_once_before_anything_is_timed() {
+    let worker = std::env::current_exe().ok().and_then(|test| {
+        Some(test.parent()?.parent()?.join(if cfg!(windows) {
+            "magnesium.exe"
+        } else {
+            "magnesium"
+        }))
+    });
+    if let Some(worker) = worker.filter(|path| path.is_file()) {
+        let _ = std::process::Command::new(worker).arg("--version").output();
+    }
+}
+
 fn exact_inspection(root: &Path, request: &SourcesRequest) -> Value {
     for _ in 0..3 {
         let value = handle_sources(root, request).unwrap();
@@ -74,6 +87,7 @@ fn direct_inspection_and_pdf_copy_do_zero_lexical_work_with_positive_search_cont
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    launch_the_built_worker_once_before_anything_is_timed();
     let environment = initialized_source_environment();
     let root = &environment.workspace;
     let text = b"meaningful lexical positive control\n";
