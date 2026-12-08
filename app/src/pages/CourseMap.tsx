@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { detailLines, earlierGroups, earlierGroupWords, earlierWords, errorRows, groupsOf, markCount, shortWords, slipLines, stateOf, surenessRow, tally, testsOf, type Group } from "../courseMap";
+import { carriedBy, carryingWords, detailLines, earlierGroups, earlierGroupWords, earlierWords, errorRows, groupsOf, markCount, shortWords, slipLines, stateOf, sureLaterWords, surenessRow, tally, testsOf, type Group } from "../courseMap";
 import { Line } from "../surface/Rich";
 import type { CourseMap, MapItem } from "../types";
 import { materialTitle, shortDay } from "../words";
@@ -46,13 +46,13 @@ function Links({ label, ids, byId, onPick }: { label: string; ids: string[]; byI
   );
 }
 
-function Detail({ item, byId, onPick, onRead }: { item: MapItem; byId: Map<string, MapItem>; onPick: (id: string) => void; onRead: (path: string) => void }) {
+function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: Map<string, MapItem>; carrier: string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
   const where = item.file ? `${materialTitle(item.file.replace(/^.*\//, ""))}${item.anchor_start ? `, lines ${item.anchor_start}–${item.anchor_end ?? item.anchor_start}` : ""}` : null;
   return (
     <div className="map-detail" data-drive={`map-detail-${item.id}`}>
-      {detailLines(item.evidence).map((line) => (
+      {detailLines(item.evidence, undefined, carrier).map((line) => (
         <p key={line} className="map-fact">
-          {line}
+          <Line text={line} />
         </p>
       ))}
       {item.evidence.note && <p className="map-note">What broke last time: {item.evidence.note}</p>}
@@ -87,7 +87,7 @@ function ItemRow({ item, open, onPick, children }: { item: MapItem; open: boolea
   );
 }
 
-function Outline({ groups, byId, open, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
+function Outline({ groups, byId, open, carrierOf, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; carrierOf: (id: string) => string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
   return (
     <div className="map-outline">
       {groups.map((group) => (
@@ -98,7 +98,7 @@ function Outline({ groups, byId, open, onPick, onRead }: { groups: Group[]; byId
           <div role="list">
             {group.items.map((item) => (
               <ItemRow key={item.id} item={item} open={open === item.id} onPick={onPick}>
-                {open === item.id && <Detail item={item} byId={byId} onPick={onPick} onRead={onRead} />}
+                {open === item.id && <Detail item={item} byId={byId} carrier={carrierOf(item.id)} onPick={onPick} onRead={onRead} />}
               </ItemRow>
             ))}
           </div>
@@ -130,6 +130,11 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
           {counts.due > 0 ? `, ${counts.due} due today` : ""}
           {counts.untouched > 0 ? `, ${counts.untouched} not started.` : "."}
         </p>
+        {(map.carrying ?? []).map((carrying) => (
+          <p key={carrying.task} className="mg-cue map-carrying" data-role="carrying">
+            <Line text={carryingWords(carrying)} />
+          </p>
+        ))}
         {others.length > 0 && (
           <p className="mg-controls map-targets">
             {others.map((t) => (
@@ -140,7 +145,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
           </p>
         )}
       </Part>
-      <Outline groups={groups} byId={byId} open={open} onPick={pick} onRead={onRead} />
+      <Outline groups={groups} byId={byId} open={open} carrierOf={(id) => carriedBy(map, id)?.title ?? null} onPick={pick} onRead={onRead} />
       {tests.length > 0 && (
         <Part head="Tests" className="map-tests">
           <div role="list">
@@ -173,7 +178,9 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
       )}
       {(map.sureness ?? []).length > 0 && (
         <Part head="How sure you were" className="map-sureness">
-          <p className="mg-cue">Your own sureness on each marked part, set against the same idea asked again on a later day with no help.</p>
+          <p className="mg-cue" data-role="sure-later">
+            {sureLaterWords(map.sure_later) ?? "Your own sureness on each marked part, set against the same idea asked again on a later day with no help."}
+          </p>
           <div role="list">
             {(map.sureness ?? []).map((row) => {
               const { name, words } = surenessRow(row);

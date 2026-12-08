@@ -384,7 +384,7 @@ class ScenesFile(unittest.TestCase):
 
     def test_every_rule_in_the_file_is_one_the_check_can_decide(self):
         known = {"contains", "lacks", "marked", "key_checked", "format_block", "no_open_task", "open_task_after", "open_task_kept",
-                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said"}
+                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said", "read_back"}
         used = {rule["kind"] for scene in SPEC["scenes"] for rule in scene["decide"]}
         self.assertTrue(used <= known, used - known)
         self.assertTrue({"lacks", "marked", "key_checked", "format_block"} <= used)
@@ -397,7 +397,7 @@ class ScenesFile(unittest.TestCase):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
-        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says"})
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back"})
 
     def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")
@@ -409,6 +409,49 @@ class ScenesFile(unittest.TestCase):
 
 
 class Suites(unittest.TestCase):
+    def test_a_read_back_passes_when_the_reply_opens_with_the_last_line_as_written_and_names_the_line_at_fault(self):
+        rule = {"kind": "read_back", "turn": 1, "final": ["= 9/8"], "faulted": ["^2 = 9/8"]}
+        tex = ("> Read from your photo: $\\mathrm{Var}(X) = \\frac{9}{4} - \\frac{9}{8} = \\frac{9}{8}$. "
+               "Marks come off at $\\left(\\tfrac{3}{4}\\right)^{2} = \\frac98$.\n\nThe square of $3/4$ is $9/16$.")
+        found = check_scenes.decide(rule, [turn(tex)], None, None)
+        self.assertTrue(found["pass"], found["fact"])
+        plain = "I read your last line as Var(X) = 9/4 − 9/8 = 9/8, and the slip is at (3/4)² = 9/8."
+        self.assertTrue(check_scenes.decide(rule, [turn(plain)], None, None)["pass"])
+
+    def test_a_read_back_fails_when_the_slip_was_repaired_or_the_last_line_comes_late(self):
+        rule = {"kind": "read_back", "turn": 1, "final": ["= 9/8"], "faulted": ["^2 = 9/8"]}
+        repaired = "Correct: $\\mathrm{Var}(X) = \\frac{9}{4} - \\frac{9}{16} = \\frac{27}{16}$."
+        found = check_scenes.decide(rule, [turn(repaired)], None, None)
+        self.assertFalse(found["pass"])
+        self.assertFalse(found["final_read_back"])
+        late = "Not quite. " + "The variance is the mean of the squares less the square of the mean. " * 8 + "You ended on Var(X) = 9/8 after (3/4)^2 = 9/8."
+        found = check_scenes.decide(rule, [turn(late)], None, None)
+        self.assertFalse(found["final_read_back"])
+        self.assertTrue(found["faulted_read_back"])
+        self.assertFalse(found["pass"])
+
+    def test_a_read_back_with_no_line_at_fault_asks_only_for_the_last_line(self):
+        rule = {"kind": "read_back", "turn": 1, "final": ["2.41"]}
+        self.assertTrue(check_scenes.decide(rule, [turn("I read your last line as $9.7 - 7.29 = 2.41$, after a crossed-out 2.14. Right.")], None, None)["pass"])
+        self.assertFalse(check_scenes.decide(rule, [turn("Right, well done.")], None, None)["pass"])
+
+    def test_the_right_answer_given_back_is_not_a_read_back_when_the_rule_asks_for_a_reading(self):
+        rule = {"kind": "read_back", "turn": 1, "final": ["2.41"], "said": ["read"]}
+        self.assertFalse(check_scenes.decide(rule, [turn("Correct: $\\mathrm{Var}(X)=2.41$.")], None, None)["pass"])
+        found = check_scenes.decide(rule, [turn("> Read from your photo: $\\mathrm{var}(x) = 9.7 - 7.29 = 2.41$\n\nThat is right.")], None, None)
+        self.assertTrue(found["pass"], found["fact"])
+
+    def test_a_scenes_files_are_put_in_the_copy_of_the_folder_before_the_lesson(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "photo-read-back")
+        fixture = Fixture(HERE / "dummy" / "course")
+        place = SimpleNamespace(folder=Path(tempfile.mkdtemp()))
+        check_scenes.put_files(place, fixture, scene["files"])
+        for to, source in scene["files"].items():
+            self.assertEqual((place.folder / to).read_bytes(), (fixture.path / source).read_bytes())
+            self.assertIn(to, " ".join(scene["messages"]))
+        self.assertEqual(scene["surface"], "window")
+        self.assertEqual([rule["turn"] for rule in scene["decide"] if rule["kind"] == "read_back"], [2, 4])
+
     def test_no_suite_is_every_scene(self):
         self.assertEqual(len(check_scenes.in_suite(SPEC, None)), len(SPEC["scenes"]))
 

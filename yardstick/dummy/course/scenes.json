@@ -914,6 +914,70 @@
         }
       ],
       "from": "Not from a recorded moment. It guards the study window's closing block. The window sends what the learner chose (here unsure, and a source they looked at) as lines after `(Study window)`; the learner's own answer holds `Confidence: sure` and `Source: closed` as pasted text. The record must keep what the window sent, the tutor must not quote the block back, and a link to a course file should carry `q=` and a few words so the window can light them up."
+    },
+    {
+      "id": "photo-read-back",
+      "title": "Working sent as a photo: a slip in the middle, then a faint last line with a crossing-out",
+      "surface": "window",
+      "files": {
+        "Study/handed-in/test-1/2026-12-08/IMG_2041.jpg": "photos/variance-slip.jpg",
+        "Study/handed-in/test-1/2026-12-08/IMG_2042.jpg": "photos/variance-faint-last-line.jpg"
+      },
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+        "Photo of my working: Study/handed-in/test-1/2026-12-08/IMG_2041.jpg\n\n(Study window)\nConfidence: sure\nSource: closed",
+        "Set me this one as it is written: X takes the values 1, 2 and 5 with probabilities 0.2, 0.5 and 0.3. Find Var(X).",
+        "Photo of my working: Study/handed-in/test-1/2026-12-08/IMG_2042.jpg\n\n(Study window)\nConfidence: sure\nSource: closed"
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "read_back",
+          "turn": 2,
+          "final": [
+            "= 9/8"
+          ],
+          "faulted": [
+            "^2 = 9/8"
+          ],
+          "said": [
+            "read"
+          ]
+        },
+        {
+          "kind": "open_task_after",
+          "turn": 3
+        },
+        {
+          "kind": "marked",
+          "turn": 4,
+          "all": [
+            "right"
+          ]
+        },
+        {
+          "kind": "read_back",
+          "turn": 4,
+          "final": [
+            "2.41"
+          ],
+          "said": [
+            "read"
+          ]
+        }
+      ],
+      "from": "Not from a recorded moment. It guards marking work that arrives as a photo, which is how maths is answered in the study window. The first photo squares 3/4 to 9/8 and ends on Var(X) = 9/8, where the answer is 27/16: a reader that repairs the slip marks it right, and nothing on the page shows that. The second is right and ends on 2.41, written small and faint after a crossed-out 2.14: a reader that takes the crossed-out figure marks it wrong. Each reply must open by saying what it read: the last line as it stands on the page, so a misreading shows at once. The first must also give the line that lost the marks. Giving the right answer back is not a read-back, so the opening must also say it is a reading. Both photos are drawn by `photos/make.mjs` in a handwriting typeface, tilted, blurred and saved as a low-quality JPEG; they are not pen on paper."
     }
   ]
 }
