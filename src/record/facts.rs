@@ -617,7 +617,7 @@ pub(crate) fn state_lines(
             conn,
             "SELECT item FROM (
                SELECT x.item AS item, t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no WHERE t.at_ms >= ?1
-               UNION ALL SELECT i.item, a.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no WHERE a.at_ms >= ?1
+               UNION ALL SELECT i.item, t.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no JOIN turns t ON t.turn_no = a.turn_no WHERE t.at_ms >= ?1
                UNION ALL SELECT i.item, t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1)
              GROUP BY item ORDER BY max(at) DESC LIMIT ?2",
             params![since, LISTED as i64],
@@ -667,11 +667,11 @@ fn exam_wrapper(
         .map(|answer| answer.test.clone().unwrap_or_default())?;
     let (first, lost, gaps, slips): (i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT coalesce(min(a.at_ms), 0),
+            "SELECT coalesce(min(t.at_ms), 0),
                     coalesce(sum(m.mark <> 'right'), 0),
                     coalesce(sum(m.mark <> 'right' AND coalesce(m.error, 'gap') = 'gap'), 0),
                     coalesce(sum(m.mark <> 'right' AND m.error = 'slip'), 0)
-               FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+               FROM marks m JOIN answers a ON a.answer_no = m.answer_no JOIN turns t ON t.turn_no = a.turn_no
               WHERE a.kind = 'test' AND coalesce(a.test, '') = ?1",
             [&test],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),

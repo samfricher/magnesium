@@ -173,7 +173,7 @@ fn a_test_mark_is_kept_as_a_test_mark_with_its_note() {
     let test = say(
         &mut conn,
         1,
-        json!({"message": "talk", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "dropped the sign"}], "help": "none", "kind": "test", "test": "Midterm 2"}]}),
+        json!({"message": "talk", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "dropped the sign"}], "help": "none", "kind": "test", "test": "Midterm 2", "sat_on": "2026-12-01"}]}),
         noon(),
     );
     assert_eq!(outcome(&test, "a"), "test");
@@ -990,7 +990,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}]}),
+        json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2", "sat_on": "2026-12-02"}]}),
         noon() + DAY + 20 * MINUTE,
     );
     let found = super::evidence::read(&conn, None, None, noon() + DAY + 30 * MINUTE);

@@ -20,6 +20,7 @@ pub(crate) enum Kind {
 #[derive(Clone, Debug)]
 pub(crate) struct Event {
     pub(crate) at: i64,
+    pub(crate) recorded: i64,
     pub(crate) turn: i64,
     pub(crate) answer: i64,
     pub(crate) day: NaiveDate,
@@ -213,8 +214,8 @@ fn day_of(text: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()
 }
 
-const EVENTS: &str = "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error, a.source, coalesce(a.guess, 0)
-   FROM marks i JOIN answers a ON a.answer_no = i.answer_no";
+const EVENTS: &str = "SELECT i.item, a.kind, i.mark, i.outcome, coalesce(a.posed, ''), a.help, a.day, a.at_ms, a.turn_no, a.answer_no, a.confidence, i.error, a.source, coalesce(a.guess, 0), t.at_ms
+   FROM marks i JOIN answers a ON a.answer_no = i.answer_no JOIN turns t ON t.turn_no = a.turn_no";
 
 type Raw = (
     String,
@@ -231,6 +232,7 @@ type Raw = (
     Option<String>,
     Option<String>,
     bool,
+    i64,
 );
 
 fn raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<Raw> {
@@ -249,12 +251,28 @@ fn raw(r: &rusqlite::Row<'_>) -> rusqlite::Result<Raw> {
         r.get(11)?,
         r.get(12)?,
         r.get(13)?,
+        r.get(14)?,
     ))
 }
 
 fn event(row: Raw) -> Option<(String, Event)> {
-    let (item, kind, mark, outcome, posed, help, day, at, turn, answer, sure, error, source, guess) =
-        row;
+    let (
+        item,
+        kind,
+        mark,
+        outcome,
+        posed,
+        help,
+        day,
+        at,
+        turn,
+        answer,
+        sure,
+        error,
+        source,
+        guess,
+        recorded,
+    ) = row;
     if guess {
         return None;
     }
@@ -281,6 +299,7 @@ fn event(row: Raw) -> Option<(String, Event)> {
         item,
         Event {
             at,
+            recorded,
             turn,
             answer,
             day,
@@ -296,8 +315,22 @@ fn event(row: Raw) -> Option<(String, Event)> {
     ))
 }
 
-fn in_order(list: &mut [Event]) {
+fn in_order(list: &mut Vec<Event>) {
     list.sort_by_key(|e| (e.turn, e.kind == Kind::Reset, e.answer));
+    if list.iter().all(|e| e.at >= e.recorded) {
+        return;
+    }
+    let (mut late, mut kept): (Vec<Event>, Vec<Event>) =
+        list.drain(..).partition(|e| e.at < e.recorded);
+    late.sort_by_key(|e| (e.at, e.turn, e.kind == Kind::Reset, e.answer));
+    for event in late {
+        let place = kept
+            .iter()
+            .position(|e| e.at > event.at)
+            .unwrap_or(kept.len());
+        kept.insert(place, event);
+    }
+    *list = kept;
 }
 
 pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {

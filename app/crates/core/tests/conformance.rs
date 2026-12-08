@@ -51,7 +51,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             "/magnesium:papers Mark my practice paper. Q1: b = -7".into(),
             "Q1 is right: b keeps its sign, so b = −7.",
-            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1"}]}),
+            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1", "sat_on": chrono::Local::now().date_naive().to_string()}]}),
         ),
         (
             "That's me done for today".into(),

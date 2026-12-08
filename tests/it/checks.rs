@@ -490,11 +490,12 @@ fn a_marked_paper_goes_to_the_second_marker_and_ordinary_turns_never_do() {
         "p3",
         "I sat the real quiz today, got Q1 right and Q2 wrong",
     );
+    let today = chrono::Local::now().date_naive().to_string();
     let reported = turn(
         &e,
         json!({"message": "answer", "answers": [
-            {"ref": "q1", "kind": "test", "test": "Quiz 1", "items": [{"item": "mode", "mark": "right"}], "help": "none"},
-            {"ref": "q2", "kind": "test", "test": "Quiz 1", "items": [{"item": "mode", "mark": "wrong", "note": "forgot ties"}], "help": "none"}]}),
+            {"ref": "q1", "kind": "test", "test": "Quiz 1", "sat_on": today, "items": [{"item": "mode", "mark": "right"}], "help": "none"},
+            {"ref": "q2", "kind": "test", "test": "Quiz 1", "sat_on": today, "items": [{"item": "mode", "mark": "wrong", "note": "forgot ties"}], "help": "none"}]}),
     );
     assert!(
         reported.get("second_marker").is_none(),

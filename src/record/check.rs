@@ -754,7 +754,7 @@ struct Target {
 
 fn target(conn: &Connection, answer: &str) -> Option<Target> {
     conn.query_row(
-        "SELECT a.answer_no, a.answer_id, a.turn_no, a.task_no, k.ref, a.ref, a.at_ms, t.learner_event
+        "SELECT a.answer_no, a.answer_id, a.turn_no, a.task_no, k.ref, a.ref, t.at_ms, t.learner_event
            FROM answers a JOIN turns t ON t.turn_no = a.turn_no
            LEFT JOIN tasks k ON k.task_no = a.task_no
           WHERE a.answer_id = ?1",

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use chrono::NaiveDate;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -234,7 +235,7 @@ pub(crate) struct Dispute {
 pub(crate) struct AnswerRecord {
     #[serde(rename = "ref", default)]
     #[schemars(
-        description = "Question id/number (required when answers has multiple entries); a question of the open task is named <task ref>.<question>, such as mocka.q3."
+        description = "Question id/number (required when answers has multiple entries); a part of the open task is <task ref>.<part>, e.g. mocka.q3."
     )]
     pub(crate) reference: Option<String>,
     #[schemars(description = "Per-item marks.")]
@@ -248,7 +249,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) confidence: Option<Sureness>,
     #[serde(default)]
     #[schemars(
-        description = "Source state while answering: closed (no notes/solutions open), open (notes/solutions visible), or peeked (checked mid-task). Unsaid, a right answer is practice, not a pass."
+        description = "Source state while answering: closed (no notes/solutions open), open (notes/solutions visible), or peeked (checked mid-task). Unsaid, a right answer is practice."
     )]
     pub(crate) source: Option<SourceState>,
     #[serde(default)]
@@ -257,6 +258,11 @@ pub(crate) struct AnswerRecord {
     #[serde(default)]
     #[schemars(description = "Test name when kind is test.")]
     pub(crate) test: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Day the test was sat (YYYY-MM-DD), kind test only; omitted, the course map's date for test."
+    )]
+    pub(crate) sat_on: Option<String>,
     #[serde(default)]
     #[schemars(
         description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
@@ -264,7 +270,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) posed: Option<Posed>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[schemars(
-        description = "true for a guess asked for before teaching: practice that earns no pass, clears none and leaves forecast and calibration alone. Not with kind test."
+        description = "true for a guess asked before teaching: practice, no pass, clears none, left out of forecast and calibration. Not with kind test."
     )]
     pub(crate) guess: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -295,7 +301,7 @@ pub(crate) struct ItemMark {
 pub(crate) struct ReplyRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Items this reply explains, shows or works through for the learner, method included. Required with task: list what the reply taught before setting it, or [] when the task is asked cold. An item taught here is practice today, not a pass."
+        description = "Items this reply taught: explained, shown or worked, method included. Required with task, [] when it is asked cold. An item taught here is practice today."
     )]
     pub(crate) explained: Option<Vec<String>>,
     #[serde(default)]
@@ -376,6 +382,83 @@ pub(crate) struct Said {
     pub(crate) own_ids: bool,
     pub(crate) disputes: Vec<Dispute>,
     pub(crate) talk: bool,
+    pub(crate) tests: Vec<MapTest>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MapTest {
+    pub(crate) slug: String,
+    pub(crate) label: String,
+    pub(crate) at: String,
+}
+
+pub(crate) const SAT_ON_TEST_ONLY: &str =
+    "turn: sat_on is the day a real test was sat, so it goes only with kind test";
+const SAT_ON_DAY: &str = "turn: sat_on is the day the test was sat, as YYYY-MM-DD";
+
+fn day_in(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text.trim().get(..10)?, "%Y-%m-%d").ok()
+}
+
+fn sat_when(
+    answer: &AnswerRecord,
+    tests: &[MapTest],
+    at_ms: i64,
+    day: &str,
+) -> Result<(i64, String), String> {
+    if answer.kind != AnswerKind::Test {
+        return Ok((at_ms, day.to_owned()));
+    }
+    let test = answer.test.as_deref().unwrap_or_default().trim();
+    let today = crate::sittings::local_day(at_ms);
+    let latest = chrono::DateTime::from_timestamp_millis(at_ms)
+        .map(|t| t.with_timezone(&chrono::Local).date_naive())
+        .map_or(today, |calendar| calendar.max(today));
+    let sat = match answer.sat_on.as_deref() {
+        Some(text) => {
+            let sat = day_in(text).ok_or(SAT_ON_DAY)?;
+            if sat > latest {
+                return Err(format!(
+                    "turn: sat_on {sat} is after today: a test is marked once it has been sat"
+                ));
+            }
+            sat
+        }
+        None => {
+            let key = |text: &str| {
+                text.chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .collect::<String>()
+                    .to_ascii_lowercase()
+            };
+            let mapped = tests
+                .iter()
+                .find(|t| key(&t.slug) == key(test) || key(&t.label) == key(test))
+                .and_then(|t| day_in(&t.at));
+            match mapped {
+                Some(sat) if sat <= latest => sat,
+                Some(sat) => {
+                    return Err(format!(
+                        "turn: the course map dates {test} {sat}, after today, so say the day it was sat in sat_on, as YYYY-MM-DD"
+                    ));
+                }
+                None => {
+                    return Err(format!(
+                        "turn: say the day {test} was sat in sat_on, as YYYY-MM-DD: the course map gives no date for it"
+                    ));
+                }
+            }
+        }
+    };
+    if sat >= today {
+        return Ok((at_ms, day.to_owned()));
+    }
+    let noon = sat
+        .and_hms_opt(12, 0, 0)
+        .and_then(|t| t.and_local_timezone(chrono::Local).earliest())
+        .map(|t| t.timestamp_millis())
+        .ok_or(SAT_ON_DAY)?;
+    Ok((noon.min(at_ms), sat.to_string()))
 }
 
 fn openness(state: SourceState) -> u8 {
@@ -1059,6 +1142,14 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
         if answer.kind == AnswerKind::Test && answer.guess {
             return Err(GUESS_NOT_TEST.into());
         }
+        if let Some(sat_on) = &answer.sat_on {
+            if answer.kind != AnswerKind::Test {
+                return Err(SAT_ON_TEST_ONLY.into());
+            }
+            if day_in(sat_on).is_none() {
+                return Err(SAT_ON_DAY.into());
+            }
+        }
         let mut seen = BTreeSet::new();
         for item in &answer.items {
             if !seen.insert(item.item.as_str()) {
@@ -1348,6 +1439,7 @@ pub(crate) fn write(
                 });
             }
         };
+        let (answer_at, answer_day) = sat_when(answer, &said.tests, at_ms, &day)?;
         let answer_id = new_id("a")?;
         tx.execute(
             "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
@@ -1362,8 +1454,8 @@ pub(crate) fn write(
                 wire(&answer.help),
                 answer.confidence.as_ref().map(wire),
                 answer.source.as_ref().map(wire),
-                at_ms,
-                day,
+                answer_at,
+                answer_day,
                 question,
                 answer.guess.then_some(1)
             ],
@@ -1391,7 +1483,7 @@ pub(crate) fn write(
                     &tx,
                     &item.item,
                     answer_no,
-                    at_ms,
+                    answer_at,
                     item.mark,
                     answer.help,
                     item.error,
@@ -1947,6 +2039,7 @@ fn apply_correction(
         source: source.as_deref().map(unwire).transpose()?,
         kind: unwire(&kind)?,
         test,
+        sat_on: None,
         posed: None,
         guess,
         expr: None,
@@ -2181,6 +2274,21 @@ pub(crate) fn commit(
     };
     let checked = shaped.on_the_map(&valid)?;
     let own_ids = valid.items.is_none_or(|items| items.is_empty());
+    let tests: Vec<MapTest> = view
+        .as_ref()
+        .map(|v| {
+            v.targets
+                .iter()
+                .filter_map(|t| {
+                    t.at.clone().map(|at| MapTest {
+                        slug: t.slug.clone(),
+                        label: t.label.clone(),
+                        at,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let target = choose_target(&conn, &thread, &request, &valid)?;
     let learner = learner_store(workspace)?;
     let used = used_events(&conn, &thread)?;
@@ -2201,6 +2309,7 @@ pub(crate) fn commit(
         Some(unsent) => {
             let said = Said {
                 own_ids,
+                tests,
                 talk: sent_as_talk(
                     workspace,
                     host,
@@ -2235,6 +2344,7 @@ pub(crate) fn commit(
                 .collect::<Vec<_>>();
             let said = Said {
                 own_ids,
+                tests,
                 talk: sent_as_talk(
                     workspace,
                     host,

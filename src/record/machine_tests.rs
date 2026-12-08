@@ -387,7 +387,7 @@ impl StateMachineTest for Record {
                 let committed = written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "talk", "answers": [{"items": [{"item": ITEMS[item], "mark": mark}], "help": "none", "kind": "test", "test": "Quiz"}]}),
+                    &json!({"message": "talk", "answers": [{"items": [{"item": ITEMS[item], "mark": mark}], "help": "none", "kind": "test", "test": "Quiz", "sat_on": crate::sittings::local_day(at).to_string()}]}),
                     false,
                     at,
                 );

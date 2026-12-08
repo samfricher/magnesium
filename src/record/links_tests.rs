@@ -383,7 +383,7 @@ proptest! {
 #[test]
 fn test_marks_with_a_part_lost_bring_the_three_debrief_steps_until_a_rule_is_saved() {
     let mut conn = store::in_memory().unwrap();
-    let marked = |items: serde_json::Value| json!({"message": "talk", "answers": [{"items": items, "help": "none", "kind": "test", "test": "Midterm 2"}]});
+    let marked = |items: serde_json::Value| json!({"message": "talk", "answers": [{"items": items, "help": "none", "kind": "test", "test": "Midterm 2", "sat_on": "2026-12-01"}]});
     let clean = marked(json!([{"item": "a", "mark": "right"}]));
     let first = say(&mut conn, 1, clean.clone(), noon());
     let request: TurnRequest = serde_json::from_value(clean).unwrap();

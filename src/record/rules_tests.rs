@@ -453,7 +453,7 @@ fn outside_the_window_an_answer_that_does_not_say_its_source_is_practice() {
         &mut conn,
         lesson,
         7,
-        json!({"message": "answer", "answers": [{"items": [closed("w", "right")], "help": "none", "kind": "test", "test": "Quiz 1"}]}),
+        json!({"message": "answer", "answers": [{"items": [closed("w", "right")], "help": "none", "kind": "test", "test": "Quiz 1", "sat_on": "2026-12-02"}]}),
         noon() + DAY + 3 * MINUTE,
     );
     assert_eq!(outcome_of(&test, 0, "w"), "test");
@@ -683,4 +683,207 @@ fn a_record_from_before_guesses_gains_the_column_and_keeps_every_answer() {
         )
         .unwrap();
     assert_eq!((answers, guesses, version.as_str()), (1, 0, "6"));
+}
+
+fn day_of(at: i64) -> String {
+    crate::sittings::local_day(at).to_string()
+}
+
+fn sat(item: &str, mark: &str, test: &str, extra: Value) -> Value {
+    let mut answer = json!({"items": [{"item": item, "mark": mark, "error": "gap"}], "help": "none", "kind": "test", "test": test});
+    if let (Some(answer), Value::Object(extra)) = (answer.as_object_mut(), extra) {
+        answer.extend(extra);
+    }
+    json!({"message": "answer", "answers": [answer]})
+}
+
+fn item_state(conn: &Connection, item: &str) -> Value {
+    let state: String = conn
+        .query_row(
+            "SELECT state FROM item_state_proj WHERE item = ?1",
+            [item],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&state).unwrap()
+}
+
+#[test]
+fn a_test_logged_days_after_it_was_sat_is_dated_and_folded_on_the_day_it_was_sat() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    said_in(&mut conn, lesson, 2, right_closed("x"), noon() + DAY);
+    said_in(
+        &mut conn,
+        lesson,
+        3,
+        pose("d2", &["x"], "as_source"),
+        noon() + 3 * DAY,
+    );
+    let after = said_in(&mut conn, lesson, 4, right_closed("x"), noon() + 4 * DAY);
+    assert_eq!(outcome_of(&after, 0, "x"), "pass");
+
+    let logged = said_in(
+        &mut conn,
+        lesson,
+        5,
+        sat(
+            "x",
+            "wrong",
+            "Quiz 1",
+            json!({"sat_on": day_of(noon() + 2 * DAY)}),
+        ),
+        noon() + 6 * DAY,
+    );
+    let day: String = conn
+        .query_row(
+            "SELECT day FROM answers WHERE answer_id = ?1",
+            [&logged.answers[0].id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(day, day_of(noon() + 2 * DAY));
+    let state = item_state(&conn, "x");
+    assert_eq!(
+        state["passes"],
+        json!([[day_of(noon() + 4 * DAY), false]]),
+        "the pass two days after the test still stands: {state}"
+    );
+    assert_eq!(state["last"]["day"], json!(day_of(noon() + 4 * DAY)));
+    assert_eq!(state["memory"]["lapses"], json!(1));
+
+    let rebuilt = {
+        super::state::rebuild_projections(&mut conn).unwrap();
+        item_state(&conn, "x")
+    };
+    assert_eq!(rebuilt, state);
+}
+
+#[test]
+fn a_test_with_no_day_takes_the_course_maps_date_or_is_refused() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    let refused = sent_in(
+        &mut conn,
+        lesson,
+        1,
+        sat("x", "wrong", "Quiz 1", json!({})),
+        noon() + 6 * DAY,
+    )
+    .err()
+    .expect("a test with no day it was sat, and none on the map");
+    assert!(refused.contains("sat_on"), "{refused}");
+
+    let mapped = turn::Said {
+        tests: vec![turn::MapTest {
+            slug: "midterm-1".into(),
+            label: "Midterm 1".into(),
+            at: format!("{} 18:00", day_of(noon() + 2 * DAY)),
+        }],
+        ..turn::Said::default()
+    };
+    let logged = sent_with(
+        &mut conn,
+        lesson,
+        2,
+        sat("x", "wrong", "Midterm 1", json!({})),
+        mapped,
+        noon() + 6 * DAY,
+    )
+    .unwrap();
+    let day: String = conn
+        .query_row(
+            "SELECT day FROM answers WHERE answer_id = ?1",
+            [&logged.answers[0].id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(day, day_of(noon() + 2 * DAY));
+
+    let ahead = turn::Said {
+        tests: vec![turn::MapTest {
+            slug: "final".into(),
+            label: "Final".into(),
+            at: day_of(noon() + 20 * DAY),
+        }],
+        ..turn::Said::default()
+    };
+    let not_yet = sent_with(
+        &mut conn,
+        lesson,
+        3,
+        sat("x", "wrong", "final", json!({})),
+        ahead,
+        noon() + 6 * DAY,
+    )
+    .err()
+    .expect("the map dates the final after today");
+    assert!(not_yet.contains("sat_on"), "{not_yet}");
+}
+
+#[test]
+fn a_test_cannot_be_sat_after_today_and_only_a_test_has_a_day_it_was_sat() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    let future = sent_in(
+        &mut conn,
+        lesson,
+        1,
+        sat(
+            "x",
+            "wrong",
+            "Quiz 1",
+            json!({"sat_on": day_of(noon() + 7 * DAY)}),
+        ),
+        noon() + 6 * DAY,
+    )
+    .err()
+    .expect("a test sat tomorrow");
+    assert!(future.contains("after today"), "{future}");
+    let practice = sent_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed", "posed": "as_source", "sat_on": day_of(noon())}]}),
+        noon() + 6 * DAY,
+    )
+    .err()
+    .expect("sat_on on practice");
+    assert_eq!(practice, turn::SAT_ON_TEST_ONLY);
+    let today = sent_in(
+        &mut conn,
+        lesson,
+        3,
+        sat(
+            "x",
+            "right",
+            "Quiz 1",
+            json!({"sat_on": day_of(noon() + 6 * DAY)}),
+        ),
+        noon() + 6 * DAY,
+    )
+    .unwrap();
+    let at: i64 = conn
+        .query_row(
+            "SELECT at_ms FROM answers WHERE answer_id = ?1",
+            [&today.answers[0].id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        at,
+        noon() + 6 * DAY,
+        "a test sat today keeps the time it was logged"
+    );
+    let answers: i64 = conn
+        .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(answers, 1);
 }
