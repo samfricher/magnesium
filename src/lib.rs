@@ -71,6 +71,7 @@ pub fn run() -> ExitCode {
             matches.get_flag("fit"),
         ),
         Some(("closing", matches)) => closing::print_closing(matches.get_flag("json")),
+        Some(("metrics", matches)) => record::print_metrics(matches.get_flag("json")),
         Some(("searchable", matches)) => {
             let paths: Vec<PathBuf> = matches
                 .get_many::<PathBuf>("paths")

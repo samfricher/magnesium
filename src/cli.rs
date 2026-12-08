@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command as ClapCommand, value_parser};
 
-const PUBLIC_COMMANDS: [(&str, &str); 15] = [
+const PUBLIC_COMMANDS: [(&str, &str); 16] = [
     ("init", "Initialize Magnesium in a workspace"),
     (
         "update",
@@ -36,6 +36,10 @@ const PUBLIC_COMMANDS: [(&str, &str); 15] = [
     (
         "closing",
         "Show what today earned and when each skill answered today can count next, as a sitting's end shows it",
+    ),
+    (
+        "metrics",
+        "Show how well sureness matches marks, how well the forecast predicts recall, how often the tutor gave a solution unasked or a check caught a mark, and the days studied",
     ),
     (
         "searchable",
@@ -101,7 +105,12 @@ pub(crate) fn command() -> ClapCommand {
                             .help("Switch a workspace set up by an earlier Magnesium version to this version's teaching instructions; unedited earlier instructions are kept on disk")
                             .action(ArgAction::SetTrue),
                     )
-            } else if name == "info" || name == "attempts" || name == "progress" || name == "closing" {
+            } else if name == "info"
+                || name == "attempts"
+                || name == "progress"
+                || name == "closing"
+                || name == "metrics"
+            {
                 subcommand.arg(
                     Arg::new("json")
                         .long("json")
@@ -109,6 +118,7 @@ pub(crate) fn command() -> ClapCommand {
                             "info" => "Print the status as JSON on one line instead of pretty-printed",
                             "attempts" => "Print the answers as JSON instead of text",
                             "closing" => "Print the lines, their facts and the current sitting as JSON instead of text",
+                            "metrics" => "Print every count and score as JSON instead of text",
                             _ => "Print the tests, their ideas, what is due and the days as JSON instead of text",
                         })
                         .action(ArgAction::SetTrue),

@@ -192,6 +192,21 @@ In the study window, a mark that earns a pass also shows the days its idea needs
 
 The first time this version opens a study folder from an earlier version, it upgrades the learning history once. It first copies it to `.magnesium/backups/`. Quick checks kept in `.magnesium/sittings.sqlite` by an earlier version move into the learning history then too. So do the help steps and readings the tutor wrote into your learner record, such as "example step (discrete expected value): partly worked" or "sound from MockA Q3". To go back to the earlier version, put that copy in place of `.magnesium/state.sqlite`.
 
+## Check the measurements behind the lesson
+
+```bash
+magnesium metrics
+```
+
+This prints what the record can count about how the lesson is going. Nothing in it is shown in the study window, and running it changes nothing.
+
+- **Sureness against marks.** For answers you gave with no help and no source open, after saying how sure you were: how many were right at each level. From those it works out three scores, counting sure as 0.83, unsure as 0.50 and guess as 0.17. Brier is the mean squared distance between what you said and what happened (0 is perfect, 0.25 is what saying "unsure" every time earns). ECE is the average gap between a level's number and the share right at that level. Overconfidence is the same gap with its sign kept: above zero, you were more sure than right. With a course map, the same is given for facts, skills and causal models apart. It also says, for each level, how the idea went when it was asked again on a later day.
+- **Forecast of recall.** Once the record holds 30 checks, how well the memory model predicted them (log loss, lower is better), beside what a constant guess would have scored.
+- **The tutor.** How often it worked a task in full before you had tried it without your asking, how often something it called a slip was recorded as a gap, and how often a symbolic check disagreed with its first mark.
+- **Coming back.** The days you studied and the gaps between them.
+
+Add `--json` for every count and score as data.
+
 ## Add material, and read a source beside the lesson
 
 In the study window, drop files on a space or a lesson, or choose them with the paperclip or the button on the space's page. You can also paste text. The window copies each file into `Study/materials/` in the study folder, under its own name. Pasted text is saved there as a `.txt` file. The tutor's source search reads that folder like any other. A folder you make in the window offers this as its first step.
