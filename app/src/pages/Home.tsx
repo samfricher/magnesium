@@ -432,6 +432,7 @@ export function HomePage(props: Props) {
               onChange={setAnswer}
               onKey={onAnswerKey}
               takenKey={props.takenKey}
+              shown={props.front}
             />
             <span className="line-tools">
               <button className="quiet-act mg-check" tabIndex={-1} onClick={sendAnswer}>

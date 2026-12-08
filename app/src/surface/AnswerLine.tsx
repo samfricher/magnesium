@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { Annotation, Compartment, EditorState, Facet, Prec, StateField, type Range, type TransactionSpec } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Facet, Prec, StateField, findClusterBreak, type Range, type TransactionSpec } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, type KeyBinding, WidgetType, drawSelection, keymap, placeholder } from "@codemirror/view";
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
 
@@ -155,11 +155,17 @@ class Drawn extends WidgetType {
   }
 }
 
+const walked = StateField.define<boolean>({
+  create: () => false,
+  update: (old, tr) => (tr.docChanged ? false : tr.selection && tr.isUserEvent("select") ? true : old),
+});
+
 function draw(state: EditorState): DecorationSet {
   if (!state.facet(readsOn)) return Decoration.none;
   const doc = state.doc;
   if (doc.line(1).text.trimStart().startsWith("/")) return Decoration.none;
   const picked = state.selection.main;
+  const typing = !state.field(walked);
   const marks: Range<Decoration>[] = [];
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
@@ -170,7 +176,7 @@ function draw(state: EditorState): DecorationSet {
       if (part.kind === "maths") {
         const to = at + length;
         const within = picked.empty && picked.head > at && picked.head < to;
-        const closing = within && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
+        const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
         const open = picked.empty ? within && !closing : picked.from < to && picked.to > at;
         if (!open) {
           marks.push(Decoration.replace({ widget: new Drawn(part.tex, part.src) }).range(at, closing ? picked.head : to));
@@ -267,9 +273,13 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
               if (to - from < 2) return false;
               const rect = target.getBoundingClientRect();
               const across = rect.width > 0 ? (event.clientX - rect.left) / rect.width : 1;
-              const at = Math.min(to - 1, Math.max(from + 1, Math.round(from + across * (to - from))));
+              const text = editor.state.sliceDoc(from, to);
+              const aimed = Math.min(to - from - 1, Math.max(1, Math.round(across * (to - from))));
+              let edge = 0;
+              while (edge < aimed) edge = findClusterBreak(text, edge);
+              if (edge >= text.length) return false;
               event.preventDefault();
-              editor.dispatch({ selection: { anchor: at } });
+              editor.dispatch({ selection: { anchor: from + edge }, userEvent: "select.pointer" });
               editor.focus();
               return true;
             },
@@ -294,6 +304,7 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
         keymap.of(unless(() => taken.current, [{ key: "Enter", run: insertNewline, shift: insertNewline }, ...KEYS, ...historyKeymap])),
         EditorView.lineWrapping,
         drawSelection(),
+        walked,
         drawing,
         reads.of(readsOn.of(latest.current.reads)),
         hint.of(placeholder(latest.current.placeholder)),

@@ -181,6 +181,27 @@ if (again.drawn.join("|") !== "(m-μ)/(σ/√n)") problem(`with the caret back a
 seen.push({ way: "in the line", begun: begun.drawn, growing: growing.drawn, mixed: mixed.line, opened: inside.drawn, closed: again.drawn });
 await clear("built");
 
+await step(w, "maths alone, a fraction begun", { op: "type", text: "(m-mu)/" });
+await settle(w, 250);
+const alone = await step(w, "a fraction begun with no words beside it", { op: "maths" });
+if (alone.as_typed_offer) problem("As typed is offered for a line of maths alone while it is typed");
+await step(w, "the bottom of the fraction", { op: "key", key: "(" });
+await step(w, "inside the brackets", { op: "type", text: "sigma/sqrt n" });
+await step(w, "close the bracket", { op: "key", key: ")" });
+await settle(w, 250);
+const whole = await step(w, "the finished fraction", { op: "maths" });
+if (whole.drawn.join("|") !== "(m-μ)/(σ/√n)" || whole.as_typed_offer) problem(`the finished fraction is drawn as ${JSON.stringify(whole.drawn)} (As typed offered: ${whole.as_typed_offer})`);
+await step(w, "left once from the end", { op: "key", key: "ArrowLeft" });
+await settle(w, 250);
+const stepped = await step(w, "one press of left opens the maths", { op: "maths" });
+if (stepped.drawn.length !== 0) problem(`one press of left from the end of a fraction ending in a bracket left it drawn: ${JSON.stringify(stepped.drawn)}`);
+await step(w, "right again", { op: "key", key: "ArrowRight" });
+await settle(w, 250);
+const back = await step(w, "the maths drawn again", { op: "maths" });
+if (back.drawn.join("|") !== "(m-μ)/(σ/√n)") problem(`after right the maths is drawn as ${JSON.stringify(back.drawn)}`);
+seen.push({ way: "in the line", alone: alone.as_typed_offer, left: stepped.drawn, right: back.drawn });
+await clear("built");
+
 for (const [typed, name, words] of [
   ["int 0 to 1 x^2 dx", "inline-integral-bare", "an integral with its limits"],
   ["lim x->0 sin x/x", "inline-limit-bare", "a limit"],

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
+const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -255,5 +255,16 @@ assert.equal(sentWords({ ...line, text: sentLong.text, expr: sentLong.expr }).si
 assert.match(sentWords({ ...line, text: sentLong.text, expr: sentLong.expr }).text, /^\$x\^\{2\}/);
 assert.equal(sentWords({ ...line, expr: "μ".repeat(201) }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, expr: "x".repeat(400) }).signals?.expr, "x".repeat(400));
+
+for (const alone of ["(xbar-mu)/(sigma/sqrt n)", "xbar +- 1.96 sigma/sqrt n", "sum_i=1^n x_i", "1/(1+(1/x))", "x in R"]) {
+  let typed = "";
+  for (const key of alone) {
+    typed += key;
+    typed = buildUp(typed, key) ?? typed;
+    assert.equal(mathsAmongWords(typed), false, `maths alone is not among words while typed: ${JSON.stringify(typed)}`);
+  }
+}
+for (const mixed of ["the odds are 3/4", "so z is (m-μ)/(σ/√n) which is 2.5", "first line\n3/4", "3/4 tot", "3/4 of the to"]) assert.equal(mathsAmongWords(mixed), true, `maths among words: ${JSON.stringify(mixed)}`);
+for (const words of ["No", "see page 3/4", "the mean"]) assert.equal(mathsAmongWords(words), false, `nothing drawn: ${JSON.stringify(words)}`);
 
 console.log("maths: ok");

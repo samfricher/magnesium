@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
 import type { Signals } from "../types";
-import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
+import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { keepPlace, type KeyAction, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
@@ -140,7 +140,7 @@ export const Composer = memo(
     held.current = { text, quote, files, fieldTex };
     const answering = () => held.current.quote === null || held.current.quote.fromTask;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (caretAt.current === null || !box.current) return;
       box.current.focus();
       box.current.select(caretAt.current);
@@ -185,7 +185,7 @@ export const Composer = memo(
     const content = typed || files.length > 0;
     const command = text.trimStart().startsWith("/");
     const draws = useMemo(() => reads && !command && text.split("\n").some((each) => previewOf(each, true) !== null), [reads, text, command]);
-    const amongWords = useMemo(() => draws && sentMaths(text).expr === null, [draws, text]);
+    const amongWords = useMemo(() => draws && mathsAmongWords(text), [draws, text]);
     const fieldOnLine = way === "built" && fieldOpen && !fieldBelow;
     const words = useMemo(
       () => (way === "plain" || !props.taskOpen || finding ? [] : wordsFor(props.taskMaths ?? [], fieldOpen)),

@@ -996,6 +996,22 @@ export function largeTex(tex: string): string {
   return `\\displaystyle ${tex.replace(/\\frac(?![A-Za-z])/g, "\\dfrac")}`;
 }
 
+const NAMED = [...Object.keys(GREEK), ...Object.keys(FUNCS), ...KEYWORDS, ...UPRIGHT, ...Object.keys(SUBBED)];
+
+function mayBecomeMaths(word: string): boolean {
+  if (NAMED.some((name) => name.startsWith(word))) return true;
+  const stems = [word.slice(0, 1), ...Object.keys(GREEK).filter((name) => word.startsWith(name))];
+  return stems.some((stem) => word.length > stem.length && ACCENTS.some((accent) => accent.startsWith(word.slice(stem.length))));
+}
+
+export function mathsAmongWords(text: string): boolean {
+  const lines = text.split("\n");
+  if (!lines.some((each) => previewOf(each, true) !== null)) return false;
+  const begun = /[A-Za-z]+$/.exec(text);
+  const settled = begun && mayBecomeMaths(begun[0]) ? [...lines.slice(0, -1), lines[lines.length - 1].slice(0, -begun[0].length)] : lines;
+  return settled.some((each) => readLine(each, true).parts.some((part) => part.kind === "text" && /\p{L}/u.test(part.text)));
+}
+
 export function previewOf(src: string, large = false): string | null {
   const line = readLine(src, true);
   if (!line.any) return null;
@@ -1267,13 +1283,6 @@ export function buildUp(before: string, typed: string): string | null {
     }
   }
   return changed ? text : null;
-}
-
-export function builtInput(old: string, value: string, caret: number): { after: string; at: number } | null {
-  const added = value.length - old.length;
-  if (added <= 0 || caret < added || old.slice(0, caret - added) !== value.slice(0, caret - added) || old.slice(caret - added) !== value.slice(caret)) return null;
-  const shown = buildUp(value.slice(0, caret), value.slice(caret - added, caret));
-  return shown === null ? null : { after: shown + value.slice(caret), at: shown.length };
 }
 
 export type MathsWord = { tex: string; type: string };
