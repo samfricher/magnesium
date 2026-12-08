@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
 import type { Signals } from "../types";
-import { buildUp, builtInput, fieldFromLine, fieldMaths, findSymbols, lineFromTex, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
+import { buildUp, builtInput, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { keepPlace, type KeyAction, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
@@ -179,7 +179,7 @@ export const Composer = memo(
     }, [props.active, props.paused, props.busy]);
 
     const finding = way === "built" && symbols && !fieldOpen;
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (finding) findBox.current?.focus({ preventScroll: true });
     }, [finding]);
 
@@ -329,7 +329,8 @@ export const Composer = memo(
     };
 
     const openField = () => {
-      const moved = held.current.text.trimStart().startsWith("/") ? null : fieldFromLine(held.current.text);
+      const moved = asTyped || held.current.text.trimStart().startsWith("/") ? null : fieldFromLine(held.current.text);
+      setAsTyped(false);
       const line = moved ? moved.before : held.current.text;
       slashed.current = false;
       setSymbols(false);
@@ -578,7 +579,7 @@ export const Composer = memo(
       }
       if (from !== to && (event.key === "(" || event.key === "/" || event.key === "^")) {
         const picked = line.slice(from, to);
-        const whole = /^[\p{L}\p{M}\p{N}.]+$/u.test(picked) || (picked.startsWith("(") && picked.endsWith(")"));
+        const whole = /^[\p{L}\p{M}\p{N}.]+$/u.test(picked) || enclosed(picked);
         if (event.key === "(") return put(typeOnto(`${before}(${picked}`, ")"), after);
         return put(typeOnto(`${before}${whole ? "" : "("}${picked}`, `${whole ? "" : ")"}${event.key}`), after);
       }

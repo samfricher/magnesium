@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
+const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -96,7 +96,7 @@ assert.deepEqual(
   wordsFor(["V_{\\max}", "t_{\\text{crit}}"]).map((each) => each.type),
   ["V_max", "t_crit"],
 );
-assert.equal(fromTex("K_m = 0.5 V_{\\max}"), "K_(m) = 0.5 V_(max)");
+assert.equal(fromTex("K_m = 0.5 V_{\\max}"), "K_m = 0.5 V_(max)");
 assert.equal(wordsFor(["\\sum_{i=1}^n x_i"], true)[0].type, "sum");
 assert.equal(wordsFor(["plain words"]).length, 0);
 
@@ -148,6 +148,49 @@ assert.deepEqual(sentMaths("In 3/4 of cases"), { text: "In $\\frac{3}{4}$ of cas
 assert.deepEqual(sentMaths("I'm 3/4 done"), { text: "I'm $\\frac{3}{4}$ done", expr: null });
 assert.deepEqual(sentMaths("the odds are 3/4"), { text: "the odds are $\\frac{3}{4}$", expr: null });
 assert.equal(sentMaths("np = 5").expr, "Eq(n*p, 5)");
+
+for (const [typed, expr] of [
+  ["sin^-1(x)", "asin(x)"],
+  ["sin^(-1)(x)", "asin(x)"],
+  ["cos^(-1)(x)", "acos(x)"],
+  ["tan^(-1) x", "atan(x)"],
+  ["sin^(2)(x)", "sin(x)**2"],
+  ["sqrt xy", "sqrt(x*y)"],
+  ["sin xy", "sin(x*y)"],
+  ["cos wt", "cos(w*t)"],
+  ["sum i=1 to n xy", "Sum(x*y, (i, 1, n))"],
+  ["int 0 to 1 xy dx", "Integral(x*y, (x, 0, 1))"],
+  ["int xy dx", "Integral(x*y, x)"],
+  ["lim x->0 xy", "Limit(x*y, x, 0)"],
+  ["2 xy + 1", "2*x*y + 1"],
+  ["sum_i=1^n x_i", "Sum(x_i, (i, 1, n))"],
+  ["sum_(i=1)^n x_i", "Sum(x_i, (i, 1, n))"],
+  ["sum_i=0^inf x^i", "Sum(x**i, (i, 0, oo))"],
+  ["int_0^1 x dx", "Integral(x, (x, 0, 1))"],
+]) assert.equal(sentMaths(typed).expr, expr, typed);
+for (const line of ["2 xy", "5 ms", "t = 5 ms", "Km = 2 mM", "at 2 pm", "sin OK", "sqrt No", "log in", "the sum is 5 ok", "the sum is 5 xy", "sum of my xy"]) {
+  assert.deepEqual(sentMaths(line), { text: line, expr: null }, line);
+  assert.equal(previewOf(line, true), null, line);
+}
+for (const [latex, expr, line] of [
+  ["\\sin^{2}(x)", "sin(x)**2", "sin^(2)(x)"],
+  ["\\sin^{-1}(x)", "asin(x)", "sin^(-1)(x)"],
+  ["\\log_{2}(8)", "log(8, 2)", "log_(2)(8)"],
+  ["\\ln^{2} x", "log(x)**2", "ln^2 x"],
+  ["\\sigma^{2}", "sigma**2", "sigma^2"],
+  ["\\mu_{0}", "mu_0", "mu_0"],
+]) {
+  assert.equal(fieldMaths(latex).expr, expr, latex);
+  assert.equal(lineFromTex(latex), line, latex);
+  assert.equal(sentMaths(lineFromTex(latex)).expr, expr, `${latex} back on the line`);
+}
+for (const kept of ["`a != b` ", "`x_1 + 1` ", "$a <= b$ ", "$x^2 + 1$ ", "$$x^2$$ ", "$mu$ ", "see `mu` ok "]) assert.equal(typedInto(kept), kept, kept);
+assert.equal(typedInto("$a$ and b != c "), "$a$ and b ≠ c ");
+assert.equal(typedInto("`code` then x^2 "), "`code` then x² ");
+assert.equal(typedInto("line one `x\ny != z "), "line one `x\ny ≠ z ");
+assert.equal(enclosed("(a + b)"), true);
+assert.equal(enclosed("(a + b) + (c + d)"), false);
+assert.equal(enclosed("((a + b) + (c + d))"), true);
 assert.equal(sentMaths("F = ma").expr, "Eq(F, m*a)");
 
 assert.deepEqual(sentMaths("equal to x^2"), { text: "equal to $x^{2}$", expr: null });

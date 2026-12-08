@@ -1071,6 +1071,7 @@ export function App() {
                 onNewFolder={() => void newFolder()}
                 onFindFolders={() => void findFolders()}
                 onShown={onHomeShown}
+                maths={prefs.maths}
               />
             )}
             {tab.folder && notes.length > 0 && (

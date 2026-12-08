@@ -4,6 +4,7 @@ import { mark } from "../harness";
 import { selecting } from "../selection";
 import { homeDraftFor, keepHomeDraft } from "../homeDraft";
 import { builtInput, previewOf } from "../maths";
+import type { MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { checksAlone, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, type Next } from "../next";
 import { Line, Rich } from "../surface/Rich";
@@ -109,6 +110,7 @@ type Props = {
   onNewFolder: () => void;
   onFindFolders: () => void;
   onShown?: () => void;
+  maths: MathsWay;
 };
 
 export function mostRecent(workspaces: Workspace[]): Workspace | null {
@@ -360,7 +362,7 @@ export function HomePage(props: Props) {
     const words = answer.trim();
     props.onChecks(lead.folder, words === "" || !question ? undefined : { words, question: question.text, id: question.id });
   };
-  const readsMaths = document.documentElement.dataset.maths !== "plain";
+  const readsMaths = props.maths === "built";
   const builtAnswer = useRef<{ after: string; raw: string; caret: number; at: number } | null>(null);
   const answerCaret = useRef<number | null>(null);
   useLayoutEffect(() => {

@@ -68,7 +68,7 @@ const FUNCS: Record<string, { tex: string; py: string }> = {
   min: { tex: "\\min", py: "Min" },
 };
 
-const KEYWORDS = new Set(["sum", "prod", "int", "lim", "to", "from", "inf", "infinity", "oo", "choose", "given", "pm"]);
+const KEYWORDS = new Set(["sum", "prod", "int", "lim", "to", "from", "inf", "infinity", "oo", "choose", "given"]);
 const UPRIGHT = new Set(["SE", "SD", "MSE", "SSE", "SST", "SSR", "SS", "MS", "CI", "df", "Var", "Cov", "Corr", "Bias", "Pr", "Bin", "Exp", "Poisson", "Geom", "Unif", "Normal", "Bern"]);
 const APPLIES = new Set(["f", "g", "h", "F", "G", "P", "E", "L", "M", "N", "Pr", "Var", "Cov", "Corr", "SD", "SE", "Bias", "Bin", "Exp", "Poisson", "Geom", "Unif", "Normal", "Bern", "Phi", "phi", "Gamma"]);
 const NO_CLEAN_APPLY = new Set(["E", "N", "Gamma"]);
@@ -267,6 +267,7 @@ function tokens(src: string): Tok[] {
 
 function settled(toks: Tok[], src: string): Tok[] {
   const out: Tok[] = [];
+  const ranged = (tok: Tok) => tok.k === "kw" && BIG.includes(tok.v);
   const binds = (tok: Tok | undefined) => tok !== undefined && tok.k === "op" && BINDS.has(tok.v);
   for (let i = 0; i < toks.length; i++) {
     const tok = toks[i];
@@ -277,7 +278,11 @@ function settled(toks: Tok[], src: string): Tok[] {
     let end = i;
     while (toks[end + 1]?.loose && toks[end + 1].at === tok.at) end += 1;
     const differential = tok.v === "d" && end === i + 1 && out.some((each) => each.k === "kw" && each.v === "int");
-    if (differential || binds(toks[i - 1]) || binds(toks[end + 1])) out.push(...toks.slice(i, end + 1));
+    const before = out[out.length - 1];
+    const pair = end === i + 1;
+    const led = pair && before !== undefined && (before.k === "fn" || ranged(before));
+    const within = pair && before !== undefined && before.k !== "text" && out.some((each, n) => ranged(each) && out[n + 1] !== undefined && out[n + 1].k !== "text");
+    if (differential || led || within || binds(toks[i - 1]) || binds(toks[end + 1])) out.push(...toks.slice(i, end + 1));
     else out.push({ k: "text", v: src.slice(tok.at, tok.end), sp: true, at: tok.at, end: tok.end });
     i = end;
   }
@@ -354,16 +359,16 @@ class Parser {
   }
   signed(next: () => N): N {
     if (this.take("-")) return { t: "neg", a: next() };
-    if (this.take("+-") || this.take("pm", "kw")) return { t: "neg", a: next(), pm: true };
+    if (this.take("+-")) return { t: "neg", a: next(), pm: true };
     this.take("+");
     return next();
   }
   add(tight = false): N {
     let a = this.signed(() => this.mul(tight));
-    while (this.tok?.k === "op" || this.is("pm", "kw")) {
+    while (this.tok?.k === "op") {
       const tok = this.tok!;
       if (tight && tok.sp) break;
-      const op = tok.v === "+" ? "+" : tok.v === "-" ? "-" : tok.v === "+-" || tok.v === "pm" ? "pm" : tok.v === "∪" ? "cup" : tok.v === "∩" ? "cap" : null;
+      const op = tok.v === "+" ? "+" : tok.v === "-" ? "-" : tok.v === "+-" ? "pm" : tok.v === "∪" ? "cup" : tok.v === "∩" ? "cap" : null;
       if (!op) break;
       this.at += 1;
       a = { t: "add", op, a, b: this.mul(tight) };
@@ -562,15 +567,16 @@ class Parser {
     }
     return false;
   }
-  bound(): N {
+  bound(under = false): N {
     if (this.is("(") || this.is("{")) {
       const inner = this.bracket();
       return inner.t === "group" ? inner.a : inner;
     }
-    const a = this.unit();
+    const one = () => (under ? this.signed(() => this.postfix(this.atom())) : this.unit());
+    const a = one();
     if (this.is("=") && !this.tok!.sp) {
       this.at += 1;
-      return { t: "rel", ops: ["="], parts: [a, this.unit()] };
+      return { t: "rel", ops: ["="], parts: [a, one()] };
     }
     return a;
   }
@@ -580,7 +586,7 @@ class Parser {
     let hi: N | undefined;
     if (this.is("_") && !this.tok!.sp) {
       this.at += 1;
-      lower = this.bound();
+      lower = this.bound(true);
       if (this.is("^")) {
         this.at += 1;
         hi = this.bound();
@@ -786,7 +792,7 @@ function py(node: N, need: number): string {
         else if (node.name !== "log" || args.length !== 1) throw new NoClean();
         args.push(py(node.base, 0));
       }
-      const power = node.power;
+      const power = node.power ? inner(node.power) : undefined;
       if (power && power.t === "neg" && !power.pm && power.a.t === "num" && power.a.v === "1" && INVERSE[name]) return `${INVERSE[name]}(${args.join(", ")})`;
       const called = `${name}(${args.join(", ")})`;
       return power ? at(4, `${called}**${py(power, 4)}`) : called;
@@ -1013,7 +1019,7 @@ class NoRead extends Error {}
 const plainSubs = (tex: string): string =>
   tex.replace(/_\s*\{\s*\\(?:mathrm|text|operatorname|mathit)\s*\{\s*([A-Za-z]+)\s*\}\s*\}/g, "_{$1}").replace(/_\s*\{\s*\\(max|min)\s*\}/g, "_{$1}");
 
-function enclosed(text: string): boolean {
+export function enclosed(text: string): boolean {
   if (!text.startsWith("(") || !text.endsWith(")")) return false;
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
@@ -1139,7 +1145,11 @@ export function fromTex(given: string): string | null {
         return `_(${label[1]})`;
       }
     }
-    if (c === "^" || c === "_") return `${c}(${group()})`;
+    if (c === "^" || c === "_") {
+      const body = group().trim();
+      const bare = /^(?:\d+|[A-Za-z])$/.test(body) && !/^[\w.({\\]/.test(src.slice(at));
+      return bare ? `${c}${body}` : `${c}(${body})`;
+    }
     if (c === "}" || c === "&" || c === "$" || c === "#" || c === "~") throw new NoRead();
     if (/[A-Za-z]/.test(c)) {
       const run = /^[A-Za-z]*/.exec(src.slice(at))![0];
@@ -1161,7 +1171,7 @@ export function fromTex(given: string): string | null {
   };
   try {
     const out = seq(() => false);
-    return out.replace(/\s+/g, " ").replace(/\bd ([A-Za-z])\b(?![\w(])/g, "d$1").trim();
+    return out.replace(/\s+/g, " ").replace(/ (?=[\^_])/g, "").replace(/\bd ([A-Za-z])\b(?![\w(])/g, "d$1").trim();
   } catch (error) {
     if (error instanceof NoRead) return null;
     throw error;
@@ -1209,7 +1219,14 @@ function readAsMaths(line: string, from: number, to: number): boolean {
   return false;
 }
 
+function keptSpan(before: string): boolean {
+  const line = before.slice(before.lastIndexOf("\n") + 1).replace(/\\./g, "").replace(/\$\$/g, "$");
+  const odd = (mark: string) => (line.split(mark).length - 1) % 2 === 1;
+  return odd("$") || odd("`");
+}
+
 function buildStep(before: string): string | null {
+  if (keptSpan(before) || keptSpan(before.slice(0, -1))) return null;
   for (const [typed, shown] of BUILT_OPS) if (before.endsWith(typed)) return `${before.slice(0, -typed.length)}${shown}`;
   const last = before[before.length - 1];
   if (last === undefined) return null;

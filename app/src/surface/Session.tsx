@@ -538,7 +538,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { session, props } = now.current;
     if (at === undefined) withdrawHomeAnswer();
     setOtherCheck(null);
-    const fromHome = at !== undefined ? homeAnswerNow.current : withdrawn.current?.words === text.trim() ? withdrawn.current : null;
+    const fromHome = at !== undefined ? homeAnswerNow.current : withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null;
     try {
       if (!session.open || !props.live) {
         props.claim(props.tab.key);
