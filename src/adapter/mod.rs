@@ -311,7 +311,15 @@ pub(crate) fn dispatch_with_host(
         &request,
         caller.as_ref().map(|host| host.host_thread_id.as_str()),
     );
-    if let Some(refusal) = due_checks_first(cwd, operation, &request) {
+    let by_turn = crate::mcp::catalog::RECORD_TOOLS.contains(&operation)
+        || operation == "course_map"
+        || caller.as_ref().is_some_and(|host| {
+            Workspace::discover(cwd)
+                .ok()
+                .flatten()
+                .is_some_and(|workspace| crate::record::thread_uses_turn(&workspace, host))
+        });
+    if !by_turn && let Some(refusal) = due_checks_first(cwd, operation, &request) {
         return Ok(refusal);
     }
     if operation == "learning_step" {
@@ -334,6 +342,7 @@ pub(crate) fn dispatch_with_host(
         update.as_ref(),
         paper_stage,
         caller.as_ref(),
+        !by_turn,
         &mut result,
     );
     if let Some(update) = &update {
@@ -459,6 +468,7 @@ fn open_sitting(
     update: Option<&serde_json::Value>,
     paper_stage: bool,
     caller: Option<&crate::learner::HostContext>,
+    opens: bool,
     result: &mut serde_json::Value,
 ) {
     if !result.is_object() {
@@ -527,11 +537,11 @@ fn open_sitting(
             result["sitting_ended"] = true.into();
             result["sitting_note"] = crate::just_checks::ENDED_NOTE.into();
         }
-        let alone = sittings
-            .take_checks_only_opener(&workspace, by, now)
-            .ok()
+        let alone = opens
+            .then(|| sittings.take_checks_only_opener(&workspace, by, now).ok())
+            .flatten()
             .flatten();
-        if alone.is_some() || workspace.opener() != crate::workspace::OpenerMode::Off {
+        if opens && (alone.is_some() || workspace.opener() != crate::workspace::OpenerMode::Off) {
             let mut synced = crate::practice::GapLogReport::default();
             let opener = match alone {
                 Some(alone) => Some(alone),
