@@ -19,7 +19,6 @@ use super::{
     ExistingRecord, ManifestError, ManifestReport, MovePolicy, ReconcileProgress,
     ReconciliationState, io_error, sqlite, to_i64,
 };
-use crate::retrieval::chunking::{BASELINE_READER_VERSION, reader_version};
 use crate::retrieval::{
     DiscoveryDisposition, DiscoveryEntry, DiscoveryReport, ExclusionReason, OperationCancellation,
     SensitivityClass,
@@ -79,7 +78,6 @@ pub(crate) fn load_or_start_reconciliation(
             .map_err(|source| {
                 sqlite(index_path, "persist initial reconciliation cursor", source)
             })?;
-        reread_outdated_sources(&transaction, index_path, cancellation)?;
         ReconciliationState {
             generation,
             cursor_json: initial_cursor_json.to_owned(),
@@ -89,49 +87,6 @@ pub(crate) fn load_or_start_reconciliation(
         .commit()
         .map_err(|source| sqlite(index_path, "commit reconciliation cursor", source))?;
     Ok(state)
-}
-
-fn reread_outdated_sources(
-    transaction: &Transaction<'_>,
-    index_path: &Path,
-    cancellation: &OperationCancellation,
-) -> Result<(), ManifestError> {
-    let mut statement = transaction
-        .prepare(
-            "SELECT manifest_id, source_kind, display_path,
-                    CASE WHEN reader_content_sha256 IS content_sha256 THEN reader_version END
-             FROM source_manifest
-             WHERE present = 1 AND index_status = 'indexed' AND source_kind <> 'excluded'",
-        )
-        .map_err(|source| sqlite(index_path, "prepare reader-version query", source))?;
-    let outdated = statement
-        .query_map([], |row| {
-            let read_by = row
-                .get::<_, Option<i64>>(3)?
-                .unwrap_or(BASELINE_READER_VERSION);
-            let current = reader_version(
-                &row.get::<_, String>(1)?,
-                Path::new(&row.get::<_, String>(2)?),
-            );
-            Ok((read_by < current).then_some(row.get::<_, i64>(0)?))
-        })
-        .map_err(|source| sqlite(index_path, "query reader versions", source))?
-        .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite(index_path, "read reader versions", source))?;
-    drop(statement);
-    for manifest_id in outdated {
-        cancellation.check()?;
-        stale_candidates(transaction, manifest_id, index_path)?;
-        transaction
-            .execute(
-                "UPDATE source_manifest SET index_status = 'pending', last_error = NULL
-                 WHERE manifest_id = ?1",
-                [manifest_id],
-            )
-            .map_err(|source| sqlite(index_path, "queue source for the current reader", source))?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

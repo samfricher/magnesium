@@ -14,7 +14,9 @@ use super::{
     AnchorKind, CurrentSource, ManifestError, SourceCandidate, hex_digest, io_error, json_column,
     sha256_hex, sqlite,
 };
-use crate::retrieval::chunking::{ChunkDraft, ChunkKind, chunk_text, page_chunk, plain_text};
+use crate::retrieval::chunking::{
+    ChunkDraft, ChunkKind, chunk_text, page_chunk, plain_text, read_by_an_older_reader,
+};
 use crate::retrieval::{MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES, SensitivityClass};
 use crate::workspace::native_path_key;
 
@@ -114,20 +116,24 @@ pub(crate) fn extract_source_with_hooks(
     }
     let mut connection = open_index_for_write(index_path)?;
     let key = native_path_key(relative_path);
-    let source = connection
+    let (source, read_by) = connection
         .query_row(
-            "SELECT manifest_id, display_path, source_kind, content_sha256, index_status, source_revision
+            "SELECT manifest_id, display_path, source_kind, content_sha256, index_status, source_revision,
+                    CASE WHEN reader_content_sha256 IS content_sha256 THEN reader_version END
              FROM source_manifest WHERE path_key = ?1 AND present = 1",
             [key],
             |row| {
-                Ok(CurrentSource {
-                    manifest_id: row.get(0)?,
-                    display_path: row.get(1)?,
-                    source_kind: row.get(2)?,
-                    content_sha256: row.get(3)?,
-                    index_status: row.get(4)?,
-                    source_revision: row.get(5)?,
-                })
+                Ok((
+                    CurrentSource {
+                        manifest_id: row.get(0)?,
+                        display_path: row.get(1)?,
+                        source_kind: row.get(2)?,
+                        content_sha256: row.get(3)?,
+                        index_status: row.get(4)?,
+                        source_revision: row.get(5)?,
+                    },
+                    row.get::<_, Option<i64>>(6)?,
+                ))
             },
         )
         .optional()
@@ -138,7 +144,13 @@ pub(crate) fn extract_source_with_hooks(
                 relative_path.display()
             ))
         })?;
-    if source.index_status == "indexed" {
+    let read_again = source.index_status == "indexed"
+        && read_by_an_older_reader(
+            read_by,
+            &source.source_kind,
+            Path::new(&source.display_path),
+        );
+    if source.index_status == "indexed" && !read_again {
         let candidates = load_candidates(&connection, index_path, &source)?;
         if candidates.is_empty() {
             return Err(ManifestError::Invalid(format!(
@@ -148,7 +160,7 @@ pub(crate) fn extract_source_with_hooks(
         }
         return Ok(candidates);
     }
-    if !matches!(source.index_status.as_str(), "pending" | "failed") {
+    if !read_again && !matches!(source.index_status.as_str(), "pending" | "failed") {
         return Err(ManifestError::Invalid(format!(
             "{} has source-index status {} and requires reconciliation",
             relative_path.display(),

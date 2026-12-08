@@ -732,6 +732,32 @@ fn a_pdf_that_times_out_is_failed_with_its_reason_and_not_read_again_until_it_ch
         0
     );
 
+    Connection::open(fixture.index())
+        .unwrap()
+        .execute(
+            "UPDATE source_manifest SET reader_version = 1 WHERE display_path = 'a-slow.pdf'",
+            [],
+        )
+        .expect("leave the stamp an older reader's failure would leave");
+    for process in 3..=4 {
+        catch_up_with(
+            &fixture.root,
+            &OperationCancellation::none(),
+            &mut Skipped::new(),
+            false,
+            times_out,
+        )
+        .unwrap_or_else(|error| panic!("process {process}: {error}"));
+        assert_eq!(
+            (
+                source_status(&fixture.index(), "a-slow.pdf"),
+                attempts.get()
+            ),
+            ("failed".to_owned(), 2),
+            "a newer reader tries a failed file once, in process {process}"
+        );
+    }
+
     let mut changed = pdf_fixture();
     changed.extend_from_slice(b"\n% revised\n");
     fixture.write("a-slow.pdf", &changed);
@@ -2155,8 +2181,123 @@ fn rescan(fixture: &Fixture) {
     assert_eq!(scan_active(&fixture.index()), 0);
 }
 
+fn titled_deck() -> Vec<u8> {
+    let text = |size: i64, y: i64, words: &str| {
+        vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec![Object::Name(b"F1".to_vec()), size.into()]),
+            Operation::new("Td", vec![72.into(), y.into()]),
+            Operation::new("Tj", vec![Object::string_literal(words)]),
+            Operation::new("ET", vec![]),
+        ]
+    };
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let font_id = document
+        .add_object(dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"});
+    let resources_id = document.add_object(dictionary! {"Font"=>dictionary! {"F1"=>font_id}});
+    let mut pages = Vec::new();
+    for (index, title) in ["Toy Problem", "Pivotal quantity"].iter().enumerate() {
+        let mut operations = text(22, 700, title);
+        operations.extend(text(
+            12,
+            640,
+            &format!("The body of slide {index} starts here"),
+        ));
+        operations.extend(text(12, 620, "and carries on in the same size below"));
+        let content = Content { operations };
+        let content_id =
+            document.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+        pages.push(Object::Reference(document.add_object(dictionary! {
+            "Type"=>"Page", "Parent"=>pages_id, "Contents"=>content_id,
+            "Resources"=>resources_id, "MediaBox"=>vec![0.into(),0.into(),612.into(),792.into()],
+        })));
+    }
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {"Type"=>"Pages", "Kids"=>pages, "Count"=>2}),
+    );
+    let catalog_id = document.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages_id});
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn as_the_installed_reader_left_it(index: &Path, paths: &[&str]) {
+    let connection = Connection::open(index).expect("open source index");
+    for path in paths {
+        connection
+            .execute(
+                "UPDATE source_manifest SET reader_version = NULL, reader_content_sha256 = NULL
+                 WHERE display_path = ?1",
+                [path],
+            )
+            .unwrap();
+        for table in ["source_candidates", "source_search", "source_search_ranked"] {
+            let key = if table == "source_candidates" {
+                "candidate_no"
+            } else {
+                "rowid"
+            };
+            connection
+                .execute(
+                    &format!(
+                        "UPDATE {table} SET structural_path = (
+                             SELECT CASE WHEN candidate.anchor_kind = 'page'
+                                 THEN 'page ' || candidate.anchor_start END
+                             FROM source_candidates candidate
+                             WHERE candidate.candidate_no = {table}.{key})
+                         WHERE {key} IN (
+                             SELECT candidate_no FROM source_candidates candidate
+                             JOIN source_manifest manifest USING (manifest_id)
+                             WHERE manifest.display_path = ?1)"
+                    ),
+                    [path],
+                )
+                .unwrap();
+        }
+    }
+}
+
+fn found(root: &Path, query: &str) -> Vec<(String, Option<String>)> {
+    crate::retrieval::search::search_workspace_sources(
+        root,
+        &crate::workspace::source_index_path(root),
+        Path::new(""),
+        &crate::retrieval::search::SourceSearchRequest {
+            query: query.to_owned(),
+            path_prefix: None,
+            limit: 5,
+        },
+        budget(64),
+    )
+    .expect("search")
+    .hits
+    .into_iter()
+    .map(|hit| (hit.candidate.path, hit.candidate.structural_path))
+    .collect()
+}
+
+fn outline(index: &Path, display_path: &str) -> Vec<Option<String>> {
+    let connection = Connection::open(index).expect("open source index");
+    let mut statement = connection
+        .prepare(
+            "SELECT candidate.structural_path FROM source_candidates candidate
+             JOIN source_manifest manifest USING (manifest_id)
+             WHERE manifest.display_path = ?1 AND candidate.status = 'current'
+             ORDER BY candidate.anchor_start",
+        )
+        .unwrap();
+    statement
+        .query_map([display_path], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+}
+
 #[test]
-fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
+fn files_an_older_reader_read_are_read_again_once_and_stay_searchable_until_replaced() {
     const NAMES: [&str; 7] = [
         "lab.ipynb",
         "notes.md",
@@ -2166,7 +2307,6 @@ fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
         "slides/lecture.pdf",
         "week1.tex",
     ];
-    const STRUCTURED: [&str; 4] = ["lab.ipynb", "notes.md", "slides/deck.qmd", "week1.tex"];
     let fixture = Fixture::new("reader-version");
     fixture.write(
         "lab.ipynb",
@@ -2179,7 +2319,7 @@ fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
         "slides/deck.qmd",
         b"---\ntitle: Deck\n---\n\n## Slide\n\nslide text\n",
     );
-    fixture.write("slides/lecture.pdf", &pdf_fixture());
+    fixture.write("slides/lecture.pdf", &titled_deck());
     fixture.write("week1.tex", b"\\section{Week one}\nlatex text\n");
     drop(
         crate::retrieval::initialize_index(
@@ -2198,12 +2338,22 @@ fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
             .collect::<Vec<_>>(),
         NAMES
             .iter()
-            .map(|name| (
-                *name,
-                Some(if STRUCTURED.contains(name) { 2 } else { 1 }),
-                true
-            ))
+            .map(|name| (*name, Some(if *name == "plain.txt" { 1 } else { 2 }), true))
             .collect::<Vec<_>>()
+    );
+    let read_fresh = (
+        outline(&fixture.index(), "slides/lecture.pdf"),
+        outline(&fixture.index(), "page.html"),
+    );
+    assert_eq!(
+        read_fresh,
+        (
+            vec![
+                Some("Toy Problem".to_owned()),
+                Some("Pivotal quantity".to_owned())
+            ],
+            vec![Some("Page".to_owned())]
+        )
     );
 
     rescan(&fixture);
@@ -2213,31 +2363,59 @@ fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
         "a file read by the current reader is not read again"
     );
 
+    as_the_installed_reader_left_it(
+        &fixture.index(),
+        &["notes.md", "page.html", "plain.txt", "slides/lecture.pdf"],
+    );
     let connection = Connection::open(fixture.index()).expect("open source index");
     connection
         .execute_batch(
-            "UPDATE source_manifest SET reader_version = NULL, reader_content_sha256 = NULL
-                 WHERE display_path IN ('notes.md', 'plain.txt', 'slides/lecture.pdf');
-             UPDATE source_manifest SET reader_version = 1
-                 WHERE display_path IN ('lab.ipynb', 'page.html');
-             UPDATE source_manifest SET reader_content_sha256 = content_sha256
-                 WHERE display_path IN ('lab.ipynb', 'page.html');
+            "UPDATE source_manifest SET reader_version = 1 WHERE display_path = 'lab.ipynb';
              UPDATE source_manifest SET reader_content_sha256 = hex(zeroblob(32))
                  WHERE display_path = 'slides/deck.qmd';
              UPDATE source_manifest SET reader_version = 3 WHERE display_path = 'week1.tex';",
         )
         .expect("leave the stamps an older and a newer reader would leave");
     drop(connection);
+    assert_eq!(
+        found(&fixture.root, "pivotal"),
+        [("slides/lecture.pdf".to_owned(), Some("page 2".to_owned()))]
+    );
+
+    let during = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let watch = {
+        let during = Arc::clone(&during);
+        let root = fixture.root.clone();
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        OperationCancellation::none().with_test_hook(Arc::new(move |checkpoint| {
+            if checkpoint != "source_publication_before_lock" || busy.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            during.lock().unwrap().push(found(&root, "pivotal"));
+            busy.store(false, Ordering::SeqCst);
+        }))
+    };
     let before = reader_stamps(&fixture.index());
+    let scope = enter_request_cancellation(&watch);
     rescan(&fixture);
+    drop(scope);
     let after = reader_stamps(&fixture.index());
     let reread = before
         .iter()
         .zip(&after)
-        .filter(|(old, new)| old.3 != new.3)
+        .filter(|(old, new)| (old.1, old.2) != (new.1, new.2))
         .map(|(_, new)| new.0.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(reread, ["lab.ipynb", "notes.md", "slides/deck.qmd"]);
+    assert_eq!(
+        reread,
+        [
+            "lab.ipynb",
+            "notes.md",
+            "page.html",
+            "slides/deck.qmd",
+            "slides/lecture.pdf"
+        ]
+    );
     assert_eq!(
         after
             .iter()
@@ -2246,36 +2424,133 @@ fn a_newer_reader_rereads_exactly_the_files_an_older_one_read() {
         [
             ("lab.ipynb", Some(2), true),
             ("notes.md", Some(2), true),
-            ("page.html", Some(1), true),
+            ("page.html", Some(2), true),
             ("plain.txt", None, false),
             ("slides/deck.qmd", Some(2), true),
-            ("slides/lecture.pdf", None, false),
+            ("slides/lecture.pdf", Some(2), true),
             ("week1.tex", Some(3), true),
         ]
     );
-    let found = crate::retrieval::search::search_workspace_sources(
-        &fixture.root,
-        &fixture.index(),
-        Path::new(""),
-        &crate::retrieval::search::SourceSearchRequest {
-            query: "estimator".to_owned(),
-            path_prefix: None,
-            limit: 5,
-        },
-        budget(64),
-    )
-    .expect("search after the re-read");
     assert_eq!(
-        found
-            .hits
-            .iter()
-            .map(|hit| (
-                hit.candidate.path.as_str(),
-                hit.candidate.structural_path.as_deref()
-            ))
-            .collect::<Vec<_>>(),
-        [("notes.md", Some("Notes"))]
+        (
+            outline(&fixture.index(), "slides/lecture.pdf"),
+            outline(&fixture.index(), "page.html"),
+        ),
+        read_fresh,
+        "the files read again gained the outline the current reader finds"
     );
+    let during = during.lock().unwrap();
+    assert_eq!(during.len(), 5, "one search while each file was read again");
+    assert!(
+        during.iter().all(|hits| hits.len() == 1),
+        "the PDF dropped out of search while files were read again: {during:?}"
+    );
+    assert_eq!(
+        found(&fixture.root, "pivotal"),
+        [(
+            "slides/lecture.pdf".to_owned(),
+            Some("Pivotal quantity".to_owned())
+        )]
+    );
+
+    let publications = Arc::new(AtomicU64::new(0));
+    let count = {
+        let publications = Arc::clone(&publications);
+        OperationCancellation::none().with_test_hook(Arc::new(move |checkpoint| {
+            if checkpoint == "source_publication_before_lock" {
+                publications.fetch_add(1, Ordering::SeqCst);
+            }
+        }))
+    };
+    let scope = enter_request_cancellation(&count);
+    rescan(&fixture);
+    drop(scope);
+    assert_eq!(
+        (
+            publications.load(Ordering::SeqCst),
+            reader_stamps(&fixture.index())
+        ),
+        (0, after),
+        "a second pass reads nothing again"
+    );
+}
+
+#[test]
+fn a_pdf_the_current_reader_fails_on_keeps_its_old_text_searchable_and_is_reported() {
+    for failure in ["parser", "timeout"] {
+        let fixture = Fixture::new("reader-version-failure");
+        fixture.write("deck.pdf", &titled_deck());
+        fixture.write("lesson.md", b"# Lesson\n\nlesson text\n");
+        drop(
+            crate::retrieval::initialize_index(
+                &fixture.index(),
+                Duration::from_secs(2),
+                &OperationCancellation::none(),
+            )
+            .unwrap(),
+        );
+        rescan(&fixture);
+        as_the_installed_reader_left_it(&fixture.index(), &["deck.pdf"]);
+        let attempts = std::cell::Cell::new(0);
+        let fails = |root: &Path, index: &Path, relative: &Path, token: &OperationCancellation| {
+            if relative != Path::new("deck.pdf") {
+                return super::extract_for_search(root, index, relative, token).map(drop);
+            }
+            attempts.set(attempts.get() + 1);
+            super::super::manifest::extract::extract_source_with_pdf(
+                root,
+                index,
+                relative,
+                move |_| {
+                    Err(match failure {
+                        "parser" => ManifestError::Pdf("the current reader failed".to_owned()),
+                        _ => ManifestError::PdfTimeout,
+                    })
+                },
+            )
+            .map(drop)
+        };
+        for process in 1..=2 {
+            catch_up_with(
+                &fixture.root,
+                &OperationCancellation::none(),
+                &mut Skipped::new(),
+                false,
+                fails,
+            )
+            .unwrap_or_else(|error| panic!("{failure}, process {process}: {error}"));
+            assert_eq!(attempts.get(), 1, "{failure}, process {process}");
+        }
+        let row = super::super::manifest::status::read_manifest_row(
+            &fixture.index(),
+            Path::new("deck.pdf"),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(row.index_status, "indexed", "{failure}");
+        let expected = if failure == "parser" {
+            "the current reader failed"
+        } else {
+            "PDF extraction exceeded the 5-second deadline"
+        };
+        assert_eq!(row.last_error.as_deref(), Some(expected), "{failure}");
+        assert_eq!(
+            found(&fixture.root, "pivotal"),
+            [("deck.pdf".to_owned(), Some("page 2".to_owned()))],
+            "{failure}"
+        );
+        assert_eq!(
+            listed(&fixture.index(), "no_titles"),
+            ["deck.pdf"],
+            "{failure}"
+        );
+        let files = crate::retrieval::folder_files(&fixture.index()).unwrap();
+        assert_eq!(
+            (files.indexed, files.readable, files.waiting),
+            (2, 2, 0),
+            "{failure}"
+        );
+    }
 }
 
 fn finish_metadata_scan(fixture: &Fixture, budget: CoordinatorBudget) {

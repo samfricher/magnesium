@@ -79,6 +79,8 @@ pub(crate) const BASELINE_READER_VERSION: i64 = 1;
 const MARKDOWN_READER_VERSION: i64 = 2;
 const NOTEBOOK_READER_VERSION: i64 = 2;
 const LATEX_READER_VERSION: i64 = 2;
+const HTML_READER_VERSION: i64 = 2;
+const PDF_READER_VERSION: i64 = 2;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Format {
@@ -104,15 +106,22 @@ fn format(path: &Path) -> Format {
 }
 
 pub(crate) fn reader_version(source_kind: &str, path: &Path) -> i64 {
-    if source_kind != "text" {
-        return BASELINE_READER_VERSION;
+    match (source_kind, format(path)) {
+        ("pdf", _) => PDF_READER_VERSION,
+        ("text", Format::Markdown) => MARKDOWN_READER_VERSION,
+        ("text", Format::Notebook) => NOTEBOOK_READER_VERSION,
+        ("text", Format::Latex) => LATEX_READER_VERSION,
+        ("text", Format::Html) => HTML_READER_VERSION,
+        _ => BASELINE_READER_VERSION,
     }
-    match format(path) {
-        Format::Markdown => MARKDOWN_READER_VERSION,
-        Format::Notebook => NOTEBOOK_READER_VERSION,
-        Format::Latex => LATEX_READER_VERSION,
-        Format::Html | Format::Plain => BASELINE_READER_VERSION,
-    }
+}
+
+pub(crate) fn read_by_an_older_reader(
+    read_by: Option<i64>,
+    source_kind: &str,
+    path: &Path,
+) -> bool {
+    read_by.unwrap_or(BASELINE_READER_VERSION) < reader_version(source_kind, path)
 }
 
 pub(super) fn chunk_text(path: &Path, text: &str) -> Vec<ChunkDraft> {
