@@ -955,9 +955,9 @@ fn target_view(
                         .filter(|item| **item != task)
                         .map(|item| json!({"item": item, "title": map.title(item)}))
                         .collect::<Vec<_>>();
-                    (!carries.is_empty()).then(|| {
-                        json!({"task": task, "title": map.title(&task), "carries": carries})
-                    })
+                    (!carries.is_empty()).then(
+                        || json!({"task": task, "title": map.title(&task), "carries": carries}),
+                    )
                 })
                 .collect::<Vec<_>>()
         );

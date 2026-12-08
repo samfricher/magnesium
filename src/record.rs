@@ -74,7 +74,11 @@ pub(crate) fn sure_later(workspace: &Workspace) -> Value {
         .unwrap_or(Value::Null)
 }
 
-pub(crate) fn carrying(workspace: &Workspace, target: &str, now_ms: i64) -> Vec<(String, Vec<String>)> {
+pub(crate) fn carrying(
+    workspace: &Workspace,
+    target: &str,
+    now_ms: i64,
+) -> Vec<(String, Vec<String>)> {
     let Ok(Some(found)) = schedule_value(workspace, Some(target), now_ms) else {
         return Vec::new();
     };

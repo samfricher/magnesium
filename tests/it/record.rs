@@ -2303,8 +2303,20 @@ fn the_map_page_names_the_planned_task_that_carries_ideas_due_today() {
     assert_eq!(map_page(&e)["carrying"], json!([]));
     let yesterday = clock::study_days_ago(1);
     missed_before(&e, 1, "outline.ceiling", "said demand falls", yesterday);
-    missed_before(&e, 2, "outline.surplus", "gave the producer's side", yesterday);
-    missed_before(&e, 3, "outline.midpoint", "divided by the old price", yesterday);
+    missed_before(
+        &e,
+        2,
+        "outline.surplus",
+        "gave the producer's side",
+        yesterday,
+    );
+    missed_before(
+        &e,
+        3,
+        "outline.midpoint",
+        "divided by the old price",
+        yesterday,
+    );
     let page = map_page(&e);
     assert_eq!(
         page["carrying"],

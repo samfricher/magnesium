@@ -3083,9 +3083,7 @@ fn seven_is_the_first_count_from_which_chance_seldom_makes_a_sound_sure_look_lik
         .unwrap()
         .1;
     let rare = |asked: u64| half_or_fewer_hold(asked, sure) < 0.05;
-    let first = (1..=60u64)
-        .find(|from| (*from..=60).all(rare))
-        .unwrap();
+    let first = (1..=60u64).find(|from| (*from..=60).all(rare)).unwrap();
     assert_eq!(first, super::evidence::LATER_CHECKS_FOR_A_SENTENCE);
     assert!(!rare(6), "{}", half_or_fewer_hold(6, sure));
 }
