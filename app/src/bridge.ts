@@ -60,7 +60,7 @@ async function tauriCore(): Promise<Core> {
     shareFile: (path, folder, at) => invoke("share_file", { folder, path, ...at }),
     openSession: (resume, where) =>
       invoke("open_session", { resume, folder: where?.folder ?? null, session: where?.session ?? null, title: where?.title ?? null }),
-    send: (text, intent) => invoke("send", { text, intent: intent ?? null }),
+    send: (text, intent, signals) => invoke("send", { text, intent: intent ?? null, signals: signals ?? null }),
     sendNewLesson: (goal) => invoke("send_new_lesson", { goal }),
     sendShown: (shown, sent) => invoke("send_shown", { shown, sent }),
     interrupt: () => invoke("interrupt"),

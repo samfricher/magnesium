@@ -12,19 +12,24 @@ registerHooks({
   },
 });
 
-const { disputeWords, withoutDispute, splitConfidence } = await import("../src/lesson.ts");
+const { disputeWords, writtenBefore, asShown } = await import("../src/lesson.ts");
 const { markWords } = await import("../src/words.ts");
 
-const sent = disputeWords({ id: "a7:variance-definition", label: "the definition of variance" });
-assert.equal(sent, "I think this mark is wrong: the definition of variance.\n\nMark disputed: a7:variance-definition");
-assert.equal(withoutDispute(sent), "I think this mark is wrong: the definition of variance.");
-assert.equal(disputeWords({ id: "a7:x", label: " " }), "I think this mark is wrong.\n\nMark disputed: a7:x");
+assert.equal(disputeWords({ label: "the definition of variance" }), "I think this mark is wrong: the definition of variance.", "the mark's id travels beside the words, not in them");
+assert.equal(disputeWords({ label: " " }), "I think this mark is wrong.");
 
 const typed = "I wrote Mark disputed: in my notes, is that a word?";
-assert.equal(withoutDispute(typed), typed, "the learner's own words are left alone");
-
-const both = "x = 2\n\nConfidence: sure\n\nMark disputed: a1:b";
-assert.deepEqual(splitConfidence(withoutDispute(both)), { text: "x = 2", confidence: "Sure" });
+assert.deepEqual(asShown({ learner: typed, signals: {} }), { text: typed, signals: {} }, "the learner's own words are left alone");
+assert.deepEqual(
+  asShown({ learner: "x = 2\n\nConfidence: sure\n\nMark disputed: a1:b", signals: { dispute: "a9:z" } }),
+  { text: "x = 2\n\nConfidence: sure\n\nMark disputed: a1:b", signals: { dispute: "a9:z" } },
+  "a turn that carries its fields is never read for lines",
+);
+assert.deepEqual(
+  writtenBefore("x = 2\n\nConfidence: sure\n\nMark disputed: a1:b"),
+  { text: "x = 2", signals: { confidence: "sure", dispute: "a1:b" } },
+  "a turn saved before the fields existed is still read as it was written",
+);
 
 const mark = { id: "a1:b", at: "", label: "b", mark: "right", help: "none", cold: true, paper: null };
 assert.equal(markWords(mark), "Marked right, on your own.");

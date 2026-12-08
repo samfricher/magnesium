@@ -71,7 +71,7 @@ fn what_the_window_says_of_progress_is_read_from_the_record_and_never_from_the_o
         &dir,
         "digest",
         &json!({
-            "active": true, "window_features": 4, "study_folder": folder,
+            "active": true, "window_features": 5, "study_folder": folder,
             "plans": [{"target": "exam", "title": "Exam", "date": null, "days_left": 9, "path": "Study/exam/plan.md",
                 "redos_due": 2, "first_due": {"paper": "Mock A", "question": "3"}, "gap_log_from": "record"}],
             "record": {"sessions": []},

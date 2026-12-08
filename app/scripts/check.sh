@@ -25,6 +25,8 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-quote.mjs
   node scripts/test-dispute.mjs
   node scripts/test-answer.mjs
+  node scripts/test-blocks.mjs
+  node scripts/test-cite.mjs
   node scripts/test-prove.mjs
 fi
 if [ "$PART" != "--pages" ]; then

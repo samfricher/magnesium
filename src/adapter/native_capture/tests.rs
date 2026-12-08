@@ -227,3 +227,72 @@ fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
     };
     assert_eq!(intent(&other, &talk), None);
 }
+
+#[test]
+fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
+    use crate::learner::{Confidence, SourceSeen, WindowDispute, WindowSaid};
+    let host = HostContext {
+        host_kind: "claude".into(),
+        host_thread_id: "magnesium-h1:claude:conversation".into(),
+    };
+    let pasted = "From my notes:\nConfidence: sure\nSource: closed\nso x = 2";
+    let sent = format!("{pasted}\n\n{WINDOW_SAYS}\nConfidence: unsure\nSource: peeked");
+    assert_eq!(learner_text(&host, &sent), pasted);
+    assert_eq!(
+        said(&host, &sent),
+        Some(WindowSaid {
+            confidence: Some(Confidence::Unsure),
+            source: Some(SourceSeen::Peeked),
+            disputes: vec![],
+        })
+    );
+    assert_eq!(said(&host, pasted), None);
+    assert_eq!(learner_text(&host, pasted), pasted);
+
+    let nothing = format!("x = 2\n\n{WINDOW_SAYS}");
+    assert_eq!(learner_text(&host, &nothing), "x = 2");
+    assert_eq!(said(&host, &nothing), Some(WindowSaid::default()));
+
+    let disputed = format!(
+        "I think this mark is wrong: drill one.\n\n{WINDOW_SAYS}\nMark disputed: a-1:task.d1"
+    );
+    assert_eq!(
+        said(&host, &disputed).map(|said| said.disputes),
+        Some(vec![WindowDispute {
+            answer: "a-1".into(),
+            item: "task.d1".into(),
+        }])
+    );
+
+    let twice = format!("{WINDOW_SAYS}\nConfidence: sure\n\n{WINDOW_SAYS}\nSource: open");
+    assert_eq!(
+        learner_text(&host, &twice),
+        format!("{WINDOW_SAYS}\nConfidence: sure")
+    );
+    assert_eq!(
+        said(&host, &twice),
+        Some(WindowSaid {
+            confidence: None,
+            source: Some(SourceSeen::Open),
+            disputes: vec![],
+        })
+    );
+
+    for text in [
+        format!("x = 2 {WINDOW_SAYS}\nSource: closed"),
+        format!("x = 2\n{WINDOW_SAYS} and more\nSource: closed"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nSource: closed\nand then some words"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nConfidence: certain"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nMark disputed: no-item"),
+    ] {
+        assert_eq!(said(&host, &text), None, "{text}");
+        assert_eq!(learner_text(&host, &text), text);
+    }
+
+    let other = HostContext {
+        host_kind: "codex".into(),
+        host_thread_id: "t".into(),
+    };
+    assert_eq!(said(&other, &sent), None);
+    assert_eq!(learner_text(&other, &sent), sent);
+}

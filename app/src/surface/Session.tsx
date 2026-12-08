@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { asWritten, busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
@@ -9,7 +9,7 @@ import { coverage, hasTask, heldAnswerGoes, poses } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
-import type { AgentEvent, Answer, Core, Decision, Home, Mark, Plan, Setup, Turn as SavedTurn } from "../types";
+import type { AgentEvent, Answer, Core, Decision, Home, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
@@ -17,7 +17,7 @@ import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
 import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
-import type { DocHandle } from "./DocView";
+import type { Cited, DocHandle } from "./DocView";
 import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
@@ -130,7 +130,7 @@ export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: strin
   let open: string | null = null;
   saved.forEach((turn, at) => {
     const said = saids[at];
-    const lesson: LessonTurn = { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted, ...(said ? { said } : {}) };
+    const lesson: LessonTurn = { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted, ...(said ? { said } : {}), ...(turn.signals ? { signals: turn.signals } : {}) };
     if (said === "answer" && open) lesson.question = open;
     if (turn.noted && turn.posed && turn.task) lesson.posed = turn.task;
     if (owned[at].length > 0) lesson.marks = owned[at];
@@ -293,6 +293,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const docsKey = sessionDocsKey(folder, tab.session, tab.key);
   const [docs, setDocsState] = useState<Docs>(() => docsOf(docsKey));
   const [goTo, setGoTo] = useState(0);
+  const [cited, setCited] = useState<Cited | null>(null);
   const [picking, setPicking] = useState(false);
   useEffect(() => {
     if (!props.active) setPicking(false);
@@ -409,7 +410,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "turn_ended" && unanswered(before, event) && fromLine.current === before.learner && lineRef.current && !lineRef.current.holds()) {
       fromLine.current = null;
       dispatch({ type: "unsent" });
-      lineRef.current.write(asWritten(before.learner));
+      lineRef.current.write(before.learner);
     }
     if (event.type === "ready") {
       if (event.plugin_missing) void api.interrupt().catch(() => {});
@@ -532,7 +533,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return begun;
   };
 
-  const say = async (text: string, said?: Said, question?: string, at?: number) => {
+  const say = async (text: string, said?: Said, question?: string, at?: number, signals?: Signals) => {
     const { session, props } = now.current;
     if (at === undefined) withdrawHomeAnswer();
     setOtherCheck(null);
@@ -546,10 +547,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       }
       spot.follow();
       setFact(null);
-      dispatch({ type: "sent", shown: text, now: at ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}) });
+      dispatch({ type: "sent", shown: text, now: at ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}) });
       act();
       const intent = said === "answer" ? "answer" : said === "talk" ? "talk" : undefined;
-      await api.send(text, intent);
+      await api.send(text, intent, signals);
       if (fromHome) {
         sentHomeDraft(folder, fromHome.question, fromHome.words);
         if (fromHome === withdrawn.current) withdrawn.current = null;
@@ -568,20 +569,21 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     setRaised(false);
     fromLine.current = sending.text;
     const task = now.current.task?.text;
-    if (isHelp(sending.text)) void sayRef.current(sending.text, "help", task);
-    else if (sending.talk) void sayRef.current(sending.text, "talk");
-    else if (task !== undefined) void sayRef.current(sending.text, "answer", task);
-    else void sayRef.current(sending.text, taskMayBeOpen(now.current.session) ? undefined : "talk");
+    const { signals } = sending;
+    if (isHelp(sending.text)) void sayRef.current(sending.text, "help", task, undefined, signals);
+    else if (sending.talk) void sayRef.current(sending.text, "talk", undefined, undefined, signals);
+    else if (task !== undefined) void sayRef.current(sending.text, "answer", task, undefined, signals);
+    else void sayRef.current(sending.text, taskMayBeOpen(now.current.session) ? undefined : "talk", undefined, undefined, signals);
   }, [setRaised]);
   const startRef = useRef(start);
   startRef.current = start;
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const askHelp = useCallback((words: string) => void sayRef.current(words, "help"), []);
+  const askHelp = useCallback((words: string) => void sayRef.current(words, "help", undefined, undefined, {}), []);
   const dispute = useCallback((mark: Mark) => {
     if (isBusyNow(now.current.session)) return;
-    void sayRef.current(disputeWords(mark), "talk");
+    void sayRef.current(disputeWords(mark), "talk", undefined, undefined, { dispute: mark.id });
   }, []);
 
   const stop = async () => {
@@ -965,7 +967,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { words, ms } = held;
     setHomeAnswer({ ...held, sending: true });
     fromLine.current = words;
-    void sayRef.current(goes === "answer" ? `${words}\n\nSource: closed` : words, goes === "answer" ? "answer" : undefined, task?.text, ms).then(() => {
+    void sayRef.current(words, goes === "answer" ? "answer" : undefined, task?.text, ms, goes === "answer" ? { source: "closed" } : {}).then(() => {
       if (!now.current.session.earlier.some((turn) => turn.ms === ms) && now.current.session.live?.since !== ms) {
         setHomeAnswer(null);
         lineRef.current?.write(words);
@@ -1330,6 +1332,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       void api.source(source.path, folder).then(
         () => {
           setDocs(withOpened(docsNow.current, source.path, source.page));
+          setCited(source.find ? { path: source.path, text: source.find } : null);
           setGoTo((n) => n + 1);
           now.current.props.onShowPanel();
         },
@@ -1580,6 +1583,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           docs={docs}
           folder={folder}
           goTo={goTo}
+          find={cited}
           width={props.panelWidth}
           expanded={docs.expanded}
           onDocs={setDocs}
