@@ -648,13 +648,34 @@ fn catch_up_indexes_a_web_page_whose_heading_mixes_an_ampersand_and_curly_quotes
     assert_eq!(title, "& “Quoted” — text");
 }
 
+fn row_state(index: &Path, display_path: &str) -> Option<(String, String, Option<String>)> {
+    Connection::open(index)
+        .expect("open source index")
+        .query_row(
+            "SELECT index_status, coalesce(exclusion_reason, ''), last_error
+             FROM source_manifest WHERE display_path = ?1 AND present = 1",
+            [display_path],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .ok()
+}
+
+fn listed(index: &Path, kind: &str) -> Vec<String> {
+    crate::retrieval::folder_files(index)
+        .expect("read the folder report")
+        .unreadable
+        .into_iter()
+        .filter(|group| group.kind == kind)
+        .flat_map(|group| group.examples)
+        .collect()
+}
+
 #[test]
-fn catch_up_does_not_retry_an_unchanged_pdf_that_timed_out() {
-    let fixture = Fixture::new("catch-up-timeout");
+fn a_pdf_that_times_out_is_failed_with_its_reason_and_not_read_again_until_it_changes() {
+    let fixture = Fixture::new("timeout-failed");
     fixture.write("a-slow.pdf", &pdf_fixture());
     fixture.write("b-lesson.md", b"lesson\n");
     finish_metadata_scan(&fixture, budget(8));
-    let mut skipped = Skipped::new();
     let attempts = std::cell::Cell::new(0);
     let times_out = |root: &Path, index: &Path, relative: &Path, token: &OperationCancellation| {
         if relative != Path::new("a-slow.pdf") {
@@ -667,27 +688,49 @@ fn catch_up_does_not_retry_an_unchanged_pdf_that_timed_out() {
         .map(drop)
     };
 
-    for run in 1..=2 {
+    let mut seen = Vec::new();
+    for process in 1..=2 {
         catch_up_with(
             &fixture.root,
             &OperationCancellation::none(),
-            &mut skipped,
+            &mut Skipped::new(),
             false,
             times_out,
         )
-        .unwrap_or_else(|error| panic!("run {run}: {error}"));
-        assert_eq!(
+        .unwrap_or_else(|error| panic!("process {process}: {error}"));
+        let waiting_for_a_search =
+            super::super::manifest::pending_source_paths(&fixture.index(), Path::new(""), &[], 32)
+                .expect("list waiting files");
+        seen.push((
+            process,
             source_status(&fixture.index(), "b-lesson.md"),
-            "indexed",
-            "run {run}"
-        );
-        assert_eq!(
             source_status(&fixture.index(), "a-slow.pdf"),
-            "pending",
-            "run {run}"
-        );
-        assert_eq!(attempts.get(), 1, "run {run} retried the unchanged PDF");
+            attempts.get(),
+            waiting_for_a_search.len(),
+        ));
     }
+    assert_eq!(
+        seen,
+        [
+            (1, "indexed".to_owned(), "failed".to_owned(), 1, 0),
+            (2, "indexed".to_owned(), "failed".to_owned(), 1, 0),
+        ],
+        "(process, lesson, slow PDF, reads of the slow PDF, files a search would read)"
+    );
+    let (_, _, reason) = row_state(&fixture.index(), "a-slow.pdf").unwrap();
+    assert!(
+        reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("5-second deadline")),
+        "{reason:?}"
+    );
+    assert_eq!(listed(&fixture.index(), "failed"), ["a-slow.pdf"]);
+    assert_eq!(
+        crate::retrieval::folder_files(&fixture.index())
+            .unwrap()
+            .waiting,
+        0
+    );
 
     let mut changed = pdf_fixture();
     changed.extend_from_slice(b"\n% revised\n");
@@ -703,7 +746,7 @@ fn catch_up_does_not_retry_an_unchanged_pdf_that_timed_out() {
     catch_up(
         &fixture.root,
         &OperationCancellation::none(),
-        &mut skipped,
+        &mut Skipped::new(),
         false,
     )
     .expect("catch up");

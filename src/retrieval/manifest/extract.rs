@@ -178,11 +178,9 @@ pub(crate) fn extract_source_with_hooks(
     });
     let (outcome, converter) = match extracted {
         Ok(extracted) => extracted,
-        Err(
-            error @ (ManifestError::Cancelled
-            | ManifestError::BudgetExhausted
-            | ManifestError::PdfTimeout),
-        ) => return Err(error),
+        Err(error @ (ManifestError::Cancelled | ManifestError::BudgetExhausted)) => {
+            return Err(error);
+        }
         Err(error) => {
             let diagnostic = error.to_string().chars().take(240).collect();
             let published = publish_extraction(
