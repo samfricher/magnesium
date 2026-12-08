@@ -17,6 +17,7 @@ export type LessonTurn = Omit<Turn, "posed"> & {
   posed?: string;
   question?: string;
   closing?: string[];
+  held?: string;
 };
 
 export type Live = {
@@ -37,6 +38,7 @@ export type Live = {
   question?: string;
   closing?: string[];
   step?: StepBegun;
+  held?: string;
 };
 
 export type Notice = { kind: NoticeKind; text: string };
@@ -66,7 +68,7 @@ export type Action =
   | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
   | { type: "reopened" }
   | { type: "released" }
-  | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals }
+  | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals; held?: string }
   | { type: "planned"; change: PlanDiff }
   | { type: "picked"; shown: string; now: number }
   | { type: "event"; event: AgentEvent }
@@ -111,6 +113,7 @@ function asTurn(live: Live): LessonTurn | null {
     ...(live.question ? { question: live.question } : {}),
     ...(live.closing ? { closing: live.closing } : {}),
     ...(live.step ? { step: live.step } : {}),
+    ...(live.held ? { held: live.held } : {}),
   };
 }
 
@@ -276,6 +279,7 @@ export function reduce(state: SessionState, action: Action): SessionState {
           ...(action.said ? { said: action.said } : {}),
           ...(action.signals ? { signals: action.signals } : {}),
           ...(action.question ? { question: action.question } : {}),
+          ...(action.held ? { held: action.held } : {}),
         },
         cards: [],
         notices: state.notices.filter((n) => !aboutTheTurn(n)),

@@ -1,6 +1,7 @@
 import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
+import { CHECKS_WORDS } from "./lesson";
 import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
@@ -14,7 +15,9 @@ const GOAL = "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot";
 const paperB: Paper = { target: "midterm-1", name: "Paper B", path: "Study/midterm-1/papers/Paper B.pdf", minutes: 50, sat: false };
 const paperA: Paper = { target: "midterm-1", name: "Paper A", path: "Study/midterm-1/papers/Paper A.pdf", minutes: 50, sat: true };
 
-const week = has("s5-week", "s5-week-next");
+const week = has("s5-week", "s5-week-next", "s5-week-check");
+const posesHomeCheck = has("s5-week-check");
+const HOME_CHECK = "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?";
 const firstOpen = has("s1-cold-first");
 let signedIn = !has("setup-signed-out");
 let payment: Payment = "plan";
@@ -119,7 +122,7 @@ const VMAX_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM. What
 const KM_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM, so $V_{max} = 4$ µM/s, and its slope is $0.5$ s. What is $K_m$?";
 const CHECK_TASK = "A line meets the y-axis at $0.2$ s/µM. What is $V_{max}$?";
 const NEXT_TASK = "A Lineweaver-Burk line meets the y-axis at $0.5$ s/µM. What is its $V_{max}$?";
-const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK];
+const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK, HOME_CHECK];
 
 const OPENING =
   "You had the reciprocal form last time:\n\n$$\\frac{1}{v} = \\frac{K_m}{V_{max}}\\cdot\\frac{1}{[S]} + \\frac{1}{V_{max}}$$\n\n" +
@@ -181,7 +184,7 @@ function home(folder: string | null = open): Home {
     opening: week ? { checks: 1 } : null,
     first_due: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7) } : null,
     pace_minutes: week ? 4 : null,
-    first_check: week ? "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?" : null,
+    first_check: week ? HOME_CHECK : null,
     can_count_today: week ? 2 : 0,
     papers: [paperB, paperA],
     can_resume: true,
@@ -554,6 +557,7 @@ export function demoCore(): Core {
     },
     sendNewLesson: async (goal) => {
       if (/^(I'm back|No checks|Let's work on)/.test(goal)) void reply(week ? WEEK_OPENING : OPENING);
+      else if (posesHomeCheck && goal === CHECKS_WORDS) void reply(`Quick check 1: ${HOME_CHECK}`, undefined, false, 24);
       else void respond(goal, "talk");
     },
     sendShown: async (shown) => {
