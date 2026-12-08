@@ -109,6 +109,7 @@ impl Bench {
                 "#!/bin/sh\nexport HOME='{home}'\nexport XDG_CONFIG_HOME='{home}/.config'\nexport XDG_DATA_HOME='{home}/.local/share'\nexport XDG_CACHE_HOME='{home}/.cache'\n\
                  if [ \"$1 $2 $3\" = \"_internal hook user-prompt-submit\" ] && [ -e '{flags}/fail-prompt-hook' ]; then cat >/dev/null; exit 0; fi\n\
                  if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/hang' ]; then HANG_FLAG='{flags}/hang' exec python3 '{proxy}' '{bin}' \"$@\"; fi\n\
+                 if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/no-restart' ]; then exit 1; fi\n\
                  if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/slow' ]; then DELAY_EACH=\"$(cat '{flags}/slow')\" exec python3 '{proxy}' '{bin}' \"$@\"; fi\n\
                  exec '{bin}' \"$@\"\n",
                 bin = runtime_binary().display(),
@@ -670,6 +671,41 @@ fn a_hung_tool_server_is_replaced_and_a_turn_whose_outcome_was_unknown_is_kept_o
     let state = bench.states().pop().unwrap();
     assert!(state.contains("already recorded"), "{state}");
     assert_eq!(bench.turns().len(), 3);
+    manager.shut_down();
+}
+
+#[test]
+fn a_turn_whose_tool_server_hangs_and_cannot_be_restarted_is_told_as_unknown_and_never_rewritten() {
+    let bench = Bench::new(None, &[]);
+    fs::write(bench.flags.join("hang"), "").unwrap();
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    events.clear();
+    fs::write(bench.flags.join("no-restart"), "").unwrap();
+    manager.send("b = 5").unwrap();
+    assert!(ended_well(&events.turn_end()));
+    assert!(manager.wait_saved(Duration::from_secs(30)));
+    events.drain();
+    assert!(!bench.flags.join("hang").exists(), "the hang happened");
+    let notices = notices(&events);
+    assert_eq!(
+        notices,
+        [
+            "Your record did not answer in time, so your last message may not be marked. The lesson goes on."
+        ],
+        "{:#?}",
+        events.seen
+    );
+    let states = bench.states();
+    assert!(
+        states
+            .iter()
+            .all(|s| !s.contains("Write only the corrected turn block")),
+        "{states:#?}"
+    );
+    assert!(bench.turns().len() <= 2, "{:#?}", bench.turns());
     manager.shut_down();
 }
 
