@@ -6,7 +6,7 @@ KINDS = ("steps", "compare", "predict")
 OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 STEP = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
-BLANK = re.compile(r"^(\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])$")
+BLANK = re.compile(r"(?:^|(?<=\s))(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])(?=\s|\$|$)")
 CASE = re.compile(r"^\s*#{2,3}\s+(.*)$")
 
 
@@ -41,7 +41,8 @@ def steps_of(body: str) -> dict:
         item = STEP.match(line)
         if item:
             text = item.group(2).strip()
-            steps.append({"n": len(steps) + 1, "text": text, "blank": bool(BLANK.match(text))})
+            steps.append({"n": len(steps) + 1, "text": text, "blank": bool(BLANK.search(text)),
+                          "wanted": re.sub(r"\s+", " ", BLANK.sub("", text)).strip()})
         elif steps and line.strip():
             steps[-1]["text"] += "\n" + line.strip()
         elif not steps:

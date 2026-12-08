@@ -94,6 +94,7 @@ protocol_enum!(Delivery { Proposed => "proposed", Observed => "observed", Unknow
 protocol_enum!(MessageIntent { Talk => "talk" });
 protocol_enum!(FirstTry { Right => "right", Partly => "partly", Wrong => "wrong", Declined => "declined" });
 protocol_enum!(Confidence { Sure => "sure", Unsure => "unsure", Guess => "guess" });
+protocol_enum!(SourceSeen { Closed => "closed", Open => "open", Peeked => "peeked" });
 protocol_enum!(GoalStepStatus { Todo => "todo", Doing => "doing", Done => "done" });
 protocol_enum!(AttemptHelp { None => "none", Hint => "hint", Step => "step", Solution => "solution" });
 protocol_enum!(GapType { K => "K", S => "S", N => "N", A => "A", R => "R" });
@@ -820,6 +821,28 @@ pub struct EventMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub intent: Option<MessageIntent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub said: Option<WindowSaid>,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(
+    description = "Set by the host alone, from what the learner chose in the study window beside\ntheir words: how sure, whether the source was closed, and any mark they dispute.\nAbsent from the tool schema, and refused on a model-reported event."
+)]
+#[serde(deny_unknown_fields)]
+pub struct WindowSaid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSeen>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disputes: Vec<WindowDispute>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WindowDispute {
+    pub answer: String,
+    pub item: String,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

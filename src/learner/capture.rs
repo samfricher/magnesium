@@ -54,6 +54,12 @@ impl LearnerStore {
                         "metadata.intent is set by the host from how the learner sent the message; leave it out",
                     ));
                 }
+                if typed.said.is_some() && origin != "host_observed" {
+                    return Err(LearnerError::new(
+                        "invalid_variant",
+                        "metadata.said is set by the host from what the learner chose in the study window; leave it out",
+                    ));
+                }
                 if typed.origin.as_deref().is_some_and(|value| value != origin) {
                     return Err(LearnerError::new(
                         "invalid_variant",

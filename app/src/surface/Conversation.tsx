@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { isHelp, opening, splitAttached, splitConfidence, splitQuote, splitSource, withoutDispute, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { asShown, isHelp, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { useHangs } from "../hangs";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
@@ -151,11 +151,11 @@ function Learner({ turn, showQuestion, onDispute }: { turn: LessonTurn; showQues
   const text = turn.learner;
   if (text.trim() === "") return null;
   if (turn.said === "opening" || opening(text)) return null;
-  const quoted = splitQuote(text);
+  const shown = asShown(turn);
+  const quoted = splitQuote(shown.text);
   const attached = splitAttached(quoted.text);
-  const sourced = splitSource(withoutDispute(attached.text));
-  const { text: words, confidence } = splitConfidence(sourced.text);
-  const tag = [confidence?.toLowerCase(), sourced.source === "peeked" ? "looked back" : null].filter(Boolean).join(", ");
+  const words = attached.text;
+  const tag = [shown.signals.confidence, shown.signals.source === "peeked" ? "looked back" : null].filter(Boolean).join(", ");
   const marks = turn.marks ?? [];
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (

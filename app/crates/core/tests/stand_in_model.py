@@ -348,6 +348,14 @@ repairs_listed = []
 
 
 TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
+WINDOW_SAYS = "(Study window)"
+
+
+def with_the_windows_lines(text):
+    words, found, lines = text.rpartition("\n\n" + WINDOW_SAYS)
+    if not found or (lines and not lines.startswith("\n")):
+        return text
+    return words + ("\n" + lines if lines.strip() else "")
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 KNOWN = {
     STEPS_TASK: ("t-steps", ["t-test-for-a-mean"], "step_supplied"),
@@ -533,6 +541,8 @@ def reply_for(learner, state):
             note="The last check of the repair.",
             repair={"number": number, "done": "taught reading Km off the x intercept; three checks",
                     "next": {"question": "A plot crosses the x axis at −0.2: what is Km?", "key": "5"}}), False
+    if "NAMEDSTEP" in learner:
+        return STEPS_REPLY.replace("2. ?\n", "2. ? $t = $ ?\n") + block(task=STEPS_TASK), False
     if "STEPS" in learner:
         return STEPS_REPLY + block(task=STEPS_TASK), False
     if "COMPARE" in learner:
@@ -541,6 +551,9 @@ def reply_for(learner, state):
         return PREDICT_REPLY + block(task=PREDICT_TASK), False
     if "SLIDES" in learner:
         return ("Read [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) first.") + block(), False
+    if "CITEWORDS" in learner:
+        return ("The slides say it: [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3&q=a+larger+SE+(more+spread). "
+                "The page before has the formula: [Week 6 slides, p. 1](Study/materials/week6-slides.pdf#page=1&q=the+spread+of+x-bar).") + block(), False
     if "CITETASK" in learner:
         return ("Take [Midterm 2023, p. 3](Study/midterm-2/papers/Midterm%202023.pdf#page=3) as it is, and read "
                 "[Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) after. "
@@ -565,7 +578,7 @@ def reply_for(learner, state):
                      "The test statistic is the distance between them, counted in standard errors.")
         return "\n\n".join([paragraph] * 6 + ["What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?"]) + block(
             note="On to the test.", task="What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?",
-            steps=STATS_TEST), False
+            steps=STATS_TEST), (0.03 if "PACED" in learner else False)
     if "TEACH" in learner:
         return f"Let's start. {FIRST}" + block(note="Lesson start.", task=FIRST, steps=STEPS), False
     if ("BACK" in learner or learner.startswith("I'm back")) and "Quick check" not in learner:
@@ -676,7 +689,7 @@ def turn(content):
     just_posed[0] = None
     just_answered[0] = None
     asked_again = not learner and "Write only the corrected turn block" in state
-    reply, slow = reply_for(learner, state)
+    reply, slow = reply_for(with_the_windows_lines(learner), state)
     if not asked_again:
         if just_posed[0]:
             open_task[0] = just_posed[0]

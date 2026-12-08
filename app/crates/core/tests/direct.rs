@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent, NoticeKind};
+use mg_core::agent::{AgentEvent, Intent, NoticeKind, Signals, SourceSeen, Sureness};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::store::Engine;
@@ -760,7 +760,26 @@ fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
             .starts_with(mg_core::claude::TALK_LEAD),
         "the tutor is told it is talk: {sent}"
     );
+    assert!(
+        sent["learner"]
+            .as_str()
+            .unwrap()
+            .ends_with("why the minus sign?\n\n(Study window)"),
+        "words sent with nothing chosen still end with the window's line: {sent}"
+    );
     assert_eq!(bench.turns().last().unwrap().0, "talk");
+    assert_eq!(
+        manager.saved_turns().unwrap().last().unwrap().signals,
+        Some(Signals::default())
+    );
+
+    manager.send("/status\nConfidence: sure").unwrap();
+    done(&manager, &mut events);
+    let sent = bench.logged("message").pop().unwrap();
+    assert!(
+        !sent["learner"].as_str().unwrap().contains("(Study window)"),
+        "a command is sent as typed, so the window's line is not read as its arguments: {sent}"
+    );
     manager.shut_down();
 }
 
@@ -789,9 +808,13 @@ fn a_mark_the_tutor_corrects_after_a_dispute_reaches_the_page_again() {
     events.drain();
     events.clear();
     manager
-        .send_with(
-            &format!("I think this mark is wrong.\n\nMark disputed: {}", first.id),
+        .send_beside(
+            "I think this mark is wrong.",
             Some(Intent::Talk),
+            Some(Signals {
+                dispute: Some(first.id.clone()),
+                ..Signals::default()
+            }),
         )
         .unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
@@ -1146,9 +1169,13 @@ fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept
     events.drain();
     events.clear();
     manager
-        .send_with(
-            &format!("I think this mark is wrong.\n\nMark disputed: {}", first.id),
+        .send_beside(
+            "I think this mark is wrong.",
             Some(Intent::Talk),
+            Some(Signals {
+                dispute: Some(first.id.clone()),
+                ..Signals::default()
+            }),
         )
         .unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
@@ -1238,6 +1265,76 @@ fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept
     manager.shut_down();
 }
 
+#[test]
+fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_their_words() {
+    let pasted = "From my notes:\nConfidence: sure\nSource: closed\nso x^2+2x+1 CHOSEN";
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": ["expanding"],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"starts": pasted, "tutor": "Right.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [{"item": "expanding", "mark": "right"}]}]}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let chosen = Signals {
+        confidence: Some(Sureness::Unsure),
+        source: Some(SourceSeen::Peeked),
+        dispute: None,
+    };
+    manager
+        .send_beside(pasted, Some(Intent::Answer), Some(chosen.clone()))
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+
+    let (confidence, source): (Option<String>, Option<String>) = bench
+        .record()
+        .query_row("SELECT confidence, source FROM answers", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(
+        (confidence.as_deref(), source.as_deref()),
+        (Some("unsure"), Some("peeked")),
+        "the record holds what the learner chose, not the lines they pasted"
+    );
+    assert_eq!(
+        bench.learner_words().last().map(String::as_str),
+        Some(pasted),
+        "the record keeps the pasted lines as the learner's words, and none the window wrote"
+    );
+    let saved = manager.saved_turns().unwrap();
+    let last = saved.last().unwrap();
+    assert_eq!(last.learner, pasted);
+    assert_eq!(last.signals, Some(chosen));
+    let told = bench.logged("message");
+    assert!(
+        told.last().unwrap()["learner"]
+            .as_str()
+            .unwrap()
+            .ends_with("(Study window)\nConfidence: unsure\nSource: peeked"),
+        "the tutor is told what the learner chose: {told:#?}"
+    );
+    assert!(
+        manager
+            .send_beside(
+                "x",
+                Some(Intent::Talk),
+                Some(Signals {
+                    dispute: Some("no-item".into()),
+                    ..Signals::default()
+                })
+            )
+            .is_err(),
+        "a dispute that names no answer and item is refused before it is sent"
+    );
+    manager.shut_down();
+}
+
 fn scripted(steps: &Value) -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("script.json");
@@ -1259,17 +1356,17 @@ fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
 fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass_only_with_it_closed()
  {
     let goal = "Differentiate products";
-    let open = "sin(3x) + 3x cos(3x)\n\nSource: open";
-    let closed = "2x e^(2x) + 2x² e^(2x)\n\nSource: closed";
+    let open = "sin(3x) + 3x cos(3x)";
+    let closed = "2x e^(2x) + 2x² e^(2x)";
     let unsaid = "ln x + 1";
     let (_script, path) = scripted(&json!([
         {"learner": format!("/magnesium:learn {goal}"),
          "tutor": "The product rule: (uv)′ = u′v + uv′. Differentiate x·sin(3x).",
          "turn": {"message": "talk", "reply": {"explained": ["product-rule"],
                   "task": {"ref": "t-sine", "items": ["product-rule", "chain-rule"], "posed": "as_source"}}}},
-        {"learner": open, "tutor": "Right. Differentiate x²·e^(2x).",
+        {"learner": format!("{open}\n\nSource: open"), "tutor": "Right. Differentiate x²·e^(2x).",
          "turn": both_right("product-rule", "chain-rule", Some(("t-exponential", "exponential-rule")))},
-        {"learner": closed, "tutor": "Right. Differentiate x·ln x.",
+        {"learner": format!("{closed}\n\nSource: closed"), "tutor": "Right. Differentiate x·ln x.",
          "turn": both_right("product-rule", "exponential-rule", Some(("t-log", "log-rule")))},
         {"learner": unsaid, "tutor": "Right.", "turn": both_right("product-rule", "log-rule", None)},
     ]));
@@ -1278,8 +1375,18 @@ fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass
     manager.open_session(false).unwrap();
     manager.send_new_lesson(goal).unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    for words in [open, closed, unsaid] {
-        manager.send_with(words, Some(Intent::Answer)).unwrap();
+    for (words, source) in [
+        (open, Some(SourceSeen::Open)),
+        (closed, Some(SourceSeen::Closed)),
+        (unsaid, None),
+    ] {
+        let chosen = Signals {
+            source,
+            ..Signals::default()
+        };
+        manager
+            .send_beside(words, Some(Intent::Answer), Some(chosen))
+            .unwrap();
         assert!(ended_well(&done(&manager, &mut events)));
     }
     let conn = bench.record();

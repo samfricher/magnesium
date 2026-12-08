@@ -1,5 +1,5 @@
 import type { Actions } from "./App";
-import { asWritten, attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
+import { attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
 import { tinyPdf } from "./demoPdf";
 import { drawPage, openPdf } from "./pdf";
 import { hasTask, renderInline, renderMarkdown, renderPlain, setSourcesApart, withoutOpenMath } from "./render";
@@ -771,10 +771,55 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!signedIn) throw new Error("Sign in on the notice did not start Claude Code's sign-in");
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    await until("the reply to the answer sent again", () => idle() && asWritten(session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+    await until("the reply to the answer sent again", () => idle() && (session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
     const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: lessonLine().value };
     steps.sentAgain = sentAgain;
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
+
+    {
+      void actions.session()!.say("[Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1&q=words+on+page+two)", "talk");
+      const citing = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=words"]');
+      await until("the reply that cites words on a page", () => idle() && citing() !== null, 15_000);
+      const panel = () => document.querySelector<HTMLElement>('.session.in-front [data-role="side-panel"]');
+      const shownBefore = panel() !== null;
+      citing()!.click();
+      const shade = () => panel()?.querySelector<HTMLElement>('.doc-page[data-page="2"] .textLayer > .doc-cited') ?? null;
+      await until("the cited words lit up on the page that holds them", () => shade() !== null, 10_000);
+      await wait(300);
+      const words = Array.from(panel()!.querySelectorAll<HTMLElement>('.doc-page[data-page="2"] .textLayer span')).find((span) => (span.textContent ?? "").includes("words on page two"))!;
+      const lit = shade()!.getBoundingClientRect();
+      const line = words.getBoundingClientRect();
+      const frame = panel()!.querySelector<HTMLElement>('[data-role="doc-pages"]')!.getBoundingClientRect();
+      const cited = {
+        shades: panel()!.querySelectorAll(".doc-cited").length,
+        startsAfterTheFirstWord: lit.left > line.left + line.width * 0.2,
+        endsWithTheLine: Math.abs(lit.right - line.right) < 3,
+        onTheLine: lit.top >= line.top - 3 && lit.bottom <= line.bottom + 3,
+        inView: lit.top >= frame.top && lit.bottom <= frame.bottom,
+      };
+      steps.cited = cited;
+      if (cited.shades !== 1 || !cited.startsAfterTheFirstWord || !cited.endsWithTheLine || !cited.onTheLine || !cited.inView) throw new Error(`the words a link cites were not lit up where they are: ${JSON.stringify(cited)}`);
+      panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
+      await until("the cited document to close", () => (panel()?.querySelector(".doc-page") ?? null) === null, 3000);
+
+      void actions.session()!.say("[Week 1 notes](Study/materials/Week%201%20notes.md#q=the+spread+of+the+sample+mean)", "talk");
+      const citingNotes = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=the+spread"]');
+      await until("the reply that cites words in a text file", () => idle() && citingNotes() !== null, 15_000);
+      citingNotes()!.click();
+      const litUp = () => Array.from((CSS.highlights.get("doc-cited") ?? new Highlight()).values())[0] as Range | undefined;
+      await until("the cited words lit up in the text file", () => panel()?.querySelector(".doc-flow") != null && litUp() !== undefined, 10_000);
+      const flow = panel()!.querySelector<HTMLElement>(".doc-flow")!.getBoundingClientRect();
+      const litBox = litUp()!.getBoundingClientRect();
+      const citedText = { words: litUp()!.toString(), inView: litBox.height > 0 && litBox.top >= flow.top && litBox.bottom <= flow.bottom, scrolled: panel()!.querySelector<HTMLElement>(".doc-flow")!.scrollTop > 0 };
+      steps.citedText = citedText;
+      if (citedText.words !== "the spread of the sample mean") throw new Error(`the words cited in a text file were not the ones lit up: ${JSON.stringify(citedText)}`);
+      if (!citedText.inView || !citedText.scrolled) throw new Error(`the words cited in a text file were not brought into view: ${JSON.stringify(citedText)}`);
+      panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
+      await until("the cited text file to close", () => (panel()?.querySelector(".doc-flow") ?? null) === null, 3000);
+      if (CSS.highlights.has("doc-cited")) throw new Error("the shade of a closed text file was left behind");
+      if (!shownBefore && panel() !== null) document.querySelector<HTMLElement>('[data-drive="plan-toggle"]')?.click();
+      await until("the panel as it was before the cited page", () => (panel() !== null) === shownBefore, 3000);
+    }
 
     {
       const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;

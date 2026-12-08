@@ -250,6 +250,23 @@ pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
         .flatten()
 }
 
+pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {
+    let metadata: String = open_log(workspace)
+        .ok()?
+        .query_row(
+            "SELECT metadata_json FROM learning_events WHERE event_id = ?1",
+            [event],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    serde_json::from_str::<Option<crate::learner::EventMetadata>>(&metadata)
+        .ok()
+        .flatten()?
+        .said
+}
+
 fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
     let count = request.count.unwrap_or(8).clamp(1, 20) as i64;
     let conn = open_log(workspace)?;

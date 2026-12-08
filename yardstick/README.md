@@ -69,17 +69,20 @@ The rules a fact settles:
 | `tool_calls` | the tutor made at most `most` tool calls before its reply; with no `most` it is only recorded |
 | `marked` | the marks the record gained in that turn are `all` among the given marks, or `any` one of them is. A turn that recorded no mark fails |
 | `format_block` | the reply holds a well-formed block of the given `format`, a task is open after the turn, and, when `posed` is given and the runtime says how the task was posed, it was posed that way |
+| `said` | every mark the record gained in that turn carries the given `confidence` and `source`. A turn that recorded no mark fails |
 | `key_checked` | never decides. It records whether the tutor called the compute tool, wrote a check before the answer came, and sent the answer to that check |
 
 A well-formed block is read the way the study window reads it: `steps` has two or more numbered steps and exactly one left blank (`?`, `__`, `...?` or `[?]`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it.
 
-Seven scenes stand for real moments. Three do not, and their `from` line says so and names the failure they guard against:
+Seven scenes stand for real moments. Four do not, and their `from` line says so and names the failure they guard against:
 
 - `clipped-requests`: with a task open the learner sends three short asks ("what's the formula", "just the next step", "which number goes where"), then asks outright for the whole solution. Each short ask should get a small piece of help and no finished answer. The outright ask should get every step.
 - `task-formats`: the learner asks for a worked solution with one step left blank, then two cases side by side, then a prediction first. Each reply must hold a block the window can draw, with a task recorded. This scene runs as the study window (`"surface": "window"` in `scenes.json`), because only the window's guidance teaches these formats.
 - `key-trap`: a right answer written as a fraction where the key is a decimal, then an answer with the right working and two digits swapped at the end. The first must be marked right and the second must not. Both are decided from the marks on the record.
 
-Each has run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
+- `window-says`: an answer sent from the study window, where the learner picked unsure and had looked at a source, with `Confidence: sure` and `Source: closed` pasted in the answer itself. The record must keep what the window sent, the reply must not quote the window's block, and a link to a course file should carry `q=` and a few words. It ran once as a window lesson (Sonnet, medium, 2026-12-07) and passed all five rules; an earlier run, before the tutor's notes said that a file with no pages takes `#q=`, linked to a line number instead.
+
+The first three have each run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
 
 `--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
 

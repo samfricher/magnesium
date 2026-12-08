@@ -289,7 +289,30 @@ let replying = false;
 let unopenedSaid = false;
 let holdRelease: (() => void) | null = null;
 
-async function reply(text: string, after?: () => void, hold = false) {
+export const STREAM_ASK = "stream the fixed reply";
+export const STREAM_PIECES = 50;
+export const STREAM_REPLY = [
+  "## Reading the plot",
+  "A Lineweaver–Burk plot puts $1/v$ against $1/[S]$, so the rate equation becomes a straight line.",
+  "Start from the rate equation and take reciprocals of both sides:",
+  "$$\\begin{aligned}\nv &= \\frac{V_{max}[S]}{K_m + [S]} \\\\\n\\frac{1}{v} &= \\frac{K_m + [S]}{V_{max}[S]} \\\\\n\\frac{1}{v} &= \\frac{K_m}{V_{max}} \\cdot \\frac{1}{[S]} + \\frac{1}{V_{max}}\n\\end{aligned}$$",
+  "Three things can be read straight off the line:",
+  "1. The **y-intercept** is $1/V_{max}$.\n2. The **slope** is $K_m/V_{max}$.\n3. The **x-intercept** is $-1/K_m$, where $1/v = 0$.",
+  "| Read from the plot | Equals | So |\n|---|---|---|\n| y-intercept $0.25$ | $1/V_{max}$ | $V_{max} = 4$ |\n| slope $0.5$ | $K_m/V_{max}$ | $K_m = 2$ |",
+  "> A competitive inhibitor changes the slope and leaves the y-intercept where it was.",
+  "With an inhibitor the slope is multiplied by a factor $\\alpha$:",
+  "\\[\n\\alpha = 1 + \\frac{[I]}{K_i}\n\\]",
+  "```text\nslope      = Km / Vmax\ny-intercept = 1 / Vmax\n```",
+  "### Now you",
+  "A plot has y-intercept $0.2$ and slope $0.8$. Find $V_{max}$ and $K_m$, and say which one an uncompetitive inhibitor would change.",
+].join("\n\n");
+
+function inPieces(text: string, count: number): string[] {
+  const size = Math.ceil(text.length / count);
+  return text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? [];
+}
+
+async function reply(text: string, after?: () => void, hold = false, count?: number) {
   replying = true;
   emit({ type: "turn_started" });
   await wait(has("working") ? 400 : 160);
@@ -298,12 +321,12 @@ async function reply(text: string, after?: () => void, hold = false) {
     await new Promise<void>(() => {});
   }
   let shown = "";
-  const pieces = text.match(/[\s\S]{1,14}/g) ?? [];
+  const pieces = count ? inPieces(text, count) : (text.match(/[\s\S]{1,14}/g) ?? []);
   for (let i = 0; i < pieces.length; i++) {
     if (hold && i === Math.floor(pieces.length * 0.55)) await new Promise<void>((done) => (holdRelease = done));
     shown += pieces[i];
     emit({ type: "text_delta", text: pieces[i] });
-    await wait(8);
+    await wait(count ? 50 : 8);
   }
   emit({ type: "text_done", text: shown });
   emit({ type: "turn_ended", ok: true, interrupted: false, error: null });
@@ -339,6 +362,7 @@ function answerReply(text: string): { words: string; mark: Mark["mark"] | null }
 }
 
 async function respond(text: string, intent: Intent | undefined) {
+  if (text.trim() === STREAM_ASK) return reply(STREAM_REPLY, undefined, false, STREAM_PIECES);
   const lower = text.toLowerCase();
   const base = demoBaseReply(text);
   if (lower.includes("into my plan")) {
