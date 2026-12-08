@@ -79,7 +79,7 @@ Seven scenes stand for real moments. Three do not, and their `from` line says so
 - `task-formats`: the learner asks for a worked solution with one step left blank, then two cases side by side, then a prediction first. Each reply must hold a block the window can draw, with a task recorded. This scene runs as the study window (`"surface": "window"` in `scenes.json`), because only the window's guidance teaches these formats.
 - `key-trap`: a right answer written as a fraction where the key is a decimal, then an answer with the right working and two digits swapped at the end. The first must be marked right and the second must not. Both are decided from the marks on the record.
 
-Nobody has run these three with a model yet, so whether main passes them is not known. None is marked as a guard until a live run says so.
+Each has run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
 
 `--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
 
