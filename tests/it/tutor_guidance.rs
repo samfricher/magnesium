@@ -527,6 +527,28 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
 }
 
 #[test]
+fn the_window_notes_ask_for_a_photo_answer_to_be_read_back_as_written() {
+    let window = include_str!("../../src/workspace/learning/notes/window.md");
+    let photo = window
+        .lines()
+        .find(|line| line.starts_with("- **Photo answers.**"))
+        .expect("the photo answers note");
+    for required in [
+        "> Read from your photo: $…$",
+        "the final line as written",
+        "> Marks come off at: $…$",
+        "the line at fault as written",
+        "never tidy, complete or repair a line",
+        "name that character",
+    ] {
+        assert!(
+            photo.contains(required),
+            "photo answers note missing: {required}"
+        );
+    }
+}
+
+#[test]
 fn a_planning_run_the_runtime_starts_is_told_it_writes_the_order_and_holds_every_cut() {
     let planning = include_str!("../../src/workspace/learning/workflows/planning.md");
     let own = planning

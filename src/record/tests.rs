@@ -2933,3 +2933,157 @@ fn a_turn_that_names_an_item_across_two_lines_is_refused_before_it_is_written() 
     .unwrap();
     assert!(turn::checked(&kept).is_ok());
 }
+
+fn photo_answer(item: &str, mark: &str) -> Value {
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark, "note": "read the last line as 2.14", "error": "gap"}], "help": "none", "confidence": "sure"}]})
+}
+
+#[test]
+fn a_photo_the_tutor_misread_is_put_right_by_a_dispute_and_the_first_mark_stays_on_the_record() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    say(&mut conn, 2, task_only("a", "d2"), noon() + DAY);
+    let missed = say(
+        &mut conn,
+        3,
+        photo_answer("a", "wrong"),
+        noon() + DAY + MINUTE,
+    );
+    let answer = missed.answers[0].id.clone();
+    assert_eq!(marks_of(&conn, &answer, "a").1, "missed");
+    let before = super::evidence::errors(&conn, None);
+    assert_eq!(before["gaps"], 1, "{before}");
+    let from_window = turn::said_in(&format!(
+        "I think this mark is wrong: a.\n\n(Study window)\nMark disputed: {answer}:a"
+    ));
+    let request: TurnRequest = serde_json::from_value(json!({"message": "talk", "correct": [{"answer": answer, "item": "a", "mark": "right", "note": "the last line is 2.41; 2.14 is crossed out"}]})).unwrap();
+    let row = Row::New {
+        id: &crate::ids::TurnId::parse("t4").unwrap(),
+        target: Some("m".into()),
+        learner_event: Some("e4"),
+        reported: false,
+    };
+    let put_right = turn::write(
+        &mut conn,
+        "claude:lesson",
+        &turn::checked(&request).unwrap(),
+        row,
+        from_window,
+        noon() + DAY + 2 * MINUTE,
+    )
+    .unwrap();
+    assert_eq!(put_right.disputed.len(), 1);
+    assert_eq!(put_right.disputed[0].mark, "wrong");
+    assert_eq!(put_right.corrected[0].outcome.outcome, "pass");
+    assert_eq!(
+        marks_of(&conn, &answer, "a"),
+        ("right".to_owned(), "pass".to_owned())
+    );
+    let (first, disputes, corrections, first_note): (String, i64, i64, String) = conn
+        .query_row(
+            "SELECT (SELECT mark FROM answer_items WHERE item = 'a'),
+                    (SELECT count(*) FROM disputes),
+                    (SELECT count(*) FROM corrections),
+                    (SELECT text FROM notes WHERE item = 'a')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(first, "wrong");
+    assert_eq!((disputes, corrections), (1, 1));
+    assert_eq!(first_note, "read the last line as 2.14");
+    let after = super::evidence::errors(&conn, None);
+    assert_eq!(after["gaps"], 0, "{after}");
+    let sure = super::evidence::sureness(&conn);
+    assert_eq!(sure[0]["right"], 1, "{sure}");
+    let schedule = super::schedule::compute(&conn, None, noon() + DAY, noon() + DAY + 3 * MINUTE);
+    assert_eq!(schedule.items["a"].passes.len(), 1);
+}
+
+fn sure_then_later(conn: &mut Connection, count: usize, held: usize) {
+    let mut n = 0;
+    let mut turn = |conn: &mut Connection, request: Value, at: i64| {
+        n += 1;
+        say(conn, n, request, at);
+    };
+    for at in 0..count {
+        let item = format!("i{at}");
+        let minute = 3 * at as i64 * MINUTE;
+        turn(conn, task_only(&item, &format!("d{at}")), noon() + minute);
+        turn(
+            conn,
+            right_with(&item, json!({"confidence": "sure"})),
+            noon() + minute + MINUTE,
+        );
+        turn(
+            conn,
+            task_only(&item, &format!("l{at}")),
+            noon() + DAY + minute,
+        );
+        let later = if at < held {
+            right(&item)
+        } else {
+            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none"}]})
+        };
+        turn(conn, later, noon() + DAY + minute + MINUTE);
+    }
+}
+
+#[test]
+fn the_sure_sentence_waits_for_seven_sure_answers_asked_again_on_a_later_day() {
+    let mut few = store::in_memory().unwrap();
+    sure_then_later(&mut few, 6, 2);
+    assert_eq!(super::evidence::sureness(&few)[0]["asked_later"], 6);
+    assert!(super::evidence::sure_later(&super::evidence::sureness(&few)).is_none());
+    let mut enough = store::in_memory().unwrap();
+    sure_then_later(&mut enough, 7, 4);
+    assert_eq!(
+        super::evidence::sure_later(&super::evidence::sureness(&enough)),
+        Some(json!({"asked": 7, "held": 4}))
+    );
+    let mut same_day = store::in_memory().unwrap();
+    for at in 0..9 {
+        let item = format!("i{at}");
+        let minute = 3 * at * MINUTE;
+        say(
+            &mut same_day,
+            (2 * at + 1) as u32,
+            task_only(&item, &format!("d{at}")),
+            noon() + minute,
+        );
+        say(
+            &mut same_day,
+            (2 * at + 2) as u32,
+            right_with(&item, json!({"confidence": "sure"})),
+            noon() + minute + MINUTE,
+        );
+    }
+    assert!(
+        super::evidence::sure_later(&super::evidence::sureness(&same_day)).is_none(),
+        "nine sure answers, none asked again on a later day"
+    );
+}
+
+fn half_or_fewer_hold(asked: u64, each_holds: f64) -> f64 {
+    let choose = |n: u64, k: u64| (0..k).fold(1.0, |c, at| c * (n - at) as f64 / (at + 1) as f64);
+    (0..=asked / 2)
+        .map(|held| {
+            choose(asked, held)
+                * each_holds.powi(held as i32)
+                * (1.0 - each_holds).powi((asked - held) as i32)
+        })
+        .sum()
+}
+
+#[test]
+fn seven_is_the_first_count_from_which_chance_seldom_makes_a_sound_sure_look_like_a_coin() {
+    let sure = super::metrics::STATED
+        .iter()
+        .find(|(said, _)| *said == "sure")
+        .unwrap()
+        .1;
+    let rare = |asked: u64| half_or_fewer_hold(asked, sure) < 0.05;
+    let first = (1..=60u64).find(|from| (*from..=60).all(rare)).unwrap();
+    assert_eq!(first, super::evidence::LATER_CHECKS_FOR_A_SENTENCE);
+    assert!(!rare(6), "{}", half_or_fewer_hold(6, sure));
+}

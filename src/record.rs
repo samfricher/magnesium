@@ -66,6 +66,34 @@ pub(crate) fn sureness(workspace: &Workspace) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
+pub(crate) fn sure_later(sureness: &Value) -> Value {
+    evidence::sure_later(sureness).unwrap_or(Value::Null)
+}
+
+pub(crate) fn carrying(
+    workspace: &Workspace,
+    target: &str,
+    now_ms: i64,
+) -> Vec<(String, Vec<String>)> {
+    let Ok(Some(found)) = schedule_value(workspace, Some(target), now_ms) else {
+        return Vec::new();
+    };
+    found["sitting"]["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let task = row["task"].as_str()?.to_owned();
+            let carries = row["carries"]
+                .as_array()?
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect();
+            Some((task, carries))
+        })
+        .collect()
+}
+
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
     Workspace::discover(cwd)
         .map_err(|e| e.to_string())?

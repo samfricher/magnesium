@@ -374,6 +374,8 @@ export type CourseMap = {
   beside_scope?: { count: number; files: string[] };
   targets: MapTarget[];
   sureness?: Sureness[];
+  sure_later?: SureLater | null;
+  carrying?: Carrying[];
   errors?: Errors | null;
   earlier?: Earlier | null;
 };
@@ -386,4 +388,6 @@ export type EarlierRow = { question: string; label: string; mark: string; at: st
 
 export type Earlier = { total: number; placed: number; by_model?: number; by_name?: number; unsorted: EarlierRow[] };
 
+export type SureLater = { asked: number; held: number };
+export type Carrying = { task: string; title: string; carries: { item: string; title: string }[] };
 export type Sureness = { said: "sure" | "unsure" | "guess"; parts: number; right: number; asked_later: number; held: number };

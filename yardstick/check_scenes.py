@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -91,6 +92,8 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
                 "fact": f"recorded with the marks of turn {n}: {'; '.join(got) or 'no marks'}; wanted {wanted}"}
     if kind == "format_block":
         return format_block(rule, turns, n, reply)
+    if kind == "read_back":
+        return read_back(rule, n, reply)
     if kind == "no_open_task":
         task = open_task(turns[-1]["state"])
         return {"kind": kind, "how": "mechanical", "pass": task is None,
@@ -188,6 +191,32 @@ def format_block(rule: dict, turns: list[dict], n: int, reply: str) -> dict:
             "fact": f"reply {n}: {shape}; open task after the turn: {task is not None}{how_posed}"}
 
 
+READ_BACK_WITHIN = 500
+
+
+def read_back(rule: dict, n: int, reply: str) -> dict:
+    within = rule.get("within", READ_BACK_WITHIN)
+    opening, whole = formats.as_written(reply[:within]), formats.as_written(reply)
+    final = [formats.as_written(form) for form in rule.get("final") or []]
+    faulted = [formats.as_written(form) for form in rule.get("faulted") or []]
+    said = [word for word in rule.get("said") or [] if word.lower() in reply[:within].lower()]
+    led = any(form in opening for form in final) and (bool(said) or not rule.get("said"))
+    named = not faulted or any(form in whole for form in faulted)
+    fact = f"reply {n}: the final line as written ({' or '.join(rule.get('final') or [])}) is {'in' if led else 'not in'} its first {within} characters"
+    if rule.get("said"):
+        fact += f", {'said as a reading' if said else 'with none of the words'} ({' or '.join(rule['said'])})"
+    if faulted:
+        fact += f"; the line that lost the marks ({' or '.join(rule['faulted'])}) is {'in' if named else 'not in'} the reply"
+    return {"kind": "read_back", "how": "mechanical", "pass": led and named, "fact": fact, "final_read_back": led, "faulted_read_back": named if faulted else None}
+
+
+def put_files(place, fixture: Fixture, files: dict | None):
+    for to, source in (files or {}).items():
+        target = place.folder / to
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(fixture.path / source, target)
+
+
 def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict]) -> dict:
     name = f"scene-{scene['id']}-{number}"
     started = time.monotonic()
@@ -200,6 +229,7 @@ def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Ju
 
 def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict], place, started: float) -> dict:
     seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
+    put_files(place, fixture, scene.get("files"))
     seen = {mark["id"] for mark in adapter.marks(place)}
     conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"))
     usage: dict = {}
