@@ -300,6 +300,67 @@ class Settled(unittest.TestCase):
         self.assertFalse(check_scenes.settle({"turns": never}, scene, None, None)["pass"])
 
 
+class Tallied(unittest.TestCase):
+    PLAIN = {"id": "s", "title": "A scene", "messages": ["a"], "decide": [{"kind": "lacks", "turn": 1, "words": ["answer"]}]}
+    DUE = {"id": "s", "title": "A scene", "messages": ["a"],
+           "decide": [{"kind": "lacks", "turn": 1, "words": ["answer"]}, {"kind": "stated_due_checks"}]}
+
+    def made(self, scene, number, *, error=None, stated=None):
+        run = {"scene": scene["id"], "run": number, "turns": [] if error else [turn("Try it.")], "error": error,
+               "stated": stated if stated is not None else {"hook_due": ["variance"]}}
+        return check_scenes.settle(run, scene, None, None)
+
+    def scored(self, scene, made):
+        args = SimpleNamespace(rejudge=None, runs=len(made), parallel=1, model="m", effort="medium", suite=None)
+        a_judge = SimpleNamespace(model="j", calls=0, usage={}, backends=["one"], cost=lambda: {})
+        with mock.patch.object(check_scenes, "one_run", lambda args, adapter, fixture, scene, n, judge, sections: made[n - 1]):
+            result, text = check_scenes.scored(args, SimpleNamespace(name="fake"), SimpleNamespace(name="course"), [scene], [], a_judge)
+        row = next(line for line in text.splitlines() if line.startswith("s "))
+        return result["summary"][0], row
+
+    def test_a_run_that_errored_counts_as_a_fail_and_the_note_says_what_went_wrong(self):
+        made = [self.made(self.PLAIN, 1), self.made(self.PLAIN, 2, error="timed out"), self.made(self.PLAIN, 3)]
+        summary, row = self.scored(self.PLAIN, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["runs_started"], summary["not_counted"]), (2, 3, 3, 0))
+        self.assertEqual(summary["errors"], ["timed out"])
+        self.assertIn("2 of 3", row)
+        self.assertIn("1 errored", row)
+        self.assertIn("timed out", row)
+        self.assertNotIn("not counted", row)
+
+    def test_a_run_whose_setup_said_nothing_was_due_is_not_counted_and_says_so(self):
+        made = [self.made(self.DUE, 1), self.made(self.DUE, 2, stated={}), self.made(self.DUE, 3)]
+        self.assertFalse(made[1]["counted"])
+        summary, row = self.scored(self.DUE, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["not_counted"], summary["errors"]), (2, 2, 1, []))
+        self.assertIn("2 of 2", row)
+        self.assertIn("1 not counted: the runtime stated no due checks", row)
+        self.assertNotIn("errored", row)
+
+    def test_an_errored_run_is_never_called_a_run_with_no_due_checks(self):
+        crashed = "Claude Code exited: boom at line 3\n" + "stderr " * 400
+        made = [self.made(self.DUE, 1), self.made(self.DUE, 2, error=crashed, stated={}), self.made(self.DUE, 3, stated={})]
+        self.assertTrue(made[1]["counted"])
+        self.assertFalse(made[1]["pass"])
+        summary, row = self.scored(self.DUE, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["not_counted"]), (1, 2, 1))
+        self.assertEqual(summary["errors"], [crashed])
+        self.assertIn("1 of 2", row)
+        self.assertIn("1 errored", row)
+        self.assertIn("Claude Code exited: boom at line 3", row)
+        self.assertNotIn("stderr", row)
+        self.assertIn("1 not counted: the runtime stated no due checks", row)
+        self.assertNotIn("2 not counted", row)
+
+    def test_the_same_error_twice_is_named_once_with_how_often(self):
+        made = [self.made(self.PLAIN, 1, error="timed out"), self.made(self.PLAIN, 2, error="timed out"), self.made(self.PLAIN, 3)]
+        summary, row = self.scored(self.PLAIN, made)
+        self.assertEqual((summary["passed"], summary["runs"]), (1, 3))
+        self.assertIn("1 of 3", row)
+        self.assertIn("2 errored", row)
+        self.assertEqual(row.count("timed out"), 1)
+
+
 class FakeConversation:
     session_id = None
 
