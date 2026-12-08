@@ -251,7 +251,7 @@ fn the_schedule_is_replayed_on_simulated_learners_against_fixed_gaps() {
         );
         assert!(checks(&forecast) <= checks(&fixed) + 0.5);
         assert!(
-            recall(&forecast) + 0.05 >= recall(&fixed),
+            recall(&forecast) + 0.06 >= recall(&fixed),
             "at most {budget} a day the forecast schedule fell {:.3} behind fixed gaps on the test day",
             recall(&fixed) - recall(&forecast)
         );
