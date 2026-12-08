@@ -137,7 +137,7 @@ pub(crate) struct TurnRequest {
     pub(crate) answers_only: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "Learner choice on an item: set_aside (skip this sitting; due each sitting after until answered), cut (drop from this target, else the only test to come; keep holds), or back (restore to active checks)."
+        description = "Learner's choice: set_aside (skip this sitting; due each later sitting until answered), cut (drop from this target, else the only test to come; keep holds), or back (restore to active checks)."
     )]
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]
@@ -955,6 +955,76 @@ fn capture(
 pub(crate) struct Validation<'a> {
     pub(crate) items: Option<&'a std::collections::BTreeMap<String, String>>,
     pub(crate) targets: &'a [String],
+    pub(crate) kept: Option<&'a Kept>,
+}
+
+#[derive(Default)]
+pub(crate) struct Kept {
+    pub(crate) answered: BTreeSet<String>,
+    pub(crate) retired: BTreeSet<String>,
+    pub(crate) moves: super::state::Moves,
+}
+
+impl Kept {
+    pub(crate) fn read(conn: &Connection, view: Option<&crate::course_map::RecordView>) -> Self {
+        let answered = conn
+            .prepare("SELECT DISTINCT item FROM answer_items")
+            .and_then(|mut statement| {
+                statement
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<Result<BTreeSet<_>, _>>()
+            })
+            .unwrap_or_default();
+        Self {
+            answered,
+            retired: view.map(|v| v.retired.clone()).unwrap_or_default(),
+            moves: super::state::Moves::load(conn),
+        }
+    }
+
+    fn removed(&self, id: &str) -> bool {
+        self.moves.moved_to(id).is_none() && (self.retired.contains(id) || self.moves.gone(id))
+    }
+
+    fn answerable(&self, id: &str) -> bool {
+        self.moves.moved_to(id).is_some() || (!self.removed(id) && self.answered.contains(id))
+    }
+}
+
+pub(crate) fn moved_ids(
+    mut request: TurnRequest,
+    kept: &Kept,
+    on_map: Option<&std::collections::BTreeMap<String, String>>,
+) -> (TurnRequest, Vec<(String, String)>) {
+    let mut moved = Vec::new();
+    let mut rename = |id: &mut String| {
+        if on_map.is_some_and(|items| items.contains_key(id.as_str())) {
+            return;
+        }
+        if let Some(to) = kept.moves.moved_to(id) {
+            if !moved.iter().any(|(from, _)| from == id) {
+                moved.push((id.clone(), to.clone()));
+            }
+            *id = to;
+        }
+    };
+    for answer in &mut request.answers {
+        answer.items.iter_mut().for_each(|i| rename(&mut i.item));
+    }
+    if let Some(reply) = &mut request.reply {
+        reply.explained.iter_mut().flatten().for_each(&mut rename);
+        for list in [&mut reply.hinted, &mut reply.worked, &mut reply.read] {
+            list.iter_mut().for_each(&mut rename);
+        }
+        if let Some(task) = &mut reply.task {
+            task.items.iter_mut().for_each(&mut rename);
+        }
+    }
+    request.leave.iter_mut().for_each(|l| rename(&mut l.item));
+    for opening in &mut request.opening {
+        opening.items.iter_mut().for_each(&mut rename);
+    }
+    (request, moved)
 }
 
 const ANSWERS_AT_MOST: usize = 40;
@@ -997,18 +1067,29 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
     let Some(known) = valid.items.filter(|items| !items.is_empty()) else {
         return Ok(());
     };
-    let unknown = ids
+    let (removed, unknown): (Vec<&str>, Vec<&str>) = ids
         .iter()
         .map(|id| &**id)
         .filter(|id| !known.contains_key(*id))
-        .collect::<BTreeSet<_>>();
-    if unknown.is_empty() {
+        .filter(|id| !valid.kept.is_some_and(|kept| kept.answerable(id)))
+        .partition(|id| valid.kept.is_some_and(|kept| kept.removed(id)));
+    let mut why = Vec::new();
+    if !removed.is_empty() {
+        why.push(format!(
+            "turn: removed from the course map: {}. Its answers stay in the record, but it is no longer asked; use the map's item ids (course_map read).",
+            removed.join(", ")
+        ));
+    }
+    if !unknown.is_empty() {
+        why.push(format!(
+            "turn: not on the course map: {}. Use the map's item ids (course_map read), or add the item with course_map write first.",
+            unknown.join(", ")
+        ));
+    }
+    if why.is_empty() {
         return Ok(());
     }
-    Err(format!(
-        "turn: not on the course map: {}. Use the map's item ids (course_map read), or add the item with course_map write first.",
-        unknown.into_iter().collect::<Vec<_>>().join(", ")
-    ))
+    Err(why.join(" "))
 }
 
 pub(crate) struct Shaped<'a>(&'a TurnRequest);
@@ -1032,6 +1113,7 @@ pub(crate) fn checked(request: &TurnRequest) -> Result<Checked<'_>, String> {
     Shaped::of(request)?.on_the_map(&Validation {
         items: None,
         targets: &[],
+        kept: None,
     })
 }
 
@@ -2259,7 +2341,7 @@ pub(crate) fn commit(
     request: TurnRequest,
     now_ms: i64,
 ) -> Result<Value, String> {
-    let shaped = Shaped::of(&request)?;
+    Shaped::of(&request)?;
     if plan_only(&request) {
         return Ok(json!({"planning": planning(&request)}));
     }
@@ -2273,11 +2355,14 @@ pub(crate) fn commit(
         .as_ref()
         .map(|v| v.targets.iter().map(|t| t.slug.clone()).collect::<Vec<_>>())
         .unwrap_or_default();
+    let kept = Kept::read(&conn, view.as_ref());
     let valid = Validation {
         items: view.as_ref().map(|v| &v.items),
         targets: &targets,
+        kept: Some(&kept),
     };
-    let checked = shaped.on_the_map(&valid)?;
+    let (request, moved) = moved_ids(request, &kept, valid.items);
+    let checked = Shaped::of(&request)?.on_the_map(&valid)?;
     let own_ids = valid.items.is_none_or(|items| items.is_empty());
     let tests: Vec<MapTest> = view
         .as_ref()
@@ -2376,6 +2461,11 @@ pub(crate) fn commit(
             committed
         }
     };
+    for (from, to) in &moved {
+        committed.warnings.push(format!(
+            "{from} was moved on the course map into {to}, so this turn was recorded under {to}"
+        ));
+    }
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
             committed.warnings.push(format!(

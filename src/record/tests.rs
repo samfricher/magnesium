@@ -283,6 +283,7 @@ fn with_no_course_map_the_tutor_names_items_itself() {
             &turn::Validation {
                 items,
                 targets: &[],
+                kept: None,
             },
         )
     };
@@ -1359,6 +1360,7 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![tomorrow],
     };
     let now = nine + MINUTE + 120 * MINUTE;
@@ -1438,6 +1440,7 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -1617,6 +1620,7 @@ fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now:
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     });
     let slug = view.as_ref().map(|_| "m");
@@ -2171,6 +2175,7 @@ fn two_tests() -> crate::course_map::RecordView {
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![
             crate::course_map::RecordTarget {
                 slug: "near".into(),
@@ -2723,6 +2728,7 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);

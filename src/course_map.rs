@@ -280,7 +280,18 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
             history::keep_rollover(&tx, workspace.rollover().hour(), source.now_ms)?;
-            tx.commit().map_err(store::fail)?;
+            let removed = report
+                .removed
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
+            let ((), told) = crate::record::off_the_map(
+                &workspace,
+                &removed,
+                &report.moved,
+                source.now_ms,
+                || tx.commit().map_err(store::fail),
+            )?;
             let map = Map::load(&store.conn)?;
             let slugs = map
                 .targets
@@ -289,6 +300,28 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 .collect::<Vec<_>>();
             let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
+            if !told.is_empty() {
+                value["removed_with_answers"] = json!(
+                    told.iter()
+                        .map(|removal| {
+                            let mut row = json!({"id": removal.item, "answers": removal.answers});
+                            if let Some((_, title)) =
+                                report.removed.iter().find(|(id, _)| *id == removal.item)
+                            {
+                                row["title"] = json!(title);
+                            }
+                            match &removal.moved_to {
+                                Some(to) => row["moved_to"] = json!(to),
+                                None => row["left_the_schedule"] = json!(true),
+                            }
+                            row
+                        })
+                        .collect::<Vec<_>>()
+                );
+                value["removed_note"] = json!(
+                    "Their answers stay in the record. Those with moved_to now count for that item; the rest are no longer asked. If one was merged into or renamed as another item, write move_items: {\"<its id>\": \"<the item it became>\"}."
+                );
+            }
             let written = report.targets.iter().next();
             let evidence = evidence_for(&workspace, &store, &map, written.map(|slug| &**slug));
             if let Some(slug) = written {
@@ -1571,6 +1604,7 @@ pub(crate) struct RecordView {
     pub(crate) used_by: BTreeMap<String, Vec<String>>,
     pub(crate) confusable: BTreeMap<String, Vec<String>>,
     pub(crate) targets: Vec<RecordTarget>,
+    pub(crate) retired: BTreeSet<String>,
 }
 
 pub(crate) fn found_on_the_map(
@@ -1828,6 +1862,7 @@ fn view_of(map: &Map) -> RecordView {
         used_by: map.used_by.clone(),
         confusable: map.confusable.clone(),
         targets,
+        retired: map.retired.clone(),
     }
 }
 

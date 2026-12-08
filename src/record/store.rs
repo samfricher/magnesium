@@ -67,6 +67,20 @@ const FROM_5_TO_6: &str = r#"
 UPDATE meta SET value = '6' WHERE key = 'version';
 "#;
 
+const ITEM_MOVES: &str = r#"
+CREATE TABLE IF NOT EXISTS item_moves(
+  move_no INTEGER PRIMARY KEY,
+  item TEXT NOT NULL CHECK (length(trim(item)) > 0),
+  moved_to TEXT CHECK (moved_to IS NULL OR (length(trim(moved_to)) > 0 AND moved_to <> item)),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS item_moves_item ON item_moves(item, move_no);
+CREATE TRIGGER IF NOT EXISTS item_moves_kept BEFORE DELETE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'the record keeps every item move'); END;
+CREATE TRIGGER IF NOT EXISTS item_moves_written_once BEFORE UPDATE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'an item move is written once'); END;
+"#;
+
 const EARLIER_ANSWERS: &str = r#"
 CREATE TABLE IF NOT EXISTS earlier_answers(
   answer TEXT PRIMARY KEY CHECK (length(trim(answer)) > 0),
@@ -567,6 +581,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
     add_answer_ref(&conn)?;
     conn.execute_batch(CHECK_TABLES).map_err(fail)?;
+    conn.execute_batch(ITEM_MOVES).map_err(fail)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }
@@ -598,6 +613,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         if tx.prepare("SELECT guess FROM answers LIMIT 0").is_err() {
             tx.execute_batch(GUESS).map_err(fail)?;
         }
+        tx.execute_batch(ITEM_MOVES).map_err(fail)?;
         tx.execute_batch(FROM_5_TO_6).map_err(fail)?;
     }
     tx.commit().map_err(fail)

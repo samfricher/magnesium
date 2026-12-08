@@ -62,6 +62,74 @@ pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
     Some(adapt::read(&conn, None))
 }
 
+pub(crate) struct Removal {
+    pub(crate) item: String,
+    pub(crate) answers: usize,
+    pub(crate) moved_to: Option<String>,
+}
+
+pub(crate) fn off_the_map<T>(
+    workspace: &Workspace,
+    removed: &[String],
+    moved: &[(String, String)],
+    now_ms: i64,
+    then: impl FnOnce() -> Result<T, String>,
+) -> Result<(T, Vec<Removal>), String> {
+    if (removed.is_empty() && moved.is_empty())
+        || (moved.is_empty() && !store::path(workspace).is_file())
+    {
+        return Ok((then()?, Vec::new()));
+    }
+    let mut conn = store::open(workspace)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(store::fail)?;
+    let moves = state::Moves::load(&tx);
+    let mut answers: std::collections::BTreeMap<String, std::collections::BTreeSet<i64>> =
+        Default::default();
+    {
+        let mut statement = tx
+            .prepare("SELECT answer_no, item FROM answer_items")
+            .map_err(store::fail)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(store::fail)?;
+        for row in rows {
+            let (answer, item) = row.map_err(store::fail)?;
+            answers.entry(moves.home(&item)).or_default().insert(answer);
+        }
+    }
+    let mut ids: Vec<&String> = removed.iter().collect();
+    for (from, _) in moved {
+        if !ids.contains(&from) {
+            ids.push(from);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut told = Vec::new();
+    for id in ids {
+        let to = moved
+            .iter()
+            .find(|(from, _)| from == id)
+            .map(|(_, to)| to.clone());
+        let count = answers.get(id).map_or(0, std::collections::BTreeSet::len);
+        if to.is_some() || count > 0 {
+            rows.push((id.clone(), to.clone()));
+        }
+        if count > 0 {
+            told.push(Removal {
+                item: id.clone(),
+                answers: count,
+                moved_to: to,
+            });
+        }
+    }
+    state::write_moves(&tx, &rows, now_ms)?;
+    let value = then()?;
+    tx.commit().map_err(store::fail)?;
+    Ok((value, told))
+}
+
 pub(crate) fn sureness(workspace: &Workspace) -> Value {
     store::open_read(workspace)
         .ok()
@@ -565,6 +633,7 @@ pub(crate) fn answer_rows(
     let start = facts::sitting_start(&conn, now_ms);
     let plan = schedule::compute_in(&conn, view.as_ref(), target, start, now_ms);
     let pass_day = schedule::pass_day_of(&conn, now_ms);
+    let moves = state::Moves::load(&conn);
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
@@ -639,13 +708,14 @@ pub(crate) fn answer_rows(
         kept_day,
     ) in &found
     {
-        let pass = pass_day.get(&(*answer_no, item.clone())).copied();
+        let home = moves.home(item);
+        let pass = pass_day.get(&(*answer_no, home.clone())).copied();
         if pass.is_some() {
-            pass_rows.entry(item.clone()).or_default().push(rows.len());
+            pass_rows.entry(home.clone()).or_default().push(rows.len());
         }
         let title = view
             .as_ref()
-            .and_then(|v| v.items.get(item))
+            .and_then(|v| v.items.get(item).or_else(|| v.items.get(&home)))
             .cloned()
             .unwrap_or_else(|| item.clone());
         let on_test = kind == "test";

@@ -365,7 +365,12 @@ pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, Stri
     out
 }
 
-fn choices(conn: &Connection, slug: Option<&str>, now_ms: i64) -> BTreeMap<String, (String, i64)> {
+fn choices(
+    conn: &Connection,
+    moves: &super::state::Moves,
+    slug: Option<&str>,
+    now_ms: i64,
+) -> BTreeMap<String, (String, i64)> {
     let mut out = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(
         "SELECT item, target, choice, at_ms FROM choices WHERE at_ms <= ?1 ORDER BY choice_no",
@@ -384,7 +389,7 @@ fn choices(conn: &Connection, slug: Option<&str>, now_ms: i64) -> BTreeMap<Strin
         if choice == "cut" && target.as_deref() != slug {
             continue;
         }
-        out.insert(item, (choice, at));
+        out.insert(moves.home(&item), (choice, at));
     }
     out
 }
@@ -486,7 +491,8 @@ pub(crate) fn compute_in(
     let usual_minutes = pace(conn, now_ms).unwrap_or(NO_PACE_MINUTES);
     let own_minutes = item_paces(conn, now_ms);
     let shared = target.is_some_and(|t| t.shares.values().any(|share| *share > 0.0));
-    let chosen = choices(conn, target.map(|t| t.slug.as_str()), now_ms);
+    let moves = super::state::Moves::load(conn);
+    let chosen = choices(conn, &moves, target.map(|t| t.slug.as_str()), now_ms);
     let others: Vec<(&RecordTarget, NaiveDate)> = view
         .map(|v| v.targets.as_slice())
         .unwrap_or_default()
@@ -502,6 +508,10 @@ pub(crate) fn compute_in(
     let mut items = BTreeMap::new();
     let states = super::state::states(conn, now_ms);
     for (item, state) in &states {
+        let on_map = view.is_some_and(|v| v.items.contains_key(item));
+        if moves.gone(item) || (!on_map && view.is_some_and(|v| v.retired.contains(item))) {
+            continue;
+        }
         let item = item.clone();
         let passes = state.passes.clone();
         let anchor = state.anchor;
@@ -523,7 +533,6 @@ pub(crate) fn compute_in(
         let last_pass = passes.iter().map(|(d, _)| *d).max();
         let worked = last.as_ref().map_or(today, |l| l.day);
         let rest = worked + Duration::days(1);
-        let on_map = view.is_some_and(|v| v.items.contains_key(&item));
         let own = target
             .zip(test)
             .filter(|(t, _)| covers(t, &item, on_map, true));

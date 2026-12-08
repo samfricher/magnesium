@@ -72,7 +72,7 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "write: expected map revision from read.")]
     pub(crate) base_revision: Option<i64>,
     #[serde(default)]
-    #[schemars(description = "inventory: list files under this subfolder.")]
+    #[schemars(description = "inventory: list files under this folder.")]
     pub(crate) path_prefix: Option<String>,
     #[serde(default)]
     #[schemars(description = "add_files: files to register.")]
@@ -84,6 +84,9 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "write: item ids to delete.")]
     pub(crate) remove_items: Vec<String>,
     #[serde(default)]
+    #[schemars(description = "write: {removed id: new id}.")]
+    pub(crate) move_items: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
     #[schemars(description = "write: dependency links to add.")]
     pub(crate) links: Vec<LinkWrite>,
     #[serde(default)]
@@ -93,16 +96,16 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "write: target facts.")]
     pub(crate) facts: Option<TargetFacts>,
     #[serde(default)]
-    #[schemars(description = "write: scope rows (in order = instructor order).")]
+    #[schemars(description = "write: scope rows in instructor order.")]
     pub(crate) scope: Vec<ScopeWrite>,
     #[serde(default)]
-    #[schemars(description = "write: full ordered schedule (replaces existing).")]
+    #[schemars(description = "write: ordered schedule (replaces existing).")]
     pub(crate) blocks: Option<Vec<BlockWrite>>,
     #[serde(default)]
-    #[schemars(description = "write: mark schedule blocks finished.")]
+    #[schemars(description = "write: blocks finished.")]
     pub(crate) blocks_done: Vec<BlockDone>,
     #[serde(default)]
-    #[schemars(description = "write: carried ideas with carrier and reserve (replaces existing).")]
+    #[schemars(description = "write: carried ideas (replaces existing).")]
     pub(crate) carried: Option<Vec<CarryWrite>>,
     #[serde(default)]
     #[schemars(description = "write: past-test question traces.")]
@@ -114,7 +117,7 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "read: single item id.")]
     pub(crate) item: Option<String>,
     #[serde(default)]
-    #[schemars(description = "reach: candidate item ids (default: all sections/tasks in scope).")]
+    #[schemars(description = "reach: item ids (default: sections/tasks in scope).")]
     pub(crate) candidates: Vec<String>,
     #[serde(default)]
     #[schemars(description = "earlier: 1-based page of map items instead of answers.")]
@@ -140,7 +143,7 @@ pub(crate) struct FileAdd {
     #[schemars(description = "Path inside study folder.")]
     pub(crate) path: String,
     #[serde(default)]
-    #[schemars(description = "Short lowercase/digit/hyphen code prefix for item ids.")]
+    #[schemars(description = "Short code (a-z, 0-9, -) prefixing item ids.")]
     pub(crate) code: Option<String>,
 }
 
@@ -148,7 +151,7 @@ pub(crate) struct FileAdd {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ItemWrite {
     #[serde(default)]
-    #[schemars(description = "Existing item id to update; omit to create.")]
+    #[schemars(description = "Item id to update; omit to create.")]
     pub(crate) id: Option<String>,
     #[serde(default)]
     #[schemars(description = "File path or code.")]
@@ -162,7 +165,7 @@ pub(crate) struct ItemWrite {
     #[schemars(description = "Item title in the material's words.")]
     pub(crate) title: Option<String>,
     #[serde(default)]
-    #[schemars(description = "ID suffix (e.g., 6.63, q2); omit for auto number.")]
+    #[schemars(description = "ID suffix (e.g. 6.63, q2); omit to number.")]
     pub(crate) r#ref: Option<String>,
     #[serde(default)]
     #[schemars(description = "fact (recall), skill (method), or causal (mechanism/prediction).")]
@@ -171,7 +174,7 @@ pub(crate) struct ItemWrite {
     #[schemars(description = "One-line summary.")]
     pub(crate) note: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Question marks (this course's instructor tests only).")]
+    #[schemars(description = "Marks of a question (this instructor's tests only).")]
     pub(crate) marks: Option<f64>,
     #[serde(default)]
     pub(crate) anchor_start: Option<u32>,
@@ -207,10 +210,10 @@ pub(crate) struct TargetFacts {
     #[serde(default)]
     pub(crate) aids: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Learner-stated hours available (requires hours_said).")]
+    #[schemars(description = "Learner's stated hours (needs hours_said).")]
     pub(crate) hours: Option<f64>,
     #[serde(default)]
-    #[schemars(description = "Exact learner quote stating their available hours.")]
+    #[schemars(description = "The learner's exact words giving their hours.")]
     pub(crate) hours_said: Option<String>,
     #[serde(default)]
     pub(crate) goal: Option<String>,

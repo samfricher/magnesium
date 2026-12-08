@@ -39,6 +39,8 @@ pub(crate) struct Report {
     pub(crate) traces: usize,
     pub(crate) warnings: Vec<String>,
     pub(crate) targets: BTreeSet<TargetSlug>,
+    pub(crate) removed: Vec<(String, String)>,
+    pub(crate) moved: Vec<(String, String)>,
 }
 
 impl Report {
@@ -1562,6 +1564,37 @@ fn drop_missing_from_blocks(tx: &Transaction<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn move_item(
+    tx: &Transaction<'_>,
+    removed: &[(String, String)],
+    from: &str,
+    to: &str,
+) -> Result<(String, String), String> {
+    let from = from.trim().to_lowercase();
+    let to = to.trim().to_lowercase();
+    if item_exists(tx, &from)? {
+        return Err(format!(
+            "{from} is still on the map; name it in remove_items too, or move only an id removed from the map"
+        ));
+    }
+    let retired: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM retired WHERE id = ?1)",
+            [&from],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if !retired && !removed.iter().any(|(id, _)| *id == from) {
+        return Err(format!("{from} was never on the map"));
+    }
+    if !item_exists(tx, &to)? {
+        return Err(format!(
+            "{to} is not on the map after this write; move into an item that stays"
+        ));
+    }
+    Ok((from, to))
+}
+
 pub(crate) fn apply(
     tx: &Transaction<'_>,
     source: &Source<'_>,
@@ -1609,27 +1642,35 @@ pub(crate) fn apply(
             let mut statement = tx
                 .prepare(
                     "WITH RECURSIVE under(id) AS (SELECT ?1 UNION SELECT items.id FROM items JOIN under ON items.parent = under.id)
-                     SELECT id FROM under",
+                     SELECT under.id, items.title FROM under JOIN items ON items.id = under.id",
                 )
                 .map_err(fail)?;
             statement
-                .query_map([&id], |r| r.get::<_, String>(0))
+                .query_map([&id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
                 .map_err(fail)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(fail)?
         };
-        for removed in &gone {
+        for (removed, _) in &gone {
             tx.execute("DELETE FROM scope WHERE ref = ?1", [removed])
                 .map_err(fail)?;
             tx.execute("INSERT OR IGNORE INTO retired(id) VALUES (?1)", [removed])
                 .map_err(fail)?;
         }
-        report.items_removed += tx
-            .execute("DELETE FROM items WHERE id = ?1", [&id])
+        tx.execute("DELETE FROM items WHERE id = ?1", [&id])
             .map_err(fail)?;
+        report.items_removed += gone.len();
+        report.removed.extend(gone);
     }
     if !request.remove_items.is_empty() {
         drop_missing_from_blocks(tx)?;
+    }
+    for (from, to) in &request.move_items {
+        let moved = move_item(tx, &report.removed, from, to)
+            .map_err(|e| format!("move_items {from}: {e}"))?;
+        report.moved.push(moved);
     }
     for (n, write) in request.links.iter().enumerate() {
         link(tx, write, true, &mut report).map_err(|e| format!("links[{n}]: {e}"))?;

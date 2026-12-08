@@ -333,6 +333,105 @@ fn in_order(list: &mut Vec<Event>) {
     *list = kept;
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Moves(BTreeMap<String, Option<String>>);
+
+impl Moves {
+    pub(crate) fn load(conn: &Connection) -> Self {
+        let Ok(mut statement) =
+            conn.prepare("SELECT item, moved_to FROM item_moves ORDER BY move_no")
+        else {
+            return Self::default();
+        };
+        let rows = statement.query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        });
+        Self(rows.into_iter().flatten().flatten().collect())
+    }
+
+    fn walk(&self, id: &str) -> Result<String, String> {
+        let mut at = id.to_owned();
+        let mut seen = BTreeSet::new();
+        while let Some(Some(next)) = self.0.get(&at) {
+            if !seen.insert(at.clone()) {
+                return Err(at);
+            }
+            at = next.clone();
+        }
+        Ok(at)
+    }
+
+    pub(crate) fn home(&self, id: &str) -> String {
+        self.walk(id).unwrap_or_else(|_| id.to_owned())
+    }
+
+    pub(crate) fn gone(&self, id: &str) -> bool {
+        matches!(self.0.get(&self.home(id)), Some(None))
+    }
+
+    pub(crate) fn moved_to(&self, id: &str) -> Option<String> {
+        let home = self.home(id);
+        (home != id && !self.gone(id)).then_some(home)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn from(&self, home: &str) -> BTreeSet<String> {
+        let mut ids: BTreeSet<String> = self
+            .0
+            .keys()
+            .filter(|id| self.home(id) == home)
+            .cloned()
+            .collect();
+        ids.insert(home.to_owned());
+        ids
+    }
+}
+
+pub(crate) fn write_moves(
+    conn: &Connection,
+    rows: &[(String, Option<String>)],
+    at_ms: i64,
+) -> Result<(), String> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let mut moves = Moves::load(conn);
+    for (item, to) in rows {
+        if to.as_deref() == Some(item.as_str()) {
+            return Err(fail(format!("{item} cannot move into itself")));
+        }
+        moves.0.insert(item.clone(), to.clone());
+    }
+    for (item, _) in rows {
+        if let Err(at) = moves.walk(item) {
+            return Err(fail(format!(
+                "moving {item} would make a cycle of moves through {at}"
+            )));
+        }
+    }
+    for (item, to) in rows {
+        conn.execute(
+            "INSERT INTO item_moves(item, moved_to, at_ms) VALUES(?1, ?2, ?3)",
+            params![item, to, at_ms],
+        )
+        .map_err(fail)?;
+    }
+    rebuild_in(conn)
+}
+
+fn worst_first(list: &mut Vec<Event>) {
+    let rank = |kind: Kind| match kind {
+        Kind::Reset => 0,
+        Kind::Neutral => 1,
+        Kind::Pass => 2,
+    };
+    list.sort_by_key(|e| (e.answer, rank(e.kind)));
+    list.dedup_by_key(|e| e.answer);
+}
+
 pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
     let mut out: BTreeMap<String, Vec<Event>> = BTreeMap::new();
     let Ok(mut statement) = conn.prepare(&format!(
@@ -340,29 +439,45 @@ pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Eve
     )) else {
         return out;
     };
+    let moves = Moves::load(conn);
     let rows = statement.query_map([now_ms], raw);
     for (item, event) in rows.into_iter().flatten().flatten().filter_map(event) {
-        out.entry(item).or_default().push(event);
+        out.entry(moves.home(&item)).or_default().push(event);
     }
-    out.values_mut().for_each(|list| in_order(list));
+    for list in out.values_mut() {
+        if !moves.is_empty() {
+            worst_first(list);
+        }
+        in_order(list);
+    }
     out
 }
 
-fn events_of(conn: &Connection, item: &str) -> Result<Vec<Event>, String> {
+fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>, String> {
+    if moves.home(item) != item {
+        return Ok(Vec::new());
+    }
     let mut statement = conn
         .prepare(&format!(
             "{EVENTS} WHERE i.item = ?1 ORDER BY a.turn_no, a.answer_no"
         ))
         .map_err(fail)?;
-    let mut list: Vec<Event> = statement
-        .query_map([item], raw)
-        .map_err(fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(fail)?
-        .into_iter()
-        .filter_map(event)
-        .map(|(_, event)| event)
-        .collect();
+    let mut list: Vec<Event> = Vec::new();
+    for id in moves.from(item) {
+        list.extend(
+            statement
+                .query_map([&id], raw)
+                .map_err(fail)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(fail)?
+                .into_iter()
+                .filter_map(event)
+                .map(|(_, event)| event),
+        );
+    }
+    if !moves.is_empty() {
+        worst_first(&mut list);
+    }
     in_order(&mut list);
     Ok(list)
 }
@@ -500,6 +615,7 @@ fn log_mark(conn: &Connection) -> Result<String, String> {
         "SELECT (SELECT coalesce(max(answer_no), 0) FROM answers) || ':' ||
                 (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
                 (SELECT coalesce(max(correction_no), 0) FROM corrections) || ':' ||
+                (SELECT coalesce(max(move_no), 0) FROM item_moves) || ':' ||
                 coalesce((SELECT value FROM meta WHERE key = ?1), '')",
         [WEIGHTS_KEY],
         |r| r.get(0),
@@ -534,8 +650,13 @@ pub(crate) fn refresh(
         return Ok(());
     }
     let model = Model::load(conn);
-    for item in items {
-        put(conn, item, &events_of(conn, item)?, &model)?;
+    let moves = Moves::load(conn);
+    let touched: BTreeSet<String> = items
+        .iter()
+        .flat_map(|item| [item.clone(), moves.home(item)])
+        .collect();
+    for item in &touched {
+        put(conn, item, &events_of(conn, &moves, item)?, &model)?;
     }
     stamp(conn)
 }
