@@ -93,7 +93,7 @@ async function look({ binary, runtimeProgram }, tag, lineName) {
     await lineLook(w, LOOKS[lineName]);
     await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
   }
-  if (options.maths && options.maths !== "plain" && !["home", "workspace"].includes(options.at)) {
+  if (options.maths && options.maths !== "built" && !["home", "workspace"].includes(options.at)) {
     await lineLook(w, MATHS[options.maths]);
     await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
   }

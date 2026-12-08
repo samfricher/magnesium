@@ -108,6 +108,11 @@ assert.equal(sentWords({ ...line, files: ["a.png"] }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, expr: null }).signals?.expr, undefined);
 
 assert.equal(cleanPrefs({ maths: "field" }).maths, "field");
-assert.equal(cleanPrefs({ maths: "grid" }).maths, "plain");
-assert.equal(cleanPrefs({}).maths, "plain");
+assert.equal(cleanPrefs({ maths: "grid" }).maths, "built");
+assert.equal(cleanPrefs({}).maths, "built");
+assert.equal(cleanPrefs({ maths: "plain" }).maths, "plain");
+assert.equal(sentMaths("s/sqrt(n) = 10/5 = 2").expr, null);
+assert.equal(sentMaths("x = 2").expr, "Eq(x, 2)");
+assert.equal(sentMaths("0 < x < 1").expr, "(0 < x) & (x < 1)");
+
 console.log("maths: ok");

@@ -498,7 +498,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await actions.session()!.say("A task, please.\n\n**Task.** What is 2 + 2?", "talk");
     await until("the task open", () => idle() && actions.session()?.probe().task !== null, 10_000);
     actions.run("symbols");
-    await until("the symbols", () => document.querySelector(".session.in-front .symbols") !== null, 3000);
+    await until("the symbols", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words") !== null, 3000);
     const field = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
     const setField = (value: string) => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
@@ -508,7 +508,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     field.focus();
     setField("√4");
     onField({ key: "Escape" });
-    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols") === null, 3000);
+    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words") === null, 3000);
     onField({ key: "Escape" });
     await wait(100);
     const onLine = field.value;

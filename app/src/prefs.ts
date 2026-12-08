@@ -100,7 +100,7 @@ export const DEFAULTS: Prefs = {
   textDark: "",
   hints: true,
   line: "soft",
-  maths: "plain",
+  maths: "built",
   glass: 0,
   keys: {
     home: "cmd+1",

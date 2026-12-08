@@ -744,6 +744,7 @@ function py(node: N, need: number): string {
       const sides = node.parts.map((part) => py(part, 1));
       const pairs = node.ops.map((op, n) => pair(op, sides[n], sides[n + 1]));
       if (pairs.length === 1) return at(0.5, pairs[0]);
+      if (node.ops.every((op) => op === "=" || op === "==")) throw new NoClean();
       return at(0.5, pairs.map((each) => (each.startsWith("Eq(") || each.startsWith("Ne(") ? each : `(${each})`)).join(" & "));
     }
     case "big": {
