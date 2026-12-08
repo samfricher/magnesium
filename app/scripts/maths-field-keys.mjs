@@ -10,11 +10,13 @@ const server = await createServer({ server: { port: 1438, strictPort: false }, l
 await server.listen();
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({ viewport: { width: 1040, height: 720 } });
-await page.addInitScript(() => window.localStorage.setItem("mg.prefs.2", JSON.stringify({ line: "bare", maths: "field" })));
+await page.addInitScript(() => window.localStorage.setItem("mg.prefs.2", JSON.stringify({ line: "bare" })));
 await page.goto(`${server.resolvedUrls.local[0]}#s2-answer`);
 await page.waitForSelector("html[data-shot=ready]", { timeout: 15_000 });
 await page.click(".line.lesson [data-drive='composer']");
 await page.keyboard.press("Meta+Shift+m");
+await page.waitForSelector(".maths-find");
+await page.keyboard.press("Tab");
 await page.waitForSelector("math-field");
 
 const problems = [];

@@ -378,10 +378,8 @@ export function SettingsPage(props: Props) {
             <Choice
               name="Typing maths"
               options={[
-                ["plain", "Symbols row"],
-                ["drawn", "Drawn above"],
                 ["built", "Built in the line"],
-                ["field", "Maths field"],
+                ["plain", "Symbols row"],
               ]}
               value={prefs.maths}
               onPick={(maths) => change({ maths })}

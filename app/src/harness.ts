@@ -628,7 +628,10 @@ async function run(op: Op): Promise<Result> {
         echo: line?.querySelector(".maths-echo")?.textContent ?? null,
         echo_drawn: (line?.querySelectorAll(".maths-echo math").length ?? 0) > 0,
         field: field ? field.getValue("latex") : null,
-        words: Array.from(line?.querySelectorAll(".maths-word kbd") ?? []).map((each) => each.textContent),
+        words: Array.from(line?.querySelectorAll(".maths-word:not(.found) kbd") ?? []).map((each) => each.textContent),
+        finding: line?.querySelector(".maths-find") != null,
+        find_focused: line?.querySelector(".maths-find") === document.activeElement && document.activeElement !== null,
+        found: Array.from(line?.querySelectorAll(".maths-word.found") ?? []).map((each) => each.querySelector("kbd")?.textContent ?? each.querySelector("annotation")?.textContent ?? each.textContent),
         last_said: said?.textContent ?? null,
         last_said_drawn: (said?.querySelectorAll("math").length ?? 0) > 0,
       };

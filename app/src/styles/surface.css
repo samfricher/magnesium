@@ -880,6 +880,27 @@ button.line-end:hover { color: var(--text); }
 .maths-word math { font-size: 1.1em; color: var(--text); }
 .maths-word kbd { font: 400 0.735rem/1.5 var(--mono); color: var(--quiet); margin-left: 0.25em; }
 :root[data-hints="off"] .line .with.maths-words:not(.asked) { display: none; }
+.line .with.maths-words.finding { align-items: center; }
+.maths-find {
+  font: 400 0.82rem/1.5 var(--app);
+  color: var(--text);
+  width: 9.5rem;
+  padding: 0.05rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--faint);
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+}
+.maths-find:focus { border-bottom-color: var(--ink); }
+.maths-find::placeholder { color: var(--quiet); }
+.maths-word.found { font: inherit; color: inherit; padding: 0.05rem 0.4rem; margin: 0 -0.4rem; border: 0; border-radius: 6px; background: transparent; cursor: default; }
+.maths-word.found:hover { background: var(--ink-soft); }
+.maths-word.found.on { background: var(--ink-soft); }
+.maths-word.found.on kbd { color: var(--text); }
+.maths-none { color: var(--quiet); }
+.maths-find-keys { margin-left: auto; white-space: nowrap; }
+:root[data-hints="off"] .maths-find-keys { display: none; }
 
 :root:not([data-field="soft"]) .line.lesson .field-row::before {
   content: "›";

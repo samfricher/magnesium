@@ -1121,19 +1121,110 @@ export function buildUp(before: string, typed: string): string | null {
 
 export type MathsWord = { tex: string; type: string };
 
-export const HOW_TO_TYPE: MathsWord[] = [
-  { tex: "\\bar{x}", type: "xbar" },
-  { tex: "\\hat{p}", type: "phat" },
-  { tex: "\\mu", type: "mu" },
-  { tex: "x_{1}", type: "x1" },
-  { tex: "x^{2}", type: "x^2" },
-  { tex: "\\frac{a}{b}", type: "a/b" },
-  { tex: "\\sqrt{n}", type: "sqrt n" },
-  { tex: "\\sum_{i=1}^{n}", type: "sum i=1 to n" },
-  { tex: "\\int_{0}^{1}", type: "int 0 to 1" },
-  { tex: "\\le", type: "<=" },
-  { tex: "\\infty", type: "inf" },
+export type MathsFound = { tex: string; type: string | null; put: string; tight: boolean };
+
+type FindRow = { tex: string; type?: string; put: string; names: string; tight?: boolean };
+
+const FIND: FindRow[] = [
+  { tex: "\\bar{x}", type: "xbar", put: "xbar ", names: "bar mean average sample overline" },
+  { tex: "\\hat{p}", type: "phat", put: "phat ", names: "hat estimate estimator proportion" },
+  { tex: "\\sqrt{n}", type: "sqrt n", put: "sqrt ", names: "square root radical" },
+  { tex: "\\frac{a}{b}", type: "a/b", put: "/", names: "fraction over divide divided ratio", tight: true },
+  { tex: "x^{2}", type: "x^2", put: "^", names: "power squared exponent superscript raised", tight: true },
+  { tex: "x_{1}", type: "x1", put: "_", names: "subscript index below", tight: true },
+  { tex: "\\sum_{i=1}^{n}", type: "sum i=1 to n", put: "sum i=1 to n ", names: "sum summation total add capital sigma" },
+  { tex: "\\int_{0}^{1}", type: "int 0 to 1", put: "int 0 to 1 ", names: "integral area antiderivative" },
+  { tex: "\\infty", type: "inf", put: "inf ", names: "infinity infinite" },
+  { tex: "\\le", type: "<=", put: "<= ", names: "less than or equal at most" },
+  { tex: "\\ge", type: ">=", put: ">= ", names: "greater than or equal at least" },
+  { tex: "\\ne", type: "!=", put: "!= ", names: "not equal unequal different" },
+  { tex: "\\approx", type: "~~", put: "~~ ", names: "approximately about roughly almost equal" },
+  { tex: "\\pm", type: "+-", put: "+- ", names: "plus or minus" },
+  { tex: "\\to", type: "->", put: "-> ", names: "arrow to tends approaches goes" },
+  { tex: "\\sim", type: "~", put: "~ ", names: "distributed as similar tilde follows" },
+  { tex: "\\binom{n}{k}", type: "n choose k", put: " choose ", names: "choose combinations binomial coefficient" },
+  { tex: "\\prod_{i=1}^{n}", type: "prod i=1 to n", put: "prod i=1 to n ", names: "product multiply capital pi" },
+  { tex: "\\lim_{x \\to 0}", type: "lim x->0", put: "lim x->0 ", names: "limit approaches" },
+  { tex: "|x|", type: "|x|", put: "|", names: "absolute value modulus magnitude bars", tight: true },
+  { tex: "\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}", type: "[1,2;3,4]", put: "[1,2;3,4]", names: "matrix array", tight: true },
+  { tex: "\\tilde{x}", type: "xtilde", put: "xtilde ", names: "tilde median" },
+  { tex: "\\dot{x}", type: "xdot", put: "xdot ", names: "dot time derivative" },
+  { tex: "\\vec{x}", type: "xvec", put: "xvec ", names: "vector arrow" },
 ];
+
+const SIGNS: FindRow[] = [
+  { tex: "\\times", put: "×", names: "times multiply cross product", tight: true },
+  { tex: "\\cdot", put: "·", names: "dot product multiply centre", tight: true },
+  { tex: "\\div", put: "÷", names: "divide division", tight: true },
+  { tex: "\\in", put: "∈", names: "in element of belongs member", tight: true },
+  { tex: "\\notin", put: "∉", names: "not in not element", tight: true },
+  { tex: "\\cup", put: "∪", names: "union or", tight: true },
+  { tex: "\\cap", put: "∩", names: "intersection and both", tight: true },
+  { tex: "\\subset", put: "⊂", names: "subset contained", tight: true },
+  { tex: "\\varnothing", put: "∅", names: "empty set nothing null", tight: true },
+  { tex: "\\partial", put: "∂", names: "partial derivative", tight: true },
+  { tex: "\\nabla", put: "∇", names: "nabla gradient del", tight: true },
+  { tex: "{}^{\\circ}", put: "°", names: "degree degrees angle", tight: true },
+  { tex: "\\Rightarrow", put: "⇒", names: "implies so then", tight: true },
+  { tex: "\\Leftrightarrow", put: "⇔", names: "if and only if equivalent iff", tight: true },
+  { tex: "\\forall", put: "∀", names: "for all every", tight: true },
+  { tex: "\\exists", put: "∃", names: "exists there is some", tight: true },
+  { tex: "\\propto", put: "∝", names: "proportional to", tight: true },
+  { tex: "\\perp", put: "⊥", names: "perpendicular independent orthogonal", tight: true },
+  { tex: "\\therefore", put: "∴", names: "therefore hence", tight: true },
+  { tex: "\\mathbb{R}", put: "ℝ", names: "real numbers reals", tight: true },
+];
+
+const GREEK_USES: Record<string, string> = {
+  mu: "mean population", sigma: "standard deviation spread", pi: "circle", alpha: "significance level", beta: "slope coefficient",
+  lambda: "rate", theta: "angle parameter", rho: "correlation", chi: "chi squared", epsilon: "error small", delta: "change small", Delta: "change difference",
+  Sigma: "covariance", nu: "degrees of freedom", tau: "time", omega: "frequency", phi: "angle", gamma: "gamma",
+};
+
+const FIND_ALL: FindRow[] = [
+  ...FIND,
+  ...Object.keys(GREEK).map((name) => ({
+    tex: `\\${name}`,
+    type: name,
+    put: `${name} `,
+    names: `${name} greek ${/^[A-Z]/.test(name) ? "capital upper" : ""} ${GREEK_USES[name] ?? ""}`,
+  })),
+  ...SIGNS,
+];
+
+const FIRST_SHOWN = ["xbar", "mu", "sigma", "sqrt n", "a/b", "x^2", "x1", "sum i=1 to n", "<="];
+
+export function findSymbols(query: string, taskTex: string[] = [], most = 8): MathsFound[] {
+  const found: MathsFound[] = [];
+  const add = (row: FindRow) => {
+    if (found.length < most && !found.some((each) => each.put === row.put)) found.push({ tex: row.tex, type: row.type ?? null, put: row.put, tight: row.tight === true });
+  };
+  const asked = query.trim().toLowerCase().split(/\s+/).filter((each) => each !== "");
+  if (asked.length === 0) {
+    for (const word of wordsFor(taskTex)) add(FIND_ALL.find((row) => row.type === word.type) ?? { tex: word.tex, type: word.type, put: `${word.type} `, names: "" });
+    for (const type of FIRST_SHOWN) add(FIND_ALL.find((row) => row.type === type)!);
+    return found;
+  }
+  const said = (row: FindRow) => `${row.names} ${row.type ?? ""}`.toLowerCase().split(/\s+/).filter((each) => each !== "");
+  const exact = (row: FindRow) => (row.type ?? "").toLowerCase() === asked.join(" ") || row.put.trim() === query.trim();
+  for (const row of FIND_ALL) if (exact(row)) add(row);
+  for (const row of FIND_ALL) if (asked.every((each) => said(row).includes(each))) add(row);
+  for (const row of FIND_ALL) if (asked.every((each) => said(row).some((word) => word.startsWith(each)))) add(row);
+  return found;
+}
+
+export function symbolRows(): MathsFound[] {
+  return FIND_ALL.map((row) => ({ tex: row.tex, type: row.type ?? null, put: row.put, tight: row.tight === true }));
+}
+
+export function typeOnto(before: string, word: string): string {
+  let line = before;
+  for (const c of word) {
+    line += c;
+    line = buildUp(line, c) ?? line;
+  }
+  return line;
+}
 
 export function wordsFor(taskTex: string[], field = false): MathsWord[] {
   const found: MathsWord[] = [];

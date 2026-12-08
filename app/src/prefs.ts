@@ -52,8 +52,8 @@ export type Prefs = {
 
 export type LineLook = "bare" | "ruled" | "soft";
 export const LINE_LOOKS: LineLook[] = ["bare", "ruled", "soft"];
-export type MathsWay = "plain" | "drawn" | "built" | "field";
-export const MATHS_WAYS: MathsWay[] = ["plain", "drawn", "built", "field"];
+export type MathsWay = "plain" | "built";
+export const MATHS_WAYS: MathsWay[] = ["plain", "built"];
 
 export const KEY_ACTIONS: [KeyAction, string][] = [
   ["home", "Home"],

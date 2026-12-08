@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, fieldMaths, fieldShortcuts, fromTex, previewOf, readLine, sentMaths, wordsFor } = await import("../src/maths.ts");
+const { buildUp, fieldMaths, fieldShortcuts, findSymbols, fromTex, previewOf, readLine, sentMaths, symbolRows, typeOnto, wordsFor } = await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
 
@@ -107,12 +107,30 @@ assert.equal(sentWords({ ...line, taskOpen: false }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, files: ["a.png"] }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, expr: null }).signals?.expr, undefined);
 
-assert.equal(cleanPrefs({ maths: "field" }).maths, "field");
+assert.equal(cleanPrefs({ maths: "field" }).maths, "built");
+assert.equal(cleanPrefs({ maths: "drawn" }).maths, "built");
 assert.equal(cleanPrefs({ maths: "grid" }).maths, "built");
 assert.equal(cleanPrefs({}).maths, "built");
 assert.equal(cleanPrefs({ maths: "plain" }).maths, "plain");
 assert.equal(sentMaths("s/sqrt(n) = 10/5 = 2").expr, null);
 assert.equal(sentMaths("x = 2").expr, "Eq(x, 2)");
 assert.equal(sentMaths("0 < x < 1").expr, "(0 < x) & (x < 1)");
+
+assert.deepEqual(findSymbols("infinity").map((each) => each.type), ["inf"]);
+assert.equal(findSymbols("not equal")[0].type, "!=");
+assert.deepEqual(findSymbols("mean").map((each) => each.type), ["xbar", "mu"]);
+assert.equal(findSymbols("stand")[0].type, "sigma");
+assert.equal(findSymbols("sq")[0].type, "sqrt n");
+assert.equal(findSymbols("element")[0].put, "\u2208");
+assert.equal(findSymbols("element")[0].type, null);
+assert.equal(findSymbols("zzz").length, 0);
+assert.deepEqual(findSymbols("", ["\\frac{K_m}{V_{max}}"]).slice(0, 3).map((each) => each.type), ["K_m", "V_max", "a/b"]);
+assert.equal(findSymbols("").length, 8);
+assert.equal(typeOnto("2 ", "xbar "), "2 x\u0304 ");
+assert.equal(typeOnto("a ", "<= "), "a \u2264 ");
+for (const row of symbolRows()) {
+  if (row.type !== null && !row.tight) assert.notEqual(previewOf(row.type), null, `the finder teaches ${row.type}, which the reader does not draw`);
+  assert.equal(symbolRows().filter((each) => each.put === row.put).length, 1, `${row.put} is listed twice`);
+}
 
 console.log("maths: ok");
