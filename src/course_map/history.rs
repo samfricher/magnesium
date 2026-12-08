@@ -128,11 +128,15 @@ pub(crate) fn earlier_values(conn: &Connection, target: &str) -> Vec<Value> {
 
 pub(crate) fn changed_since(conn: &Connection, since_ms: i64) -> Vec<Value> {
     let Ok(mut statement) = conn.prepare(
-        "SELECT o.target, o.fact, o.value, o.valid_until_ms,
-                (SELECT n.value FROM facts_valid n
-                  WHERE n.target = o.target AND n.fact = o.fact AND n.valid_until_ms IS NULL)
-           FROM facts_valid o
-          WHERE o.valid_from_ms <= ?1 AND o.valid_until_ms > ?1
+        "WITH held AS (SELECT * FROM facts_valid),
+              heard AS (SELECT target, fact, min(fact_no) AS fact_no FROM held
+                         WHERE value IS NOT NULL AND valid_until_ms > ?1
+                         GROUP BY target, fact)
+         SELECT o.target, o.fact, o.value, n.valid_from_ms, n.value
+           FROM heard h
+           JOIN held o ON o.fact_no = h.fact_no
+           JOIN held n ON n.target = o.target AND n.fact = o.fact AND n.valid_until_ms IS NULL
+          WHERE n.value IS NOT o.value
           ORDER BY o.target, o.fact",
     ) else {
         return Vec::new();
@@ -150,9 +154,9 @@ pub(crate) fn changed_since(conn: &Connection, since_ms: i64) -> Vec<Value> {
         .map(|found| {
             found
                 .filter_map(Result::ok)
-                .map(|(target, fact, was, until, now)| {
+                .map(|(target, fact, was, began, now)| {
                     json!({"target": target, "fact": fact, "was": was,
-                           "changed": day(until), "now": now})
+                           "changed": day(began), "now": now})
                 })
                 .collect()
         })
