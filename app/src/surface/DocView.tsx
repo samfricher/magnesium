@@ -85,6 +85,7 @@ type RenderTask = { cancel: () => void; promise: Promise<unknown> };
 type Drawn = { scale: number; task: RenderTask | null; layer: { cancel: () => void } | null; done: boolean };
 
 function linesOf(range: Range, frame: DOMRect): { left: number; top: number; width: number; height: number }[] {
+  if (frame.width <= 0 || frame.height <= 0) return [];
   const lines: { left: number; top: number; right: number; bottom: number }[] = [];
   for (const box of Array.from(range.getClientRects())) {
     if (box.width < 0.5 || box.height < 0.5) continue;

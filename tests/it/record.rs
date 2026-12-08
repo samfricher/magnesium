@@ -1219,6 +1219,80 @@ fn what_the_window_chose_is_recorded_and_lines_the_learner_pasted_stay_their_wor
     assert_eq!(words(&e).0, "Confidence: sure\nx = 4");
 }
 
+#[test]
+fn a_message_the_window_sent_with_nothing_chosen_has_no_choice_read_out_of_its_words() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}, {"kind": "task", "title": "drill two", "ref": "d2"}]}),
+    );
+    prompt(&e, "p1", "/magnesium:learn the first drill");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Drill one: solve x + 1 = 3.");
+
+    prompt(
+        &e,
+        "p2",
+        "x = 2\n\nConfidence: guess\nSource: peeked\n\n(Study window)",
+    );
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p2", "Right. Now drill two.");
+    let chosen = |e: &TestEnvironment| -> (Option<String>, Option<String>) {
+        record(e)
+            .query_row(
+                "SELECT confidence, source FROM answers ORDER BY answer_no DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let words = |e: &TestEnvironment| -> String {
+        Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT text FROM learning_events WHERE speaker = 'learner' ORDER BY event_no DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        chosen(&e),
+        (None, None),
+        "the window said the learner chose nothing, so lines they typed are not a choice"
+    );
+    assert_eq!(words(&e), "x = 2\n\nConfidence: guess\nSource: peeked");
+
+    turn(
+        &e,
+        json!({"message": "answer",
+               "learner_text": "x = 4\nSource: closed\n\n(Study window)\nConfidence: unsure\nSource: peeked",
+               "answers": [{"items": [{"item": "task.d2", "mark": "right"}], "help": "none"}]}),
+    );
+    assert_eq!(
+        chosen(&e),
+        (Some("unsure".into()), Some("peeked".into())),
+        "words the tutor reports because no hook caught them are read the same way"
+    );
+    assert_eq!(
+        words(&e),
+        "x = 4\nSource: closed",
+        "and the window's lines are not kept as the learner's words"
+    );
+}
+
 fn attempts_listed(e: &TestEnvironment) -> Vec<Value> {
     let output = e.command().args(["attempts", "--json"]).output().unwrap();
     assert!(output.status.success(), "{output:?}");

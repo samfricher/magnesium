@@ -34,4 +34,12 @@ assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=12&q=standard+error+of+th
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#q=standard%20error&page=3"), { path: "Study/stats/week4.pdf", page: 3, find: "standard error" });
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=2&q="), { path: "Study/stats/week4.pdf", page: 2, find: null });
 assert.equal(sourceRef("notes.md#q=" + "x".repeat(400))?.find?.length, 300);
+const inside = ["The covariance of X and Y, then the variance of X."];
+assert.deepEqual(citedIn(inside, "variance")?.first, { piece: 0, from: 36, to: 37 });
+assert.deepEqual(citedIn(inside, "the variance of X")?.first, { piece: 0, from: 32, to: 33 });
+assert.deepEqual(citedIn(["the variances first, the variance second"], "variance")?.first, { piece: 0, from: 25, to: 26 });
+assert.deepEqual(citedIn(["the variances only"], "variance")?.first, { piece: 0, from: 4, to: 5 });
+assert.deepEqual(citedIn(["covariances and invariance"], "variance")?.first, { piece: 0, from: 2, to: 3 });
+assert.deepEqual(citedIn(["thestandarderrorofthemean"], "standard error")?.first, { piece: 0, from: 3, to: 4 });
+assert.deepEqual(citedIn(["a co", "variance and a var", "iance"], "variance")?.first, { piece: 1, from: 15, to: 16 });
 console.log("cite: ok");

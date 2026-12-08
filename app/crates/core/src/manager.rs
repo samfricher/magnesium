@@ -1144,13 +1144,13 @@ impl Manager {
         if text.is_empty() {
             return Ok(());
         }
-        match signals {
-            Some(signals) => {
-                signals.check()?;
-                self.send_as(text, &signals.after(text), true, intent, Some(signals))
-            }
-            None => self.send_as(text, text, true, intent, None),
-        }
+        let signals = match signals {
+            Some(signals) => signals,
+            None if text.starts_with('/') => return self.send_as(text, text, true, intent, None),
+            None => Signals::default(),
+        };
+        signals.check()?;
+        self.send_as(text, &signals.after(text), true, intent, Some(signals))
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {

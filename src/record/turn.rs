@@ -768,12 +768,18 @@ fn capture(
         return Err("turn: no learner message was captured for this turn. Record one turn per learner message, after they send it; when your host runs no hooks, pass learner_text with their words exactly as written.".into());
     };
     bind(learner, host, &format!("bind-{turn_id}"))?;
+    let words = crate::adapter::native_capture::learner_text(host, text);
+    let words = if words.trim().is_empty() {
+        text
+    } else {
+        words.as_ref()
+    };
     let result = learner
         .update_with_native_capture(
             host,
             json!({"schema": crate::learner::SCHEMA, "action": "update", "request_id": format!("said-{turn_id}"),
                    "reported_events": [{"external_event_key": format!("turn:{turn_id}"), "speaker": "learner",
-                                        "kind": "message", "text": text}]}),
+                                        "kind": "message", "text": words}]}),
             None,
         )
         .map_err(|e| e.to_string())?;
@@ -1945,9 +1951,18 @@ fn mark_handled(learner: &LearnerStore, host: &HostContext, turn_id: &str, captu
     );
 }
 
-fn said_of(workspace: &Workspace, event: Option<&str>, reported: Option<&str>) -> Said {
+fn said_of(
+    workspace: &Workspace,
+    event: Option<&str>,
+    reported: Option<&str>,
+    by_report: Option<&HostContext>,
+) -> Said {
     let sees_source = crate::mcp::catalog::window_surface();
-    if let Some(chosen) = event.and_then(|event| super::search::event_said(workspace, event)) {
+    let chosen = match (by_report, reported) {
+        (Some(host), Some(text)) => crate::adapter::native_capture::said(host, text),
+        _ => event.and_then(|event| super::search::event_said(workspace, event)),
+    };
+    if let Some(chosen) = chosen {
         return Said {
             confidence: chosen.confidence.map(|sure| match sure {
                 crate::learner::Confidence::Sure => Sureness::Sure,
@@ -2031,7 +2046,7 @@ pub(crate) fn commit(
         Some(unsent) => {
             let said = Said {
                 own_ids,
-                ..said_of(workspace, unsent.learner_event.as_deref(), None)
+                ..said_of(workspace, unsent.learner_event.as_deref(), None, None)
             };
             write(
                 &mut conn,
@@ -2057,6 +2072,7 @@ pub(crate) fn commit(
                     workspace,
                     captured.event.as_deref(),
                     request.learner_text.as_deref(),
+                    captured.reported.then_some(host),
                 )
             };
             let committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
