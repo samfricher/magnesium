@@ -322,7 +322,11 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       }
       return;
     }
-    if (!link) return;
+    if (!link) {
+      const blank = (event.target as HTMLElement).closest(".fmt-blank");
+      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLTextAreaElement>('[data-drive="composer"]')?.focus();
+      return;
+    }
     const href = link.getAttribute("href") ?? "";
     if (href === "" || href.startsWith("#")) return;
     const source = onSource ? sourceRef(href) : null;

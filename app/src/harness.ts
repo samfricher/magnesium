@@ -134,13 +134,38 @@ function focusName(): string | null {
   return held && held !== document.body ? (held.dataset.drive ?? held.dataset.role ?? held.className) : null;
 }
 
-function pdfInView(): { page: number; of: number; zoom: string | null; drawn: number; inkRead: string | null } | null {
+type CitedInView = { page: number; lines: number; over: string; in_view: boolean };
+
+function citedInView(pdf: HTMLElement): CitedInView | null {
+  const shades = Array.from(pdf.querySelectorAll<HTMLElement>(".textLayer > .doc-cited"));
+  if (shades.length === 0) return null;
+  const boxes = shades.map((shade) => shade.getBoundingClientRect());
+  const layer = shades[0].parentElement!;
+  const over = Array.from(layer.querySelectorAll<HTMLElement>("span"))
+    .filter((span) => {
+      const box = span.getBoundingClientRect();
+      const x = (box.left + box.right) / 2;
+      const y = (box.top + box.bottom) / 2;
+      return box.width > 0 && boxes.some((shade) => x >= shade.left && x <= shade.right && y >= shade.top && y <= shade.bottom);
+    })
+    .map((span) => span.textContent ?? "")
+    .join(" ");
+  const frame = pdf.getBoundingClientRect();
+  return {
+    page: Number(shades[0].closest<HTMLElement>(".doc-page")?.dataset.page ?? 0),
+    lines: shades.length,
+    over,
+    in_view: boxes[0].height > 0 && boxes[0].top >= frame.top && boxes[0].bottom <= frame.bottom,
+  };
+}
+
+function pdfInView(): { page: number; of: number; zoom: string | null; drawn: number; inkRead: string | null; cited: CitedInView | null } | null {
   const pdf = Array.from(document.querySelectorAll<HTMLElement>(".doc-pdf")).find(visible);
   if (!pdf) return null;
   const pages = Array.from(pdf.querySelectorAll<HTMLElement>(".doc-page"));
   const page = pages.filter((each) => each.offsetTop <= pdf.scrollTop + 24).length || 1;
   const zoom = pdf.closest(".panel.side")?.querySelector<HTMLElement>("[data-drive=zoom-fit]")?.innerText ?? null;
-  return { page, of: pages.length, zoom, drawn: pdf.querySelectorAll(".doc-page canvas").length, inkRead: pdf.getAttribute("data-ink-read") };
+  return { page, of: pages.length, zoom, drawn: pdf.querySelectorAll(".doc-page canvas").length, inkRead: pdf.getAttribute("data-ink-read"), cited: citedInView(pdf) };
 }
 
 function focusable(element: HTMLElement): HTMLElement {

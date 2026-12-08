@@ -4,7 +4,7 @@ import { core } from "../bridge";
 import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, type Docs, type OpenDoc } from "../docs";
 import { sourceRef } from "../sources";
 import { materialKind, materialTitle } from "../words";
-import { DocView, type DocHandle } from "./DocView";
+import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
 
 
@@ -13,6 +13,7 @@ type Props = {
   docs: Docs;
   folder: string;
   goTo: number;
+  find?: Cited | null;
   width: number;
   expanded: boolean;
   onDocs: (docs: Docs) => void;
@@ -226,7 +227,7 @@ export const SidePanel = memo(function SidePanel(props: Props) {
       <div className="side-body">
         {shown ? (
           <div className="side-doc" ref={docBox}>
-            <DocView key={shown.path} ref={view} doc={shown} folder={props.folder} goTo={props.goTo} onPlace={onPlace} onNote={props.onNote} onKind={onKind} />
+            <DocView key={shown.path} ref={view} doc={shown} folder={props.folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={props.onNote} onKind={onKind} />
           </div>
         ) : (
           props.plan

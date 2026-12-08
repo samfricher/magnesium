@@ -551,6 +551,9 @@ def reply_for(learner, state):
         return PREDICT_REPLY + block(task=PREDICT_TASK), False
     if "SLIDES" in learner:
         return ("Read [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) first.") + block(), False
+    if "CITEWORDS" in learner:
+        return ("The slides say it: [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3&q=a+larger+SE+(more+spread). "
+                "The page before has the formula: [Week 6 slides, p. 1](Study/materials/week6-slides.pdf#page=1&q=the+spread+of+x-bar).") + block(), False
     if "CITETASK" in learner:
         return ("Take [Midterm 2023, p. 3](Study/midterm-2/papers/Midterm%202023.pdf#page=3) as it is, and read "
                 "[Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) after. "

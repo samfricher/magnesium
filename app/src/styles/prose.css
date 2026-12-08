@@ -134,6 +134,7 @@ math .tml-tag { padding-left: 2em; }
 .prose .fmt-step > p { margin: 0; }
 .prose .fmt-step > :last-child { margin-bottom: 0; }
 .prose .fmt-blank { padding: 0.5rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--ink) 50%, var(--faint)); border-radius: 4px; }
+.prose .fmt-blank { cursor: text; }
 .prose .fmt-blank::marker { color: var(--ink); font-weight: 600; }
 .prose .fmt-blank-words { font: italic 400 0.941rem/1.4 var(--read); color: var(--ink); }
 .prose .fmt-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem 1.5rem; margin-top: 0.4rem; }

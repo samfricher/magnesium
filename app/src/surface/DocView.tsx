@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { core } from "../bridge";
+import { citedIn } from "../cite";
 import { stepZoom, type OpenDoc, type Zoom } from "../docs";
 import { openPdf, pdfLib, type Pdf } from "../pdf";
 import { renderMarkdown } from "../render";
@@ -11,10 +12,13 @@ export type DocHandle = {
   focus: () => void;
 };
 
+export type Cited = { path: string; text: string };
+
 type Props = {
   doc: OpenDoc;
   folder: string;
   goTo: number;
+  find?: Cited | null;
   onPlace: (change: Partial<OpenDoc>) => void;
   onNote: (note: string) => void;
   onKind: (kind: { pages: number | null; zoom: number | null; refused: boolean }) => void;
@@ -27,6 +31,8 @@ const INK_PAGES = 60;
 const INK_SCALE = 0.5;
 const INK_BELOW = 235;
 const SETTLE_MS = 180;
+const CITED_FROM_TOP = 0.12;
+const shownOnce = new WeakSet<Cited>();
 
 type Size = { width: number; height: number };
 type Across = { left: number; right: number };
@@ -77,7 +83,27 @@ async function wordsAcross(page: PdfPage): Promise<Across | null> {
 type RenderTask = { cancel: () => void; promise: Promise<unknown> };
 type Drawn = { scale: number; task: RenderTask | null; layer: { cancel: () => void } | null; done: boolean };
 
-const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf, doc, goTo, onPlace, onNote, onKind }, ref) {
+function linesOf(range: Range, frame: DOMRect): { left: number; top: number; width: number; height: number }[] {
+  const lines: { left: number; top: number; right: number; bottom: number }[] = [];
+  for (const box of Array.from(range.getClientRects())) {
+    if (box.width < 0.5 || box.height < 0.5) continue;
+    const same = lines.find((line) => Math.abs((line.top + line.bottom) / 2 - (box.top + box.bottom) / 2) < Math.min(line.bottom - line.top, box.height) / 2);
+    if (same) {
+      same.left = Math.min(same.left, box.left);
+      same.right = Math.max(same.right, box.right);
+      same.top = Math.min(same.top, box.top);
+      same.bottom = Math.max(same.bottom, box.bottom);
+    } else lines.push({ left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+  }
+  return lines.map((line) => ({
+    left: (line.left - frame.left) / frame.width,
+    top: (line.top - frame.top) / frame.height,
+    width: (line.right - line.left) / frame.width,
+    height: (line.bottom - line.top) / frame.height,
+  }));
+}
+
+const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf, doc, goTo, find, onPlace, onNote, onKind }, ref) {
   const box = useRef<HTMLDivElement>(null);
   const [sizes, setSizes] = useState<Size[] | null>(null);
   const [across, setAcross] = useState<Across | null>(null);
@@ -86,6 +112,9 @@ const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf
   const drawn = useRef(new Map<number, Drawn>());
   const place = useRef({ page: Math.max(1, doc.page), within: doc.scroll ?? 0 });
   const placed = useRef(false);
+  const [cited, setCited] = useState<{ page: number; find: Cited } | null>(null);
+  const citedNow = useRef(cited);
+  const mark = useRef<(n: number) => void>(() => undefined);
 
   useEffect(() => {
     let alive = true;
@@ -204,6 +233,7 @@ const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf
         mine.task = null;
         mine.done = true;
         holder.replaceChildren(canvas, words);
+        mark.current(n);
       } catch (error) {
         if (current()) drawn.current.delete(n);
         if (!/cancel/i.test(String(error))) onNote(`A page could not be drawn: ${error}`);
@@ -291,6 +321,69 @@ const PdfDoc = forwardRef<DocHandle, Props & { pdf: Pdf }>(function PdfDoc({ pdf
     lastGo.current = goTo;
     goToPlace(Math.min(Math.max(1, doc.page), sizes.length), 0);
   }, [goTo, doc.page, sizes, goToPlace]);
+
+  mark.current = (n: number) => {
+    const layer = pages.current[n - 1]?.querySelector<HTMLElement>(".textLayer");
+    if (!layer) return;
+    layer.querySelectorAll(".doc-cited").forEach((each) => each.remove());
+    const want = citedNow.current;
+    if (!want || want.page !== n) return;
+    const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode as Text);
+    const found = citedIn(nodes.map((node) => node.data), want.find.text);
+    if (!found) return;
+    const range = document.createRange();
+    range.setStart(nodes[found.first.piece], found.first.from);
+    range.setEnd(nodes[found.last.piece], found.last.to);
+    const lines = linesOf(range, layer.getBoundingClientRect());
+    if (lines.length === 0) return;
+    layer.prepend(
+      ...lines.map((line) => {
+        const shade = document.createElement("div");
+        shade.className = "doc-cited";
+        shade.style.cssText = `left:${line.left * 100}%;top:${line.top * 100}%;width:${line.width * 100}%;height:${line.height * 100}%`;
+        return shade;
+      }),
+    );
+    if (shownOnce.has(want.find)) return;
+    shownOnce.add(want.find);
+    goToPlace(n, Math.max(0, Math.min(...lines.map((line) => line.top)) - CITED_FROM_TOP));
+  };
+
+  const sought = useRef<Cited | null>(null);
+  const seeking = useRef(0);
+  const named = useRef(doc.page);
+  named.current = doc.page;
+  useEffect(() => {
+    const wanted = find && find.path === doc.path ? find : null;
+    if (wanted === sought.current) return;
+    sought.current = wanted;
+    const mine = ++seeking.current;
+    if (!wanted) return setCited(null);
+    const first = Math.min(Math.max(1, named.current), pdf.numPages);
+    void (async () => {
+      let best: { page: number; words: number } | null = null;
+      for (const n of [first, first + 1, first - 1]) {
+        if (n < 1 || n > pdf.numPages) continue;
+        const content = await pdf.getPage(n).then((page) => page.getTextContent()).catch(() => null);
+        if (mine !== seeking.current) return;
+        const found = content ? citedIn(content.items.map((item) => ("str" in item ? item.str : "")), wanted.text) : null;
+        if (found?.whole) return setCited({ page: n, find: wanted });
+        if (found && (!best || found.words > best.words)) best = { page: n, words: found.words };
+      }
+      setCited(best ? { page: best.page, find: wanted } : null);
+    })();
+  }, [find, doc.path, pdf]);
+
+  useEffect(() => {
+    const was = citedNow.current;
+    citedNow.current = cited;
+    if (was && was.page !== cited?.page) mark.current(was.page);
+    if (!cited || !sizes) return;
+    if (!shownOnce.has(cited.find) && place.current.page !== cited.page) goToPlace(cited.page, 0);
+    mark.current(cited.page);
+  }, [cited, sizes, goToPlace]);
 
   const lastLayout = useRef({ scale, room });
   useLayoutEffect(() => {

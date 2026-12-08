@@ -17,7 +17,7 @@ import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
 import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
-import type { DocHandle } from "./DocView";
+import type { Cited, DocHandle } from "./DocView";
 import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
@@ -293,6 +293,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const docsKey = sessionDocsKey(folder, tab.session, tab.key);
   const [docs, setDocsState] = useState<Docs>(() => docsOf(docsKey));
   const [goTo, setGoTo] = useState(0);
+  const [cited, setCited] = useState<Cited | null>(null);
   const [picking, setPicking] = useState(false);
   useEffect(() => {
     if (!props.active) setPicking(false);
@@ -1331,6 +1332,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       void api.source(source.path, folder).then(
         () => {
           setDocs(withOpened(docsNow.current, source.path, source.page));
+          setCited(source.find ? { path: source.path, text: source.find } : null);
           setGoTo((n) => n + 1);
           now.current.props.onShowPanel();
         },
@@ -1581,6 +1583,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           docs={docs}
           folder={folder}
           goTo={goTo}
+          find={cited}
           width={props.panelWidth}
           expanded={docs.expanded}
           onDocs={setDocs}
