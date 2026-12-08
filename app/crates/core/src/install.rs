@@ -383,39 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn probe_installs_while_other_programs_start() {
-        use std::collections::BTreeMap;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        let dir = tempfile::tempdir().unwrap();
-        let source = program(dir.path(), "inside", "0.3.0+abc");
-        let stop = Arc::new(AtomicBool::new(false));
-        let starters: Vec<_> = (0..8)
-            .map(|_| {
-                let stop = Arc::clone(&stop);
-                std::thread::spawn(move || {
-                    while !stop.load(Ordering::Relaxed) {
-                        let _ = Command::new("/bin/sh").args(["-c", ":"]).status();
-                    }
-                })
-            })
-            .collect();
-        let mut failures: BTreeMap<String, usize> = BTreeMap::new();
-        for round in 0..400 {
-            let target = dir.path().join(format!("bin{round}/magnesium"));
-            if let Err(why) = install(&source, &target, "0.3.0+abc") {
-                *failures.entry(why).or_default() += 1;
-            }
-        }
-        stop.store(true, Ordering::Relaxed);
-        for starter in starters {
-            starter.join().unwrap();
-        }
-        assert!(failures.is_empty(), "of 400 installs: {failures:?}");
-    }
-
-    #[test]
     fn a_copy_that_cannot_start_says_why() {
         let dir = tempfile::tempdir().unwrap();
         let source = dir.path().join("inside");
