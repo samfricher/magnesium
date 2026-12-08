@@ -1470,7 +1470,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "6");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(

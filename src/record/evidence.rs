@@ -160,7 +160,8 @@ pub(crate) fn errors(conn: &Connection, view: Option<&RecordView>) -> serde_json
         conn,
         "SELECT i.item, i.error, n.text, a.day FROM marks i JOIN answers a ON a.answer_no = i.answer_no
            LEFT JOIN notes n ON n.answer_no = i.answer_no AND n.item = i.item
-          WHERE i.mark <> 'right' AND a.help = 'none' ORDER BY a.at_ms DESC, a.answer_no DESC",
+          WHERE i.mark <> 'right' AND a.help = 'none' AND coalesce(a.guess, 0) = 0
+          ORDER BY a.at_ms DESC, a.answer_no DESC",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     );
     let count = |kind: Option<&str>| found.iter().filter(|row| row.1.as_deref() == kind).count();
@@ -225,7 +226,7 @@ pub(crate) fn sureness(conn: &Connection) -> serde_json::Value {
     let marked: Vec<(Option<String>, String, String, String, String)> = rows(
         conn,
         "SELECT a.confidence, i.item, i.mark, a.help, a.day FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.kind = 'practice' ORDER BY a.at_ms, a.answer_no",
+          WHERE a.kind = 'practice' AND coalesce(a.guess, 0) = 0 ORDER BY a.at_ms, a.answer_no",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     );
     let mut out = Vec::new();

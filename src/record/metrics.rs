@@ -94,7 +94,7 @@ fn calibration(conn: &Connection, view: Option<&RecordView>) -> Value {
     let marked: Vec<(String, String, String)> = rows(
         conn,
         "SELECT a.confidence, i.item, i.mark FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.confidence IS NOT NULL AND a.help = 'none'
+          WHERE a.confidence IS NOT NULL AND a.help = 'none' AND coalesce(a.guess, 0) = 0
             AND (a.source IS NULL OR a.source = 'closed')
           ORDER BY a.at_ms, a.answer_no",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),

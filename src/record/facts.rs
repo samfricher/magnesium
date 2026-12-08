@@ -266,8 +266,7 @@ fn open_task_with(
 }
 
 fn latest_misses(conn: &Connection, view: Option<&RecordView>, now_ms: i64) -> Vec<String> {
-    const NOT_A_SLIP: &str =
-        "m.mark <> 'right' AND NOT (a.help = 'none' AND coalesce(m.error, '') = 'slip')";
+    const NOT_A_SLIP: &str = "m.mark <> 'right' AND coalesce(a.guess, 0) = 0 AND NOT (a.help = 'none' AND coalesce(m.error, '') = 'slip')";
     let notes = rows(
         conn,
         &format!(
@@ -807,7 +806,7 @@ pub(crate) fn result(
     let sure_and_wrong: Vec<&str> = committed
         .answers
         .iter()
-        .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure))
+        .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure) && !answer.guess)
         .flat_map(|answer| answer.marks.iter())
         .filter(|(_, mark, _, error)| {
             *mark != Mark::Right && *error != Some(super::turn::ErrorKind::Slip)

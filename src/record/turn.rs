@@ -262,6 +262,11 @@ pub(crate) struct AnswerRecord {
         description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
     )]
     pub(crate) posed: Option<Posed>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(
+        description = "true for a guess asked for before teaching: practice that earns no pass, clears none and leaves forecast and calibration alone. Not with kind test."
+    )]
+    pub(crate) guess: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1, 2.145), when the task has a check; omit for prose. The result's symbolic_verdict is advice: you mark."
@@ -425,6 +430,8 @@ pub(crate) fn said_in(text: &str) -> Said {
 }
 
 const SOURCE_UNSAID: &str = "the window did not say the source was closed";
+const GUESSED: &str = "a guess asked for before teaching: it earns no pass and clears none";
+pub(crate) const GUESS_NOT_TEST: &str = "turn: a real test is sat, not guessed before teaching: send a test mark without guess, or a guess as practice";
 const SOURCE_NOT_SAID: &str =
     "the source's state was not said: a pass needs the notes and solutions closed";
 const SEND_SOURCE: &str = "an answer came without its source: send source (closed, open or peeked) with each answer, as only a closed-book answer can earn a pass";
@@ -567,6 +574,12 @@ pub(crate) fn decide(
         return Outcome {
             outcome: "test",
             why: format!("marked on {test}"),
+        };
+    }
+    if answer.guess {
+        return Outcome {
+            outcome: "practised",
+            why: GUESSED.into(),
         };
     }
     if answer.help != Help::None {
@@ -1043,6 +1056,9 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
         {
             return Err("turn: marks from a real test name the test in test".into());
         }
+        if answer.kind == AnswerKind::Test && answer.guess {
+            return Err(GUESS_NOT_TEST.into());
+        }
         let mut seen = BTreeSet::new();
         for item in &answer.items {
             if !seen.insert(item.item.as_str()) {
@@ -1129,6 +1145,7 @@ pub(crate) struct Answered {
     pub(crate) id: String,
     pub(crate) question: Option<String>,
     pub(crate) confidence: Option<Sureness>,
+    pub(crate) guess: bool,
     pub(crate) marks: Vec<Marked>,
 }
 
@@ -1333,8 +1350,8 @@ pub(crate) fn write(
         };
         let answer_id = new_id("a")?;
         tx.execute(
-            "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 answer_id,
                 turn_no,
@@ -1347,7 +1364,8 @@ pub(crate) fn write(
                 answer.source.as_ref().map(wire),
                 at_ms,
                 day,
-                question
+                question,
+                answer.guess.then_some(1)
             ],
         )
         .map_err(fail)?;
@@ -1365,16 +1383,21 @@ pub(crate) fn write(
                 }
                 .into();
             }
-            let error = resolve_slip(
-                &tx,
-                &item.item,
-                answer_no,
-                at_ms,
-                item.mark,
-                answer.help,
-                item.error,
-                &mut warnings,
-            )?;
+            let error = if answer.guess {
+                unkept_error(&item.item, item.error, &mut warnings);
+                None
+            } else {
+                resolve_slip(
+                    &tx,
+                    &item.item,
+                    answer_no,
+                    at_ms,
+                    item.mark,
+                    answer.help,
+                    item.error,
+                    &mut warnings,
+                )?
+            };
             if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
                 outcome.why.push_str(SLIP);
             }
@@ -1415,6 +1438,7 @@ pub(crate) fn write(
             id: answer_id,
             question,
             confidence: answer.confidence,
+            guess: answer.guess,
             marks,
         });
     }
@@ -1519,6 +1543,14 @@ pub(crate) fn write(
         target,
         warnings,
     })
+}
+
+fn unkept_error(item: &str, requested: Option<ErrorKind>, warnings: &mut Vec<String>) {
+    if requested.is_some() {
+        warnings.push(format!(
+            "the error kind on {item} was not kept: a guess asked for before teaching is neither a slip nor a gap"
+        ));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1845,6 +1877,7 @@ struct StoredAnswer {
     help: String,
     source: Option<String>,
     at_ms: i64,
+    guess: bool,
 }
 
 fn apply_correction(
@@ -1858,7 +1891,7 @@ fn apply_correction(
     let item = correction.item.trim();
     let found = tx
         .query_row(
-            "SELECT answer_no, turn_no, task_no, kind, test, coalesce(posed, 'as_source'), help, source, at_ms
+            "SELECT answer_no, turn_no, task_no, kind, test, coalesce(posed, 'as_source'), help, source, at_ms, coalesce(guess, 0)
                FROM answers WHERE answer_id = ?1",
             [correction.answer.trim()],
             |r| {
@@ -1872,6 +1905,7 @@ fn apply_correction(
                     help: r.get(6)?,
                     source: r.get(7)?,
                     at_ms: r.get(8)?,
+                    guess: r.get(9)?,
                 })
             },
         )
@@ -1887,6 +1921,7 @@ fn apply_correction(
         help,
         source,
         at_ms,
+        guess,
     }) = found
     else {
         return Err(format!("turn: no answer {} to correct", correction.answer));
@@ -1913,21 +1948,27 @@ fn apply_correction(
         kind: unwire(&kind)?,
         test,
         posed: None,
+        guess,
         expr: None,
     };
     let shown = last_shown(tx, item, answer_turn, task_no)?;
     let mut outcome = decide(correction.mark, &record, unwire(&posed)?, shown, at_ms);
     own_id_rule(tx, own_ids, item, task_no, at_ms, &mut outcome)?;
-    let error = resolve_slip(
-        tx,
-        item,
-        answer_no,
-        at_ms,
-        correction.mark,
-        record.help,
-        correction.error,
-        warnings,
-    )?;
+    let error = if guess {
+        unkept_error(item, correction.error, warnings);
+        None
+    } else {
+        resolve_slip(
+            tx,
+            item,
+            answer_no,
+            at_ms,
+            correction.mark,
+            record.help,
+            correction.error,
+            warnings,
+        )?
+    };
     if error == Some(ErrorKind::Slip) && outcome.outcome == "missed" {
         outcome.why.push_str(SLIP);
     }

@@ -678,7 +678,7 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
         .unwrap();
     assert_eq!(
         (version.as_str(), turns, tasks, words, old),
-        ("5", 2, 2, 1, 1)
+        ("6", 2, 2, 1, 1)
     );
     let strict: Vec<(String, bool)> = db
         .prepare("SELECT name, strict FROM pragma_table_list WHERE name IN ('task_words', 'checks', 'answer_checks', 'second_opinions') ORDER BY name")

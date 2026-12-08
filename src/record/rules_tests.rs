@@ -532,3 +532,155 @@ fn a_task_asked_cold_still_passes_and_one_taught_in_the_same_reply_is_practice()
     let taught = said_in(&mut conn, lesson, 6, right_closed("c"), noon() + 3 * MINUTE);
     assert_eq!(outcome_of(&taught, 0, "c"), "practised");
 }
+
+fn standing(conn: &Connection, item: &str, now: i64) -> (Value, Vec<(String, i64, i64)>, Value) {
+    let state: String = conn
+        .query_row(
+            "SELECT state FROM item_state_proj WHERE item = ?1",
+            [item],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut statement = conn
+        .prepare("SELECT confidence, answers, right FROM calibration_proj WHERE item = ?1 ORDER BY confidence")
+        .unwrap();
+    let calibration = statement
+        .query_map([item], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let metrics = super::metrics::read(conn, None, now);
+    let read = json!({
+        "calibration": metrics["calibration"],
+        "forecast": metrics["forecast"],
+        "sureness": super::evidence::sureness(conn),
+        "errors": super::evidence::errors(conn, None),
+    });
+    (serde_json::from_str(&state).unwrap(), calibration, read)
+}
+
+#[test]
+fn a_wrong_sure_guess_on_an_item_with_two_standing_passes_changes_nothing_the_record_counts() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    let first = said_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed", "confidence": "sure"}]}),
+        noon() + DAY,
+    );
+    assert_eq!(outcome_of(&first, 0, "x"), "pass");
+    said_in(
+        &mut conn,
+        lesson,
+        3,
+        pose("d2", &["x"], "new_setting"),
+        noon() + DAY + MINUTE,
+    );
+    let second = said_in(
+        &mut conn,
+        lesson,
+        4,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed", "confidence": "sure"}]}),
+        noon() + 3 * DAY,
+    );
+    assert_eq!(outcome_of(&second, 0, "x"), "pass");
+    let now = noon() + 6 * DAY;
+    let before = standing(&conn, "x", now);
+    assert_eq!(before.0["passes"].as_array().unwrap().len(), 2);
+
+    let guessed = sent_in(
+        &mut conn,
+        lesson,
+        5,
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "wrong", "error": "gap"}], "help": "none", "source": "closed", "confidence": "sure", "posed": "new_setting", "guess": true}]}),
+        noon() + 5 * DAY,
+    )
+    .expect("a guess asked for before teaching is recorded");
+    assert_eq!(outcome_of(&guessed, 0, "x"), "practised");
+    assert_eq!(guessed.answers[0].marks[0].3, None, "a guess is no gap");
+    let kept: i64 = conn
+        .query_row(
+            "SELECT guess FROM answers WHERE answer_id = ?1",
+            [&guessed.answers[0].id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 1);
+    assert_eq!(standing(&conn, "x", now), before);
+
+    let rebuilt = {
+        super::state::rebuild_projections(&mut conn).unwrap();
+        standing(&conn, "x", now)
+    };
+    assert_eq!(rebuilt, before);
+
+    let right_guess = sent_in(
+        &mut conn,
+        lesson,
+        6,
+        json!({"message": "answer", "answers": [{"items": [closed("y", "right")], "help": "none", "source": "closed", "posed": "new_setting", "guess": true}]}),
+        noon() + 6 * DAY,
+    )
+    .unwrap();
+    assert_eq!(outcome_of(&right_guess, 0, "y"), "practised");
+}
+
+#[test]
+fn a_guess_is_never_a_real_test_mark() {
+    let mut conn = store::in_memory().unwrap();
+    let refused = sent_in(
+        &mut conn,
+        "claude:lesson",
+        1,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "wrong")], "help": "none", "kind": "test", "test": "Quiz 1", "guess": true}]}),
+        noon(),
+    )
+    .err()
+    .expect("a guess on a real test is refused");
+    assert_eq!(refused, turn::GUESS_NOT_TEST);
+    let answers: i64 = conn
+        .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(answers, 0);
+}
+
+#[test]
+fn a_record_from_before_guesses_gains_the_column_and_keeps_every_answer() {
+    let mut conn = store::in_memory().unwrap();
+    said_in(
+        &mut conn,
+        "claude:lesson",
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    said_in(
+        &mut conn,
+        "claude:lesson",
+        2,
+        right_closed("x"),
+        noon() + DAY,
+    );
+    conn.execute_batch(
+        "ALTER TABLE answers DROP COLUMN guess; UPDATE meta SET value = '5' WHERE key = 'version';",
+    )
+    .unwrap();
+    let conn = store::brought_up_to_date(conn).unwrap();
+    let (answers, guesses, version): (i64, i64, String) = conn
+        .query_row(
+            "SELECT count(*), count(guess), (SELECT value FROM meta WHERE key = 'version') FROM answers",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((answers, guesses, version.as_str()), (1, 0, "6"));
+}
