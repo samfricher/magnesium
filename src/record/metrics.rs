@@ -192,7 +192,10 @@ fn solutions(conn: &Connection) -> Value {
 fn slips(conn: &Connection) -> Value {
     let turns: Vec<(i64, String)> = rows(
         conn,
-        "SELECT turn_no, record_json FROM turns WHERE record_json LIKE '%\"slip\"%' ORDER BY turn_no",
+        "SELECT turn_no, record_json FROM turns WHERE record_json LIKE '%\"slip\"%'
+         UNION ALL
+         SELECT turn_no, record_json FROM amendments WHERE record_json LIKE '%\"slip\"%'
+         ORDER BY turn_no",
         |r| Ok((r.get(0)?, r.get(1)?)),
     );
     let mut called: BTreeSet<(i64, String)> = BTreeSet::new();

@@ -24,6 +24,26 @@ pub(crate) fn kept_private(reason: Option<&str>) -> bool {
     )
 }
 
+const COMMON: &[&str] = &[
+    "a", "about", "an", "and", "are", "as", "at", "be", "but", "by", "can", "did", "do", "does",
+    "for", "from", "had", "has", "have", "how", "i", "if", "in", "into", "is", "it", "its", "me",
+    "my", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these",
+    "they", "this", "to", "was", "we", "were", "what", "when", "where", "which", "who", "why",
+    "will", "with", "you", "your",
+];
+
+fn telling(words: &[String]) -> Vec<&String> {
+    let kept: Vec<&String> = words
+        .iter()
+        .filter(|word| !COMMON.contains(&word.as_str()))
+        .collect();
+    if kept.is_empty() {
+        words.iter().collect()
+    } else {
+        kept
+    }
+}
+
 fn words_of(query: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
     query
@@ -87,17 +107,18 @@ fn ranked(rows: &[Row], words: &[String]) -> rusqlite::Result<Vec<usize>> {
         }
     }
     let quoted = |word: &String| format!("\"{word}\"");
+    let telling = telling(words);
     let mut held: BTreeMap<i64, usize> = BTreeMap::new();
     {
         let mut with = index.prepare("SELECT rowid FROM said WHERE said MATCH ?1")?;
-        for word in words {
+        for word in &telling {
             for at in with.query_map([quoted(word)], |r| r.get::<_, i64>(0))? {
                 *held.entry(at?).or_insert(0) += 1;
             }
         }
     }
     let any = words.iter().map(quoted).collect::<Vec<_>>().join(" OR ");
-    let needed = words.len() / 2 + 1;
+    let needed = telling.len() / 2 + 1;
     let found = index
         .prepare("SELECT rowid FROM said WHERE said MATCH ?1 ORDER BY bm25(said, 4.0, 2.0), rowid LIMIT ?2")?
         .query_map(params![any, CONSIDERED], |r| r.get::<_, i64>(0))?

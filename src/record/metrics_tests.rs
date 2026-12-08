@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use super::metrics;
 use super::store;
 use super::tests::{DAY, MINUTE, noon, say, set};
+use super::turn;
 use crate::course_map::RecordView;
 
 fn answer(item: &str, mark: &str, more: Value) -> Value {
@@ -191,6 +192,28 @@ fn a_slip_recorded_as_a_gap_is_counted_against_the_slips_the_tutor_called() {
     assert_eq!(slips["kept_as_a_slip"], 1);
     assert_eq!(slips["recorded_as_a_gap"], 2);
     close(&slips["rate"], 0.6667);
+}
+
+#[test]
+fn a_slip_marked_in_a_second_call_for_the_same_message_is_counted() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, json!({"message": "talk"}), noon());
+    let marks: turn::TurnRequest =
+        serde_json::from_value(answer("y", "wrong", json!({"error": "slip"}))).unwrap();
+    let unsent = turn::unsent_turn(&conn, "claude:lesson").unwrap().unwrap();
+    turn::write(
+        &mut conn,
+        "claude:lesson",
+        &turn::checked(&marks).unwrap(),
+        turn::Row::Unsent(unsent),
+        turn::Said::default(),
+        noon() + MINUTE,
+    )
+    .unwrap();
+
+    let slips = &metrics::read(&conn, None, noon() + DAY)["slips"];
+    assert_eq!(slips["called_a_slip"], 1, "{slips}");
+    assert_eq!(slips["recorded_as_a_gap"], 1, "{slips}");
 }
 
 #[test]

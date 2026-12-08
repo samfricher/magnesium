@@ -1864,7 +1864,85 @@ fn a_read_of_a_target_and_a_look_back_from_a_time_both_name_what_changed() {
         ]
     );
     assert!(super::history::changed_since(&store.conn, first + 4 * day_ms).is_empty());
-    assert!(super::history::changed_since(&store.conn, first - 1).is_empty());
+}
+
+#[test]
+fn a_look_back_names_a_fact_first_written_after_the_message_and_changed_since() {
+    let (mut store, folder) = course();
+    let day_ms = 24 * 60 * 60 * 1000;
+    let first = 1_800_000_000_000_i64;
+    write_at(
+        &mut store,
+        &folder,
+        first,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2026-12-10 09:00"}}),
+    )
+    .unwrap();
+    assert!(
+        super::history::changed_since(&store.conn, first - 1).is_empty(),
+        "a fact written once has not changed"
+    );
+    write_at(
+        &mut store,
+        &folder,
+        first + 3 * day_ms,
+        json!({"action": "write", "target": "m", "facts": {"at": "2026-12-14 09:00"}}),
+    )
+    .unwrap();
+
+    assert_eq!(
+        super::history::changed_since(&store.conn, first - 1),
+        vec![
+            json!({"target": "m", "fact": "at", "was": "2026-12-10 09:00",
+                    "changed": crate::sittings::local_day(first + 3 * day_ms).to_string(),
+                    "now": "2026-12-14 09:00"})
+        ]
+    );
+}
+
+#[test]
+fn a_look_back_over_two_changes_names_when_todays_value_began_and_skips_one_put_back() {
+    let (mut store, folder) = course();
+    let day_ms = 24 * 60 * 60 * 1000;
+    let first = 1_800_000_000_000_i64;
+    for (after, at) in [
+        (0, "2026-12-10 09:00"),
+        (3, "2026-12-14 09:00"),
+        (6, "2026-12-16 09:00"),
+    ] {
+        write_at(
+            &mut store,
+            &folder,
+            first + after * day_ms,
+            json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": at}}),
+        )
+        .unwrap();
+    }
+
+    assert_eq!(
+        super::history::changed_since(&store.conn, first + day_ms),
+        vec![
+            json!({"target": "m", "fact": "at", "was": "2026-12-10 09:00",
+                    "changed": crate::sittings::local_day(first + 6 * day_ms).to_string(),
+                    "now": "2026-12-16 09:00"})
+        ]
+    );
+
+    write_at(
+        &mut store,
+        &folder,
+        first + 8 * day_ms,
+        json!({"action": "write", "target": "m", "facts": {"at": "2026-12-10 09:00"}}),
+    )
+    .unwrap();
+    assert!(
+        super::history::changed_since(&store.conn, first + day_ms).is_empty(),
+        "the date the learner heard is the date again"
+    );
+    assert_eq!(
+        super::history::changed_since(&store.conn, first + 4 * day_ms)[0]["was"],
+        "2026-12-14 09:00"
+    );
 }
 
 #[test]
@@ -1947,6 +2025,34 @@ fn a_search_finds_an_idea_by_the_planners_words_for_it_and_gives_its_file_and_an
     let stemmed = super::find::found_in(&store.conn, "averaging draws", "", &lecture);
     assert_eq!(stemmed[0]["item"], "lec08.mean", "{stemmed:?}");
     assert!(super::find::found_in(&store.conn, " -- ", "", &lecture).is_empty());
+}
+
+#[test]
+fn a_question_asked_in_a_full_sentence_finds_the_idea_its_telling_words_name() {
+    let (store, _folder) = with_ideas();
+    let lecture = open(&["Materials/lecture-08.html"]);
+    let asked = super::find::found_in(
+        &store.conn,
+        "where is the part about what the sample variance is divided by",
+        "",
+        &lecture,
+    );
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["item"], "lec08.bessel", "{asked:?}");
+
+    assert!(
+        super::find::found_in(
+            &store.conn,
+            "what is the mean of the midterm and the quiz",
+            "",
+            &lecture
+        )
+        .is_empty(),
+        "the common words an item holds do not make it a hit"
+    );
+    let only_common = super::find::found_in(&store.conn, "the of", "", &lecture);
+    assert_eq!(only_common.len(), 1, "{only_common:?}");
+    assert_eq!(only_common[0]["item"], "lec08.mean", "{only_common:?}");
 }
 
 #[test]
