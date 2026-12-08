@@ -70,11 +70,11 @@ pub fn study(e: &TestEnvironment, from: usize, answers: &[(&str, &str)]) -> Valu
     last
 }
 
-pub fn answered_before(e: &TestEnvironment, item: &str, hours_ago: i64, mark: &str, outcome: &str) {
-    let at = chrono::Local::now().timestamp_millis() - hours_ago * 60 * 60 * 1000;
+pub fn answered_before(e: &TestEnvironment, item: &str, days_ago: u64, mark: &str, outcome: &str) {
+    let at = super::clock::study_days_ago(days_ago);
     let day = super::clock::study_day_of(at).to_string();
     let conn = record(e);
-    let id = format!("before-{item}-{hours_ago}");
+    let id = format!("before-{item}-{days_ago}");
     conn.execute(
         "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
         rusqlite::params![id, at, day],

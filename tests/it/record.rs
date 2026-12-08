@@ -513,7 +513,7 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     prompt(&e, "p0", "/magnesium:learn");
     turn(&e, json!({"message": "talk"}));
     stop(&e, "p0", "What would you like to study?");
-    let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let earlier = clock::study_days_ago(1);
     let day = clock::study_day_of(earlier).to_string();
     {
         let conn = record(&e);
@@ -777,7 +777,7 @@ fn refused(e: &TestEnvironment, request: Value) -> String {
 }
 
 fn taught_yesterday(e: &TestEnvironment, items: &[&str]) {
-    let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let at = clock::study_days_ago(1);
     let day = clock::study_day_of(at).to_string();
     let conn = record(e);
     conn.execute(
@@ -1405,7 +1405,7 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
 fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_command_that_reads_it() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let at = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let at = clock::study_days_ago(1);
     let day = clock::study_day_of(at).to_string();
     {
         let conn = record(&e);
@@ -1752,8 +1752,8 @@ fn ideas(e: &TestEnvironment) {
     );
 }
 
-fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, hours_ago: i64) {
-    let at = chrono::Local::now().timestamp_millis() - hours_ago * 60 * 60 * 1000 + n * 1000;
+fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, at: i64) {
+    let at = at + n * 1000;
     let day = clock::study_day_of(at).to_string();
     let conn = record(e);
     conn.execute(
@@ -1782,14 +1782,12 @@ fn missed_before(e: &TestEnvironment, n: i64, item: &str, note: &str, hours_ago:
 
 #[test]
 fn a_re_check_on_the_last_day_is_a_check_for_the_window_and_a_right_answer_is_practice() {
-    let now = chrono::Local::now().naive_local();
-    let midnight = now.date().and_hms_opt(0, 0, 0).unwrap();
-    if now - midnight < chrono::TimeDelta::minutes(185) {
+    if clock::into_the_study_day() < chrono::TimeDelta::minutes(185) {
         return;
     }
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let tomorrow = now.date() + chrono::Days::new(1);
+    let tomorrow = clock::study_day(0) + chrono::Days::new(1);
     v2::tool(
         &e,
         "claude",
@@ -1802,7 +1800,13 @@ fn a_re_check_on_the_last_day_is_a_check_for_the_window_and_a_right_answer_is_pr
     window.said("p1", "/magnesium:learn the drills");
     window.turn(json!({"message": "talk", "target": "m"}));
     window.replied("p1", "Hello.");
-    missed_before(&e, 1, "task.d1", "dropped the sign", 3);
+    missed_before(
+        &e,
+        1,
+        "task.d1",
+        "dropped the sign",
+        chrono::Local::now().timestamp_millis() - 3 * 60 * 60 * 1000,
+    );
 
     window.said("p2", "ask me that drill again");
     let asked = window.turn(
@@ -1851,21 +1855,21 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
         1,
         "outline.ceiling",
         "Said a ceiling raises the quantity supplied.",
-        50,
+        clock::study_days_ago(2),
     );
     missed_before(
         &e,
         2,
         "outline.ceiling",
         "Mixed up a ceiling with a floor.",
-        27,
+        clock::study_days_ago(1),
     );
     missed_before(
         &e,
         3,
         "outline.midpoint",
         "Divided by the starting price, not the midpoint.",
-        26,
+        clock::study_days_ago(1),
     );
 
     prompt_in(&e, "bus", "b1", "/magnesium:learn pick up the midterm");
@@ -1994,14 +1998,14 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
         1,
         "outline.ceiling",
         "Mixed up a ceiling with a floor.",
-        27,
+        clock::study_days_ago(1),
     );
     missed_before(
         &e,
         2,
         "outline.midpoint",
         "Divided by the starting price, not the midpoint.",
-        26,
+        clock::study_days_ago(1),
     );
     let ends: i64 = record(&e)
         .query_row("SELECT count(*) FROM sitting_ends", [], |r| r.get(0))
@@ -2141,9 +2145,11 @@ fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
         1,
         "outline.ceiling",
         "Said a ceiling raises the quantity supplied.",
-        72,
+        clock::study_days_ago(3),
     );
-    let missed_on = clock::study_day(72).format("%a %-d %b").to_string();
+    let missed_on = clock::study_day_of(clock::study_days_ago(3))
+        .format("%a %-d %b")
+        .to_string();
 
     prompt(&e, "p1", "/magnesium:learn the midterm");
     turn(
@@ -2192,7 +2198,7 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     prompt(&e, "p0", "/magnesium:learn");
     turn(&e, json!({"message": "talk"}));
     stop(&e, "p0", "Ready.");
-    let earlier = chrono::Local::now().timestamp_millis() - 26 * 60 * 60 * 1000;
+    let earlier = clock::study_days_ago(1);
     let day = clock::study_day_of(earlier).to_string();
     let due_items: Vec<String> = (1..=4).map(|n| format!("due-item-{n}")).collect();
     {

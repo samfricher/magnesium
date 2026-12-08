@@ -159,7 +159,7 @@ fn digest_reports_the_last_conversation_and_the_checks_due_from_the_record_witho
     lessons::prompt(&e, "p0", "/magnesium:papers m");
     lessons::turn(&e, json!({"message": "talk", "target": "m"}));
     lessons::stop(&e, "p0", "Where shall we start?");
-    lessons::answered_before(&e, "task.d2", 50, "wrong", "missed");
+    lessons::answered_before(&e, "task.d2", 2, "wrong", "missed");
     let before = tree(&e.workspace);
 
     let value = digest(&e);
