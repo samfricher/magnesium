@@ -185,6 +185,10 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         })
         .map_err(fail)?
         .flatten()
+        .collect::<Vec<_>>();
+    let oldest = hits.iter().map(|(_, _, at, _)| *at).min();
+    let hits = hits
+        .into_iter()
         .map(|(event, speaker, at, text)| {
             json!({"event": event, "speaker": speaker, "at": stamp(at), "excerpt": excerpt(&text, &words[0])})
         })
@@ -218,6 +222,12 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
     let mut out = json!({"hits": hits});
     if !notes.is_empty() {
         out["notes"] = json!(notes);
+    }
+    if let Some(oldest) = oldest {
+        let changed = crate::course_map::facts_changed_since(workspace, oldest);
+        if !changed.is_empty() {
+            out["changed_since_the_oldest_hit"] = json!(changed);
+        }
     }
     if out["hits"].as_array().is_some_and(Vec::is_empty) && notes.is_empty() {
         out["empty"] = json!(

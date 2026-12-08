@@ -54,7 +54,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::adapter::LearningStepRequest>(),
         ),
         "search_sources" => (
-            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources. Ignored files and PDFs without a text layer are skipped.".to_owned(),
+            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Ignored files and PDFs without a text layer are skipped.".to_owned(),
             generated_schema::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (

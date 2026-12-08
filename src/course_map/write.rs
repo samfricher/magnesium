@@ -1668,6 +1668,7 @@ pub(crate) fn apply(
         add_trace(tx, trace).map_err(|e| format!("traces[{n}]: {e}"))?;
         report.traces += 1;
     }
+    super::history::keep(tx, source.now_ms)?;
     let revision = bump(tx)?;
     Ok((report, revision))
 }

@@ -620,3 +620,169 @@ fn a_read_for_a_file_gives_each_items_kind_of_knowledge() {
         .unwrap();
     assert_eq!(item["knowledge_type"], "causal", "{read}");
 }
+
+#[test]
+fn a_search_of_the_record_says_what_changed_on_the_map_since_and_the_map_reads_as_of_a_time() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"}}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    say(
+        &e,
+        "p1",
+        "/magnesium:learn my midterm is on the second of January",
+    );
+    let between = chrono::Local::now();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert!(read.get("earlier_values").is_none(), "{read}");
+    map(
+        &e,
+        json!({"action": "write", "target": "m", "facts": {"at": "2999-01-09 09:00"}}),
+    );
+
+    let found = v2::tool(
+        &e,
+        "claude",
+        LESSON,
+        "record",
+        json!({"action": "search", "words": "midterm second January"}),
+    );
+    let changed = found["changed_since_the_oldest_hit"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(changed.len(), 1, "{found}");
+    assert_eq!(changed[0]["target"], "m", "{found}");
+    assert_eq!(changed[0]["fact"], "at", "{found}");
+    assert_eq!(changed[0]["was"], "2999-01-02 09:00", "{found}");
+    assert_eq!(changed[0]["now"], "2999-01-09 09:00", "{found}");
+
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(
+        read["earlier_values"][0]["was"], "2999-01-02 09:00",
+        "{read}"
+    );
+
+    let then = e
+        .command()
+        .args(["map", "--json", "--as-of", &between.to_rfc3339()])
+        .output()
+        .unwrap();
+    assert!(then.status.success(), "{then:?}");
+    let then: Value = serde_json::from_slice(&then.stdout).unwrap();
+    let date = |value: &Value| -> Vec<String> {
+        value["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|fact| fact["fact"] == "at")
+            .map(|fact| fact["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(date(&then), vec!["2999-01-02 09:00"], "{then}");
+    let later = (chrono::Local::now() + chrono::Duration::seconds(5)).to_rfc3339();
+    let now = e
+        .command()
+        .args(["map", "--json", "--as-of", &later])
+        .output()
+        .unwrap();
+    let now: Value = serde_json::from_slice(&now.stdout).unwrap();
+    assert_eq!(date(&now), vec!["2999-01-09 09:00"], "{now}");
+    assert!(
+        now["facts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|fact| fact["fact"] == "rollover_hour" && fact["value"] == "4"),
+        "{now}"
+    );
+
+    let text = e
+        .command()
+        .args(["map", "--as-of", &between.to_rfc3339()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(text.contains("m at: 2999-01-02 09:00 (from "), "{text}");
+    assert!(text.contains(", changed "), "{text}");
+    let bad = e
+        .command()
+        .args(["map", "--as-of", "tuesday"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success(), "{bad:?}");
+}
+
+#[test]
+fn a_source_search_gives_the_map_items_the_planner_summed_up_and_none_from_an_ignored_file() {
+    let _one = crate::support::sources::source_test_guard();
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let dir = e.workspace.join("Materials");
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = "# Estimating spread\n\n## Bessel's correction\n\nThe unbiased estimator uses a denominator one smaller than the count.\n";
+    std::fs::write(dir.join("spread.md"), text).unwrap();
+    crate::support::sources::prepare_text_fixture_separately(&e, "Materials/spread.md", text);
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "scope": [{"ref": "Materials/spread.md", "state": "in"}]}),
+    );
+    let read = map(&e, json!({"action": "read", "file": "Materials/spread.md"}));
+    let section = read["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["title"] == "Bessel's correction")
+        .unwrap_or_else(|| panic!("{read}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let query = json!({"query": "why divide sample variance by n-1", "path_prefix": "Materials"});
+    let before = v2::tool(&e, "claude", THREAD, "search_sources", query.clone());
+    assert!(before.get("on_the_map").is_none(), "{before}");
+    assert_eq!(before["hits"], json!([]), "{before}");
+
+    map(
+        &e,
+        json!({"action": "write", "items": [{"id": section,
+               "note": "why the sample variance divides by n − 1 rather than n"}]}),
+    );
+    let found = v2::tool(&e, "claude", THREAD, "search_sources", query.clone());
+    assert_eq!(found["hits"], json!([]), "{found}");
+    let on_the_map = found["on_the_map"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{found}"));
+    assert_eq!(on_the_map.len(), 1, "{found}");
+    assert_eq!(on_the_map[0]["item"], section.as_str(), "{found}");
+    assert_eq!(on_the_map[0]["path"], "Materials/spread.md", "{found}");
+    assert_eq!(on_the_map[0]["anchor_kind"], "line", "{found}");
+    assert_eq!(on_the_map[0]["anchor_start"], 3, "{found}");
+    let elsewhere = v2::tool(
+        &e,
+        "claude",
+        THREAD,
+        "search_sources",
+        json!({"query": "why divide sample variance by n-1", "path_prefix": "Study"}),
+    );
+    assert!(elsewhere.get("on_the_map").is_none(), "{elsewhere}");
+
+    std::fs::write(
+        e.workspace
+            .join(crate::support::CONTROL_DIR)
+            .join("magnesiumignore"),
+        "Materials/spread.md\n",
+    )
+    .unwrap();
+    let ignored = v2::tool(&e, "claude", THREAD, "search_sources", query);
+    assert!(ignored.get("on_the_map").is_none(), "{ignored}");
+    assert!(
+        !ignored.to_string().contains("sample variance divides"),
+        "{ignored}"
+    );
+}

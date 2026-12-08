@@ -1613,3 +1613,366 @@ fn a_rule_the_learner_set_after_a_test_is_kept_once_and_read_back_for_the_next_p
     assert_eq!(read["rules"][0]["rule"], rule);
     assert_eq!(read["rules"][0]["after"], "midterm");
 }
+
+fn spans(store: &MapStore, target: &str, fact: &str) -> Vec<(Option<String>, i64, Option<i64>)> {
+    store
+        .conn
+        .prepare(
+            "SELECT value, valid_from_ms, valid_until_ms FROM facts_valid
+              WHERE target = ?1 AND fact = ?2 ORDER BY fact_no",
+        )
+        .unwrap()
+        .query_map([target, fact], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn held(store: &MapStore, at_ms: i64, target: &str, fact: &str) -> Option<String> {
+    super::history::as_of(&store.conn, at_ms)
+        .unwrap()
+        .into_iter()
+        .find(|row| row["target"] == target && row["fact"] == fact)
+        .and_then(|row| row["value"].as_str().map(str::to_owned))
+}
+
+#[test]
+fn a_changed_test_date_keeps_the_earlier_one_closed_at_the_time_it_changed() {
+    let (mut store, folder) = course();
+    write_at(
+        &mut store,
+        &folder,
+        1_000,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2026-12-10 09:00", "hours": 12, "hours_said": "twelve hours"}}),
+    )
+    .unwrap();
+    write_at(
+        &mut store,
+        &folder,
+        5_000,
+        json!({"action": "write", "target": "m", "facts": {"at": "2026-12-14 09:00"}}),
+    )
+    .unwrap();
+    write_at(
+        &mut store,
+        &folder,
+        9_000,
+        json!({"action": "write", "target": "m", "facts": {"hours": 8, "hours_said": "eight now"}}),
+    )
+    .unwrap();
+
+    assert_eq!(
+        spans(&store, "m", "at"),
+        vec![
+            (Some("2026-12-10 09:00".into()), 1_000, Some(5_000)),
+            (Some("2026-12-14 09:00".into()), 5_000, None),
+        ]
+    );
+    assert_eq!(
+        spans(&store, "m", "hours"),
+        vec![
+            (Some("12.0".into()), 1_000, Some(9_000)),
+            (Some("8.0".into()), 9_000, None),
+        ]
+    );
+    assert_eq!(spans(&store, "m", "label").len(), 1);
+
+    assert_eq!(held(&store, 999, "m", "at"), None);
+    assert_eq!(
+        held(&store, 1_000, "m", "at").as_deref(),
+        Some("2026-12-10 09:00")
+    );
+    assert_eq!(
+        held(&store, 4_999, "m", "at").as_deref(),
+        Some("2026-12-10 09:00")
+    );
+    assert_eq!(
+        held(&store, 5_000, "m", "at").as_deref(),
+        Some("2026-12-14 09:00")
+    );
+    assert_eq!(held(&store, 6_000, "m", "hours").as_deref(), Some("12.0"));
+    assert_eq!(held(&store, 9_500, "m", "hours").as_deref(), Some("8.0"));
+
+    let now = super::history::as_of(&store.conn, 20_000).unwrap();
+    assert!(
+        now.iter().all(|row| row["valid_until_ms"].is_null()),
+        "a value that stopped holding is not among those that hold now: {now:?}"
+    );
+    assert!(
+        !now.iter().any(|row| row["value"] == "2026-12-10 09:00"),
+        "{now:?}"
+    );
+}
+
+#[test]
+fn a_write_that_changes_nothing_adds_no_row_and_a_fact_that_ends_is_closed() {
+    let (mut store, folder) = course();
+    let scoped = json!({"action": "write", "target": "m", "facts": {"label": "Midterm"},
+        "scope": [{"ref": "lec08", "state": "in"},
+                  {"ref": "lec08.3", "state": "cut", "reason": "the LSTM gates, not on this test"}]});
+    write_at(&mut store, &folder, 1_000, scoped.clone()).unwrap();
+    let rows = |store: &MapStore| -> i64 {
+        store
+            .conn
+            .query_row("SELECT count(*) FROM fact_history", [], |r| r.get(0))
+            .unwrap()
+    };
+    let first = rows(&store);
+    write_at(&mut store, &folder, 2_000, scoped).unwrap();
+    assert_eq!(rows(&store), first);
+    assert_eq!(
+        spans(&store, "m", "scope:lec08.3"),
+        vec![(
+            Some("cut: the LSTM gates, not on this test".into()),
+            1_000,
+            None
+        )]
+    );
+
+    write_at(
+        &mut store,
+        &folder,
+        3_000,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "lec08.3", "state": "clear"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        spans(&store, "m", "scope:lec08.3"),
+        vec![
+            (
+                Some("cut: the LSTM gates, not on this test".into()),
+                1_000,
+                Some(3_000)
+            ),
+            (None, 3_000, None),
+        ]
+    );
+    assert_eq!(
+        held(&store, 2_500, "m", "scope:lec08.3").as_deref(),
+        Some("cut: the LSTM gates, not on this test")
+    );
+    assert_eq!(held(&store, 3_500, "m", "scope:lec08.3"), None);
+
+    write_at(
+        &mut store,
+        &folder,
+        4_000,
+        json!({"action": "write", "target": "m",
+               "scope": [{"ref": "lec08.3", "state": "cut", "reason": "back out, the instructor said so"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        held(&store, 4_500, "m", "scope:lec08.3").as_deref(),
+        Some("cut: back out, the instructor said so")
+    );
+}
+
+#[test]
+fn the_values_a_fact_had_cannot_be_rewritten_or_removed() {
+    let (mut store, folder) = course();
+    write_at(
+        &mut store,
+        &folder,
+        1_000,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2026-12-10 09:00"}}),
+    )
+    .unwrap();
+    let changed = store
+        .conn
+        .execute("UPDATE fact_history SET value = '2027-01-01'", [])
+        .unwrap_err()
+        .to_string();
+    assert!(changed.contains("written once"), "{changed}");
+    let removed = store
+        .conn
+        .execute("DELETE FROM fact_history", [])
+        .unwrap_err()
+        .to_string();
+    assert!(removed.contains("keeps every value"), "{removed}");
+    assert_eq!(spans(&store, "m", "at").len(), 1);
+}
+
+#[test]
+fn a_map_written_before_values_were_kept_starts_its_history_at_the_next_write() {
+    let (mut store, folder) = course();
+    {
+        let tx = store.write().unwrap();
+        tx.execute(
+            "INSERT INTO targets(slug, label, at, hours, updated_ms) VALUES ('old', 'Old test', '2026-11-20 16:00', 6, 1)",
+            [],
+        )
+        .unwrap();
+        tx.commit().unwrap();
+    }
+    assert!(spans(&store, "old", "at").is_empty());
+    write_at(
+        &mut store,
+        &folder,
+        7_000,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        spans(&store, "old", "at"),
+        vec![(Some("2026-11-20 16:00".into()), 7_000, None)]
+    );
+    assert_eq!(held(&store, 6_999, "old", "at"), None);
+}
+
+#[test]
+fn a_read_of_a_target_and_a_look_back_from_a_time_both_name_what_changed() {
+    let (mut store, folder) = course();
+    let day_ms = 24 * 60 * 60 * 1000;
+    let first = 1_800_000_000_000_i64;
+    write_at(
+        &mut store,
+        &folder,
+        first,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2026-12-10 09:00"}}),
+    )
+    .unwrap();
+    write_at(
+        &mut store,
+        &folder,
+        first + 3 * day_ms,
+        json!({"action": "write", "target": "m", "facts": {"at": "2026-12-14 09:00"}}),
+    )
+    .unwrap();
+
+    let map = Map::load(&store.conn).unwrap();
+    let earlier = &map.earlier_values["m"];
+    assert_eq!(earlier.len(), 1, "{earlier:?}");
+    assert_eq!(earlier[0]["fact"], "at");
+    assert_eq!(earlier[0]["was"], "2026-12-10 09:00");
+    assert_eq!(
+        earlier[0]["from"],
+        crate::sittings::local_day(first).to_string()
+    );
+    assert_eq!(
+        earlier[0]["until"],
+        crate::sittings::local_day(first + 3 * day_ms).to_string()
+    );
+
+    let since = super::history::changed_since(&store.conn, first + day_ms);
+    assert_eq!(
+        since,
+        vec![
+            json!({"target": "m", "fact": "at", "was": "2026-12-10 09:00",
+                    "changed": crate::sittings::local_day(first + 3 * day_ms).to_string(),
+                    "now": "2026-12-14 09:00"})
+        ]
+    );
+    assert!(super::history::changed_since(&store.conn, first + 4 * day_ms).is_empty());
+    assert!(super::history::changed_since(&store.conn, first - 1).is_empty());
+}
+
+#[test]
+fn the_hour_the_study_day_turns_over_is_kept_with_the_time_it_changed() {
+    let (store, _folder) = course();
+    super::history::keep_rollover(&store.conn, 4, 1_000).unwrap();
+    super::history::keep_rollover(&store.conn, 4, 2_000).unwrap();
+    super::history::keep_rollover(&store.conn, 2, 3_000).unwrap();
+    assert_eq!(
+        spans(&store, super::history::FOLDER, super::history::ROLLOVER),
+        vec![
+            (Some("4".into()), 1_000, Some(3_000)),
+            (Some("2".into()), 3_000, None)
+        ]
+    );
+    super::history::keep(&store.conn, 4_000).unwrap();
+    assert_eq!(
+        held(
+            &store,
+            4_500,
+            super::history::FOLDER,
+            super::history::ROLLOVER
+        )
+        .as_deref(),
+        Some("2")
+    );
+}
+
+fn open(paths: &[&str]) -> std::collections::BTreeSet<String> {
+    paths.iter().map(|path| (*path).to_owned()).collect()
+}
+
+fn with_ideas() -> (MapStore, Folder) {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [
+            {"file": "lec08", "kind": "idea", "ref": "bessel", "title": "Bessel's correction",
+             "note": "why the sample variance divides by n − 1 rather than n",
+             "knowledge_type": "causal", "anchor_start": 44, "anchor_end": 52},
+            {"file": "lec08", "kind": "idea", "ref": "mean", "title": "Sample mean",
+             "note": "the average of the n draws", "anchor_start": 12, "anchor_end": 18},
+        ]}),
+    )
+    .unwrap();
+    (store, folder)
+}
+
+#[test]
+fn a_search_finds_an_idea_by_the_planners_words_for_it_and_gives_its_file_and_anchor() {
+    let (store, _folder) = with_ideas();
+    let lecture = open(&["Materials/lecture-08.html"]);
+    let found = super::find::found_in(
+        &store.conn,
+        "why divide sample variance by n-1",
+        "",
+        &lecture,
+    );
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        found[0],
+        json!({"item": "lec08.bessel", "kind": "idea", "title": "Bessel's correction",
+               "note": "why the sample variance divides by n − 1 rather than n",
+               "knowledge_type": "causal", "path": "Materials/lecture-08.html",
+               "anchor_start": 44, "anchor_end": 52})
+    );
+
+    let by_title = super::find::found_in(&store.conn, "teacher forcing", "", &lecture);
+    assert_eq!(by_title[0]["kind"], "section", "{by_title:?}");
+    assert_eq!(by_title[0]["anchor_start"], 41, "{by_title:?}");
+
+    assert!(
+        super::find::found_in(&store.conn, "the gradient of a loss", "", &lecture).is_empty(),
+        "an item that holds no more than half the words is not a hit"
+    );
+    let two = super::find::found_in(&store.conn, "sample variance", "", &lecture);
+    assert_eq!(two.len(), 1, "{two:?}");
+    assert_eq!(two[0]["item"], "lec08.bessel");
+    let stemmed = super::find::found_in(&store.conn, "averaging draws", "", &lecture);
+    assert_eq!(stemmed[0]["item"], "lec08.mean", "{stemmed:?}");
+    assert!(super::find::found_in(&store.conn, " -- ", "", &lecture).is_empty());
+}
+
+#[test]
+fn a_search_of_the_map_gives_nothing_from_a_file_that_is_no_longer_open_to_search() {
+    let (store, _folder) = with_ideas();
+    assert!(
+        super::find::found_in(&store.conn, "sample variance", "", &open(&[])).is_empty(),
+        "an item whose file is ignored, private or gone is not shown"
+    );
+    let lecture = open(&["Materials/lecture-08.html"]);
+    assert_eq!(
+        super::find::found_in(&store.conn, "sample variance", "Materials", &lecture).len(),
+        1
+    );
+    assert!(super::find::found_in(&store.conn, "sample variance", "Mat", &lecture).is_empty());
+    assert!(super::find::found_in(&store.conn, "sample variance", "Notes", &lecture).is_empty());
+    for reason in [
+        "sensitive",
+        "sensitive_content",
+        "sensitive_extracted",
+        "magnesiumignore",
+        "symlink",
+        "private_export",
+    ] {
+        assert!(super::find::kept_private(Some(reason)), "{reason}");
+    }
+    assert!(!super::find::kept_private(Some("unsupported")));
+    assert!(!super::find::kept_private(None));
+}

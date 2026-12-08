@@ -1,5 +1,7 @@
 mod earlier;
 mod facts;
+mod find;
+mod history;
 mod render;
 pub(crate) mod request;
 mod store;
@@ -277,6 +279,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             let carried = carry_hand_plan(&workspace, &store, &mut request)?;
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
+            history::keep_rollover(&tx, workspace.rollover().hour(), source.now_ms)?;
             tx.commit().map_err(store::fail)?;
             let map = Map::load(&store.conn)?;
             let slugs = map
@@ -734,6 +737,9 @@ fn target_view(
         "cuts": cuts,
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
     });
+    if let Some(earlier) = map.earlier_values.get(slug) {
+        value["earlier_values"] = json!(earlier);
+    }
     if let Some(rules) = study_rules(map) {
         value["study_rules"] = rules;
     }
@@ -1338,13 +1344,69 @@ pub(crate) fn item_known(workspace_root: &Path, id: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn print_map(target: Option<&str>, as_json: bool, rewrite: bool) -> ExitCode {
+fn facts_as_of(store: &MapStore, target: Option<&str>, text: &str) -> Result<Value, String> {
+    let at = chrono::DateTime::parse_from_rfc3339(text)
+        .map_err(|e| format!("--as-of {text}: {e}"))?
+        .timestamp_millis();
+    let slug = target.map(valid_slug).transpose()?;
+    let facts = history::as_of(&store.conn, at)?
+        .into_iter()
+        .filter(|fact| {
+            slug.as_deref()
+                .is_none_or(|slug| fact["target"] == slug || fact["target"] == history::FOLDER)
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"as_of": text, "facts": facts}))
+}
+
+fn facts_text(value: &Value) -> String {
+    let facts = value["facts"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    if facts.is_empty() {
+        return format!(
+            "Nothing on the map had been written down by {}.\n",
+            value["as_of"].as_str().unwrap_or_default()
+        );
+    }
+    let mut out = format!(
+        "The map as it stood at {}\n",
+        value["as_of"].as_str().unwrap_or_default()
+    );
+    for fact in facts {
+        let target = fact["target"].as_str().unwrap_or_default();
+        let until = fact["until"]
+            .as_str()
+            .map(|day| format!(", changed {day}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {}{}: {} (from {}{until})\n",
+            if target.is_empty() {
+                String::new()
+            } else {
+                format!("{target} ")
+            },
+            fact["fact"].as_str().unwrap_or_default(),
+            fact["value"].as_str().unwrap_or_default(),
+            fact["from"].as_str().unwrap_or_default(),
+        ));
+    }
+    out
+}
+
+pub(crate) fn print_map(
+    target: Option<&str>,
+    as_of: Option<&str>,
+    as_json: bool,
+    rewrite: bool,
+) -> ExitCode {
     let result = (|| -> Result<Value, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let workspace = workspace_at(&cwd)?;
         let Some(store) = MapStore::open_existing(&workspace)? else {
             return Ok(json!({"map": "none"}));
         };
+        if let Some(text) = as_of {
+            return facts_as_of(&store, target, text);
+        }
         let map = Map::load(&store.conn)?;
         let evidence = evidence_for(&workspace, &store, &map, target);
         if rewrite {
@@ -1369,6 +1431,10 @@ pub(crate) fn print_map(target: Option<&str>, as_json: bool, rewrite: bool) -> E
                 "{}",
                 serde_json::to_string_pretty(&value).unwrap_or_default()
             );
+            ExitCode::SUCCESS
+        }
+        Ok(value) if value.get("facts").is_some() => {
+            print!("{}", facts_text(&value));
             ExitCode::SUCCESS
         }
         Ok(value) => {
@@ -1489,6 +1555,22 @@ pub(crate) struct RecordView {
     pub(crate) used_by: BTreeMap<String, Vec<String>>,
     pub(crate) confusable: BTreeMap<String, Vec<String>>,
     pub(crate) targets: Vec<RecordTarget>,
+}
+
+pub(crate) fn found_on_the_map(
+    workspace: &Workspace,
+    query: &str,
+    path_prefix: Option<&str>,
+) -> Vec<Value> {
+    find::found(workspace, query, path_prefix)
+}
+
+pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
+    MapStore::open_existing(workspace)
+        .ok()
+        .flatten()
+        .map(|store| history::changed_since(&store.conn, since_ms))
+        .unwrap_or_default()
 }
 
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {

@@ -132,6 +132,12 @@ pub(crate) fn command() -> ClapCommand {
                             .help("The test or goal, by its folder name under Study/"),
                     )
                     .arg(
+                        Arg::new("as-of")
+                            .long("as-of")
+                            .value_name("TIME")
+                            .help("Print the test date, hours, cuts and other facts as the map held them at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), instead of the map as it is now"),
+                    )
+                    .arg(
                         Arg::new("json")
                             .long("json")
                             .help("Print the map as JSON, with every item in scope, instead of text")

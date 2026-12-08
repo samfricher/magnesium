@@ -230,6 +230,7 @@ impl MapStore {
             .map_err(error)?;
         crate::workspace::apply_sync_policy(&conn).map_err(error)?;
         conn.execute_batch(SCHEMA).map_err(error)?;
+        conn.execute_batch(super::history::SCHEMA).map_err(error)?;
         for (column, definition) in [
             ("ref", "ref TEXT"),
             (
