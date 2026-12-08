@@ -137,7 +137,7 @@ pub(crate) struct TurnRequest {
     pub(crate) answers_only: Option<bool>,
     #[serde(default)]
     #[schemars(
-        description = "Learner choice on an item: set_aside (skip this sitting; due each sitting after until answered), cut (drop from this target's plan; keep holds), or back (restore to active checks)."
+        description = "Learner choice on an item: set_aside (skip this sitting; due each sitting after until answered), cut (drop from this target, else the only test to come; keep holds), or back (restore to active checks)."
     )]
     pub(crate) leave: Vec<Leave>,
     #[serde(default)]
@@ -383,6 +383,7 @@ pub(crate) struct Said {
     pub(crate) disputes: Vec<Dispute>,
     pub(crate) talk: bool,
     pub(crate) tests: Vec<MapTest>,
+    pub(crate) only_test_to_come: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1558,13 +1559,17 @@ pub(crate) fn write(
             .as_deref()
             .map(str::trim)
             .filter(|h| !h.is_empty());
+        let against = match leave.choice {
+            Choice::Cut => target.clone().or_else(|| said.only_test_to_come.clone()),
+            _ => target.clone(),
+        };
         tx.execute(
             "INSERT INTO choices(turn_no, item, target, choice, holds, at_ms) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![turn_no, leave.item, target, wire(&leave.choice), holds, now_ms],
+            params![turn_no, leave.item, against, wire(&leave.choice), holds, now_ms],
         )
         .map_err(fail)?;
         if leave.choice == Choice::Cut {
-            cuts.push((leave.item.clone(), target.clone(), holds.map(str::to_owned)));
+            cuts.push((leave.item.clone(), against, holds.map(str::to_owned)));
         }
     }
     let mut disputed = Vec::new();
@@ -2290,6 +2295,9 @@ pub(crate) fn commit(
         })
         .unwrap_or_default();
     let target = choose_target(&conn, &thread, &request, &valid)?;
+    let only_test_to_come = view
+        .as_ref()
+        .and_then(|v| super::schedule::only_test_to_come(&v.targets, now_ms));
     let learner = learner_store(workspace)?;
     let used = used_events(&conn, &thread)?;
     if let Some(out) = replay(&conn, &learner, host, &thread, &used, &request)? {
@@ -2310,6 +2318,7 @@ pub(crate) fn commit(
             let said = Said {
                 own_ids,
                 tests,
+                only_test_to_come,
                 talk: sent_as_talk(
                     workspace,
                     host,
@@ -2345,6 +2354,7 @@ pub(crate) fn commit(
             let said = Said {
                 own_ids,
                 tests,
+                only_test_to_come,
                 talk: sent_as_talk(
                     workspace,
                     host,
@@ -2369,7 +2379,7 @@ pub(crate) fn commit(
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
             committed.warnings.push(format!(
-                "{item} was not cut from a plan: this lesson names no target"
+                "{item} was not cut from a test's plan: this lesson names no test and the map has no single test to come, so it leaves only the list kept with no test named"
             ));
             continue;
         };

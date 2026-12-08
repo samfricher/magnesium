@@ -337,6 +337,14 @@ pub(crate) fn test_day(target: Option<&RecordTarget>, now_ms: i64) -> Option<Nai
     }
 }
 
+pub(crate) fn only_test_to_come(targets: &[RecordTarget], now_ms: i64) -> Option<String> {
+    let mut to_come = targets
+        .iter()
+        .filter(|t| t.at.is_none() || test_day(Some(t), now_ms).is_some());
+    let only = to_come.next()?;
+    to_come.next().is_none().then(|| only.slug.clone())
+}
+
 pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, String), usize> {
     let mut out = BTreeMap::new();
     for (item, list) in super::state::events(conn, now_ms) {
@@ -373,7 +381,7 @@ fn choices(conn: &Connection, slug: Option<&str>, now_ms: i64) -> BTreeMap<Strin
         ))
     });
     for (item, target, choice, at) in rows.into_iter().flatten().flatten() {
-        if choice == "cut" && target.is_some() && target.as_deref() != slug {
+        if choice == "cut" && target.as_deref() != slug {
             continue;
         }
         out.insert(item, (choice, at));

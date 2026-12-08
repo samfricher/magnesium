@@ -85,7 +85,7 @@ struct ItemRecord {
     last_ms: Option<i64>,
     tests: Vec<(String, String)>,
     note: Option<String>,
-    choice: Option<(String, i64, Option<String>)>,
+    choice: Option<(String, i64, Option<String>, bool)>,
 }
 
 fn item_record(conn: &Connection, item: &str) -> ItemRecord {
@@ -130,9 +130,9 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
         .flatten();
     record.choice = conn
         .query_row(
-            "SELECT choice, at_ms, holds FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
+            "SELECT choice, at_ms, holds, target IS NULL FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
             [item],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .ok()
@@ -167,13 +167,20 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
         parts.push(format!("on {test}: {mark}"));
     }
     match &record.choice {
-        Some((choice, at, _)) if choice == "set_aside" => {
+        Some((choice, at, _, _)) if choice == "set_aside" => {
             parts.push(format!("set aside {}", when(*at, now_ms)))
         }
-        Some((choice, _, holds)) if choice == "cut" => parts.push(match holds {
-            Some(holds) => format!("cut from this test, keeps: {}", clip(holds, 80)),
-            None => "cut from this test".to_owned(),
-        }),
+        Some((choice, _, holds, untargeted)) if choice == "cut" => {
+            let cut = if *untargeted {
+                "cut with no test named"
+            } else {
+                "cut from this test"
+            };
+            parts.push(match holds {
+                Some(holds) => format!("{cut}, keeps: {}", clip(holds, 80)),
+                None => cut.to_owned(),
+            })
+        }
         _ => {}
     }
     if let Some(note) = &record.note {
@@ -653,6 +660,54 @@ pub(crate) fn state_lines(
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
+    lines.extend(cut_with_no_test_named(conn, view, target));
+    lines
+}
+
+fn cut_with_no_test_named(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+) -> Vec<String> {
+    let Some(found) = target.and_then(|slug| view?.targets.iter().find(|t| t.slug == slug)) else {
+        return Vec::new();
+    };
+    let on_map = |item: &str| view.is_some_and(|v| v.items.contains_key(item));
+    let cuts: Vec<String> = rows(
+        conn,
+        "SELECT c.item, c.holds FROM choices c
+          WHERE c.choice = 'cut' AND c.target IS NULL
+            AND c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)
+          ORDER BY c.choice_no DESC",
+        [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    )
+    .into_iter()
+    .filter(|(item, _)| !found.cut.contains(item))
+    .filter(|(item, _)| found.scope.is_empty() || found.scope.contains(item) || !on_map(item))
+    .take(LISTED)
+    .map(|(item, holds)| {
+        let name = match view.and_then(|v| v.items.get(&item)) {
+            Some(title) => format!("{item} ({title})"),
+            None => item,
+        };
+        match holds {
+            Some(holds) => format!(
+                "- {name}: cut with no test named, keeps: {}",
+                clip(&holds, 80)
+            ),
+            None => format!("- {name}: cut with no test named"),
+        }
+    })
+    .collect();
+    if cuts.is_empty() {
+        return cuts;
+    }
+    let mut lines = vec![format!(
+        "Cut in a lesson that named no test, so still on the list for {}: ask the learner whether each cut holds for this test too, and if it does, send leave cut for it.",
+        found.label
+    )];
+    lines.extend(cuts);
     lines
 }
 
