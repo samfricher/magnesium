@@ -949,6 +949,7 @@ fn hook_notice(
     sitting: Option<&str>,
     closing: Option<&'static str>,
 ) -> Result<String, String> {
+    resumed_in_the_window(workspace, store, host)?;
     let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
     let by_turn = crate::record::thread_uses_turn(workspace, host);
     if by_turn && active {
@@ -1317,11 +1318,28 @@ pub(crate) fn open_lesson_on_prompt(
             .strip_prefix(command)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
     });
-    if !opens && !crate::record::thread_uses_turn(&workspace, &context) {
+    if opens || crate::record::thread_uses_turn(&workspace, &context) {
+        let store = open_store(&workspace)?;
+        return crate::record::open_lesson(&workspace, &store, &context);
+    }
+    if crate::mcp::catalog::window_surface() {
+        resumed_in_the_window(&workspace, &open_store(&workspace)?, &context)?;
+    }
+    Ok(())
+}
+fn resumed_in_the_window(
+    workspace: &Workspace,
+    store: &crate::learner::LearnerStore,
+    host: &crate::learner::HostContext,
+) -> Result<(), String> {
+    if !crate::mcp::catalog::window_surface() || crate::record::thread_uses_turn(workspace, host) {
         return Ok(());
     }
-    let store = open_store(&workspace)?;
-    crate::record::open_lesson(&workspace, &store, &context)
+    let (_, active) = store.binding(host).map_err(|e| e.to_string())?;
+    if active {
+        crate::record::open_lesson(workspace, store, host)?;
+    }
+    Ok(())
 }
 pub(crate) fn start_with_ticket(
     workspace: &Workspace,
