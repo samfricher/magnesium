@@ -44,7 +44,7 @@ fn rows_of(schedule: Option<&Value>) -> Vec<&Value> {
 }
 
 fn day_of(row: &Value) -> Option<&str> {
-    row["answered_at"].as_str()?.get(..10)
+    row["day"].as_str()
 }
 
 pub(crate) fn progress(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {

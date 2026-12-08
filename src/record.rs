@@ -240,10 +240,15 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .optional()
         .ok()
         .flatten();
+    let days_ago = last_day
+        .as_deref()
+        .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+        .map(|day| (crate::sittings::local_day(now_ms) - day).num_days());
     Some(json!({
         "thread": thread,
         "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
         "last_day": last_day,
+        "days_ago": days_ago,
         "status": "active",
         "learning_on": true,
         "steps": [],
@@ -584,6 +589,9 @@ pub(crate) fn answer_rows(
             "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
         let day = crate::sittings::local_day(*at_ms);
+        if let Some(row) = rows.last_mut() {
+            row["day"] = json!(day.to_string());
+        }
         let earlier = before.entry(item.clone()).or_default();
         if pass.is_some() {
             let receipt = crate::pass_receipts::Receipt {

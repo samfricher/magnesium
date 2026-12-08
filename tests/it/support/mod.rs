@@ -27,6 +27,7 @@ pub struct TestEnvironment {
     pub global_data: PathBuf,
     fake_home: PathBuf,
     temp: PathBuf,
+    zone: Option<String>,
 }
 
 impl TestEnvironment {
@@ -50,7 +51,14 @@ impl TestEnvironment {
             global_data,
             fake_home,
             temp,
+            zone: None,
         })
+    }
+
+    #[cfg(unix)]
+    pub fn in_zone(mut self, zone: &str) -> Self {
+        self.zone = Some(zone.to_owned());
+        self
     }
 
     pub fn command(&self) -> Command {
@@ -102,6 +110,9 @@ impl TestEnvironment {
             .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
             .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
             .env("MAGNESIUM_SESSION", "on");
+        if let Some(zone) = &self.zone {
+            command.env("TZ", zone);
+        }
         command
     }
 

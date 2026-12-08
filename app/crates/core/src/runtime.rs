@@ -288,6 +288,8 @@ pub struct Lesson {
     pub answers_only: bool,
     #[serde(default)]
     pub last_day: Option<String>,
+    #[serde(default)]
+    pub days_ago: Option<i64>,
 }
 
 pub fn lesson(folder: &Path, conversation: Option<&str>) -> Option<Option<Lesson>> {

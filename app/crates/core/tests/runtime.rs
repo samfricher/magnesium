@@ -222,6 +222,8 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let scratch = Scratch::new(runtime_binary());
     let today = Local::now().date_naive();
     let d = |offset| day(today, offset);
+    let study_today = (Local::now().naive_local() - chrono::Duration::hours(4)).date();
+    let s = |offset| day(study_today, offset);
 
     scratch.run(&["init", "--json"], None);
 
@@ -371,7 +373,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
             .execute(
                 "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json)
                  VALUES('before', 'before', 'midterm-1', ?1, ?2, 'answer', '{}')",
-                rusqlite::params![at, d(-3)],
+                rusqlite::params![at, s(-3)],
             )
             .unwrap();
         let turn_no = record.last_insert_rowid();
@@ -379,7 +381,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
             .execute(
                 "INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
                  VALUES('a-before', ?1, 'practice', 'as_source', 'none', ?2, ?3)",
-                rusqlite::params![turn_no, at, d(-3)],
+                rusqlite::params![turn_no, at, s(-3)],
             )
             .unwrap();
         let answer_no = record.last_insert_rowid();
@@ -407,7 +409,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     let first = home.first_due.as_ref().expect("the first check's name");
     assert_eq!(
         (first.name.as_str(), first.day.as_deref()),
-        ("Reading Vmax from the intercept", Some(d(-3).as_str())),
+        ("Reading Vmax from the intercept", Some(s(-3).as_str())),
         "{home:#?}"
     );
     assert!(
@@ -449,7 +451,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     assert_eq!(pass.pass, Some(1), "{pass:#?}");
     assert_eq!(
         pass.next_day.as_deref(),
-        Some(d(2).as_str()),
+        Some(s(2).as_str()),
         "a first pass, right and sure, is next due in two days: {pass:#?}"
     );
     let receipt = pass

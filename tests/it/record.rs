@@ -1,5 +1,5 @@
 use crate::support::{
-    TestEnvironment, run_hook_for_the_windows_engine, run_hook_in_window, run_hook_off, v2,
+    TestEnvironment, clock, run_hook_for_the_windows_engine, run_hook_in_window, run_hook_off, v2,
 };
 use chrono::TimeZone;
 use rusqlite::Connection;
@@ -2003,9 +2003,7 @@ fn a_pass_on_the_record_says_the_miss_it_answers_and_the_days_it_held() {
         "Said a ceiling raises the quantity supplied.",
         72,
     );
-    let missed_on = (chrono::Local::now() - chrono::Duration::hours(72))
-        .format("%a %-d %b")
-        .to_string();
+    let missed_on = clock::study_day(72).format("%a %-d %b").to_string();
 
     prompt(&e, "p1", "/magnesium:learn the midterm");
     turn(

@@ -120,7 +120,7 @@ fn checks(e: &TestEnvironment) -> i64 {
 }
 
 fn chrono_today() -> String {
-    chrono::Local::now().date_naive().to_string()
+    clock::study_day(0).to_string()
 }
 
 fn old_paper_plan(e: &TestEnvironment) {

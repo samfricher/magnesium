@@ -1,5 +1,5 @@
 use crate::support::lessons::{self, answered_before, stop, study, turn};
-use crate::support::{TestEnvironment, run_hook_with_host_flag, v2};
+use crate::support::{TestEnvironment, clock, run_hook_with_host_flag, v2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
@@ -56,7 +56,10 @@ fn idea<'a>(ideas: &'a Value, item: &str) -> &'a Value {
 }
 
 fn scoped_folder() -> TestEnvironment {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
+    scoped(TestEnvironment::from_fixture("basic").unwrap())
+}
+
+fn scoped(e: TestEnvironment) -> TestEnvironment {
     v2::init(&e);
     let written = v2::tool(
         &e,
@@ -172,6 +175,37 @@ fn progress_lists_each_idea_of_a_plan_with_its_pass_days_and_what_was_never_answ
     assert!(
         text.contains("Days with a marked answer: 1 in all."),
         "{text}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_answer_an_hour_past_midnight_is_counted_under_the_study_day_it_belongs_to() {
+    let (zone, calendar_day) = clock::zone_an_hour_past_midnight();
+    let e = scoped(
+        TestEnvironment::from_fixture("basic")
+            .unwrap()
+            .in_zone(&zone),
+    );
+    study(&e, 1, &[("outline.d1", "right")]);
+
+    let value = progress(&e);
+    assert_eq!(
+        value["today"],
+        calendar_day.pred_opt().unwrap().to_string(),
+        "before 04:00 the study day is still the day before: {value}"
+    );
+    assert_eq!(value["days"], json!([value["today"]]), "{value}");
+    assert_eq!(value["today_counts"]["answered"], 1, "{value}");
+    assert_eq!(value["today_counts"]["started"], 1, "{value}");
+
+    let output = e.command().args(["lesson", "--json"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let lesson: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (&lesson["lesson"]["last_day"], &lesson["lesson"]["days_ago"]),
+        (&value["today"], &json!(0)),
+        "a lesson of a minute ago is today's: {lesson}"
     );
 }
 
