@@ -1,13 +1,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use notify::event::ModifyKind;
+use notify::{Event, EventKind};
 
 use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::{Applied, Observed, Route, covers, route, start, stop, wait_for};
+use super::{Applied, Job, Observed, Route, Shared, State, covers, route, start, stop, wait_for};
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -199,6 +203,42 @@ fn events_inside_excluded_folders_never_reach_the_index() {
     ] {
         assert_eq!(route(Path::new(path), structural), expected, "{path}");
     }
+}
+
+#[test]
+fn a_change_waiting_to_be_read_or_being_read_is_not_covered() {
+    let shared = Shared {
+        state: Mutex::new(State {
+            live: true,
+            synced: true,
+            ..State::default()
+        }),
+        wake: Condvar::new(),
+        stopped: Arc::new(AtomicBool::new(false)),
+    };
+    assert!(shared.state().caught_up());
+
+    let root = Path::new("/course");
+    let edited = Event::new(EventKind::Modify(ModifyKind::Data(
+        notify::event::DataChange::Content,
+    )))
+    .add_path(root.join("notes/week-1.md"));
+    shared.record(root, Ok(edited));
+    assert!(
+        !shared.state().caught_up(),
+        "an edit the watcher has heard of and not yet read"
+    );
+
+    let Job::Apply(batch, _) = shared.next() else {
+        panic!("the quiet period closes on the edit");
+    };
+    assert_eq!(batch, [(PathBuf::from("notes/week-1.md"), false)]);
+    assert!(
+        !shared.state().caught_up(),
+        "the edit is being read into the index"
+    );
+    shared.change(|state| state.applying = false);
+    assert!(shared.state().caught_up());
 }
 
 #[test]

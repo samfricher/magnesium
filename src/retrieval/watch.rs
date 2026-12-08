@@ -84,9 +84,16 @@ struct State {
     retry_at: Option<Instant>,
     live: bool,
     synced: bool,
+    applying: bool,
     watched_from: Option<(i64, bool)>,
     #[cfg(test)]
     observed: Observed,
+}
+
+impl State {
+    fn caught_up(&self) -> bool {
+        self.live && self.synced && self.queued.is_empty() && !self.applying
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +192,7 @@ impl Shared {
                 if now >= closes {
                     state.first = None;
                     state.last = None;
+                    state.applying = true;
                     return Job::Apply(state.queued.drain().collect(), closes);
                 }
                 wait = Some(closes);
@@ -298,8 +306,9 @@ fn work(shared: Arc<Shared>, root: PathBuf) {
                 }
                 #[cfg(not(test))]
                 let _ = closed_at;
-                #[cfg(test)]
                 shared.change(|state| {
+                    state.applying = false;
+                    #[cfg(test)]
                     state.observed.applied.push(Applied {
                         closed_at,
                         paths: batch.iter().map(|(relative, _)| relative.clone()).collect(),
@@ -391,10 +400,9 @@ pub(crate) fn covers(workspace_root: &Path) -> bool {
     let Ok(root) = fs::canonicalize(workspace_root) else {
         return false;
     };
-    running.get(&root).is_some_and(|watching| {
-        let state = watching.shared.state();
-        state.live && state.synced
-    })
+    running
+        .get(&root)
+        .is_some_and(|watching| watching.shared.state().caught_up())
 }
 
 fn retire(watching: Running) -> JoinHandle<()> {
@@ -429,7 +437,7 @@ pub(crate) fn wait_for<T>(
     let deadline = Instant::now() + limit;
     let mut state = shared.state();
     loop {
-        state.observed.synced = state.live && state.synced;
+        state.observed.synced = state.caught_up();
         if let Some(value) = found(&state.observed) {
             return Some(value);
         }
