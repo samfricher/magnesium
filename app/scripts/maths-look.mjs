@@ -66,7 +66,7 @@ async function write(way, answer) {
 
 async function check(way, look, answer) {
   const got = await step(w, `${WAYS[way]}, ${look} line: ${answer.name}`, { op: "maths" });
-  seen.push({ way, look, answer: answer.name, line: got.line, echo_drawn: got.echo_drawn, field: got.field, words: got.words, focused: got.focused, field_focused: got.field_focused, window_focused: got.window_focused });
+  seen.push({ way, look, answer: answer.name, line: got.line, drawn: got.drawn, field: got.field, words: got.words, focused: got.focused, field_focused: got.field_focused, window_focused: got.window_focused });
   const wrong = (what) => problem(`${WAYS[way]}, ${look} line, ${answer.name}: ${what}`);
   if (got.way !== "built") wrong(`the window is set to ${got.way}`);
   if (got.look !== look) wrong(`the line is drawn ${got.look}`);
@@ -76,7 +76,8 @@ async function check(way, look, answer) {
   } else {
     const wanted = typeOnto("", `${answer.typed} `);
     if (got.line !== wanted) wrong(`the line holds ${JSON.stringify(got.line)}, not ${JSON.stringify(wanted)}`);
-    if (got.echo_drawn !== (previewOf(answer.typed) !== null)) wrong(`the drawn line above is ${got.echo_drawn ? "there" : "missing"}`);
+    if (got.drawn.length > 0 !== (previewOf(wanted, true) !== null)) wrong(`the maths on the line is ${got.drawn.length > 0 ? "drawn" : "not drawn"}`);
+    if (got.above) wrong("something is drawn above the line");
   }
 }
 
@@ -151,6 +152,48 @@ const unpaired = await step(w, "the line after backspace", { op: "maths" });
 if (unpaired.line !== "") problem(`backspace in an empty pair left ${JSON.stringify(unpaired.line)}`);
 seen.push({ way: "brackets", paired: paired.line, unpaired: unpaired.line });
 
+await step(w, "words, then a fraction begun", { op: "type", text: "so z is (m-mu)/" });
+await settle(w, 250);
+const begun = await step(w, "the fraction as soon as the slash is typed", { op: "maths" });
+if (begun.drawn.join("|") !== "(m-μ)/" || begun.above) problem(`a fraction begun is drawn as ${JSON.stringify(begun.drawn)} (above the line: ${begun.above})`);
+photos.push(...(await shoot(w, "inline-begun-bare", "a fraction drawn in the line as soon as the slash is typed", ["light"])));
+await step(w, "the bottom of the fraction", { op: "key", key: "(" });
+await step(w, "inside the brackets", { op: "type", text: "sigma/sqrt n" });
+await settle(w, 250);
+const growing = await step(w, "the fraction growing, the caret inside the brackets", { op: "maths" });
+if (growing.line !== "so z is (m-μ)/(σ/√n)" || growing.drawn.join("|") !== "(m-μ)/(σ/√n)") problem(`typing inside the brackets left ${JSON.stringify(growing.line)}, drawn ${JSON.stringify(growing.drawn)}`);
+photos.push(...(await shoot(w, "inline-growing-bare", "the fraction growing in place", ["light"])));
+await step(w, "close the bracket", { op: "key", key: ")" });
+await step(w, "words after the maths", { op: "type", text: " which is 2.5" });
+await settle(w, 250);
+const mixed = await step(w, "words, maths and words on one line", { op: "maths" });
+if (mixed.line !== "so z is (m-μ)/(σ/√n) which is 2.5" || mixed.drawn.join("|") !== "(m-μ)/(σ/√n)") problem(`words after the maths left ${JSON.stringify(mixed.line)}, drawn ${JSON.stringify(mixed.drawn)}`);
+photos.push(...(await shoot(w, "inline-mixed-bare", "words and maths on one line", ["light", "dark"])));
+await step(w, "the caret back into the maths", { op: "caret", at: 14 });
+await settle(w, 250);
+const inside = await step(w, "the maths opened as typed text", { op: "maths" });
+if (inside.drawn.length !== 0) problem(`with the caret inside it the maths stayed drawn: ${JSON.stringify(inside.drawn)}`);
+photos.push(...(await shoot(w, "inline-opened-bare", "the caret inside the maths: it opens as the text that was typed", ["light"])));
+await step(w, "the caret back to the end", { op: "caret", at: mixed.line.length });
+await settle(w, 250);
+const again = await step(w, "the maths drawn again", { op: "maths" });
+if (again.drawn.join("|") !== "(m-μ)/(σ/√n)") problem(`with the caret back at the end the maths is drawn as ${JSON.stringify(again.drawn)}`);
+seen.push({ way: "in the line", begun: begun.drawn, growing: growing.drawn, mixed: mixed.line, opened: inside.drawn, closed: again.drawn });
+await clear("built");
+
+for (const [typed, name, words] of [
+  ["int 0 to 1 x^2 dx", "inline-integral-bare", "an integral with its limits"],
+  ["lim x->0 sin x/x", "inline-limit-bare", "a limit"],
+]) {
+  await step(w, `typed: ${typed}`, { op: "type", text: typed });
+  await settle(w, 250);
+  const got = await step(w, words, { op: "maths" });
+  if (got.drawn.length !== 1 || got.above) problem(`${words}: drawn ${JSON.stringify(got.drawn)}`);
+  seen.push({ way: "in the line", typed, line: got.line, drawn: got.drawn });
+  photos.push(...(await shoot(w, name, `${words}, typed as ${typed}`, ["light"])));
+  await clear("built");
+}
+
 await step(w, "words and an unfinished fraction", { op: "type", text: "so z is (xbar-mu)/" });
 await openField();
 const movedIn = await step(w, "the fraction moved into the field", { op: "maths" });
@@ -166,19 +209,19 @@ const movedOut = await step(w, "the fraction back on the line", { op: "maths" })
 const backOnLine = typeOnto("so z is ", `${lineFromTex(finished.field ?? "")} `);
 seen.push({ way: "field and back", in: movedIn.field, finished: finished.field, line: movedOut.line, focused: movedOut.focused });
 if (movedOut.field !== null || movedOut.line !== backOnLine) problem(`leaving the field left the line ${JSON.stringify(movedOut.line)}, not ${JSON.stringify(backOnLine)} (field ${movedOut.field})`);
-if (!movedOut.echo_drawn) problem("the fraction that came back from the field is not drawn above the line");
+if (movedOut.drawn.length === 0) problem("the fraction that came back from the field is not drawn on the line");
 photos.push(...(await shoot(w, "field-back-on-line", "the same fraction back on the line", ["light"])));
 await clear("built");
 
 await step(w, "a fraction in a sentence", { op: "type", text: "the odds are 3/4" });
 await settle(w, 300);
 const read = await step(w, "the sentence, read as maths", { op: "maths" });
-if (!read.echo_drawn) problem("a fraction in a sentence is not drawn above the line");
-photos.push(...(await shoot(w, "as-typed-offer-bare", "a fraction among words, with As typed beside the drawing", ["light"])));
+if (read.drawn.join("|") !== "3/4" || read.above) problem(`a fraction in a sentence is drawn as ${JSON.stringify(read.drawn)}`);
+photos.push(...(await shoot(w, "as-typed-offer-bare", "a fraction among words, drawn in the line, with As typed in the line's tools", ["light"])));
 await step(w, "send it as typed", { op: "click", target: "as-typed", by: "drive" });
 await settle(w, 300);
 const plain = await step(w, "the sentence, as typed", { op: "maths" });
-if (plain.echo_drawn || !plain.as_typed) problem("As typed left the drawing above the line");
+if (plain.drawn.length > 0 || !plain.as_typed) problem("As typed left the maths drawn on the line");
 photos.push(...(await shoot(w, "as-typed-bare", "a line marked to go as typed", ["light"])));
 await step(w, "focus the line to send as typed", { op: "focus", target: "composer", by: "drive" });
 await step(w, "send as typed", { op: "key", key: "Enter" });

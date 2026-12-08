@@ -975,6 +975,7 @@ export function App() {
     folder: tab.kind === "session" ? tab.folder : null,
   }));
   const k = (action: KeyAction) => keyName(prefs.keys[action]);
+  const takenKey = (event: KeyboardEvent) => actionOf(event, prefs.keys) !== null;
   void docsSeen;
   const frontDocs = activeTab.kind === "session" ? (panel ? (handles.current[activeTab.key]?.docs() ?? null) : null) : pageFolder ? docsOf(workspaceDocsKey(pageFolder)) : null;
   const flipState: string | null =
@@ -1066,6 +1067,7 @@ export function App() {
                 onChecks={(folder, answer) => newSession(folder, { kind: "checks", ...(answer ? { answer } : {}) })}
                 onChecksDue={onChecksDue}
                 checksKey={k("just-checks")}
+                takenKey={takenKey}
                 onWorkspace={(folder) => goWorkspace(folder)}
                 onPickFolder={() => void pickFolder()}
                 onNewFolder={() => void newFolder()}

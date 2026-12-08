@@ -7,6 +7,7 @@ import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
+import { boxOf } from "../lineBox";
 import { Line, Rich } from "./Rich";
 
 const ONE_FORMULA = /^\$([^$]+)\$$/;
@@ -324,8 +325,9 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  if (!(at instanceof HTMLTextAreaElement) || at.dataset.drive !== "composer") return false;
-  return at.value.trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
+  const line = at instanceof HTMLElement && at.dataset.drive === "composer" ? boxOf(at) : null;
+  if (!line) return false;
+  return line.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }
 
 function useFirstChoice() {

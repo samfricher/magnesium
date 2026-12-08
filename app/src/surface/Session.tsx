@@ -1354,6 +1354,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const stopKey = keyName(props.prefs.keys["stop-reply"]) || "esc";
   const keys = props.prefs.keys;
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
+  const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const moreRows = useMemo<LineRow[]>(
     () => [{ id: "model", label: "Model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
     [picker.name],
@@ -1430,6 +1431,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     more={moreRows}
                     moreHeld={picker.open}
                     keyFor={keyFor}
+                    takenKey={takenKey}
+                    shown={props.active}
                     active
                     busy={false}
                     paused={paused}
@@ -1557,6 +1560,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       more={moreRows}
                       moreHeld={picker.open}
                       keyFor={keyFor}
+                      takenKey={takenKey}
+                      shown={props.active}
                       onSend={onSend}
                       onNote={note}
                       onAttach={onAttach}

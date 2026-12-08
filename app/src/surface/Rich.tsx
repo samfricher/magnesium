@@ -324,7 +324,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     }
     if (!link) {
       const blank = (event.target as HTMLElement).closest(".fmt-blank");
-      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLTextAreaElement>('[data-drive="composer"]')?.focus();
+      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLElement>('[data-drive="composer"]')?.focus();
       return;
     }
     const href = link.getAttribute("href") ?? "";

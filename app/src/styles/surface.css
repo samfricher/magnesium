@@ -845,23 +845,18 @@ button.line-end:hover { color: var(--text); }
   overflow: hidden;
 }
 
-.line.lesson .maths-echo {
-  display: flex;
-  align-items: baseline;
-  gap: 1.25rem;
-  margin: 0 0 0.35rem;
-  font: 400 1rem/1.6 var(--read);
-  color: var(--text);
-}
-.line.lesson .maths-drawn { flex: 1 1 auto; min-width: 0; white-space: pre-line; overflow-x: auto; overflow-y: hidden; }
-.line.lesson .maths-echo math { font-size: 1.12em; }
-.line.lesson .maths-as-typed { flex: none; font: 400 0.765rem/1.6 var(--app); color: var(--hint); white-space: nowrap; opacity: 0; transition: opacity 120ms ease-out; }
-.line.lesson .maths-echo:hover .maths-as-typed,
-.line.lesson .maths-as-typed:focus-visible,
-.line.lesson .maths-as-typed.shown,
-.line.lesson .maths-echo.as-typed .maths-as-typed { opacity: 1; }
-.line.lesson .maths-as-typed:hover { color: var(--text); }
-.line.lesson .maths-echo.as-typed { font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
+.line .field.drawn { height: auto; min-height: 1.6em; max-height: none; overflow: visible; }
+.line .field.drawn .cm-editor { background: transparent; outline: none; }
+.line .field.drawn .cm-scroller { max-height: 40vh; overflow-x: hidden; overflow-y: auto; font: inherit; line-height: inherit; }
+.line .field.drawn .cm-content { min-height: 1.6em; padding: 0; caret-color: var(--text); font: inherit; line-height: inherit; }
+.line .field.drawn .cm-line { padding: 0; }
+.line .field.drawn .cm-placeholder { color: var(--quiet); }
+.line .field.drawn .cm-cursor { border-left: 1.5px solid var(--text); margin-left: -0.75px; }
+.line .field.drawn .cm-selectionBackground,
+.line .field.drawn .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--ink) 22%, transparent); }
+.line .field.drawn .line-maths { font-family: var(--read); cursor: text; }
+.line .field.drawn .line-maths math { font-size: 1.12em; }
+.line .field.drawn .line-maths .hole { color: var(--ink); }
 .line.lesson .maths-row { margin-top: 0.3rem; }
 .line.lesson .maths-field {
   display: block;

@@ -1,12 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { mark } from "../harness";
 import { selecting } from "../selection";
 import { homeDraftFor, keepHomeDraft } from "../homeDraft";
-import { builtInput, previewOf } from "../maths";
 import type { MathsWay } from "../prefs";
-import { renderPlain } from "../render";
 import { checksAlone, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, type Next } from "../next";
+import { boxOf, type LineBox } from "../lineBox";
+import { AnswerLine, type LineKey } from "../surface/AnswerLine";
 import { Line, Rich } from "../surface/Rich";
 import { Cue, Part, Row, useMargin } from "./Margin";
 import { useClaimKeyboard } from "./TabPage";
@@ -105,6 +105,7 @@ type Props = {
   onChecks: (folder: string, answer?: { words: string; question: string; id: string | null }) => void;
   onChecksDue?: (folder: string, due: number) => void;
   checksKey?: string;
+  takenKey?: (event: KeyboardEvent) => boolean;
   onWorkspace: (folder: string) => void;
   onPickFolder: () => void;
   onNewFolder: () => void;
@@ -291,8 +292,9 @@ export function HomePage(props: Props) {
     const all = rows();
     const at = all.indexOf(document.activeElement as HTMLElement);
     if (at === -1) return;
-    const field = document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null;
-    if (field && (step > 0 ? field.selectionEnd < field.value.length : field.selectionStart > 0)) return;
+    if (event.defaultPrevented) return;
+    const field = boxOf(document.activeElement);
+    if (field && (step > 0 ? field.to() < field.value().length : field.from() > 0)) return;
     event.preventDefault();
     all[Math.min(all.length - 1, Math.max(0, at + step))]?.focus();
   };
@@ -350,57 +352,18 @@ export function HomePage(props: Props) {
   useEffect(() => {
     if (lead && questionText) setAnswerState(homeDraftFor(lead.folder, questionText));
   }, [lead?.folder, questionText, props.front]);
-  const answerBox = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = answerBox.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [answer, asked]);
+  const answerBox = useRef<LineBox>(null);
   const sendAnswer = () => {
     if (!lead) return;
     const words = answer.trim();
     props.onChecks(lead.folder, words === "" || !question ? undefined : { words, question: question.text, id: question.id });
   };
   const readsMaths = props.maths === "built";
-  const builtAnswer = useRef<{ after: string; raw: string; caret: number; at: number } | null>(null);
-  const answerCaret = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (answerCaret.current === null || !answerBox.current) return;
-    answerBox.current.setSelectionRange(answerCaret.current, answerCaret.current);
-    answerCaret.current = null;
-  });
-  const onAnswerInput = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const el = event.target;
-    const native = event.nativeEvent as InputEvent;
-    let value = el.value;
-    builtAnswer.current = null;
-    if (readsMaths && !native.isComposing && native.inputType !== "insertFromPaste" && native.inputType !== "insertFromDrop") {
-      const caret = el.selectionStart;
-      const shown = el.selectionEnd === caret ? builtInput(answer, value, caret) : null;
-      if (shown !== null) {
-        builtAnswer.current = { ...shown, raw: value, caret };
-        value = shown.after;
-        answerCaret.current = shown.at;
-      }
-    }
-    setAnswer(value);
-  };
-  const onAnswerKey = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const el = event.currentTarget;
-    const undo = builtAnswer.current;
-    if (event.key === "Backspace" && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && undo && el.value === undo.after && el.selectionStart === undo.at && el.selectionEnd === undo.at) {
-      event.preventDefault();
-      builtAnswer.current = null;
-      answerCaret.current = undo.caret;
-      setAnswer(undo.raw);
-      return;
-    }
-    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
+  const onAnswerKey = (event: LineKey) => {
+    if (event.key !== "Enter" || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
     event.preventDefault();
     sendAnswer();
   };
-  const answerDrawn = readsMaths ? previewOf(answer, true) : null;
 
   const course = lead ? displayName(lead.name) : "";
   const carries = next ? next.carried !== null : recent?.latest !== undefined && recent?.latest !== null;
@@ -455,24 +418,20 @@ export function HomePage(props: Props) {
       </div>
       <div className="foot home-foot">
         <div className={`line lesson first${answer.trim() !== "" ? " typed" : ""}`}>
-          {answerDrawn !== null && (
-            <p className="maths-echo" data-role="maths-echo">
-              <span className="maths-drawn" aria-live="polite" aria-label="Your answer, drawn" dangerouslySetInnerHTML={{ __html: renderPlain(answerDrawn) }} />
-            </p>
-          )}
           <div className="field-row">
-            <textarea
+            <AnswerLine
               ref={answerBox}
-              className="field home-answer"
-              data-drive="home-answer"
-              data-row=""
-              aria-label="Your answer"
-              rows={1}
-              spellCheck
+              className="home-answer"
+              drawn={readsMaths}
+              reads={readsMaths}
+              drive="home-answer"
+              row
+              label="Your answer"
               placeholder="Your answer"
               value={answer}
-              onChange={onAnswerInput}
-              onKeyDown={onAnswerKey}
+              onChange={setAnswer}
+              onKey={onAnswerKey}
+              takenKey={props.takenKey}
             />
             <span className="line-tools">
               <button className="quiet-act mg-check" tabIndex={-1} onClick={sendAnswer}>

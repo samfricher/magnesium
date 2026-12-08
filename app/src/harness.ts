@@ -1,4 +1,5 @@
 import { core, isDemo } from "./bridge";
+import { boxOf } from "./lineBox";
 import type { AgentEvent, Intent, Signals } from "./types";
 
 type Config = { drive: boolean; perf: boolean; started_ms: number };
@@ -194,6 +195,12 @@ function insert(target: HTMLElement, text: string): void {
     const end = target.selectionEnd ?? target.value.length;
     setValue(target, target.value.slice(0, start) + text + target.value.slice(end));
     target.setSelectionRange(start + text.length, start + text.length);
+  } else if (boxOf(target)) {
+    const box = boxOf(target)!;
+    const line = box.value();
+    const at = box.from();
+    box.put(line.slice(0, at) + text + line.slice(box.to()));
+    box.select(at + text.length);
   } else {
     target.textContent = (target.textContent ?? "") + text;
     target.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
@@ -291,7 +298,8 @@ async function measureInput(): Promise<Latency | { error: string }> {
       return { error: perfResult.input_error };
     }
     const isField = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    const before = isField ? (field as Field).value : field.innerHTML;
+    const box = isField ? null : boxOf(field);
+    const before = isField ? (field as Field).value : box ? box.value() : field.innerHTML;
     const typed = isField ? (field as Field).value : field.textContent ?? "";
     const focusedBefore = document.activeElement as HTMLElement | null;
     field.focus();
@@ -304,6 +312,7 @@ async function measureInput(): Promise<Latency | { error: string }> {
       field.dispatchEvent(keyEvent("keydown", key, {}));
       text += key;
       if (isField) setValue(field as Field, text);
+      else if (box) insert(field, key);
       else {
         field.textContent = text;
         field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: key }));
@@ -313,6 +322,7 @@ async function measureInput(): Promise<Latency | { error: string }> {
       samples.push(painted - start);
     }
     if (isField) setValue(field as Field, before);
+    else if (box) box.put(before);
     else {
       field.innerHTML = before;
       field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContent" }));
@@ -473,6 +483,7 @@ async function run(op: Op): Promise<Result> {
       const field = target && target !== document.body ? (editable(target) ?? composer()) : composer();
       if (!target || !field) return { ok: false, error: "no text field has focus" };
       if (op.replace && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) field.select();
+      else if (op.replace) boxOf(field)?.select(0, boxOf(field)!.value().length);
       insert(field, String(op.text ?? ""));
       return { ok: true };
     }
@@ -624,10 +635,11 @@ async function run(op: Op): Promise<Result> {
         window_focused: document.hasFocus(),
         field_load_ms: performance.getEntriesByName("maths-field-load")[0]?.duration ?? null,
         look: document.documentElement.dataset.field ?? null,
-        line: line?.querySelector<HTMLTextAreaElement>("[data-drive=composer]")?.value ?? null,
-        echo: line?.querySelector(".maths-echo:not(.as-typed) .maths-drawn")?.textContent ?? null,
+        line: boxOf(line?.querySelector("[data-drive=composer]") ?? null)?.value() ?? null,
+        drawn: Array.from(line?.querySelectorAll<HTMLElement>(".field .line-maths") ?? []).map((each) => each.dataset.src ?? ""),
+        above: line?.querySelector(".maths-echo") != null,
         as_typed: line?.querySelector("[data-role=maths-as-typed]") != null,
-        echo_drawn: (line?.querySelectorAll(".maths-echo math").length ?? 0) > 0,
+        as_typed_offer: line?.querySelector("[data-drive=as-typed]") != null,
         field: field ? field.getValue("latex") : null,
         words: Array.from(line?.querySelectorAll(".maths-word:not(.found) kbd") ?? []).map((each) => each.textContent),
         finding: line?.querySelector(".maths-find") != null,
@@ -973,10 +985,10 @@ async function run(op: Op): Promise<Result> {
       return { ok: true, ...read(), paint_ms: Math.round(painted - started) };
     }
     case "caret": {
-      const line = composer();
-      if (!(line instanceof HTMLTextAreaElement)) return { ok: false, error: "no lesson line in front" };
-      if (op.at !== undefined) line.setSelectionRange(Number(op.at), Number(op.at));
-      return { ok: true, at: line.selectionStart, length: line.value.length, text: line.value, focused: document.activeElement === line };
+      const line = boxOf(composer());
+      if (!line) return { ok: false, error: "no lesson line in front" };
+      if (op.at !== undefined) line.select(Number(op.at));
+      return { ok: true, at: line.from(), length: line.value().length, text: line.value(), focused: line.focused() };
     }
     case "steady": {
       const text = Array.from(String(op.text ?? ""));
@@ -984,9 +996,10 @@ async function run(op: Op): Promise<Result> {
       const every = Number(op.every ?? 40);
       const surface = document.querySelector<HTMLElement>(".session.in-front .surface");
       const line = composer();
-      if (!surface || !(line instanceof HTMLTextAreaElement)) return { ok: false, error: "no lesson line in front" };
-      line.focus();
-      line.setSelectionRange(line.value.length, line.value.length);
+      const lineBox = boxOf(line);
+      if (!surface || !line || !lineBox) return { ok: false, error: "no lesson line in front" };
+      lineBox.focus();
+      lineBox.select(lineBox.value().length);
       const keys: string[] = [...text, ...Array<string>(back).fill("\b")];
       const place = () => Math.round(line.getBoundingClientRect().bottom - surface.getBoundingClientRect().bottom);
       const parked = () => document.querySelector(".session.in-front .foot .parked") !== null;
