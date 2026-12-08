@@ -1,0 +1,59 @@
+{
+  "source": "Materials/Exercises/weekly-exercises.md",
+  "exercises": [
+    {
+      "id": "4.1",
+      "list": "week 8",
+      "section": "A",
+      "in_scope": true
+    },
+    {
+      "id": "4.2",
+      "list": "week 8",
+      "section": "A",
+      "in_scope": true
+    },
+    {
+      "id": "4.3",
+      "list": "week 8",
+      "section": "A",
+      "in_scope": true
+    },
+    {
+      "id": "4.4",
+      "list": "week 9",
+      "section": "B",
+      "in_scope": true
+    },
+    {
+      "id": "4.6",
+      "list": "week 9",
+      "section": "B",
+      "in_scope": true
+    },
+    {
+      "id": "4.7",
+      "list": "week 10",
+      "section": "C",
+      "in_scope": true
+    },
+    {
+      "id": "4.8",
+      "list": "week 10",
+      "section": "C",
+      "in_scope": true
+    },
+    {
+      "id": "4.10",
+      "list": "week 10",
+      "section": "C",
+      "in_scope": true
+    },
+    {
+      "id": "5.1",
+      "list": "week 11",
+      "section": "Unit 5",
+      "in_scope": false
+    }
+  ]
+}

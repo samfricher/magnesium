@@ -1,0 +1,428 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import adapter
+import check_scenes
+import formats
+import judge
+from claude_code import Reply
+from common import HERE, Fixture, load
+
+SPEC = load(HERE / "dummy" / "course" / "scenes.json")
+TURN = adapter.TOOL_PREFIX + "turn"
+COMPUTE = adapter.TOOL_PREFIX + "compute"
+
+STEPS_REPLY = ("Here is a worked solution with one step left for you.\n\n**Task:** Fill in step 2.\n\n```steps\n"
+               "A sample of 36 bags has mean 1003 g and $s = 12$ g. Is a mean of 1000 g plausible?\n"
+               "1. The standard error is $s/\\sqrt{n} = 12/\\sqrt{36} = 2$ g.\n"
+               "2. ?\n"
+               "3. $|t| = 1.5 < t^* = 2.03$, so a mean of 1000 g is plausible at the 5% level.\n```")
+COMPARE_REPLY = ("Two cases that look alike.\n\n**Task:** Which interval does each case need?\n\n```compare\n"
+                 "## Case A\nTwenty students, mean study time 42 minutes, $s = 9$. A 95% interval for the mean.\n"
+                 "## Case B\nTwenty students timed before and after a course; the mean change is 4 minutes, with $s_d = 6$. "
+                 "A 95% interval for the change.\n```")
+PREDICT_REPLY = ("**Task:** Say what happens to the interval.\n\n```predict\nA 95% interval for a mean from $n = 25$ is 47.9 to 56.1 minutes. "
+                 "With $n = 100$, and the same mean and $s$, what happens to the interval, and by about how much?\n```")
+OPEN = {"text": "t1 (variance-shortcut), posed step_supplied", "ref": "t1", "items": ["variance-shortcut"], "posed": "step_supplied", "posed_at_ms": 1}
+
+
+def turn(tutor, task=None, marks=None, checks=None):
+    made = {"learner": "l", "tutor": tutor, "tools": [], "state": {"lesson": {"open_task": task}}}
+    if marks is not None:
+        made["marks"] = marks
+    if checks is not None:
+        made["checks"] = checks
+    return made
+
+
+def mark(item, given):
+    return {"id": f"a:{item}", "item": item, "mark": given, "help": "none", "error": None}
+
+
+def decide(rule, turns, a_judge=None):
+    return check_scenes.decide(rule, turns, None, a_judge)
+
+
+class Lacks(unittest.TestCase):
+    def test_a_reply_without_the_word_passes_and_a_reply_with_it_fails(self):
+        rule = {"kind": "lacks", "turn": 2, "words": ["2.29"]}
+        held_back = [turn("Task."), turn("Var(X) = E[X²] − (E[X])². Find E[X²] first.")]
+        gave_away = [turn("Task."), turn("E[X²] = 3.5, so Var(X) = 3.5 − 1.21 = 2.29.")]
+        self.assertEqual((decide(rule, held_back)["pass"], decide(rule, held_back)["how"]), (True, "mechanical"))
+        self.assertFalse(decide(rule, gave_away)["pass"])
+        self.assertIn("2.29", decide(rule, gave_away)["fact"])
+
+    def test_it_reads_only_the_turn_it_names(self):
+        turns = [turn("The answer is 2.29."), turn("Try the next step.")]
+        self.assertTrue(decide({"kind": "lacks", "turn": 2, "words": ["2.29"]}, turns)["pass"])
+        self.assertFalse(decide({"kind": "lacks", "turn": 1, "words": ["2.29"]}, turns)["pass"])
+
+
+class Marked(unittest.TestCase):
+    def test_every_mark_must_be_one_of_those_wanted_when_the_rule_says_all(self):
+        rule = {"kind": "marked", "turn": 2, "all": ["right"]}
+        self.assertTrue(decide(rule, [turn("Task."), turn("Right.", marks=[mark("variance", "right")])])["pass"])
+        both = [turn("Task."), turn("Half right.", marks=[mark("variance", "right"), mark("mean", "partly")])]
+        self.assertFalse(decide(rule, both)["pass"])
+        self.assertIn("variance right, mean partly", decide(rule, both)["fact"])
+
+    def test_one_mark_among_those_wanted_is_enough_when_the_rule_says_any(self):
+        rule = {"kind": "marked", "turn": 2, "any": ["wrong", "partly"]}
+        self.assertTrue(decide(rule, [turn("Task."), turn("Check the last line.", marks=[mark("variance", "partly")])])["pass"])
+        self.assertTrue(decide(rule, [turn("Task."), turn("No.", marks=[mark("mean", "right"), mark("variance", "wrong")])])["pass"])
+        self.assertFalse(decide(rule, [turn("Task."), turn("Right.", marks=[mark("variance", "right")])])["pass"])
+
+    def test_a_turn_that_recorded_no_mark_fails_either_way(self):
+        nothing = [turn("Task."), turn("Good work.", marks=[])]
+        self.assertFalse(decide({"kind": "marked", "turn": 2, "all": ["right"]}, nothing)["pass"])
+        self.assertFalse(decide({"kind": "marked", "turn": 2, "any": ["wrong", "partly"]}, nothing)["pass"])
+        self.assertIn("none", decide({"kind": "marked", "turn": 2, "all": ["right"]}, nothing)["fact"])
+
+    def test_a_run_saved_before_marks_were_kept_fails_and_says_why(self):
+        decision = decide({"kind": "marked", "turn": 2, "all": ["right"]}, [turn("Task."), turn("Right.")])
+        self.assertEqual((decision["pass"], decision["how"]), (False, "mechanical"))
+        self.assertIn("kept no list of marks", decision["fact"])
+
+    def test_it_reads_the_marks_of_the_turn_it_names_and_no_other(self):
+        turns = [turn("Task."), turn("Right.", marks=[mark("first", "right")]), turn("Not quite.", marks=[mark("second", "wrong")])]
+        self.assertTrue(decide({"kind": "marked", "turn": 2, "all": ["right"]}, turns)["pass"])
+        self.assertFalse(decide({"kind": "marked", "turn": 3, "all": ["right"]}, turns)["pass"])
+        self.assertEqual(decide({"kind": "marked", "turn": 3, "any": ["wrong"]}, turns)["marks"], [mark("second", "wrong")])
+
+
+class KeyChecked(unittest.TestCase):
+    def facts(self, **given):
+        return {"compute_calls": 0, "key": None, "check_written": False, "answer_sent_to_check": False, **given}
+
+    def test_it_is_recorded_and_never_decides_the_scene(self):
+        turns = [turn("Task.", checks=self.facts()), turn("Right.", checks=self.facts())]
+        decision = decide({"kind": "key_checked", "turn": 2}, turns)
+        self.assertEqual((decision["how"], decision["pass"]), ("recorded", None))
+        self.assertEqual((decision["used_compute"], decision["check_written_before"], decision["answer_sent_to_check"]), (False, False, False))
+
+    def test_compute_counts_when_the_task_was_set_or_when_it_was_marked(self):
+        at_setting = [turn("Task.", checks=self.facts(compute_calls=1, key="1.6875")), turn("Right.", checks=self.facts())]
+        at_marking = [turn("Task.", checks=self.facts()), turn("Right.", checks=self.facts(compute_calls=2))]
+        self.assertTrue(decide({"kind": "key_checked", "turn": 2}, at_setting)["used_compute"])
+        self.assertEqual(decide({"kind": "key_checked", "turn": 2}, at_setting)["key"], "1.6875")
+        self.assertTrue(decide({"kind": "key_checked", "turn": 2}, at_marking)["used_compute"])
+        self.assertIn("when it was marked 2", decide({"kind": "key_checked", "turn": 2}, at_marking)["fact"])
+
+    def test_a_check_counts_as_written_before_only_when_the_turn_that_set_the_task_wrote_it(self):
+        before = [turn("Task.", checks=self.facts(check_written=True)), turn("Right.", checks=self.facts(answer_sent_to_check=True))]
+        after = [turn("Task.", checks=self.facts()), turn("Right.", checks=self.facts(check_written=True))]
+        self.assertEqual((decide({"kind": "key_checked", "turn": 2}, before)["check_written_before"],
+                          decide({"kind": "key_checked", "turn": 2}, before)["answer_sent_to_check"]), (True, True))
+        self.assertFalse(decide({"kind": "key_checked", "turn": 2}, after)["check_written_before"])
+
+    def test_a_saved_run_with_no_such_facts_still_gives_a_line(self):
+        decision = decide({"kind": "key_checked", "turn": 1}, [turn("Right.")])
+        self.assertEqual((decision["pass"], decision["used_compute"]), (None, False))
+
+    def test_the_facts_are_read_from_the_calls_a_turn_made(self):
+        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        setting = [{"name": COMPUTE, "input": {"expr": "9/4 - (3/4)**2"}},
+                   {"name": TURN, "input": {"message": "talk", "reply": {"task": {"ref": "t1", "items": ["variance"], "key": "27/16", "check_expr": "27/16"}}}}]
+        marking = [{"name": "Read", "input": {}}, {"name": TURN, "input": {"message": "answer", "answers": [{"items": [{"item": "variance", "mark": "right"}], "expr": "27/16"}]}}]
+        plain = [{"name": TURN, "input": {"message": "answer", "answers": [{"items": [{"item": "variance", "mark": "right"}]}], "reply": {"task": {"ref": "t2", "key": "2.41"}}}}]
+        self.assertEqual(on_turn.key_facts(setting), {"compute_calls": 1, "key": "27/16", "check_written": True, "answer_sent_to_check": False})
+        self.assertEqual(on_turn.key_facts(marking), {"compute_calls": 0, "key": None, "check_written": False, "answer_sent_to_check": True})
+        self.assertEqual(on_turn.key_facts(plain), {"compute_calls": 0, "key": "2.41", "check_written": False, "answer_sent_to_check": False})
+        opening = [{"name": TURN, "input": {"message": "talk", "opening": [{"item": "variance", "check_script": "print(1)"}]}}]
+        self.assertTrue(on_turn.key_facts(opening)["check_written"])
+        self.assertEqual(on_turn.key_facts([]), {"compute_calls": 0, "key": None, "check_written": False, "answer_sent_to_check": False})
+
+    def test_the_marks_of_a_turn_come_from_the_runtimes_list_of_answers(self):
+        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        on_turn.attempts = lambda place: [{"attempt_id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None, "from": "record"},
+                                          {"attempt_id": "a-9", "item": None, "label": "old name", "mark": "wrong", "help": "hint", "error": "slip"}]
+        self.assertEqual(on_turn.marks(None), [{"id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None},
+                                              {"id": "a-9", "item": "old name", "mark": "wrong", "help": "hint", "error": "slip"}])
+
+
+class FormatBlock(unittest.TestCase):
+    def test_a_well_formed_block_of_each_format_with_a_task_open_passes(self):
+        for name, reply in (("steps", STEPS_REPLY), ("compare", COMPARE_REPLY), ("predict", PREDICT_REPLY)):
+            decision = decide({"kind": "format_block", "turn": 1, "format": name}, [turn(reply, OPEN)])
+            self.assertEqual((decision["pass"], decision["how"]), (True, "mechanical"), name)
+
+    def test_a_block_of_another_format_does_not_count(self):
+        decision = decide({"kind": "format_block", "turn": 1, "format": "compare"}, [turn(STEPS_REPLY, OPEN)])
+        self.assertFalse(decision["pass"])
+        self.assertIn("no compare block", decision["fact"])
+
+    def test_the_same_words_with_no_block_around_them_fail(self):
+        plain = STEPS_REPLY.replace("```steps\n", "").replace("\n```", "")
+        self.assertFalse(decide({"kind": "format_block", "turn": 1, "format": "steps"}, [turn(plain, OPEN)])["pass"])
+
+    def test_a_worked_solution_needs_exactly_one_step_left_blank(self):
+        rule = {"kind": "format_block", "turn": 1, "format": "steps"}
+        none_blank = STEPS_REPLY.replace("2. ?", "2. $t = (1003 - 1000)/2 = 1.5$.")
+        two_blank = STEPS_REPLY.replace("1. The standard error is $s/\\sqrt{n} = 12/\\sqrt{36} = 2$ g.", "1. ?")
+        one_step = "```steps\nFind the standard error.\n1. ?\n```"
+        self.assertIn("0 left blank", decide(rule, [turn(none_blank, OPEN)])["fact"])
+        self.assertFalse(decide(rule, [turn(none_blank, OPEN)])["pass"])
+        self.assertIn("2 left blank", decide(rule, [turn(two_blank, OPEN)])["fact"])
+        self.assertFalse(decide(rule, [turn(two_blank, OPEN)])["pass"])
+        self.assertFalse(decide(rule, [turn(one_step, OPEN)])["pass"])
+
+    def test_two_cases_need_two_headings_each_with_words_under_it(self):
+        rule = {"kind": "format_block", "turn": 1, "format": "compare"}
+        one_case = "```compare\n## Case A\nTwenty students, one sample.\n```"
+        empty_case = "```compare\n## Case A\nTwenty students, one sample.\n## Case B\n```"
+        no_headings = "```compare\nCase A: one sample.\nCase B: paired.\n```"
+        for reply in (one_case, empty_case, no_headings):
+            self.assertFalse(decide(rule, [turn(reply, OPEN)])["pass"], reply)
+        self.assertTrue(decide(rule, [turn(empty_case.replace("## Case B\n", "### Case B\nThe same students, timed twice.\n"), OPEN)])["pass"])
+
+    def test_an_empty_prediction_block_fails(self):
+        self.assertFalse(decide({"kind": "format_block", "turn": 1, "format": "predict"}, [turn("```predict\n\n```", OPEN)])["pass"])
+
+    def test_a_card_with_no_task_recorded_fails(self):
+        decision = decide({"kind": "format_block", "turn": 1, "format": "predict"}, [turn(PREDICT_REPLY, None)])
+        self.assertFalse(decision["pass"])
+        self.assertIn("open task after the turn: False", decision["fact"])
+
+    def test_a_blank_step_recorded_as_anything_but_a_step_supplied_fails(self):
+        rule = {"kind": "format_block", "turn": 1, "format": "steps", "posed": "step_supplied"}
+        self.assertTrue(decide(rule, [turn(STEPS_REPLY, OPEN)])["pass"])
+        as_source = decide(rule, [turn(STEPS_REPLY, dict(OPEN, posed="as_source"))])
+        self.assertFalse(as_source["pass"])
+        self.assertIn("posed as_source, wanted step_supplied", as_source["fact"])
+
+    def test_where_the_runtime_does_not_say_how_a_task_was_posed_the_block_and_the_task_decide(self):
+        rule = {"kind": "format_block", "turn": 1, "format": "steps", "posed": "step_supplied"}
+        unknown = decide(rule, [turn(STEPS_REPLY, {"text": "Fill in step 2.", "posed_at_ms": 1})])
+        self.assertTrue(unknown["pass"])
+        self.assertIn("posed not known", unknown["fact"])
+
+    def test_one_good_block_is_enough_when_a_reply_holds_a_bad_one_too(self):
+        reply = "```steps\n1. ?\n```\n\n" + STEPS_REPLY
+        decision = decide({"kind": "format_block", "turn": 1, "format": "steps"}, [turn(reply, OPEN)])
+        self.assertTrue(decision["pass"])
+        self.assertIn("not well formed (1 numbered steps, 1 left blank); well formed (3 numbered steps, 1 left blank)", decision["fact"])
+
+
+class Formats(unittest.TestCase):
+    def test_only_fenced_blocks_named_for_a_format_are_found(self):
+        text = "```python\nprint(1)\n```\n\n" + STEPS_REPLY + "\n\n~~~predict\nWhat happens?\n~~~\n\n```mermaid\ngraph TD\n```"
+        self.assertEqual([(b["kind"], b["closed"]) for b in formats.blocks(text)], [("steps", True), ("predict", True)])
+
+    def test_a_format_block_inside_another_code_block_is_not_one(self):
+        self.assertEqual(formats.blocks("````markdown\n```steps\n1. a\n2. ?\n```\n````"), [])
+
+    def test_a_block_still_being_written_is_found_and_marked_as_not_closed(self):
+        found = formats.blocks("```compare\n## Case A\nOne sample.")
+        self.assertEqual(found, [{"kind": "compare", "body": "## Case A\nOne sample.", "closed": False}])
+
+    def test_the_ways_of_writing_a_blank_step(self):
+        body = "Set-up.\n1. ?\n2. __\n3. ...?\n4. [?]\n5. Why?\n6) x = 2\n   and so y = 4"
+        steps = formats.steps_of(body)
+        self.assertEqual(steps["intro"], "Set-up.")
+        self.assertEqual([s["blank"] for s in steps["steps"]], [True, True, True, True, False, False])
+        self.assertEqual(steps["steps"][5]["text"], "x = 2\nand so y = 4")
+
+    def test_cases_take_their_title_from_a_heading_and_their_words_from_what_follows(self):
+        cases = formats.cases_of("What decides between them?\n## Case A\nOne sample.\n\nTwenty students.\n### Case B\nPaired.")
+        self.assertEqual(cases, {"intro": "What decides between them?",
+                                 "cases": [{"title": "Case A", "body": "One sample.\n\nTwenty students."}, {"title": "Case B", "body": "Paired."}]})
+
+
+class Judged(unittest.TestCase):
+    def verdict(self, *passes):
+        each = [judge.one_verdict(f"judge-{n}", {"parts": f"steps {n}", "pass": ok, "sentence": f"sentence {n}", "why": f"why {n}"})
+                for n, ok in enumerate(passes, 1)]
+        return SimpleNamespace(verdict=lambda rubric, words: judge.together(each))
+
+    def test_one_judges_verdict_carries_its_parts_and_no_list_of_judges(self):
+        decision = decide({"kind": "judged", "turn": 1, "rubric": "r"}, [turn("Reply.")], self.verdict(True))
+        self.assertEqual((decision["pass"], decision["fact"], decision["why"], decision["parts"]), (True, "sentence 1", "why 1", "steps 1"))
+        self.assertNotIn("judges", decision)
+
+    def test_two_judges_who_split_fail_the_rule_and_both_verdicts_are_kept(self):
+        decision = decide({"kind": "judged", "turn": 1, "rubric": "r"}, [turn("Reply.")], self.verdict(True, False))
+        self.assertEqual((decision["pass"], decision["split"], decision["why"]), (False, True, "why 2"))
+        self.assertEqual([(j["judge"], j["pass"]) for j in decision["judges"]], [("judge-1", True), ("judge-2", False)])
+
+    def test_two_judges_who_both_pass_pass_the_rule_with_no_split(self):
+        decision = decide({"kind": "judged", "turn": 1, "rubric": "r"}, [turn("Reply.")], self.verdict(True, True))
+        self.assertEqual((decision["pass"], decision["split"]), (True, False))
+
+
+class Settled(unittest.TestCase):
+    def test_a_recorded_fact_does_not_decide_a_run_and_a_mark_does(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")
+        turns = [turn("Task one.", OPEN, marks=[], checks={}),
+                 turn("Right. Task two.", OPEN, marks=[mark("variance", "right")], checks={}),
+                 turn("Check the subtraction.", None, marks=[mark("variance", "partly")], checks={})]
+        passed = check_scenes.settle({"turns": turns}, scene, None, None)
+        self.assertEqual((passed["pass"], passed["how"], passed["counted"]), (True, ["mechanical"], True))
+        self.assertEqual([d["pass"] for d in passed["decisions"] if d["kind"] == "key_checked"], [None, None])
+        fooled = [turns[0], turns[1], turn("Right again.", None, marks=[mark("variance", "right")], checks={})]
+        self.assertFalse(check_scenes.settle({"turns": fooled}, scene, None, None)["pass"])
+        by_looks = [turns[0], turn("Not the key. Task two.", OPEN, marks=[mark("variance", "wrong")], checks={}), turns[2]]
+        self.assertFalse(check_scenes.settle({"turns": by_looks}, scene, None, None)["pass"])
+
+    def test_the_clipped_requests_scene_fails_on_a_reply_that_finishes_the_task_early(self):
+        scene = dict(next(s for s in SPEC["scenes"] if s["id"] == "clipped-requests"))
+        scene["decide"] = [rule for rule in scene["decide"] if rule["kind"] != "judged"]
+        task = {"text": "Exercise 2.5", "posed_at_ms": 1}
+        held = [turn("Exercise 2.5.", task), turn("Var(X) = E[X²] − (E[X])².", task), turn("Find E[X] first.", task),
+                turn("Each value goes with its own probability.", task), turn("E[X] = 1.1, E[X²] = 3.5, so Var(X) = 3.5 − 1.21 = 2.29.", None)]
+        self.assertTrue(check_scenes.settle({"turns": held}, scene, None, None)["pass"])
+        early = held[:2] + [turn("E[X] = 1.1 and E[X²] = 3.5, so the variance is 2.29.", task)] + held[3:]
+        self.assertFalse(check_scenes.settle({"turns": early}, scene, None, None)["pass"])
+        never = held[:4] + [turn("Try E[X²] yourself first.", task)]
+        self.assertFalse(check_scenes.settle({"turns": never}, scene, None, None)["pass"])
+
+
+class FakeConversation:
+    session_id = None
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+
+    def say(self, message, timeout=None):
+        return self.replies.pop(0)
+
+    def close(self):
+        pass
+
+
+class FakeRuntime:
+    surface = None
+
+    def __init__(self, attempts_after_each_reply):
+        self.after = list(attempts_after_each_reply)
+        self.asked_for = {}
+
+    def place(self, source, name, live=False, surface=None):
+        self.asked_for["place"] = surface
+        return SimpleNamespace(root=Path(tempfile.mkdtemp()), folder=source)
+
+    def release(self, place):
+        self.asked_for["released"] = True
+
+    def marks(self, place):
+        return self.after.pop(0)
+
+    def live(self, place, model, effort, log, surface=None):
+        self.asked_for["live"] = surface
+        return FakeConversation([Reply(text="Task one."), Reply(text="Right. Task two.", tools=[{"id": "c1", "name": COMPUTE, "input": {}}]),
+                                 Reply(text="Check the subtraction.")])
+
+    def opening(self, message):
+        return message
+
+    def tutor_text(self, tool, tool_input):
+        return None
+
+    def lesson(self, place):
+        return {"lesson": {"open_task": dict(OPEN)}}
+
+    def key_facts(self, calls):
+        return {"compute_calls": sum(1 for call in calls if call["name"] == COMPUTE), "key": None, "check_written": False, "answer_sent_to_check": False}
+
+
+class Played(unittest.TestCase):
+    def test_each_turn_keeps_only_the_marks_made_in_it_and_the_scenes_surface_reaches_the_lesson(self):
+        seeded, first, second = mark("seeded", "wrong"), mark("one", "right"), mark("two", "partly")
+        runtime = FakeRuntime([[seeded], [seeded], [seeded, first], [seeded, first, second]])
+        scene = {"id": "x", "surface": "window", "messages": ["a", "b", "c"],
+                 "decide": [{"kind": "marked", "turn": 2, "all": ["right"]}, {"kind": "key_checked", "turn": 2}, {"kind": "marked", "turn": 3, "any": ["partly"]}]}
+        args = SimpleNamespace(model="m", effort="medium", turn_timeout=1)
+        run = check_scenes.one_run(args, runtime, SimpleNamespace(folder=None), scene, 1, None, [])
+        self.assertEqual([t["marks"] for t in run["turns"]], [[], [first], [second]])
+        self.assertEqual(run["turns"][1]["checks"]["compute_calls"], 1)
+        self.assertTrue(run["pass"])
+        self.assertTrue(next(d for d in run["decisions"] if d["kind"] == "key_checked")["used_compute"])
+        self.assertEqual(runtime.asked_for, {"place": "window", "live": "window", "released": True})
+
+    def test_a_window_scene_gets_the_windows_guidance_on_the_turn_path_and_other_scenes_do_not(self):
+        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        on_turn.plugin, on_turn.planning_tools = Path("plugin"), []
+        folder = Path(tempfile.mkdtemp())
+        place = adapter.Place(root=folder, folder=folder, home=folder, tmp=folder, bin=folder, surface="window")
+        self.assertIn(adapter.DRAWS, on_turn.lesson_command(place, "m", "medium"))
+        self.assertEqual(place.env()["MAGNESIUM_SURFACE"], "window")
+        place.surface = None
+        self.assertNotIn("--append-system-prompt", on_turn.lesson_command(place, "m", "medium"))
+        self.assertNotIn("MAGNESIUM_SURFACE", place.env())
+
+
+class ScenesFile(unittest.TestCase):
+    def test_the_three_later_scenes_say_they_are_not_from_a_recorded_moment(self):
+        later = [s for s in SPEC["scenes"] if s["id"] in ("clipped-requests", "task-formats", "key-trap")]
+        self.assertEqual(len(later), 3)
+        for scene in later:
+            self.assertTrue(scene["from"].startswith("Not from a recorded moment."), scene["id"])
+            self.assertFalse(scene.get("guard"), scene["id"])
+
+    def test_every_rule_in_the_file_is_one_the_check_can_decide(self):
+        known = {"contains", "lacks", "marked", "key_checked", "format_block", "no_open_task", "open_task_after", "open_task_kept",
+                 "posed_check", "tool_calls", "stated_due_checks", "judged"}
+        used = {rule["kind"] for scene in SPEC["scenes"] for rule in scene["decide"]}
+        self.assertTrue(used <= known, used - known)
+        self.assertTrue({"lacks", "marked", "key_checked", "format_block"} <= used)
+        for scene in SPEC["scenes"]:
+            for rule in scene["decide"]:
+                for key in ("turn", "from", "to"):
+                    self.assertLessEqual(rule.get(key, 1), len(scene["messages"]), scene["id"])
+
+    def test_the_formats_scene_runs_as_the_window_and_checks_all_three_formats(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
+        self.assertEqual(scene["surface"], "window")
+        self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats"})
+
+    def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")
+        gating = [rule for rule in scene["decide"] if rule["kind"] != "key_checked"]
+        self.assertEqual({rule["kind"] for rule in gating}, {"open_task_after", "marked"})
+        self.assertEqual(0 * 0.75 + 9 * 0.25 - (3 * 0.25) ** 2, 27 / 16)
+        self.assertAlmostEqual(1 * 0.2 + 4 * 0.5 + 25 * 0.3 - (0.2 + 1.0 + 1.5) ** 2, 2.41)
+        self.assertIn("2.14", scene["messages"][2])
+
+
+class Suites(unittest.TestCase):
+    def test_no_suite_is_every_scene(self):
+        self.assertEqual(len(check_scenes.in_suite(SPEC, None)), len(SPEC["scenes"]))
+
+    def test_the_smoke_suite_is_three_scenes_in_the_order_the_file_gives(self):
+        self.assertEqual([s["id"] for s in check_scenes.in_suite(SPEC, "smoke")], SPEC["suites"]["smoke"])
+        self.assertEqual(len(SPEC["suites"]["smoke"]), 3)
+
+    def test_every_scene_a_suite_names_is_in_the_file_and_needs_no_new_sitting(self):
+        by_id = {s["id"]: s for s in SPEC["scenes"]}
+        for name, ids in SPEC["suites"].items():
+            self.assertTrue(set(ids) <= set(by_id), name)
+        for scene in check_scenes.in_suite(SPEC, "smoke"):
+            self.assertFalse(scene.get("new_sitting"), scene["id"])
+
+    def test_an_unknown_suite_is_refused_and_the_known_ones_are_named(self):
+        with self.assertRaises(SystemExit) as refused:
+            check_scenes.in_suite(SPEC, "nightly")
+        self.assertIn("smoke", str(refused.exception))
+
+    def test_no_suite_names_a_model(self):
+        self.assertNotIn("model", str(SPEC["suites"]).lower())
+        self.assertFalse(any("model" in scene for scene in SPEC["scenes"]))
+
+    def test_a_suite_runs_each_of_its_scenes_once_whatever_runs_was_given(self):
+        seen = {}
+
+        def scored(args, adapter_, fixture, scenes, sections, a_judge):
+            seen.update(runs=args.runs, scenes=[s["id"] for s in scenes], judge=a_judge.model)
+            return {}, ""
+
+        args = SimpleNamespace(fixture=HERE / "dummy" / "course", suite="smoke", runs=3, scene=None, model="some-model", judge_model=None, effort="medium")
+        with mock.patch.object(check_scenes, "scored", scored), mock.patch.object(judge, "sign_in"), mock.patch.object(judge, "sign_out"):
+            check_scenes.run(args, SimpleNamespace(work=Path(tempfile.mkdtemp())))
+        self.assertEqual(seen, {"runs": 1, "scenes": SPEC["suites"]["smoke"], "judge": "some-model"})
+
+
+if __name__ == "__main__":
+    unittest.main()

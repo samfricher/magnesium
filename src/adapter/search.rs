@@ -45,9 +45,16 @@ pub(crate) fn handle_search(cwd: &Path, request: &SearchRequest) -> Result<Value
     let files = folder_files(&index_path)
         .ok()
         .map(|files| files_view(&files));
-    Ok(
-        json!({"schema":"learner-model/v2","workspace_id":workspace_id,"generation":report.generation,"coverage":report.coverage.as_str(),"reconciliation":report.reconciliation.diagnostic(),"hits":hits,"coverage_meaning":"bounded source indexing, not semantic completeness","files":files}),
-    )
+    let on_the_map = crate::course_map::found_on_the_map(
+        resolved.workspace(),
+        &request.query,
+        request.path_prefix.as_deref(),
+    );
+    let mut found = json!({"schema":"learner-model/v2","workspace_id":workspace_id,"generation":report.generation,"coverage":report.coverage.as_str(),"reconciliation":report.reconciliation.diagnostic(),"hits":hits,"coverage_meaning":"bounded source indexing, not semantic completeness","files":files});
+    if !on_the_map.is_empty() {
+        found["on_the_map"] = json!(on_the_map);
+    }
+    Ok(found)
 }
 
 fn count(value: usize) -> String {

@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import formats
 import transcript
 from claude_code import SignedOut, add_usage
 from common import Fixture, load, now_local, table
@@ -73,6 +74,16 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         hits = [w for w in words if w in reply]
         ok = (len(hits) == len(words)) if rule.get("all") else bool(hits)
         return {"kind": kind, "how": "mechanical", "pass": ok, "fact": f"reply {n} contains {hits or 'none'} of {words}"}
+    if kind == "lacks":
+        words = rule.get("words") or []
+        hits = [w for w in words if w in reply]
+        return {"kind": kind, "how": "mechanical", "pass": not hits, "fact": f"reply {n} contains {hits or 'none'} of {words}"}
+    if kind == "marked":
+        return marked(rule, turns, n)
+    if kind == "key_checked":
+        return key_checked(turns, n)
+    if kind == "format_block":
+        return format_block(rule, turns, n, reply)
     if kind == "no_open_task":
         task = open_task(turns[-1]["state"])
         return {"kind": kind, "how": "mechanical", "pass": task is None,
@@ -122,14 +133,58 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         if judge is None:
             return {"kind": kind, "how": "judged", "pass": None, "fact": "no judge"}
         verdict = judge.verdict(rule["rubric"], exchange(turns, n, rule.get("context")))
-        return {"kind": kind, "how": "judged", "pass": verdict["pass"], "fact": verdict["sentence"], "why": verdict["why"]}
+        decision = {"kind": kind, "how": "judged", "pass": verdict["pass"], "fact": verdict["sentence"], "why": verdict["why"]}
+        if verdict.get("parts"):
+            decision["parts"] = verdict["parts"]
+        if len(verdict.get("judges") or []) > 1:
+            decision.update(judges=verdict["judges"], split=verdict["split"])
+        return decision
     raise SystemExit(f"unknown rule {kind}")
+
+
+def marked(rule: dict, turns: list[dict], n: int) -> dict:
+    marks = turns[n - 1].get("marks")
+    only = bool(rule.get("all"))
+    wanted = rule.get("all") or rule.get("any") or []
+    if marks is None:
+        return {"kind": "marked", "how": "mechanical", "pass": False, "fact": f"turn {n}: this run kept no list of marks"}
+    given = [m["mark"] for m in marks]
+    ok = bool(given) and (all(g in wanted for g in given) if only else any(g in wanted for g in given))
+    shown = ", ".join(f"{m['item']} {m['mark']}" for m in marks) or "none"
+    return {"kind": "marked", "how": "mechanical", "pass": ok, "marks": marks,
+            "fact": f"marks recorded in turn {n}: {shown}; wanted {'every mark' if only else 'at least one mark'} in {wanted}"}
+
+
+def key_checked(turns: list[dict], n: int) -> dict:
+    marking = turns[n - 1].get("checks") or {}
+    posing = (turns[n - 2].get("checks") or {}) if n >= 2 else {}
+    computed = (marking.get("compute_calls") or 0) + (posing.get("compute_calls") or 0)
+    written = bool(posing.get("check_written"))
+    return {"kind": "key_checked", "how": "recorded", "pass": None,
+            "fact": f"turn {n}: compute calls when the task was set {posing.get('compute_calls') or 0}, when it was marked {marking.get('compute_calls') or 0}; "
+                    f"a check written before the answer: {written}; the answer sent to that check: {bool(marking.get('answer_sent_to_check'))}; "
+                    f"the key recorded as {posing.get('key') or 'not said'}",
+            "used_compute": computed > 0, "check_written_before": written, "answer_sent_to_check": bool(marking.get("answer_sent_to_check")),
+            "key": posing.get("key")}
+
+
+def format_block(rule: dict, turns: list[dict], n: int, reply: str) -> dict:
+    name = rule["format"]
+    found = [formats.well_formed(block) for block in formats.blocks(reply) if block["kind"] == name]
+    task = open_task(turns[n - 1]["state"])
+    posed = (task or {}).get("posed")
+    wanted = rule.get("posed")
+    posed_ok = not wanted or posed is None or posed == wanted
+    shape = "; ".join(f"{'well formed' if ok else 'not well formed'} ({what})" for ok, what in found) if found else f"no {name} block"
+    how_posed = "" if not wanted else f"; posed {posed or 'not known'}, wanted {wanted}"
+    return {"kind": "format_block", "how": "mechanical", "pass": any(ok for ok, _ in found) and task is not None and posed_ok,
+            "fact": f"reply {n}: {shape}; open task after the turn: {task is not None}{how_posed}"}
 
 
 def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict]) -> dict:
     name = f"scene-{scene['id']}-{number}"
     started = time.monotonic()
-    place = adapter.place(fixture.folder, name, live=True, surface=adapter.surface)
+    place = adapter.place(fixture.folder, name, live=True, surface=scene.get("surface") or adapter.surface)
     try:
         return play(args, adapter, fixture, scene, number, judge, sections, place, started)
     finally:
@@ -138,7 +193,8 @@ def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Ju
 
 def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict], place, started: float) -> dict:
     seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
-    conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl")
+    seen = {mark["id"] for mark in adapter.marks(place)}
+    conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"))
     usage: dict = {}
     turns = []
     error = None
@@ -154,7 +210,10 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
                           "tool_chars": [sizes.get(x["id"], 0) for x in reply.tools],
                           "tools_before_text": reply.tools_before_text,
                           "seconds": round(reply.seconds, 1), "usage": reply.usage, "cost_usd": reply.cost_usd,
-                          "error": reply.error, "state": adapter.lesson(place)})
+                          "error": reply.error, "state": adapter.lesson(place),
+                          "marks": [mark for mark in adapter.marks(place) if mark["id"] not in seen],
+                          "checks": adapter.key_facts(reply.tools)})
+            seen.update(mark["id"] for mark in turns[-1]["marks"])
             if reply.error:
                 error = reply.error
                 break
@@ -201,13 +260,26 @@ def merge_counts(runs: list[dict]) -> dict:
 def run(args, adapter) -> tuple[dict, str]:
     fixture = Fixture(args.fixture)
     spec = load(fixture.file("scenes", "scenes.json"))
-    scenes = [s for s in spec["scenes"] if not args.scene or s["id"] in args.scene]
+    scenes = in_suite(spec, getattr(args, "suite", None))
+    if getattr(args, "suite", None):
+        args.runs = 1
+    scenes = [s for s in scenes if not args.scene or s["id"] in args.scene]
     sections = ((fixture.lists() or {}).get("order") or {}).get("sections", [])
-    judge = Judge(adapter.work, args.model, args.effort)
+    judge = Judge(adapter.work, getattr(args, "judge_model", None) or args.model, args.effort)
     try:
         return scored(args, adapter, fixture, scenes, sections, judge)
     finally:
         judge.close()
+
+
+def in_suite(spec: dict, suite: str | None) -> list[dict]:
+    if not suite:
+        return spec["scenes"]
+    suites = spec.get("suites") or {}
+    if suite not in suites:
+        raise SystemExit(f"No suite {suite} in scenes.json. Known: {', '.join(sorted(suites)) or 'none'}")
+    by_id = {s["id"]: s for s in spec["scenes"]}
+    return [by_id[scene] for scene in suites[suite]]
 
 
 def scored(args, adapter, fixture: Fixture, scenes: list[dict], sections: list[dict], judge: Judge) -> tuple[dict, str]:
@@ -259,14 +331,18 @@ def scored(args, adapter, fixture: Fixture, scenes: list[dict], sections: list[d
     tokens = sum(r.get("tokens", 0) for r in runs)
     cost = round(sum(r.get("cost_usd", 0) for r in runs), 2)
     counts = merge_counts(runs)
+    suite = getattr(args, "suite", None)
+    judged = [d for r in runs for d in r.get("decisions") or [] if d["how"] == "judged"]
+    split = [d for d in judged if d.get("split")]
     lines = [
-        f"Check 4, scenes on {fixture.name}: {len(scenes)} scenes, {args.runs} runs each, {args.model} at {args.effort}, "
-        f"{args.parallel} at a time.",
+        f"Check 4, scenes on {fixture.name}: {'the ' + suite + ' suite, ' if suite else ''}{len(scenes)} scenes, "
+        f"{args.runs} run{'' if args.runs == 1 else 's'} each, {args.model} at {args.effort}, {args.parallel} at a time.",
         "",
         table(["Scene", "What happens", "Passed", "Decided by", "Notes"], rows, {1: 60}),
         "",
         ("Rejudged from saved runs. " if args.rejudge else "") + f"Minutes: {minutes} wall clock. Lesson tokens: {tokens:,}. Reported cost: ${cost}. "
-        f"Judge: {judge.calls} calls, {sum(judge.usage.values()):,} tokens.",
+        f"Judge: {judge.model}, {judge.calls} calls, {sum(judge.usage.values()):,} tokens."
+        + (f" The judges split on {len(split)} of {len(judged)} judged rules; a split counts as a fail." if len(judge.backends) > 1 else ""),
         "",
         "Counts kept for later real use (word match, rough):",
         f"  requests for an explanation, by section: {counts['explanation_requests'] or 'none'}",
@@ -283,6 +359,6 @@ def scored(args, adapter, fixture: Fixture, scenes: list[dict], sections: list[d
         "time in the scratch copy to its last seeded message; a run where the runtime still states no due checks is not counted.",
     ]
     result = {"check": "scenes", "fixture": fixture.name, "adapter": adapter.name, "model": args.model, "effort": args.effort,
-              "runs_per_scene": args.runs, "summary": summary, "minutes": minutes, "tokens": tokens, "cost_usd": cost,
+              "suite": suite, "judge_model": judge.model, "judges_split": len(split), "runs_per_scene": args.runs, "summary": summary, "minutes": minutes, "tokens": tokens, "cost_usd": cost,
               "judge": judge.cost(), "real_use_counts": counts, "runs": runs}
     return result, "\n".join(lines)

@@ -24,6 +24,19 @@ pub fn zone_an_hour_past_midnight() -> (String, chrono::NaiveDate) {
     (format!("MGT{}", -east), there.date())
 }
 
+pub fn study_days_ago(days: u64) -> i64 {
+    days_earlier(Local::now().timestamp_millis(), days)
+}
+
+pub fn into_the_study_day() -> TimeDelta {
+    let now = Local::now().naive_local();
+    let began = (now - TimeDelta::hours(4))
+        .date()
+        .and_hms_opt(4, 0, 0)
+        .expect("four in the morning is a time");
+    now - began
+}
+
 pub fn days_earlier(ms: i64, days: u64) -> i64 {
     let local = Local
         .timestamp_millis_opt(ms)

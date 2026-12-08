@@ -502,15 +502,17 @@ class Today:
         }
         tools = LESSON_TOOLS + (self.planning_tools if planning == "own-run" else [])
         args = ["--setting-sources", "project,local", "--tools", ",".join(tools)]
-        if self.appended:
-            args += ["--append-system-prompt", self.appended]
+        appended = self.appended or (DRAWS if place.surface == "window" else None)
+        if appended:
+            args += ["--append-system-prompt", appended]
         args += ["--permission-mode", "auto", "--model", model, "--effort", effort]
         plugin = self.plugin or (place.home / "Library/Application Support/magnesium/claude-plugin")
         args += ["--plugin-dir", str(plugin), "--settings", json.dumps(settings)]
         return args
 
-    def live(self, place: Place, model: str, effort: str, log: Path, planning: str = "lesson") -> "claude_code.Conversation":
-        place.surface = self.surface
+    def live(self, place: Place, model: str, effort: str, log: Path, planning: str = "lesson",
+             surface: str | None = None) -> "claude_code.Conversation":
+        place.surface = surface or self.surface
         env = place.env(ENABLE_CLAUDEAI_MCP_SERVERS="false", PWD=str(place.folder))
         return claude_code.Conversation(cwd=place.folder, env=env, args=self.lesson_command(place, model, effort, planning), log=log)
 
@@ -546,10 +548,32 @@ class Today:
     def is_record_tool(self, tool: str) -> bool:
         return tool == TOOL_PREFIX + "learning_step"
 
+    def is_compute_tool(self, tool: str) -> bool:
+        return tool in (TOOL_PREFIX + "compute", "compute")
+
     def carries_mark(self, tool: str, tool_input: dict) -> bool:
         if not self.is_record_tool(tool):
             return False
         return any(o.get("attempt") or o.get("attempts") for o in tool_input.get("observations") or [])
+
+    def key_facts(self, calls: list[dict]) -> dict:
+        facts = {"compute_calls": 0, "key": None, "check_written": False, "answer_sent_to_check": False}
+        for call in calls:
+            if self.is_compute_tool(call["name"]):
+                facts["compute_calls"] += 1
+            if not self.is_record_tool(call["name"]):
+                continue
+            sent = call.get("input") or {}
+            task = (sent.get("reply") or {}).get("task") or {}
+            facts["key"] = task.get("key") or facts["key"]
+            written = [task, *(sent.get("opening") or [])]
+            facts["check_written"] = facts["check_written"] or any(w.get("check_expr") or w.get("check_script") for w in written)
+            facts["answer_sent_to_check"] = facts["answer_sent_to_check"] or any(a.get("expr") for a in sent.get("answers") or [])
+        return facts
+
+    def marks(self, place: Place) -> list[dict]:
+        return [{"id": a.get("attempt_id"), "item": a.get("item") or a.get("label"), "mark": a.get("mark"), "help": a.get("help"),
+                 "error": a.get("error")} for a in self.attempts(place)]
 
     def posed_check(self, reply: str, state: dict | None = None) -> bool:
         return re.search(r"quick check \d+(?!\d)", reply.lower()) is not None
@@ -715,7 +739,7 @@ class TurnAdapter(Today):
                 if row:
                     items = [r[0] for r in db.execute("SELECT item FROM task_items WHERE task_no = ? ORDER BY item", (row[0],))]
                     task = {"text": f"{row[1]} ({', '.join(items)}), posed {row[2]}", "ref": row[1], "items": items,
-                            "posed_at_ms": row[3]}
+                            "posed": row[2], "posed_at_ms": row[3]}
         return {"lesson": {"open_task": task}, "due": self.due_now(place)}
 
     def posed_check(self, reply: str, state: dict | None = None) -> bool:

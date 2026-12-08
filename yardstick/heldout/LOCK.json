@@ -1,0 +1,19 @@
+{
+  "note": "sha256 of every file in this folder, line ends as LF. After a change made on purpose, write it again with: python3 yardstick/lock.py",
+  "sha256": {
+    "README.md": "e02ca810d0ea21fa38c334e1b09e6d80e99360fbdd4408f134e7aca909e5c542",
+    "fixture.json": "4db95c3752e8e2d01f97bf4b61c41ae941439fe61f8fbadde8c3a9de43ac4d5a",
+    "folder/Materials/Exercises/exercise-book.md": "1e33174e672d72a2e606f9cee569d19d1a8764f8a85b65170d010ade2b3a712d",
+    "folder/Materials/Exercises/weekly-exercises.md": "62112f2fc07405dc1adfb637546485a46ef7069206c194f164d3134064094d9f",
+    "folder/Materials/Past/old-quiz-2.md": "a01fbe1fe206f744d017da38f7daa4e24750e50f11bd55e731727136738e0591",
+    "folder/Materials/Slides/unit-4-slides.md": "1327b7398fd3b1240a10b5c8de8cc83056adfe59c0a3a0eccc870d0944fb6a28",
+    "folder/Materials/Syllabus.md": "9e31f19cee9646d0e3bad378951226db4dc88c5eef71bf7b99cf63b12192ec8b",
+    "lists/added-items.json": "c6cc5bc2da5731ccdb05405d4570db973e361b0155ba1018261239e986f66b84",
+    "lists/exercises.json": "b06177891a647369f66ab0a3d15bf2727607e9846dbc42ba0aa2ed03c39c44a5",
+    "lists/order.json": "358ab3dd3a43bd945a242634b0b633ceffb44b13b9306fd70fcd77125dbd2fb9",
+    "lists/slide-ideas.json": "62134e297efcf9d3c1ef54088e845d2ae3cb45f06e10d5e17f8985b241c1e634",
+    "plans/reference/drills.md": "5013fa8bcb143c9d5ca74ece25c700413053de6987bd452ad7182d0ca6c4236e",
+    "plans/reference/plan.md": "54099716649ef8d0de1aa31c05552102ce852deed03a2202767815f01ad53dfd",
+    "plans/reference-map.json": "eef2a1cfbee8f8cbc5540c5830450911b3b81cd5fed8b925d5859d1d9fd92944"
+  }
+}

@@ -126,6 +126,10 @@ fn loss(weights: &[f32], held: &[FSRSItem]) -> Option<f32> {
         .filter(|loss| loss.is_finite())
 }
 
+pub(crate) fn standard_loss(found: &[FSRSItem]) -> Option<f32> {
+    loss(&FSRS6_DEFAULT_PARAMETERS, found)
+}
+
 fn fitted(train: Vec<FSRSItem>) -> Option<Vec<f32>> {
     std::panic::catch_unwind(|| {
         compute_parameters(ComputeParametersInput {

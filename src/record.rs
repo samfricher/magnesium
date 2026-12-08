@@ -4,6 +4,7 @@ mod earlier;
 mod evidence;
 mod facts;
 mod fit;
+mod metrics;
 mod schedule;
 mod search;
 mod state;
@@ -14,6 +15,8 @@ mod turn;
 mod links_tests;
 #[cfg(test)]
 mod machine_tests;
+#[cfg(test)]
+mod metrics_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
@@ -447,6 +450,38 @@ pub(crate) fn print_schedule(
         }
         Err(error) => {
             eprintln!("magnesium schedule: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn metrics_value(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(serde_json::json!({"record": "none"}));
+    };
+    let view = crate::course_map::record_view(workspace);
+    Ok(metrics::read(&conn, view.as_ref(), now_ms))
+}
+
+pub(crate) fn print_metrics(as_json: bool) -> std::process::ExitCode {
+    let result = (|| -> Result<Value, String> {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        metrics_value(&workspace_at(&cwd)?, crate::learner::store::now_ms())
+    })();
+    match result {
+        Ok(value) if as_json => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        Ok(value) => {
+            println!("{}", metrics::text(&value));
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium metrics: {error}");
             std::process::ExitCode::FAILURE
         }
     }

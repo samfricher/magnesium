@@ -134,6 +134,11 @@ def shape_lines(result: dict) -> list[str]:
     return lines
 
 
+def map_beside(folder: Path) -> dict | None:
+    path = Path(folder).parent / f"{Path(folder).name}-map.json"
+    return load(path) if path.is_file() else None
+
+
 def plans_in(folder: Path, pattern: str = "*/plan.md") -> dict[str, float]:
     study = folder / "Study"
     if not study.is_dir():
@@ -331,7 +336,7 @@ def run(args, adapter) -> tuple[dict, str]:
     lists = fixture.lists() or {}
     if not lists and args.mode != "live":
         raise SystemExit(f"{fixture.name} has no lists/ folder, which the plan-build scorer needs")
-    judge = Judge(adapter.work, args.model, args.effort) if (args.judge or (args.mode == "live" and lists)) else None
+    judge = Judge(adapter.work, getattr(args, "judge_model", None) or args.model, args.effort) if (args.judge or (args.mode == "live" and lists)) else None
     try:
         return measured(args, adapter, fixture, lists, judge)
     finally:
@@ -385,13 +390,14 @@ def measured(args, adapter, fixture: Fixture, lists: dict, judge: Judge | None) 
             lines.append(f"{fixture.name} has no plans to score.")
         scores = {}
         for name, folder in plans.items():
-            scores[name] = scored(folder, fixture, name, lists, judge, load(Path(args.map_view)) if getattr(args, "map_view", None) else None)
-            lines += [f"Plan: {name} ({folder.name})", table(["Count", "Value", "How"], planscore.counts_text(scores[name]))] + shape_lines(scores[name]) + [""]
+            view = load(Path(args.map_view)) if getattr(args, "map_view", None) else map_beside(folder)
+            scores[name] = scored(folder, fixture, name, lists, judge, view)
+            lines += [f"Plan: {name} ({folder.name})" + (", with the course map saved beside it" if view else ""), table(["Count", "Value", "How"], planscore.counts_text(scores[name]))] + shape_lines(scores[name]) + [""]
         result["scores"] = scores
         lines.insert(0, f"Check 5, plan build, scorer: {fixture.name}.\n")
     if judge:
         result["judge"] = judge.cost()
-        lines.append(f"\nJudge: {judge.calls} calls on {args.model}, {sum(judge.usage.values()):,} tokens.")
+        lines.append(f"\nJudge: {judge.calls} calls on {judge.model}, {sum(judge.usage.values()):,} tokens.")
     lines.append("Mechanical counts match words and numbers in the plan files. Judged counts come from one model call with a fixed rubric. "
                  f"The shape comes from marking each block of the schedule with the codebook in plan-blocks.md, {MARKING_RUNS} times, "
                  "and taking the majority.")

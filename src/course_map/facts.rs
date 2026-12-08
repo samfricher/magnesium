@@ -104,6 +104,7 @@ pub(crate) struct Map {
     pub(crate) traces: Vec<Trace>,
     pub(crate) planned: BTreeMap<String, BTreeMap<String, i64>>,
     pub(crate) written: BTreeMap<String, Written>,
+    pub(crate) earlier_values: BTreeMap<String, Vec<serde_json::Value>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -240,6 +241,12 @@ impl Map {
             .map_err(fail)?
             .collect::<Result<_, _>>()
             .map_err(fail)?;
+        for target in &map.targets {
+            let earlier = super::history::earlier_values(conn, &target.slug);
+            if !earlier.is_empty() {
+                map.earlier_values.insert(target.slug.clone(), earlier);
+            }
+        }
         let mut statement = conn
             .prepare("SELECT target, ref, state, reason, confirmed FROM scope ORDER BY target, position, ref")
             .map_err(fail)?;

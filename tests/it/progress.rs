@@ -215,8 +215,8 @@ fn a_check_due_today_is_counted_named_first_and_its_pass_says_what_it_answers() 
     lessons::prompt(&e, "p0", "/magnesium:learn hello");
     turn(&e, json!({"message": "talk"}));
     stop(&e, "p0", "What would you like to study?");
-    answered_before(&e, "outline.d2", 74, "wrong", "missed");
-    answered_before(&e, "outline.d1", 50, "right", "pass");
+    answered_before(&e, "outline.d2", 3, "wrong", "missed");
+    answered_before(&e, "outline.d1", 2, "right", "pass");
 
     let due = progress(&e);
     assert!(due["due"]["checks"].as_u64().unwrap() >= 1, "{due}");

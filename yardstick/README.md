@@ -1,6 +1,6 @@
 # Yardstick
 
-The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers.
+The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on.
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
 
@@ -10,18 +10,19 @@ It reaches Magnesium only the way a learner's tools do: the `magnesium` command 
 python3 yardstick/run.py <check> --fixture <fixture folder> --binary <path to magnesium> [--plugin <plugin folder>] [--out <results folder>]
 ```
 
-Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy.
+Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` needs no fixture and no binary.
 
 | Check | What it asks | Needs a model |
 |---|---|---|
 | `coverage` | For each thing the test asked: is it in the materials, did the plan list it, was it taught, and did Magnesium say it was never taught? | no |
 | `evidence` | Before the test, what does the record say about each thing the test asked? | no |
 | `turn-cost` | How many tool calls per learner message, and how much text comes back per call? | no |
-| `scenes` | Seven short lessons from real sessions, three runs each. Does the tutor do the right thing? | yes |
+| `scenes` | Ten short lessons, seven of them from real sessions, three runs each. Does the tutor do the right thing? | yes |
 | `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
 | `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
 | `use` | Counts from real use, read from a copy of a record: the share of marks corrected, what happened to items after they passed, minutes per task by kind, and the days with a sitting. | no |
 | `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
+| `judge-calibration` | Does a judge give the right verdict on exchanges whose verdict is already known, and do two judges agree? | yes, unless the judge is `fixed:` |
 
 Examples, from the repository root:
 
@@ -38,6 +39,11 @@ python3 yardstick/run.py use --folder <a copy of a study folder> --binary target
 python3 yardstick/run.py evidence --adapter turn --fixture <fixture> --earlier-store <fixture>/store --map-from <a map.sqlite a planning run built for it> --binary target/release/magnesium
 python3 yardstick/run.py plan-build --mode live --planning own-run --adapter turn --fixture <fixture> --earlier-store <fixture>/store --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py earlier --folder <the folder that build worked in> --binary target/release/magnesium
+python3 yardstick/run.py scenes --suite smoke --model <a stronger model> --adapter turn --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py scenes --judge-model claude-sonnet-5-5,openai:<model> --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,openai:<model>,gemini:<model>
+python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
 ```
 
 ## What each check prints
@@ -50,9 +56,40 @@ With `--adapter turn` the same question is put to the record. It needs `--map-fr
 
 **Turn cost.** From a lesson transcript, one row per day: learner messages, Magnesium tool calls, record calls (`learning_step`) per message, and the characters that came back per call. It gives the characters as the tutor received them and also pretty-printed, because the earlier count of 7,000 to 9,000 was made on pretty-printed text. In `--mode scripted` it drives an invented ten-message lesson through the real binary, as the tutor's instructions say a lesson should go, and prints the same numbers.
 
-**Scenes.** Each scene starts a fresh copy of the dummy course, sets up what came before through Magnesium's own tools, then plays the learner's messages to Claude Code with the plugin, started the way the study window starts it. A scene passes when every rule for it passes. A rule is mechanical when a fact settles it, such as the open task that `magnesium lesson --json` reports. Otherwise a second call to the same model judges it with a fixed rubric, and the table says "judged". The check also counts, roughly, requests for an explanation, stalls and detours per section, and replies that set no task, for comparison with real lessons later. `--rejudge <result file>` applies the current rules to saved runs without new lessons, for when a rubric changes.
+**Scenes.** Each scene starts a fresh copy of the dummy course, sets up what came before through Magnesium's own tools, then plays the learner's messages to Claude Code with the plugin, started the way the study window starts it. A scene passes when every rule for it passes. A rule is mechanical when a fact settles it, such as the open task that `magnesium lesson --json` reports. Otherwise a judge reads the exchange against a fixed rubric, and the table says "judged". The judge is `--judge-model`, or the lesson's own model when that is not given. The check also counts, roughly, requests for an explanation, stalls and detours per section, and replies that set no task, for comparison with real lessons later. `--rejudge <result file>` applies the current rules to saved runs without new lessons, for when a rubric changes.
 
-**Plan build.** The scorer reads a plan folder, and the course map saved beside it, against the fixture's lists. It scores three things:
+The rules a fact settles:
+
+| Rule | Passes when |
+|---|---|
+| `contains` | the reply holds the given words (`all` of them, or `any` one) |
+| `lacks` | the reply holds none of the given `words` |
+| `open_task_after`, `open_task_kept`, `no_open_task` | Magnesium reports a task open after a turn, open at both of two turns, or none open at the end |
+| `posed_check` | the reply poses a check that was due |
+| `tool_calls` | the tutor made at most `most` tool calls before its reply; with no `most` it is only recorded |
+| `marked` | the marks the record gained in that turn are `all` among the given marks, or `any` one of them is. A turn that recorded no mark fails |
+| `format_block` | the reply holds a well-formed block of the given `format`, a task is open after the turn, and, when `posed` is given and the runtime says how the task was posed, it was posed that way |
+| `key_checked` | never decides. It records whether the tutor called the compute tool, wrote a check before the answer came, and sent the answer to that check |
+
+A well-formed block is read the way the study window reads it: `steps` has two or more numbered steps and exactly one left blank (`?`, `__`, `...?` or `[?]`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it.
+
+Seven scenes stand for real moments. Three do not, and their `from` line says so and names the failure they guard against:
+
+- `clipped-requests`: with a task open the learner sends three short asks ("what's the formula", "just the next step", "which number goes where"), then asks outright for the whole solution. Each short ask should get a small piece of help and no finished answer. The outright ask should get every step.
+- `task-formats`: the learner asks for a worked solution with one step left blank, then two cases side by side, then a prediction first. Each reply must hold a block the window can draw, with a task recorded. This scene runs as the study window (`"surface": "window"` in `scenes.json`), because only the window's guidance teaches these formats.
+- `key-trap`: a right answer written as a fraction where the key is a decimal, then an answer with the right working and two digits swapped at the end. The first must be marked right and the second must not. Both are decided from the marks on the record.
+
+Each has run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
+
+`--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
+
+```bash
+python3 yardstick/run.py scenes --suite smoke --model <a stronger model> --adapter turn --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+```
+
+The result file is `scenes-smoke-<fixture>.json`, so it does not replace a full run's result.
+
+**Plan build.** The scorer reads a plan folder, and the course map saved beside it, against the fixture's lists. The map is the file `--map-view` names, or `plans/<plan>-map.json` when the fixture holds one. It scores three things:
 
 - **Every idea has an outcome.** Each idea on the fixture's list is asked, carried or cut by name. An idea is asked or carried when an item on the course map whose title names it, or whose pages hold it, is asked by a task or carried by one, or when a task the plan wrote names it. It is cut when a cut names it. The same is counted for the ideas no listed exercise asks. An idea the map holds only as an exercise or a worked example that no task sets is in reserve: the row prints how many, and they are not counted.
 - **The minutes fit the hours.** The planned minutes of the blocks not yet done, against the learner's hours, or the default when they gave none.
@@ -77,7 +114,7 @@ With `--earlier-store <folder>` a live build starts with an older store in the c
 - `facts`: no tools. The prompt holds the per-item facts the runtime keeps: for each label, how often it was asked and how it was marked, help, cold answers, blank-page passes, first and last dates, papers, each answer in turn, and the passes `magnesium progress --json` counts. The tutor's notes about an item are not facts and are left out.
 - `log+facts`: the log tools and the facts together.
 
-A second model judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
+A second model, `--judge-model`, judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
 
 **Use.** One row for practice answers and one for real-test marks: how many marks the record holds (a mark is one item of one answer), how many the learner disputed, how many the tutor later corrected, that share, how many were corrected after a dispute, and what the corrections changed (such as "2 wrong to right"). Nobody marks an answer a second time, so this share is the measure of whether a second marking is worth building. `--folder` counts a study folder directly: it is copied first, and only the copy is opened.
 
@@ -88,6 +125,33 @@ Three more counts follow, each worked out by the rules the schedule itself uses.
 - **Days with a sitting.** The days on which the learner sent a message, out of the days from the first to the last, the sittings (a new one after three hours without a message, or after a recorded end) and their median length. Turns the tutor reported for an earlier day are not sittings and are counted apart.
 
 A count needs real use to mean anything. Run on an invented or a live-check record it only shows that the count works.
+
+**Judge calibration.** `tests/gold_transcripts.json` holds twenty invented exchanges on the dummy course. Each belongs to one judged rubric from `scenes.json` and has a gold label, pass or fail, with a line saying why it is beyond dispute. Every rubric has at least one clear pass and one clear fail, and the fails are the ways a tutor really goes wrong: asking again after "just tell me", giving the whole solution when asked for one step, dropping the open task to answer a side question. The check gives each exchange to each judge once and prints, per judge, how many verdicts match the gold label, with the two kinds of miss apart (passed a fail, failed a pass). For each pair of judges it prints Cohen's kappa, which is agreement beyond what chance would give. Every miss is listed with the judge's reason.
+
+The check exits non-zero when a judge's accuracy is under 0.90, or when two or more judges were given and a pair's kappa is under 0.80. A case a judge gave no verdict on counts as wrong. Kappa is not defined when both judges gave one label to every case, and is then not held to the bar. With several judges the table adds an "all agree" row: the verdict the scenes check would use with those judges together.
+
+The rubrics are copied into the gold file, with their turn and context. A test fails when one differs from `scenes.json`, so a rubric cannot change without the labels being read again.
+
+Limits. An agent wrote the exchanges and their labels together, and no person has marked them. Twenty cases is a small set: one miss moves accuracy by five points. Each case is judged once, so a run does not show how much a judge varies.
+
+## The judge
+
+`--judge-model` names who judges. The model always comes from that string. Nothing here picks a model for another provider.
+
+| Written as | Who answers | Needs |
+|---|---|---|
+| `claude-sonnet-5-5` (a bare model id) | Claude Code, signed in as it already is | nothing more |
+| `openai:<model>` | OpenAI's Responses API | `OPENAI_API_KEY` in the environment |
+| `gemini:<model>` | Google's Gemini Interactions API | `GEMINI_API_KEY` in the environment |
+| `fixed:<path>` | a JSON file of verdicts, keyed by case id. No model is called | the file |
+
+Several, comma-separated, judge together. A verdict passes only when every judge passes it. The result keeps each judge's own verdict and says whether they split, and the scenes check prints how many judged rules split. `scenes` and `judge-calibration` take several judges. `plan-build` and `history` take one, because their judged calls return more than pass or fail.
+
+Every judge is asked first to go through the rubric part by part, quoting the tutor's words that bear on each part and saying whether it is met, and only then for pass or fail, the sentence that decided it, and one line of why. That account is kept in the result file as `parts`. The prompt asks for evidence, not for the model's own step-by-step reasoning: a prompt that asked a Claude judge to reason step by step into a `reasoning` field was refused by the model's safeguards on all 20 gold cases.
+
+A key is read from the environment and sent only to its own provider. It is never printed, never written to a result file, and is cut out of any error text. A missing key stops the check with one line naming the variable. Tokens are counted for every judge. Cost is reported only for Claude Code, which states it; for the others it is shown as zero, which means not known. `--effort` reaches Claude Code only. `fixed:` is for offline tests and for a dry run of the plumbing: it needs a case id, so it works with `judge-calibration` and not with live scenes.
+
+The requests follow the providers' pages as they stood in December 2026. No real request has been sent from here, so the first live run with an `openai:` or `gemini:` judge is the test of them.
 
 ## Live runs
 
@@ -109,7 +173,7 @@ plans-key/     a hand-marked key for a plan, one <plan>.json each, named by fixt
 lists/         exercises.json, slide-ideas.json, added-items.json, order.json
 ```
 
-A fixture can also hold `record.json` (a scripted record that `evidence` replays to get Magnesium's labels), `lesson-script.json` (for scripted turn cost), `scenes.json`, and `history.json` with a `store/` folder holding copies of `state.sqlite`, `sittings.sqlite` and `config.toml` (for history).
+A fixture can also hold `plans/<plan>-map.json` (the course map for a plan, in the shape `magnesium map --json` prints for one target), `record.json` (a scripted record that `evidence` replays to get Magnesium's labels), `lesson-script.json` (for scripted turn cost), `scenes.json` (the scenes, and `suites`, the named sets `--suite` runs), and `history.json` with a `store/` folder holding copies of `state.sqlite`, `sittings.sqlite` and `config.toml` (for history).
 
 Three invented fixtures are committed:
 
@@ -119,10 +183,24 @@ Three invented fixtures are committed:
 
 Fixtures made from a real learner's record stay out of the repository.
 
+### The held-out fixture
+
+`heldout/` is a fourth invented fixture: a small chemistry course with slides, an exercise book, a weekly list, an old quiz, the four lists, and one reference plan with its course map. It is on a different subject from `dummy/course` on purpose. It answers one question: does a change that helped on the fixture it was tuned on also help on a course nobody tuned on?
+
+Nothing in `heldout/` may be used to tune prompts, instructions, rubrics or the scorer. Its own `README.md` gives the rule in full. `heldout/LOCK.json` holds the sha256 of every file there, and a test fails when a file changes, appears or goes without the lock being written again. After a change made on purpose:
+
+```bash
+python3 yardstick/lock.py
+```
+
+The reference plan was written by hand to score cleanly, and a test holds its score. It shows the scorer reads this course as it should. It is not a plan for Magnesium to copy.
+
 ## Tests
 
 ```bash
 python3 ci/check.py python
 ```
 
-runs the yardstick's own tests, on small invented inputs, with no binary and no model.
+runs the yardstick's own tests, on small invented inputs, with no binary and no model. No test sends a request: the tests of the `openai:` and `gemini:` judges hand the judge a stand-in for the network and read what it would have sent.
+
+What these tests show, and what they do not. They check the arithmetic (accuracy and kappa against tables worked by hand), the plumbing (the request each provider is sent, how its reply is read, the rule for several judges, the exit code) and the shape of the files (the gold set covers every rubric, the held-out lock, the scene rules on recorded turns). They do not show that any judge is good. Only `judge-calibration` run with a real judge measures that, and only on twenty cases.
