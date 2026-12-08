@@ -251,6 +251,13 @@ pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
 }
 
 pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {
+    event_metadata(workspace, event)?.said
+}
+
+pub(super) fn event_metadata(
+    workspace: &Workspace,
+    event: &str,
+) -> Option<crate::learner::EventMetadata> {
     let metadata: String = open_log(workspace)
         .ok()?
         .query_row(
@@ -263,8 +270,7 @@ pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::le
         .flatten()?;
     serde_json::from_str::<Option<crate::learner::EventMetadata>>(&metadata)
         .ok()
-        .flatten()?
-        .said
+        .flatten()
 }
 
 fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {

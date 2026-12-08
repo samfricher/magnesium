@@ -783,6 +783,32 @@ fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
     manager.shut_down();
 }
 
+#[test]
+fn words_sent_as_talk_are_never_marked_even_when_the_tutor_marks_them() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    manager
+        .send_with("is it b = -5?", Some(Intent::Talk))
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(
+        bench.marks(),
+        [],
+        "the runtime refused the marks on a message sent as talk"
+    );
+    let asked = bench.states();
+    assert!(
+        asked
+            .iter()
+            .any(|state| state.contains("sent this message as talk")),
+        "the tutor was told why: {asked:?}"
+    );
+    manager.shut_down();
+}
+
 fn mark_sent(events: &mut Events) -> mg_core::runtime::Mark {
     match events.until("a mark", |e| matches!(e, AgentEvent::Marked { .. })) {
         AgentEvent::Marked { mark } => mark,

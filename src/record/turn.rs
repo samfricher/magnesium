@@ -368,6 +368,7 @@ pub(crate) struct Said {
     pub(crate) sees_source: bool,
     pub(crate) own_ids: bool,
     pub(crate) disputes: Vec<Dispute>,
+    pub(crate) talk: bool,
 }
 
 fn openness(state: SourceState) -> u8 {
@@ -1184,6 +1185,9 @@ pub(crate) fn write(
     now_ms: i64,
 ) -> Result<Committed, String> {
     let request: &TurnRequest = request;
+    if said.talk && !request.answers.is_empty() {
+        return Err(SENT_AS_TALK.into());
+    }
     let tx = Transaction::new(conn, TransactionBehavior::Immediate).map_err(fail)?;
     let projected = super::state::projections_current(&tx);
     let amended = matches!(row, Row::Unsent(_));
@@ -1991,6 +1995,23 @@ fn record_dispute(
     }))
 }
 
+pub(crate) const SENT_AS_TALK: &str = "turn: the learner sent this message as talk, not as an answer to the task, so it carries no marks: send this turn again without answers, and mark the work when they hand it in.";
+
+fn sent_as_talk(
+    workspace: &Workspace,
+    host: &HostContext,
+    events: &[&str],
+    reported: Option<&str>,
+) -> bool {
+    let talk = Some(crate::learner::MessageIntent::Talk);
+    let intents = events
+        .iter()
+        .map(|event| super::search::event_metadata(workspace, event).and_then(|m| m.intent))
+        .chain(reported.map(|text| crate::adapter::native_capture::intent(host, text)))
+        .collect::<Vec<_>>();
+    !intents.is_empty() && intents.iter().all(|intent| *intent == talk)
+}
+
 pub(crate) const AMENDED: &str =
     "Added to the turn for the learner's latest message, whose reply is not sent yet.";
 
@@ -2111,6 +2132,12 @@ pub(crate) fn commit(
         Some(unsent) => {
             let said = Said {
                 own_ids,
+                talk: sent_as_talk(
+                    workspace,
+                    host,
+                    unsent.learner_event.as_deref().as_slice(),
+                    None,
+                ),
                 ..said_of(workspace, unsent.learner_event.as_deref(), None, None)
             };
             write(
@@ -2131,8 +2158,23 @@ pub(crate) fn commit(
                 learner_event: captured.event.as_deref(),
                 reported: captured.reported,
             };
+            let answering = captured
+                .event
+                .iter()
+                .chain(&captured.others)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
             let said = Said {
                 own_ids,
+                talk: sent_as_talk(
+                    workspace,
+                    host,
+                    if captured.reported { &[] } else { &answering },
+                    request
+                        .learner_text
+                        .as_deref()
+                        .filter(|_| captured.reported),
+                ),
                 ..said_of(
                     workspace,
                     captured.event.as_deref(),

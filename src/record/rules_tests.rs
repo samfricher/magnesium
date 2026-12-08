@@ -11,6 +11,17 @@ fn sent_in(
     request: Value,
     at: i64,
 ) -> Result<Committed, String> {
+    sent_with(conn, thread, n, request, turn::Said::default(), at)
+}
+
+fn sent_with(
+    conn: &mut Connection,
+    thread: &str,
+    n: u32,
+    request: Value,
+    said: turn::Said,
+    at: i64,
+) -> Result<Committed, String> {
     let request: TurnRequest = serde_json::from_value(request).map_err(|e| e.to_string())?;
     let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
@@ -20,14 +31,7 @@ fn sent_in(
         learner_event: Some(&event),
         reported: false,
     };
-    turn::write(
-        conn,
-        thread,
-        &turn::checked(&request)?,
-        row,
-        turn::Said::default(),
-        at,
-    )
+    turn::write(conn, thread, &turn::checked(&request)?, row, said, at)
 }
 
 fn said_in(conn: &mut Connection, thread: &str, n: u32, request: Value, at: i64) -> Committed {
@@ -327,4 +331,55 @@ fn due_checks_written_together_are_not_parts_of_the_first_one_posed() {
     .err()
     .expect("c2 is its own check");
     assert!(refused.contains("c2"), "{refused}");
+}
+
+#[test]
+fn a_message_sent_as_talk_carries_no_marks_but_keeps_everything_else() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    let talk = || turn::Said {
+        talk: true,
+        ..Default::default()
+    };
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    let first = said_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "wrong")], "help": "none", "source": "closed"}]}),
+        noon() + DAY,
+    );
+    let refused = sent_with(
+        &mut conn,
+        lesson,
+        3,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed"}]}),
+        talk(),
+        noon() + DAY + MINUTE,
+    )
+    .err()
+    .expect("talk is not an answer");
+    assert_eq!(refused, turn::SENT_AS_TALK);
+    let kept = sent_with(
+        &mut conn,
+        lesson,
+        4,
+        json!({"message": "talk", "correct": [{"answer": first.answers[0].id, "item": "x", "mark": "partly"}],
+               "dispute": [{"item": "x"}], "leave": [{"item": "x", "choice": "set_aside"}]}),
+        talk(),
+        noon() + DAY + 2 * MINUTE,
+    )
+    .unwrap();
+    assert_eq!(kept.corrected.len(), 1);
+    assert_eq!(kept.disputed.len(), 1);
+    let answers: i64 = conn
+        .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(answers, 1);
 }
