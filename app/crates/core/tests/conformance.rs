@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use mg_core::agent::AgentEvent;
+use mg_core::agent::{AgentEvent, Signals, SourceSeen};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::host_client::HostClient;
@@ -59,6 +59,24 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
             json!({"message": "talk", "end_sitting": true}),
         ),
     ]
+}
+
+const TYPED_CLOSED: &str = "\n\nSource: closed";
+
+fn as_the_window_sends(typed: &str) -> (&str, Option<Signals>) {
+    if typed.starts_with('/') {
+        return (typed, None);
+    }
+    match typed.strip_suffix(TYPED_CLOSED) {
+        Some(words) => (
+            words,
+            Some(Signals {
+                source: Some(SourceSeen::Closed),
+                ..Signals::default()
+            }),
+        ),
+        None => (typed, Some(Signals::default())),
+    }
 }
 
 fn repo_root() -> PathBuf {
@@ -143,9 +161,13 @@ impl Way {
             .to_owned()
     }
 
-    fn through_hooks(&self, client: HostClient) {
+    fn through_hooks(&self, client: HostClient, from_the_window: bool) {
         for (n, (learner, tutor, turn)) in lesson().into_iter().enumerate() {
             let prompt_id = format!("p{n}");
+            let learner = match as_the_window_sends(&learner) {
+                (words, Some(chosen)) if from_the_window => chosen.after(words),
+                _ => learner,
+            };
             client
                 .hook(
                     "user-prompt-submit",
@@ -206,7 +228,8 @@ impl Way {
         manager.send_new_lesson(GOAL).unwrap();
         ended(&manager, &receiver);
         for (learner, _, _) in lesson().into_iter().skip(1) {
-            manager.send(&learner).unwrap();
+            let (words, chosen) = as_the_window_sends(&learner);
+            manager.send_beside(words, None, chosen).unwrap();
             ended(&manager, &receiver);
         }
         manager.shut_down();
@@ -411,15 +434,19 @@ fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
             terminal.version(),
         )
         .in_a_terminal(),
+        false,
     );
 
     let window_claude_code = Way::new(&binary);
-    window_claude_code.through_hooks(HostClient::new(
-        window_claude_code.runtime.clone(),
-        window_claude_code.folder.clone(),
-        "6f1d2c3b-4a5e-4f60-8b71-9c8d7e6f5a40".into(),
-        window_claude_code.version(),
-    ));
+    window_claude_code.through_hooks(
+        HostClient::new(
+            window_claude_code.runtime.clone(),
+            window_claude_code.folder.clone(),
+            "6f1d2c3b-4a5e-4f60-8b71-9c8d7e6f5a40".into(),
+            window_claude_code.version(),
+        ),
+        true,
+    );
 
     let window_magnesium = Way::new(&binary);
     window_magnesium.through_the_magnesium_engine();
@@ -435,16 +462,34 @@ fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
         "{:#?}",
         expected["learning_events"]
     );
+    let typed: Vec<&Value> = expected["learning_events"]
+        .iter()
+        .filter(|event| {
+            event["text"]
+                .as_str()
+                .is_some_and(|text| text.ends_with(TYPED_CLOSED))
+        })
+        .collect();
+    assert_eq!(typed.len(), 2, "{:#?}", expected["learning_events"]);
+    let mut in_the_window = expected.clone();
+    for event in in_the_window.get_mut("learning_events").unwrap() {
+        if let Some(words) = event["text"]
+            .as_str()
+            .and_then(|text| text.strip_suffix(TYPED_CLOSED))
+        {
+            event["text"] = json!(words);
+        }
+    }
     for (name, way) in [
         ("the window's Claude Code engine", &window_claude_code),
         ("the window's Magnesium engine", &window_magnesium),
     ] {
         let got = way.record();
-        for table in expected.keys().chain(got.keys()) {
+        for table in in_the_window.keys().chain(got.keys()) {
             assert_eq!(
                 got.get(table),
-                expected.get(table),
-                "{name}: table {table} differs from the terminal's"
+                in_the_window.get(table),
+                "{name}: table {table} differs from the terminal's, the line a terminal learner types for a closed source aside"
             );
         }
     }

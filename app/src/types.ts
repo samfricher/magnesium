@@ -56,6 +56,12 @@ export type Card = {
 
 export type Activity = { today: string; days: string[]; run: number; studied_today: boolean };
 
+export type Signals = {
+  confidence?: "sure" | "unsure" | "guess" | null;
+  source?: "closed" | "open" | "peeked" | null;
+  dispute?: string | null;
+};
+
 export type Turn = {
   session: string;
   ms: number;
@@ -63,6 +69,7 @@ export type Turn = {
   tutor: string;
   interrupted: boolean;
   intent?: Intent | null;
+  signals?: Signals | null;
   task?: string | null;
   posed?: boolean;
   noted?: boolean;
@@ -277,7 +284,7 @@ export interface Core {
   renameSession(folder: string, session: string, title: string): Promise<void>;
   shareFile(path: string, folder: string, at: { x: number; y: number; width: number; height: number }): Promise<void>;
   openSession(resume: boolean, where?: Where): Promise<Opened>;
-  send(text: string, intent?: Intent): Promise<void>;
+  send(text: string, intent?: Intent, signals?: Signals): Promise<void>;
   sendNewLesson(goal: string): Promise<void>;
   sendShown(shown: string, sent: string): Promise<void>;
   interrupt(): Promise<void>;

@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import "temml/dist/Temml-Local.css";
 
+import { drawBlocks } from "../blocks";
 import { core } from "../bridge";
 import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
@@ -268,6 +269,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     return caret ? withCaret(linked) : linked;
   }, [whole, linksOpen, onSource, opensNow, caret]);
   const ref = useRef<HTMLDivElement>(null);
+  const ended = useRef(final);
 
   useLayoutEffect(() => {
     const root = ref.current;
@@ -275,6 +277,14 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       if (root) stopAwaiting(root, true);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const justEnded = final && !ended.current;
+    ended.current = final;
+    drawBlocks(root, html, justEnded && html.includes("<img"));
+  }, [html, final]);
 
   useLayoutEffect(() => {
     const root = ref.current;
@@ -312,7 +322,11 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       }
       return;
     }
-    if (!link) return;
+    if (!link) {
+      const blank = (event.target as HTMLElement).closest(".fmt-blank");
+      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLTextAreaElement>('[data-drive="composer"]')?.focus();
+      return;
+    }
     const href = link.getAttribute("href") ?? "";
     if (href === "" || href.startsWith("#")) return;
     const source = onSource ? sourceRef(href) : null;
@@ -333,7 +347,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
 
   return (
     <>
-      <div className="prose" ref={ref} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="prose" ref={ref} onClick={onClick} />
       {held.wait && !final && <div className="math-wait" aria-hidden="true" />}
     </>
   );

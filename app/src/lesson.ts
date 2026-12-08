@@ -1,4 +1,4 @@
-import type { Answer, AgentEvent, Intent, Mark, NoticeKind, Question, StepBegun, Turn } from "./types";
+import type { Answer, AgentEvent, Intent, Mark, NoticeKind, Question, Signals, StepBegun, Turn } from "./types";
 import type { PlanDiff } from "./words";
 
 export type Card =
@@ -30,6 +30,7 @@ export type Live = {
   interrupted: boolean;
   pick?: boolean;
   said?: Said;
+  signals?: Signals;
   marks?: Mark[];
   change?: PlanDiff;
   posed?: string;
@@ -65,7 +66,7 @@ export type Action =
   | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
   | { type: "reopened" }
   | { type: "released" }
-  | { type: "sent"; shown: string; now: number; said?: Said; question?: string }
+  | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals }
   | { type: "planned"; change: PlanDiff }
   | { type: "picked"; shown: string; now: number }
   | { type: "event"; event: AgentEvent }
@@ -103,6 +104,7 @@ function asTurn(live: Live): LessonTurn | null {
     interrupted: live.interrupted,
     ...(live.pick ? { pick: true } : {}),
     ...(live.said ? { said: live.said } : {}),
+    ...(live.signals ? { signals: live.signals } : {}),
     ...(live.marks ? { marks: live.marks } : {}),
     ...(live.change ? { change: live.change } : {}),
     ...(live.posed ? { posed: live.posed } : {}),
@@ -272,6 +274,7 @@ export function reduce(state: SessionState, action: Action): SessionState {
         live: {
           ...blankLive(action.shown, action.now, "waiting"),
           ...(action.said ? { said: action.said } : {}),
+          ...(action.signals ? { signals: action.signals } : {}),
           ...(action.question ? { question: action.question } : {}),
         },
         cards: [],
@@ -356,23 +359,26 @@ export function splitQuote(text: string): { quote: string | null; text: string }
   return found ? { quote: found[1], text: text.slice(found[0].length) } : { quote: null, text };
 }
 
-const DISPUTED = /(?:^|\n\n)Mark disputed: [^\n]+(?=\n\n|$)/g;
-
-export function disputeWords(mark: { id: string; label: string }): string {
+export function disputeWords(mark: { label: string }): string {
   const what = mark.label.trim();
-  return `${what === "" ? "I think this mark is wrong." : `I think this mark is wrong: ${what}.`}\n\nMark disputed: ${mark.id}`;
+  return what === "" ? "I think this mark is wrong." : `I think this mark is wrong: ${what}.`;
 }
 
-export function withoutDispute(text: string): string {
-  return text.replace(DISPUTED, "").trim();
+const WRITTEN_BEFORE = /(?:^|\n\n)(Confidence: (sure|unsure|guess)|Source: (closed|open|peeked)|Mark disputed: ([^\n]+))(?=\n\n|$)/gi;
+
+export function writtenBefore(text: string): { text: string; signals: Signals } {
+  const signals: Signals = {};
+  const words = text.replace(WRITTEN_BEFORE, (_whole, _line, sure?: string, seen?: string, mark?: string) => {
+    if (sure) signals.confidence = sure.toLowerCase() as Signals["confidence"];
+    if (seen) signals.source = seen.toLowerCase() as Signals["source"];
+    if (mark) signals.dispute = mark.trim();
+    return "";
+  });
+  return { text: words.trim(), signals };
 }
 
-export function splitConfidence(text: string): { text: string; confidence: "Sure" | "Unsure" | "Guess" | null } {
-  const found = /(?:^|\n\n)Confidence: (sure|unsure|guess)(?=\n\n|$)/i.exec(text);
-  if (!found) return { text, confidence: null };
-  const word = found[1].toLowerCase();
-  const rest = `${text.slice(0, found.index)}${text.slice(found.index + found[0].length)}`.trim();
-  return { text: rest, confidence: word === "sure" ? "Sure" : word === "unsure" ? "Unsure" : "Guess" };
+export function asShown(turn: { learner: string; signals?: Signals | null }): { text: string; signals: Signals } {
+  return turn.signals ? { text: turn.learner, signals: turn.signals } : writtenBefore(turn.learner);
 }
 
 export function isHint(text: string): boolean {
@@ -380,7 +386,7 @@ export function isHint(text: string): boolean {
 }
 
 export function isHelp(text: string): boolean {
-  return (Object.values(HELP) as string[]).includes(asWritten(text).trim());
+  return (Object.values(HELP) as string[]).includes(writtenBefore(text).text);
 }
 
 export function pickedWords(answers: Answer[]): string {
@@ -418,33 +424,20 @@ export function sourceOf(task: { check?: boolean } | null, peeked: boolean): Sou
   return peeked ? "peeked" : "closed";
 }
 
-const SOURCE_LINE = /(?:^|\n\n)Source: (closed|open|peeked)(?=\n\n|$)/;
-
-export function splitSource(text: string): { text: string; source: SourceState | null } {
-  const found = SOURCE_LINE.exec(text);
-  if (!found) return { text, source: null };
-  return { text: `${text.slice(0, found.index)}${text.slice(found.index + found[0].length)}`.trim(), source: found[1] as SourceState };
-}
-
-export function withoutSource(text: string): string {
-  return splitSource(text).text;
-}
-
-export function asWritten(text: string): string {
-  return splitConfidence(withoutSource(text)).text;
-}
-
-export function sentWords(line: Line): { text: string; talk: boolean } {
+export function sentWords(line: Line): { text: string; talk: boolean; signals?: Signals } {
   const typed = !bareLine(line.text);
   const talk = line.talk || line.quote !== null;
   const answers = line.place === "lesson" && line.taskOpen && !talk && holds(line);
   const words = line.text.trim();
   const said = line.ask && typed && !talk && !words.startsWith(line.ask.prefix.trim()) ? `${line.ask.prefix}${words}` : words;
   const parts = [line.quote !== null ? withQuote(line.quote, words) : said];
-  if (line.confidence && answers) parts.push(`Confidence: ${line.confidence}`);
-  if (line.source && answers) parts.push(`Source: ${line.source}`);
   if (line.files.length > 0) parts.push(attachedWords(line.files, line.place === "lesson" && line.taskOpen && !talk));
-  return { text: parts.filter((part) => part !== "").join("\n\n"), talk };
+  const text = parts.filter((part) => part !== "").join("\n\n");
+  if (line.place !== "lesson" || (!answers && words.startsWith("/"))) return { text, talk };
+  const signals: Signals = {};
+  if (line.confidence && answers) signals.confidence = line.confidence as Signals["confidence"];
+  if (line.source && answers) signals.source = line.source;
+  return { text, talk, signals };
 }
 
 export function attachedWords(paths: string[], working: boolean): string {

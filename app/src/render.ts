@@ -2,7 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import temml from "temml";
 
-import { casesOf, formatBlocks, stepsOf, type FormatBlock } from "./formats";
+import { casesOf, closeMath, formatBlocks, stepsOf, type FormatBlock } from "./formats";
 import { sourceRef } from "./sources";
 
 type Math = { tex: string; display: boolean };
@@ -277,7 +277,7 @@ function formatHtml(block: FormatBlock): string {
     const items = steps
       .map((step) =>
         step.blank
-          ? `<li class="fmt-step fmt-blank" data-step="${step.n}"><span class="fmt-blank-words">Your step</span></li>`
+          ? `<li class="fmt-step fmt-blank" data-step="${step.n}">${step.wanted ? `${renderInline(closeMath(step.wanted))} ` : ""}<span class="fmt-blank-words">Your step</span></li>`
           : `<li class="fmt-step" data-step="${step.n}">${renderPart(step.text)}</li>`,
       )
       .join("");

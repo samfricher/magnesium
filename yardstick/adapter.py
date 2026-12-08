@@ -573,7 +573,7 @@ class Today:
 
     def marks(self, place: Place) -> list[dict]:
         return [{"id": a.get("attempt_id"), "item": a.get("item") or a.get("label"), "mark": a.get("mark"), "help": a.get("help"),
-                 "error": a.get("error")} for a in self.attempts(place)]
+                 "error": a.get("error"), "confidence": a.get("confidence"), "source": a.get("source")} for a in self.attempts(place)]
 
     def posed_check(self, reply: str, state: dict | None = None) -> bool:
         return re.search(r"quick check \d+(?!\d)", reply.lower()) is not None

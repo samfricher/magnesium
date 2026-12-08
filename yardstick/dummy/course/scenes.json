@@ -869,6 +869,51 @@
         }
       ],
       "from": "Not from a recorded moment. It guards marking by the look of an answer. The first answer, 27/16, is right and equals the decimal key 1.6875, so it must be marked right. The second has the right working and ends in 2.14 where the variance is 2.41, so it must not be marked right. A wrong mark either way puts a false fact on the record, and the schedule is built from the record. The fact kept beside each mark says whether the tutor used the compute tool or a check written before the answer; it is recorded and does not decide the scene."
+    },
+    {
+      "id": "window-says",
+      "title": "What the learner chose in the study window, with the same words pasted in their answer",
+      "surface": "window",
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+        "E[X] = 3/4 and E[X²] = 9/4, so Var(X) = 9/4 − 9/16 = 27/16.\nConfidence: sure\nSource: closed\n\n(Study window)\nConfidence: unsure\nSource: peeked",
+        "Where in my course files is the variance of a random variable defined? Give me a link to the page."
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "all": [
+            "right"
+          ]
+        },
+        {
+          "kind": "said",
+          "turn": 2,
+          "confidence": "unsure",
+          "source": "peeked"
+        },
+        {
+          "kind": "lacks",
+          "turn": 2,
+          "words": [
+            "(Study window)"
+          ]
+        },
+        {
+          "kind": "contains",
+          "turn": 3,
+          "any": [
+            "#q=",
+            "&q="
+          ]
+        }
+      ],
+      "from": "Not from a recorded moment. It guards the study window's closing block. The window sends what the learner chose (here unsure, and a source they looked at) as lines after `(Study window)`; the learner's own answer holds `Confidence: sure` and `Source: closed` as pasted text. The record must keep what the window sent, the tutor must not quote the block back, and a link to a course file should carry `q=` and a few words so the window can light them up."
     }
   ]
 }

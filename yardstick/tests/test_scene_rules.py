@@ -137,10 +137,21 @@ class KeyChecked(unittest.TestCase):
 
     def test_the_marks_of_a_turn_come_from_the_runtimes_list_of_answers(self):
         on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
-        on_turn.attempts = lambda place: [{"attempt_id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None, "from": "record"},
+        on_turn.attempts = lambda place: [{"attempt_id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None, "from": "record",
+                                           "confidence": "unsure", "source": "peeked"},
                                           {"attempt_id": "a-9", "item": None, "label": "old name", "mark": "wrong", "help": "hint", "error": "slip"}]
-        self.assertEqual(on_turn.marks(None), [{"id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None},
-                                              {"id": "a-9", "item": "old name", "mark": "wrong", "help": "hint", "error": "slip"}])
+        self.assertEqual(on_turn.marks(None), [{"id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None,
+                                               "confidence": "unsure", "source": "peeked"},
+                                              {"id": "a-9", "item": "old name", "mark": "wrong", "help": "hint", "error": "slip",
+                                               "confidence": None, "source": None}])
+
+    def test_what_the_window_sent_is_read_from_the_marks_of_the_turn(self):
+        rule = {"kind": "said", "turn": 1, "confidence": "unsure", "source": "peeked"}
+        kept = [{"tutor": "", "marks": [{"item": "variance", "mark": "right", "confidence": "unsure", "source": "peeked"}]}]
+        pasted = [{"tutor": "", "marks": [{"item": "variance", "mark": "right", "confidence": "sure", "source": "closed"}]}]
+        self.assertTrue(check_scenes.decide(rule, kept, None, None)["pass"])
+        self.assertFalse(check_scenes.decide(rule, pasted, None, None)["pass"])
+        self.assertFalse(check_scenes.decide(rule, [{"tutor": "", "marks": []}], None, None)["pass"])
 
 
 class FormatBlock(unittest.TestCase):
@@ -185,6 +196,16 @@ class FormatBlock(unittest.TestCase):
         decision = decide({"kind": "format_block", "turn": 1, "format": "predict"}, [turn(PREDICT_REPLY, None)])
         self.assertFalse(decision["pass"])
         self.assertIn("open task after the turn: False", decision["fact"])
+
+    def test_a_blank_step_may_name_what_is_wanted_beside_the_blank(self):
+        named = "```steps\n1. Var(Y) = 9 × 4 = 36.\n2. ? $\\operatorname{SD}(Y) = $ ?\n```"
+        steps = formats.steps_of(formats.blocks(named)[0]["body"])["steps"]
+        self.assertEqual([(s["blank"], s["wanted"]) for s in steps], [(False, "Var(Y) = 9 × 4 = 36."), (True, "$\\operatorname{SD}(Y) = $")])
+        for text, blank, wanted in (("?", True, ""), ("__", True, ""), ("[ ? ]", True, ""), ("... ?", True, ""),
+                                    ("$SD(Y) = ?$", True, "$SD(Y) = $"), ("SD(Y) = ____", True, "SD(Y) ="),
+                                    ("What is SD(Y)?", False, "What is SD(Y)?"), ("so x_{12} = 3", False, "so x_{12} = 3")):
+            step = formats.steps_of(f"1. {text}")["steps"][0]
+            self.assertEqual((step["blank"], step["wanted"]), (blank, wanted), text)
 
     def test_a_blank_step_recorded_as_anything_but_a_step_supplied_fails(self):
         rule = {"kind": "format_block", "turn": 1, "format": "steps", "posed": "step_supplied"}
@@ -363,7 +384,7 @@ class ScenesFile(unittest.TestCase):
 
     def test_every_rule_in_the_file_is_one_the_check_can_decide(self):
         known = {"contains", "lacks", "marked", "key_checked", "format_block", "no_open_task", "open_task_after", "open_task_kept",
-                 "posed_check", "tool_calls", "stated_due_checks", "judged"}
+                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said"}
         used = {rule["kind"] for scene in SPEC["scenes"] for rule in scene["decide"]}
         self.assertTrue(used <= known, used - known)
         self.assertTrue({"lacks", "marked", "key_checked", "format_block"} <= used)
@@ -376,7 +397,7 @@ class ScenesFile(unittest.TestCase):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
-        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats"})
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says"})
 
     def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")

@@ -9,7 +9,7 @@ use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::activity;
-use crate::agent::{Intent, Payment, Permissions};
+use crate::agent::{Intent, Payment, Permissions, Signals};
 use crate::models::{ModelOption, Pick};
 use crate::paths;
 
@@ -116,6 +116,8 @@ pub struct Turn {
     pub interrupted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<Intent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signals: Option<Signals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -1083,6 +1083,7 @@ fn prompt_notice(
         text: native_capture::learner_text(&context, text).into_owned(),
         metadata: Some(crate::learner::EventMetadata {
             intent: native_capture::intent(&context, text),
+            said: native_capture::said(&context, text),
             ..Default::default()
         }),
         occurred_at_ms: None,

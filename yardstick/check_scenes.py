@@ -82,6 +82,13 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         return marked(rule, turns, n)
     if kind == "key_checked":
         return key_checked(turns, n)
+    if kind == "said":
+        marks = turns[n - 1].get("marks") or [] if n and n <= len(turns) else []
+        wanted = {key: rule[key] for key in ("confidence", "source") if key in rule}
+        got = sorted({", ".join(f"{key} {mark.get(key) or 'none'}" for key in wanted) for mark in marks})
+        ok = bool(marks) and all(mark.get(key) == value for mark in marks for key, value in wanted.items())
+        return {"kind": kind, "how": "mechanical", "pass": ok,
+                "fact": f"recorded with the marks of turn {n}: {'; '.join(got) or 'no marks'}; wanted {wanted}"}
     if kind == "format_block":
         return format_block(rule, turns, n, reply)
     if kind == "no_open_task":
