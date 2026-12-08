@@ -503,6 +503,50 @@ fn a_marked_paper_goes_to_the_second_marker_and_ordinary_turns_never_do() {
 }
 
 #[test]
+fn a_paper_posed_as_one_task_gives_the_second_marker_the_whole_task_for_each_question() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p1", "/magnesium:learn give me the mock");
+    let whole = "Q1. Find the mean of 1 and 0. Q2. Say why the median resists outliers.";
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "mock", "items": ["mean", "median"],
+            "posed": "new_setting", "text": whole}}}),
+    );
+    stop(&e, "p1", "TUTOR-POSED-THE-PAPER.");
+
+    let paper = "Q1: 0.5\nQ2: because only the middle one counts";
+    prompt(&e, "p2", paper);
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": [
+            {"ref": "Q1", "items": [{"item": "mean", "mark": "right"}], "help": "none", "source": "closed"},
+            {"ref": "Q2", "items": [{"item": "median", "mark": "partly", "note": "TUTOR-NOTE: no mention of rank"}], "help": "none", "source": "closed"}]}),
+    );
+    let packets = marked["second_marker"]["packets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{marked}"));
+    assert_eq!(packets.len(), 1, "{marked}");
+    assert_eq!(packets[0]["submission"], paper);
+    let questions = packets[0]["questions"].as_array().unwrap();
+    assert_eq!(
+        questions
+            .iter()
+            .map(|q| (q["ref"].as_str().unwrap(), q["question"].as_str().unwrap()))
+            .collect::<Vec<_>>(),
+        [("Q1", whole), ("Q2", whole)],
+        "{marked}"
+    );
+    let sent = packets[0].to_string();
+    for absent in ["TUTOR-POSED", "TUTOR-NOTE", "partly", "mark"] {
+        assert!(
+            !sent.contains(absent),
+            "{absent} reached the second marker: {sent}"
+        );
+    }
+}
+
+#[test]
 fn two_opening_checks_answered_in_one_message_are_not_a_paper() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);

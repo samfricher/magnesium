@@ -582,6 +582,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(FROM_3_TO_4).map_err(fail)?;
     }
     if version(&tx)? == 4 {
+        tx.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
         tx.execute_batch(CHECK_TABLES).map_err(fail)?;
         tx.execute_batch(FROM_4_TO_5).map_err(fail)?;
     }

@@ -2056,6 +2056,14 @@ pub(crate) fn commit(
                 .push(format!("{item} was not cut from the plan: {error}"));
         }
     }
+    if request.end_sitting
+        && super::fit::due(&conn, now_ms)
+        && let Err(error) = super::fit::run(&mut conn, now_ms)
+    {
+        committed.warnings.push(format!(
+            "the spacing weights were not fitted to this record: {error}"
+        ));
+    }
     let mut closing = None;
     if request.end_sitting {
         match crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms) {
@@ -2064,14 +2072,6 @@ pub(crate) fn commit(
                 "the sitting's summary for the learner was not made: {error}"
             )),
         }
-    }
-    if request.end_sitting
-        && super::fit::due(&conn, now_ms)
-        && let Err(error) = super::fit::run(&mut conn, now_ms)
-    {
-        committed.warnings.push(format!(
-            "the spacing weights were not fitted to this record: {error}"
-        ));
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::check::finish(

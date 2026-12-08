@@ -7,6 +7,14 @@ pub fn study_day(hours_ago: i64) -> chrono::NaiveDate {
     (Local::now().naive_local() - TimeDelta::hours(hours_ago + 4)).date()
 }
 
+pub fn study_day_of(ms: i64) -> chrono::NaiveDate {
+    let local = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .expect("a stored time is one instant");
+    (local.naive_local() - TimeDelta::hours(4)).date()
+}
+
 #[cfg(unix)]
 pub fn zone_an_hour_past_midnight() -> (String, chrono::NaiveDate) {
     use chrono::Timelike;

@@ -48,7 +48,7 @@ impl Event {
         if self.help != "none" || self.mark != "right" {
             return Some(Rating::Again);
         }
-        if self.looked || self.step_supplied {
+        if self.kind != Kind::Pass || self.looked || self.step_supplied {
             return None;
         }
         Some(match self.sure.as_deref() {
@@ -460,8 +460,9 @@ fn log_mark(conn: &Connection) -> Result<String, String> {
     conn.query_row(
         "SELECT (SELECT coalesce(max(answer_no), 0) FROM answers) || ':' ||
                 (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
-                (SELECT coalesce(max(correction_no), 0) FROM corrections)",
-        [],
+                (SELECT coalesce(max(correction_no), 0) FROM corrections) || ':' ||
+                coalesce((SELECT value FROM meta WHERE key = ?1), '')",
+        [WEIGHTS_KEY],
         |r| r.get(0),
     )
     .map_err(fail)

@@ -478,7 +478,7 @@ pub(crate) fn answer_rows(
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error
+                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error, a.day
                FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no
@@ -504,6 +504,7 @@ pub(crate) fn answer_rows(
                 r.get::<_, Option<String>>(12)?,
                 r.get::<_, Option<String>>(13)?,
                 r.get::<_, Option<String>>(14)?,
+                r.get::<_, Option<String>>(15)?,
             ))
         })
         .map_err(store::fail)?
@@ -545,6 +546,7 @@ pub(crate) fn answer_rows(
         source,
         task,
         error,
+        kept_day,
     ) in &found
     {
         let pass = pass_day.get(&(*answer_no, item.clone())).copied();
@@ -588,7 +590,10 @@ pub(crate) fn answer_rows(
             "pass": pass,
             "corrected": corrected.contains(&(*answer_no, item.clone())),
         }));
-        let day = crate::sittings::local_day(*at_ms);
+        let day = kept_day
+            .as_deref()
+            .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+            .unwrap_or_else(|| crate::sittings::local_day(*at_ms));
         if let Some(row) = rows.last_mut() {
             row["day"] = json!(day.to_string());
         }

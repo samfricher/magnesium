@@ -791,6 +791,29 @@ fn asked_of(conn: &Connection, found: &Target) -> Asked {
     }
 }
 
+fn whole_task(conn: &Connection, found: &Target) -> Option<String> {
+    let task_no = found.task_no?;
+    let part = found.question.as_deref().map(str::trim)?;
+    let an_opening: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM openings WHERE ref = ?1)",
+            [part],
+            |r| r.get(0),
+        )
+        .unwrap_or(true);
+    if an_opening {
+        return None;
+    }
+    conn.query_row(
+        "SELECT text FROM task_words WHERE task_no = ?1",
+        [task_no],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
 fn question_of(conn: &Connection, found: &Target) -> Option<Value> {
     let asked = asked_of(conn, found);
     let own_words: Option<String> = asked.own_task().and_then(|task_no| {
@@ -836,7 +859,9 @@ fn question_of(conn: &Connection, found: &Target) -> Option<Value> {
             .ok()
             .flatten()
         });
-    let words = own_words.or_else(|| opening.as_ref().map(|(text, _)| text.clone()));
+    let words = own_words
+        .or_else(|| opening.as_ref().map(|(text, _)| text.clone()))
+        .or_else(|| whole_task(conn, found));
     let key = opening.map(|(_, key)| key);
     if words.is_none() && key.is_none() && expected.is_none() {
         return None;

@@ -1,5 +1,4 @@
-use crate::support::{TestEnvironment, run_hook_off, v2};
-use chrono::TimeZone;
+use crate::support::{TestEnvironment, clock, run_hook_off, v2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -505,11 +504,7 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
     replied(&e, "p1", "Here is the section's largest problem.");
 
     let started = chrono::Local::now().timestamp_millis() - 25 * MINUTE_MS;
-    let day = chrono::Local
-        .timestamp_millis_opt(started)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = clock::study_day_of(started).to_string();
     {
         let conn = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
         conn.execute(

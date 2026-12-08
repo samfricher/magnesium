@@ -61,6 +61,43 @@ fn explained_in_one_turn_and_answered_in_the_next_is_practice_not_a_pass() {
 }
 
 #[test]
+fn practice_on_the_day_an_item_was_shown_is_no_review_for_the_forecast() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    let same_day = say(&mut conn, 2, right("a"), noon() + 5 * MINUTE);
+    assert_eq!(outcome(&same_day, "a"), "practised");
+    say(&mut conn, 3, set("a", "d2"), noon() + DAY - 2 * 60 * MINUTE);
+    let too_soon = say(&mut conn, 4, right("a"), noon() + DAY);
+    assert_eq!(outcome(&too_soon, "a"), "practised");
+    let reviews = |conn: &Connection, now: i64| {
+        let events = super::state::events(conn, now);
+        super::fit::reviews(&events["a"])
+            .iter()
+            .map(|(review, _, _)| (review.rating, review.delta_t))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reviews(&conn, noon() + DAY),
+        [],
+        "neither a same-day answer nor one under six hours after a showing is a check"
+    );
+
+    say(&mut conn, 5, set("a", "d3"), noon() + 2 * DAY);
+    let passed = say(
+        &mut conn,
+        6,
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed"}]}),
+        noon() + 3 * DAY,
+    );
+    assert_eq!(outcome(&passed, "a"), "pass");
+    assert_eq!(
+        reviews(&conn, noon() + 3 * DAY),
+        [(3, 0.0)],
+        "the first pass is the first review"
+    );
+}
+
+#[test]
 fn a_right_answer_on_a_later_day_is_a_pass_in_the_same_turn() {
     let mut conn = store::in_memory().unwrap();
     say(&mut conn, 1, set("a", "d1"), noon());
@@ -2716,21 +2753,19 @@ fn a_check_for_the_fit_is_an_unaided_answer_on_a_later_day_than_the_one_before()
         .collect();
     assert_eq!(
         shape,
-        vec![
-            vec![(3, 0.0), (3, 0.0), (3, 1.0)],
-            vec![(3, 0.0), (3, 0.0), (3, 1.0), (1, 3.0)],
-        ]
+        vec![vec![(3, 0.0), (1, 3.0)]],
+        "the two answers of the first day are practice and the one with the source open is no check"
     );
     assert!(!super::fit::due(&conn, noon() + 5 * DAY));
     let fit = super::fit::run(&mut conn, noon() + 5 * DAY).unwrap();
-    assert_eq!(fit.checks, 2);
+    assert_eq!(fit.checks, 1);
     assert!(!fit.personal);
     assert_eq!(super::fit::last(&conn), Some(fit));
     assert!(!super::state::Model::load(&conn).personal());
     assert!(super::state::projections_current(&conn));
     let shown = super::schedule::to_json(&conn, None, Some("m"), noon() + 5 * DAY);
     assert_eq!(shown["spacing"]["weights"], "standard");
-    assert_eq!(shown["spacing"]["fit"]["checks"], 2);
+    assert_eq!(shown["spacing"]["fit"]["checks"], 1);
     assert_eq!(shown["spacing"]["fit"]["checks_needed"], 500);
 }
 

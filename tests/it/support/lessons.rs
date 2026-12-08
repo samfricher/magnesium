@@ -1,5 +1,4 @@
 use super::{TestEnvironment, run_hook_off, v2};
-use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -73,11 +72,7 @@ pub fn study(e: &TestEnvironment, from: usize, answers: &[(&str, &str)]) -> Valu
 
 pub fn answered_before(e: &TestEnvironment, item: &str, hours_ago: i64, mark: &str, outcome: &str) {
     let at = chrono::Local::now().timestamp_millis() - hours_ago * 60 * 60 * 1000;
-    let day = chrono::Local
-        .timestamp_millis_opt(at)
-        .unwrap()
-        .format("%Y-%m-%d")
-        .to_string();
+    let day = super::clock::study_day_of(at).to_string();
     let conn = record(e);
     let id = format!("before-{item}-{hours_ago}");
     conn.execute(
