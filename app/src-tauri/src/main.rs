@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mg_core::activity::Activity;
-use mg_core::agent::{Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions};
+use mg_core::agent::{
+    Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions, Signals,
+};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::files::Source;
@@ -280,8 +282,13 @@ fn open_session(
 }
 
 #[tauri::command(async)]
-fn send(shell: State<'_, Shell>, text: String, intent: Option<Intent>) -> Reply<()> {
-    plain(shell.manager.send_with(&text, intent))
+fn send(
+    shell: State<'_, Shell>,
+    text: String,
+    intent: Option<Intent>,
+    signals: Option<Signals>,
+) -> Reply<()> {
+    plain(shell.manager.send_beside(&text, intent, signals))
 }
 
 #[tauri::command(async)]

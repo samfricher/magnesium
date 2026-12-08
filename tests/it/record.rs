@@ -1136,6 +1136,89 @@ fn the_learners_own_sureness_and_peek_reach_the_answer_and_the_open_task_says_wh
     assert!(!open_check(&e), "a hint today ends the chance of a pass");
 }
 
+#[test]
+fn what_the_window_chose_is_recorded_and_lines_the_learner_pasted_stay_their_words() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "task", "title": "drill one", "ref": "d1"}, {"kind": "task", "title": "drill two", "ref": "d2"}]}),
+    );
+    prompt(&e, "p1", "/magnesium:learn the first drill");
+    turn(
+        &e,
+        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Drill one: solve x + 1 = 3.");
+
+    let pasted = "From my notes:\nConfidence: sure\nSource: closed\nso x = 2";
+    prompt(
+        &e,
+        "p2",
+        &format!("{pasted}\n\n(Study window)\nConfidence: unsure\nSource: peeked"),
+    );
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+               "reply": {"task": {"ref": "task.d2", "items": ["task.d2"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p2", "Right. Now drill two.");
+    let chosen = |e: &TestEnvironment| -> (Option<String>, Option<String>) {
+        record(e)
+            .query_row(
+                "SELECT confidence, source FROM answers ORDER BY answer_no DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        chosen(&e),
+        (Some("unsure".into()), Some("peeked".into())),
+        "what the learner chose in the window is recorded, not the lines they pasted"
+    );
+    let words = |e: &TestEnvironment| -> (String, String) {
+        Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT text, metadata_json FROM learning_events WHERE speaker = 'learner' ORDER BY event_no DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let (text, metadata) = words(&e);
+    assert_eq!(
+        text, pasted,
+        "the pasted lines are kept as the learner's words"
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&metadata).unwrap()["said"],
+        json!({"confidence": "unsure", "source": "peeked"})
+    );
+
+    prompt(
+        &e,
+        "p3",
+        "Confidence: sure\nx = 4\n\n(Study window)\nSource: open",
+    );
+    turn(
+        &e,
+        json!({"message": "answer", "answers": [{"items": [{"item": "task.d2", "mark": "right"}], "help": "none"}]}),
+    );
+    stop(&e, "p3", "Right.");
+    assert_eq!(
+        chosen(&e),
+        (None, Some("open".into())),
+        "a sureness the learner only pasted is not one they chose"
+    );
+    assert_eq!(words(&e).0, "Confidence: sure\nx = 4");
+}
+
 fn attempts_listed(e: &TestEnvironment) -> Vec<Value> {
     let output = e.command().args(["attempts", "--json"]).output().unwrap();
     assert!(output.status.success(), "{output:?}");

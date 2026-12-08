@@ -168,6 +168,24 @@ fn a_model_reported_event_cannot_claim_to_be_talk() {
 }
 
 #[test]
+fn a_model_reported_event_cannot_claim_what_the_window_chose() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::start(&e, "claude", "conv");
+    let refused = step_output(
+        &e,
+        json!({"schema":"learner-model/v2","action":"update","request_id":"claim",
+            "reported_events":[{"external_event_key":"l-1","speaker":"learner","kind":"message","text":"x = 2","metadata":{"said":{"confidence":"sure","source":"closed"}}}]}),
+    );
+    assert!(
+        refused
+            .to_string()
+            .contains("metadata.said is set by the host"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn the_lesson_command_prints_goal_steps_and_the_open_task_and_writes_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);

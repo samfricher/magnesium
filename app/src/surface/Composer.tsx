@@ -2,6 +2,7 @@ import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useR
 import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
+import type { Signals } from "../types";
 import { keepPlace, type KeyAction } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
@@ -10,7 +11,7 @@ import { LineMenu, type LineRow } from "./LineMenu";
 
 export type Place = "rest" | "lesson";
 
-export type Sending = { text: string; place: Place; talk: boolean };
+export type Sending = { text: string; place: Place; talk: boolean; signals?: Signals };
 
 const CONFIDENCE = ["sure", "unsure", "guess"] as const;
 type Confidence = (typeof CONFIDENCE)[number];
@@ -192,7 +193,7 @@ export const Composer = memo(
       }
       const { ask, source } = latest.current;
       const sent = sentWords({ text, files, quote: quote?.text ?? null, confidence, source: source ?? null, ask: ask ?? null, place, taskOpen, talk });
-      latest.current.onSend({ text: sent.text, place, talk: sent.talk });
+      latest.current.onSend({ text: sent.text, place, talk: sent.talk, ...(sent.signals ? { signals: sent.signals } : {}) });
       setText("");
       setQuote(null);
       setConfidence(null);

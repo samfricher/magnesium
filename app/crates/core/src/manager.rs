@@ -12,7 +12,8 @@ use crate::activity::{self, Activity};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
-    Harness, Intent, NoticeKind, Payment, Permissions, SavedWaiter, StartOptions,
+    Harness, Intent, NoticeKind, Payment, Permissions, SavedWaiter, Signals, SourceSeen,
+    StartOptions,
 };
 use crate::files;
 use crate::find;
@@ -37,6 +38,7 @@ struct Buffer {
     typed: bool,
     title: Option<String>,
     intent: Option<Intent>,
+    signals: Option<Signals>,
     last_ms: Option<i64>,
     sent: u64,
     ended_turns: u64,
@@ -835,6 +837,7 @@ impl Manager {
                         store.count_turn(study::today());
                     }
                     let intent = buffer.intent.take();
+                    let signals = buffer.signals.take();
                     if let Some(session) = buffer.session.clone().filter(|_| !unanswered)
                         && (!tutor.trim().is_empty() || !learner.trim().is_empty())
                     {
@@ -848,6 +851,7 @@ impl Manager {
                                 tutor,
                                 interrupted: *interrupted,
                                 intent,
+                                signals,
                                 ..Turn::default()
                             },
                         );
@@ -1077,6 +1081,7 @@ impl Manager {
         sent: &str,
         typed: bool,
         intent: Option<Intent>,
+        signals: Option<Signals>,
     ) -> AgentResult<()> {
         let (buffer, folder) = {
             let inner = lock(&self.inner);
@@ -1088,6 +1093,7 @@ impl Manager {
             buffer.typed = typed;
             buffer.sent += 1;
             buffer.intent = intent;
+            buffer.signals = signals;
         }
         if let Some(folder) = &folder {
             let before = runtime::marks(folder).map(|rows| {
@@ -1125,11 +1131,26 @@ impl Manager {
     }
 
     pub fn send_with(&self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
+        self.send_beside(text, intent, None)
+    }
+
+    pub fn send_beside(
+        &self,
+        text: &str,
+        intent: Option<Intent>,
+        signals: Option<Signals>,
+    ) -> AgentResult<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
-        self.send_as(text, text, true, intent)
+        match signals {
+            Some(signals) => {
+                signals.check()?;
+                self.send_as(text, &signals.after(text), true, intent, Some(signals))
+            }
+            None => self.send_as(text, text, true, intent, None),
+        }
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {
@@ -1142,6 +1163,7 @@ impl Manager {
             goal,
             &self.harness_for(engine).new_lesson(goal),
             false,
+            None,
             None,
         )
     }
@@ -1346,15 +1368,16 @@ impl Manager {
             sitting.minutes,
             copied.join(", ")
         );
-        let papers = format!(
-            "{}\n\nSource: closed",
-            self.harness_for(self.chosen()).papers(&words)
-        );
+        let papers = Signals {
+            source: Some(SourceSeen::Closed),
+            ..Signals::default()
+        }
+        .after(&self.harness_for(self.chosen()).papers(&words));
         Ok(Some((words, papers)))
     }
 
     pub fn send_shown(&self, shown: &str, sent: &str) -> AgentResult<()> {
-        self.send_as(shown, sent, false, None)
+        self.send_as(shown, sent, false, None, None)
     }
 
     pub fn set_block_minutes(&self, minutes: u32) {

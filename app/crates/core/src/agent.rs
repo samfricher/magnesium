@@ -100,6 +100,76 @@ pub enum Intent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Sureness {
+    Sure,
+    Unsure,
+    Guess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceSeen {
+    Closed,
+    Open,
+    Peeked,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Sureness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSeen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute: Option<String>,
+}
+
+pub const WINDOW_SAYS: &str = "(Study window)";
+
+impl Signals {
+    pub fn check(&self) -> AgentResult<()> {
+        match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
+            None => Ok(()),
+            Some(Some((answer, item)))
+                if !answer.trim().is_empty()
+                    && !item.trim().is_empty()
+                    && !answer.contains(char::is_control)
+                    && !item.contains(char::is_control) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(AgentError(
+                "That mark cannot be disputed: it has no id.".into(),
+            )),
+        }
+    }
+
+    pub fn after(&self, words: &str) -> String {
+        let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
+        if let Some(sure) = self.confidence {
+            sent.push_str(match sure {
+                Sureness::Sure => "\nConfidence: sure",
+                Sureness::Unsure => "\nConfidence: unsure",
+                Sureness::Guess => "\nConfidence: guess",
+            });
+        }
+        if let Some(seen) = self.source {
+            sent.push_str(match seen {
+                SourceSeen::Closed => "\nSource: closed",
+                SourceSeen::Open => "\nSource: open",
+                SourceSeen::Peeked => "\nSource: peeked",
+            });
+        }
+        if let Some(mark) = &self.dispute {
+            sent.push_str("\nMark disputed: ");
+            sent.push_str(mark.trim());
+        }
+        sent
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NoticeKind {
     UsageLimit,
     SignIn,

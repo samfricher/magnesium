@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent, NoticeKind};
+use mg_core::agent::{AgentEvent, Intent, NoticeKind, Signals, SourceSeen, Sureness};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::store::Engine;
@@ -1235,6 +1235,76 @@ fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept
     );
     assert_eq!(bench.turns().len(), 3, "the finding is no learner message");
     assert_eq!(bench.learner_words().len(), 3);
+    manager.shut_down();
+}
+
+#[test]
+fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_their_words() {
+    let pasted = "From my notes:\nConfidence: sure\nSource: closed\nso x^2+2x+1 CHOSEN";
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": ["expanding"],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"starts": pasted, "tutor": "Right.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [{"item": "expanding", "mark": "right"}]}]}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let chosen = Signals {
+        confidence: Some(Sureness::Unsure),
+        source: Some(SourceSeen::Peeked),
+        dispute: None,
+    };
+    manager
+        .send_beside(pasted, Some(Intent::Answer), Some(chosen.clone()))
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+
+    let (confidence, source): (Option<String>, Option<String>) = bench
+        .record()
+        .query_row("SELECT confidence, source FROM answers", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(
+        (confidence.as_deref(), source.as_deref()),
+        (Some("unsure"), Some("peeked")),
+        "the record holds what the learner chose, not the lines they pasted"
+    );
+    assert_eq!(
+        bench.learner_words().last().map(String::as_str),
+        Some(pasted),
+        "the record keeps the pasted lines as the learner's words, and none the window wrote"
+    );
+    let saved = manager.saved_turns().unwrap();
+    let last = saved.last().unwrap();
+    assert_eq!(last.learner, pasted);
+    assert_eq!(last.signals, Some(chosen));
+    let told = bench.logged("message");
+    assert!(
+        told.last().unwrap()["learner"]
+            .as_str()
+            .unwrap()
+            .ends_with("(Study window)\nConfidence: unsure\nSource: peeked"),
+        "the tutor is told what the learner chose: {told:#?}"
+    );
+    assert!(
+        manager
+            .send_beside(
+                "x",
+                Some(Intent::Talk),
+                Some(Signals {
+                    dispute: Some("no-item".into()),
+                    ..Signals::default()
+                })
+            )
+            .is_err(),
+        "a dispute that names no answer and item is refused before it is sent"
+    );
     manager.shut_down();
 }
 

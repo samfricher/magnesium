@@ -1946,16 +1946,41 @@ fn mark_handled(learner: &LearnerStore, host: &HostContext, turn_id: &str, captu
 }
 
 fn said_of(workspace: &Workspace, event: Option<&str>, reported: Option<&str>) -> Said {
+    let sees_source = crate::mcp::catalog::window_surface();
+    if let Some(chosen) = event.and_then(|event| super::search::event_said(workspace, event)) {
+        return Said {
+            confidence: chosen.confidence.map(|sure| match sure {
+                crate::learner::Confidence::Sure => Sureness::Sure,
+                crate::learner::Confidence::Unsure => Sureness::Unsure,
+                crate::learner::Confidence::Guess => Sureness::Guess,
+            }),
+            source: chosen.source.map(|seen| match seen {
+                crate::learner::SourceSeen::Closed => SourceState::Closed,
+                crate::learner::SourceSeen::Open => SourceState::Open,
+                crate::learner::SourceSeen::Peeked => SourceState::Peeked,
+            }),
+            disputes: chosen
+                .disputes
+                .into_iter()
+                .map(|dispute| Dispute {
+                    item: dispute.item,
+                    answer: Some(dispute.answer),
+                })
+                .collect(),
+            sees_source,
+            ..Said::default()
+        };
+    }
     event
         .and_then(|event| super::search::event_text(workspace, event))
         .or_else(|| reported.map(str::to_owned))
         .map(|text| said_in(&text))
         .map(|said| Said {
-            sees_source: crate::mcp::catalog::window_surface(),
+            sees_source,
             ..said
         })
         .unwrap_or_else(|| Said {
-            sees_source: crate::mcp::catalog::window_surface(),
+            sees_source,
             ..Said::default()
         })
 }

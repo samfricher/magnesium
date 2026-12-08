@@ -14,7 +14,7 @@ const MAX_RECENT_SESSIONS: usize = 3;
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
-pub(crate) const WINDOW_FEATURES: u64 = 4;
+pub(crate) const WINDOW_FEATURES: u64 = 5;
 
 fn with_window_features(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {

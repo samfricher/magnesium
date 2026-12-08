@@ -1,5 +1,5 @@
 import type { Actions } from "./App";
-import { asWritten, attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
+import { attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
 import { tinyPdf } from "./demoPdf";
 import { drawPage, openPdf } from "./pdf";
 import { hasTask, renderInline, renderMarkdown, renderPlain, setSourcesApart, withoutOpenMath } from "./render";
@@ -771,7 +771,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!signedIn) throw new Error("Sign in on the notice did not start Claude Code's sign-in");
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    await until("the reply to the answer sent again", () => idle() && asWritten(session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+    await until("the reply to the answer sent again", () => idle() && (session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
     const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: lessonLine().value };
     steps.sentAgain = sentAgain;
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
