@@ -17,6 +17,8 @@ from ci.native_mcp import NativeMcpClient, TransportLimits
 
 HOST = ["--plugin-version", "0.2.0", "--adapter-protocol-version", "2", "--host-kind", "claude"]
 TARGET = "midterm-2"
+CARRY = os.environ.get("SCRATCH_CARRY") == "1"
+CARRIER = "Exercise 6.18 on $t^*$" if CARRY else "Exercise 6.18"
 
 LECTURES = {
     "week5-sampling.md": """# Week 5: Sampling distributions
@@ -93,10 +95,10 @@ A direction that reverses once a third variable is taken into account.
 
 A sample of 16 has mean 41 and s = 8. Give a 95% interval for the mean.
 
-## Exercise 6.18
+## CARRIER_TITLE
 
 Why does a 99% interval come out wider than a 95% one from the same data?
-""",
+""".replace("CARRIER_TITLE", CARRIER),
     "course-outline.md": """# Course outline
 
 ## Weeks and topics
@@ -122,7 +124,7 @@ USES = {
     "Type I and type II errors": ["P-values", "Null and alternative hypotheses"],
     "Tests and intervals agree": ["A t interval for one mean", "P-values"],
     "Exercise 6.12": ["A t interval for one mean"],
-    "Exercise 6.18": ["Margin of error", "What 95% means"],
+    CARRIER: ["Margin of error", "What 95% means"],
 }
 
 DAYS_AGO = {
@@ -149,7 +151,7 @@ CRAM = os.environ.get("SCRATCH_CRAM") == "1"
 if CRAM:
     DAYS_AGO[1] += [("Null and alternative hypotheses", "wrong", "as_source", "none", "unsure", "swapped the two hypotheses"),
                     ("The sampling distribution of a mean", "partly", "as_source", "none", "unsure", "gave the spread of the data"),
-                    ("Exercise 6.18", "wrong", "as_source", "none", "guess", None),
+                    (CARRIER, "wrong", "as_source", "none", "guess", None),
                     ("The t statistic and its degrees of freedom", "wrong", "as_source", "none", "unsure", "used n, not n minus 1"),
                     ("P-values", "partly", "as_source", "none", "unsure", "read it as the chance the null is true"),
                     ("Type I and type II errors", "wrong", "as_source", "none", "guess", None)]
@@ -162,7 +164,7 @@ if os.environ.get("SCRATCH_SURE") == "1":
                    ("Null and alternative hypotheses", "wrong", "as_source", "none", "unsure", "swapped the two hypotheses", "gap"),
                    ("P-values", "partly", "as_source", "none", "guess", "read it as the chance the null is true", "gap")]
 
-if os.environ.get("SCRATCH_CARRY") == "1":
+if CARRY:
     moved = ("Margin of error", "What 95% means")
     DAYS_AGO[1] = [event for event in DAYS_AGO[1] if event[0] not in moved]
     DAYS_AGO[3] += [("What 95% means", "explained")]
@@ -213,7 +215,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         at = (date.today() + timedelta(days=1 if CRAM else 10)).isoformat() + " 10:00"
         blocks = [
             ("Sampling distributions", ["week5-sampling.1"], ["Standard error of a mean", "The central limit theorem"], 60, 2),
-            ("Confidence intervals", ["week6-intervals.1", "exercises-week6.1"], ["Exercise 6.12", "Exercise 6.18"], 75, None),
+            ("Confidence intervals", ["week6-intervals.1", "exercises-week6.1"], ["Exercise 6.12", CARRIER], 75, None),
             ("Hypothesis tests", ["week7-tests.1"], [], 75, None),
             ("Practice midterm", [], [], 75, None),
         ]
@@ -221,7 +223,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
             "action": "write", "target": TARGET,
             "facts": {"label": "Midterm 2", "at": at, "length_minutes": 75, "aids": "one page of notes, a calculator",
                       "hours": 1 if CRAM else 9, "hours_said": "about an hour" if CRAM else "about nine hours"},
-            "items": [{"id": ids["Exercise 6.12"], "kind": "exercise"}, {"id": ids["Exercise 6.18"], "kind": "exercise"},
+            "items": [{"id": ids["Exercise 6.12"], "kind": "exercise"}, {"id": ids[CARRIER], "kind": "exercise"},
                       {"kind": "task", "title": "Midterm 2023, timed", "ref": "midterm-2023"}],
             "links": [{"item": ids[item], "uses": [ids[u] for u in uses]} for item, uses in USES.items()],
             "scope": [{"ref": "Study/materials/week5-sampling.md", "state": "in"},

@@ -66,12 +66,8 @@ pub(crate) fn sureness(workspace: &Workspace) -> Value {
         .unwrap_or_else(|| json!([]))
 }
 
-pub(crate) fn sure_later(workspace: &Workspace) -> Value {
-    store::open_read(workspace)
-        .ok()
-        .flatten()
-        .and_then(|conn| evidence::sure_later(&conn))
-        .unwrap_or(Value::Null)
+pub(crate) fn sure_later(sureness: &Value) -> Value {
+    evidence::sure_later(sureness).unwrap_or(Value::Null)
 }
 
 pub(crate) fn carrying(

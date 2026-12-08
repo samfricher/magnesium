@@ -211,9 +211,11 @@ pub(crate) fn errors_line(conn: &Connection, view: Option<&RecordView>) -> Optio
 
 pub(crate) const LATER_CHECKS_FOR_A_SENTENCE: u64 = 7;
 
-pub(crate) fn sure_later(conn: &Connection) -> Option<serde_json::Value> {
-    let found = sureness(conn);
-    let sure = found.as_array()?.iter().find(|row| row["said"] == "sure")?;
+pub(crate) fn sure_later(sureness: &serde_json::Value) -> Option<serde_json::Value> {
+    let sure = sureness
+        .as_array()?
+        .iter()
+        .find(|row| row["said"] == "sure")?;
     let asked = sure["asked_later"].as_u64()?;
     (asked >= LATER_CHECKS_FOR_A_SENTENCE)
         .then(|| serde_json::json!({"asked": asked, "held": sure["held"]}))

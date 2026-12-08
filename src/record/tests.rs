@@ -3034,11 +3034,11 @@ fn the_sure_sentence_waits_for_seven_sure_answers_asked_again_on_a_later_day() {
     let mut few = store::in_memory().unwrap();
     sure_then_later(&mut few, 6, 2);
     assert_eq!(super::evidence::sureness(&few)[0]["asked_later"], 6);
-    assert!(super::evidence::sure_later(&few).is_none());
+    assert!(super::evidence::sure_later(&super::evidence::sureness(&few)).is_none());
     let mut enough = store::in_memory().unwrap();
     sure_then_later(&mut enough, 7, 4);
     assert_eq!(
-        super::evidence::sure_later(&enough),
+        super::evidence::sure_later(&super::evidence::sureness(&enough)),
         Some(json!({"asked": 7, "held": 4}))
     );
     let mut same_day = store::in_memory().unwrap();
@@ -3059,7 +3059,7 @@ fn the_sure_sentence_waits_for_seven_sure_answers_asked_again_on_a_later_day() {
         );
     }
     assert!(
-        super::evidence::sure_later(&same_day).is_none(),
+        super::evidence::sure_later(&super::evidence::sureness(&same_day)).is_none(),
         "nine sure answers, none asked again on a later day"
     );
 }

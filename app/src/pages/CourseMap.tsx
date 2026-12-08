@@ -52,7 +52,7 @@ function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: 
     <div className="map-detail" data-drive={`map-detail-${item.id}`}>
       {detailLines(item.evidence, undefined, carrier).map((line) => (
         <p key={line} className="map-fact">
-          {line}
+          <Line text={line} />
         </p>
       ))}
       {item.evidence.note && <p className="map-note">What broke last time: {item.evidence.note}</p>}
