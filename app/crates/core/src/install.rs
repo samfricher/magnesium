@@ -72,23 +72,23 @@ pub fn default_target() -> PathBuf {
     paths::home().join(".local/bin/magnesium")
 }
 
-pub fn identify(path: &Path) -> Program {
+fn version_of(path: &Path) -> Result<String, String> {
     let mut command = paths::light_command(path);
     command.arg("--version");
-    let version = paths::run(command, Duration::from_secs(10))
-        .ok()
-        .and_then(|out| {
-            out.lines()
-                .next()?
-                .trim()
-                .strip_prefix("magnesium ")
-                .map(|v| v.trim().to_owned())
-        })
-        .unwrap_or_default();
+    let out = paths::run(command, Duration::from_secs(10))?;
+    Ok(out
+        .lines()
+        .next()
+        .and_then(|line| line.trim().strip_prefix("magnesium "))
+        .map(|version| version.trim().to_owned())
+        .unwrap_or_default())
+}
+
+pub fn identify(path: &Path) -> Program {
     Program {
         shown_path: shown(path),
         path: path.to_path_buf(),
-        version,
+        version: version_of(path).unwrap_or_default(),
     }
 }
 
@@ -277,12 +277,12 @@ pub fn install(source: &Path, target: &Path, expected: &str) -> Result<(), Strin
         let _ = fs::remove_file(&part);
         return Err(format!("{error}."));
     }
-    let copy = identify(target);
-    if copy.version != expected {
-        return Err(if copy.version.is_empty() {
+    let version = version_of(target).map_err(|why| format!("the copy does not run ({why})."))?;
+    if version != expected {
+        return Err(if version.is_empty() {
             "the copy does not run.".to_owned()
         } else {
-            format!("the copy reports version {}.", copy.version)
+            format!("the copy reports version {version}.")
         });
     }
     Ok(())
@@ -343,6 +343,89 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn a_copy_runs_though_a_child_started_while_it_was_written_has_yet_to_start_its_program() {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::process::CommandExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("magnesium");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&copy)
+            .unwrap();
+        file.write_all(b"#!/bin/sh\necho 'magnesium 0.3.0+abc'\n")
+            .unwrap();
+
+        let (mut started, starting) = std::io::pipe().unwrap();
+        let slow_child = std::thread::spawn(move || {
+            let mut other = Command::new("/bin/sh");
+            other.args(["-c", ":"]);
+            unsafe {
+                other.pre_exec(move || {
+                    (&starting).write_all(&[1])?;
+                    std::thread::sleep(Duration::from_millis(300));
+                    Ok(())
+                });
+            }
+            other.status().unwrap()
+        });
+        started.read_exact(&mut [0]).unwrap();
+        drop(file);
+
+        assert_eq!(version_of(&copy).as_deref(), Ok("0.3.0+abc"));
+        assert!(slow_child.join().unwrap().success());
+    }
+
+    #[test]
+    fn probe_installs_while_other_programs_start() {
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = program(dir.path(), "inside", "0.3.0+abc");
+        let stop = Arc::new(AtomicBool::new(false));
+        let starters: Vec<_> = (0..8)
+            .map(|_| {
+                let stop = Arc::clone(&stop);
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = Command::new("/bin/sh").args(["-c", ":"]).status();
+                    }
+                })
+            })
+            .collect();
+        let mut failures: BTreeMap<String, usize> = BTreeMap::new();
+        for round in 0..400 {
+            let target = dir.path().join(format!("bin{round}/magnesium"));
+            if let Err(why) = install(&source, &target, "0.3.0+abc") {
+                *failures.entry(why).or_default() += 1;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for starter in starters {
+            starter.join().unwrap();
+        }
+        assert!(failures.is_empty(), "of 400 installs: {failures:?}");
+    }
+
+    #[test]
+    fn a_copy_that_cannot_start_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("inside");
+        fs::write(&source, "#!/no/such/shell\n").unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = install(&source, &dir.path().join("bin/magnesium"), "0.3.0").unwrap_err();
+        assert!(
+            refused.starts_with("the copy does not run (") && refused.contains("os error"),
+            "{refused}"
+        );
     }
 
     #[test]
