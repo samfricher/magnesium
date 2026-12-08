@@ -534,3 +534,54 @@ fn a_caret_in_a_key_read_as_python_is_refused_and_a_sympy_key_keeps_it_as_a_powe
         [Verdict::Pass, Verdict::Fail]
     );
 }
+
+#[test]
+fn an_answer_equal_to_the_key_for_positive_values_only_is_left_to_the_tutor() {
+    if !has("sympy") {
+        return;
+    }
+    use Verdict::{Error, Fail, Pass};
+    let cases = [
+        ("Abs(x)", "x", Error),
+        ("sqrt(x**2)", "x", Error),
+        ("log(Abs(x))", "ln(x)", Error),
+        ("log(x**2)/2", "log(x)", Error),
+        ("sqrt(x*y)", "sqrt(x)*sqrt(y)", Error),
+        ("x**2 - 1", "(x-1)*(x+1)", Pass),
+        ("sin(x)**2 + cos(x)**2", "1", Pass),
+        ("sqrt(x)", "x**(1/2)", Pass),
+        ("Abs(x)**2", "x^2", Pass),
+        ("sqrt(Symbol('x', positive=True)**2)", "x", Pass),
+        ("x + 1", "x - 1", Fail),
+        ("Abs(x)", "-x", Fail),
+    ];
+    let checks: Vec<Check> = cases.iter().map(|(key, _, _)| expr(key)).collect();
+    let jobs: Vec<Job<'_>> = checks
+        .iter()
+        .zip(&cases)
+        .map(|(check, (_, answer, _))| Job::Judge(check, answer))
+        .collect();
+    for (done, (key, answer, wanted)) in run(&jobs).into_iter().zip(&cases) {
+        let Done::Judged(judged) = done else {
+            panic!("a judged job came back posed");
+        };
+        assert_eq!(
+            judged.verdict, *wanted,
+            "{key} against {answer:?}: {judged:?}"
+        );
+        if *wanted == Error {
+            let why = judged.why.unwrap_or_default();
+            assert!(why.contains("for positive values only"), "{key}: {why}");
+        }
+    }
+    let abs =
+        script("expected = 'Abs(x)'\ndef accept(answer):\n    return equiv(answer, 'Abs(x)')\n");
+    let judged = judge(&abs, "x");
+    assert_eq!(judged.verdict, Error, "{judged:?}");
+    assert!(
+        judged
+            .why
+            .unwrap_or_default()
+            .contains("for positive values only")
+    );
+}

@@ -1,5 +1,5 @@
 def _magnesium_check(_payload):
-    import ast, json, random, re, sys
+    import ast, cmath, json, random, re, sys
     batch = json.loads(_payload)
     nonce = batch["nonce"]
 
@@ -52,12 +52,16 @@ def _magnesium_check(_payload):
     }
     name_shape = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}\Z")
     decimal_shape = re.compile(r"[+-]?\d*\.(\d+)\Z")
+    positive_only = "the answer equals the key for positive values only, not where a variable is negative; it is right if the task keeps them positive (a key can say so with Symbol('x', positive=True))"
     named_equation = re.compile(r"Eq\(\s*[A-Za-z][A-Za-z0-9_]{0,31}\s*,(.+)\)\Z", re.S)
 
     class Unread(Exception):
         pass
 
     class Refused(Exception):
+        pass
+
+    class Unsure(Exception):
         pass
 
     def short(error):
@@ -211,21 +215,41 @@ def _magnesium_check(_payload):
                 return True
         except Exception:
             pass
+        seen = {True: 0, False: 0}
+        for positive, point in sample_points(symbols):
+            value = at(expected, point)
+            other = at(given, point)
+            if value is None or other is None:
+                continue
+            seen[positive] += 1
+            if abs(other - value) > 1e-9 * max(1.0, abs(value)):
+                if positive:
+                    return False
+                return positive_only if seen[True] >= 4 else None
+        return True if seen[True] + seen[False] >= 4 else None
+
+    def sample_points(symbols):
         dice = random.Random(20261207)
-        seen = 0
-        for _ in range(12):
-            point = {symbol: sympy.Rational(dice.randint(31, 290), 97) for symbol in symbols}
-            try:
-                size = complex(sympy.N(gap.subs(point), 25))
-                scale = max(1.0, abs(complex(sympy.N(expected.subs(point), 25))))
-            except Exception:
-                continue
-            if size != size or abs(size) == float("inf"):
-                continue
-            seen += 1
-            if abs(size) > 1e-9 * scale:
-                return False
-        return True if seen >= 4 else None
+        points = []
+        for turn in range(16):
+            sizes = [sympy.Rational(dice.randint(31, 290), 97) for _ in symbols]
+            if turn < 8:
+                signs = [1] * len(symbols)
+            elif turn == 8:
+                signs = [-1] * len(symbols)
+            else:
+                signs = [dice.choice((1, -1)) for _ in symbols]
+                if -1 not in signs:
+                    signs[dice.randrange(len(signs))] = -1
+            points.append((turn < 8, {symbol: sign * size for symbol, sign, size in zip(symbols, signs, sizes)}))
+        return points
+
+    def at(value, point):
+        try:
+            found = complex(sympy.N(value.subs(point), 25))
+        except Exception:
+            return None
+        return found if cmath.isfinite(found) else None
 
     def same(expected, given, digits=None):
         if isinstance(expected, tuple) != isinstance(given, tuple):
@@ -238,7 +262,11 @@ def _magnesium_check(_payload):
             results = [one(a, b, d) for a, b, d in zip(expected, given, digits)]
             if any(result is None for result in results):
                 return None
-            return all(results)
+            if any(result is False for result in results):
+                return False
+            if positive_only in results:
+                return positive_only
+            return True
         return one(expected, given, digits[0] if digits and len(digits) == 1 else None)
 
     def key_of(source):
@@ -306,6 +334,8 @@ def _magnesium_check(_payload):
             held = same(right, left, places(answer) if isinstance(answer, str) else None)
             if held is None:
                 raise Unread("compare")
+            if held == positive_only:
+                raise Unsure(positive_only)
             return held
 
         scope = dict(base)
@@ -343,6 +373,8 @@ def _magnesium_check(_payload):
             verdict = same(expected, given, places(job["answer"]))
             if verdict is None:
                 return {"verdict": "error", "expected": shown(expected), "why": "the answer could not be compared with the key"}
+            if verdict == positive_only:
+                return {"verdict": "error", "expected": shown(expected), "why": positive_only}
             return {"verdict": "pass" if verdict else "fail", "expected": shown(expected)}
         try:
             scope = script_scope(job["check"])
@@ -363,6 +395,8 @@ def _magnesium_check(_payload):
             return {"ok": True, "expected": expected}
         try:
             held = accept(job["answer"])
+        except Unsure as error:
+            return {"verdict": "error", "expected": expected, "why": str(error)}
         except Exception:
             return {"verdict": "error", "expected": expected, "why": "the check could not read the answer"}
         if held is True:
