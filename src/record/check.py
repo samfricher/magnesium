@@ -241,6 +241,7 @@ def _magnesium_check(_payload):
     def key_of(source):
         source = source.strip()
         scope = dict(base)
+        scope["e"] = sympy.E
         if re.search(r"\b(stats|scipy|np|numpy|math)\b", source):
             import math
             scope["math"] = math
@@ -261,7 +262,7 @@ def _magnesium_check(_payload):
             try:
                 value = parse_expr(source, global_dict=scope, transformations=key_steps)
             except Exception:
-                value = eval(compile(source, "<check_expr>", "eval"), dict(base))
+                value = eval(compile(source, "<check_expr>", "eval"), dict(scope))
         return shaped(value)
 
     def symbols_of(value):

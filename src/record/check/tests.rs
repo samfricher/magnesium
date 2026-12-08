@@ -478,3 +478,37 @@ fn a_typed_equation_is_checked_by_its_value_and_other_forms_are_not_marked_wrong
         );
     }
 }
+
+#[test]
+fn a_lowercase_e_in_a_key_is_eulers_number_as_it_is_in_an_answer() {
+    if !has("sympy") {
+        return;
+    }
+    use Verdict::{Fail, Pass};
+    for (key, cases) in [
+        (
+            "e**(-2)*2**3/factorial(3)",
+            vec![("0.1804", Pass), ("0.2707", Fail)],
+        ),
+        ("1 - e**(-0.5)", vec![("0.3935", Pass), ("0.6065", Fail)]),
+        (
+            "x*e**x",
+            vec![
+                ("x*E**x", Pass),
+                ("x e^x", Pass),
+                ("x*exp(x)", Pass),
+                ("x e^(2x)", Fail),
+            ],
+        ),
+    ] {
+        let check = expr(key);
+        let answers: Vec<&str> = cases.iter().map(|(answer, _)| *answer).collect();
+        for ((answer, wanted), got) in cases.iter().zip(verdicts(&check, &answers)) {
+            assert_eq!(got, *wanted, "{key} against {answer:?}");
+        }
+    }
+    assert!(
+        matches!(pose(&expr("e**(-2)*2**3/factorial(3)")), Posed::Kept(expected) if expected == "4*exp(-2)/3")
+    );
+    assert!(matches!(pose(&expr("x*e**x")), Posed::Kept(expected) if expected == "x*exp(x)"));
+}
