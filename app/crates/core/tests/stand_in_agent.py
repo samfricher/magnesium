@@ -432,7 +432,7 @@ def turn(text):
     elif "SLOW" in text:
         answer = " ".join(f"word{n}" for n in range(60))
     else:
-        answer = "You said: " + text
+        answer = "You said: " + text.rpartition("\n\n(Study window)")[0] if "\n\n(Study window)" in text else "You said: " + text
     if "LONGER" in text:
         answer += "\n\n" + "\n\n".join(
             f"More about it, part {n + 1}: a few plain words about the interval, so that the reply runs past one screen."
