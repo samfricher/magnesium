@@ -1322,12 +1322,8 @@ fn classify_path(
             Some(ExclusionReason::Sensitive(class))
         } else if is_excluded_directory(name) {
             Some(ExclusionReason::BuiltIn)
-        } else if let Some(reason) =
-            excluded_source_boundary(&path).map_err(|source| ManifestError::Io {
-                action: "inspect excluded source boundary",
-                path: path.clone(),
-                source,
-            })?
+        } else if let Some(reason) = excluded_source_boundary(&path)
+            .unwrap_or_else(|error| Some(ExclusionReason::Unreadable(error.kind())))
         {
             Some(reason)
         } else if rules_exclude(rules, relative, true) {

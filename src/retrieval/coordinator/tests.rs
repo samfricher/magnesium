@@ -838,6 +838,53 @@ fn a_file_that_cannot_be_opened_is_listed_and_the_rest_of_the_folder_is_indexed(
     assert_eq!(source_status(&fixture.index(), "a-locked.md"), "indexed");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_recorded_and_the_rest_of_the_folder_is_indexed() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new("unreadable-folder");
+    fixture.write("lesson.md", b"lesson\n");
+    fixture.write("locked/inside.md", b"locked lesson\n");
+    drop(
+        crate::retrieval::initialize_index(
+            &fixture.index(),
+            Duration::from_secs(2),
+            &OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    let locked = fixture.root.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let scanned = catch_up(
+        &fixture.root,
+        &OperationCancellation::none(),
+        &mut Skipped::new(),
+        true,
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        (
+            scanned.map_err(|error| error.to_string()),
+            scan_active(&fixture.index()),
+            row_state(&fixture.index(), "lesson.md").map(|(status, ..)| status),
+            row_state(&fixture.index(), "locked").map(|(status, reason, _)| (status, reason)),
+        ),
+        (
+            Ok(()),
+            0,
+            Some("indexed".to_owned()),
+            Some(("excluded".to_owned(), "unreadable".to_owned())),
+        ),
+        "(catch-up, scan left open, lesson, locked folder)"
+    );
+
+    rescan(&fixture);
+    assert_eq!(
+        source_status(&fixture.index(), "locked/inside.md"),
+        "indexed"
+    );
+}
+
 #[test]
 fn a_file_that_vanishes_between_discovery_and_opening_leaves_the_batch_to_finish() {
     let fixture = Fixture::new("vanished-mid-batch");
