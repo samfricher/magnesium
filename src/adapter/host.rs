@@ -89,11 +89,15 @@ fn session_marker(
     workspace: &Workspace,
     directory: &str,
     stored_session_id: &str,
+    extension: &str,
 ) -> Result<PathBuf, String> {
     let directory = workspace
         .private_dir(Path::new(directory))
         .map_err(|error| error.to_string())?;
-    let path = directory.join(format!("{}.marker", stored_session_hash(stored_session_id)));
+    let path = directory.join(format!(
+        "{}.{extension}",
+        stored_session_hash(stored_session_id)
+    ));
     crate::workspace::reject_symlink_components(&path, workspace.control())
         .map_err(|error| error.to_string())?;
     Ok(path)
@@ -108,8 +112,7 @@ fn directory_exists(workspace: &Workspace, directory: &str) -> Result<bool, Stri
 }
 
 fn ended_marker(workspace: &Workspace, stored_session_id: &str) -> Result<PathBuf, String> {
-    session_marker(workspace, ENDED_SESSIONS, stored_session_id)
-        .map(|path| path.with_extension("ended"))
+    session_marker(workspace, ENDED_SESSIONS, stored_session_id, "ended")
 }
 
 fn remove_if_present(path: &Path) -> Result<bool, String> {
@@ -170,7 +173,7 @@ pub(crate) fn turns_on(prompt: &str) -> bool {
 }
 
 fn on_marker(workspace: &Workspace, stored_session_id: &str) -> Result<PathBuf, String> {
-    session_marker(workspace, ON_SESSIONS, stored_session_id).map(|path| path.with_extension("on"))
+    session_marker(workspace, ON_SESSIONS, stored_session_id, "on")
 }
 
 pub(crate) fn session_on(workspace: &Workspace, stored_session_id: &str) -> Result<bool, String> {
@@ -348,6 +351,24 @@ mod boundary_tests {
             assert_eq!(std::fs::read(&foreign).unwrap(), b"PRIVATE");
             std::fs::remove_file(path).unwrap();
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_ended_marker_that_is_a_link_is_refused() {
+        use std::os::unix::fs::symlink;
+        let root =
+            std::env::temp_dir().join(crate::learner::store::new_id("ended-boundary").unwrap());
+        let ended = root
+            .join(crate::workspace::CONTROL_DIR)
+            .join(ENDED_SESSIONS);
+        std::fs::create_dir_all(&ended).unwrap();
+        let workspace = Workspace::discover(&root).unwrap().unwrap();
+        let foreign = root.join("foreign");
+        std::fs::write(&foreign, b"PRIVATE").unwrap();
+        let hash = stored_session_hash("thread");
+        symlink(&foreign, ended.join(format!("{hash}.ended"))).unwrap();
+        assert!(session_ended(&workspace, "thread").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }
