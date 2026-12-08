@@ -512,3 +512,25 @@ fn a_lowercase_e_in_a_key_is_eulers_number_as_it_is_in_an_answer() {
     );
     assert!(matches!(pose(&expr("x*e**x")), Posed::Kept(expected) if expected == "x*exp(x)"));
 }
+
+#[test]
+fn a_caret_in_a_key_read_as_python_is_refused_and_a_sympy_key_keeps_it_as_a_power() {
+    if !has("sympy") {
+        return;
+    }
+    match pose(&expr("math.comb(10,3) * 2^7")) {
+        Posed::Refused(why) => assert!(why.contains("write ** for a power"), "{why}"),
+        Posed::Kept(expected) => panic!("math.comb(10,3) * 2^7 was kept as {expected}"),
+        Posed::Unavailable(why) => panic!("math.comb(10,3) * 2^7 was unavailable: {why}"),
+    }
+    assert!(
+        matches!(pose(&expr("math.comb(10,3) * 2**7")), Posed::Kept(expected) if expected == "15360")
+    );
+    assert!(
+        matches!(pose(&expr("binomial(10,3)*2^7")), Posed::Kept(expected) if expected == "15360")
+    );
+    assert_eq!(
+        verdicts(&expr("x^2 + 1"), &["x**2+1", "x+1"]),
+        [Verdict::Pass, Verdict::Fail]
+    );
+}

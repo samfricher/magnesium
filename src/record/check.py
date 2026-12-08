@@ -57,6 +57,9 @@ def _magnesium_check(_payload):
     class Unread(Exception):
         pass
 
+    class Refused(Exception):
+        pass
+
     def short(error):
         text = (type(error).__name__ + ": " + str(error)).replace("\n", " ")
         return text[:240]
@@ -257,13 +260,20 @@ def _magnesium_check(_payload):
                 scope["stats"] = stats
             except Exception:
                 pass
-            value = eval(compile(source, "<check_expr>", "eval"), scope)
+            value = eval(as_python(source), scope)
         else:
             try:
                 value = parse_expr(source, global_dict=scope, transformations=key_steps)
             except Exception:
-                value = eval(compile(source, "<check_expr>", "eval"), dict(scope))
+                value = eval(as_python(source), dict(scope))
         return shaped(value)
+
+    def as_python(source):
+        code = compile(source, "<check_expr>", "eval", ast.PyCF_ONLY_AST)
+        for node in ast.walk(code):
+            if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitXor):
+                raise Refused("check_expr is read as Python (it names math, np, scipy or stats, or sympy could not read it), where ^ is XOR, not a power; write ** for a power")
+        return compile(code, "<check_expr>", "eval")
 
     def symbols_of(value):
         if isinstance(value, tuple):
@@ -320,6 +330,8 @@ def _magnesium_check(_payload):
                 expected = key_of(job["check"])
             except Unread:
                 return {"ok": False, "verdict": "error", "why": "check_expr must evaluate to a number, an expression, or a tuple of them; use check_script for sets, intervals or several parts"}
+            except Refused as error:
+                return {"ok": False, "verdict": "error", "why": str(error)}
             except Exception as error:
                 return {"ok": False, "verdict": "error", "why": "check_expr did not evaluate: " + short(error)}
             if mode == "pose_expr":
