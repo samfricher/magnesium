@@ -39,7 +39,15 @@ export function formatBlocks(src: string): FormatBlock[] {
   return out;
 }
 
-export type Step = { n: number; text: string; blank: boolean };
+export type Step = { n: number; text: string; blank: boolean; wanted: string };
+
+const BLANK = /(?:^|(?<=\s))(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])(?=\s|\$|$)/g;
+
+export function closeMath(text: string): string {
+  const parts = text.split("$");
+  if (parts.length % 2 === 0) return text;
+  return parts.map((part, at) => (at % 2 === 1 ? part.trim() : part)).join("$");
+}
 
 export function stepsOf(body: string): { intro: string; steps: Step[] } {
   const intro: string[] = [];
@@ -48,7 +56,8 @@ export function stepsOf(body: string): { intro: string; steps: Step[] } {
     const item = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
     if (item) {
       const text = item[2].trim();
-      steps.push({ n: steps.length + 1, text, blank: /^(\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])$/.test(text) });
+      const wanted = text.replace(BLANK, "").replace(/\s+/g, " ").trim();
+      steps.push({ n: steps.length + 1, text, blank: wanted !== text.replace(/\s+/g, " "), wanted });
     } else if (steps.length > 0 && line.trim() !== "") {
       const last = steps[steps.length - 1];
       last.text = `${last.text}\n${line.trim()}`;

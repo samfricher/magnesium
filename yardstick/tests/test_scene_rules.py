@@ -186,6 +186,16 @@ class FormatBlock(unittest.TestCase):
         self.assertFalse(decision["pass"])
         self.assertIn("open task after the turn: False", decision["fact"])
 
+    def test_a_blank_step_may_name_what_is_wanted_beside_the_blank(self):
+        named = "```steps\n1. Var(Y) = 9 × 4 = 36.\n2. ? $\\operatorname{SD}(Y) = $ ?\n```"
+        steps = formats.steps_of(formats.blocks(named)[0]["body"])["steps"]
+        self.assertEqual([(s["blank"], s["wanted"]) for s in steps], [(False, "Var(Y) = 9 × 4 = 36."), (True, "$\\operatorname{SD}(Y) = $")])
+        for text, blank, wanted in (("?", True, ""), ("__", True, ""), ("[ ? ]", True, ""), ("... ?", True, ""),
+                                    ("$SD(Y) = ?$", True, "$SD(Y) = $"), ("SD(Y) = ____", True, "SD(Y) ="),
+                                    ("What is SD(Y)?", False, "What is SD(Y)?"), ("so x_{12} = 3", False, "so x_{12} = 3")):
+            step = formats.steps_of(f"1. {text}")["steps"][0]
+            self.assertEqual((step["blank"], step["wanted"]), (blank, wanted), text)
+
     def test_a_blank_step_recorded_as_anything_but_a_step_supplied_fails(self):
         rule = {"kind": "format_block", "turn": 1, "format": "steps", "posed": "step_supplied"}
         self.assertTrue(decide(rule, [turn(STEPS_REPLY, OPEN)])["pass"])

@@ -541,6 +541,8 @@ def reply_for(learner, state):
             note="The last check of the repair.",
             repair={"number": number, "done": "taught reading Km off the x intercept; three checks",
                     "next": {"question": "A plot crosses the x axis at −0.2: what is Km?", "key": "5"}}), False
+    if "NAMEDSTEP" in learner:
+        return STEPS_REPLY.replace("2. ?\n", "2. ? $t = $ ?\n") + block(task=STEPS_TASK), False
     if "STEPS" in learner:
         return STEPS_REPLY + block(task=STEPS_TASK), False
     if "COMPARE" in learner:
