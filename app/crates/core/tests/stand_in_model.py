@@ -348,6 +348,14 @@ repairs_listed = []
 
 
 TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
+WINDOW_SAYS = "(Study window)"
+
+
+def with_the_windows_lines(text):
+    words, found, lines = text.rpartition("\n\n" + WINDOW_SAYS)
+    if not found or (lines and not lines.startswith("\n")):
+        return text
+    return words + ("\n" + lines if lines.strip() else "")
 SCRIPT = os.environ.get("STAND_IN_SCRIPT")
 KNOWN = {
     STEPS_TASK: ("t-steps", ["t-test-for-a-mean"], "step_supplied"),
@@ -565,7 +573,7 @@ def reply_for(learner, state):
                      "The test statistic is the distance between them, counted in standard errors.")
         return "\n\n".join([paragraph] * 6 + ["What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?"]) + block(
             note="On to the test.", task="What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?",
-            steps=STATS_TEST), False
+            steps=STATS_TEST), (0.03 if "PACED" in learner else False)
     if "TEACH" in learner:
         return f"Let's start. {FIRST}" + block(note="Lesson start.", task=FIRST, steps=STEPS), False
     if ("BACK" in learner or learner.startswith("I'm back")) and "Quick check" not in learner:
@@ -676,7 +684,7 @@ def turn(content):
     just_posed[0] = None
     just_answered[0] = None
     asked_again = not learner and "Write only the corrected turn block" in state
-    reply, slow = reply_for(learner, state)
+    reply, slow = reply_for(with_the_windows_lines(learner), state)
     if not asked_again:
         if just_posed[0]:
             open_task[0] = just_posed[0]
