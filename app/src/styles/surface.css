@@ -858,6 +858,7 @@ button.line-end:hover { color: var(--text); }
 .line.lesson .maths-as-typed { flex: none; font: 400 0.765rem/1.6 var(--app); color: var(--hint); white-space: nowrap; opacity: 0; transition: opacity 120ms ease-out; }
 .line.lesson .maths-echo:hover .maths-as-typed,
 .line.lesson .maths-as-typed:focus-visible,
+.line.lesson .maths-as-typed.shown,
 .line.lesson .maths-echo.as-typed .maths-as-typed { opacity: 1; }
 .line.lesson .maths-as-typed:hover { color: var(--text); }
 .line.lesson .maths-echo.as-typed { font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }

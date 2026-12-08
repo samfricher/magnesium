@@ -204,6 +204,7 @@ export const Composer = memo(
     const content = typed || files.length > 0;
     const command = text.trimStart().startsWith("/");
     const echo = useMemo(() => (reads && !command ? previewOf(text, true) : null), [reads, text, command]);
+    const amongWords = useMemo(() => echo !== null && sentMaths(text).expr === null, [echo, text]);
     const fieldOnLine = way === "built" && fieldOpen && !fieldBelow;
     const words = useMemo(
       () => (way === "plain" || !props.taskOpen || finding ? [] : wordsFor(props.taskMaths ?? [], fieldOpen)),
@@ -684,7 +685,7 @@ export const Composer = memo(
         {echo !== null && (
           <p className="maths-echo" data-role="maths-echo">
             <span className="maths-drawn" aria-live="polite" aria-label="Your line, drawn" dangerouslySetInnerHTML={{ __html: renderPlain(echo) }} />
-            <button type="button" className="quiet-act maths-as-typed" data-drive="as-typed" title="Send the line as you typed it, with no maths drawn" onMouseDown={keep_} onClick={() => setAsTyped(true)}>
+            <button type="button" className={`quiet-act maths-as-typed${amongWords ? " shown" : ""}`} data-drive="as-typed" title="Send the line as you typed it, with no maths drawn" onMouseDown={keep_} onClick={() => setAsTyped(true)}>
               As typed
             </button>
           </p>

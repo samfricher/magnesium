@@ -174,6 +174,7 @@ await step(w, "a fraction in a sentence", { op: "type", text: "the odds are 3/4"
 await settle(w, 300);
 const read = await step(w, "the sentence, read as maths", { op: "maths" });
 if (!read.echo_drawn) problem("a fraction in a sentence is not drawn above the line");
+photos.push(...(await shoot(w, "as-typed-offer-bare", "a fraction among words, with As typed beside the drawing", ["light"])));
 await step(w, "send it as typed", { op: "click", target: "as-typed", by: "drive" });
 await settle(w, 300);
 const plain = await step(w, "the sentence, as typed", { op: "maths" });
