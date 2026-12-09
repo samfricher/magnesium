@@ -455,6 +455,7 @@ fn open_losing_to_the_watcher(
     before: usize,
     relative: &'static str,
     read: mpsc::Sender<()>,
+    budget: Duration,
 ) {
     let root = folder.root.clone();
     let token = OperationCancellation::none().with_test_hook(once_at(
@@ -465,10 +466,14 @@ fn open_losing_to_the_watcher(
         },
     ));
     let scope = enter_request_cancellation(&token);
-    let opened = crate::retrieval::prepare_explicit_source(
+    let opened = crate::retrieval::prepare_explicit_source_within(
         &folder.root,
         Path::new(relative),
         FactsInterest::IdentityOnly,
+        crate::retrieval::CoordinatorBudget {
+            max_duration: budget,
+            ..crate::retrieval::CoordinatorBudget::default()
+        },
         &token,
     );
     drop(scope);
@@ -518,7 +523,7 @@ fn a_named_file_the_watcher_publishes_first_opens_with_what_the_watcher_publishe
         }),
     );
 
-    open_losing_to_the_watcher(&folder, before, "week1/unread.md", read);
+    open_losing_to_the_watcher(&folder, before, "week1/unread.md", read, PATIENCE);
 
     assert_eq!(folder.found("unread"), ["week1/unread.md"]);
     assert_eq!(folder.scan_position(), scanned);
@@ -542,7 +547,13 @@ fn a_named_file_opened_while_the_watcher_is_still_reading_it_opens_without_a_fol
         .recv_timeout(PATIENCE)
         .expect("the watcher reads the new file");
 
-    open_losing_to_the_watcher(&folder, before, "week1/unread.md", read);
+    open_losing_to_the_watcher(
+        &folder,
+        before,
+        "week1/unread.md",
+        read,
+        Duration::from_secs(4),
+    );
 
     assert_eq!(folder.found("unread"), ["week1/unread.md"]);
     assert_eq!(

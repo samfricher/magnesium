@@ -424,6 +424,7 @@ pub(crate) fn prepare_explicit_source_query(
     workspace_root: &Path,
     index_path: &Path,
     relative: &Path,
+    budget: CoordinatorBudget,
     cancellation: &OperationCancellation,
 ) -> Result<PreparedSourceQuery, ManifestError> {
     let selected = BTreeSet::from([relative.to_path_buf()]);
@@ -434,7 +435,7 @@ pub(crate) fn prepare_explicit_source_query(
         &[],
         CoordinatorBudget {
             max_on_demand: 1,
-            ..CoordinatorBudget::default()
+            ..budget
         },
         Some(&selected),
         true,

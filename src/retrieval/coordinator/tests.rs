@@ -2820,10 +2820,14 @@ fn an_exact_read_overtaken_by_a_newer_unread_version_reports_the_update_still_co
         }
     }));
     let scope = enter_request_cancellation(&token);
-    let result = crate::retrieval::prepare_explicit_source(
+    let result = crate::retrieval::prepare_explicit_source_within(
         &fixture.root,
         Path::new("selected.md"),
         crate::retrieval::FactsInterest::IdentityOnly,
+        CoordinatorBudget {
+            max_duration: Duration::from_secs(30),
+            ..CoordinatorBudget::default()
+        },
         &token,
     );
     drop(scope);
