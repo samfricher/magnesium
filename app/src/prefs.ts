@@ -99,7 +99,7 @@ export const DEFAULTS: Prefs = {
   text: "",
   textDark: "",
   hints: true,
-  line: "soft",
+  line: "bare",
   maths: "built",
   glass: 0,
   keys: {

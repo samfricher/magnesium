@@ -136,7 +136,7 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
     const top = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0;
     const above = box.top - top - 40;
     const below = window.innerHeight - box.bottom - 16;
-    const wanted = Math.min(list.scrollHeight, window.innerHeight * 0.62);
+    const wanted = list.scrollHeight;
     const down = line.classList.contains("first") || (above < wanted && below > above);
     const height = Math.max(160, down ? below : above);
     setRoom({ below: down, height, scrolls: list.scrollHeight > height + 1 });
@@ -245,9 +245,12 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
         data-nav
         data-drive="model-row"
         data-value={row.value}
+        title={row.description || undefined}
         onClick={() => pick(row)}
       >
-        <span className="row-mark" aria-hidden="true" />
+        <span className="row-mark" aria-hidden="true">
+          {row === chosenRow ? "✓" : ""}
+        </span>
         <span className="row-label">
           {row.name}
           {row.description && <span className="model-say">{row.description}</span>}
