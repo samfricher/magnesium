@@ -1,5 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const { answerAsk, casesOf, closeMath, formatBlocks, stepsOf } = await import("../src/formats.ts");
+
+const { cases: stepsCases } = JSON.parse(readFileSync(new URL("./steps-cases.json", import.meta.url), "utf8"));
+assert.ok(stepsCases.length > 20);
+for (const each of stepsCases) {
+  const read = stepsOf(each.body, each.closed ?? true);
+  const blank = Object.fromEntries(read.steps.filter((step) => step.blank).map((step) => [String(step.n), step.wanted]));
+  assert.deepEqual({ intro: read.intro, steps: read.steps.map((step) => step.text), blank }, { intro: each.intro, steps: each.steps, blank: each.blank }, each.name);
+  assert.deepEqual(read.steps.map((step) => step.n), each.steps.map((_text, at) => at + 1), each.name);
+  for (const step of read.steps) if (!step.blank) assert.equal(step.wanted, step.text.replace(/\s+/g, " "), each.name);
+}
 
 const steps = "Here it is.\n\n**Task:** Fill in the missing step.\n\n```steps\nA sample of 36.\n1. The standard error is $2$.\n2. ?\n3. So it is plausible.\n```\n";
 const [block] = formatBlocks(steps);
@@ -31,6 +42,15 @@ assert.deepEqual(answerAsk("```predict\nWhat happens with n = 100?\n```"), { lab
 
 const streaming = "```steps\n1. First.\n2. ?";
 assert.equal(formatBlocks(streaming)[0].kind, "steps");
+assert.equal(formatBlocks(streaming)[0].closed, false);
+assert.equal(block.closed, true);
+assert.deepEqual(answerAsk(streaming), { label: "Step 2", prefix: "Step 2: " });
+
+const stepWord = "```steps\nStep 1. The standard error is $2$.\nStep 2. $t = $ ?\n```\n\n**Your step:** fill in Step 2.";
+assert.deepEqual(answerAsk(stepWord), { label: "Step 2", prefix: "Step 2: " });
+assert.deepEqual(answerAsk("```steps\nThe standard error is $2$.\n?\n```"), { label: "Step 2", prefix: "Step 2: " });
+assert.equal(answerAsk("```steps\nThe standard error is $2$.\n?"), null);
+assert.deepEqual(answerAsk("```steps\nThe standard error is $2$.\nThe statistic is $1.5$.\n?"), { label: "Step 3", prefix: "Step 3: " });
 assert.equal(formatBlocks("```python\nprint(1)\n```").length, 0);
 assert.equal(formatBlocks("````\n```steps\n1. ?\n```\n````").length, 0);
 

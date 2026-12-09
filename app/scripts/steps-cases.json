@@ -1,0 +1,373 @@
+{
+  "cases": [
+    {
+      "name": "the taught form: a set-up line, then 1. 2. 3. with one ? alone",
+      "body": "A sample of 36.\n1. The standard error is $2$.\n2. ?\n3. So it is plausible.",
+      "intro": "A sample of 36.",
+      "steps": [
+        "The standard error is $2$.",
+        "?",
+        "So it is plausible."
+      ],
+      "blank": {
+        "2": ""
+      }
+    },
+    {
+      "name": "1) in place of 1.",
+      "body": "1) First.\n2) ?",
+      "intro": "",
+      "steps": [
+        "First.",
+        "?"
+      ],
+      "blank": {
+        "2": ""
+      }
+    },
+    {
+      "name": "Step 1. lines, from a live run",
+      "body": "Step 1. Mean of $X$: $E[X] = 1(0.2) + 3(0.5) + 5(0.3) = 0.2 + 1.5 + 1.5 = 3.2$\nStep 2. Mean of $X^2$: $E[X^2] = 1^2(0.2) + 3^2(0.5) + 5^2(0.3) = 0.2 + 4.5 + 7.5 = 12.2$\nStep 3. Shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 12.2 - 3.2^2 = 12.2 - 10.24 = 1.96$\nStep 4. Identify the constants in $Y = aX + b$: $a = -3$, $b = 7$\nStep 5. $\\operatorname{Var}(Y) = \\operatorname{Var}(-3X + 7) = $ ?",
+      "seen": "Opus 5.5 at medium, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Mean of $X$: $E[X] = 1(0.2) + 3(0.5) + 5(0.3) = 0.2 + 1.5 + 1.5 = 3.2$",
+        "Mean of $X^2$: $E[X^2] = 1^2(0.2) + 3^2(0.5) + 5^2(0.3) = 0.2 + 4.5 + 7.5 = 12.2$",
+        "Shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 12.2 - 3.2^2 = 12.2 - 10.24 = 1.96$",
+        "Identify the constants in $Y = aX + b$: $a = -3$, $b = 7$",
+        "$\\operatorname{Var}(Y) = \\operatorname{Var}(-3X + 7) = $ ?"
+      ],
+      "blank": {
+        "5": "$\\operatorname{Var}(Y) = \\operatorname{Var}(-3X + 7) = $"
+      }
+    },
+    {
+      "name": "Step 1. lines under a set-up line, from a live run",
+      "body": "Rule: Var(aX + b) = a^2 · Var(X)\nStep 1. Write Y in the form aX + b: Y = (-3)X + 4, so a = -3 and b = 4.\nStep 2. The shift b only moves every value by the same amount. It doesn't change the spread, so b drops out.\nStep 3. Var(Y) = (-3)^2 · Var(X)\nStep 4. Substitute Var(X) = 6 and evaluate: Var(Y) = ?",
+      "seen": "Sonnet 5.5 at medium, 2026-12-08",
+      "intro": "Rule: Var(aX + b) = a^2 · Var(X)",
+      "steps": [
+        "Write Y in the form aX + b: Y = (-3)X + 4, so a = -3 and b = 4.",
+        "The shift b only moves every value by the same amount. It doesn't change the spread, so b drops out.",
+        "Var(Y) = (-3)^2 · Var(X)",
+        "Substitute Var(X) = 6 and evaluate: Var(Y) = ?"
+      ],
+      "blank": {
+        "4": "Substitute Var(X) = 6 and evaluate: Var(Y) ="
+      }
+    },
+    {
+      "name": "Step 1: with a colon",
+      "body": "Step 1: First.\nStep 2: ?\nStep 3: Last.",
+      "intro": "",
+      "steps": [
+        "First.",
+        "?",
+        "Last."
+      ],
+      "blank": {
+        "2": ""
+      }
+    },
+    {
+      "name": "Step 1) with a bracket, and the word in any case",
+      "body": "STEP 1) First.\nstep 2) ?",
+      "intro": "",
+      "steps": [
+        "First.",
+        "?"
+      ],
+      "blank": {
+        "2": ""
+      }
+    },
+    {
+      "name": "the label in bold: **Step 1.**, **Step 2:**, **3.** and **Step 4**:",
+      "body": "**Step 1.** First.\n**Step 2:** Second.\n**3.** Third.\n**Step 4**: ?",
+      "intro": "",
+      "steps": [
+        "First.",
+        "Second.",
+        "Third.",
+        "?"
+      ],
+      "blank": {
+        "4": ""
+      }
+    },
+    {
+      "name": "bold that runs past the number stays with the words",
+      "body": "**1. Mean:** $E[X] = 3.2$\n**2. Variance:** ?",
+      "intro": "",
+      "steps": [
+        "**Mean:** $E[X] = 3.2$",
+        "**Variance:** ?"
+      ],
+      "blank": {
+        "2": "**Variance:**"
+      }
+    },
+    {
+      "name": "the card counts the steps itself, whatever numbers the lines carry",
+      "body": "Step 3. First.\nStep 10. ?\nStep 11. Last.",
+      "intro": "",
+      "steps": [
+        "First.",
+        "?",
+        "Last."
+      ],
+      "blank": {
+        "2": ""
+      }
+    },
+    {
+      "name": "no numbers, one step a line, from a live run",
+      "body": "Mean: $E[X] = 1(0.2) + 3(0.5) + 5(0.3) = 0.2 + 1.5 + 1.5 = 3.2$\nSecond moment: $E[X^2] = 1^2(0.2) + 3^2(0.5) + 5^2(0.3) = 0.2 + 4.5 + 7.5 = 12.2$\nShortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 12.2 - 3.2^2 = 12.2 - 10.24 = 1.96$\nIdentify the constants in $Y = aX + b$: $a = -5$, $b = 3$\n?",
+      "seen": "Opus 5.5 at medium, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Mean: $E[X] = 1(0.2) + 3(0.5) + 5(0.3) = 0.2 + 1.5 + 1.5 = 3.2$",
+        "Second moment: $E[X^2] = 1^2(0.2) + 3^2(0.5) + 5^2(0.3) = 0.2 + 4.5 + 7.5 = 12.2$",
+        "Shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 12.2 - 3.2^2 = 12.2 - 10.24 = 1.96$",
+        "Identify the constants in $Y = aX + b$: $a = -5$, $b = 3$",
+        "?"
+      ],
+      "blank": {
+        "5": ""
+      }
+    },
+    {
+      "name": "no numbers, the blank at the end of the last line, from a live run",
+      "body": "Get the variance of $X$ with the shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 13 - 3^2 = 4$\nThe shift $-7$ moves every value and the mean together, so the spread is unchanged: $\\operatorname{Var}(5X - 7) = \\operatorname{Var}(5X)$\nThe scale $5$ stretches every distance from the mean by $5$, and variance squares distances: $\\operatorname{Var}(5X) = {}$ ?",
+      "seen": "Opus 5.5 at medium, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Get the variance of $X$ with the shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 13 - 3^2 = 4$",
+        "The shift $-7$ moves every value and the mean together, so the spread is unchanged: $\\operatorname{Var}(5X - 7) = \\operatorname{Var}(5X)$",
+        "The scale $5$ stretches every distance from the mean by $5$, and variance squares distances: $\\operatorname{Var}(5X) = {}$ ?"
+      ],
+      "blank": {
+        "3": "The scale $5$ stretches every distance from the mean by $5$, and variance squares distances: $\\operatorname{Var}(5X) = {}$"
+      }
+    },
+    {
+      "name": "no numbers, written as a list of points",
+      "body": "- First.\n- Second.\n* ?",
+      "intro": "",
+      "steps": [
+        "First.",
+        "Second.",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
+      "name": "no numbers: an indented line and an empty line do not begin a step",
+      "body": "First, in words:\n   $$x = 2$$\n\nSecond.\n?",
+      "intro": "",
+      "steps": [
+        "First, in words:\n$$x = 2$$",
+        "Second.",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
+      "name": "no numbers: a line that opens with a figure is still one step",
+      "body": "0.84 is the variance of $X$.\n12.2 - 10.24 = 1.96 is the shortcut.\n?",
+      "intro": "",
+      "steps": [
+        "0.84 is the variance of $X$.",
+        "12.2 - 10.24 = 1.96 is the shortcut.",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
+      "name": "a word the card does not know before the number: one step a line, label kept",
+      "body": "Schritt 1. Erst.\nSchritt 2. ?",
+      "intro": "",
+      "steps": [
+        "Schritt 1. Erst.",
+        "Schritt 2. ?"
+      ],
+      "blank": {
+        "2": "Schritt 2."
+      }
+    },
+    {
+      "name": "still being written, no numbers yet, two lines: held as words until a third line shows it is a list",
+      "body": "A sample of 36.\nThe standard error is $2$.",
+      "closed": false,
+      "intro": "A sample of 36.\nThe standard error is $2$.",
+      "steps": [],
+      "blank": {}
+    },
+    {
+      "name": "still being written, no numbers, a third line begun: one step a line",
+      "body": "First.\nSecond.\nTh",
+      "closed": false,
+      "intro": "",
+      "steps": [
+        "First.",
+        "Second.",
+        "Th"
+      ],
+      "blank": {}
+    },
+    {
+      "name": "still being written with numbers: the set-up line stays a set-up line",
+      "body": "A sample of 36.\n1. The standard error is $2$.\n2",
+      "closed": false,
+      "intro": "A sample of 36.",
+      "steps": [
+        "The standard error is $2$.\n2"
+      ],
+      "blank": {}
+    },
+    {
+      "name": "? on its own line after a finished step is the next step, from a live run",
+      "body": "1. Match the form $aX + b$: $7 - 3X = (-3)X + 7$, so $a = -3$ and $b = 7$.\n2. Deal with the shift first. Adding $7$ moves every value and the mean $\\mu$ by the same amount, so no distance from the mean changes: $\\operatorname{Var}(-3X + 7) = \\operatorname{Var}(-3X)$.\n?",
+      "seen": "Opus 5.5 at high, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Match the form $aX + b$: $7 - 3X = (-3)X + 7$, so $a = -3$ and $b = 7$.",
+        "Deal with the shift first. Adding $7$ moves every value and the mean $\\mu$ by the same amount, so no distance from the mean changes: $\\operatorname{Var}(-3X + 7) = \\operatorname{Var}(-3X)$.",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
+      "name": "? on its own line under a step that ends in a colon fills that step, from a live run",
+      "body": "1. Mean: $E[X] = 0(0.1) + 1(0.3) + 2(0.4) + 3(0.2) = 1.7$\n2. Mean of the square: $E[X^2] = 0^2(0.1) + 1^2(0.3) + 2^2(0.4) + 3^2(0.2) = 3.7$\n3. Shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 3.7 - 1.7^2 = 0.81$\n4. Variance of the pay, $\\operatorname{Var}(40X + 25)$:\n?",
+      "seen": "Opus 5.5 at medium, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Mean: $E[X] = 0(0.1) + 1(0.3) + 2(0.4) + 3(0.2) = 1.7$",
+        "Mean of the square: $E[X^2] = 0^2(0.1) + 1^2(0.3) + 2^2(0.4) + 3^2(0.2) = 3.7$",
+        "Shortcut: $\\operatorname{Var}(X) = E[X^2] - (E[X])^2 = 3.7 - 1.7^2 = 0.81$",
+        "Variance of the pay, $\\operatorname{Var}(40X + 25)$:\n?"
+      ],
+      "blank": {
+        "4": "Variance of the pay, $\\operatorname{Var}(40X + 25)$:"
+      }
+    },
+    {
+      "name": "? on its own line under a step that ends in an equals sign fills that step",
+      "body": "1. The spread is $3$.\n2. So $\\operatorname{Var}(Y) =$\n   ?",
+      "intro": "",
+      "steps": [
+        "The spread is $3$.",
+        "So $\\operatorname{Var}(Y) =$\n?"
+      ],
+      "blank": {
+        "2": "So $\\operatorname{Var}(Y) =$"
+      }
+    },
+    {
+      "name": "{?} inside the mathematics, from a live run",
+      "body": "1. Read off the constants: $Y = 10 - 4X$ is $aX + b$ with $a = -4$ and $b = 10$\n2. $\\operatorname{Var}(10 - 4X) = {?}$",
+      "seen": "Opus 5.5 at medium, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "Read off the constants: $Y = 10 - 4X$ is $aX + b$ with $a = -4$ and $b = 10$",
+        "$\\operatorname{Var}(10 - 4X) = {?}$"
+      ],
+      "blank": {
+        "2": "$\\operatorname{Var}(10 - 4X) = $"
+      }
+    },
+    {
+      "name": "? after a TeX space in a set-out line under its step, from a live run",
+      "body": "3. The scale $a=-3$ multiplies every distance from the mean by $-3$. So the factor is $a^2$, not $a$:\n   $$\\text{Var}(4-3Y) = (-3)^2\\,\\text{Var}(Y)$$\n4. Substitute $\\text{Var}(Y)=5$ and finish:\n   $$\\text{Var}(4-3Y) = (-3)^2 \\times 5 = \\;?$$",
+      "seen": "Sonnet 5.5 at high, 2026-12-08",
+      "intro": "",
+      "steps": [
+        "The scale $a=-3$ multiplies every distance from the mean by $-3$. So the factor is $a^2$, not $a$:\n$$\\text{Var}(4-3Y) = (-3)^2\\,\\text{Var}(Y)$$",
+        "Substitute $\\text{Var}(Y)=5$ and finish:\n$$\\text{Var}(4-3Y) = (-3)^2 \\times 5 = \\;?$$"
+      ],
+      "blank": {
+        "2": "Substitute $\\text{Var}(Y)=5$ and finish: $$\\text{Var}(4-3Y) = (-3)^2 \\times 5 = \\;$$"
+      }
+    },
+    {
+      "name": "the blank written =? with no space inside the mathematics, from a live run",
+      "body": "1. Square and take the expectation: $E\\big[(-2)^2 (X-2)^2\\big]=4\\,\\operatorname{Var}(X)$.\n2. Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=?$",
+      "seen": true,
+      "intro": "",
+      "steps": [
+        "Square and take the expectation: $E\\big[(-2)^2 (X-2)^2\\big]=4\\,\\operatorname{Var}(X)$.",
+        "Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=?$"
+      ],
+      "blank": {
+        "2": "Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=$"
+      }
+    },
+    {
+      "name": "a question mark that ends a sentence, after mathematics or a figure, is not a blank",
+      "body": "1. Is $2 + 2 = 4$?\n2. Is the mean 3.2?\n3. ?",
+      "intro": "",
+      "steps": [
+        "Is $2 + 2 = 4$?",
+        "Is the mean 3.2?",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
+      "name": "a blank named in words, and the other ways a blank is written",
+      "body": "1. The spread is $3$.\n2. ? $\\operatorname{SD}(Y) = $ ?\n3. So $n = ?$\n4. __\n5. ...?\n6. [?]\n7. [ ? ] and then",
+      "intro": "",
+      "steps": [
+        "The spread is $3$.",
+        "? $\\operatorname{SD}(Y) = $ ?",
+        "So $n = ?$",
+        "__",
+        "...?",
+        "[?]",
+        "[ ? ] and then"
+      ],
+      "blank": {
+        "2": "$\\operatorname{SD}(Y) = $",
+        "3": "So $n = $",
+        "4": "",
+        "5": "",
+        "6": "",
+        "7": "and then"
+      }
+    },
+    {
+      "name": "a question in words is not a blank, and a line under a step stays with it",
+      "body": "1. Is it large? Yes.\n2. Why? Because $n > 30$.\n   So the rule holds.\n3. What is $x$?",
+      "intro": "",
+      "steps": [
+        "Is it large? Yes.",
+        "Why? Because $n > 30$.\nSo the rule holds.",
+        "What is $x$?"
+      ],
+      "blank": {}
+    },
+    {
+      "name": "a line under a numbered step that opens with a figure or a dash stays with the step",
+      "body": "1. Take the shortcut:\n12.2 - 10.24 = 1.96\n- so the variance is 1.96\n2. ?",
+      "intro": "",
+      "steps": [
+        "Take the shortcut:\n12.2 - 10.24 = 1.96\n- so the variance is 1.96",
+        "?"
+      ],
+      "blank": {
+        "2": ""
+      }
+    }
+  ]
+}

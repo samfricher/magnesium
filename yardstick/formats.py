@@ -5,8 +5,12 @@ import re
 KINDS = ("steps", "compare", "predict")
 OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-STEP = re.compile(r"^\s*(\d+)[.)]\s+(.*)$")
-BLANK = re.compile(r"(?:^|(?<=\s))(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\])(?=\s|\$|$)")
+GAP = r"(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\]|\{\s*\?\s*\})"
+BLANK = re.compile(r"(?:^|(?<=\s)|(?<==)|(?<=\\[,;:!]))" + GAP + r"(?=\s|\$|$)")
+ALONE = re.compile(GAP)
+STEP = re.compile(r"^\s*(\*\*)?(?:(step)\s+[0-9]+(\*\*)?\s*[.):]|[0-9]+[.)])(\*\*)?\s+(.*)$", re.I)
+BULLET = re.compile(r"^[-*+•]\s+")
+UNFINISHED = re.compile(r"(?::|=\s*(?:\{\s*\})?\s*\$?)$")
 CASE = re.compile(r"^\s*#{2,3}\s+(.*)$")
 
 
@@ -45,19 +49,38 @@ def blocks(text: str) -> list[dict]:
     return out
 
 
-def steps_of(body: str) -> dict:
-    intro, steps = [], []
-    for line in body.split("\n"):
-        item = STEP.match(line)
+def steps_of(body: str, closed: bool = True) -> dict:
+    lines = body.split("\n")
+    numbered = any(STEP.match(line) for line in lines)
+    by_line = not numbered and (closed or len([line for line in lines if line.strip()]) > 2)
+    intro, texts, worded = [], [], False
+    for line in lines:
+        item = STEP.match(line) if numbered else None
+        words = line.strip()
         if item:
-            text = item.group(2).strip()
-            steps.append({"n": len(steps) + 1, "text": text, "blank": bool(BLANK.search(text)),
-                          "wanted": re.sub(r"\s+", " ", BLANK.sub("", text)).strip()})
-        elif steps and line.strip():
-            steps[-1]["text"] += "\n" + line.strip()
-        elif not steps:
+            bold_kept = item.group(1) and not item.group(3) and not item.group(4)
+            texts.append(("**" if bold_kept else "") + item.group(5).strip())
+            worded = worded or bool(item.group(2))
+            continue
+        if not by_line and not texts:
             intro.append(line)
-    return {"intro": "\n".join(intro).strip(), "steps": steps}
+            continue
+        if not words:
+            continue
+        if by_line:
+            begins = not texts or not line[:1].isspace()
+        else:
+            begins = bool(ALONE.fullmatch(words)) and not UNFINISHED.search(texts[-1])
+        if begins:
+            texts.append(BULLET.sub("", words) if by_line else words)
+        else:
+            texts[-1] += "\n" + words
+    steps = []
+    for at, text in enumerate(texts):
+        wanted = re.sub(r"\s+", " ", BLANK.sub("", text)).strip()
+        steps.append({"n": at + 1, "text": text, "blank": wanted != re.sub(r"\s+", " ", text), "wanted": wanted})
+    written = "numbered" if numbered and not worded else "written as Step N" if numbered else "on unnumbered lines"
+    return {"intro": "\n".join(intro).strip(), "steps": steps, "written": written}
 
 
 def cases_of(body: str) -> dict:
@@ -76,9 +99,11 @@ def cases_of(body: str) -> dict:
 def well_formed(block: dict) -> tuple[bool, str]:
     kind, body = block["kind"], block["body"]
     if kind == "steps":
-        steps = steps_of(body)["steps"]
+        read = steps_of(body, block.get("closed", True))
+        steps = read["steps"]
         blank = [s["n"] for s in steps if s["blank"]]
-        return len(steps) >= 2 and len(blank) == 1, f"{len(steps)} numbered steps, {len(blank)} left blank"
+        named = "numbered steps" if read["written"] == "numbered" or not steps else f"steps {read['written']}"
+        return len(steps) >= 2 and len(blank) == 1, f"{len(steps)} {named}, {len(blank)} left blank"
     if kind == "compare":
         cases = cases_of(body)["cases"]
         filled = [c for c in cases if c["body"]]
