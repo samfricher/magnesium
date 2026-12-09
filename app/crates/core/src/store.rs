@@ -106,6 +106,88 @@ pub struct ModelList {
     pub failed: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct NotedTask {
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LessonPage {
+    pub total: usize,
+    pub from: usize,
+    pub turns: Vec<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_noted: Option<NotedTask>,
+}
+
+pub fn page_of(mut turns: Vec<Turn>, before: Option<i64>, limit: usize) -> LessonPage {
+    let total = turns.len();
+    let end = before
+        .and_then(|ms| turns.iter().position(|turn| turn.ms >= ms))
+        .unwrap_or(total);
+    let from = end.saturating_sub(limit.max(1));
+    let open_task = turns[..from]
+        .iter()
+        .rev()
+        .find(|turn| turn.noted)
+        .and_then(|turn| turn.task.clone());
+    let last_noted = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.noted)
+        .map(|turn| NotedTask {
+            task: turn.task.clone(),
+        });
+    let before_ms = from.checked_sub(1).map(|at| turns[at].ms);
+    turns.truncate(end);
+    let turns = turns.split_off(from);
+    LessonPage {
+        total,
+        from,
+        turns,
+        before_ms,
+        open_task,
+        last_noted,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnHead {
+    pub session: String,
+    pub ms: i64,
+    pub learner: String,
+}
+
+#[derive(Deserialize)]
+struct HeadLine {
+    session: String,
+    ms: i64,
+    learner: String,
+    tutor: Reached,
+}
+
+struct Reached(bool);
+
+impl<'de> Deserialize<'de> for Reached {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Reply;
+        impl serde::de::Visitor<'_> for Reply {
+            type Value = Reached;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("the tutor's reply")
+            }
+            fn visit_str<E: serde::de::Error>(self, reply: &str) -> Result<Reached, E> {
+                Ok(Reached(!no_tutor(reply)))
+            }
+        }
+        from.deserialize_str(Reply)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub session: String,
@@ -194,7 +276,7 @@ pub struct Store {
     data: Mutex<Data>,
 }
 
-fn default_root() -> PathBuf {
+pub fn default_root() -> PathBuf {
     if let Some(named) = env::var_os(HOME_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(named);
     }
@@ -488,6 +570,10 @@ impl Store {
         self.root.join("transcripts").join(file_name(&key(folder)))
     }
 
+    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
+        self.transcript(folder)
+    }
+
     fn task_notes(&self, folder: &Path) -> PathBuf {
         self.transcript(folder).with_extension("tasks.jsonl")
     }
@@ -567,7 +653,7 @@ impl Store {
         }
         let step = step.flatten();
         let before = self
-            .all_turns(folder)
+            .turn_heads(folder)
             .into_iter()
             .filter(|turn| turn.session == session && turn.ms < ms)
             .map(|turn| turn.ms)
@@ -610,12 +696,28 @@ impl Store {
             .collect()
     }
 
+    pub fn turn_heads(&self, folder: &Path) -> Vec<TurnHead> {
+        let Ok(text) = fs::read_to_string(self.transcript(folder)) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<HeadLine>(line).ok())
+            .filter(|head| head.tutor.0)
+            .map(|head| TurnHead {
+                session: head.session,
+                ms: head.ms,
+                learner: head.learner,
+            })
+            .collect()
+    }
+
     pub fn turns(&self, folder: &Path, session: &str) -> Vec<Turn> {
         let Ok(text) = fs::read_to_string(self.transcript(folder)) else {
             return Vec::new();
         };
         let mut turns: Vec<Turn> = text
             .lines()
+            .filter(|line| line.contains(session))
             .filter_map(|line| serde_json::from_str::<Turn>(line).ok())
             .filter(|turn| turn.session == session && !reached_no_tutor(turn))
             .collect();
@@ -624,6 +726,7 @@ impl Store {
         if let Ok(notes) = fs::read_to_string(self.task_notes(folder)) {
             let by_ms: BTreeMap<i64, TaskNote> = notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<TaskNote>(line).ok())
                 .filter(|note| note.session == session)
                 .map(|note| (note.ms, note))
@@ -640,6 +743,7 @@ impl Store {
             let mut by_ms: BTreeMap<i64, Vec<String>> = BTreeMap::new();
             for note in notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<MarksNote>(line).ok())
                 .filter(|note| note.session == session)
             {
@@ -659,6 +763,7 @@ impl Store {
         if let Ok(notes) = fs::read_to_string(self.closing_notes(folder)) {
             let by_ms: BTreeMap<i64, Vec<String>> = notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<ClosingNote>(line).ok())
                 .filter(|note| note.session == session && !note.lines.is_empty())
                 .map(|note| (note.ms, note.lines))
@@ -683,7 +788,11 @@ impl Store {
 }
 
 fn reached_no_tutor(turn: &Turn) -> bool {
-    let reply = turn.tutor.trim();
+    no_tutor(&turn.tutor)
+}
+
+fn no_tutor(reply: &str) -> bool {
+    let reply = reply.trim();
     reply.starts_with("Failed to authenticate")
         || reply.starts_with("Invalid API key ·")
         || reply.starts_with("Not logged in ·")
@@ -861,6 +970,51 @@ mod tests {
         assert_eq!(turns.len(), 1, "{turns:#?}");
         assert_eq!(turns[0].ms, 1);
         assert_eq!(store.all_turns(folder.path()).len(), 1);
+        assert_eq!(store.turn_heads(folder.path()).len(), 1);
+    }
+
+    #[test]
+    fn the_heads_of_turns_are_the_turns_without_their_replies() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        let turn = |session: &str, ms: i64, learner: &str, tutor: &str| Turn {
+            session: session.into(),
+            ms,
+            learner: learner.into(),
+            tutor: tutor.into(),
+            intent: Some(Intent::Answer),
+            task: Some("Find $\\sigma$.".into()),
+            mark_ids: Some(vec!["a".into()]),
+            ..Turn::default()
+        };
+        store.append_turn(
+            folder.path(),
+            &turn(
+                "a",
+                1,
+                "Teach me \"sampling\"\nplease",
+                "Take $\\bar x$.\n\n**Your turn.**",
+            ),
+        );
+        store.append_turn(
+            folder.path(),
+            &turn("b", 2, "é ✓", "  Not logged in · Please run /login"),
+        );
+        store.append_turn(folder.path(), &turn("b", 3, "", "Good."));
+        let heads = store.turn_heads(folder.path());
+        let whole: Vec<TurnHead> = store
+            .all_turns(folder.path())
+            .iter()
+            .map(|turn| TurnHead {
+                session: turn.session.clone(),
+                ms: turn.ms,
+                learner: turn.learner.clone(),
+            })
+            .collect();
+        assert_eq!(heads, whole);
+        assert_eq!(heads.len(), 2);
+        assert_eq!(heads[0].learner, "Teach me \"sampling\"\nplease");
     }
 
     #[test]
@@ -1178,5 +1332,85 @@ mod tests {
             .map(|turn| turn.step)
             .collect();
         assert_eq!(heads, [step(1, 2, "A"), step(2, 2, "B"), step(1, 2, "A")]);
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::{Turn, page_of};
+
+    fn turn(ms: i64, task: Option<&str>) -> Turn {
+        Turn {
+            session: "s".into(),
+            ms,
+            learner: format!("l{ms}"),
+            tutor: format!("t{ms}"),
+            noted: task.is_some(),
+            task: task.map(str::to_owned),
+            ..Turn::default()
+        }
+    }
+
+    #[test]
+    fn a_page_from_the_end_carries_what_came_before_it() {
+        let turns = vec![
+            turn(1, Some("first")),
+            turn(2, None),
+            turn(3, None),
+            turn(4, None),
+            turn(5, None),
+        ];
+        let page = page_of(turns, None, 2);
+        assert_eq!(page.total, 5);
+        assert_eq!(page.from, 3);
+        assert_eq!(
+            page.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+        assert_eq!(page.before_ms, Some(3));
+        assert_eq!(page.open_task.as_deref(), Some("first"));
+        assert_eq!(
+            page.last_noted.and_then(|n| n.task).as_deref(),
+            Some("first")
+        );
+    }
+
+    #[test]
+    fn an_earlier_page_ends_where_asked_and_a_short_lesson_is_whole() {
+        let turns = vec![
+            turn(1, None),
+            turn(2, Some("second")),
+            turn(3, None),
+            turn(4, Some("fourth")),
+        ];
+        let page = page_of(turns.clone(), Some(4), 2);
+        assert_eq!((page.from, page.total), (1, 4));
+        assert_eq!(
+            page.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(page.before_ms, Some(1));
+        assert_eq!(page.open_task, None);
+        assert_eq!(
+            page.last_noted.and_then(|n| n.task).as_deref(),
+            Some("fourth")
+        );
+        let whole = page_of(turns.clone(), None, 50);
+        assert_eq!(
+            (whole.from, whole.turns.len(), whole.before_ms),
+            (0, 4, None)
+        );
+        let past = page_of(turns.clone(), Some(99), 2);
+        assert_eq!(
+            past.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
+        let first = page_of(turns, Some(1), 2);
+        assert_eq!(
+            (first.from, first.turns.len(), first.before_ms),
+            (0, 0, None)
+        );
+        let none = page_of(Vec::new(), None, 8);
+        assert_eq!((none.total, none.from, none.turns.len()), (0, 0, 0));
     }
 }

@@ -1,4 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use serde::{Deserialize, Serialize};
+
+static GLASSY: AtomicBool = AtomicBool::new(false);
+
+pub fn glassy() -> bool {
+    GLASSY.load(Ordering::SeqCst)
+}
 
 #[derive(Deserialize, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -32,6 +40,7 @@ pub fn set_glass(
     use tauri::window::{Effect, EffectsBuilder};
     use tauri::Theme;
 
+    GLASSY.store(material.is_some(), Ordering::SeqCst);
     let Some(material) = material else {
         window.set_effects(None).map_err(|e| e.to_string())?;
         clear(&window, false)?;

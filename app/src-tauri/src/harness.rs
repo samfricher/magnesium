@@ -283,6 +283,6 @@ pub fn harness_quit(app: tauri::AppHandle) {
     if drive_dir().is_none() {
         return;
     }
-    app.state::<Shell>().manager.shut_down();
-    app.exit(0);
+    let quitting = app.clone();
+    let _ = app.run_on_main_thread(move || crate::still::quit(&quitting));
 }

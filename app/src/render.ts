@@ -294,7 +294,21 @@ function formatHtml(block: FormatBlock): string {
   return `<div class="fmt fmt-predict" data-format="predict"><p class="fmt-head">Predict first</p>${renderPart(block.body)}</div>`;
 }
 
-export function renderMarkdown(src: string): string {
+const wholes = new Map<string, string>();
+const WHOLES_KEPT = 200;
+
+export function renderMarkdown(src: string, keep = false): string {
+  const kept = wholes.get(src);
+  if (kept !== undefined) return kept;
+  const html = renderWhole(src);
+  if (keep) {
+    if (wholes.size >= WHOLES_KEPT) wholes.delete(wholes.keys().next().value as string);
+    wholes.set(src, html);
+  }
+  return html;
+}
+
+function renderWhole(src: string): string {
   const blocks = formatBlocks(src);
   let text = src;
   const drawn: string[] = [];

@@ -3,7 +3,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::store::{SessionNote, Store, Turn};
+use crate::store::{SessionNote, Store, TurnHead};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LessonInfo {
@@ -18,7 +18,7 @@ pub struct LessonInfo {
     pub goal: Option<String>,
 }
 
-pub fn lessons(turns: &[Turn], current: Option<&str>) -> Vec<LessonInfo> {
+pub fn lessons(turns: &[TurnHead], current: Option<&str>) -> Vec<LessonInfo> {
     let mut by_session: BTreeMap<&str, LessonInfo> = BTreeMap::new();
     for turn in turns {
         if turn.session.is_empty() {
@@ -51,7 +51,7 @@ pub fn lessons(turns: &[Turn], current: Option<&str>) -> Vec<LessonInfo> {
 }
 
 pub fn sessions(
-    turns: &[Turn],
+    turns: &[TurnHead],
     current: Option<&str>,
     notes: &BTreeMap<String, SessionNote>,
 ) -> Vec<LessonInfo> {
@@ -105,49 +105,58 @@ pub struct Workspace {
 }
 
 pub fn workspaces(store: &Store) -> Vec<Workspace> {
-    let mut out: Vec<Workspace> = store
-        .recent()
-        .into_iter()
-        .map(|folder| {
-            let path = Path::new(&folder);
-            let state = store.folder(path);
-            let latest = sessions(
-                &store.all_turns(path),
-                state.session_id.as_deref(),
-                &state.sessions,
-            )
+    let recent = store.recent();
+    let mut out: Vec<Workspace> = std::thread::scope(|scope| {
+        let reading: Vec<_> = recent
             .into_iter()
-            .next();
-            let opened_ms = match (state.opened_ms, latest.as_ref().map(|l| l.opened_ms)) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            };
-            Workspace {
-                name: path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| folder.clone()),
-                folder,
-                opened_ms,
-                latest,
-            }
-        })
-        .collect();
+            .map(|folder| scope.spawn(move || workspace(store, folder)))
+            .collect();
+        reading
+            .into_iter()
+            .map(|one| {
+                one.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
     out.sort_by_key(|w| std::cmp::Reverse(w.opened_ms.unwrap_or(0)));
     out
+}
+
+fn workspace(store: &Store, folder: String) -> Workspace {
+    let path = Path::new(&folder);
+    let state = store.folder(path);
+    let latest = sessions(
+        &store.turn_heads(path),
+        state.session_id.as_deref(),
+        &state.sessions,
+    )
+    .into_iter()
+    .next();
+    let opened_ms = match (state.opened_ms, latest.as_ref().map(|l| l.opened_ms)) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    Workspace {
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.clone()),
+        folder,
+        opened_ms,
+        latest,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn turn(session: &str, ms: i64, learner: &str) -> Turn {
-        Turn {
+    fn turn(session: &str, ms: i64, learner: &str) -> TurnHead {
+        TurnHead {
             session: session.into(),
             ms,
             learner: learner.into(),
-            tutor: "ok".into(),
-            ..Turn::default()
         }
     }
 

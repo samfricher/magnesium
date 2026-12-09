@@ -4,6 +4,7 @@ import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS } from "./lesson";
 import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
+import { pageOf } from "./ahead";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -540,10 +541,11 @@ export function demoCore(): Core {
     },
     about: async () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
     showWindow: async () => {},
+    firstFrame: async () => {},
     closeWindow: async () => {},
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
-    lessonTurns: async (folder, session) => savedTurns(folder, session),
+    lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),
     touchSession: async () => {},
     renameSession: async () => {},
     shareFile: async () => {
@@ -579,6 +581,9 @@ export function demoCore(): Core {
     setBlockMinutes: async () => {},
     attach: async (path, group) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
     attachBytes: async (name, _bytes, group) => `Study/handed-in/${group}/2026-11-12/${name}`,
+    cameraDevices: async () => [],
+    takePhoto: async () => [],
+    onPhotos: async () => () => {},
     addMaterial: async (paths): Promise<Added> => {
       const names = paths.map((path) => path.split("/").pop() ?? path);
       materialNames = [...names, ...materialNames];

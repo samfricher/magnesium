@@ -1,4 +1,5 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
@@ -87,6 +88,9 @@ type Props = {
   toolBeside?: ReactNode;
   more?: LineRow[];
   moreHeld?: boolean;
+  onMenuClosed?: () => void;
+  onMenuOpened?: () => void;
+  onTakePhoto?: (at: { x: number; y: number }, working: boolean) => void;
   keyFor?: (action: KeyAction) => string;
   takenKey?: (event: KeyboardEvent) => boolean;
   shown?: boolean;
@@ -113,6 +117,7 @@ export const Composer = memo(
     const [quote, setQuote] = useState<Passage | null>(null);
     const [confidence, setConfidence] = useState<Confidence | null>(null);
     const [files, setFiles] = useState<string[]>([]);
+    const [cramped, setCramped] = useState(false);
     const [queued, setQueued] = useState<null | { talk: boolean }>(null);
     const [symbols, setSymbols] = useState(false);
     const [fieldOpen, setFieldOpen] = useState(false);
@@ -132,6 +137,7 @@ export const Composer = memo(
     const [menu, setMenu] = useState<"stuck" | "more" | null>(null);
     const stuckRef = useRef<HTMLButtonElement>(null);
     const moreRef = useRef<HTMLButtonElement>(null);
+    const veilHost = useRef<HTMLElement | null>(null);
     const box = useRef<LineBox>(null);
     const caretAt = useRef<number | null>(null);
     const latest = useRef(props);
@@ -565,8 +571,15 @@ export const Composer = memo(
 
     const key = (action: KeyAction) => props.keyFor?.(action) || undefined;
     const closeMenu = (back: boolean) => {
+      if (menu === "more") latest.current.onMenuClosed?.();
       setMenu(null);
       if (back) box.current?.focus();
+    };
+    const takePhoto = () => {
+      const at = moreRef.current?.getBoundingClientRect();
+      closeMenu(false);
+      latest.current.onTakePhoto?.({ x: at ? at.left : 0, y: at ? at.top : 0 }, working());
+      box.current?.focus();
     };
     const rest = place === "rest";
     const taps = props.check === true && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
@@ -580,20 +593,24 @@ export const Composer = memo(
       ...((props.taskOpen || props.taskUnseen) && typed && quote === null
         ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
         : []),
-      { id: "attach", label: "Attach a photo or PDF", keys: key("attach"), group: "line", run: () => (setMenu(null), void pick()) },
+      ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),
+      { id: "attach", label: "Photo or file", icon: "photo", keys: key("attach"), group: "attach", run: () => (closeMenu(false), void pick()) },
       {
         id: "symbols",
         label: way === "plain" ? (symbols ? "Hide symbols" : "Symbols") : fieldOpen ? "Back to words" : symbols ? "Hide the symbol finder" : "Find a symbol",
         keys: key("symbols"),
         group: "line",
+        icon: "symbols",
         run: () => (closeMenu(way === "plain"), toggleMaths()),
       },
-      ...(way === "built" && !fieldOpen ? [{ id: "maths-field", label: "Maths field", group: "line", run: () => (setMenu(null), openField()) }] : []),
+      ...(way === "built" && !fieldOpen ? [{ id: "maths-field", label: "Maths field", icon: "maths", group: "line", run: () => (closeMenu(false), openField()) }] : []),
       ...(way === "built" && !fieldOpen && (draws || asTyped)
         ? [{ id: "as-typed", label: asTyped ? "Read the line as maths" : "Send as typed", group: "line", run: () => (closeMenu(true), setAsTyped((old) => !old)) }]
         : []),
-      ...(props.more ?? []).map((row) => ({ ...row, run: () => (setMenu(null), row.run()) })),
+      ...(props.more ?? []).map((row) => ({ ...row, run: row.leads ? row.run : () => (closeMenu(false), row.run()) })),
     ];
+    const moreOrder = ["attach", "session", "line", "send"];
+    moreRows.sort((a, b) => moreOrder.indexOf(a.group) - moreOrder.indexOf(b.group));
     const word = (which: "stuck" | "more", label: string, ref: React.RefObject<HTMLButtonElement>, held = false) => (
       <button
         key={which}
@@ -610,18 +627,6 @@ export const Composer = memo(
       </button>
     );
     const tools: React.ReactNode[] = [];
-    if (props.busy && props.onStop)
-      tools.push(
-        <button key="stop" type="button" className="quiet-act" data-drive="stop" onMouseDown={keep_} onClick={() => latest.current.onStop?.()}>
-          <span className="keys">{props.stopKey ?? "esc"}</span> {props.stopWords ?? "stop the reply"}
-        </button>,
-      );
-    if (rest && text.trim() !== "" && props.end)
-      tools.push(
-        <span key="end" className="line-end" aria-hidden="true">
-          <span className="keys">{props.end.keys}</span> {props.end.what}
-        </span>,
-      );
     if (way === "built" && !fieldOpen && (asTyped || amongWords))
       tools.push(
         <button
@@ -637,11 +642,51 @@ export const Composer = memo(
           {asTyped ? "Read as maths" : "As typed"}
         </button>,
       );
-    if (props.onHelp && !rest) tools.push(word("stuck", "Stuck", stuckRef));
-    tools.push(word("more", "More", moreRef, props.moreHeld));
+    const sendWord = rest ? (props.end ? props.end.what.charAt(0).toUpperCase() + props.end.what.slice(1) : "Start") : "Send";
+    if (content || (rest && props.end))
+      tools.push(
+        <button key="send" type="button" className={`quiet-act send${content ? " ready" : ""}`} data-drive="send" title={rest ? undefined : props.busy ? "Goes when the tutor finishes" : undefined} onMouseDown={keep_} onClick={() => send(false)}>
+          {sendWord} <span className="keys">↩</span>
+        </button>,
+      );
+    else if (props.busy && props.onStop)
+      tools.push(
+        <button key="stop" type="button" className="quiet-act" data-drive="stop" title={`${(props.stopWords ?? "stop the reply").replace(/^./, (first) => first.toUpperCase())}   ${props.stopKey ?? "esc"}`} onMouseDown={keep_} onClick={() => latest.current.onStop?.()}>
+          Stop
+        </button>,
+      );
+    else if (props.onHelp && !rest) tools.push(word("stuck", "Stuck", stuckRef));
+    const plusOpen = menu === "more" || props.moreHeld === true;
+    veilHost.current = menu === "more" ? (moreRef.current?.closest<HTMLElement>(".surface") ?? null) : null;
+    const plus = (
+      <button
+        ref={moreRef}
+        type="button"
+        className={`plus${plusOpen ? " open" : ""}`}
+        data-drive="more"
+        aria-label={plusOpen ? "Close" : "Add a photo or file, change the model, and more"}
+        aria-haspopup="menu"
+        aria-expanded={menu === "more"}
+        title={plusOpen ? undefined : "Photos, files, the model, symbols"}
+        onMouseDown={keep_}
+        onClick={() => {
+          if (menu === "more") return closeMenu(true);
+          latest.current.onMenuOpened?.();
+          const line = moreRef.current?.closest(".line")?.getBoundingClientRect();
+          const room = moreRef.current?.closest(".surface")?.getBoundingClientRect();
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 17;
+          setCramped(line !== undefined && room !== undefined && line.left - 49 + 35 * rem > room.right - 12);
+          setMenu("more");
+        }}
+      >
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          {plusOpen ? <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" /> : <path d="M6 1.5v9M1.5 6h9" />}
+        </svg>
+      </button>
+    );
 
     return (
-      <div className={`line lesson${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}`} data-line={place}>
+      <div className={`line lesson${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}${cramped && menu === "more" ? " cramped" : ""}`} data-line={place}>
         {menu === "stuck" && <LineMenu label="Stuck" rows={stuckRows} opener={stuckRef} onClose={closeMenu} inline />}
         {quote !== null && (
           <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote.text)}”` }} />
@@ -657,6 +702,7 @@ export const Composer = memo(
               </span>
             ))}
           </span>
+          {plus}
           <AnswerLine
             ref={box}
             drawn={way === "built"}
@@ -681,7 +727,13 @@ export const Composer = memo(
         </div>
         {way === "built" && fieldOpen && fieldBelow && <div className="maths-row">{field}</div>}
 
-        {menu === "more" && <LineMenu label="More" rows={moreRows} opener={moreRef} onClose={closeMenu} />}
+        {menu === "more" && (
+          <>
+            {veilHost.current &&
+              createPortal(<div className="plus-veil" aria-hidden="true" onMouseDown={(event) => (event.preventDefault(), closeMenu(true))} />, veilHost.current)}
+            <LineMenu label="More" rows={moreRows} opener={moreRef} onClose={closeMenu} plus />
+          </>
+        )}
         {props.toolBeside}
         {taps && (
           <p className="with sure-taps" role="group" aria-label="How sure are you?" data-role="sure-taps">

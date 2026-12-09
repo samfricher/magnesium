@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { core } from "./bridge";
-import { mark } from "./harness";
+import { mark } from "./boot";
 import { applyPrefs, loadPrefs } from "./prefs";
 import "./styles/surface.css";
 import "./styles/prose.css";
@@ -28,6 +28,19 @@ applyPrefs(loadPrefs());
 document.documentElement.dataset.input = "pointer";
 window.addEventListener("keydown", () => (document.documentElement.dataset.input = "key"), true);
 window.addEventListener("pointerdown", () => (document.documentElement.dataset.input = "pointer"), true);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    const at = event.target instanceof Element ? event.target : null;
+    if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && at?.closest(".line.lesson")) document.documentElement.dataset.typing = "";
+  },
+  true,
+);
+const stopTyping = (event: PointerEvent) => {
+  if (Math.abs(event.movementX) + Math.abs(event.movementY) > 2) delete document.documentElement.dataset.typing;
+};
+window.addEventListener("pointermove", stopTyping, { capture: true, passive: true });
+window.addEventListener("focusout", (event) => event.target instanceof Element && event.target.closest(".line.lesson") && delete document.documentElement.dataset.typing, true);
 
 const REACHABLE = 'button, a[href], [role="button"], summary';
 function reachable(element: Element) {

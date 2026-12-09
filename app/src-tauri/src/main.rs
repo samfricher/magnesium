@@ -16,19 +16,23 @@ use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
 use mg_core::runtime::Mark;
-use mg_core::store::{Engine, PaperSitting, Turn};
+use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
 use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
 use mg_core::{Manager, Store};
 use serde::Serialize;
 use tauri::{Emitter, Manager as _, State, WindowEvent};
 
+mod camera;
+mod first;
 mod glass;
 mod harness;
 mod menu;
 mod occlusion;
+mod pacing;
 mod reveal;
 mod share;
+mod still;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -106,12 +110,18 @@ fn lessons(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Vec<LessonI
 }
 
 #[tauri::command(async)]
-fn lesson_turns(
+fn lesson_page(
     shell: State<'_, Shell>,
     folder: Option<String>,
     session: String,
-) -> Reply<Vec<Turn>> {
-    plain(shell.manager.lesson_turns(named(&folder), &session))
+    before: Option<i64>,
+    limit: usize,
+) -> Reply<LessonPage> {
+    plain(
+        shell
+            .manager
+            .lesson_page(named(&folder), &session, before, limit.clamp(1, 400)),
+    )
 }
 
 #[tauri::command(async)]
@@ -544,8 +554,13 @@ fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
 
 fn main() {
     harness::mark_start();
+    still::start_reading();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(
+            first::SCHEME,
+            |_context, _request, responder| first::hold(responder),
+        )
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");
@@ -608,7 +623,7 @@ fn main() {
             visit_folder,
             workspaces,
             lessons,
-            lesson_turns,
+            lesson_page,
             touch_session,
             rename_session,
             share_file,
@@ -628,6 +643,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            first::first_frame,
             engine,
             set_engine,
             models,
@@ -648,6 +664,8 @@ fn main() {
             set_block_minutes,
             attach,
             attach_bytes,
+            camera::camera_devices,
+            camera::take_photo,
             add_material,
             add_pasted_text,
             marks,
@@ -676,6 +694,7 @@ fn main() {
             harness::harness_menu_native,
             harness::harness_menu_click,
             harness::harness_frame,
+            camera::harness_camera,
         ])
         .build(tauri::generate_context!())
         .expect("the window could not start")

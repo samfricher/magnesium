@@ -1,17 +1,19 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { fileStatus, latestItem } from "../courseMap";
+import { readAheadTurns } from "../ahead";
+import { loadSide, type SideKit } from "../later";
+import { fileStatus } from "../courseMap";
 import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
-import { checksAlone, dueWords, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } from "../next";
+import { checksAlone, namedSessions, openedDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
-import { Line } from "../surface/Rich";
-import { SidePanel } from "../surface/SidePanel";
+import { Line } from "../surface/Line";
 import { sourceRef } from "../sources";
-import type { Core, CourseMap, Exam, Home, LessonInfo, Materials, Paper, PaperSitting, Plan } from "../types";
-import { displayName, goalName, longDay, materialKind, materialTitle, namedByItsWords, shortDay, withoutPaths } from "../words";
+import type { Core, CourseMap, Home, LessonInfo, Materials, Paper, PaperSitting } from "../types";
+import { displayName, goalName, materialKind, materialTitle, namedByItsWords, shortDay, withoutPaths } from "../words";
 import { CourseMapParts } from "./CourseMap";
-import { Cue, More, Part, Row as PageRow, useMargin } from "./Margin";
+import { Part, Row as PageRow, useMargin } from "./Margin";
+import { usePlacesFocus } from "./places";
 
 type Props = {
   api: Core;
@@ -19,13 +21,11 @@ type Props = {
   focus: boolean;
   front: boolean;
   running: boolean;
+  open: Record<string, "open" | "live">;
   onBack: () => void;
   onNewSession: (folder: string) => void;
-  onStartSession: (folder: string) => void;
   onOpenSession: (folder: string, session: string, title: string) => void;
-  onChecks: (folder: string) => void;
   onChecksDue?: (folder: string, due: number) => void;
-  checksKey?: string;
   onHandedIn: (folder: string, words: { shown: string; sent: string }, title: string) => void;
   onForget: (folder: string) => void;
   onPaste: (folder: string) => void;
@@ -38,41 +38,61 @@ type Props = {
   onPaper?: (folder: string, running: boolean) => void;
   onNote: (text: string) => void;
   refresh: number;
-  first?: Reading | Promise<Reading>;
 };
 
-export type Reading = {
-  home: Home | null;
-  sessions: LessonInfo[];
-  materials: Materials | "none";
-  plan: Plan | null;
-  map: CourseMap | null | undefined;
+type Known = { sessions?: LessonInfo[]; home?: Home | null; materials?: Materials | "none"; map?: CourseMap | null; mapFailed?: boolean; at: number };
+
+const known = new Map<string, Known>();
+const reading = new Map<string, Promise<unknown>>();
+const listeners = new Map<string, Set<() => void>>();
+
+const told = (folder: string) => listeners.get(folder)?.forEach((tell) => tell());
+const put = (folder: string, fresh: Partial<Known>) => {
+  known.set(folder, { ...(known.get(folder) ?? { at: 0 }), ...fresh, at: Date.now() });
+  told(folder);
 };
 
-export async function readWorkspace(api: Core, folder: string, visit = false, target: string | null = null): Promise<Reading> {
-  const [home, sessions, materials, plan, map] = await Promise.all([
-    (visit ? api.visitFolder(folder) : api.home(folder)).catch(() => null),
-    api.lessons(folder).catch(() => [] as LessonInfo[]),
-    api.materialList(folder).catch(() => "none" as const),
-    api.plan(folder).catch(() => null),
-    api.courseMap(folder, target).catch(() => undefined),
-  ]);
-  return { home, sessions, materials, plan, map };
+function once<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const going = reading.get(key) as Promise<T> | undefined;
+  if (going) return going;
+  const started = work().finally(() => reading.delete(key));
+  reading.set(key, started);
+  return started;
 }
 
-export const OPEN_WAIT_MS = 400;
+const readSessions = (api: Core, folder: string) =>
+  once(`sessions:${folder}`, () => api.lessons(folder).then((sessions) => put(folder, { sessions }), () => put(folder, { sessions: known.get(folder)?.sessions ?? [] })));
+const readHome = (api: Core, folder: string, visit: boolean) =>
+  once(`home:${folder}`, () => (visit ? api.visitFolder(folder) : api.home(folder)).then((home) => put(folder, { home }), () => put(folder, { home: known.get(folder)?.home ?? null })));
+const readMaterials = (api: Core, folder: string) =>
+  once(`materials:${folder}`, () => api.materialList(folder).then((materials) => put(folder, { materials }), () => put(folder, { materials: "none" })));
+const readMap = (api: Core, folder: string, target: string | null = null) =>
+  once(`map:${folder}:${target ?? ""}`, () => api.courseMap(folder, target).then((map) => put(folder, { map, mapFailed: false }), () => put(folder, { mapFailed: true })));
 
-function examWords(exam: Exam | null): string | null {
-  if (!exam || exam.days_left === null || exam.days_left < 0) return null;
-  const day = exam.date ? longDay(exam.date) : exam.day;
-  if (!day) return null;
-  const left = exam.days_left === 0 ? "today" : exam.days_left === 1 ? "tomorrow" : `in ${exam.days_left} days`;
-  return `${exam.title}, ${day}, ${left}.`;
+export function readAheadSpace(api: Core, folder: string): void {
+  const now = known.get(folder);
+  if (now?.sessions && Date.now() - now.at < 4000) return;
+  void readSessions(api, folder);
 }
+
+function useKnown(folder: string): Known {
+  const [, setSeen] = useState(0);
+  useEffect(() => {
+    const tell = () => setSeen((n) => n + 1);
+    const all = listeners.get(folder) ?? new Set();
+    all.add(tell);
+    listeners.set(folder, all);
+    return () => void all.delete(tell);
+  }, [folder]);
+  return known.get(folder) ?? { at: 0 };
+}
+
+type Opened = "work" | "papers" | "material";
+const openedParts = new Map<string, Set<Opened>>();
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-const SESSIONS_SHOWN = 6;
+const SESSIONS_SHOWN = 8;
 
 function TimeDisc({ share }: { share: number }) {
   const fill = discFill(share);
@@ -217,16 +237,17 @@ function RunningPaper({ sitting, busy, focus, onHandIn, onOpen, onEnd }: Running
 }
 
 export function WorkspacePage(props: Props) {
+  const places = usePlacesFocus();
   const { api, folder } = props;
-  const [reading, setReading] = useState<Reading | null>(() => (props.first && !(props.first instanceof Promise) ? props.first : null));
-  const home = reading?.home ?? null;
-  const sessions = reading?.sessions ?? null;
-  const materials = reading?.materials ?? null;
-  const plan = reading?.plan;
-  const map = reading?.map;
-  const targetNow = useRef<string | null>(null);
+  const facts = useKnown(folder);
+  const home = facts.home ?? null;
+  const sessions = facts.sessions ?? null;
+  const materials = facts.materials ?? null;
+  const map = facts.mapFailed ? undefined : facts.map;
+  const [parts, setParts] = useState<Set<Opened>>(() => openedParts.get(folder) ?? new Set());
   const [materialOpen, setMaterialOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [allSessions, setAllSessions] = useState(false);
 
   const docsKey = workspaceDocsKey(folder);
   const [docs, setDocsState] = useState<Docs>(() => docsOf(docsKey));
@@ -306,44 +327,51 @@ export function WorkspacePage(props: Props) {
     registerPanel((command) => panelRun.current(command));
     return () => registerPanel(null);
   }, [registerPanel, front]);
-  const wasFront = useRef(front);
+  const withDocs = docs.open.length > 0 || picking;
+  const [sideKit, setSideKit] = useState<SideKit | null>(null);
   useEffect(() => {
+    if (!withDocs || sideKit) return;
+    let alive = true;
+    void loadSide().then((kit) => alive && setSideKit(kit));
+    return () => {
+      alive = false;
+    };
+  }, [withDocs, sideKit]);
+
+  const firstStop = () => column.current?.querySelector<HTMLElement>("[data-row], section button:not(:disabled)") ?? null;
+  const wasFront = useRef(false);
+  useLayoutEffect(() => {
     const back = front && !wasFront.current;
     wasFront.current = front;
-    if (back) visitDue.current = true;
-    if (back && props.focus && !pageRef.current?.contains(document.activeElement))
-      column.current?.querySelector<HTMLElement>(".next-row, section button:not(:disabled)")?.focus({ preventScroll: true });
-  }, [front]);
-  const withDocs = docs.open.length > 0 || picking;
+    if (back && props.focus && !pageRef.current?.contains(document.activeElement)) firstStop()?.focus({ preventScroll: true });
+  }, [front, sessions !== null]);
 
-  const begun = useRef(0);
-  const drawn = useRef(0);
-  const take = useCallback(async (pending: Promise<Reading>) => {
-    const at = ++begun.current;
-    const fresh = await pending;
-    if (at < drawn.current) return;
-    drawn.current = at;
-    setReading(fresh);
-  }, []);
-  const visitDue = useRef(props.front && props.first === undefined);
-  const read = useCallback(() => {
-    const visit = visitDue.current;
-    visitDue.current = false;
-    return take(readWorkspace(api, folder, visit, targetNow.current));
-  }, [take, api, folder]);
-  const readMap = async (slug: string) => {
-    targetNow.current = slug;
-    const fresh = await api.courseMap(folder, slug).catch(() => undefined);
-    setReading((old) => old && { ...old, map: fresh });
+  const read = useCallback(
+    (visit: boolean) => {
+      void readSessions(api, folder);
+      void readHome(api, folder, visit);
+      const open = openedParts.get(folder);
+      if (open?.has("material")) void readMaterials(api, folder);
+      if (open?.has("work") || open?.has("material")) void readMap(api, folder);
+    },
+    [api, folder],
+  );
+  useEffect(() => {
+    if (front) read(true);
+  }, [front, read, props.refresh]);
+
+  const toggle = (part: Opened) => {
+    setParts((old) => {
+      const next = new Set(old);
+      if (next.has(part)) next.delete(part);
+      else next.add(part);
+      openedParts.set(folder, next);
+      return next;
+    });
+    if (part === "material") void readMaterials(api, folder);
+    if (part === "work" || part === "material") void readMap(api, folder);
   };
 
-  const handed = useRef(props.first);
-  useEffect(() => {
-    const first = handed.current;
-    handed.current = undefined;
-    if (first instanceof Promise) void take(first);
-    else if (!first) void read();
-  }, [take, read, props.refresh]);
   const { onChecksDue } = props;
   useEffect(() => {
     if (home) onChecksDue?.(folder, checksAlone(home));
@@ -357,10 +385,10 @@ export function WorkspacePage(props: Props) {
       .filter((each): each is { info: LessonInfo; name: string } => each.name !== null && each.name !== each.info.title);
     if (renames.length === 0) return;
     void Promise.all(renames.map(({ info, name }) => api.renameSession(folder, info.session, name).then(() => onSessionRenamed(folder, info.session, name)))).then(
-      () => void read(),
+      () => void readSessions(api, folder),
       () => {},
     );
-  }, [api, folder, sessions, onSessionRenamed, read]);
+  }, [api, folder, sessions, onSessionRenamed]);
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true);
@@ -370,7 +398,7 @@ export function WorkspacePage(props: Props) {
       props.onNote(String(problem).replace(/^Error: /, ""));
     } finally {
       setBusy(false);
-      void read();
+      read(false);
     }
   };
 
@@ -380,6 +408,7 @@ export function WorkspacePage(props: Props) {
       if (picked.length === 0) return;
       const added = await api.addMaterial(picked, folder);
       added.lines.forEach(props.onNote);
+      void readMaterials(api, folder);
     });
 
   const sit = (paper: Paper) =>
@@ -404,23 +433,27 @@ export function WorkspacePage(props: Props) {
       props.onNote(String(problem).replace(/^Error: /, ""));
     } finally {
       setBusy(false);
-      await read();
+      await readHome(api, folder, false);
     }
-    window.requestAnimationFrame(() => column.current?.querySelector<HTMLElement>(".next-row, section button:not(:disabled)")?.focus());
   };
-  const withHome = (fresh: Home) => setReading((old) => old && { ...old, home: fresh });
   const upgrade = () =>
     act(async () => {
-      withHome(await api.upgradeFolder(folder));
+      put(folder, { home: await api.upgradeFolder(folder) });
       props.onNote("This space is upgraded. Magnesium kept a copy of its record from before.");
     });
-  const setUp = () => act(async () => withHome(await api.setUp(folder)));
+  const setUp = () => act(async () => put(folder, { home: await api.setUp(folder) }));
 
   const name = home ? displayName(home.name) : displayName(folder.split("/").pop() ?? "");
   const mixed = materials !== null && materials !== "none" && new Set(materials.names.map(materialKind)).size > 1;
   const sitting = home?.sitting ?? null;
+  const sat = useRef(sitting !== null);
+  useLayoutEffect(() => {
+    const had = sat.current;
+    sat.current = sitting !== null;
+    const at = document.activeElement;
+    if (had && sitting === null && front && (at === null || at === document.body || !at.isConnected || pageRef.current?.contains(at))) firstStop()?.focus({ preventScroll: true });
+  }, [sitting !== null, front]);
   const ready = home !== null && ["ready", "empty", "not_set_up"].includes(home.state);
-  const exam = examWords(home?.exam ?? null);
   const held = props.running ? "Close its running session first" : null;
   const { onPaper } = props;
   const paperRunning = sitting !== null;
@@ -428,244 +461,234 @@ export function WorkspacePage(props: Props) {
     onPaper?.(folder, paperRunning);
     return () => onPaper?.(folder, false);
   }, [onPaper, folder, paperRunning]);
-  const hung = useMargin(column, ".page-scroll", [withDocs, reading !== null]);
-  const [allSessions, setAllSessions] = useState(false);
+  const hung = useMargin(column, ".page-scroll", [withDocs, sessions !== null]);
 
-  const items = plan?.items ?? [];
   const named = namedSessions(sessions ?? [], home?.last?.goal ?? null);
-  const next = nextOf(items, named);
-  const current = next?.item ?? null;
-  const carried = next?.carried ?? null;
-  const showNext = home !== null && (home.state === "ready" || home.state === "empty") && plan !== undefined && sitting === null;
-  const said = startsWithWords(home) ?? dueWords(home);
-  const alone = checksAlone(home);
-  const checksDue = alone > 0;
-  const unchecked = uncheckedWords(home);
-  const startNext = () => (carried ? props.onOpenSession(folder, carried.info.session, carried.title) : props.onStartSession(folder));
-  const step = current ? items.indexOf(current) + 1 : 0;
-  const planned = current ? planDay(current.day) : "";
-
-  const listed = materials !== null && materials !== "none" && materials.files > 0 ? materials : null;
-
-  const last = map && map.map !== "none" ? latestItem(map) : null;
   const shownSessions = allSessions ? named : named.slice(0, SESSIONS_SHOWN);
-  const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  const listed = materials !== null && materials !== "none" && materials.files > 0 ? materials : null;
+  const papers = home?.papers ?? [];
+  const blocked = home !== null && ["not_set_up", "needs_upgrade", "no_runtime", "unreadable"].includes(home.state);
+  const [chosen, setChosen] = useState<string>("new");
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = Array.from(column.current?.querySelectorAll<HTMLElement>(".mg-sessions [data-row]") ?? []);
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    if (at === -1) return;
+    event.preventDefault();
+    rows[Math.min(rows.length - 1, Math.max(0, at + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
+  };
+
+  const link = (part: Opened, label: string, drive: string) => (
+    <button className={`space-link${parts.has(part) ? " on" : ""}`} data-drive={drive} aria-expanded={parts.has(part)} onClick={() => toggle(part)}>
+      {label}
+    </button>
+  );
 
   return (
     <div
       ref={pageRef}
       className={`page workspace-page${withDocs ? " with-docs" : ""}${withDocs && docs.expanded ? " expanded" : ""}${withDocs && docs.expanded && docs.lessonFront ? " lesson-front" : ""}`}
       data-page="workspace"
-      data-read={reading ? "" : undefined}
+      data-read={sessions !== null ? "" : undefined}
       style={withDocs ? ({ "--side-w": `${props.panelWidth}px` } as React.CSSProperties) : undefined}
     >
       <div className="page-scroll">
-      <div className={`page-column mg${hung ? "" : " stacked"}`} ref={column}>
-        <header className="mg-course-head">
-          <button className="back" data-drive="home" onClick={props.onBack}>
-            ‹ Home
-          </button>
-          <h1 className="page-title mg-title">{name}</h1>
-          {exam && <p className="mg-cue mg-exam">{exam}</p>}
-          {home?.message && home.state !== "ready" && <p className="mg-where">{withoutPaths(home.message)}</p>}
-          {home && ["not_set_up", "needs_upgrade", "no_runtime", "unreadable"].includes(home.state) && (
-            <p className="mg-controls" role="group">
-              {home.state === "not_set_up" && (
-                <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void setUp()}>
-                  Set it up for Magnesium <span className="keys">↩</span>
-                </button>
-              )}
-              {home.state === "needs_upgrade" && (
-                <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void upgrade()}>
-                  Upgrade it <span className="keys">↩</span>
-                </button>
-              )}
-              {(home.state === "no_runtime" || home.state === "unreadable") && (
-                <button className="mg-start" autoFocus={props.focus} onClick={() => void read()}>
-                  Check again <span className="keys">↩</span>
-                </button>
-              )}
-            </p>
+        <div className={`page-column mg space-column${hung ? "" : " stacked"}`} ref={column} onKeyDown={onKeyDown}>
+          <header className="mg-course-head">
+            <button className="back" data-drive="home" onClick={props.onBack}>
+              ‹ Home
+            </button>
+            <h1 className="page-title space-title">{name}</h1>
+            {home?.message && home.state !== "ready" && <p className="mg-where">{withoutPaths(home.message)}</p>}
+            {blocked && (
+              <p className="mg-controls" role="group">
+                {home!.state === "not_set_up" && (
+                  <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void setUp()}>
+                    Set it up for Magnesium <span className="keys">↩</span>
+                  </button>
+                )}
+                {home!.state === "needs_upgrade" && (
+                  <button className="mg-start" autoFocus={props.focus} disabled={busy} onClick={() => void upgrade()}>
+                    Upgrade it <span className="keys">↩</span>
+                  </button>
+                )}
+                {(home!.state === "no_runtime" || home!.state === "unreadable") && (
+                  <button className="mg-start" autoFocus={props.focus} onClick={() => read(false)}>
+                    Check again <span className="keys">↩</span>
+                  </button>
+                )}
+              </p>
+            )}
+          </header>
+
+          {sitting && (
+            <RunningPaper
+              key={`${sitting.name}@${sitting.started_ms}`}
+              sitting={sitting}
+              busy={busy}
+              focus={props.focus}
+              onHandIn={() => void handIn()}
+              onOpen={
+                sitting.path
+                  ? () => (sourceRef(sitting.path!) ? openMaterial(sitting.path!) : void api.openFile(sitting.path!, folder).catch((problem) => props.onNote(String(problem))))
+                  : null
+              }
+              onEnd={endPaper}
+            />
           )}
-        </header>
 
-        {sitting && (
-          <RunningPaper
-            key={`${sitting.name}@${sitting.started_ms}`}
-            sitting={sitting}
-            busy={busy}
-            focus={props.focus}
-            onHandIn={() => void handIn()}
-            onOpen={
-              sitting.path
-                ? () =>
-                    sourceRef(sitting.path!) ? openMaterial(sitting.path!) : void api.openFile(sitting.path!, folder).catch((problem) => props.onNote(String(problem)))
-                : null
-            }
-            onEnd={endPaper}
-          />
-        )}
-
-        {showNext && (
-          <Part head="Next" sub={planned && planned !== "today" ? capital(planned) : undefined} className="mg-now mg-next">
-            {current ? (
-              <button className="mg-step next-row" data-drive="next" autoFocus={props.focus} onClick={startNext}>
-                <Line text={current.title} />
-              </button>
-            ) : (
-              <button className="mg-step next-row" data-drive="new-session" autoFocus={props.focus} onClick={() => props.onNewSession(folder)}>
-                New session
-              </button>
-            )}
-            {current?.note && (
-              <p className="mg-note">
-                <Line text={current.note} />
-              </p>
-            )}
-            {(current || items.length > 0 || said) && (
-              <Cue lead={current ? `Step ${step} of ${items.length}.` : items.length > 0 ? "Everything on the plan is done." : ""} said={said} last={current ? last : null} />
-            )}
-            {unchecked && (
-              <p className="mg-cue mg-unchecked" data-drive="unchecked">
-                {unchecked}
-              </p>
-            )}
-            <p className="mg-controls">
-              <button className="mg-start" tabIndex={-1} onClick={current ? startNext : () => props.onNewSession(folder)}>
-                {carried ? "Carry on" : "Start"} <span className="keys">↩</span>
-              </button>
-              {checksDue && (
-                <button className="mg-act" data-drive="just-checks" title={props.checksKey ? `Just the quick checks, ${props.checksKey}` : undefined} onClick={() => props.onChecks(folder)}>
-                  {alone === 1 ? "Just the quick check" : "Just the quick checks"}
-                </button>
-              )}
-              {current && (
-                <button className="mg-act" data-drive="new-session" onClick={() => props.onNewSession(folder)}>
-                  Something else…
-                </button>
-              )}
-            </p>
-          </Part>
-        )}
-
-        {reading && !sitting && (
-          <Part head="Sessions" className="mg-sessions">
-            {named.length === 0 ? (
-              <p className="mg-cue">No sessions yet.</p>
-            ) : (
-              <div role="list">
-                {shownSessions.map(({ info, title }) => (
-                  <PageRow key={info.session} name={<Line text={title} />} end={openedDay(info.opened_ms)} onClick={() => props.onOpenSession(folder, info.session, title)} />
-                ))}
-              </div>
-            )}
-            {named.length > SESSIONS_SHOWN && (
-              <p className="mg-controls mg-more-line">
-                <More open={allSessions} more={`Show all ${named.length} sessions`} onToggle={() => setAllSessions((open) => !open)} drive="show-sessions" />
-              </p>
-            )}
-          </Part>
-        )}
-
-        {reading && !sitting && (
-          <>
-            {map === undefined ? (
-              <Part head="Your work" className="mg-work">
-                <p className="mg-cue">The record could not be read.</p>
-              </Part>
-            ) : map === null || map.map === "none" ? (
-              <Part head="Your work" className="mg-work">
-                <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
-              </Part>
-            ) : (
-              <CourseMapParts map={map} onTarget={(slug) => void readMap(slug)} onRead={openMaterial} />
-            )}
-          </>
-        )}
-
-        {home && home.papers.length > 0 && !sitting && (
-          <Part head="Papers" className="mg-papers">
-            <div role="list">
-              {home.papers.map((paper) => (
-                <div key={paper.path} role="listitem" className="mg-row mg-paper">
-                  <span className="mg-row-name">
-                    <button
-                      type="button"
-                      className="mg-name-act"
-                      data-drive={`read-${paper.name}`}
-                      aria-current={docs.shown === paper.path ? "true" : undefined}
-                      title="Read it beside the page"
-                      onClick={() => openMaterial(paper.path)}
-                    >
-                      {paper.name}
-                    </button>
-                    {(paper.sat || paper.minutes) && <span className="mg-inline">{paper.sat ? "sat before" : `${paper.minutes} min`}</span>}
-                  </span>
-                  <span className="mg-row-end">
-                    <button className="mg-act" data-drive={`paper-${paper.name}`} disabled={busy || !ready} onClick={() => void sit(paper)}>
-                      Sit it
-                    </button>
-                  </span>
+          {!sitting && (
+            <Part head="Sessions" className="mg-sessions">
+              <div role="list" {...places}>
+                <div role="listitem">
+                  <button
+                    className={`place new-session${chosen === "new" ? " chosen" : ""}`}
+                    data-row=""
+                    data-drive="new-session"
+                    disabled={blocked}
+                    onFocus={() => setChosen("new")}
+                    onClick={() => props.onNewSession(folder)}
+                  >
+                    <span className="place-name">New session</span>
+                    <span className="place-key" aria-hidden="true">
+                      Start <span className="keys">↩</span>
+                    </span>
+                  </button>
                 </div>
-              ))}
-            </div>
-          </Part>
-        )}
+                {shownSessions.map(({ info, title }) => {
+                  const open = props.open[info.session];
+                  return (
+                    <div role="listitem" key={info.session}>
+                      <button
+                        className={`place session-row${chosen === info.session ? " chosen" : ""}${open ? " is-open" : ""}`}
+                        data-row=""
+                        data-drive={`session-${info.session}`}
+                        onFocus={() => (setChosen(info.session), readAheadTurns(api, folder, info.session))}
+                        onPointerEnter={() => readAheadTurns(api, folder, info.session)}
+                        onPointerDown={() => readAheadTurns(api, folder, info.session)}
+                        onClick={() => props.onOpenSession(folder, info.session, title)}
+                      >
+                        {open && <span className={`open-dot${open === "live" ? " live" : ""}`} aria-hidden="true" />}
+                        <span className="place-name">
+                          <Line text={title} />
+                        </span>
+                        {open && <span className="visually-hidden">{open === "live" ? ", the tutor is writing" : ", open"}</span>}
+                        <span className="place-end">{openedDay(info.opened_ms)}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              {named.length > SESSIONS_SHOWN && (
+                <button className="space-link more-sessions" data-drive="show-sessions" aria-expanded={allSessions} onClick={() => setAllSessions((open) => !open)}>
+                  {allSessions ? "Fewer" : `All ${named.length} sessions`}
+                </button>
+              )}
+            </Part>
+          )}
 
-        {reading && !sitting && (
-          <Part head="Material" className="mg-material">
-            {materials === "none" && <p className="mg-cue">The material folder could not be read.</p>}
-            {materials !== null && materials !== "none" && materials.files === 0 && <p className="mg-cue">Nothing here yet. Add anything you want to learn from to this page.</p>}
-            {listed && (
-              <p className="mg-cue">
-                {plural(listed.files, "file", "files")}
-                {materials !== null && materials !== "none" && materials.keys > 0 ? `, and ${materials.keys === 1 ? "one answer key" : `${materials.keys} answer keys`} kept out of sight` : ""}.{" "}
-                <More open={materialOpen} more={listed.files === 1 ? "Show it" : "Show them"} less={listed.files === 1 ? "Hide it" : "Hide them"} onToggle={() => setMaterialOpen((open) => !open)} drive="material" />
-              </p>
-            )}
-            {listed && materialOpen && (
-              <div className="mg-files" role="list">
-                {listed.names.map((file) => (
-                  <PageRow
-                    key={file}
-                    className="file-row"
-                    nameClass="row-name"
-                    current={docs.shown === `Study/materials/${file}`}
-                    name={materialTitle(file)}
-                    end={fileStatus(map ?? null, `Study/materials/${file}`) ?? (mixed ? materialKind(file) : undefined)}
-                    onClick={() => openMaterial(`Study/materials/${file}`)}
-                  />
+          {!sitting && sessions !== null && (
+            <nav className="space-links" aria-label="More about this space">
+              {link("work", "Your work", "your-work")}
+              {papers.length > 0 && link("papers", "Papers", "papers")}
+              {link("material", "Material", "material-part")}
+            </nav>
+          )}
+
+          {!sitting && parts.has("work") && (
+            <div className="space-part" data-part="work">
+              {map === undefined ? (
+                <Part head="Your work" className="mg-work">
+                  <p className="mg-cue">The record could not be read.</p>
+                </Part>
+              ) : map === null || map.map === "none" ? (
+                <Part head="Your work" className="mg-work">
+                  <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
+                </Part>
+              ) : (
+                <CourseMapParts map={map} onTarget={(slug) => void readMap(api, folder, slug)} onRead={openMaterial} />
+              )}
+            </div>
+          )}
+
+          {!sitting && parts.has("papers") && papers.length > 0 && (
+            <Part head="Papers" className="mg-papers space-part">
+              <div role="list">
+                {papers.map((paper) => (
+                  <div key={paper.path} role="listitem" className="mg-row mg-paper">
+                    <span className="mg-row-name">
+                      <button
+                        type="button"
+                        className="mg-name-act"
+                        data-drive={`read-${paper.name}`}
+                        aria-current={docs.shown === paper.path ? "true" : undefined}
+                        title="Read it beside the page"
+                        onClick={() => openMaterial(paper.path)}
+                      >
+                        {paper.name}
+                      </button>
+                      {(paper.sat || paper.minutes) && <span className="mg-inline">{paper.sat ? "sat before" : `${paper.minutes} min`}</span>}
+                    </span>
+                    <span className="mg-row-end">
+                      <button className="mg-act" data-drive={`paper-${paper.name}`} disabled={busy || !ready} onClick={() => void sit(paper)}>
+                        Sit it
+                      </button>
+                    </span>
+                  </div>
                 ))}
               </div>
-            )}
-            {listed && materialOpen && listed.files > listed.names.length && <p className="mg-cue">and {listed.files - listed.names.length} more, in the folder</p>}
-            {materials !== null && materials !== "none" && (
+            </Part>
+          )}
+
+          {!sitting && parts.has("material") && (
+            <Part head="Material" className="mg-material space-part">
+              {materials === null && <p className="mg-cue">&nbsp;</p>}
+              {materials === "none" && <p className="mg-cue">The material folder could not be read.</p>}
+              {materials !== null && materials !== "none" && materials.files === 0 && <p className="mg-cue">Nothing here yet. Add anything you want to learn from.</p>}
+              {listed && (
+                <p className="mg-cue">
+                  {plural(listed.files, "file", "files")}
+                  {materials !== null && materials !== "none" && materials.keys > 0 ? `, and ${materials.keys === 1 ? "one answer key" : `${materials.keys} answer keys`} kept out of sight` : ""}.{" "}
+                  <button className="space-link inline" data-drive="material" aria-expanded={materialOpen} onClick={() => setMaterialOpen((open) => !open)}>
+                    {materialOpen ? (listed.files === 1 ? "Hide it" : "Hide them") : listed.files === 1 ? "Show it" : "Show them"}
+                  </button>
+                </p>
+              )}
+              {listed && materialOpen && (
+                <div className="mg-files" role="list">
+                  {listed.names.map((file) => (
+                    <PageRow
+                      key={file}
+                      className="file-row"
+                      nameClass="row-name"
+                      current={docs.shown === `Study/materials/${file}`}
+                      name={materialTitle(file)}
+                      end={fileStatus(map ?? null, `Study/materials/${file}`) ?? (mixed ? materialKind(file) : undefined)}
+                      onClick={() => openMaterial(`Study/materials/${file}`)}
+                    />
+                  ))}
+                </div>
+              )}
+              {listed && materialOpen && listed.files > listed.names.length && <p className="mg-cue">and {listed.files - listed.names.length} more, in the folder</p>}
               <p className="mg-controls mg-material-acts">
-                <button className="mg-act" data-drive="add-material" disabled={!ready || busy} onClick={() => void addFiles()}>
+                <button className="mg-act" data-drive="add-material" disabled={!ready || busy || materials === null || materials === "none"} onClick={() => void addFiles()}>
                   Add files…
                 </button>
                 <button className="mg-act" disabled={!ready} onClick={() => props.onPaste(folder)}>
                   Paste text…
                 </button>
+                <button className="mg-act" disabled={held !== null} title={held ?? "Its folder and sessions stay as they are"} onClick={() => props.onForget(folder)}>
+                  Take this space off the list
+                </button>
               </p>
-            )}
-          </Part>
-        )}
-
-        {reading && !sitting && (
-          <section aria-label="This space" className="mg-forget">
-            <p className="mg-controls">
-              <button className="mg-act" disabled={held !== null} title={held ?? "Its folder and sessions stay as they are"} onClick={() => props.onForget(folder)}>
-                Take this space off the list
-              </button>
-            </p>
-            {held && <p className="mg-cue">{held}.</p>}
-          </section>
-        )}
+            </Part>
+          )}
+        </div>
       </div>
-      </div>
-      {withDocs && (
-        <SidePanel
+      {withDocs && sideKit && (
+        <sideKit.SidePanel
           plan={null}
           docs={docs}
           folder={folder}

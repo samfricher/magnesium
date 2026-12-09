@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
 import { carriedBy, carryingWords, detailLines, earlierGroups, earlierGroupWords, earlierWords, errorRows, groupsOf, markCount, shortWords, slipLines, stateOf, sureLaterWords, surenessRow, tally, testsOf, type Group } from "../courseMap";
-import { Line } from "../surface/Rich";
+import { Line } from "../surface/Line";
 import type { CourseMap, MapItem } from "../types";
 import { materialTitle, shortDay } from "../words";
 import { Part } from "./Margin";

@@ -269,6 +269,10 @@ impl MenuBar {
         let Some(entry) = lock(&self.table).get(id).cloned() else {
             return false;
         };
+        if entry.command == "quit" {
+            crate::still::quit(app);
+            return true;
+        }
         let _ = app.emit(
             "menu",
             json!({ "command": entry.command, "arg": entry.arg }),
@@ -463,7 +467,13 @@ fn build<R: Runtime>(
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
             &separator()?,
-            &PredefinedMenuItem::quit(app, None)?,
+            &make.item(
+                "quit",
+                "quit",
+                None,
+                "Quit Magnesium",
+                Key::Fixed(Some("Cmd+Q".into())),
+            )?,
         ],
     )?;
     let file = Submenu::with_items(

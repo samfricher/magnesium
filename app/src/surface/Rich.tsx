@@ -3,6 +3,7 @@ import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
 import { core } from "../bridge";
+import { useFullInline } from "../inline";
 import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
@@ -263,7 +264,7 @@ function withCaret(html: string): string {
 
 export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
   const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
-  const whole = useMemo(() => renderMarkdown(held.text), [held.text]);
+  const whole = useMemo(() => renderMarkdown(held.text, final && !stopped), [held.text, final, stopped]);
   const html = useMemo(() => {
     const linked = onSource ? setSourcesApart(whole, linksOpen, opensNow) : whole;
     return caret ? withCaret(linked) : linked;
@@ -353,7 +354,6 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
   );
 });
 
-export const Line = memo(function Line({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => renderInline(text), [text]);
-  return <span className={className ? `line ${className}` : "line"} dangerouslySetInnerHTML={{ __html: html }} />;
-});
+useFullInline(renderInline);
+
+export { Line } from "./Line";

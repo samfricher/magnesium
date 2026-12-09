@@ -66,6 +66,8 @@ export const emptySession: SessionState = {
 export type Action =
   | { type: "opened"; turns: Turn[] }
   | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
+  | { type: "marks"; turns: LessonTurn[] }
+  | { type: "older"; turns: LessonTurn[] }
   | { type: "reopened" }
   | { type: "released" }
   | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals; held?: string }
@@ -239,6 +241,27 @@ export function reduce(state: SessionState, action: Action): SessionState {
           ? { ...blankLive(last.learner, last.ms, "idle"), done: last.tutor ? [last.tutor] : [], interrupted: last.interrupted }
           : null,
       };
+    }
+    case "marks": {
+      if (state.open) return state;
+      const byMs = new Map(action.turns.filter((turn) => turn.marks).map((turn) => [turn.ms, turn.marks!]));
+      if (byMs.size === 0) return state;
+      let changed = false;
+      const earlier = state.earlier.map((turn) => {
+        const marks = byMs.get(turn.ms);
+        if (!marks || turn.marks) return turn;
+        changed = true;
+        return { ...turn, marks };
+      });
+      const liveMarks = state.live && state.live.status === "idle" && !state.live.marks ? byMs.get(state.live.since) : undefined;
+      if (!changed && !liveMarks) return state;
+      return { ...state, earlier: changed ? earlier : state.earlier, live: liveMarks ? { ...state.live!, marks: liveMarks } : state.live };
+    }
+    case "older": {
+      const first = state.earlier[0]?.ms ?? state.live?.since;
+      const turns = first === undefined ? action.turns : action.turns.filter((turn) => turn.ms < first);
+      if (turns.length === 0) return state;
+      return { ...state, earlier: [...turns, ...state.earlier] };
     }
     case "shown": {
       const turns = action.turns;

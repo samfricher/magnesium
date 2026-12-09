@@ -95,7 +95,7 @@ jobs:
   window-rust:
     name: "Window Rust (${{ matrix.label }})"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -116,14 +116,22 @@ jobs:
       - name: Install Tauri v2 Linux system libraries
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libgtk-3-dev \
-            libssl-dev \
-            pkg-config
+          sudo rm -f /var/lib/man-db/auto-update
+          for attempt in 1 2 3; do
+            if sudo timeout 420 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update \
+              && sudo timeout 600 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+                -o Dpkg::Use-Pty=0 install -y --no-install-recommends \
+                libwebkit2gtk-4.1-dev \
+                libayatana-appindicator3-dev \
+                librsvg2-dev \
+                libgtk-3-dev \
+                libssl-dev \
+                pkg-config; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed; retrying"
+          done
+          exit 1
       - name: Build frontend bundle for tauri-build
         run: |
           cd app
