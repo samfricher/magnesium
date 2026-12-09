@@ -28,6 +28,7 @@ mod glass;
 mod harness;
 mod menu;
 mod occlusion;
+mod pacing;
 mod reveal;
 mod share;
 

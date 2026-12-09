@@ -13,6 +13,7 @@ pub fn hold(app: &tauri::App) {
     if let Some(window) = app.get_webview_window("main") {
         see_through(&window, true);
         crate::occlusion::detect(&window, false);
+        crate::pacing::full_rate(&window);
         let _ = window.show();
         let _ = window.set_focus();
     }
