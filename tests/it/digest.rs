@@ -347,3 +347,29 @@ fn digest_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_changes_
     fs::write(&pointer, current).unwrap();
     assert!(digest(&e).get("upgrade_needed").is_none());
 }
+
+#[test]
+fn digest_counts_the_problems_on_file_and_says_nothing_of_them_when_there_are_none() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    assert!(digest(&e).get("problems").is_none());
+    let file = e
+        .workspace
+        .join(crate::support::CONTROL_DIR)
+        .join("problems.jsonl");
+    let kept = concat!(
+        "{\"at_ms\":1,\"from\":\"tutor\",\"problem\":\"week4.pdf could not be read\"}\n",
+        "{\"at_ms\":2,\"from\":\"planner\",\"problem\":\"inventory listed no files\"}\n",
+    );
+    fs::write(&file, kept).unwrap();
+    let problems = &digest(&e)["problems"];
+    assert_eq!(problems["count"], 2, "{problems}");
+    assert!(
+        problems["file"]
+            .as_str()
+            .unwrap()
+            .ends_with("problems.jsonl"),
+        "{problems}"
+    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), kept);
+}

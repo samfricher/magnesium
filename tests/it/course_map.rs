@@ -363,7 +363,7 @@ fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips
     let first = turn(
         &e,
         json!({"message": "talk", "target": "m",
-               "reply": {"task": {"ref": "task.d1", "items": ["outline.bias", "outline.variance", "outline.mse"], "posed": "as_source"}}}),
+               "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["outline.bias", "outline.variance", "outline.mse"], "posed": "as_source"}}}),
     );
     let opening = lines(&first["state"]);
     assert!(

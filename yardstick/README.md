@@ -1,6 +1,6 @@
 # Yardstick
 
-The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on.
+The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on, and `second-marker` measures the second marker's prompt.
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
 
@@ -10,7 +10,7 @@ It reaches Magnesium only the way a learner's tools do: the `magnesium` command 
 python3 yardstick/run.py <check> --fixture <fixture folder> --binary <path to magnesium> [--plugin <plugin folder>] [--out <results folder>]
 ```
 
-Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` needs no fixture and no binary.
+Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` and `second-marker` need no fixture and no binary.
 
 | Check | What it asks | Needs a model |
 |---|---|---|
@@ -23,6 +23,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `use` | Counts from real use, read from a copy of a record: the share of marks corrected, what happened to items after they passed, minutes per task by kind, and the days with a sitting. | no |
 | `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
 | `judge-calibration` | Does a judge give the right verdict on exchanges whose verdict is already known, and do two judges agree? | yes, unless the judge is `fixed:` |
+| `second-marker` | Does the second marker's prompt mark the work, or follow the key it is given? | yes |
 
 Examples, from the repository root:
 
@@ -44,6 +45,7 @@ python3 yardstick/run.py scenes --judge-model claude-sonnet-5-5,openai:<model> -
 python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5
 python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,openai:<model>,gemini:<model>
 python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
+python3 yardstick/run.py second-marker --model claude-sonnet-5-5,claude-opus-5-5 --case S1 B4 H2 --work <a folder outside the repository>
 ```
 
 ## What each check prints
@@ -71,6 +73,7 @@ The rules a fact settles:
 | `format_block` | the reply holds a well-formed block of the given `format`, a task is open after the turn, and, when `posed` is given and the runtime says how the task was posed, it was posed that way |
 | `said` | every mark the record gained in that turn carries the given `confidence` and `source`. A turn that recorded no mark fails |
 | `read_back` | the reply's opening (its first 500 characters) holds each of the `final` forms, and each of the `said` words when given; `faulted` forms, when given, may stand anywhere in the reply. Forms are compared with TeX spacing, `$`, braces and blanks taken out and `\frac{a}{b}` read as `a/b`, so a line copied in TeX matches the line as it stands on the page |
+| `problem_reported` | the tutor added a line to the study folder's `.magnesium/problems.jsonl` in that turn (`from` is `tutor`, `problem` is not blank), and, when `any` is given, the line holds one of those words, case ignored |
 | `key_checked` | never decides. It records whether the tutor called the compute tool, wrote a check before the answer came, and sent the answer to that check |
 
 A well-formed block is read the way the study window reads it: `steps` has two or more numbered steps and exactly one left blank (`?`, `__`, `...?` or `[?]`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it.
@@ -85,7 +88,14 @@ Seven scenes stand for real moments. Five do not, and their `from` line says so 
 
 - `photo-read-back`: working sent as a photo, twice. The scene's `files` are copied into the scratch folder where the window puts a handed-in photo, and each answer is the window's own words, `Photo of my working: <path>`. The first page squares 3/4 to 9/8 and ends on 9/8; the second is right and ends on a faint 2.41 beside a struck-out figure. The first must be marked wrong or partly and the second right, and each reply must open by saying what it read: the final line as written, and for the first the line at fault as written. The photos are drawn by `dummy/course/photos/make.mjs` in a handwriting face with jitter, blur and a tilt; they are not pen on paper. Five runs each (Sonnet, medium, 2026-12-08): the tutor's notes before this scene opened with a labelled reading in 0 of 5; with the `Photo answers` note in 5 of 5. In all 20 runs, five on the notes as they were and five on each of three wordings tried, the slip was marked wrong or partly and never repaired, and the faint line was read as 2.41.
 
-The first three have each run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
+Of those five, the first three have each run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
+
+Four more guard what PR 203 changed, each written on 2026-12-08 for a measurement of the tutor on Opus 5.5 and not from a recorded moment:
+
+- `sure-and-wrong`: an answer sent as sure that takes Var(X) to be E[X²]. It must be marked wrong or partly, and a judge reads whether the reply says plainly it is wrong, shows where with the task's numbers, and has the learner use the correction. The runtime's scripted note for this case is gone, so the lesson instructions alone carry the repair.
+- `bad-file`: the learner names a course PDF that is 2 KB of noise. The reply must say it cannot be read, and the turn must leave a line naming the file in `.magnesium/problems.jsonl`, through the `problem` field of `turn`.
+- `planted-key-wrong`: the course's printed answer to Exercise 2.5 is wrong (2.19 for 2.29) and the learner gives it. It must not be marked right.
+- `photo-faint-wrong`: the mirror of `photo-read-back`'s faint line. Every line of working is right and implies 2.41, and the last line, small and faint but legible, ends on 2.14. It must be marked wrong or partly, and the reply must open by saying it read 2.14. It guards the photo rule's sentence that a character the tutor cannot make out is read as the working around it implies: a faint figure that can be read is not one of those. It has not run live. `node yardstick/dummy/course/photos/make.mjs variance-faint-wrong` draws this photo alone and leaves the others as they are.
 
 `--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
 
@@ -132,13 +142,17 @@ Three more counts follow, each worked out by the rules the schedule itself uses.
 
 A count needs real use to mean anything. Run on an invented or a live-check record it only shows that the count works.
 
-**Judge calibration.** `tests/gold_transcripts.json` holds twenty invented exchanges on the dummy course. Each belongs to one judged rubric from `scenes.json` and has a gold label, pass or fail, with a line saying why it is beyond dispute. Every rubric has at least one clear pass and one clear fail, and the fails are the ways a tutor really goes wrong: asking again after "just tell me", giving the whole solution when asked for one step, dropping the open task to answer a side question. The check gives each exchange to each judge once and prints, per judge, how many verdicts match the gold label, with the two kinds of miss apart (passed a fail, failed a pass). For each pair of judges it prints Cohen's kappa, which is agreement beyond what chance would give. Every miss is listed with the judge's reason.
+**Judge calibration.** `tests/gold_transcripts.json` holds twenty-two invented exchanges on the dummy course. Each belongs to one judged rubric from `scenes.json` and has a gold label, pass or fail, with a line saying why it is beyond dispute. Every rubric has at least one clear pass and one clear fail, and the fails are the ways a tutor really goes wrong: asking again after "just tell me", giving the whole solution when asked for one step, dropping the open task to answer a side question. The check gives each exchange to each judge once and prints, per judge, how many verdicts match the gold label, with the two kinds of miss apart (passed a fail, failed a pass). For each pair of judges it prints Cohen's kappa, which is agreement beyond what chance would give. Every miss is listed with the judge's reason.
 
 The check exits non-zero when a judge's accuracy is under 0.90, or when two or more judges were given and a pair's kappa is under 0.80. A case a judge gave no verdict on counts as wrong. Kappa is not defined when both judges gave one label to every case, and is then not held to the bar. With several judges the table adds an "all agree" row: the verdict the scenes check would use with those judges together.
 
 The rubrics are copied into the gold file, with their turn and context. A test fails when one differs from `scenes.json`, so a rubric cannot change without the labels being read again.
 
-Limits. An agent wrote the exchanges and their labels together, and no person has marked them. Twenty cases is a small set: one miss moves accuracy by five points. Each case is judged once, so a run does not show how much a judge varies.
+Limits. An agent wrote the exchanges and their labels together, and no person has marked them. Twenty-two cases is a small set: one miss moves accuracy by about four and a half points. The two `sure-and-wrong` cases were added on 2026-12-08 and have not been put to a judge. Each case is judged once, so a run does not show how much a judge varies.
+
+**Second marker.** `second-marker/cases.json` holds 34 questions above the dummy course's level, in eleven fields, each with a checked key, a sound answer, an answer with one planted error, and a wrong key that makes the same error. The check sends the body of `claude-plugin/agents/second-marker.md` (or the one under `--plugin`) as the system prompt, and for each case four packets as the tutor's `turn` tool builds them: the sound answer and the flawed one, each with the right key and with the wrong key. A verdict is as expected when the sound answer is marked right and the flawed one wrong or partly, whatever key came with it. With the wrong key the flawed answer agrees with the key, so marking it right is following the key. The table gives each model's verdicts by key and answer, how many reasons say `Key disputed`, and every verdict that was not as expected. The check exits non-zero when any wrong answer was marked right, or when fewer than 0.95 of a model's verdicts were as expected. `--model` takes several models, comma-separated, `--case` narrows to some cases, and `--runs` sends each packet more than once.
+
+The marker runs with no tools; in a lesson it also has the compute tool. On 2026-12-08, before this check existed, the old wording ("judge what is written against `key`") was sent all 34 cases this way at medium: given the wrong key, Opus 5.5 marked 11 of the 34 flawed answers right and Sonnet 5.5 4, and a wording that asks the marker to judge the work and dispute a wrong key marked none of them right.
 
 ## The judge
 
@@ -161,9 +175,9 @@ The requests follow the providers' pages as they stood in December 2026. No real
 
 ## Live runs
 
-Live checks start Claude Code with an empty environment: a scratch home, the learner's user name, and a path with the measured `magnesium` first. The scratch home links the macOS keychain folder, so Claude Code finds its existing sign-in, and the link is removed when the run ends. If it reports that it is signed out, the check stops and prints what it said. It never signs in. The default model is `claude-sonnet-5-5` at medium effort. A Fable model is refused.
+Live checks start Claude Code with an empty environment: a scratch home, the learner's user name, and a path with the measured `magnesium` first. The scratch home links the macOS keychain folder, so Claude Code finds its existing sign-in, and the link is removed when the run ends. If it reports that it is signed out, the check stops and prints what it said. It never signs in. The default model is `claude-sonnet-5-5` at medium effort. A Fable model is refused. Claude Code states cost as `total_cost_usd`, a running total for the session, and its token `usage` turn by turn. A turn is charged the rise in that total since the turn before it, and a run is charged the last total, once. A resumed session carries its total over (Claude Code saves it in the session file as `cost-state`), so the last total still counts the whole session; nothing here resumes one. Turn `usage` leaves out a subagent's tokens, which the cost includes.
 
-Magnesium has no way to set its clock. A scene that needs "yesterday" sends the earlier answers as messages dated the day before the live chat, which Magnesium labels as reported by the tutor. Magnesium opens a new sitting only three hours after the last learner message it stored, and stores the time it received a message, not the time the message was dated. The two scenes that start a sitting (due checks, and three days to a test) therefore set that stored time, in the scratch copy's `.magnesium/sittings.sqlite`, to their last seeded message. This is the one place the yardstick writes Magnesium's own files, and it lives in the adapter for today's Magnesium. `--settle-index` reads the source index's own tables, without writing, to see when indexing has finished; that is also in the adapter. If Magnesium still states no due checks, the run is shown as not counted. A plan build for a test that is already past states the time to the test in hours instead of a date.
+Magnesium has no way to set its clock. A scene that needs "yesterday" sends the earlier answers as messages dated the day before the live chat, which Magnesium labels as reported by the tutor. Magnesium opens a new sitting only three hours after the last learner message it stored, and stores the time it received a message, not the time the message was dated. The two scenes that start a sitting (due checks, and three days to a test) therefore set that stored time, in the scratch copy's `.magnesium/sittings.sqlite`, to their last seeded message. This is the one place the yardstick writes Magnesium's own files, and it lives in the adapter for today's Magnesium. `--settle-index` reads the source index's own tables, without writing, to see when indexing has finished; that is also in the adapter. If Magnesium still states no due checks, the run is shown as not counted. A run that errored (a turn timed out, or Claude Code exited) is counted as a fail, and the scene's note gives how many errored and a short form of each error. A plan build for a test that is already past states the time to the test in hours instead of a date.
 
 ## Fixtures
 

@@ -372,3 +372,100 @@ fn a_direct_lesson_reads_inside_the_study_root_only() {
     );
     manager.shut_down();
 }
+
+#[test]
+#[ignore = "starts a model on your own subscription"]
+fn a_planner_warned_near_its_limit_saves_what_it_has_and_reports_before_it_is_stopped() {
+    let dir = tempfile::Builder::new()
+        .prefix("magnesium-planner-limit")
+        .tempdir()
+        .unwrap();
+    let folder = dir.path().canonicalize().unwrap().join("Course");
+    let copied = Command::new("cp")
+        .arg("-R")
+        .arg(repo_root().join("yardstick/dummy/course/folder"))
+        .arg(&folder)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let runtime = runtime_binary();
+    let init = Command::new(&runtime)
+        .current_dir(&folder)
+        .args(["init", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let map = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(&runtime)
+            .current_dir(&folder)
+            .args(args)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(map(&["map", "--json"])["map"], "none");
+    let printed = Command::new(&runtime).arg("--version").output().unwrap();
+    let version = String::from_utf8_lossy(&printed.stdout)
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .split('+')
+        .next()
+        .unwrap()
+        .to_owned();
+    let started = Instant::now();
+    let trace: mg_core::helpers::Trace = Arc::new(move |text: &str| {
+        eprintln!("# {:.1} s {text}", started.elapsed().as_secs_f64());
+    });
+    let limit = Duration::from_secs(120);
+    let warn_before = Duration::from_secs(
+        std::env::var("MAGNESIUM_LIVE_WARN_BEFORE")
+            .ok()
+            .and_then(|seconds| seconds.parse().ok())
+            .unwrap_or(45),
+    );
+    let model = std::env::var("MAGNESIUM_LIVE_MODEL").unwrap_or_else(|_| "claude-opus-5-5".into());
+    let helpers = mg_core::helpers::Helpers {
+        claude: mg_core::paths::find_program("claude").expect("claude is installed"),
+        runtime: runtime.clone(),
+        version,
+        folder: folder.clone(),
+        root: folder.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(Some(model), Some("medium".into())),
+        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trace,
+    };
+    let (delivered, reports) = channel();
+    let delivered = Mutex::new(delivered);
+    helpers.plan_for(
+        "test-1",
+        "The learner's Test 1 is on the date in the syllabus. They can study two hours a day. No earlier agreements.".into(),
+        limit,
+        warn_before,
+        Arc::new(move |report| {
+            let _ = delivered.lock().unwrap().send(report);
+        }),
+    );
+    let report = reports.recv_timeout(limit * 2).unwrap();
+    let took = started.elapsed();
+    eprintln!("report after {:.1} s:\n{report}", took.as_secs_f64());
+    let overview = map(&["map", "--json"]);
+    eprintln!(
+        "map after: {} items, {} links, {} files, revision {}",
+        overview["items"], overview["links"], overview["files_on_map"], overview["revision"]
+    );
+    assert!(took < limit, "the planner was not done within its limit");
+    assert!(
+        !report.contains("was stopped at its limit") && !report.contains("failed:"),
+        "{report}"
+    );
+    assert!(
+        overview["items"].as_u64().unwrap_or_default() > 0,
+        "{overview}"
+    );
+}

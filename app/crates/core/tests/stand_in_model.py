@@ -64,8 +64,16 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 
 
+def streamed_line():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return json.loads(line)["message"]["content"]
+
+
 def helper_run():
-    prompt = sys.stdin.read()
+    streamed = "--input-format" in args
+    prompt = streamed_line() if streamed else sys.stdin.read()
     system = flag_value("--system-prompt")
     role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
     if system.startswith("You are a second marker"):
@@ -73,6 +81,19 @@ def helper_run():
     log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
     if role == "planner":
         target = re.search(r"Target: (\S+)", prompt)
+        if "STUCKPLAN" in prompt and target:
+            drills = os.path.join("Study", target.group(1), "drills.md")
+            os.makedirs(os.path.dirname(drills), exist_ok=True)
+            with open(drills, "w", encoding="utf-8") as handle:
+                handle.write("# Drills\n\n1. A first drill.\n")
+            time.sleep(600)
+        if "SLOWPLAN" in prompt and target:
+            warned = streamed_line() if streamed else None
+            log("helper_warned", warned)
+            said = f"Saved what I had for {target.group(1)}. Left: blocks 3 to 5."
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
+            sys.stdout.flush()
+            sys.exit(0)
         said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
     elif role == "second":
         packet = json.loads(prompt)
@@ -94,7 +115,7 @@ def flag_value(name):
     return ""
 
 
-if "-p" in args and "--input-format" not in args:
+if "-p" in args and ("--input-format" not in args or flag_value("--system-prompt").startswith("You are Magnesium's planning run")):
     helper_run()
 
 session = None
@@ -415,7 +436,9 @@ def block(**record):
         request["message"] = "question"
         request["reply"] = {"hinted": open_items(skill)}
     if record.get("task"):
-        request.setdefault("reply", {})["task"] = task_of(record["task"], skill)
+        reply = request.setdefault("reply", {})
+        reply.setdefault("explained", [])
+        reply["task"] = task_of(record["task"], skill)
     if record.get("sitting_ends"):
         request["end_sitting"] = True
     just_posed[0] = record.get("task")
@@ -442,9 +465,11 @@ def reply_for(learner, state):
     if not learner and "Write only the corrected turn block" in state:
         if "NEVERBLOCK" in last_learner[0]:
             return "I cannot.", False
+        if "SLOWFIX" in last_learner[0]:
+            time.sleep(float(os.environ.get("STAND_IN_FIX_DELAY", "0")))
         if "BADBLOCK" in last_learner[0]:
             return fence({"message": "talk"}).strip(), False
-        return json.dumps({"message": "talk", "reply": {"task": task_of(FIRST)}}), False
+        return json.dumps({"message": "talk", "reply": {"explained": [], "task": task_of(FIRST)}}), False
     last_learner[0] = learner
     if learner.startswith("<agent-message"):
         return "Your plan is ready. How many hours a day can you study?", False
@@ -481,11 +506,11 @@ def reply_for(learner, state):
         return "I am building your plan for the midterm now. Meanwhile: " + FIRST + fence({
             "message": "talk",
             "plan": {"target": "midterm-1", "brief": "Midterm 1 on Monday, 50 minutes, no aids. Hours: none given."},
-            "reply": {"task": task_of(FIRST)}}), False
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
     if "BADBLOCK" in learner:
         return "A reply with a block the record refuses." + fence({
             "message": "talk", "plan": {"target": "Not A Slug", "brief": "x"},
-            "reply": {"task": task_of(FIRST)}}), False
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
     if "change the plan" in lower:
         said = change_plan()
         if said is None:
@@ -723,6 +748,7 @@ def main():
 
     thread = threading.Thread(target=worker)
     thread.start()
+    running = {"model": flag_value("--model") or "default", "effort": flag_value("--effort") or None}
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -735,6 +761,12 @@ def main():
                 with lock:
                     pending.clear()
             response = {"commands": [], "models": listed_models()} if subtype == "initialize" else {}
+            if subtype == "set_model":
+                running["model"] = message["request"].get("model")
+            elif subtype == "apply_flag_settings":
+                running["effort"] = message["request"].get("settings", {}).get("effortLevel")
+            elif subtype == "get_settings":
+                response = {"applied": {"model": running["model"], "effort": running["effort"]}}
             emit({"type": "control_response",
                   "response": {"subtype": "success", "request_id": message["request_id"], "response": response}})
         elif message.get("type") == "user":

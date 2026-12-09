@@ -19,7 +19,6 @@ use super::{
     ExistingRecord, ManifestError, ManifestReport, MovePolicy, ReconcileProgress,
     ReconciliationState, io_error, sqlite, to_i64,
 };
-use crate::retrieval::chunking::{BASELINE_READER_VERSION, reader_version};
 use crate::retrieval::{
     DiscoveryDisposition, DiscoveryEntry, DiscoveryReport, ExclusionReason, OperationCancellation,
     SensitivityClass,
@@ -79,7 +78,6 @@ pub(crate) fn load_or_start_reconciliation(
             .map_err(|source| {
                 sqlite(index_path, "persist initial reconciliation cursor", source)
             })?;
-        reread_outdated_sources(&transaction, index_path, cancellation)?;
         ReconciliationState {
             generation,
             cursor_json: initial_cursor_json.to_owned(),
@@ -89,49 +87,6 @@ pub(crate) fn load_or_start_reconciliation(
         .commit()
         .map_err(|source| sqlite(index_path, "commit reconciliation cursor", source))?;
     Ok(state)
-}
-
-fn reread_outdated_sources(
-    transaction: &Transaction<'_>,
-    index_path: &Path,
-    cancellation: &OperationCancellation,
-) -> Result<(), ManifestError> {
-    let mut statement = transaction
-        .prepare(
-            "SELECT manifest_id, source_kind, display_path,
-                    CASE WHEN reader_content_sha256 IS content_sha256 THEN reader_version END
-             FROM source_manifest
-             WHERE present = 1 AND index_status = 'indexed' AND source_kind <> 'excluded'",
-        )
-        .map_err(|source| sqlite(index_path, "prepare reader-version query", source))?;
-    let outdated = statement
-        .query_map([], |row| {
-            let read_by = row
-                .get::<_, Option<i64>>(3)?
-                .unwrap_or(BASELINE_READER_VERSION);
-            let current = reader_version(
-                &row.get::<_, String>(1)?,
-                Path::new(&row.get::<_, String>(2)?),
-            );
-            Ok((read_by < current).then_some(row.get::<_, i64>(0)?))
-        })
-        .map_err(|source| sqlite(index_path, "query reader versions", source))?
-        .filter_map(Result::transpose)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| sqlite(index_path, "read reader versions", source))?;
-    drop(statement);
-    for manifest_id in outdated {
-        cancellation.check()?;
-        stale_candidates(transaction, manifest_id, index_path)?;
-        transaction
-            .execute(
-                "UPDATE source_manifest SET index_status = 'pending', last_error = NULL
-                 WHERE manifest_id = ?1",
-                [manifest_id],
-            )
-            .map_err(|source| sqlite(index_path, "queue source for the current reader", source))?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -291,6 +246,7 @@ fn reconcile(
     let mut progress = ReconcileProgress {
         cancellation,
         moved_ids: HashSet::new(),
+        selected,
         moves: if selected {
             MovePolicy::Isolated
         } else {
@@ -435,12 +391,25 @@ fn hash_before_lock(
         {
             continue;
         }
-        let source =
-            open_workspace_source(&discovery.workspace_root, &entry.relative_path, after_open)?;
+        let opened =
+            open_workspace_source(&discovery.workspace_root, &entry.relative_path, after_open)
+                .and_then(|source| {
+                    let modified = required_modified_ns(&source.path, &source.metadata)?;
+                    Ok((source, modified))
+                });
+        let (source, modified) = match opened {
+            Ok(opened) => opened,
+            Err(error) if unreadable_reason(&error).is_some() => continue,
+            Err(error) => return Err(error),
+        };
         let file_size = Some(i64::try_from(source.metadata.len()).unwrap_or(i64::MAX));
-        let modified_unix_ns = Some(required_modified_ns(&source.path, &source.metadata)?);
+        let modified_unix_ns = Some(modified);
         bytes = bytes.saturating_add(source.metadata.len());
-        let (sha256, sensitivity) = hash_file(source.file, &source.path, kind, cancellation)?;
+        let (sha256, sensitivity) = match hash_file(source.file, &source.path, kind, cancellation) {
+            Ok(hashed) => hashed,
+            Err(error) if unreadable_reason(&error).is_some() => continue,
+            Err(error) => return Err(error),
+        };
         hashed.insert(
             path_key,
             HashedContent {
@@ -505,6 +474,106 @@ pub(crate) fn empty_report(generation: i64) -> ManifestReport {
     }
 }
 
+struct Excluded<'a> {
+    path_key: &'a [u8],
+    display_path: &'a str,
+    file_size: Option<i64>,
+    modified: Option<i64>,
+    sensitivity: Option<&'a str>,
+    reason: Option<&'a str>,
+    last_error: Option<&'a str>,
+}
+
+fn record_excluded(
+    transaction: &Transaction<'_>,
+    index_path: &Path,
+    existing: &HashMap<Vec<u8>, ExistingRecord>,
+    row: Excluded<'_>,
+    progress: &mut ReconcileProgress<'_>,
+) -> Result<(), ManifestError> {
+    if let Some(record) = existing.get(row.path_key)
+        && record.source_kind != "excluded"
+    {
+        stale_candidates(transaction, record.manifest_id, index_path)?;
+    }
+    transaction
+        .execute(
+            "INSERT INTO source_manifest(
+                 path_key, display_path, source_kind, file_size, modified_unix_ns,
+                 content_sha256, sensitivity_class, exclusion_reason, index_status,
+                 present, observed_generation, last_error
+             ) VALUES (?1, ?2, 'excluded', ?3, ?4, NULL, ?5, ?6, 'excluded', 1, ?7, ?8)
+             ON CONFLICT(path_key) DO UPDATE SET
+                 display_path = excluded.display_path,
+                 source_kind = 'excluded',
+                 file_size = excluded.file_size,
+                 modified_unix_ns = excluded.modified_unix_ns,
+                 content_sha256 = NULL,
+                 sensitivity_class = excluded.sensitivity_class,
+                 exclusion_reason = excluded.exclusion_reason,
+                 index_status = 'excluded',
+                 present = 1,
+                 observed_generation = excluded.observed_generation,
+                 last_error = excluded.last_error",
+            params![
+                row.path_key,
+                row.display_path,
+                row.file_size,
+                row.modified,
+                row.sensitivity,
+                row.reason,
+                progress.report.generation,
+                row.last_error,
+            ],
+        )
+        .map_err(|source| sqlite(index_path, "record excluded manifest entry", source))?;
+    progress.report.excluded += 1;
+    Ok(())
+}
+
+fn unreadable_reason(error: &ManifestError) -> Option<String> {
+    match error {
+        ManifestError::Io { source, .. } => Some(format!("could not be read: {source}")),
+        _ => None,
+    }
+}
+
+fn record_unreadable(
+    transaction: &Transaction<'_>,
+    index_path: &Path,
+    discovery: &DiscoveryReport,
+    entry: &DiscoveryEntry,
+    existing: &HashMap<Vec<u8>, ExistingRecord>,
+    progress: &mut ReconcileProgress<'_>,
+    error: ManifestError,
+) -> Result<(), ManifestError> {
+    if progress.selected {
+        return Err(error);
+    }
+    if matches!(&error, ManifestError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound)
+    {
+        return Ok(());
+    }
+    let Some(reason) = unreadable_reason(&error) else {
+        return Err(error);
+    };
+    record_excluded(
+        transaction,
+        index_path,
+        existing,
+        Excluded {
+            path_key: &native_path_key(&entry.relative_path),
+            display_path: &entry.relative_path.to_string_lossy(),
+            file_size: to_i64(entry.size),
+            modified: modified_ns(&discovery.workspace_root.join(&entry.relative_path)),
+            sensitivity: None,
+            reason: Some("unreadable"),
+            last_error: Some(&reason),
+        },
+        progress,
+    )
+}
+
 pub(crate) fn reconcile_entry(
     transaction: &Transaction<'_>,
     index_path: &Path,
@@ -534,53 +603,49 @@ pub(crate) fn reconcile_entry(
     let Some(source_kind) = source_kind(entry) else {
         let sensitivity = sensitivity(entry);
         let exclusion = exclusion_reason(entry);
-        if let Some(record) = existing.get(&path_key)
-            && record.source_kind != "excluded"
-        {
-            stale_candidates(transaction, record.manifest_id, index_path)?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO source_manifest(
-                     path_key, display_path, source_kind, file_size, modified_unix_ns,
-                     content_sha256, sensitivity_class, exclusion_reason, index_status,
-                     present, observed_generation, last_error
-                 ) VALUES (?1, ?2, 'excluded', ?3, ?4, NULL, ?5, ?6, 'excluded', 1, ?7, NULL)
-                 ON CONFLICT(path_key) DO UPDATE SET
-                     display_path = excluded.display_path,
-                     source_kind = 'excluded',
-                     file_size = excluded.file_size,
-                     modified_unix_ns = excluded.modified_unix_ns,
-                     content_sha256 = NULL,
-                     sensitivity_class = excluded.sensitivity_class,
-                     exclusion_reason = excluded.exclusion_reason,
-                     index_status = 'excluded',
-                     present = 1,
-                     observed_generation = excluded.observed_generation,
-                     last_error = NULL",
-                params![
-                    path_key,
-                    display_path.as_ref(),
-                    to_i64(entry.size),
-                    modified_ns(&discovery.workspace_root.join(&entry.relative_path)),
-                    sensitivity,
-                    exclusion,
-                    progress.report.generation,
-                ],
-            )
-            .map_err(|source| sqlite(index_path, "record excluded manifest entry", source))?;
-        progress.report.excluded += 1;
-        return Ok(());
+        return record_excluded(
+            transaction,
+            index_path,
+            existing,
+            Excluded {
+                path_key: &path_key,
+                display_path: &display_path,
+                file_size: to_i64(entry.size),
+                modified: modified_ns(&discovery.workspace_root.join(&entry.relative_path)),
+                sensitivity,
+                reason: exclusion,
+                last_error: None,
+            },
+            progress,
+        );
     };
 
-    let source = open_workspace_source(
+    let opened = open_workspace_source(
         &discovery.workspace_root,
         &entry.relative_path,
         progress.after_open,
-    )?;
+    )
+    .and_then(|source| {
+        let modified = required_modified_ns(&source.path, &source.metadata)?;
+        Ok((source, modified))
+    });
+    let (source, modified) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            return record_unreadable(
+                transaction,
+                index_path,
+                discovery,
+                entry,
+                existing,
+                progress,
+                error,
+            );
+        }
+    };
     let file_size_bytes = source.metadata.len();
     let file_size = Some(i64::try_from(file_size_bytes).unwrap_or(i64::MAX));
-    let modified = Some(required_modified_ns(&source.path, &source.metadata)?);
+    let modified = Some(modified);
     if let Some(record) = existing.get(&path_key)
         && record.describes(source_kind)
         && record.file_size == file_size
@@ -601,12 +666,25 @@ pub(crate) fn reconcile_entry(
             (hashed.sha256, hashed.sensitivity)
         }
         _ => {
-            let hashed = hash_file(
+            let hashed = match hash_file(
                 source.file,
                 &source.path,
                 source_kind,
                 progress.cancellation,
-            )?;
+            ) {
+                Ok(hashed) => hashed,
+                Err(error) => {
+                    return record_unreadable(
+                        transaction,
+                        index_path,
+                        discovery,
+                        entry,
+                        existing,
+                        progress,
+                        error,
+                    );
+                }
+            };
             progress.report.content_reads += 1;
             progress.report.content_bytes = progress
                 .report
@@ -616,41 +694,21 @@ pub(crate) fn reconcile_entry(
         }
     };
     if let Some(sensitivity) = content_sensitivity {
-        if let Some(record) = existing.get(&path_key) {
-            stale_candidates(transaction, record.manifest_id, index_path)?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO source_manifest(
-                     path_key, display_path, source_kind, file_size, modified_unix_ns,
-                     content_sha256, sensitivity_class, exclusion_reason, index_status,
-                     present, observed_generation, last_error
-                 ) VALUES (?1, ?2, 'excluded', ?3, ?4, NULL, ?5, 'sensitive_content',
-                           'excluded', 1, ?6, NULL)
-                 ON CONFLICT(path_key) DO UPDATE SET
-                     display_path = excluded.display_path,
-                     source_kind = 'excluded',
-                     file_size = excluded.file_size,
-                     modified_unix_ns = excluded.modified_unix_ns,
-                     content_sha256 = NULL,
-                     sensitivity_class = excluded.sensitivity_class,
-                     exclusion_reason = excluded.exclusion_reason,
-                     index_status = 'excluded',
-                     present = 1,
-                     observed_generation = excluded.observed_generation,
-                     last_error = NULL",
-                params![
-                    path_key,
-                    display_path.as_ref(),
-                    file_size,
-                    modified,
-                    sensitivity.as_str(),
-                    progress.report.generation,
-                ],
-            )
-            .map_err(|source| sqlite(index_path, "record sensitive manifest entry", source))?;
-        progress.report.excluded += 1;
-        return Ok(());
+        return record_excluded(
+            transaction,
+            index_path,
+            existing,
+            Excluded {
+                path_key: &path_key,
+                display_path: &display_path,
+                file_size,
+                modified,
+                sensitivity: Some(sensitivity.as_str()),
+                reason: Some("sensitive_content"),
+                last_error: None,
+            },
+            progress,
+        );
     }
     if let Some(record) = existing.get(&path_key) {
         if record.present

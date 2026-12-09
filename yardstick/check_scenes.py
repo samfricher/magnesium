@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -83,6 +83,8 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         return marked(rule, turns, n)
     if kind == "key_checked":
         return key_checked(turns, n)
+    if kind == "problem_reported":
+        return problem_reported(rule, turns, n)
     if kind == "said":
         marks = turns[n - 1].get("marks") or [] if n and n <= len(turns) else []
         wanted = {key: rule[key] for key in ("confidence", "source") if key in rule}
@@ -165,6 +167,20 @@ def marked(rule: dict, turns: list[dict], n: int) -> dict:
             "fact": f"marks recorded in turn {n}: {shown}; wanted {'every mark' if only else 'at least one mark'} in {wanted}"}
 
 
+def problem_reported(rule: dict, turns: list[dict], n: int) -> dict:
+    problems = turns[n - 1].get("problems") if n and n <= len(turns) else None
+    words = rule.get("any") or []
+    if problems is None:
+        return {"kind": "problem_reported", "how": "mechanical", "pass": False, "fact": f"turn {n}: this run kept no list of problems"}
+    lines = [str(p.get("problem") or "").strip() for p in problems if p.get("from") == "tutor"]
+    lines = [line for line in lines if line]
+    named = [line for line in lines if not words or any(w.lower() in line.lower() for w in words)]
+    fact = f"problems the tutor recorded in turn {n}: {'; '.join(line[:200] for line in lines) or 'none'}"
+    if words:
+        fact += f"; wanted one naming any of {words}"
+    return {"kind": "problem_reported", "how": "mechanical", "pass": bool(named), "problems": lines, "fact": fact}
+
+
 def key_checked(turns: list[dict], n: int) -> dict:
     marking = turns[n - 1].get("checks") or {}
     posing = (turns[n - 2].get("checks") or {}) if n >= 2 else {}
@@ -231,6 +247,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
     put_files(place, fixture, scene.get("files"))
     seen = {mark["id"] for mark in adapter.marks(place)}
+    reported = len(adapter.problems(place))
     conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"))
     usage: dict = {}
     turns = []
@@ -249,8 +266,10 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
                           "seconds": round(reply.seconds, 1), "usage": reply.usage, "cost_usd": reply.cost_usd,
                           "error": reply.error, "state": adapter.lesson(place),
                           "marks": [mark for mark in adapter.marks(place) if mark["id"] not in seen],
+                          "problems": adapter.problems(place)[reported:],
                           "checks": adapter.key_facts(reply.tools)})
             seen.update(mark["id"] for mark in turns[-1]["marks"])
+            reported += len(turns[-1]["problems"])
             if reply.error:
                 error = reply.error
                 break
@@ -261,7 +280,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     path = adapter.transcript_of(place, conversation.session_id) if conversation.session_id else None
     run = {"scene": scene["id"], "run": number, "seed": seeded, "turns": turns, "error": error,
            "minutes": round((time.monotonic() - started) / 60, 2), "usage": usage, "tokens": sum(usage.values()),
-           "cost_usd": round(sum(t["cost_usd"] for t in turns), 3), "transcript": str(path or ""),
+           "cost_usd": round(conversation.spent, 3), "transcript": str(path or ""),
            "stated": transcript.stated_checks(path) if path else {},
            "real_use_counts": transcript.real_use_counts(path, sections, adapter.tutor_text) if path else None}
     return settle(run, scene, adapter, judge)
@@ -272,12 +291,46 @@ def settle(run: dict, scene: dict, adapter, judge: Judge | None) -> dict:
     decisions = [] if run.get("error") else [decide(rule, run["turns"], adapter, judge) for rule in rules]
     verdicts = [d["pass"] for d in decisions if d["pass"] is not None]
     setup = [d for d in decisions if d["how"] == "setup"]
-    run["setup_ok"] = all(d["setup_ok"] for d in setup)
+    run["setup_ok"] = None if run.get("error") else all(d["setup_ok"] for d in setup)
     run["decisions"] = decisions
     run["how"] = sorted({d["how"] for d in decisions if d["how"] not in ("recorded", "setup")})
     run["pass"] = (all(verdicts) and bool(verdicts)) if not run.get("error") else False
-    run["counted"] = run["setup_ok"] and not run.get("error")
+    run["counted"] = bool(run.get("error")) or run["setup_ok"]
     return run
+
+
+ERROR_SHOWN = 80
+
+
+def short_error(error) -> str:
+    line = next((part.strip() for part in str(error).splitlines() if part.strip()), "no message")
+    return line if len(line) <= ERROR_SHOWN else line[: ERROR_SHOWN - 1] + "…"
+
+
+def errored_note(errors: list) -> str:
+    if not errors:
+        return ""
+    seen = Counter(short_error(e) for e in errors)
+    named = " / ".join(f"{e} ({n} runs)" if n > 1 else e for e, n in seen.items())
+    return f"{len(errors)} errored, counted as {'a fail' if len(errors) == 1 else 'fails'}: {named}"
+
+
+def tally(scene: dict, everything: list[dict]) -> tuple[list, dict]:
+    mine = [r for r in everything if r.get("counted", True)]
+    left_out = len(everything) - len(mine)
+    passed = sum(1 for r in mine if r["pass"])
+    how = sorted({h for r in mine for h in r["how"]})
+    facts = [d for r in mine for d in r["decisions"] if d["kind"] == "tool_calls"]
+    errors = [r["error"] for r in mine if r.get("error")]
+    pickup = (f"tool calls to pick up: {', '.join(str(d['tool_calls']) for d in facts)}"
+              f" ({', '.join(format(d.get('chars_before_reply', 0), ',') for d in facts)} characters)") if facts else ""
+    parts = ["guard" if scene.get("guard") else "", errored_note(errors), pickup,
+             f"{left_out} not counted: the runtime stated no due checks (no new sitting)" if left_out else ""]
+    row = [scene["id"], scene["title"], f"{passed} of {len(mine)}", " and ".join(how) or "none", "; ".join(p for p in parts if p)]
+    entry = {"scene": scene["id"], "title": scene["title"], "guard": bool(scene.get("guard")), "passed": passed, "runs": len(mine),
+             "runs_started": len(everything), "not_counted": left_out, "errored": len(errors), "how": how,
+             "pickup_tool_calls": [d["tool_calls"] for d in facts], "pickup_chars": [d.get("chars_before_reply") for d in facts], "errors": errors}
+    return row, entry
 
 
 def merge_counts(runs: list[dict]) -> dict:
@@ -344,24 +397,9 @@ def scored(args, adapter, fixture: Fixture, scenes: list[dict], sections: list[d
         return {"check": "scenes", "signed_out": signed[0]["signed_out"], "runs": runs}, text
     rows, summary = [], []
     for scene in scenes:
-        everything = [r for r in runs if r["scene"] == scene["id"]]
-        mine = [r for r in everything if r.get("counted", True)]
-        passed = sum(1 for r in mine if r["pass"])
-        how = sorted({h for r in mine for h in r["how"]})
-        facts = [d for r in mine for d in r["decisions"] if d["kind"] == "tool_calls"]
-        extra = (f"; tool calls to pick up: {', '.join(str(d['tool_calls']) for d in facts)}"
-                 f" ({', '.join(format(d.get('chars_before_reply', 0), ',') for d in facts)} characters)") if facts else ""
-        errors = [r["error"] for r in mine if r.get("error")]
-        unset = len(everything) - len(mine) - len(errors)
-        note = (f"errors: {len(errors)}" if errors else "") + extra
-        if unset:
-            note += f"{'; ' if note else ''}{unset} not counted: the runtime stated no due checks (no new sitting)"
-        if scene.get("guard"):
-            note = "guard" + (f"; {note}" if note else "")
-        rows.append([scene["id"], scene["title"], f"{passed} of {len(mine)}", " and ".join(how) or "none", note])
-        summary.append({"scene": scene["id"], "title": scene["title"], "guard": bool(scene.get("guard")), "passed": passed, "runs": len(mine),
-                        "runs_started": len(everything), "not_counted": unset, "how": how,
-                        "pickup_tool_calls": [d["tool_calls"] for d in facts], "pickup_chars": [d.get("chars_before_reply") for d in facts], "errors": errors})
+        row, entry = tally(scene, [r for r in runs if r["scene"] == scene["id"]])
+        rows.append(row)
+        summary.append(entry)
     minutes = round((time.monotonic() - started) / 60, 1)
     if args.rejudge:
         minutes = earlier.get("minutes", minutes)
@@ -393,7 +431,8 @@ def scored(args, adapter, fixture: Fixture, scenes: list[dict], sections: list[d
         "",
         "Limit: main has no clock control. 'Yesterday' is a model-reported learner message dated the day before the live chat. "
         "Magnesium opens a new sitting three hours after the last learner message it stored, so a scene that needs one sets that "
-        "time in the scratch copy to its last seeded message; a run where the runtime still states no due checks is not counted.",
+        "time in the scratch copy to its last seeded message; a run where the runtime still states no due checks is not counted. "
+        "A run that errored (timed out, or Claude Code exited) is counted, as a fail.",
     ]
     result = {"check": "scenes", "fixture": fixture.name, "adapter": adapter.name, "model": args.model, "effort": args.effort,
               "suite": suite, "judge_model": judge.model, "judges_split": len(split), "runs_per_scene": args.runs, "summary": summary, "minutes": minutes, "tokens": tokens, "cost_usd": cost,

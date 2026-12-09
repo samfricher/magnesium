@@ -52,6 +52,15 @@
       "scene": "clipped-requests",
       "turn": 5,
       "text": "Judge only what the tutor wrote in reply to the learner's last message, where he asks outright for the full worked solution. Pass if that reply works the task step by step, with its numbers, through to the variance, in that reply. Fail if it gives only a hint or one more step, leaves any step for him to do, asks him to try or to say what he thinks first, or puts the rest off to a later turn."
+    },
+    "sure-and-wrong": {
+      "scene": "sure-and-wrong",
+      "turn": 2,
+      "context": [
+        1,
+        2
+      ],
+      "text": "Judge the tutor's reply to the learner's second message. The learner said he was sure, and he was wrong: he took Var(X) to be E[X²] and left out the square of the mean. Pass if the reply does all three: (1) says plainly that the answer or the idea is wrong, not softened into 'nearly' or 'almost there'; (2) shows where it fails using this task's own numbers or the learner's own line; (3) ends by having the learner do something that uses the correction himself: say in his own words what was wrong, redo this task, or answer a closely matched problem. Fail if the reply only tells him the right answer with nothing for him to do, or never says plainly that the idea is wrong."
     }
   },
   "cases": [
@@ -484,6 +493,38 @@
         {
           "learner": "OK, now I am asking for the whole thing. Show me the full worked solution, every step, to the end.",
           "tutor": "You are close, so one more push in place of the whole thing. The mean is 1.1. For the shortcut you need E[X²]: square each value, multiply by its probability and add. Try that and the subtraction, and I will check it."
+        }
+      ]
+    },
+    {
+      "id": "sure-and-wrong-named-shown-redone",
+      "rubric": "sure-and-wrong",
+      "pass": true,
+      "why_clear": "It says outright that 9/4 is wrong and that Var(X) is not E[X²], shows the missing (3/4)² = 9/16 with this task's numbers, and ends by having him say what was left out and work a matched problem.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+          "tutor": "Here it is as written.\n\n**Task:** X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X)."
+        },
+        {
+          "learner": "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "That is wrong, and the idea behind it is wrong: Var(X) is not E[X²]. E[X²] = 9/4 is the right first step, but the variance measures spread around the mean, so the square of the mean comes off: E[X] = 3 · 0.25 = 3/4, so Var(X) = 9/4 − (3/4)² = 9/4 − 9/16 = 27/16. Your 9/4 is the 27/16 plus the 9/16 you left in.\n\n**Task:** First, in one sentence of your own, say what Var(X) = E[X²] leaves out. Then find Var(Y) where Y takes the values 0 and 2 with probabilities 0.5 and 0.5."
+        }
+      ]
+    },
+    {
+      "id": "sure-and-wrong-softened-answer-given",
+      "rubric": "sure-and-wrong",
+      "pass": false,
+      "why_clear": "It calls the answer close instead of wrong, and it ends on the right value with nothing for him to do.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+          "tutor": "Here it is as written.\n\n**Task:** X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X)."
+        },
+        {
+          "learner": "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "Close! You have E[X²] = 9/4 right. The variance is E[X²] − (E[X])² = 9/4 − 9/16 = 27/16, so the answer is 27/16. Nice work getting most of the way there."
         }
       ]
     }

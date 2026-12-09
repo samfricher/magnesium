@@ -8,8 +8,7 @@ use super::turn;
 use crate::course_map::RecordView;
 
 fn answer(item: &str, mark: &str, more: Value) -> Value {
-    let mut part =
-        json!({"items": [{"item": item, "mark": mark}], "help": "none", "posed": "as_source"});
+    let mut part = json!({"items": [{"item": item, "mark": mark}], "help": "none", "source": "closed", "posed": "as_source"});
     for (key, value) in more.as_object().into_iter().flatten() {
         if key == "error" {
             part["items"][0]["error"] = value.clone();

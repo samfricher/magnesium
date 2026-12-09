@@ -1,5 +1,5 @@
 use crate::support::mcp::McpClient;
-use crate::support::{TestEnvironment, run_hook, run_hook_off, v2};
+use crate::support::{TestEnvironment, run_hook, run_hook_in_window, run_hook_off, v2};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -94,6 +94,16 @@ fn an_off_session_prints_nothing_keeps_nothing_and_answers_tools_in_one_line() {
             json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"g"}}),
         ),
         (4, "search_sources", json!({"query":"intervals"})),
+        (
+            5,
+            "turn",
+            json!({"message":"talk","learner_text":"hello","problem":"sources returned nothing for week4.pdf"}),
+        ),
+        (
+            6,
+            "course_map",
+            json!({"action":"inventory","problem":"a scanned page could not be read"}),
+        ),
     ] {
         let response = client.request(id, "tools/call", json!({"name":tool,"arguments":arguments}));
         assert_eq!(response["result"]["isError"], true, "{response}");
@@ -231,4 +241,223 @@ fn an_open_lesson_in_a_session_that_is_off_keeps_nothing() {
         .unwrap();
     assert_eq!(private, 0);
     assert_eq!(learner_events(&e), 1);
+}
+
+fn in_the_record(e: &TestEnvironment, session: &str) -> bool {
+    let path = control(e).join("record.sqlite");
+    path.exists()
+        && rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)",
+                [format!("claude:magnesium-h1:claude:{session}")],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+}
+
+#[test]
+fn a_lesson_begun_before_the_record_moves_to_turn_when_the_window_resumes_it() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::start(&e, "claude", "before");
+    v2::start(&e, "claude", "quiet");
+    assert!(!in_the_record(&e, "before"));
+
+    let resumed = v2::context(&run_hook_in_window(
+        &e,
+        "session-start",
+        session_start("before", "resume", &e),
+    ));
+    assert!(
+        resumed.contains("A lesson is active: call turn once for each learner message"),
+        "{resumed}"
+    );
+    assert!(resumed.contains(r#"stage:"lesson""#), "{resumed}");
+    assert!(!resumed.contains("learning_step"), "{resumed}");
+    assert!(!resumed.contains("INSTRUCTIONS.md"), "{resumed}");
+    assert!(in_the_record(&e, "before"));
+
+    let next = v2::context(&run_hook_in_window(
+        &e,
+        "user-prompt-submit",
+        prompt("before", "p-1", "is it the sample mean?", &e),
+    ));
+    assert!(
+        next.contains("A lesson is active: call turn once for this learner message"),
+        "{next}"
+    );
+    assert!(!next.contains("learning_step"), "{next}");
+    let turned = v2::tool(&e, "claude", "before", "turn", json!({"message": "talk"}));
+    assert!(turned["turn"].is_string(), "{turned}");
+
+    run_hook_in_window(
+        &e,
+        "user-prompt-submit",
+        prompt("fresh", "p-1", "hello", &e),
+    );
+    assert!(!in_the_record(&e, "fresh"));
+
+    let before = files(&control(&e));
+    assert_eq!(
+        printed(&run_hook_off(
+            &e,
+            "user-prompt-submit",
+            prompt("quiet", "p-1", "PRIVATE_OFF_PROMPT", &e)
+        )),
+        ""
+    );
+    assert_eq!(
+        printed(&run_hook_off(
+            &e,
+            "session-start",
+            session_start("quiet", "resume", &e)
+        )),
+        ""
+    );
+    assert_eq!(
+        files(&control(&e)),
+        before,
+        "an off session wrote in .magnesium"
+    );
+    assert!(!in_the_record(&e, "quiet"));
+}
+
+fn turned_on_by_typing(e: &TestEnvironment, session: &str) -> PathBuf {
+    let on = printed(&run_hook_off(
+        e,
+        "user-prompt-submit",
+        prompt(session, "p-1", "/magnesium:learn teach me week 3", e),
+    ));
+    assert!(on.contains("A lesson is active: call turn"), "{on}");
+    let markers: Vec<PathBuf> = std::fs::read_dir(control(e).join("on-sessions"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(markers.len(), 1, "{markers:?}");
+    markers[0].clone()
+}
+
+fn not_on(e: &TestEnvironment, session: &str) {
+    for (event, input) in [
+        (
+            "user-prompt-submit",
+            prompt(session, "p-2", "PRIVATE_LINKED_PROMPT", e),
+        ),
+        ("stop", stop(session, "p-2", e)),
+        ("session-start", session_start(session, "resume", e)),
+    ] {
+        assert_eq!(printed(&run_hook_off(e, event, input)), "", "{event}");
+    }
+    let mut client = off_client(e, session);
+    let response = client.request(
+        2,
+        "tools/call",
+        json!({"name":"context","arguments":{"schema":"learner-model/v2","action":"status"}}),
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_eq!(response["result"]["content"][0]["text"], OFF_LINE);
+    let response = client.request(
+        3,
+        "tools/call",
+        json!({"name":"turn","arguments":{"message":"PRIVATE_LINKED_TURN"}}),
+    );
+    assert_eq!(response["result"]["isError"], true, "{response}");
+    assert_eq!(response["result"]["content"][0]["text"], OFF_LINE);
+    client.close_cleanly();
+    let private: i64 = rusqlite::Connection::open(control(e).join("state.sqlite"))
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM learning_events WHERE text LIKE '%PRIVATE_LINKED%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(private, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_on_sessions_folder_linked_from_outside_the_study_folder_does_not_turn_a_session_on() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    turned_on_by_typing(&e, "linked");
+    let outside = e.root.join("outside-on-sessions");
+    std::fs::rename(control(&e).join("on-sessions"), &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, control(&e).join("on-sessions")).unwrap();
+    let outside_before = files(&outside);
+    let events = learner_events(&e);
+
+    not_on(&e, "linked");
+
+    assert_eq!(files(&outside), outside_before, "written through the link");
+    assert_eq!(learner_events(&e), events);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_on_marker_that_is_a_link_does_not_turn_a_session_on() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let marker = turned_on_by_typing(&e, "linked");
+    let outside = e.root.join("outside-marker.on");
+    std::fs::rename(&marker, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &marker).unwrap();
+    let events = learner_events(&e);
+
+    not_on(&e, "linked");
+
+    assert_eq!(learner_events(&e), events);
+    assert!(
+        std::fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_study_command_typed_while_on_sessions_is_linked_outside_makes_no_marker_there() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let outside = e.root.join("outside-on-sessions");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::create_dir_all(control(&e)).unwrap();
+    std::os::unix::fs::symlink(&outside, control(&e).join("on-sessions")).unwrap();
+
+    assert_eq!(
+        printed(&run_hook_off(
+            &e,
+            "user-prompt-submit",
+            prompt(
+                "linked",
+                "p-1",
+                "/magnesium:learn PRIVATE_LINKED_COMMAND",
+                &e
+            )
+        )),
+        ""
+    );
+
+    assert_eq!(files(&outside), vec![], "a marker was made outside");
+    assert_eq!(learner_events(&e), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_on_marker_and_its_folder_are_private_to_the_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let marker = turned_on_by_typing(&e, "private");
+    let mode = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode(&control(&e).join("on-sessions")), 0o700);
+    assert_eq!(mode(&marker) & 0o077, 0, "{:o}", mode(&marker));
 }

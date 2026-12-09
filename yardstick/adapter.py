@@ -575,6 +575,20 @@ class Today:
         return [{"id": a.get("attempt_id"), "item": a.get("item") or a.get("label"), "mark": a.get("mark"), "help": a.get("help"),
                  "error": a.get("error"), "confidence": a.get("confidence"), "source": a.get("source")} for a in self.attempts(place)]
 
+    def problems(self, place: Place) -> list[dict]:
+        path = place.folder / ".magnesium" / "problems.jsonl"
+        if not path.is_file():
+            return []
+        found = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                found.append(value)
+        return found
+
     def posed_check(self, reply: str, state: dict | None = None) -> bool:
         return re.search(r"quick check \d+(?!\d)", reply.lower()) is not None
 
@@ -655,7 +669,8 @@ def item_of(label: str) -> str:
 def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
     attempt = step.get("attempt")
     if attempt:
-        answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none")}
+        answer = {"items": [{"item": item_of(attempt["label"]), "mark": MARKS[attempt["first_try"]]}], "help": attempt.get("help", "none"),
+                  "source": attempt.get("source", "closed")}
         if attempt.get("confidence"):
             answer["confidence"] = attempt["confidence"]
         request = {"message": "answer", "answers": [answer]}
@@ -668,6 +683,7 @@ def turn_request(step: dict, following: dict | None, n: int, goal: str) -> dict:
         reply["explained"] = [item_of(label) for label in step["explains"]]
     if step.get("task"):
         label = ((following or {}).get("attempt") or {}).get("label") or goal
+        reply.setdefault("explained", [])
         reply["task"] = {"ref": f"t{n}", "items": [item_of(label)], "posed": step.get("posed", "as_source")}
     if reply:
         request["reply"] = reply

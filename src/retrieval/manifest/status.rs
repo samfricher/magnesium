@@ -6,6 +6,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use super::schema::open_index;
 use super::{ExistingRecord, ManifestCoverage, ManifestError, sqlite};
 use crate::retrieval::OperationCancellation;
+use crate::retrieval::chunking::read_by_an_older_reader;
 use crate::workspace::{decode_native_path, native_path_key};
 
 pub(crate) fn source_status_and_size(
@@ -124,7 +125,8 @@ pub(crate) fn indexing_progress(
         }
     }
     drop(rows);
-    let (scanned, scan_cursor) = snapshot
+    drop(statement);
+    let (scanned, scan_cursor): (bool, Option<String>) = snapshot
         .query_row(
             "SELECT
                  (SELECT generation > 0 FROM source_index_metadata WHERE singleton = 1),
@@ -133,11 +135,56 @@ pub(crate) fn indexing_progress(
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|source| sqlite(index_path, "read scan progress", source))?;
+    if pending.is_empty() && scanned && scan_cursor.is_none() {
+        pending = read_by_older_readers(&snapshot, index_path, maximum, &wanted)?;
+    }
     Ok(IndexingProgress {
         pending,
         scanned,
         scan_cursor,
     })
+}
+
+fn read_by_older_readers(
+    snapshot: &rusqlite::Connection,
+    index_path: &Path,
+    maximum: usize,
+    wanted: &impl Fn(&PendingSource) -> bool,
+) -> Result<Vec<PendingSource>, ManifestError> {
+    let read = |source| sqlite(index_path, "read a file an older reader read", source);
+    let mut statement = snapshot
+        .prepare(
+            "SELECT path_key, file_size, modified_unix_ns, source_kind, display_path,
+                    CASE WHEN reader_content_sha256 IS content_sha256 THEN reader_version END
+             FROM source_manifest
+             WHERE present = 1 AND source_kind IN ('text', 'pdf')
+               AND index_status IN ('indexed', 'failed')
+             ORDER BY display_path COLLATE BINARY, manifest_id",
+        )
+        .map_err(read)?;
+    let mut rows = statement.query([]).map_err(read)?;
+    let mut outdated = Vec::new();
+    while outdated.len() < maximum
+        && let Some(row) = rows.next().map_err(read)?
+    {
+        if !read_by_an_older_reader(
+            row.get(5).map_err(read)?,
+            &row.get::<_, String>(3).map_err(read)?,
+            Path::new(&row.get::<_, String>(4).map_err(read)?),
+        ) {
+            continue;
+        }
+        let source = PendingSource {
+            path: decode_native_path(&row.get::<_, Vec<u8>>(0).map_err(read)?)
+                .map_err(ManifestError::Invalid)?,
+            file_size: row.get(1).map_err(read)?,
+            modified_unix_ns: row.get(2).map_err(read)?,
+        };
+        if wanted(&source) {
+            outdated.push(source);
+        }
+    }
+    Ok(outdated)
 }
 
 pub(crate) fn current_generation(index_path: &Path) -> Result<i64, ManifestError> {

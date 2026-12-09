@@ -8,8 +8,7 @@
           {
             "type": "command",
             "command": "magnesium _internal hook session-start --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 2,
-            "additionalContextLimit": 4096
+            "timeout": 2
           }
         ]
       }
@@ -20,8 +19,7 @@
           {
             "type": "command",
             "command": "magnesium _internal hook user-prompt-submit --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 2,
-            "additionalContextLimit": 512
+            "timeout": 2
           }
         ]
       }

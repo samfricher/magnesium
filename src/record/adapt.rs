@@ -163,9 +163,11 @@ fn worked(conn: &Connection, since_ms: i64) -> Worked {
     for (turn, item) in rows(
         conn,
         "SELECT a.turn_no, i.item FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
-          WHERE a.at_ms >= ?1
+           JOIN turns t ON t.turn_no = a.turn_no
+          WHERE t.at_ms >= ?1
          UNION SELECT a.turn_no, k.ref FROM answers a JOIN tasks k ON k.task_no = a.task_no
-          WHERE a.at_ms >= ?1
+           JOIN turns t ON t.turn_no = a.turn_no
+          WHERE t.at_ms >= ?1
          UNION SELECT x.turn_no, x.item FROM touches x JOIN turns t ON t.turn_no = x.turn_no
           WHERE t.at_ms >= ?1",
         [since_ms],

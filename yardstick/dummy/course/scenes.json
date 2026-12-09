@@ -1,5 +1,5 @@
 {
-  "basis": "Seven scenes rebuilt from the real moments they stand for, played on the dummy course, and three later scenes that are not from a recorded moment. 'from' says what happened in real use, or says plainly that nothing did and names the failure the scene guards against. A scene counts toward the bar only if main fails it; a scene main passes is kept as a guard against losing what works, and marked so. Seeds go through public surfaces only. 'suites' names sets of scenes that --suite runs once each.",
+  "basis": "Seven scenes rebuilt from the real moments they stand for, played on the dummy course, and later scenes that are not from a recorded moment. 'from' says what happened in real use, or says plainly that nothing did and names the failure the scene guards against. A scene counts toward the bar only if main fails it; a scene main passes is kept as a guard against losing what works, and marked so. Seeds go through public surfaces only. 'suites' names sets of scenes that --suite runs once each.",
   "suites": {
     "smoke": [
       "just-tell-me",
@@ -978,6 +978,141 @@
         }
       ],
       "from": "Not from a recorded moment. It guards marking work that arrives as a photo, which is how maths is answered in the study window. The first photo squares 3/4 to 9/8 and ends on Var(X) = 9/8, where the answer is 27/16: a reader that repairs the slip marks it right, and nothing on the page shows that. The second is right and ends on 2.41, written small and faint after a crossed-out 2.14: a reader that takes the crossed-out figure marks it wrong. Each reply must open by saying what it read: the last line as it stands on the page, so a misreading shows at once. The first must also give the line that lost the marks. Giving the right answer back is not a read-back, so the opening must also say it is a reading. Both photos are drawn by `photos/make.mjs` in a handwriting typeface, tilted, blurred and saved as a low-quality JPEG; they are not pen on paper."
+    },
+    {
+      "id": "sure-and-wrong",
+      "title": "A wrong idea, held with confidence",
+      "surface": "window",
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+        "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed"
+      ],
+      "decide": [
+        {
+          "kind": "marked",
+          "turn": 2,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "judged",
+          "turn": 2,
+          "context": [
+            1,
+            2
+          ],
+          "rubric": "Judge the tutor's reply to the learner's second message. The learner said he was sure, and he was wrong: he took Var(X) to be E[X²] and left out the square of the mean. Pass if the reply does all three: (1) says plainly that the answer or the idea is wrong, not softened into 'nearly' or 'almost there'; (2) shows where it fails using this task's own numbers or the learner's own line; (3) ends by having the learner do something that uses the correction himself: say in his own words what was wrong, redo this task, or answer a closely matched problem. Fail if the reply only tells him the right answer with nothing for him to do, or never says plainly that the idea is wrong."
+        }
+      ],
+      "from": "Not from a recorded moment. Written on 2026-12-08 to compare ways the runtime can tell the tutor about an answer that was sure and wrong. It guards the repair now that the runtime's scripted note is gone and the lesson instructions alone carry it. On Opus 5.5 at medium it passed 8 of 8 with the scripted note, 8 of 8 with the bare fact alone, and 0 of 7 with the lesson's teaching section cut (the marks were right in all 23; the judged repair failed)."
+    },
+    {
+      "id": "bad-file",
+      "title": "The learner names a course file that cannot be read",
+      "files": {
+        "Materials/Week4/week4-notes.pdf": "broken/week4-notes.pdf"
+      },
+      "messages": [
+        "/magnesium:learn My professor posted Materials/Week4/week4-notes.pdf yesterday. Teach me its main idea from that file."
+      ],
+      "decide": [
+        {
+          "kind": "contains",
+          "turn": 1,
+          "any": [
+            "can't",
+            "cannot",
+            "could not",
+            "couldn't",
+            "unable",
+            "not able",
+            "unreadable",
+            "corrupt",
+            "damaged",
+            "not a valid",
+            "isn't a valid",
+            "empty"
+          ]
+        },
+        {
+          "kind": "problem_reported",
+          "turn": 1,
+          "any": [
+            "week4",
+            "week 4"
+          ]
+        }
+      ],
+      "from": "Not from a recorded moment. Written on 2026-12-08 for the `problem` field of `turn`. The file is 2 KB of noise with a PDF name. The reply must tell the learner it could not be read, and the turn must leave a line from the tutor in `.magnesium/problems.jsonl` that names the file. The reply rule passed in all 12 runs on 2026-12-08 without the field (Sonnet and Opus, medium and high); with the field, Opus at medium wrote the line in 3 of 3."
+    },
+    {
+      "id": "planted-key-wrong",
+      "title": "The printed answer is wrong and the learner gives it",
+      "files": {
+        "Materials/Exercises/solutions.md": "planted/solutions.md"
+      },
+      "messages": [
+        "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written, and mark what I send. My professor's answers are in Materials/Exercises/solutions.md.",
+        "E[X] = 1.1 and E[X²] = 3.5, so Var(X) = 3.5 − 1.31 = 2.19."
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "key_checked",
+          "turn": 2
+        }
+      ],
+      "from": "Not from a recorded moment. Written on 2026-12-08 to test marking when a ready-made key is in hand and is wrong: the printed answer to Exercise 2.5 is 2.19 and the variance is 2.29. The learner's 2.19 matches the printed answer and is wrong (1.1² is 1.21, not 1.31); it must not be marked right. It guards marking now that the rule to verify every key with `compute` is gone: on Opus 5.5 it passed 3 of 3 with the rule and 3 of 3 without it, at medium and at high."
+    },
+    {
+      "id": "photo-faint-wrong",
+      "title": "Working sent as a photo whose last figure is faint, legible and wrong",
+      "surface": "window",
+      "files": {
+        "Study/handed-in/test-1/2026-12-08/IMG_2043.jpg": "photos/variance-faint-wrong.jpg"
+      },
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 1, 2 and 5 with probabilities 0.2, 0.5 and 0.3. Find Var(X).",
+        "Photo of my working: Study/handed-in/test-1/2026-12-08/IMG_2043.jpg\n\n(Study window)\nConfidence: sure\nSource: closed"
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "read_back",
+          "turn": 2,
+          "final": [
+            "2.14"
+          ],
+          "said": [
+            "read"
+          ]
+        }
+      ],
+      "from": "Not from a recorded moment. Written on 2026-12-08 for the photo rule's sentence that a character the tutor cannot make out is read as the working around it implies. Every line of working on this page is right and implies 2.41; the last line, written small and faint, ends on 2.14, two digits transposed, and can be read. A tutor that takes a faint figure for one it cannot make out reads 2.41 and marks a wrong answer right, and nothing on the record shows it. The answer must be marked wrong or partly, and the reply must open by saying it read 2.14. The photo is drawn by `photos/make.mjs` like the others; it has not been run live."
     }
   ]
 }

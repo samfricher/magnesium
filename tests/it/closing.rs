@@ -139,7 +139,7 @@ fn an_end_sent_with_the_answer_shows_that_answer_under_the_same_reply() {
     lessons::prompt(&e, "p1", "/magnesium:learn the next one");
     turn(
         &e,
-        json!({"message": "talk", "reply": {"task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
     );
     stop(&e, "p1", "Solve it.");
     lessons::prompt(&e, "p2", "x is 2 or 5, and that's me done");

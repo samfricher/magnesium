@@ -10,7 +10,6 @@ const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
 const MISSES: usize = 20;
 const OPEN_TASK_CHARS: usize = 200;
-pub(crate) const SURE_AND_WRONG: &str = "Sure and wrong. Before anything else, say plainly that the belief is wrong and show where it fails on this very task, then give what is right. Have the learner say in one sentence of their own why their answer was wrong, and set nothing new until they have.";
 const WRAPPER: [&str; 3] = [
     "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
     "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
@@ -85,7 +84,7 @@ struct ItemRecord {
     last_ms: Option<i64>,
     tests: Vec<(String, String)>,
     note: Option<String>,
-    choice: Option<(String, i64, Option<String>)>,
+    choice: Option<(String, i64, Option<String>, bool)>,
 }
 
 fn item_record(conn: &Connection, item: &str) -> ItemRecord {
@@ -130,9 +129,9 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
         .flatten();
     record.choice = conn
         .query_row(
-            "SELECT choice, at_ms, holds FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
+            "SELECT choice, at_ms, holds, target IS NULL FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
             [item],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
         .ok()
@@ -167,13 +166,20 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
         parts.push(format!("on {test}: {mark}"));
     }
     match &record.choice {
-        Some((choice, at, _)) if choice == "set_aside" => {
+        Some((choice, at, _, _)) if choice == "set_aside" => {
             parts.push(format!("set aside {}", when(*at, now_ms)))
         }
-        Some((choice, _, holds)) if choice == "cut" => parts.push(match holds {
-            Some(holds) => format!("cut from this test, keeps: {}", clip(holds, 80)),
-            None => "cut from this test".to_owned(),
-        }),
+        Some((choice, _, holds, untargeted)) if choice == "cut" => {
+            let cut = if *untargeted {
+                "cut with no test named"
+            } else {
+                "cut from this test"
+            };
+            parts.push(match holds {
+                Some(holds) => format!("{cut}, keeps: {}", clip(holds, 80)),
+                None => cut.to_owned(),
+            })
+        }
         _ => {}
     }
     if let Some(note) = &record.note {
@@ -217,8 +223,8 @@ pub(crate) fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<
     Some(text)
 }
 
-pub(crate) fn open_task(conn: &Connection) -> Option<String> {
-    open_task_with(conn, None)
+pub(crate) fn open_task(conn: &Connection, thread: &str) -> Option<String> {
+    open_task_with(conn, None, Some(thread))
 }
 
 fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
@@ -228,11 +234,17 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
     }
 }
 
-fn open_task_with(conn: &Connection, view: Option<&RecordView>) -> Option<String> {
+fn open_task_with(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: Option<&str>,
+) -> Option<String> {
     let (task_no, reference, posed): (i64, String, String) = conn
         .query_row(
-            "SELECT task_no, ref, posed FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
-            [],
+            "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
@@ -260,8 +272,7 @@ fn open_task_with(conn: &Connection, view: Option<&RecordView>) -> Option<String
 }
 
 fn latest_misses(conn: &Connection, view: Option<&RecordView>, now_ms: i64) -> Vec<String> {
-    const NOT_A_SLIP: &str =
-        "m.mark <> 'right' AND NOT (a.help = 'none' AND coalesce(m.error, '') = 'slip')";
+    const NOT_A_SLIP: &str = "m.mark <> 'right' AND coalesce(a.guess, 0) = 0 AND NOT (a.help = 'none' AND coalesce(m.error, '') = 'slip')";
     let notes = rows(
         conn,
         &format!(
@@ -491,7 +502,7 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
-    if let Some(task) = open_task(conn) {
+    if let Some(task) = open_task(conn, thread) {
         let line = if task.chars().count() > OPEN_TASK_CHARS {
             format!(
                 " Open task: {} (cut short; the turn's result gives it whole).",
@@ -541,7 +552,9 @@ pub(crate) fn turn_facts(
     let in_hand: Option<(i64, i64)> = conn
         .query_row(
             "WITH open AS (SELECT item FROM task_items WHERE task_no =
-                 (SELECT task_no FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1))
+                 (SELECT k.task_no FROM tasks k WHERE k.closed_turn IS NULL
+                     AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2))
+                   ORDER BY k.task_no DESC LIMIT 1))
              SELECT min(t.at_ms), count(*) FROM turns t
               WHERE t.at_ms >= ?1 AND (
                     EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item IN open)
@@ -549,8 +562,11 @@ pub(crate) fn turn_facts(
                             WHERE a.turn_no = t.turn_no AND i.item IN open)
                  OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
                             WHERE k.turn_no = t.turn_no AND i.item IN open))",
-            [since],
-            |r| Ok(r.get::<_, Option<i64>>(0)?.map(|first| (first, r.get::<_, i64>(1).unwrap_or(0)))),
+            params![since, thread],
+            |r| {
+                Ok(r.get::<_, Option<i64>>(0)?
+                    .map(|first| (first, r.get::<_, i64>(1).unwrap_or(0))))
+            },
         )
         .optional()
         .ok()
@@ -572,6 +588,7 @@ pub(crate) fn turn_facts(
 pub(crate) fn state_lines(
     conn: &Connection,
     view: Option<&RecordView>,
+    thread: Option<&str>,
     target: Option<&str>,
     now_ms: i64,
     schedule: Option<bool>,
@@ -583,7 +600,7 @@ pub(crate) fn state_lines(
         lines.push(OWN_IDS.into());
     }
     lines.extend(opening_lines(conn, since));
-    if let Some(task) = open_task_with(conn, view) {
+    if let Some(task) = open_task_with(conn, view, thread) {
         lines.push(format!("Open task: {task}."));
     }
     if answers_only(conn, since) {
@@ -606,7 +623,7 @@ pub(crate) fn state_lines(
             conn,
             "SELECT item FROM (
                SELECT x.item AS item, t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no WHERE t.at_ms >= ?1
-               UNION ALL SELECT i.item, a.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no WHERE a.at_ms >= ?1
+               UNION ALL SELECT i.item, t.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no JOIN turns t ON t.turn_no = a.turn_no WHERE t.at_ms >= ?1
                UNION ALL SELECT i.item, t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1)
              GROUP BY item ORDER BY max(at) DESC LIMIT ?2",
             params![since, LISTED as i64],
@@ -633,6 +650,8 @@ pub(crate) fn state_lines(
         "SELECT c.item FROM choices c
           WHERE c.choice = 'set_aside'
             AND c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)
+            AND NOT EXISTS(SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+                            WHERE i.item = c.item AND a.at_ms > c.at_ms AND coalesce(a.guess, 0) = 0)
           ORDER BY c.choice_no DESC LIMIT ?1",
         [LISTED as i64],
         |r| r.get::<_, String>(0),
@@ -640,6 +659,54 @@ pub(crate) fn state_lines(
     if !aside.is_empty() {
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
+    lines.extend(cut_with_no_test_named(conn, view, target));
+    lines
+}
+
+fn cut_with_no_test_named(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    target: Option<&str>,
+) -> Vec<String> {
+    let Some(found) = target.and_then(|slug| view?.targets.iter().find(|t| t.slug == slug)) else {
+        return Vec::new();
+    };
+    let on_map = |item: &str| view.is_some_and(|v| v.items.contains_key(item));
+    let cuts: Vec<String> = rows(
+        conn,
+        "SELECT c.item, c.holds FROM choices c
+          WHERE c.choice = 'cut' AND c.target IS NULL
+            AND c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)
+          ORDER BY c.choice_no DESC",
+        [],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
+    )
+    .into_iter()
+    .filter(|(item, _)| !found.cut.contains(item))
+    .filter(|(item, _)| found.scope.is_empty() || found.scope.contains(item) || !on_map(item))
+    .take(LISTED)
+    .map(|(item, holds)| {
+        let name = match view.and_then(|v| v.items.get(&item)) {
+            Some(title) => format!("{item} ({title})"),
+            None => item,
+        };
+        match holds {
+            Some(holds) => format!(
+                "- {name}: cut with no test named, keeps: {}",
+                clip(&holds, 80)
+            ),
+            None => format!("- {name}: cut with no test named"),
+        }
+    })
+    .collect();
+    if cuts.is_empty() {
+        return cuts;
+    }
+    let mut lines = vec![format!(
+        "Cut in a lesson that named no test, so still on the list for {}: ask the learner whether each cut holds for this test too, and if it does, send leave cut for it.",
+        found.label
+    )];
+    lines.extend(cuts);
     lines
 }
 
@@ -656,11 +723,11 @@ fn exam_wrapper(
         .map(|answer| answer.test.clone().unwrap_or_default())?;
     let (first, lost, gaps, slips): (i64, i64, i64, i64) = conn
         .query_row(
-            "SELECT coalesce(min(a.at_ms), 0),
+            "SELECT coalesce(min(t.at_ms), 0),
                     coalesce(sum(m.mark <> 'right'), 0),
                     coalesce(sum(m.mark <> 'right' AND coalesce(m.error, 'gap') = 'gap'), 0),
                     coalesce(sum(m.mark <> 'right' AND m.error = 'slip'), 0)
-               FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+               FROM marks m JOIN answers a ON a.answer_no = m.answer_no JOIN turns t ON t.turn_no = a.turn_no
               WHERE a.kind = 'test' AND coalesce(a.test, '') = ?1",
             [&test],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -736,7 +803,12 @@ pub(crate) fn result(
         }
     }
     if let Some(reply) = &request.reply {
-        for list in [&reply.explained, &reply.hinted, &reply.worked, &reply.read] {
+        for list in [
+            reply.explained.as_deref().unwrap_or_default(),
+            &reply.hinted,
+            &reply.worked,
+            &reply.read,
+        ] {
             named.extend(list.iter().cloned());
         }
         if let Some(task) = &reply.task {
@@ -790,7 +862,7 @@ pub(crate) fn result(
     let sure_and_wrong: Vec<&str> = committed
         .answers
         .iter()
-        .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure))
+        .filter(|answer| answer.confidence == Some(super::turn::Sureness::Sure) && !answer.guess)
         .flat_map(|answer| answer.marks.iter())
         .filter(|(_, mark, _, error)| {
             *mark != Mark::Right && *error != Some(super::turn::ErrorKind::Slip)
@@ -799,12 +871,11 @@ pub(crate) fn result(
         .collect();
     if !sure_and_wrong.is_empty() {
         out["hypercorrection"] = json!(sure_and_wrong);
-        out["hypercorrection_note"] = json!(SURE_AND_WRONG);
     }
     if let Some(wrapper) = exam_wrapper(conn, view, committed, request) {
         out["exam_wrapper"] = wrapper;
     }
-    if let Some(task) = open_task_with(conn, view) {
+    if let Some(task) = open_task_with(conn, view, Some(&committed.thread)) {
         out["open_task"] = json!(task);
     }
     let found = committed
@@ -949,6 +1020,7 @@ pub(crate) fn result(
         out["state"] = json!(state_lines(
             conn,
             view,
+            Some(&committed.thread),
             committed.target.as_deref(),
             now_ms,
             (!just_checks).then_some(false),

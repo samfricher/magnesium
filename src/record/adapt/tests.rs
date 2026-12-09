@@ -56,7 +56,7 @@ fn two_blocks() -> PlanFacts {
 }
 
 fn set(task: &str, items: &[&str]) -> Value {
-    json!({"message": "talk", "reply": {"task": {"ref": task, "items": items, "posed": "as_source"}}})
+    json!({"message": "talk", "reply": {"explained": [], "task": {"ref": task, "items": items, "posed": "as_source"}}})
 }
 
 fn answer(item: &str, mark: &str) -> Value {

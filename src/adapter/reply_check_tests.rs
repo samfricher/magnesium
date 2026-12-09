@@ -244,22 +244,10 @@ fn notice_clauses_give_way_in_order_and_required_ones_stay() {
     assert_eq!(fit_to(1), "state lesson");
 }
 #[test]
-fn notice_limits_match_the_claude_plugin_hooks() {
-    let hooks: serde_json::Value =
-        serde_json::from_str(include_str!("../../claude-plugin/hooks/hooks.json")).unwrap();
-    for (event, hook) in [
-        (
-            "SessionStart",
-            NoticeHook::SessionStart { core_rules: true },
-        ),
-        ("UserPromptSubmit", NoticeHook::UserPromptSubmit),
-    ] {
-        assert_eq!(
-            hooks["hooks"][event][0]["hooks"][0]["additionalContextLimit"],
-            hook.additional_context_limit(),
-            "{event}"
-        );
-    }
+fn the_claude_plugin_hooks_declare_no_context_limit_claude_code_does_not_read() {
+    let hooks = include_str!("../../claude-plugin/hooks/hooks.json");
+    serde_json::from_str::<serde_json::Value>(hooks).unwrap();
+    assert!(!hooks.contains("additionalContextLimit"), "{hooks}");
 }
 fn deliveries(store: &crate::learner::LearnerStore, host: &HostIdentity) -> Vec<(String, String)> {
     let context = host_context(host);

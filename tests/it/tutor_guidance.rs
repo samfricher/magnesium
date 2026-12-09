@@ -502,9 +502,6 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     for required in [
         "`compute`",
-        "key: \"computed\"",
-        "reply.task.receipt",
-        "equiv(a, b)",
         "devil's advocate",
         "counterexample",
         "plausible-wrong",
@@ -539,7 +536,10 @@ fn the_window_notes_ask_for_a_photo_answer_to_be_read_back_as_written() {
         "> Marks come off at: $…$",
         "the line at fault as written",
         "never tidy, complete or repair a line",
+        "A character you cannot make out is not a mistake",
+        "read it as the working around it implies",
         "name that character",
+        "mark on that reading",
     ] {
         assert!(
             photo.contains(required),

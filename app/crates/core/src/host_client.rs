@@ -228,7 +228,17 @@ impl HostClient {
                 break;
             }
             if guard.is_none() {
-                *guard = Some(self.start_server()?);
+                match self.start_server() {
+                    Ok(server) => *guard = Some(server),
+                    Err(error) => {
+                        return Err(match last {
+                            Some(last) if unknown(&last) => {
+                                format!("{last}; the tool server did not start again: {error}")
+                            }
+                            _ => error,
+                        });
+                    }
+                }
             }
             let server = guard.as_mut().expect("started above");
             match server.request(

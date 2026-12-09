@@ -66,7 +66,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, second, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\",\"key\":\"computed\",\"receipt\":\"cmp_0123456789abcdef\"}}}.".to_owned(),
+            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, second, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
@@ -119,7 +119,6 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("second", "array"),
     ("second_marker", "object"),
     ("hypercorrection", "array"),
-    ("hypercorrection_note", "string"),
     ("foundation_risk", "array"),
     ("exam_wrapper", "object"),
     ("open_task", "string"),
@@ -143,7 +142,6 @@ const COMPUTE_OUTPUT: &[(&str, &str)] = &[
     ("timed_out", "boolean"),
     ("truncated", "boolean"),
     ("libraries", "array"),
-    ("receipt", "string"),
 ];
 
 fn output_fields(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
@@ -224,7 +222,7 @@ fn compute_description() -> String {
         format!("Python 3 with {}", libs.join(", "))
     };
     format!(
-        "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b). Returns a receipt to pass on turn reply.task.receipt when setting key \"computed\"."
+        "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b)."
     )
 }
 pub(crate) fn generated_schema<T: JsonSchema>() -> Arc<JsonObject> {
