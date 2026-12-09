@@ -16,6 +16,7 @@ use super::manifest::{
     ManifestError, SourceCandidate, extract_source_with_cancellation, load_or_start_reconciliation,
     manifest_coverage, pending_source_paths, source_status_and_size,
 };
+use super::watch::Watching;
 use super::{
     DiscoveryDisposition, DiscoveryEntry, ExclusionReason, classify_file,
     classify_sensitive_directory, display_relative, excluded_source_boundary,
@@ -582,7 +583,7 @@ fn watched_generation(
     index_path: &Path,
     patience: Duration,
 ) -> Result<Option<i64>, ManifestError> {
-    if !super::watch::covers(workspace_root, patience) {
+    if super::watch::watching(workspace_root, patience) != Watching::CaughtUp {
         return Ok(None);
     }
     let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {

@@ -75,6 +75,13 @@ fn route(relative: &Path, structural: bool) -> Route {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Watching {
+    Absent,
+    Behind,
+    CaughtUp,
+}
+
 #[derive(Default)]
 struct State {
     queued: HashMap<PathBuf, bool>,
@@ -89,6 +96,8 @@ struct State {
     watched_from: Option<(i64, bool)>,
     #[cfg(test)]
     observed: Observed,
+    #[cfg(test)]
+    apply_hook: Option<Arc<dyn Fn(&'static str) + Send + Sync>>,
 }
 
 impl State {
@@ -230,15 +239,15 @@ impl Shared {
         }
     }
 
-    fn settled(&self, patience: Duration) -> bool {
+    fn settled(&self, patience: Duration) -> Watching {
         let deadline = Instant::now() + patience;
         let mut state = self.state();
         loop {
             if state.caught_up() {
-                return true;
+                return Watching::CaughtUp;
             }
             if !(state.live && state.synced) {
-                return false;
+                return Watching::Absent;
             }
             if !state.queued.is_empty() && !state.hurried {
                 state.hurried = true;
@@ -246,7 +255,7 @@ impl Shared {
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return false;
+                return Watching::Behind;
             }
             state = self
                 .wake
@@ -323,6 +332,14 @@ fn work(shared: Arc<Shared>, root: PathBuf) {
                 }
             }
             Job::Apply(batch, closed_at) => {
+                #[cfg(test)]
+                let hooked = shared
+                    .state()
+                    .apply_hook
+                    .clone()
+                    .map(|hook| cancellation.clone().with_test_hook(hook));
+                #[cfg(test)]
+                let _hooked = hooked.as_ref().map(enter_request_cancellation);
                 match apply_changed_paths(&root, &index_path, &batch, &cancellation) {
                     Ok(false) => {}
                     Ok(true) => shared.rescan_after(None),
@@ -424,18 +441,18 @@ pub(crate) fn start(workspace_root: &Path) -> bool {
     true
 }
 
-pub(crate) fn covers(workspace_root: &Path, patience: Duration) -> bool {
+pub(crate) fn watching(workspace_root: &Path, patience: Duration) -> Watching {
     let shared = {
         let running = running();
         if running.is_empty() {
-            return false;
+            return Watching::Absent;
         }
         let Ok(root) = fs::canonicalize(workspace_root) else {
-            return false;
+            return Watching::Absent;
         };
         match running.get(&root) {
             Some(watching) => Arc::clone(&watching.shared),
-            None => return false,
+            None => return Watching::Absent,
         }
     };
     shared.settled(patience)
@@ -460,6 +477,13 @@ pub(crate) fn stop(workspace_root: &Path) {
     if let Some(watching) = stopping {
         retire(watching).join().expect("join folder watcher");
     }
+}
+
+#[cfg(test)]
+pub(crate) fn hook_applies(workspace_root: &Path, hook: Arc<dyn Fn(&'static str) + Send + Sync>) {
+    let root = fs::canonicalize(workspace_root).expect("resolve watched folder");
+    let shared = Arc::clone(&running().get(&root).expect("a running watcher").shared);
+    shared.change(|state| state.apply_hook = Some(hook));
 }
 
 #[cfg(test)]
