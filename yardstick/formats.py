@@ -6,7 +6,7 @@ KINDS = ("steps", "compare", "predict")
 OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict)\s*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 GAP = r"(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\]|\{\s*\?\s*\})"
-BLANK = re.compile(r"(?:^|(?<=\s)|(?<=\\[,;:!]))" + GAP + r"(?=\s|\$|$)")
+BLANK = re.compile(r"(?:^|(?<=\s)|(?<==)|(?<=\\[,;:!]))" + GAP + r"(?=\s|\$|$)")
 ALONE = re.compile(GAP)
 STEP = re.compile(r"^\s*(\*\*)?(?:(step)\s+[0-9]+(\*\*)?\s*[.):]|[0-9]+[.)])(\*\*)?\s+(.*)$", re.I)
 BULLET = re.compile(r"^[-*+•]\s+")

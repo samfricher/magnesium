@@ -299,6 +299,32 @@
       }
     },
     {
+      "name": "the blank written =? with no space inside the mathematics, from a live run",
+      "body": "1. Square and take the expectation: $E\\big[(-2)^2 (X-2)^2\\big]=4\\,\\operatorname{Var}(X)$.\n2. Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=?$",
+      "seen": true,
+      "intro": "",
+      "steps": [
+        "Square and take the expectation: $E\\big[(-2)^2 (X-2)^2\\big]=4\\,\\operatorname{Var}(X)$.",
+        "Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=?$"
+      ],
+      "blank": {
+        "2": "Substitute $\\operatorname{Var}(X)=5$: $\\operatorname{Var}(Y)=$"
+      }
+    },
+    {
+      "name": "a question mark that ends a sentence, after mathematics or a figure, is not a blank",
+      "body": "1. Is $2 + 2 = 4$?\n2. Is the mean 3.2?\n3. ?",
+      "intro": "",
+      "steps": [
+        "Is $2 + 2 = 4$?",
+        "Is the mean 3.2?",
+        "?"
+      ],
+      "blank": {
+        "3": ""
+      }
+    },
+    {
       "name": "a blank named in words, and the other ways a blank is written",
       "body": "1. The spread is $3$.\n2. ? $\\operatorname{SD}(Y) = $ ?\n3. So $n = ?$\n4. __\n5. ...?\n6. [?]\n7. [ ? ] and then",
       "intro": "",

@@ -44,7 +44,7 @@ export function formatBlocks(src: string): FormatBlock[] {
 export type Step = { n: number; text: string; blank: boolean; wanted: string };
 
 const GAP = String.raw`(?:\?|_{2,}|\.{3}\s*\?|\[\s*\?\s*\]|\{\s*\?\s*\})`;
-const BLANK = new RegExp(String.raw`(?:^|(?<=\s)|(?<=\\[,;:!]))${GAP}(?=\s|\$|$)`, "g");
+const BLANK = new RegExp(String.raw`(?:^|(?<=\s)|(?<==)|(?<=\\[,;:!]))${GAP}(?=\s|\$|$)`, "g");
 const ALONE = new RegExp(`^${GAP}$`);
 const STEP = /^\s*(\*\*)?(?:step\s+[0-9]+(\*\*)?\s*[.):]|[0-9]+[.)])(\*\*)?\s+(.*)$/i;
 const BULLET = /^[-*+•]\s+/;
