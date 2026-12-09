@@ -1,8 +1,8 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,9 @@ use crate::{claude, paths};
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
 const SECOND: &str = include_str!("../../../../claude-plugin/agents/second-marker.md");
 const PLAN_LIMIT: Duration = Duration::from_secs(60 * 60);
+const PLAN_WARN_BEFORE: Duration = Duration::from_secs(10 * 60);
 const SECOND_LIMIT: Duration = Duration::from_secs(180);
+const AFTER_RESULT: Duration = Duration::from_secs(30);
 const PACKETS_AT_MOST: usize = 4;
 const REASON_BYTES: usize = 560;
 pub const PLANNER_FROM: &str = "magnesium:planner";
@@ -126,8 +128,11 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
     args.extend(
         [
             "-p",
+            "--input-format",
+            "stream-json",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--system-prompt",
             body(agent),
             "--setting-sources",
@@ -180,6 +185,14 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
     helper_args(helpers, PLANNER, "Read,Edit,Write", &allowed)
 }
 
+fn second_prompt() -> String {
+    format!(
+        "{}\n\nThe window stops you {} after you start, and a reply not sent by then is lost.",
+        body(SECOND),
+        span(SECOND_LIMIT)
+    )
+}
+
 pub fn second_args(helpers: &Helpers) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     push_picked(&mut args, helpers);
@@ -189,7 +202,7 @@ pub fn second_args(helpers: &Helpers) -> Vec<String> {
             "--output-format",
             "json",
             "--system-prompt",
-            body(SECOND),
+            &second_prompt(),
             "--setting-sources",
             "",
             "--settings",
@@ -275,12 +288,33 @@ pub fn second_message(recorded: &Value) -> Option<String> {
     })
 }
 
+struct Warning {
+    at: Duration,
+    text: String,
+}
+
+fn user_line(text: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"type": "user", "message": {"role": "user", "content": text},
+               "parent_tool_use_id": null, "session_id": "default"})
+    )
+}
+
+fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn run(
     helpers: &Helpers,
     args: Vec<String>,
     prompt: &str,
     limit: Duration,
+    warning: Option<Warning>,
 ) -> Result<String, Ended> {
+    let streamed = warning.is_some();
     let mut command = paths::command(&helpers.claude);
     claude::apply_payment(&mut command, helpers.payment);
     command
@@ -296,13 +330,26 @@ fn run(
     let mut child = command
         .spawn()
         .map_err(|e| Ended::Failed(format!("it did not start: {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let prompt = prompt.to_owned();
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
+    {
+        let stdin = Arc::clone(&stdin);
+        let first = if streamed {
+            user_line(prompt)
+        } else {
+            prompt.to_owned()
+        };
         thread::spawn(move || {
-            let _ = stdin.write_all(prompt.as_bytes());
+            let mut pipe = held(&stdin);
+            if let Some(open) = pipe.as_mut() {
+                let _ = open.write_all(first.as_bytes());
+                let _ = open.flush();
+            }
+            if !streamed {
+                *pipe = None;
+            }
         });
     }
-    let mut stdout = child
+    let stdout = child
         .stdout
         .take()
         .ok_or_else(|| Ended::Failed("it gave no output pipe".into()))?;
@@ -310,10 +357,14 @@ fn run(
         .stderr
         .take()
         .ok_or_else(|| Ended::Failed("it gave no error pipe".into()))?;
+    let (sender, values) = mpsc::channel::<Value>();
     let out = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(value) = serde_json::from_str::<Value>(line.trim()) {
+                let _ = sender.send(value);
+            }
+        }
     });
     let err = thread::spawn(move || {
         let mut text = String::new();
@@ -321,25 +372,50 @@ fn run(
         text
     });
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Ended::OutOfTime);
+    let mut warning = warning;
+    let mut result: Option<Value> = None;
+    let mut since: Option<Instant> = None;
+    let take = |result: &mut Option<Value>, since: &mut Option<Instant>| {
+        while let Ok(value) = values.try_recv() {
+            if result.is_none() && (!streamed || value["type"] == "result") {
+                *result = Some(value);
+                *since = Some(Instant::now());
+                *held(&stdin) = None;
             }
-            Ok(None) => thread::sleep(Duration::from_millis(200)),
-            Err(e) => return Err(Ended::Failed(e.to_string())),
         }
     };
-    let out = out.join().unwrap_or_default();
+    let status = loop {
+        take(&mut result, &mut since);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(e) => return Err(Ended::Failed(e.to_string())),
+        }
+        if since.is_some_and(|at| at.elapsed() > AFTER_RESULT) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        if result.is_none() && started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Ended::OutOfTime);
+        }
+        if result.is_none()
+            && let Some(due) = warning.take_if(|due| started.elapsed() >= due.at)
+        {
+            if let Some(open) = held(&stdin).as_mut() {
+                let _ = open.write_all(user_line(&due.text).as_bytes());
+                let _ = open.flush();
+            }
+            (helpers.trace)("the helper was told its time is nearly up");
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let _ = out.join();
+    take(&mut result, &mut since);
     let err = err.join().unwrap_or_default();
-    let last = out
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok());
-    match last {
+    match result {
         Some(value) if value["is_error"] != true && value["subtype"] == "success" => {
             Ok(value["result"]
                 .as_str()
@@ -351,7 +427,9 @@ fn run(
             &claude::what_went_wrong(&value),
             300,
         ))),
-        None if status.success() => Err(Ended::Failed("it gave no result".into())),
+        None if status.is_some_and(|status| status.success()) => {
+            Err(Ended::Failed("it gave no result".into()))
+        }
         None => Err(Ended::Failed(claude::clip(
             err.lines()
                 .rev()
@@ -375,6 +453,21 @@ impl std::fmt::Display for Ended {
             Ended::Failed(why) => f.write_str(why),
         }
     }
+}
+
+pub fn planner_prompt(target: &str, brief: &str, limit: Duration, warn_before: Duration) -> String {
+    format!(
+        "Target: {target}\n\nTime: the window stops this run {} after it starts, and what is not saved by then is lost. {} before then, it sends you a message saying time is nearly up. When that message comes, start nothing new: finish the write you are making, save what you have with course_map and in the drills files, and send your report at once, saying what is done and what is left for another planning run.\n\n{brief}",
+        span(limit),
+        span(warn_before)
+    )
+}
+
+pub fn time_is_nearly_up(warn_before: Duration) -> String {
+    format!(
+        "Time is nearly up: the window stops this run in {}. Start nothing new. Finish the write you are making, save what you have, and send your report now, saying what is done and what is left for another planning run.",
+        span(warn_before)
+    )
 }
 
 fn span(limit: Duration) -> String {
@@ -603,6 +696,7 @@ impl Helpers {
                     second_args(&marker),
                     &packet.to_string(),
                     SECOND_LIMIT,
+                    None,
                 ) {
                     Ok(report) => {
                         let found = second_verdicts(&report, packet);
@@ -642,10 +736,17 @@ impl Helpers {
     }
 
     fn plan(&self, target: &str, brief: String, deliver: Deliver) {
-        self.plan_for(target, brief, PLAN_LIMIT, deliver);
+        self.plan_for(target, brief, PLAN_LIMIT, PLAN_WARN_BEFORE, deliver);
     }
 
-    pub fn plan_for(&self, target: &str, brief: String, limit: Duration, deliver: Deliver) {
+    pub fn plan_for(
+        &self,
+        target: &str,
+        brief: String,
+        limit: Duration,
+        warn_before: Duration,
+        deliver: Deliver,
+    ) {
         let Some(target) = slug(target).map(str::to_owned) else {
             (self.trace)("a planning run was asked for with a target that is not a slug");
             return;
@@ -660,9 +761,18 @@ impl Helpers {
         let helpers = self.clone();
         thread::spawn(move || {
             (helpers.trace)(&format!("planning run for {target} started"));
-            let prompt = format!("Target: {target}\n\n{brief}");
+            let prompt = planner_prompt(&target, &brief, limit, warn_before);
             let before = written_now(&helpers, &target);
-            let outcome = run(&helpers, planner_args(&helpers, &target), &prompt, limit);
+            let outcome = run(
+                &helpers,
+                planner_args(&helpers, &target),
+                &prompt,
+                limit,
+                Some(Warning {
+                    at: limit.saturating_sub(warn_before),
+                    text: time_is_nearly_up(warn_before),
+                }),
+            );
             if let Err(why) = &outcome {
                 (helpers.trace)(&format!("planning run for {target} ended early: {why}"));
             }
@@ -713,6 +823,10 @@ mod tests {
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert_eq!(after(&args, "--setting-sources"), "");
         assert!(after(&args, "--system-prompt").starts_with("You are a second marker."));
+        assert!(after(&args, "--system-prompt").ends_with(
+            "\n\nThe window stops you 3 minutes after you start, and a reply not sent by then is lost."
+        ));
+        assert_eq!(after(&args, "--output-format"), "json");
         assert!(
             !args
                 .iter()
@@ -919,6 +1033,15 @@ mod tests {
              mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute"
         );
         assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's planning run."));
+        assert_eq!(after(&args, "--input-format"), "stream-json");
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert!(args.contains(&"--verbose".to_owned()));
+        let prompt = planner_prompt("test-2", "Midterm on Monday.", PLAN_LIMIT, PLAN_WARN_BEFORE);
+        assert!(
+            prompt.contains("stops this run 60 minutes after it starts")
+                && prompt.contains("10 minutes before then"),
+            "{prompt}"
+        );
         assert!(!args.contains(&"--add-dir".to_owned()));
     }
 

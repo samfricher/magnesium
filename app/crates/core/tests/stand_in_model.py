@@ -64,8 +64,16 @@ if args[:2] == ["auth", "status"]:
     sys.exit(0)
 
 
+def streamed_line():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return json.loads(line)["message"]["content"]
+
+
 def helper_run():
-    prompt = sys.stdin.read()
+    streamed = "--input-format" in args
+    prompt = streamed_line() if streamed else sys.stdin.read()
     system = flag_value("--system-prompt")
     role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
     if system.startswith("You are a second marker"):
@@ -79,6 +87,13 @@ def helper_run():
             with open(drills, "w", encoding="utf-8") as handle:
                 handle.write("# Drills\n\n1. A first drill.\n")
             time.sleep(600)
+        if "SLOWPLAN" in prompt and target:
+            warned = streamed_line() if streamed else None
+            log("helper_warned", warned)
+            said = f"Saved what I had for {target.group(1)}. Left: blocks 3 to 5."
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
+            sys.stdout.flush()
+            sys.exit(0)
         said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
     elif role == "second":
         packet = json.loads(prompt)
@@ -100,7 +115,7 @@ def flag_value(name):
     return ""
 
 
-if "-p" in args and "--input-format" not in args:
+if "-p" in args and ("--input-format" not in args or flag_value("--system-prompt").startswith("You are Magnesium's planning run")):
     helper_run()
 
 session = None

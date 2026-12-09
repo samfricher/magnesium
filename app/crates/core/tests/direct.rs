@@ -1251,6 +1251,7 @@ fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
         "midterm-1",
         "STUCKPLAN for Monday".into(),
         Duration::from_secs(4),
+        Duration::from_secs(2),
         Arc::new(move |report| {
             let _ = delivered.lock().unwrap().send(report);
         }),
@@ -1266,6 +1267,56 @@ fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
             && !report.contains("drills-key.md")
             && !report.contains("Nothing was planned"),
         "{report}"
+    );
+}
+
+#[test]
+fn a_planner_is_told_its_limit_and_warned_before_it_so_it_saves_and_reports_in_time() {
+    let bench = Bench::new(None, &[]);
+    let (delivered, reports) = channel();
+    let delivered = Mutex::new(delivered);
+    let helpers = mg_core::helpers::Helpers {
+        claude: bench.model.clone(),
+        runtime: bench.runtime.clone(),
+        version: "0.2.0".into(),
+        folder: bench.folder.clone(),
+        root: bench.root.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(None, None),
+        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trace: Arc::new(|_| {}),
+    };
+    let started = Instant::now();
+    helpers.plan_for(
+        "midterm-1",
+        "SLOWPLAN for Monday".into(),
+        Duration::from_secs(150),
+        Duration::from_secs(147),
+        Arc::new(move |report| {
+            let _ = delivered.lock().unwrap().send(report);
+        }),
+    );
+    let report = reports.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(60));
+    assert_eq!(
+        report,
+        "<agent-message from=\"magnesium:planner\">\nSaved what I had for midterm-1. Left: blocks 3 to 5.\n</agent-message>"
+    );
+    let helper = &bench.logged("helper")[0];
+    let prompt = helper["prompt"].as_str().unwrap();
+    assert!(
+        prompt.starts_with(
+            "Target: midterm-1\n\nTime: the window stops this run 150 seconds after it starts"
+        ) && prompt
+            .contains("147 seconds before then, it sends you a message saying time is nearly up")
+            && prompt.ends_with("SLOWPLAN for Monday"),
+        "{prompt}"
+    );
+    let warned = bench.logged("helper_warned");
+    assert_eq!(
+        warned[0].as_str(),
+        Some(mg_core::helpers::time_is_nearly_up(Duration::from_secs(147)).as_str()),
+        "{warned:?}"
     );
 }
 
