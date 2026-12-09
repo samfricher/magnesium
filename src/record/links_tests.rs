@@ -179,7 +179,7 @@ fn sure_and_wrong_is_flagged_for_refuting_and_nothing_else_is() {
         if let Some(error) = error {
             item["error"] = json!(error);
         }
-        let mut answer = json!({"items": [item], "help": "none"});
+        let mut answer = json!({"items": [item], "help": "none", "source": "closed"});
         if let Some(sure) = sure {
             answer["confidence"] = json!(sure);
         }
@@ -192,9 +192,8 @@ fn sure_and_wrong_is_flagged_for_refuting_and_nothing_else_is() {
             flagged.then(|| json!(["a"])).as_ref(),
             "{mark} {sure:?} {error:?}"
         );
-        assert_eq!(
-            result.get("hypercorrection_note").is_some(),
-            flagged,
+        assert!(
+            result.get("hypercorrection_note").is_none(),
             "{mark} {sure:?} {error:?}"
         );
         let notice =
@@ -383,7 +382,7 @@ proptest! {
 #[test]
 fn test_marks_with_a_part_lost_bring_the_three_debrief_steps_until_a_rule_is_saved() {
     let mut conn = store::in_memory().unwrap();
-    let marked = |items: serde_json::Value| json!({"message": "talk", "answers": [{"items": items, "help": "none", "kind": "test", "test": "Midterm 2"}]});
+    let marked = |items: serde_json::Value| json!({"message": "talk", "answers": [{"items": items, "help": "none", "kind": "test", "test": "Midterm 2", "sat_on": "2026-12-01"}]});
     let clean = marked(json!([{"item": "a", "mark": "right"}]));
     let first = say(&mut conn, 1, clean.clone(), noon());
     let request: TurnRequest = serde_json::from_value(clean).unwrap();
@@ -430,7 +429,7 @@ fn test_marks_with_a_part_lost_bring_the_three_debrief_steps_until_a_rule_is_sav
         noon() + MINUTE,
     );
     assert!(after.get("exam_wrapper").is_none());
-    let practice = json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "wrong"}], "help": "none", "posed": "as_source"}]});
+    let practice = json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "wrong"}], "help": "none", "source": "closed", "posed": "as_source"}]});
     let third = say(&mut conn, 3, practice.clone(), noon() + DAY);
     let request: TurnRequest = serde_json::from_value(practice).unwrap();
     let result = super::facts::result(&conn, None, &third, &request, noon() + DAY);

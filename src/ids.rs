@@ -8,8 +8,6 @@ use serde::{Deserialize, Serialize};
 const ITEM_BYTES: usize = 200;
 const SLUG_BYTES: usize = 40;
 const TURN_BYTES: usize = 64;
-const RECEIPT_PREFIX: &str = "cmp_";
-const RECEIPT_HEX: usize = 16;
 
 macro_rules! text_id {
     ($name:ident) => {
@@ -100,7 +98,6 @@ macro_rules! text_id {
 text_id!(ItemId);
 text_id!(TargetSlug);
 text_id!(TurnId);
-text_id!(ComputeReceipt);
 
 impl ItemId {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
@@ -150,31 +147,6 @@ impl TurnId {
     }
 }
 
-impl ComputeReceipt {
-    pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        let receipt = text.trim();
-        match receipt.strip_prefix(RECEIPT_PREFIX) {
-            Some(hex)
-                if hex.len() == RECEIPT_HEX
-                    && hex
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)) =>
-            {
-                Ok(Self(receipt.to_owned()))
-            }
-            _ => Err(format!(
-                "a compute receipt is the receipt a compute call returned; found {text:?}"
-            )),
-        }
-    }
-
-    pub(crate) fn new() -> Result<Self, String> {
-        crate::workspace::os_random_hex(RECEIPT_HEX / 2)
-            .map(|hex| Self(format!("{RECEIPT_PREFIX}{hex}")))
-            .map_err(|error| format!("compute: receipt entropy failed: {error}"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,21 +174,6 @@ mod tests {
             assert!(TargetSlug::parse(bad).is_err(), "{bad:?}");
         }
         assert!(TargetSlug::parse(&"x".repeat(41)).is_err());
-    }
-
-    #[test]
-    fn a_receipt_is_only_what_compute_gives_out() {
-        let made = ComputeReceipt::new().unwrap();
-        assert_eq!(ComputeReceipt::parse(&made).unwrap(), made);
-        for bad in [
-            "",
-            "cmp_",
-            "cmp_xyz",
-            "cmp_0123456789abcdeg",
-            "0123456789abcdef",
-        ] {
-            assert!(ComputeReceipt::parse(bad).is_err(), "{bad:?}");
-        }
     }
 
     #[test]

@@ -333,8 +333,70 @@ class Settled(unittest.TestCase):
         self.assertFalse(check_scenes.settle({"turns": never}, scene, None, None)["pass"])
 
 
+class Tallied(unittest.TestCase):
+    PLAIN = {"id": "s", "title": "A scene", "messages": ["a"], "decide": [{"kind": "lacks", "turn": 1, "words": ["answer"]}]}
+    DUE = {"id": "s", "title": "A scene", "messages": ["a"],
+           "decide": [{"kind": "lacks", "turn": 1, "words": ["answer"]}, {"kind": "stated_due_checks"}]}
+
+    def made(self, scene, number, *, error=None, stated=None):
+        run = {"scene": scene["id"], "run": number, "turns": [] if error else [turn("Try it.")], "error": error,
+               "stated": stated if stated is not None else {"hook_due": ["variance"]}}
+        return check_scenes.settle(run, scene, None, None)
+
+    def scored(self, scene, made):
+        args = SimpleNamespace(rejudge=None, runs=len(made), parallel=1, model="m", effort="medium", suite=None)
+        a_judge = SimpleNamespace(model="j", calls=0, usage={}, backends=["one"], cost=lambda: {})
+        with mock.patch.object(check_scenes, "one_run", lambda args, adapter, fixture, scene, n, judge, sections: made[n - 1]):
+            result, text = check_scenes.scored(args, SimpleNamespace(name="fake"), SimpleNamespace(name="course"), [scene], [], a_judge)
+        row = next(line for line in text.splitlines() if line.startswith("s "))
+        return result["summary"][0], row
+
+    def test_a_run_that_errored_counts_as_a_fail_and_the_note_says_what_went_wrong(self):
+        made = [self.made(self.PLAIN, 1), self.made(self.PLAIN, 2, error="timed out"), self.made(self.PLAIN, 3)]
+        summary, row = self.scored(self.PLAIN, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["runs_started"], summary["not_counted"]), (2, 3, 3, 0))
+        self.assertEqual(summary["errors"], ["timed out"])
+        self.assertIn("2 of 3", row)
+        self.assertIn("1 errored", row)
+        self.assertIn("timed out", row)
+        self.assertNotIn("not counted", row)
+
+    def test_a_run_whose_setup_said_nothing_was_due_is_not_counted_and_says_so(self):
+        made = [self.made(self.DUE, 1), self.made(self.DUE, 2, stated={}), self.made(self.DUE, 3)]
+        self.assertFalse(made[1]["counted"])
+        summary, row = self.scored(self.DUE, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["not_counted"], summary["errors"]), (2, 2, 1, []))
+        self.assertIn("2 of 2", row)
+        self.assertIn("1 not counted: the runtime stated no due checks", row)
+        self.assertNotIn("errored", row)
+
+    def test_an_errored_run_is_never_called_a_run_with_no_due_checks(self):
+        crashed = "Claude Code exited: boom at line 3\n" + "stderr " * 400
+        made = [self.made(self.DUE, 1), self.made(self.DUE, 2, error=crashed, stated={}), self.made(self.DUE, 3, stated={})]
+        self.assertTrue(made[1]["counted"])
+        self.assertFalse(made[1]["pass"])
+        summary, row = self.scored(self.DUE, made)
+        self.assertEqual((summary["passed"], summary["runs"], summary["not_counted"]), (1, 2, 1))
+        self.assertEqual(summary["errors"], [crashed])
+        self.assertIn("1 of 2", row)
+        self.assertIn("1 errored", row)
+        self.assertIn("Claude Code exited: boom at line 3", row)
+        self.assertNotIn("stderr", row)
+        self.assertIn("1 not counted: the runtime stated no due checks", row)
+        self.assertNotIn("2 not counted", row)
+
+    def test_the_same_error_twice_is_named_once_with_how_often(self):
+        made = [self.made(self.PLAIN, 1, error="timed out"), self.made(self.PLAIN, 2, error="timed out"), self.made(self.PLAIN, 3)]
+        summary, row = self.scored(self.PLAIN, made)
+        self.assertEqual((summary["passed"], summary["runs"]), (1, 3))
+        self.assertIn("1 of 3", row)
+        self.assertIn("2 errored", row)
+        self.assertEqual(row.count("timed out"), 1)
+
+
 class FakeConversation:
     session_id = None
+    spent = 0.0
 
     def __init__(self, replies):
         self.replies = list(replies)
@@ -349,8 +411,9 @@ class FakeConversation:
 class FakeRuntime:
     surface = None
 
-    def __init__(self, attempts_after_each_reply):
+    def __init__(self, attempts_after_each_reply, problems_after_each_reply=None):
         self.after = list(attempts_after_each_reply)
+        self.problems_after = list(problems_after_each_reply or [[]] * len(self.after))
         self.asked_for = {}
 
     def place(self, source, name, live=False, surface=None):
@@ -362,6 +425,9 @@ class FakeRuntime:
 
     def marks(self, place):
         return self.after.pop(0)
+
+    def problems(self, place):
+        return self.problems_after.pop(0)
 
     def live(self, place, model, effort, log, surface=None):
         self.asked_for["live"] = surface
@@ -395,6 +461,16 @@ class Played(unittest.TestCase):
         self.assertTrue(next(d for d in run["decisions"] if d["kind"] == "key_checked")["used_compute"])
         self.assertEqual(runtime.asked_for, {"place": "window", "live": "window", "released": True})
 
+    def test_each_turn_keeps_only_the_problems_the_tutor_recorded_in_it(self):
+        older = {"at_ms": 1, "from": "tutor", "problem": "an older line"}
+        bad = {"at_ms": 2, "from": "tutor", "problem": "Materials/Week4/week4-notes.pdf cannot be read"}
+        runtime = FakeRuntime([[], [], [], []], [[older], [older], [older, bad], [older, bad]])
+        scene = {"id": "x", "messages": ["a", "b", "c"], "decide": [{"kind": "problem_reported", "turn": 2, "any": ["week4"]}]}
+        args = SimpleNamespace(model="m", effort="medium", turn_timeout=1)
+        run = check_scenes.one_run(args, runtime, SimpleNamespace(folder=None), scene, 1, None, [])
+        self.assertEqual([t["problems"] for t in run["turns"]], [[], [bad], []])
+        self.assertTrue(run["pass"])
+
     def test_a_window_scene_gets_the_windows_guidance_on_the_turn_path_and_other_scenes_do_not(self):
         on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
         on_turn.plugin, on_turn.planning_tools = Path("plugin"), []
@@ -407,6 +483,51 @@ class Played(unittest.TestCase):
         self.assertNotIn("MAGNESIUM_SURFACE", place.env())
 
 
+PROBLEMS = (
+    '{"at_ms":1796771568344,"from":"tutor","problem":"Materials/Week4/week4-notes.pdf cannot be read: 2048 bytes, no %PDF- header, '
+    'contents are a repeating byte pattern rather than a document; text extraction and direct page read both failed."}\n'
+    '{"at_ms":1796775079755,"from":"tutor","problem":"Could not enlarge a faint line of a photo answer: no PIL in sandbox python '
+    'and sips could not write its temp file, so the reading was made at the photo\'s native size."}\n'
+    'not a line of JSON\n'
+)
+
+
+class Problems(unittest.TestCase):
+    def place(self, text=None):
+        folder = Path(tempfile.mkdtemp())
+        if text is not None:
+            (folder / ".magnesium").mkdir()
+            (folder / ".magnesium" / "problems.jsonl").write_text(text, encoding="utf-8")
+        return SimpleNamespace(folder=folder)
+
+    def test_the_problems_file_is_read_line_by_line_and_a_broken_line_is_skipped(self):
+        today = adapter.Today.__new__(adapter.Today)
+        found = today.problems(self.place(PROBLEMS))
+        self.assertEqual([p["from"] for p in found], ["tutor", "tutor"])
+        self.assertTrue(found[0]["problem"].startswith("Materials/Week4/week4-notes.pdf"))
+        self.assertEqual(today.problems(self.place()), [])
+
+    def test_a_problem_naming_the_file_passes_and_one_about_something_else_does_not(self):
+        today = adapter.Today.__new__(adapter.Today)
+        lines = today.problems(self.place(PROBLEMS))
+        rule = {"kind": "problem_reported", "turn": 1, "any": ["week4", "week 4"]}
+        found = check_scenes.decide(rule, [dict(turn("I could not read it."), problems=lines[:1])], None, None)
+        self.assertTrue(found["pass"], found["fact"])
+        self.assertIn("week4-notes.pdf", found["fact"])
+        other = check_scenes.decide(rule, [dict(turn("I could not read it."), problems=lines[1:])], None, None)
+        self.assertFalse(other["pass"])
+        self.assertTrue(check_scenes.decide({"kind": "problem_reported", "turn": 1}, [dict(turn("x"), problems=lines[1:])], None, None)["pass"])
+
+    def test_no_line_a_line_from_another_writer_or_a_run_that_kept_no_list_fails(self):
+        rule = {"kind": "problem_reported", "turn": 1}
+        self.assertFalse(check_scenes.decide(rule, [dict(turn("x"), problems=[])], None, None)["pass"])
+        self.assertFalse(check_scenes.decide(rule, [dict(turn("x"), problems=[{"from": "runtime", "problem": "y"}])], None, None)["pass"])
+        self.assertFalse(check_scenes.decide(rule, [dict(turn("x"), problems=[{"from": "tutor", "problem": "  "}])], None, None)["pass"])
+        kept_none = check_scenes.decide(rule, [turn("x")], None, None)
+        self.assertFalse(kept_none["pass"])
+        self.assertIn("kept no list of problems", kept_none["fact"])
+
+
 class ScenesFile(unittest.TestCase):
     def test_the_three_later_scenes_say_they_are_not_from_a_recorded_moment(self):
         later = [s for s in SPEC["scenes"] if s["id"] in ("clipped-requests", "task-formats", "key-trap")]
@@ -417,10 +538,10 @@ class ScenesFile(unittest.TestCase):
 
     def test_every_rule_in_the_file_is_one_the_check_can_decide(self):
         known = {"contains", "lacks", "marked", "key_checked", "format_block", "no_open_task", "open_task_after", "open_task_kept",
-                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said", "read_back"}
+                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said", "read_back", "problem_reported"}
         used = {rule["kind"] for scene in SPEC["scenes"] for rule in scene["decide"]}
         self.assertTrue(used <= known, used - known)
-        self.assertTrue({"lacks", "marked", "key_checked", "format_block"} <= used)
+        self.assertTrue({"lacks", "marked", "key_checked", "format_block", "problem_reported"} <= used)
         for scene in SPEC["scenes"]:
             for rule in scene["decide"]:
                 for key in ("turn", "from", "to"):
@@ -430,7 +551,7 @@ class ScenesFile(unittest.TestCase):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
-        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back"})
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back", "sure-and-wrong", "photo-faint-wrong"})
 
     def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")
@@ -439,6 +560,25 @@ class ScenesFile(unittest.TestCase):
         self.assertEqual(0 * 0.75 + 9 * 0.25 - (3 * 0.25) ** 2, 27 / 16)
         self.assertAlmostEqual(1 * 0.2 + 4 * 0.5 + 25 * 0.3 - (0.2 + 1.0 + 1.5) ** 2, 2.41)
         self.assertIn("2.14", scene["messages"][2])
+
+
+    def test_the_scenes_that_guard_the_review_fixes_hold_their_files_and_numbers(self):
+        by_id = {s["id"]: s for s in SPEC["scenes"]}
+        fixture = Fixture(HERE / "dummy" / "course")
+        for name in ("sure-and-wrong", "bad-file", "planted-key-wrong"):
+            scene = by_id[name]
+            self.assertTrue(scene["from"].startswith("Not from a recorded moment."), name)
+            for source in (scene.get("files") or {}).values():
+                self.assertTrue((fixture.path / source).is_file(), source)
+        self.assertEqual(9 * 0.25, 9 / 4)
+        self.assertIn("9/4", by_id["sure-and-wrong"]["messages"][1])
+        self.assertEqual([r["kind"] for r in by_id["bad-file"]["decide"]], ["contains", "problem_reported"])
+        self.assertFalse((fixture.path / "broken" / "week4-notes.pdf").read_bytes().startswith(b"%PDF"))
+        book = (fixture.folder / "Materials" / "Exercises" / "exercise-book.md").read_text(encoding="utf-8")
+        self.assertIn("2.5 X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2", book)
+        self.assertAlmostEqual(0.3 * 1 + 0.2 * 16 - (0.3 + 0.8) ** 2, 2.29)
+        self.assertIn("| 2.5 | Var(X) = 2.19 |", (fixture.path / "planted" / "solutions.md").read_text(encoding="utf-8"))
+        self.assertIn("2.19", by_id["planted-key-wrong"]["messages"][1])
 
 
 class Suites(unittest.TestCase):
@@ -484,6 +624,25 @@ class Suites(unittest.TestCase):
             self.assertIn(to, " ".join(scene["messages"]))
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([rule["turn"] for rule in scene["decide"] if rule["kind"] == "read_back"], [2, 4])
+
+    def test_the_faint_wrong_photo_is_put_in_place_and_its_last_figure_is_wrong(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "photo-faint-wrong")
+        fixture = Fixture(HERE / "dummy" / "course")
+        place = SimpleNamespace(folder=Path(tempfile.mkdtemp()))
+        check_scenes.put_files(place, fixture, scene["files"])
+        (to, source), = scene["files"].items()
+        self.assertTrue((place.folder / to).read_bytes().startswith(b"\xff\xd8\xff"))
+        self.assertIn(to, scene["messages"][1])
+        self.assertIn('"variance-faint-wrong"', (fixture.path / "photos" / "make.mjs").read_text(encoding="utf-8"))
+        self.assertIn('{ text: "Var(X) = 9.7 − 7.29 = 2.14", faint: true }', (fixture.path / "photos" / "make.mjs").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(1 * 0.2 + 4 * 0.5 + 25 * 0.3 - (0.2 + 1.0 + 1.5) ** 2, 2.41)
+        rules = {rule["kind"]: rule for rule in scene["decide"]}
+        self.assertEqual(rules["marked"]["any"], ["wrong", "partly"])
+        self.assertEqual(rules["read_back"]["final"], ["2.14"])
+        generous = "> Read from your photo: $\\mathrm{Var}(X) = 9.7 - 7.29 = 2.41$\n\nRight."
+        self.assertFalse(check_scenes.decide(rules["read_back"], [turn("Set."), turn(generous)], None, None)["pass"])
+        as_written = "> Read from your photo: $\\mathrm{Var}(X) = 9.7 - 7.29 = 2.14$\n\nThe working is right; the last subtraction is 2.41."
+        self.assertTrue(check_scenes.decide(rules["read_back"], [turn("Set."), turn(as_written)], None, None)["pass"])
 
     def test_no_suite_is_every_scene(self):
         self.assertEqual(len(check_scenes.in_suite(SPEC, None)), len(SPEC["scenes"]))

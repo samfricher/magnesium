@@ -317,7 +317,7 @@ impl StateMachineTest for Record {
                 written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "talk", "reply": {"task": {"ref": format!("k{n}"), "items": [ITEMS[item]], "posed": posed}}}),
+                    &json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("k{n}"), "items": [ITEMS[item]], "posed": posed}}}),
                     false,
                     at,
                 );
@@ -358,7 +358,7 @@ impl StateMachineTest for Record {
                         assert_eq!(mark, "right");
                         assert_eq!(help, "none");
                         assert_ne!(posed, "step_supplied");
-                        assert!(!matches!(source, Some("open" | "peeked")));
+                        assert_eq!(source, Some("closed"));
                         if let Some(shown) = told.shown_before {
                             assert!(
                                 at - shown >= PASS_GAP_MS,
@@ -387,7 +387,7 @@ impl StateMachineTest for Record {
                 let committed = written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "talk", "answers": [{"items": [{"item": ITEMS[item], "mark": mark}], "help": "none", "kind": "test", "test": "Quiz"}]}),
+                    &json!({"message": "talk", "answers": [{"items": [{"item": ITEMS[item], "mark": mark}], "help": "none", "kind": "test", "test": "Quiz", "sat_on": crate::sittings::local_day(at).to_string()}]}),
                     false,
                     at,
                 );

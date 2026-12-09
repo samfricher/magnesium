@@ -1,8 +1,8 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,13 +15,15 @@ use crate::{claude, paths};
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
 const SECOND: &str = include_str!("../../../../claude-plugin/agents/second-marker.md");
 const PLAN_LIMIT: Duration = Duration::from_secs(60 * 60);
+const PLAN_WARN_BEFORE: Duration = Duration::from_secs(10 * 60);
 const SECOND_LIMIT: Duration = Duration::from_secs(180);
+const AFTER_RESULT: Duration = Duration::from_secs(30);
 const PACKETS_AT_MOST: usize = 4;
 const REASON_BYTES: usize = 560;
 pub const PLANNER_FROM: &str = "magnesium:planner";
 pub const SECOND_FROM: &str = "magnesium:second-marker";
 const SECOND_FOUND: &str = "A second marker, given only the question, the key written before it was posed and the learner's own words, marked this again:";
-const SECOND_ASKS: &str = "This message is from the second marker, not from the learner. Re-read the learner's working against the key. If your mark was wrong, tell the learner in this reply and send correct for it with the turn you record on their next message: none can be recorded on this one. If your mark stands, say why in a line. Tell the learner nothing of the second marker beyond what the working shows.";
+const SECOND_ASKS: &str = "This message is from the second marker, not from the learner. Re-read the learner's working against the key. Where a finding says `Key disputed:`, the second marker worked the question itself and found your key wrong at the step it names: work that step yourself before you trust the key, and if the key was wrong, correct in this reply anything you told the learner from it. If your mark was wrong, tell the learner in this reply and send correct for it with the turn you record on their next message: none can be recorded on this one. If your mark stands, say why in a line. Tell the learner nothing of the second marker beyond what the working shows.";
 
 pub fn body(agent: &str) -> &str {
     let Some(rest) = agent.strip_prefix("---") else {
@@ -80,10 +82,24 @@ pub struct Helpers {
     pub folder: PathBuf,
     pub root: PathBuf,
     pub payment: Payment,
-    pub model: Option<String>,
-    pub effort: Option<String>,
+    pub pick: Arc<Mutex<Picked>>,
     pub planning: Arc<AtomicBool>,
     pub trace: Trace,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picked {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+pub fn picked(model: Option<String>, effort: Option<String>) -> Arc<Mutex<Picked>> {
+    Arc::new(Mutex::new(Picked { model, effort }))
+}
+
+fn push_picked(args: &mut Vec<String>, helpers: &Helpers) {
+    let now = helpers.picked();
+    claude::push_pick(args, now.model.as_deref(), now.effort.as_deref());
 }
 
 pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[String]) -> Vec<String> {
@@ -97,11 +113,7 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
         },
     }}});
     let mut args: Vec<String> = Vec::new();
-    claude::push_pick(
-        &mut args,
-        helpers.model.as_deref(),
-        helpers.effort.as_deref(),
-    );
+    push_picked(&mut args, helpers);
     let deny = ["Edit", "Write"]
         .iter()
         .map(|tool| format!("{tool}(/{}/.magnesium/**)", helpers.root.display()))
@@ -115,8 +127,11 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
     args.extend(
         [
             "-p",
+            "--input-format",
+            "stream-json",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--system-prompt",
             body(agent),
             "--setting-sources",
@@ -171,11 +186,7 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
 
 pub fn second_args(helpers: &Helpers) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
-    claude::push_pick(
-        &mut args,
-        helpers.model.as_deref(),
-        helpers.effort.as_deref(),
-    );
+    push_picked(&mut args, helpers);
     args.extend(
         [
             "-p",
@@ -247,14 +258,14 @@ pub fn second_verdicts(report: &str, packet: &Value) -> Vec<Value> {
 }
 
 pub fn second_message(recorded: &Value) -> Option<String> {
-    recorded["recheck"].as_str()?;
-    let lines: Vec<String> = recorded["second"]
+    let found: Vec<&str> = recorded["second"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|line| format!("- {line}"))
         .collect();
+    recorded["recheck"].as_str()?;
+    let lines: Vec<String> = found.iter().map(|line| format!("- {line}")).collect();
     (!lines.is_empty()).then(|| {
         from_second(&format!(
             "{SECOND_FOUND}\n{}\n\n{SECOND_ASKS}",
@@ -263,12 +274,33 @@ pub fn second_message(recorded: &Value) -> Option<String> {
     })
 }
 
+struct Warning {
+    at: Duration,
+    text: String,
+}
+
+fn user_line(text: &str) -> String {
+    format!(
+        "{}\n",
+        json!({"type": "user", "message": {"role": "user", "content": text},
+               "parent_tool_use_id": null, "session_id": "default"})
+    )
+}
+
+fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn run(
     helpers: &Helpers,
     args: Vec<String>,
     prompt: &str,
     limit: Duration,
-) -> Result<String, String> {
+    warning: Option<Warning>,
+) -> Result<String, Ended> {
+    let streamed = warning.is_some();
     let mut command = paths::command(&helpers.claude);
     claude::apply_payment(&mut command, helpers.payment);
     command
@@ -283,19 +315,42 @@ fn run(
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|e| format!("it did not start: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let prompt = prompt.to_owned();
+        .map_err(|e| Ended::Failed(format!("it did not start: {e}")))?;
+    let stdin = Arc::new(Mutex::new(child.stdin.take()));
+    {
+        let stdin = Arc::clone(&stdin);
+        let first = if streamed {
+            user_line(prompt)
+        } else {
+            prompt.to_owned()
+        };
         thread::spawn(move || {
-            let _ = stdin.write_all(prompt.as_bytes());
+            let mut pipe = held(&stdin);
+            if let Some(open) = pipe.as_mut() {
+                let _ = open.write_all(first.as_bytes());
+                let _ = open.flush();
+            }
+            if !streamed {
+                *pipe = None;
+            }
         });
     }
-    let mut stdout = child.stdout.take().ok_or("it gave no output pipe")?;
-    let mut stderr = child.stderr.take().ok_or("it gave no error pipe")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Ended::Failed("it gave no output pipe".into()))?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| Ended::Failed("it gave no error pipe".into()))?;
+    let (sender, values) = mpsc::channel::<Value>();
     let out = thread::spawn(move || {
-        let mut text = String::new();
-        let _ = stdout.read_to_string(&mut text);
-        text
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if let Ok(value) = serde_json::from_str::<Value>(line.trim()) {
+                let _ = sender.send(value);
+            }
+        }
     });
     let err = thread::spawn(move || {
         let mut text = String::new();
@@ -303,25 +358,50 @@ fn run(
         text
     });
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() > limit => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("it ran out of time".into());
+    let mut warning = warning;
+    let mut result: Option<Value> = None;
+    let mut since: Option<Instant> = None;
+    let take = |result: &mut Option<Value>, since: &mut Option<Instant>| {
+        while let Ok(value) = values.try_recv() {
+            if result.is_none() && (!streamed || value["type"] == "result") {
+                *result = Some(value);
+                *since = Some(Instant::now());
+                *held(&stdin) = None;
             }
-            Ok(None) => thread::sleep(Duration::from_millis(200)),
-            Err(e) => return Err(e.to_string()),
         }
     };
-    let out = out.join().unwrap_or_default();
+    let status = loop {
+        take(&mut result, &mut since);
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(e) => return Err(Ended::Failed(e.to_string())),
+        }
+        if since.is_some_and(|at| at.elapsed() > AFTER_RESULT) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        if result.is_none() && started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Ended::OutOfTime);
+        }
+        if result.is_none()
+            && let Some(due) = warning.take_if(|due| started.elapsed() >= due.at)
+        {
+            if let Some(open) = held(&stdin).as_mut() {
+                let _ = open.write_all(user_line(&due.text).as_bytes());
+                let _ = open.flush();
+            }
+            (helpers.trace)("the helper was told its time is nearly up");
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let _ = out.join();
+    take(&mut result, &mut since);
     let err = err.join().unwrap_or_default();
-    let last = out
-        .lines()
-        .rev()
-        .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok());
-    match last {
+    match result {
         Some(value) if value["is_error"] != true && value["subtype"] == "success" => {
             Ok(value["result"]
                 .as_str()
@@ -329,19 +409,237 @@ fn run(
                 .trim()
                 .to_owned())
         }
-        Some(value) => Err(claude::clip(&claude::what_went_wrong(&value), 300)),
-        None if status.success() => Err("it gave no result".into()),
-        None => Err(claude::clip(
+        Some(value) => Err(Ended::Failed(claude::clip(
+            &claude::what_went_wrong(&value),
+            300,
+        ))),
+        None if status.is_some_and(|status| status.success()) => {
+            Err(Ended::Failed("it gave no result".into()))
+        }
+        None => Err(Ended::Failed(claude::clip(
             err.lines()
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or("it failed"),
             300,
-        )),
+        ))),
     }
 }
 
+#[derive(Debug)]
+enum Ended {
+    OutOfTime,
+    Failed(String),
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ended::OutOfTime => f.write_str("it ran out of time"),
+            Ended::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+pub fn planner_prompt(target: &str, brief: &str, limit: Duration, warn_before: Duration) -> String {
+    format!(
+        "Target: {target}\n\nTime: the window stops this run {} after it starts, and what is not saved by then is lost. {} before then, it sends you a message saying time is nearly up. When that message comes, start nothing new: finish the write you are making, save what you have with course_map and in the drills files, and send your report at once, saying what is done and what is left for another planning run.\n\n{brief}",
+        span(limit),
+        span(warn_before)
+    )
+}
+
+pub fn time_is_nearly_up(warn_before: Duration) -> String {
+    format!(
+        "Time is nearly up: the window stops this run in {}. Start nothing new. Finish the write you are making, save what you have, and send your report now, saying what is done and what is left for another planning run.",
+        span(warn_before)
+    )
+}
+
+fn span(limit: Duration) -> String {
+    let seconds = limit.as_secs();
+    if seconds >= 120 && seconds.is_multiple_of(60) {
+        format!("{} minutes", seconds / 60)
+    } else {
+        format!("{seconds} seconds")
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapNow {
+    pub revision: i64,
+    pub items: u64,
+    pub links: u64,
+    pub files: u64,
+    pub scope: Option<u64>,
+    pub blocks: usize,
+    pub tasks: usize,
+    pub no_task: Option<u64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Written {
+    pub map: Option<MapNow>,
+    pub drills: Vec<(String, Option<(u64, std::time::SystemTime)>)>,
+}
+
+const DRILLS: [&str; 2] = ["drills.md", "drills-key.md"];
+
+fn map_json(helpers: &Helpers, target: Option<&str>) -> Option<Value> {
+    let mut command = crate::runtime::command(&helpers.runtime);
+    command.current_dir(&helpers.folder).args(["map", "--json"]);
+    if let Some(target) = target {
+        command.args(["--target", target]);
+    }
+    let out = paths::run(command, Duration::from_secs(20)).ok()?;
+    serde_json::from_str(&out).ok()
+}
+
+pub fn map_from(overview: &Value, view: &Value) -> MapNow {
+    if overview["map"] == "none" {
+        return MapNow::default();
+    }
+    let schedule = view["schedule"].as_array();
+    MapNow {
+        revision: overview["revision"].as_i64().unwrap_or_default(),
+        items: overview["items"].as_u64().unwrap_or_default(),
+        links: overview["links"].as_u64().unwrap_or_default(),
+        files: overview["files_on_map"].as_u64().unwrap_or_default(),
+        scope: view["coverage"]["items"].as_u64(),
+        blocks: schedule.map_or(0, Vec::len),
+        tasks: schedule
+            .into_iter()
+            .flatten()
+            .filter_map(|block| block["tasks"].as_array())
+            .map(Vec::len)
+            .sum(),
+        no_task: view["coverage"]["asked_by_no_planned_task"].as_u64(),
+    }
+}
+
+fn written_now(helpers: &Helpers, target: &str) -> Written {
+    let map = map_json(helpers, None).and_then(|overview| {
+        if overview["map"] == "none" {
+            return Some(MapNow::default());
+        }
+        Some(map_from(&overview, &map_json(helpers, Some(target))?))
+    });
+    let drills = DRILLS
+        .iter()
+        .map(|name| {
+            let path = helpers.root.join("Study").join(target).join(name);
+            let found = std::fs::metadata(&path)
+                .ok()
+                .map(|meta| (meta.len(), meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+            ((*name).to_owned(), found)
+        })
+        .collect();
+    Written { map, drills }
+}
+
+fn moved(after: u64, before: u64, what: &str) -> String {
+    match after.cmp(&before) {
+        std::cmp::Ordering::Greater => format!("{after} {what} (up from {before})"),
+        std::cmp::Ordering::Less => format!("{after} {what} (down from {before})"),
+        std::cmp::Ordering::Equal => format!("{after} {what} (as before)"),
+    }
+}
+
+pub fn what_was_written(target: &str, before: &Written, after: &Written) -> (bool, String) {
+    let mut said = Vec::new();
+    let mut wrote = false;
+    match (&before.map, &after.map) {
+        (Some(was), Some(now)) if was != now => {
+            wrote = true;
+            said.push(format!(
+                "The course map was changed: it now has {}, {} and {}.",
+                moved(now.items, was.items, "items"),
+                moved(now.links, was.links, "use links"),
+                moved(now.files, was.files, "files")
+            ));
+            said.push(match now.scope {
+                Some(scope) => format!(
+                    "{target} has {scope} items in scope and a schedule of {} blocks with {} tasks; {} items in scope are asked by no planned task.",
+                    now.blocks,
+                    now.tasks,
+                    now.no_task.unwrap_or_default()
+                ),
+                None => format!("{target} is not on the course map yet."),
+            });
+        }
+        (Some(_), Some(_)) => {}
+        _ => said.push(
+            "The course map could not be read, so what it wrote there is not known.".to_owned(),
+        ),
+    }
+    let files: Vec<String> = after
+        .drills
+        .iter()
+        .filter(|(name, now)| {
+            now.is_some()
+                && before
+                    .drills
+                    .iter()
+                    .find(|(was, _)| was == name)
+                    .is_none_or(|(_, was)| was != now)
+        })
+        .map(|(name, _)| format!("Study/{target}/{name}"))
+        .collect();
+    if !files.is_empty() {
+        wrote = true;
+        said.push(format!("It wrote {}.", files.join(" and ")));
+    }
+    if said.is_empty() {
+        said.push("It wrote nothing to the course map or to the drills files.".to_owned());
+    }
+    (wrote, said.join(" "))
+}
+
+fn planner_report(
+    target: &str,
+    outcome: Result<String, Ended>,
+    limit: Duration,
+    before: impl FnOnce() -> Written,
+    after: impl FnOnce() -> Written,
+) -> String {
+    let opening = match outcome {
+        Ok(report) if !report.is_empty() => return report,
+        Ok(_) => format!("The planning run for {target} ended with no report."),
+        Err(Ended::OutOfTime) => format!(
+            "The planning run for {target} was stopped at its limit of {} before it sent a report.",
+            span(limit)
+        ),
+        Err(Ended::Failed(why)) => format!("The planning run for {target} failed: {why}."),
+    };
+    let (wrote, written) = what_was_written(target, &before(), &after());
+    let stays = if wrote {
+        " What it wrote before it ended stays."
+    } else {
+        ""
+    };
+    format!(
+        "{opening}{stays} {written} The plan is not finished: tell the learner, and start another planning run whose brief says what is still to do."
+    )
+}
+
 impl Helpers {
+    pub fn picked(&self) -> Picked {
+        self.pick
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn follow(&self, model: &str, effort: Option<&str>) {
+        *self
+            .pick
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Picked {
+            model: Some(model.to_owned()),
+            effort: effort.map(str::to_owned),
+        };
+    }
+
     pub fn after_turn(&self, result: &Value, deliver: Deliver) {
         let planning = &result["planning"];
         if let (Some(target), Some(brief)) =
@@ -384,6 +682,7 @@ impl Helpers {
                     second_args(&marker),
                     &packet.to_string(),
                     SECOND_LIMIT,
+                    None,
                 ) {
                     Ok(report) => {
                         let found = second_verdicts(&report, packet);
@@ -423,6 +722,17 @@ impl Helpers {
     }
 
     fn plan(&self, target: &str, brief: String, deliver: Deliver) {
+        self.plan_for(target, brief, PLAN_LIMIT, PLAN_WARN_BEFORE, deliver);
+    }
+
+    pub fn plan_for(
+        &self,
+        target: &str,
+        brief: String,
+        limit: Duration,
+        warn_before: Duration,
+        deliver: Deliver,
+    ) {
         let Some(target) = slug(target).map(str::to_owned) else {
             (self.trace)("a planning run was asked for with a target that is not a slug");
             return;
@@ -437,21 +747,29 @@ impl Helpers {
         let helpers = self.clone();
         thread::spawn(move || {
             (helpers.trace)(&format!("planning run for {target} started"));
-            let prompt = format!("Target: {target}\n\n{brief}");
+            let prompt = planner_prompt(&target, &brief, limit, warn_before);
+            let before = written_now(&helpers, &target);
             let outcome = run(
                 &helpers,
                 planner_args(&helpers, &target),
                 &prompt,
-                PLAN_LIMIT,
+                limit,
+                Some(Warning {
+                    at: limit.saturating_sub(warn_before),
+                    text: time_is_nearly_up(warn_before),
+                }),
+            );
+            if let Err(why) = &outcome {
+                (helpers.trace)(&format!("planning run for {target} ended early: {why}"));
+            }
+            let report = planner_report(
+                &target,
+                outcome,
+                limit,
+                || before,
+                || written_now(&helpers, &target),
             );
             helpers.planning.store(false, Ordering::SeqCst);
-            let report = match outcome {
-                Ok(report) if !report.is_empty() => report,
-                Ok(_) => format!("The planning run for {target} ended with no report."),
-                Err(why) => format!(
-                    "The planning run for {target} failed: {why}. Nothing was planned by it."
-                ),
-            };
             (helpers.trace)(&format!("planning run for {target} ended"));
             deliver(from_planner(&report));
         });
@@ -470,8 +788,7 @@ mod tests {
             folder: PathBuf::from(folder),
             root: PathBuf::from(root),
             payment: Payment::Plan,
-            model: Some("sonnet".into()),
-            effort: Some("medium".into()),
+            pick: picked(Some("sonnet".into()), Some("medium".into())),
             planning: Arc::new(AtomicBool::new(false)),
             trace: Arc::new(|_| {}),
         }
@@ -492,6 +809,8 @@ mod tests {
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert_eq!(after(&args, "--setting-sources"), "");
         assert!(after(&args, "--system-prompt").starts_with("You are a second marker."));
+        assert_eq!(after(&args, "--system-prompt"), body(SECOND));
+        assert_eq!(after(&args, "--output-format"), "json");
         assert!(
             !args
                 .iter()
@@ -534,9 +853,21 @@ mod tests {
     }
 
     #[test]
-    fn the_tutor_hears_from_the_second_marker_only_when_it_disagrees() {
+    fn the_tutor_hears_from_the_second_marker_only_when_it_disagrees_with_the_mark_or_the_key() {
         let agreed = json!({"second": ["q1 (a1): the second marker also finds it wrong (sign)"]});
         assert_eq!(second_message(&agreed), None);
+        let key = json!({"second": [
+            "q1 (a1): the second marker also finds it wrong (sign)",
+            "q2 (a2): the second marker also finds it wrong (Key disputed: the key drops the minus sign in step 2; the learner's 3 is also wrong)"],
+            "recheck": "q2 (a2): the second marker disputes the key. Re-read."});
+        let message = second_message(&key).unwrap();
+        assert!(
+            message.contains(
+                "- q2 (a2): the second marker also finds it wrong (Key disputed: the key drops"
+            ) && message.contains("- q1 (a1)")
+                && message.contains("found your key wrong at the step it names"),
+            "{message}"
+        );
         let differs = json!({
             "second": ["q1 (a1): you marked wrong, the second marker finds it right (sign)"],
             "recheck": "q1 (a1): marked wrong, second marker right. Re-read."});
@@ -576,6 +907,105 @@ mod tests {
     }
 
     #[test]
+    fn helpers_started_after_a_model_change_run_on_the_new_model_and_effort() {
+        let lesson = helpers("/study", "/study");
+        let marker = Helpers {
+            folder: PathBuf::from("/tmp/alone"),
+            ..lesson.clone()
+        };
+        lesson.follow("opus", Some("high"));
+        for args in [planner_args(&lesson, "test-2"), second_args(&marker)] {
+            assert_eq!(after(&args, "--model"), "opus", "{args:?}");
+            assert_eq!(after(&args, "--effort"), "high", "{args:?}");
+        }
+        lesson.follow("haiku", None);
+        let args = planner_args(&marker, "test-2");
+        assert_eq!(after(&args, "--model"), "haiku");
+        assert!(!args.contains(&"--effort".to_owned()), "{args:?}");
+    }
+
+    #[test]
+    fn a_planner_stopped_at_its_limit_is_reported_with_what_it_wrote_before_then() {
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(1_000);
+        let empty = Written {
+            map: Some(MapNow::default()),
+            drills: vec![("drills.md".into(), None), ("drills-key.md".into(), None)],
+        };
+        let part = Written {
+            map: Some(MapNow {
+                revision: 7,
+                items: 34,
+                links: 52,
+                files: 9,
+                scope: Some(30),
+                blocks: 2,
+                tasks: 6,
+                no_task: Some(21),
+            }),
+            drills: vec![
+                ("drills.md".into(), Some((120, at))),
+                ("drills-key.md".into(), None),
+            ],
+        };
+        let hour = Duration::from_secs(3600);
+        let report = planner_report(
+            "test-1",
+            Err(Ended::OutOfTime),
+            hour,
+            || empty.clone(),
+            || part.clone(),
+        );
+        assert_eq!(
+            report,
+            "The planning run for test-1 was stopped at its limit of 60 minutes before it sent a report. \
+             What it wrote before it ended stays. \
+             The course map was changed: it now has 34 items (up from 0), 52 use links (up from 0) and 9 files (up from 0). \
+             test-1 has 30 items in scope and a schedule of 2 blocks with 6 tasks; 21 items in scope are asked by no planned task. \
+             It wrote Study/test-1/drills.md. \
+             The plan is not finished: tell the learner, and start another planning run whose brief says what is still to do."
+        );
+        assert!(!report.contains("Nothing was planned"));
+        let nothing = planner_report(
+            "test-1",
+            Err(Ended::Failed("it did not start".into())),
+            hour,
+            || empty.clone(),
+            || empty.clone(),
+        );
+        assert!(
+            nothing.starts_with("The planning run for test-1 failed: it did not start. It wrote nothing to the course map or to the drills files."),
+            "{nothing}"
+        );
+        let unread = planner_report(
+            "test-1",
+            Err(Ended::OutOfTime),
+            Duration::from_secs(150),
+            || empty.clone(),
+            || Written {
+                map: None,
+                ..empty.clone()
+            },
+        );
+        assert!(
+            unread.contains("limit of 150 seconds")
+                && unread.contains(
+                    "The course map could not be read, so what it wrote there is not known."
+                ),
+            "{unread}"
+        );
+        assert_eq!(
+            planner_report(
+                "test-1",
+                Ok("Plan built.".into()),
+                hour,
+                || panic!(),
+                || panic!()
+            ),
+            "Plan built."
+        );
+    }
+
+    #[test]
     fn the_planner_writes_only_its_targets_drills() {
         let args = planner_args(&helpers("/study", "/study"), "test-2");
         assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
@@ -588,6 +1018,15 @@ mod tests {
              mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute"
         );
         assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's planning run."));
+        assert_eq!(after(&args, "--input-format"), "stream-json");
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert!(args.contains(&"--verbose".to_owned()));
+        let prompt = planner_prompt("test-2", "Midterm on Monday.", PLAN_LIMIT, PLAN_WARN_BEFORE);
+        assert!(
+            prompt.contains("stops this run 60 minutes after it starts")
+                && prompt.contains("10 minutes before then"),
+            "{prompt}"
+        );
         assert!(!args.contains(&"--add-dir".to_owned()));
     }
 

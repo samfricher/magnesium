@@ -606,14 +606,12 @@ fn read_bounded(mut reader: impl Read, flood: Arc<AtomicBool>) -> (String, bool)
 }
 
 pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, String> {
-    let mut result = run_with_timeout(request, TIMEOUT)?;
+    let result = run_with_timeout(request, TIMEOUT)?;
     if result["ok"] == true
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
     {
-        let receipt = crate::ids::ComputeReceipt::new()?;
-        let now_ms = crate::learner::store::now_ms();
-        crate::record::store::record_compute_receipt(&workspace, &receipt, now_ms)?;
-        result["receipt"] = Value::String(receipt.to_string());
+        let _ =
+            crate::record::store::record_compute_call(&workspace, crate::learner::store::now_ms());
     }
     Ok(result)
 }

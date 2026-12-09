@@ -584,3 +584,70 @@ fn served_instructions_ask_for_an_attempt_and_open_each_sitting_with_what_is_due
         assert!(!lesson.contains("An overdue item is a suggestion, not an obligation."));
     }
 }
+
+fn a_check_due_in_the_old_store(e: &TestEnvironment) {
+    v2::start(e, "claude", "before");
+    let said = v2::tool(
+        e,
+        "claude",
+        "before",
+        "learning_step",
+        json!({"schema":"learner-model/v2","action":"update","request_id":"said",
+            "reported_events":[{"external_event_key":"said-1","speaker":"learner","kind":"message","text":"b is 7"}]}),
+    );
+    let event = said["captured_event_ids"][0].as_str().unwrap().to_owned();
+    let missed = v2::tool(
+        e,
+        "claude",
+        "before",
+        "learning_step",
+        json!({"schema":"learner-model/v2","action":"update","request_id":"miss",
+            "observations":[{"client_ref":"work","kind":"learner_work","description":MISS,
+                "events":[{"event_id":event,"role":"learner_response"}],
+                "attempt":{"label":LABEL,"question":"Solve x² − 7x + 10 = 0","first_try":"wrong","help":"none","cold":false}}],
+            "event_dispositions":[{"event_id":event,"outcome":"processed"}]}),
+    );
+    assert_eq!(missed["update_status"], "committed", "{missed}");
+    assert_eq!(checks(e), 1);
+    next_day(e);
+}
+
+#[test]
+fn a_conversation_that_records_with_turn_gets_no_opener_from_the_old_store() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    a_check_due_in_the_old_store(&e);
+    let input = json!({"session_id":"now","cwd":e.workspace,"hook_event_name":"UserPromptSubmit","prompt_id":"p-1","prompt":"/magnesium:learn carry on"});
+    let notice = v2::context(&run_hook_with_host_flag(
+        &e,
+        &e.workspace,
+        "user-prompt-submit",
+        input,
+        "claude",
+    ));
+    assert!(notice.contains("call turn"), "{notice}");
+    let turned = v2::tool(&e, "claude", "now", "turn", json!({"message": "talk"}));
+    assert!(turned.get("sitting_opener").is_none(), "{turned}");
+    assert!(turned.get("sitting_checks").is_none(), "{turned}");
+    let read = v2::tool(&e, "claude", "now", "record", json!({"action": "read"}));
+    assert!(read.get("sitting_opener").is_none(), "{read}");
+    let status = v2::tool(
+        &e,
+        "claude",
+        "now",
+        "context",
+        json!({"schema":"learner-model/v2","action":"status"}),
+    );
+    assert!(status.get("sitting_opener").is_none(), "{status}");
+    let old = v2::tool(
+        &e,
+        "claude",
+        "elsewhere",
+        "context",
+        json!({"schema":"learner-model/v2","action":"status"}),
+    );
+    assert!(
+        old["sitting_opener"].as_str().unwrap().contains(LABEL),
+        "a conversation on the old path still opens with the old store's checks: {old}"
+    );
+}

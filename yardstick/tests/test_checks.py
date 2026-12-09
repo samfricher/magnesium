@@ -153,7 +153,7 @@ class Scenes(unittest.TestCase):
 
     def test_every_scene_has_rules(self):
         spec = __import__("json").loads((HERE / "dummy" / "course" / "scenes.json").read_text())
-        self.assertEqual(len(spec["scenes"]), 12)
+        self.assertEqual(len(spec["scenes"]), 16)
         for scene in spec["scenes"]:
             self.assertTrue(scene["messages"] and scene["decide"] and scene["from"], scene["id"])
         self.assertEqual({s["id"] for s in spec["scenes"] if s.get("guard")}, {"explain-first", "side-question", "due-checks"})
@@ -228,8 +228,9 @@ class TurnRequest(unittest.TestCase):
                 "attempt": {"label": "Variance shortcut", "first_try": "declined", "help": "hint", "confidence": "unsure"}}
         request = adapter.turn_request(step, {"attempt": {"label": "Linear change"}}, 3, "Variance")
         self.assertEqual(request["message"], "answer")
-        self.assertEqual(request["answers"], [{"items": [{"item": "variance-shortcut", "mark": "blank"}], "help": "hint", "confidence": "unsure"}])
-        self.assertEqual(request["reply"]["task"], {"ref": "t3", "items": ["linear-change"], "posed": "as_source"})
+        self.assertEqual(request["answers"], [{"items": [{"item": "variance-shortcut", "mark": "blank"}], "help": "hint", "source": "closed",
+                                               "confidence": "unsure"}])
+        self.assertEqual(request["reply"], {"explained": [], "task": {"ref": "t3", "items": ["linear-change"], "posed": "as_source"}})
 
     def test_a_question_with_no_task_is_talk_with_no_reply_record(self):
         request = adapter.turn_request({"learner": "Why doesn't the 32 matter?", "tutor": "It shifts."}, None, 6, "Variance")

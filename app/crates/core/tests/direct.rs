@@ -109,6 +109,7 @@ impl Bench {
                 "#!/bin/sh\nexport HOME='{home}'\nexport XDG_CONFIG_HOME='{home}/.config'\nexport XDG_DATA_HOME='{home}/.local/share'\nexport XDG_CACHE_HOME='{home}/.cache'\n\
                  if [ \"$1 $2 $3\" = \"_internal hook user-prompt-submit\" ] && [ -e '{flags}/fail-prompt-hook' ]; then cat >/dev/null; exit 0; fi\n\
                  if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/hang' ]; then HANG_FLAG='{flags}/hang' exec python3 '{proxy}' '{bin}' \"$@\"; fi\n\
+                 if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/no-restart' ]; then exit 1; fi\n\
                  if [ \"$1 $2\" = \"_internal mcp-server\" ] && [ -e '{flags}/slow' ]; then DELAY_EACH=\"$(cat '{flags}/slow')\" exec python3 '{proxy}' '{bin}' \"$@\"; fi\n\
                  exec '{bin}' \"$@\"\n",
                 bin = runtime_binary().display(),
@@ -170,6 +171,14 @@ impl Bench {
     }
 
     fn manager(&self) -> (Manager, Events) {
+        self.manager_of(self.tutor())
+    }
+
+    fn tutor(&self) -> DirectTutor {
+        DirectTutor::with_programs(self.model.clone(), self.runtime.clone())
+    }
+
+    fn manager_of(&self, tutor: DirectTutor) -> (Manager, Events) {
         let (sender, receiver) = channel();
         let sender = Mutex::new(sender);
         let store = Arc::new(Store::at(self.window.clone()));
@@ -180,10 +189,7 @@ impl Bench {
                 let _ = sender.lock().unwrap().send(event);
             }),
         )
-        .with_direct(Arc::new(DirectTutor::with_programs(
-            self.model.clone(),
-            self.runtime.clone(),
-        )));
+        .with_direct(Arc::new(tutor));
         manager.set_engine(Engine::Direct);
         manager.open_folder(&self.folder).unwrap();
         (
@@ -474,6 +480,30 @@ fn a_block_the_record_refuses_goes_back_with_the_runtimes_reason() {
 }
 
 #[test]
+fn a_refused_block_rewritten_after_the_save_budget_has_passed_is_still_kept() {
+    let budget = Duration::from_secs(4);
+    let bench = Bench::new(None, &[("STAND_IN_FIX_DELAY", "5")]);
+    let (manager, mut events) = bench.manager_of(bench.tutor().saving_within(budget));
+    manager.open_session(false).unwrap();
+    let sent = Instant::now();
+    manager.send_new_lesson("BADBLOCK SLOWFIX").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(sent.elapsed() > budget, "{:?}", sent.elapsed());
+    let states = bench.states();
+    assert_eq!(states.len(), 2, "{states:#?}");
+    assert!(
+        states[1].contains("turn block was not recorded: Magnesium could not invoke turn"),
+        "{}",
+        states[1]
+    );
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    let turns = bench.turns();
+    assert_eq!(turns.len(), 1, "{turns:#?}");
+    assert_eq!(turns[0].0, "talk");
+    manager.shut_down();
+}
+
+#[test]
 fn a_block_that_never_comes_leaves_the_message_unmarked_with_a_notice() {
     let bench = Bench::new(None, &[]);
     let (manager, mut events) = bench.manager();
@@ -645,6 +675,41 @@ fn a_hung_tool_server_is_replaced_and_a_turn_whose_outcome_was_unknown_is_kept_o
 }
 
 #[test]
+fn a_turn_whose_tool_server_hangs_and_cannot_be_restarted_is_told_as_unknown_and_never_rewritten() {
+    let bench = Bench::new(None, &[]);
+    fs::write(bench.flags.join("hang"), "").unwrap();
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    events.clear();
+    fs::write(bench.flags.join("no-restart"), "").unwrap();
+    manager.send("b = 5").unwrap();
+    assert!(ended_well(&events.turn_end()));
+    assert!(manager.wait_saved(Duration::from_secs(30)));
+    events.drain();
+    assert!(!bench.flags.join("hang").exists(), "the hang happened");
+    let notices = notices(&events);
+    assert_eq!(
+        notices,
+        [
+            "Your record did not answer in time, so your last message may not be marked. The lesson goes on."
+        ],
+        "{:#?}",
+        events.seen
+    );
+    let states = bench.states();
+    assert!(
+        states
+            .iter()
+            .all(|s| !s.contains("Write only the corrected turn block")),
+        "{states:#?}"
+    );
+    assert!(bench.turns().len() <= 2, "{:#?}", bench.turns());
+    manager.shut_down();
+}
+
+#[test]
 fn a_turn_whose_outcome_stays_unknown_is_told_and_never_sent_a_third_time() {
     let bench = Bench::new(None, &[]);
     fs::write(bench.flags.join("hang"), "2").unwrap();
@@ -779,6 +844,32 @@ fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
     assert!(
         !sent["learner"].as_str().unwrap().contains("(Study window)"),
         "a command is sent as typed, so the window's line is not read as its arguments: {sent}"
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn words_sent_as_talk_are_never_marked_even_when_the_tutor_marks_them() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    manager
+        .send_with("is it b = -5?", Some(Intent::Talk))
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(
+        bench.marks(),
+        [],
+        "the runtime refused the marks on a message sent as talk"
+    );
+    let asked = bench.states();
+    assert!(
+        asked
+            .iter()
+            .any(|state| state.contains("sent this message as talk")),
+        "the tutor was told why: {asked:?}"
     );
     manager.shut_down();
 }
@@ -1111,7 +1202,9 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     assert_eq!(helpers[0]["role"], "planner");
     let prompt = helpers[0]["prompt"].as_str().unwrap();
     assert!(
-        prompt.starts_with("Target: midterm-1\n\nMidterm 1 on Monday"),
+        prompt.starts_with(
+            "Target: midterm-1\n\nTime: the window stops this run 60 minutes after it starts"
+        ) && prompt.ends_with("\n\nMidterm 1 on Monday, 50 minutes, no aids. Hours: none given."),
         "{prompt}"
     );
     let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
@@ -1136,6 +1229,124 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     );
     assert_eq!(bench.turns().len(), 1, "the report is no learner message");
     assert_eq!(bench.learner_words(), ["PLAN my midterm"]);
+    manager.shut_down();
+}
+
+#[test]
+fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
+    let bench = Bench::new(None, &[]);
+    let (delivered, reports) = channel();
+    let delivered = Mutex::new(delivered);
+    let helpers = mg_core::helpers::Helpers {
+        claude: bench.model.clone(),
+        runtime: bench.runtime.clone(),
+        version: "0.2.0".into(),
+        folder: bench.folder.clone(),
+        root: bench.root.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(None, None),
+        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trace: Arc::new(|_| {}),
+    };
+    let started = Instant::now();
+    helpers.plan_for(
+        "midterm-1",
+        "STUCKPLAN for Monday".into(),
+        Duration::from_secs(4),
+        Duration::from_secs(2),
+        Arc::new(move |report| {
+            let _ = delivered.lock().unwrap().send(report);
+        }),
+    );
+    let report = reports.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    assert!(
+        report.starts_with("<agent-message from=\"magnesium:planner\">\nThe planning run for midterm-1 was stopped at its limit of 4 seconds before it sent a report. What it wrote before it ended stays."),
+        "{report}"
+    );
+    assert!(
+        report.contains("It wrote Study/midterm-1/drills.md.")
+            && !report.contains("drills-key.md")
+            && !report.contains("Nothing was planned"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_planner_is_told_its_limit_and_warned_before_it_so_it_saves_and_reports_in_time() {
+    let bench = Bench::new(None, &[]);
+    let (delivered, reports) = channel();
+    let delivered = Mutex::new(delivered);
+    let helpers = mg_core::helpers::Helpers {
+        claude: bench.model.clone(),
+        runtime: bench.runtime.clone(),
+        version: "0.2.0".into(),
+        folder: bench.folder.clone(),
+        root: bench.root.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(None, None),
+        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trace: Arc::new(|_| {}),
+    };
+    let started = Instant::now();
+    helpers.plan_for(
+        "midterm-1",
+        "SLOWPLAN for Monday".into(),
+        Duration::from_secs(150),
+        Duration::from_secs(147),
+        Arc::new(move |report| {
+            let _ = delivered.lock().unwrap().send(report);
+        }),
+    );
+    let report = reports.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(60));
+    assert_eq!(
+        report,
+        "<agent-message from=\"magnesium:planner\">\nSaved what I had for midterm-1. Left: blocks 3 to 5.\n</agent-message>"
+    );
+    let helper = &bench.logged("helper")[0];
+    let prompt = helper["prompt"].as_str().unwrap();
+    assert!(
+        prompt.starts_with(
+            "Target: midterm-1\n\nTime: the window stops this run 150 seconds after it starts"
+        ) && prompt
+            .contains("147 seconds before then, it sends you a message saying time is nearly up")
+            && prompt.ends_with("SLOWPLAN for Monday"),
+        "{prompt}"
+    );
+    let warned = bench.logged("helper_warned");
+    assert_eq!(
+        warned[0].as_str(),
+        Some(mg_core::helpers::time_is_nearly_up(Duration::from_secs(147)).as_str()),
+        "{warned:?}"
+    );
+}
+
+#[test]
+fn a_planner_started_after_a_model_change_runs_on_the_model_and_effort_picked_mid_lesson() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("hello").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let choice = manager
+        .set_model_at(Some(&bench.folder), None, true, "sonnet", Some("high"))
+        .unwrap();
+    let picked = choice.pick.unwrap().model;
+    manager.send("PLAN my midterm").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let end = done(&manager, &mut events);
+    assert!(ended_well(&end), "{end:?}");
+    let helpers = bench.logged("helper");
+    assert_eq!(helpers.len(), 1, "{helpers:#?}");
+    let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .map(|at| args[at + 1].clone())
+    };
+    assert_eq!(after("--model"), Some(picked), "{args:?}");
+    assert_eq!(after("--effort").as_deref(), Some("high"), "{args:?}");
     manager.shut_down();
 }
 
@@ -1347,7 +1558,7 @@ fn both_right(first: &str, second: &str, next: Option<(&str, &str)>) -> Value {
     let mut turn = json!({"message": "answer", "answers": [{"help": "none", "items": [
         {"item": first, "mark": "right"}, {"item": second, "mark": "right"}]}]});
     if let Some((task, carried)) = next {
-        turn["reply"] = json!({"task": {"ref": task, "items": ["product-rule", carried], "posed": "new_setting"}});
+        turn["reply"] = json!({"explained": [], "task": {"ref": task, "items": ["product-rule", carried], "posed": "new_setting"}});
     }
     turn
 }

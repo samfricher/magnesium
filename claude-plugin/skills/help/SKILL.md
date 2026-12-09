@@ -167,6 +167,7 @@ The study window turns it on automatically.
 
 Everything you type in an active session stays in `.magnesium/` on your computer.
 Magnesium records your answers, gaps, tutor help and checkpoints.
+When Magnesium or a file fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 
 ## Off the record
 

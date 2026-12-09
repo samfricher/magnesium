@@ -20,6 +20,10 @@ mod metrics_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
+mod rules_tests;
+#[cfg(test)]
+mod schedule_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;
@@ -56,6 +60,74 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::Rec
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
     let conn = store::open_read(workspace).ok()??;
     Some(adapt::read(&conn, None))
+}
+
+pub(crate) struct Removal {
+    pub(crate) item: String,
+    pub(crate) answers: usize,
+    pub(crate) moved_to: Option<String>,
+}
+
+pub(crate) fn off_the_map<T>(
+    workspace: &Workspace,
+    removed: &[String],
+    moved: &[(String, String)],
+    now_ms: i64,
+    then: impl FnOnce() -> Result<T, String>,
+) -> Result<(T, Vec<Removal>), String> {
+    if (removed.is_empty() && moved.is_empty())
+        || (moved.is_empty() && !store::path(workspace).is_file())
+    {
+        return Ok((then()?, Vec::new()));
+    }
+    let mut conn = store::open(workspace)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(store::fail)?;
+    let moves = state::Moves::load(&tx);
+    let mut answers: std::collections::BTreeMap<String, std::collections::BTreeSet<i64>> =
+        Default::default();
+    {
+        let mut statement = tx
+            .prepare("SELECT answer_no, item FROM answer_items")
+            .map_err(store::fail)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(store::fail)?;
+        for row in rows {
+            let (answer, item) = row.map_err(store::fail)?;
+            answers.entry(moves.home(&item)).or_default().insert(answer);
+        }
+    }
+    let mut ids: Vec<&String> = removed.iter().collect();
+    for (from, _) in moved {
+        if !ids.contains(&from) {
+            ids.push(from);
+        }
+    }
+    let mut rows = Vec::new();
+    let mut told = Vec::new();
+    for id in ids {
+        let to = moved
+            .iter()
+            .find(|(from, _)| from == id)
+            .map(|(_, to)| to.clone());
+        let count = answers.get(id).map_or(0, std::collections::BTreeSet::len);
+        if to.is_some() || count > 0 {
+            rows.push((id.clone(), to.clone()));
+        }
+        if count > 0 {
+            told.push(Removal {
+                item: id.clone(),
+                answers: count,
+                moved_to: to,
+            });
+        }
+    }
+    state::write_moves(&tx, &rows, now_ms)?;
+    let value = then()?;
+    tx.commit().map_err(store::fail)?;
+    Ok((value, told))
 }
 
 pub(crate) fn sureness(workspace: &Workspace) -> Value {
@@ -132,22 +204,30 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
-    state_of(workspace, &conn, target.as_deref(), now_ms, false)
+    state_of(workspace, &conn, &thread, target.as_deref(), now_ms, false)
 }
 
 fn state_of(
     workspace: &Workspace,
     conn: &rusqlite::Connection,
+    thread: &str,
     target: Option<&str>,
     now_ms: i64,
     checks_only: bool,
 ) -> Option<String> {
     let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(conn, view.as_ref(), target, now_ms, Some(checks_only));
+    let mut lines = facts::state_lines(
+        conn,
+        view.as_ref(),
+        Some(thread),
+        target,
+        now_ms,
+        Some(checks_only),
+    );
     if !checks_only {
         lines.extend(adapt::sitting_lines(workspace, conn, target));
     }
-    lines.extend(open_task_words(workspace, conn));
+    lines.extend(open_task_words(workspace, conn, Some(thread)));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -184,17 +264,30 @@ pub(crate) fn opening_facts(
             _ => None,
         }
     });
-    state_of(workspace, &conn, target.as_deref(), now_ms, checks_only)
+    state_of(
+        workspace,
+        &conn,
+        &thread,
+        target.as_deref(),
+        now_ms,
+        checks_only,
+    )
 }
 
 const TASK_WORDS: usize = 600;
 
-fn open_task_words(workspace: &Workspace, conn: &rusqlite::Connection) -> Option<String> {
+fn open_task_words(
+    workspace: &Workspace,
+    conn: &rusqlite::Connection,
+    thread: Option<&str>,
+) -> Option<String> {
     let event: String = conn
         .query_row(
             "SELECT t.reply_event FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
-            [],
+              WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [thread],
             |r| r.get(0),
         )
         .optional()
@@ -245,8 +338,10 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
     let task: Option<(Option<String>, i64, i64, String)> = conn
         .query_row(
             "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL ORDER BY k.task_no DESC LIMIT 1",
-            [],
+              WHERE k.closed_turn IS NULL
+                AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              ORDER BY k.task_no DESC LIMIT 1",
+            [&thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
@@ -538,6 +633,7 @@ pub(crate) fn answer_rows(
     let start = facts::sitting_start(&conn, now_ms);
     let plan = schedule::compute_in(&conn, view.as_ref(), target, start, now_ms);
     let pass_day = schedule::pass_day_of(&conn, now_ms);
+    let moves = state::Moves::load(&conn);
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
@@ -612,13 +708,14 @@ pub(crate) fn answer_rows(
         kept_day,
     ) in &found
     {
-        let pass = pass_day.get(&(*answer_no, item.clone())).copied();
+        let home = moves.home(item);
+        let pass = pass_day.get(&(*answer_no, home.clone())).copied();
         if pass.is_some() {
-            pass_rows.entry(item.clone()).or_default().push(rows.len());
+            pass_rows.entry(home.clone()).or_default().push(rows.len());
         }
         let title = view
             .as_ref()
-            .and_then(|v| v.items.get(item))
+            .and_then(|v| v.items.get(item).or_else(|| v.items.get(&home)))
             .cloned()
             .unwrap_or_else(|| item.clone());
         let on_test = kind == "test";

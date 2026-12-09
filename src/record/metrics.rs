@@ -94,7 +94,7 @@ fn calibration(conn: &Connection, view: Option<&RecordView>) -> Value {
     let marked: Vec<(String, String, String)> = rows(
         conn,
         "SELECT a.confidence, i.item, i.mark FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE a.confidence IS NOT NULL AND a.help = 'none'
+          WHERE a.confidence IS NOT NULL AND a.help = 'none' AND coalesce(a.guess, 0) = 0
             AND (a.source IS NULL OR a.source = 'closed')
           ORDER BY a.at_ms, a.answer_no",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -253,14 +253,7 @@ fn checks(conn: &Connection) -> Value {
         .collect();
     let corrected = disagreed.iter().filter(|row| row.2).count();
     let decided = count("pass") + count("fail");
-    let keys: BTreeMap<String, i64> = rows(
-        conn,
-        "SELECT coalesce(key, 'not said'), count(*) FROM tasks GROUP BY 1",
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .into_iter()
-    .collect();
-    let receipts: i64 = conn
+    let computes: i64 = conn
         .query_row("SELECT count(*) FROM computes", [], |r| r.get(0))
         .unwrap_or(0);
     json!({
@@ -271,8 +264,7 @@ fn checks(conn: &Connection) -> Value {
         "disagreed_with_the_first_mark": disagreed.len(),
         "corrected_after": corrected,
         "catch_rate": share(disagreed.len(), decided),
-        "task_keys": keys,
-        "compute_receipts": receipts,
+        "compute_calls": computes,
         "counted": "answers with a symbolic check; a check disagrees when it fails an answer first marked right in every part, or passes one first marked otherwise",
     })
 }

@@ -432,7 +432,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     scratch.tool(
         "turn",
         json!({"message": "talk", "target": "midterm-1",
-            "reply": {"task": {"ref": "v1", "items": ["outline.vmax"], "posed": "new_setting"}}}),
+            "reply": {"explained": [], "task": {"ref": "v1", "items": ["outline.vmax"], "posed": "new_setting"}}}),
     );
     scratch.replies("r-1", "A plot crosses the y axis at 0.2. What is Vmax?");
     scratch.says("r-2", "5, the reciprocal of the intercept");

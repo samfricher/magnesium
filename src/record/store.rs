@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -60,6 +60,27 @@ const FROM_4_TO_5: &str = r#"
 UPDATE meta SET value = '5' WHERE key = 'version';
 "#;
 
+const GUESS: &str =
+    "ALTER TABLE answers ADD COLUMN guess INTEGER CHECK (guess IS NULL OR guess IN (0,1))";
+
+const FROM_5_TO_6: &str = r#"
+UPDATE meta SET value = '6' WHERE key = 'version';
+"#;
+
+const ITEM_MOVES: &str = r#"
+CREATE TABLE IF NOT EXISTS item_moves(
+  move_no INTEGER PRIMARY KEY,
+  item TEXT NOT NULL CHECK (length(trim(item)) > 0),
+  moved_to TEXT CHECK (moved_to IS NULL OR (length(trim(moved_to)) > 0 AND moved_to <> item)),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS item_moves_item ON item_moves(item, move_no);
+CREATE TRIGGER IF NOT EXISTS item_moves_kept BEFORE DELETE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'the record keeps every item move'); END;
+CREATE TRIGGER IF NOT EXISTS item_moves_written_once BEFORE UPDATE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'an item move is written once'); END;
+"#;
+
 const EARLIER_ANSWERS: &str = r#"
 CREATE TABLE IF NOT EXISTS earlier_answers(
   answer TEXT PRIMARY KEY CHECK (length(trim(answer)) > 0),
@@ -110,7 +131,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '5');
+INSERT OR IGNORE INTO meta VALUES('version', '6');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -166,7 +187,8 @@ CREATE TABLE IF NOT EXISTS answers(
   source TEXT CHECK (source IS NULL OR source IN ('closed','open','peeked')),
   at_ms INTEGER NOT NULL,
   day TEXT NOT NULL,
-  ref TEXT
+  ref TEXT,
+  guess INTEGER CHECK (guess IS NULL OR guess IN (0,1))
 );
 
 CREATE TABLE IF NOT EXISTS answer_items(
@@ -559,6 +581,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
     add_answer_ref(&conn)?;
     conn.execute_batch(CHECK_TABLES).map_err(fail)?;
+    conn.execute_batch(ITEM_MOVES).map_err(fail)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }
@@ -586,18 +609,22 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(CHECK_TABLES).map_err(fail)?;
         tx.execute_batch(FROM_4_TO_5).map_err(fail)?;
     }
+    if version(&tx)? == 5 {
+        if tx.prepare("SELECT guess FROM answers LIMIT 0").is_err() {
+            tx.execute_batch(GUESS).map_err(fail)?;
+        }
+        tx.execute_batch(ITEM_MOVES).map_err(fail)?;
+        tx.execute_batch(FROM_5_TO_6).map_err(fail)?;
+    }
     tx.commit().map_err(fail)
 }
 
-pub(crate) fn record_compute_receipt(
-    workspace: &Workspace,
-    receipt: &crate::ids::ComputeReceipt,
-    at_ms: i64,
-) -> Result<(), String> {
+pub(crate) fn record_compute_call(workspace: &Workspace, at_ms: i64) -> Result<(), String> {
+    let call = crate::workspace::os_random_hex(8).map_err(fail)?;
     let conn = open(workspace)?;
     conn.execute(
         "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params![receipt, at_ms],
+        rusqlite::params![format!("cmp_{call}"), at_ms],
     )
     .map_err(fail)?;
     Ok(())

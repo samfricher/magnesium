@@ -47,6 +47,16 @@ pub(crate) fn print_digest() -> ExitCode {
 }
 
 fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
+    let mut value = read_digest(workspace, now_ms)?;
+    if let Some(problems) = crate::problems::on_file(workspace)
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("problems".to_owned(), problems);
+    }
+    Ok(value)
+}
+
+fn read_digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
     if workspace.upgrade_needed()? {
         return Ok(json!({

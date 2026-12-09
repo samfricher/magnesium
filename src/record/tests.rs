@@ -49,7 +49,7 @@ pub(super) fn set(item: &str, task: &str) -> Value {
 }
 
 pub(super) fn right(item: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed"}]})
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn a_right_answer_on_a_later_day_is_a_pass_in_the_same_turn() {
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a", "b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a", "b"], "posed": "as_source"}}}),
         noon() + DAY,
     );
     let answered = say(
@@ -134,7 +134,7 @@ fn help_a_supplied_step_or_an_open_source_is_never_a_pass() {
     say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
         noon(),
     );
     let stepped = say(&mut conn, 2, right("a"), noon() + DAY);
@@ -142,20 +142,20 @@ fn help_a_supplied_step_or_an_open_source_is_never_a_pass() {
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["b"], "posed": "as_source"}}}),
         noon() + 2 * DAY,
     );
     let helped = say(
         &mut conn,
         4,
-        json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "right"}], "help": "hint"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "right"}], "help": "hint", "source": "closed"}]}),
         noon() + 3 * DAY,
     );
     assert_eq!(outcome(&helped, "b"), "helped");
     say(
         &mut conn,
         5,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["c"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["c"], "posed": "as_source"}}}),
         noon() + 4 * DAY,
     );
     let open = say(
@@ -173,7 +173,7 @@ fn a_test_mark_is_kept_as_a_test_mark_with_its_note() {
     let test = say(
         &mut conn,
         1,
-        json!({"message": "talk", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "dropped the sign"}], "help": "none", "kind": "test", "test": "Midterm 2"}]}),
+        json!({"message": "talk", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "dropped the sign"}], "help": "none", "kind": "test", "test": "Midterm 2", "sat_on": "2026-12-01"}]}),
         noon(),
     );
     assert_eq!(outcome(&test, "a"), "test");
@@ -190,7 +190,7 @@ fn the_record_refuses_rewrites_and_deletes() {
     say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "partly", "note": "stopped at the second step"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "partly", "note": "stopped at the second step"}], "help": "none", "source": "closed"}]}),
         noon() + 5 * MINUTE,
     );
     let notes: i64 = conn
@@ -266,7 +266,7 @@ fn an_excerpt_cuts_at_characters_whatever_the_case_folding() {
 #[test]
 fn with_no_course_map_the_tutor_names_items_itself() {
     let unnamed: TurnRequest = serde_json::from_value(
-        json!({"message": "answer", "answers": [{"items": [], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [], "help": "none", "source": "closed"}]}),
     )
     .unwrap();
     assert_eq!(
@@ -283,6 +283,7 @@ fn with_no_course_map_the_tutor_names_items_itself() {
             &turn::Validation {
                 items,
                 targets: &[],
+                kept: None,
             },
         )
     };
@@ -290,12 +291,12 @@ fn with_no_course_map_the_tutor_names_items_itself() {
     assert!(check(Some(&empty)).is_ok());
     assert!(check(Some(&mapped)).is_err());
     let conn = store::in_memory().unwrap();
-    let lines = super::facts::state_lines(&conn, None, Some("test-1"), noon(), Some(false));
+    let lines = super::facts::state_lines(&conn, None, None, Some("test-1"), noon(), Some(false));
     assert!(lines.iter().any(|line| line == super::facts::OWN_IDS));
 }
 
 fn fresh(item: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "posed": "as_source"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]})
 }
 
 fn correct(answer: &str, item: &str, mark: &str) -> Value {
@@ -374,7 +375,7 @@ fn a_correction_always_takes_effect_and_the_latest_one_stands() {
     let missed = say(
         &mut conn,
         1,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong"}, {"item": "b", "mark": "partly"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong"}, {"item": "b", "mark": "partly"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon(),
     );
     let answer = missed.answers[0].id.clone();
@@ -425,7 +426,7 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     let missed = say(
         &mut conn,
         1,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "sign of the exponent"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong", "note": "sign of the exponent"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon(),
     );
     let answer = missed.answers[0].id.clone();
@@ -501,121 +502,98 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     assert!(nothing.warnings[0].contains("no answer marked on it"));
 }
 
-#[test]
-fn a_task_says_whether_its_key_was_computed_or_written() {
-    let mut conn = store::in_memory().unwrap();
-    conn.execute(
-        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params!["cmp_0000000000000001", noon() - MINUTE],
-    )
-    .unwrap();
-    let verified = say(
-        &mut conn,
-        1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_0000000000000001"}}}),
-        noon(),
-    );
-    assert!(verified.warnings.is_empty(), "{:?}", verified.warnings);
-    say(
-        &mut conn,
-        2,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "written"}}}),
-        noon() + MINUTE,
-    );
-    say(
-        &mut conn,
-        3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source"}}}),
-        noon() + 2 * MINUTE,
-    );
-    let keys: Vec<Option<String>> = conn
-        .prepare("SELECT key FROM tasks ORDER BY task_no")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .flatten()
-        .collect();
-    assert_eq!(
-        keys,
-        vec![
-            Some("computed".to_owned()),
-            Some("written".to_owned()),
-            None
-        ]
-    );
-    assert!(
-        conn.execute("UPDATE tasks SET key = 'computed' WHERE ref = 'd3'", [])
-            .is_err()
-    );
-    assert!(conn.execute("DELETE FROM computes", []).is_err());
-    assert!(conn.execute("UPDATE computes SET at_ms = 0", []).is_err());
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
-fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_warning() {
-    let mut conn = store::in_memory().unwrap();
-    conn.execute(
-        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params!["cmp_future0000000001", noon() + DAY],
-    )
-    .unwrap();
-    let missing = say(
-        &mut conn,
-        1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
-        noon(),
-    );
-    assert!(
-        missing
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        missing.warnings
-    );
-    let forged = say(
-        &mut conn,
-        2,
-        json!({"message": "talk", "reply": {"task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_forged"}}}),
-        noon() + MINUTE,
-    );
-    assert!(
-        forged
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        forged.warnings
-    );
-    let future = say(
-        &mut conn,
-        3,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_future0000000001"}}}),
-        noon() + 2 * MINUTE,
-    );
-    assert!(
-        future
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        future.warnings
-    );
-    let keys: Vec<Option<String>> = conn
-        .prepare("SELECT key FROM tasks ORDER BY task_no")
+fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
+    let root = std::env::temp_dir().join(crate::learner::store::new_id("keys-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
         .unwrap()
-        .query_map([], |r| r.get(0))
+        .unwrap();
+    let old = r#"{"message":"talk","reply":{"explained":[],"task":{"ref":"d1","items":["a"],"posed":"as_source","key":"computed","receipt":"cmp_0000000000000001"}}}"#;
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute(
+            "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES (1, 't0', 'claude:lesson', ?1, '2026-12-01', 'talk', ?2)",
+            rusqlite::params![noon() - MINUTE, old],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(task_no, turn_no, thread, ref, posed, key) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source', 'computed');
+             INSERT INTO task_items(task_no, item) VALUES (1, 'a');
+             INSERT INTO computes(receipt, at_ms) VALUES ('cmp_0000000000000001', 1000);",
+        )
+        .unwrap();
+    }
+    let read = store::open_read(&workspace).unwrap().unwrap();
+    assert_eq!(
+        super::facts::open_task(&read, "claude:lesson")
+            .as_deref()
+            .map(|t| t.contains("d1")),
+        Some(true)
+    );
+    drop(read);
+    let mut conn = store::open(&workspace).unwrap();
+    let answered = say(&mut conn, 2, right("a"), noon());
+    assert!(answered.warnings.is_empty(), "{:?}", answered.warnings);
+    say(&mut conn, 3, task_only("a", "d2"), noon() + MINUTE);
+    let keys: Vec<(String, Option<String>, Option<i64>)> = conn
+        .prepare("SELECT ref, key, closed_turn FROM tasks ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
         .flatten()
         .collect();
     assert_eq!(
         keys,
         vec![
-            Some("written".to_owned()),
-            Some("written".to_owned()),
-            Some("written".to_owned())
+            ("d1".to_owned(), Some("computed".to_owned()), Some(2)),
+            ("d2".to_owned(), None, None),
         ]
     );
+    let kept: String = conn
+        .query_row("SELECT record_json FROM turns WHERE turn_no = 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept, old);
+    for refused in [
+        "UPDATE tasks SET key = 'written' WHERE ref = 'd1'",
+        "UPDATE tasks SET key = 'computed' WHERE ref = 'd2'",
+        "DELETE FROM computes",
+        "UPDATE computes SET at_ms = 0",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_task_that_still_says_how_its_key_was_checked_is_refused_naming_the_field() {
+    for field in [
+        json!({"key": "computed"}),
+        json!({"receipt": "cmp_0000000000000001"}),
+    ] {
+        let mut task = json!({"ref": "d1", "items": ["a"], "posed": "as_source"});
+        let name = field.as_object().unwrap().keys().next().unwrap().clone();
+        task[&name] = field[&name].clone();
+        let refused = serde_json::from_value::<TurnRequest>(
+            json!({"message": "talk", "reply": {"explained": [], "task": task}}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains(&format!("unknown field `{name}`")),
+            "{refused}"
+        );
+    }
 }
 
 #[test]
@@ -683,7 +661,7 @@ fn a_record_made_with_second_markings_is_decided_by_the_tutors_mark_and_keeps_ev
 }
 
 pub(super) fn wrong(item: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "source": "closed"}]})
 }
 
 pub(super) fn target(
@@ -720,7 +698,7 @@ pub(super) fn pass_on(conn: &mut Connection, n: &mut u32, item: &str, at: i64, p
     say(
         conn,
         *n,
-        json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": posed}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("p{n}"), "items": [item], "posed": posed}}}),
         at,
     );
     *n += 1;
@@ -772,13 +750,13 @@ fn a_due_item_answered_inside_a_larger_task_earns_its_pass_with_no_question_of_i
     say(
         &mut conn,
         3,
-        json!({"message": "talk", "reply": {"task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "q4", "items": ["x", "y"], "posed": "as_source"}}}),
         noon() + DAY,
     );
     say(
         &mut conn,
         4,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}, {"item": "y", "mark": "partly"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}, {"item": "y", "mark": "partly"}], "help": "none", "source": "closed"}]}),
         noon() + DAY + 9 * MINUTE,
     );
     let after = super::schedule::compute(
@@ -942,14 +920,14 @@ fn an_opening_task_written_this_sitting_gives_its_words_and_key_back_when_it_is_
         kept.contains("Due to ask on its own with no task written: y"),
         "{kept}"
     );
-    let posing = json!({"message": "talk", "reply": {"task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
+    let posing = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
     let posed = say(&mut conn, 6, posing.clone(), later + MINUTE);
     let request: TurnRequest = serde_json::from_value(posing).unwrap();
     let result = super::facts::result(&conn, None, &posed, &request, later + MINUTE);
     let written = &result["written"];
     assert_eq!(written["task"], "Find E(X) for the new die.", "{result}");
     assert_eq!(written["key"], "E(X) = 3.5", "{result}");
-    let other = json!({"message": "talk", "reply": {"task": {"ref": "d9", "items": ["y"], "posed": "as_source"}}});
+    let other = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d9", "items": ["y"], "posed": "as_source"}}});
     let set = say(&mut conn, 7, other.clone(), later + 2 * MINUTE);
     let request: TurnRequest = serde_json::from_value(other).unwrap();
     let result = super::facts::result(&conn, None, &set, &request, later + 2 * MINUTE);
@@ -969,14 +947,14 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "talk", "reply": {"task": {"ref": "d3", "items": ["b"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["b"], "posed": "as_source"}}}),
         noon() + DAY + 10 * MINUTE,
     );
     n += 1;
     say(
         &mut conn,
         n,
-        json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "wrong", "note": "halved the width"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "b", "mark": "wrong", "note": "halved the width"}], "help": "none", "source": "closed"}]}),
         noon() + DAY + 12 * MINUTE,
     );
     n += 1;
@@ -990,7 +968,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     say(
         &mut conn,
         n,
-        json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2"}]}),
+        json!({"message": "talk", "answers": [{"items": [{"item": "d", "mark": "partly", "note": "wrong t*"}], "help": "none", "kind": "test", "test": "Quiz 2", "sat_on": "2026-12-02"}]}),
         noon() + DAY + 20 * MINUTE,
     );
     let found = super::evidence::read(&conn, None, None, noon() + DAY + 30 * MINUTE);
@@ -1051,8 +1029,8 @@ fn the_learners_own_lines_are_read_as_sureness_and_a_peek() {
 #[test]
 fn sureness_is_set_against_what_happened_on_a_later_day() {
     let mut conn = store::in_memory().unwrap();
-    let answer = |item: &str, mark: &str, sure: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "confidence": sure, "posed": "as_source"}]});
-    let later = |item: &str, mark: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "posed": "as_source"}]});
+    let answer = |item: &str, mark: &str, sure: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "source": "closed", "confidence": sure, "posed": "as_source"}]});
+    let later = |item: &str, mark: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark}], "help": "none", "source": "closed", "posed": "as_source"}]});
     say(&mut conn, 1, answer("a", "right", "sure"), noon());
     say(&mut conn, 2, answer("b", "wrong", "guess"), noon() + MINUTE);
     say(
@@ -1120,7 +1098,7 @@ fn each_pass_is_counted_as_its_day_a_first_sight_pass_too_and_a_miss_starts_the_
 }
 
 pub(super) fn wrong_and(item: &str, sure: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "confidence": sure}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "source": "closed", "confidence": sure}]})
 }
 
 pub(super) fn miss(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
@@ -1135,7 +1113,7 @@ fn ask_again(conn: &mut Connection, n: &mut u32, item: &str, at: i64) {
     say(
         conn,
         *n,
-        json!({"message": "talk", "reply": {"task": {"ref": format!("c{n}"), "items": [item], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("c{n}"), "items": [item], "posed": "as_source"}}}),
         at,
     );
 }
@@ -1274,7 +1252,8 @@ fn on_the_last_day_and_the_test_day_an_item_never_passed_is_due_again_two_hours_
 }
 
 fn right_with(item: &str, more: Value) -> Value {
-    let mut answer = json!({"items": [{"item": item, "mark": "right"}], "help": "none"});
+    let mut answer =
+        json!({"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed"});
     answer
         .as_object_mut()
         .unwrap()
@@ -1358,6 +1337,7 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![tomorrow],
     };
     let now = nine + MINUTE + 120 * MINUTE;
@@ -1437,6 +1417,7 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -1616,6 +1597,7 @@ fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now:
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     });
     let slug = view.as_ref().map(|_| "m");
@@ -1635,7 +1617,7 @@ fn day_after(days: i64) -> String {
 }
 
 fn slipped(item: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "partly", "error": "slip", "note": "dropped a minus sign in the last line"}], "help": "none"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "partly", "error": "slip", "note": "dropped a minus sign in the last line"}], "help": "none", "source": "closed"}]})
 }
 
 #[test]
@@ -1664,14 +1646,14 @@ fn a_right_answer_the_learner_was_unsure_of_comes_due_sooner_than_a_sure_one() {
         say(
             &mut conn,
             n,
-            json!({"message": "talk", "reply": {"task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
+            json!({"message": "talk", "reply": {"explained": [], "task": {"ref": format!("p{n}"), "items": [item], "posed": "as_source"}}}),
             noon(),
         );
         n += 1;
         say(
             &mut conn,
             n,
-            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "confidence": sure}]}),
+            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed", "confidence": sure}]}),
             noon() + MINUTE,
         );
     }
@@ -1902,7 +1884,7 @@ fn slips_are_counted_apart_from_gaps_and_said_to_the_tutor_at_the_first_turn() {
     say(
         &mut conn,
         n,
-        json!({"message": "answer", "answers": [{"items": [{"item": "z", "mark": "wrong", "error": "gap", "note": "used the wrong distribution"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "z", "mark": "wrong", "error": "gap", "note": "used the wrong distribution"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon() + 12 * MINUTE,
     );
     let counted = super::evidence::errors(&conn, None);
@@ -1931,7 +1913,7 @@ fn an_error_kind_on_a_right_mark_is_not_kept_and_the_tutor_is_told() {
     let said = say(
         &mut conn,
         1,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon(),
     );
     assert!(
@@ -1991,7 +1973,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "6");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2009,13 +1991,13 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
     say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon(),
     );
     say(
         &mut conn,
         3,
-        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "posed": "as_source"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "partly", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon() + DAY,
     );
     let kept: Option<String> = conn
@@ -2035,7 +2017,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
 }
 
 fn task_only(item: &str, task: &str) -> Value {
-    json!({"message": "talk", "reply": {"task": {"ref": task, "items": [item], "posed": "as_source"}}})
+    json!({"message": "talk", "reply": {"explained": [], "task": {"ref": task, "items": [item], "posed": "as_source"}}})
 }
 
 fn tasks_in(conn: &Connection) -> i64 {
@@ -2050,7 +2032,7 @@ fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_
     say(
         &mut conn,
         2,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     let answered = say(&mut conn, 3, right("a"), noon() + 5 * MINUTE);
@@ -2070,7 +2052,7 @@ fn a_task_sent_again_while_answering_a_question_is_the_same_task_and_no_earlier_
     say(
         &mut conn,
         5,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "step_supplied"}}}),
         noon() + 7 * MINUTE,
     );
     assert_eq!(tasks_in(&conn), 3, "posed another way, it is a new task");
@@ -2083,7 +2065,7 @@ fn a_task_sent_again_with_one_more_item_keeps_its_row_and_gains_the_item() {
     say(
         &mut conn,
         2,
-        json!({"message": "question", "reply": {"task": {"ref": "d1", "items": ["a", "b"], "posed": "as_source"}}}),
+        json!({"message": "question", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a", "b"], "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     assert_eq!(tasks_in(&conn), 1);
@@ -2104,7 +2086,7 @@ fn how_sure_you_were_counts_a_mark_as_corrected() {
     let answered = say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "confidence": "sure"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed", "confidence": "sure"}]}),
         noon() + MINUTE,
     );
     say(
@@ -2129,7 +2111,7 @@ fn the_closing_lines_count_a_pass_whose_first_mark_was_blank() {
     let answered = say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "blank"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "blank"}], "help": "none", "source": "closed"}]}),
         noon() + MINUTE,
     );
     say(
@@ -2150,7 +2132,7 @@ fn the_closing_lines_leave_out_an_answer_corrected_to_blank() {
     let answered = say(
         &mut conn,
         2,
-        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong"}], "help": "none"}]}),
+        json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "wrong"}], "help": "none", "source": "closed"}]}),
         noon() + MINUTE,
     );
     say(
@@ -2170,6 +2152,7 @@ fn two_tests() -> crate::course_map::RecordView {
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![
             crate::course_map::RecordTarget {
                 slug: "near".into(),
@@ -2270,11 +2253,16 @@ fn where_the_host_sees_the_source_a_missing_state_is_recorded_open_and_the_more_
         "the learner said their notes were open, so the tutor's open outranks the window's closed"
     );
     say(&mut conn, 7, task_only("d", "d4"), noon() + 6 * MINUTE);
-    let terminal = say(&mut conn, 8, right("d"), noon() + 7 * MINUTE);
+    let terminal = say(
+        &mut conn,
+        8,
+        json!({"message": "answer", "answers": [{"items": [{"item": "d", "mark": "right"}], "help": "none"}]}),
+        noon() + 7 * MINUTE,
+    );
     assert_eq!(
         outcome(&terminal, "d"),
-        "pass",
-        "a host that cannot see the source says nothing, and the tutor's word decides as before"
+        "practised",
+        "a host that cannot see the source says nothing, and an answer that does not say it either earns no pass"
     );
     let kept: Vec<Option<String>> = conn
         .prepare("SELECT source FROM answers ORDER BY answer_no")
@@ -2363,7 +2351,7 @@ fn missed_with(item: &str, note: &str, error: Option<&str>) -> Value {
     if let Some(error) = error {
         part["error"] = json!(error);
     }
-    json!({"message": "answer", "answers": [{"items": [part], "help": "none", "posed": "as_source"}]})
+    json!({"message": "answer", "answers": [{"items": [part], "help": "none", "source": "closed", "posed": "as_source"}]})
 }
 
 #[test]
@@ -2404,7 +2392,7 @@ fn a_sittings_first_turn_lists_the_latest_twenty_misses_newest_first_with_a_coun
         noon() + 32 * MINUTE,
     );
     let now = noon() + DAY;
-    let lines = super::facts::state_lines(&conn, None, None, now, Some(false));
+    let lines = super::facts::state_lines(&conn, None, None, None, now, Some(false));
     let at = lines
         .iter()
         .position(|line| line.starts_with("Latest misses"))
@@ -2450,7 +2438,7 @@ fn an_open_task_line_cut_short_in_the_notice_says_so_and_a_short_one_does_not() 
     say(
         &mut conn,
         2,
-        json!({"message": "talk", "reply": {"task": {"ref": "big", "items": items, "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "big", "items": items, "posed": "as_source"}}}),
         noon() + 2 * MINUTE,
     );
     let long = super::facts::turn_facts(&conn, None, "claude:lesson", noon() + 3 * MINUTE, false);
@@ -2585,7 +2573,7 @@ fn recorded(conn: &Connection, committed: &Committed, request: Value, at: i64) -
 }
 
 fn wrong_as(item: &str, error: Option<&str>) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong", "error": error, "note": "took the sample for its mean"}], "help": "none"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong", "error": error, "note": "took the sample for its mean"}], "help": "none", "source": "closed"}]})
 }
 
 #[test]
@@ -2717,6 +2705,7 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
         uses: Default::default(),
         used_by: Default::default(),
         confusable: Default::default(),
+        retired: Default::default(),
         targets: vec![goal],
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
@@ -2838,7 +2827,7 @@ fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() 
     say(
         &mut conn,
         1,
-        json!({"message": "talk", "reply": {"task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
         noon(),
     );
     assert_eq!(
@@ -2921,7 +2910,7 @@ fn a_record_on_disk_is_opened_in_wal_mode_with_foreign_keys_and_a_five_second_wa
 #[test]
 fn a_turn_that_names_an_item_across_two_lines_is_refused_before_it_is_written() {
     let request: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
-        {"items": [{"item": "mean\nmedian", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+        {"items": [{"item": "mean\nmedian", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}))
     .unwrap();
     let refused = turn::checked(&request).err().expect("the id is refused");
     assert!(
@@ -2929,13 +2918,13 @@ fn a_turn_that_names_an_item_across_two_lines_is_refused_before_it_is_written() 
         "{refused}"
     );
     let kept: TurnRequest = serde_json::from_value(json!({"message": "answer", "answers": [
-        {"items": [{"item": "mean", "mark": "right"}], "help": "none", "posed": "as_source"}]}))
+        {"items": [{"item": "mean", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}))
     .unwrap();
     assert!(turn::checked(&kept).is_ok());
 }
 
 fn photo_answer(item: &str, mark: &str) -> Value {
-    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark, "note": "read the last line as 2.14", "error": "gap"}], "help": "none", "confidence": "sure"}]})
+    json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": mark, "note": "read the last line as 2.14", "error": "gap"}], "help": "none", "source": "closed", "confidence": "sure"}]})
 }
 
 #[test]
@@ -3023,7 +3012,7 @@ fn sure_then_later(conn: &mut Connection, count: usize, held: usize) {
         let later = if at < held {
             right(&item)
         } else {
-            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none"}]})
+            json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "source": "closed"}]})
         };
         turn(conn, later, noon() + DAY + minute + MINUTE);
     }

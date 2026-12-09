@@ -105,6 +105,7 @@ pub(crate) struct Map {
     pub(crate) planned: BTreeMap<String, BTreeMap<String, i64>>,
     pub(crate) written: BTreeMap<String, Written>,
     pub(crate) earlier_values: BTreeMap<String, Vec<serde_json::Value>>,
+    pub(crate) retired: BTreeSet<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,6 +170,12 @@ impl Map {
                     marks: r.get(12)?,
                 })
             })
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?;
+        let mut statement = conn.prepare("SELECT id FROM retired").map_err(fail)?;
+        map.retired = statement
+            .query_map([], |r| r.get(0))
             .map_err(fail)?
             .collect::<Result<_, _>>()
             .map_err(fail)?;

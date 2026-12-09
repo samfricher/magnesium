@@ -46,7 +46,7 @@ pub fn record(e: &TestEnvironment) -> Connection {
 }
 
 fn task(item: &str) -> Value {
-    json!({"task": {"ref": item, "items": [item], "posed": "as_source"}})
+    json!({"explained": [], "task": {"ref": item, "items": [item], "posed": "as_source"}})
 }
 
 pub fn study(e: &TestEnvironment, from: usize, answers: &[(&str, &str)]) -> Value {

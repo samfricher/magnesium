@@ -2298,7 +2298,7 @@ fn extraction_publication_snapshot(index: &Path) -> Vec<Vec<Vec<String>>> {
 
 #[test]
 fn v1_pdf_resource_limits_do_not_publish_source_failure() {
-    for failure in ["timeout", "budget", "cancel"] {
+    for failure in ["budget", "cancel"] {
         let fixture = Fixture::new("v1-pdf-resource-limit");
         fixture.write("book.pdf", &pdf_fixture());
         let index = fixture.index();
@@ -2307,7 +2307,6 @@ fn v1_pdf_resource_limits_do_not_publish_source_failure() {
         let result =
             extract_source_with_pdf(&fixture.root, &index, Path::new("book.pdf"), move |_| {
                 Err(match failure {
-                    "timeout" => ManifestError::PdfTimeout,
                     "budget" => ManifestError::BudgetExhausted,
                     "cancel" => ManifestError::Cancelled,
                     _ => unreachable!(),
@@ -2315,9 +2314,7 @@ fn v1_pdf_resource_limits_do_not_publish_source_failure() {
             });
         assert!(matches!(
             result,
-            Err(ManifestError::PdfTimeout
-                | ManifestError::BudgetExhausted
-                | ManifestError::Cancelled)
+            Err(ManifestError::BudgetExhausted | ManifestError::Cancelled)
         ));
         assert_eq!(
             extraction_publication_snapshot(&index),

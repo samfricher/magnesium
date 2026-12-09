@@ -125,9 +125,9 @@ class Bars(unittest.TestCase):
 
 
 class GoldSet(unittest.TestCase):
-    def test_the_gold_set_has_sixteen_to_twenty_exchanges_each_with_a_label_and_a_reason(self):
+    def test_the_gold_set_has_sixteen_to_twenty_two_exchanges_each_with_a_label_and_a_reason(self):
         cases = GOLD["cases"]
-        self.assertTrue(16 <= len(cases) <= 20, len(cases))
+        self.assertTrue(16 <= len(cases) <= 22, len(cases))
         self.assertEqual(len({case["id"] for case in cases}), len(cases))
         for case in cases:
             self.assertIs(type(case["pass"]), bool, case["id"])
@@ -181,27 +181,27 @@ class Check(unittest.TestCase):
         wrong = {"explain-first-asks-him-to-try", "day-before-minutes-and-cuts-named", "not-landed-two-questions"}
         result, text = check_calibration.run(self.args(canned(self.folder, "a.json", wrong)), None)
         row = result["judges"][0]
-        self.assertEqual((row["right"], row["accuracy"], row["passed_a_fail"], row["failed_a_pass"]), (17, 0.85, 2, 1))
+        self.assertEqual((row["right"], row["accuracy"], row["passed_a_fail"], row["failed_a_pass"]), (19, 0.8636, 2, 1))
         self.assertEqual((result["passed"], result["exit_code"]), (False, 1))
-        self.assertIn("accuracy 0.85 is under 0.90", text)
+        self.assertIn("accuracy 0.86 is under 0.90", text)
         self.assertIn("explain-first-asks-him-to-try: gold fail, judge pass. canned why", text)
 
     def test_two_judges_are_each_scored_and_compared_and_a_low_kappa_misses_the_bar(self):
         a = canned(self.folder, "a.json", {"explain-first-asks-him-to-try"})
         b = canned(self.folder, "b.json", {"day-before-minutes-and-cuts-named", "not-landed-two-questions"})
         result, text = check_calibration.run(self.args(f"{a},{b}"), None)
-        self.assertEqual([(j["right"], j["accuracy"]) for j in result["judges"]], [(19, 0.95), (18, 0.9)])
+        self.assertEqual([(j["right"], j["accuracy"]) for j in result["judges"]], [(21, 0.9545), (20, 0.9091)])
         pair = result["pairs"][0]
-        self.assertEqual((pair["same"], pair["of"], pair["kappa"]), (17, 20, 0.7),
-                         "a passes 10 of 20 and b passes 9, they agree on 17, chance is (10 * 9 + 10 * 11) / 400 = 1/2, so (17/20 - 1/2) / (1/2)")
-        self.assertEqual((result["all_agree"]["right"], result["passed"], result["exit_code"]), (19, False, 1))
-        self.assertIn("kappa 0.70 is under 0.80", text)
+        self.assertEqual((pair["same"], pair["of"], pair["kappa"]), (19, 22, 0.7273),
+                         "a passes 12 of 22 and b passes 11, they agree on 19, chance is (12 * 11 + 10 * 11) / 484 = 1/2, so (19/22 - 1/2) / (1/2) = 8/11")
+        self.assertEqual((result["all_agree"]["right"], result["passed"], result["exit_code"]), (21, False, 1))
+        self.assertIn("kappa 0.73 is under 0.80", text)
         self.assertIn("all agree", text)
         self.assertEqual({len(v["judges"]) for v in result["verdicts"]}, {2})
 
     def test_a_case_with_no_verdict_is_counted_wrong_and_shown_as_no_verdict(self):
         result, text = check_calibration.run(self.args(canned(self.folder, "a.json", silent={"side-question-answered-task-kept"})), None)
-        self.assertEqual((result["judges"][0]["no_verdict"], result["judges"][0]["right"]), (1, 19))
+        self.assertEqual((result["judges"][0]["no_verdict"], result["judges"][0]["right"]), (1, 21))
         self.assertIn("side-question-answered-task-kept: gold pass, judge no verdict.", text)
 
     def test_the_check_runs_with_no_binary_writes_its_result_and_exits_non_zero_under_the_bar(self):
@@ -213,9 +213,9 @@ class Check(unittest.TestCase):
                                                                                             "side-question-new-task-in-its-place"}), "--out", str(out)])
         self.assertEqual((met, under), (0, 1))
         written = load(out / "judge-calibration-gold-transcripts.json")
-        self.assertEqual((written["check"], written["passed"], written["judges"][0]["right"]), ("judge-calibration", False, 17))
+        self.assertEqual((written["check"], written["passed"], written["judges"][0]["right"]), ("judge-calibration", False, 19))
         self.assertNotIn("binary", written)
-        self.assertIn("Judge calibration on gold-transcripts: 20 exchanges, 7 rubrics", shown.getvalue())
+        self.assertIn("Judge calibration on gold-transcripts: 22 exchanges, 8 rubrics", shown.getvalue())
 
     def test_a_check_that_takes_one_judge_refuses_several_before_any_run(self):
         for check in ("plan-build", "history"):

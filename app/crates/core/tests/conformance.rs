@@ -24,13 +24,13 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             format!("/magnesium:learn {GOAL}"),
             "Let's start. What is b in x² − 5x + 6 = 0?",
-            json!({"message": "talk", "reply": {"task": {"ref": "t-first", "items": ["sign-of-b"], "posed": "as_source"}}}),
+            json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "t-first", "items": ["sign-of-b"], "posed": "as_source"}}}),
         ),
         (
             "b = 5\n\nSource: closed".into(),
             "Not quite: b keeps its minus sign. Try this one: what is b in x² + 3x − 4 = 0?",
             json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "wrong", "note": "Dropped the sign of b."}], "help": "none"}],
-                   "reply": {"task": {"ref": "t-second", "items": ["sign-of-b"], "posed": "new_setting"}}}),
+                   "reply": {"explained": [], "task": {"ref": "t-second", "items": ["sign-of-b"], "posed": "new_setting"}}}),
         ),
         (
             "Can I have a hint?".into(),
@@ -41,7 +41,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
             "b = 3\n\nSource: closed".into(),
             "Right. Now solve x² − 5x + 6 = 0 with the formula.",
             json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "hint"}],
-                   "reply": {"task": {"ref": "t-formula", "items": ["quadratic-formula"], "posed": "as_source"}}}),
+                   "reply": {"explained": [], "task": {"ref": "t-formula", "items": ["quadratic-formula"], "posed": "as_source"}}}),
         ),
         (
             "why does the sign matter so much?".into(),
@@ -51,7 +51,7 @@ fn lesson() -> Vec<(String, &'static str, Value)> {
         (
             "/magnesium:papers Mark my practice paper. Q1: b = -7".into(),
             "Q1 is right: b keeps its sign, so b = −7.",
-            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1"}]}),
+            json!({"message": "answer", "answers": [{"items": [{"item": "sign-of-b", "mark": "right"}], "help": "none", "kind": "test", "test": "Practice paper 1", "sat_on": chrono::Local::now().date_naive().to_string()}]}),
         ),
         (
             "That's me done for today".into(),

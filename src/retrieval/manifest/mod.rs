@@ -67,6 +67,7 @@ pub(crate) enum MovePolicy {
 pub(crate) struct ReconcileProgress<'a> {
     pub(crate) moved_ids: HashSet<i64>,
     pub(crate) moves: MovePolicy,
+    pub(crate) selected: bool,
     pub(crate) cancellation: &'a crate::retrieval::OperationCancellation,
     pub(crate) report: ManifestReport,
     pub(crate) hashed: std::collections::HashMap<Vec<u8>, reconcile::HashedContent>,

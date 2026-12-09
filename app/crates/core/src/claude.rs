@@ -308,8 +308,7 @@ impl Harness for ClaudeCode {
                 folder: options.folder.clone(),
                 root: crate::direct::study_root(&options.folder),
                 payment: options.payment,
-                model: options.model.clone(),
-                effort: options.effort.clone(),
+                pick: crate::helpers::picked(options.model.clone(), options.effort.clone()),
                 planning: Arc::new(AtomicBool::new(false)),
                 trace: Arc::new(move |text: &str| {
                     if let Some(file) = note.as_ref() {
@@ -1825,6 +1824,9 @@ impl Conversation for ClaudeConversation {
         let changed = crate::models::change(|request| shared.ask(request), model, effort)?;
         *lock(&shared.opening.model) = Some(changed.model.clone());
         *lock(&shared.opening.effort) = effort.map(str::to_owned);
+        if let Some(helpers) = &shared.helpers {
+            helpers.follow(model, effort);
+        }
         Ok(changed)
     }
 
