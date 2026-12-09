@@ -1,5 +1,33 @@
 import assert from "node:assert/strict";
-import { locate, taskPlain, texKey } from "../src/taskLine.ts";
+import { locate, parkedAsk, taskPlain, texKey } from "../src/taskLine.ts";
+
+{
+  const earlier = Array.from({ length: 10 }, (_, n) => `Earlier paragraph ${n + 1} says something about the topic.`).join("\n\n");
+  assert.equal(parkedAsk(`${earlier}\n\n**Task.** What is 7 + 7?`), "**Task.** What is 7 + 7?", "a labelled task parks only its own words");
+  assert.equal(parkedAsk("**Quick check 2:** What is $b$ in $x^2 - 5x$?"), "**Quick check 2:** What is $b$ in $x^2 - 5x$?");
+  assert.equal(parkedAsk("Right. **Your turn:** factorise $x^2+7x+12$."), "Right. **Your turn:** factorise $x^2+7x+12$.", "a label inside a sentence is not where the ask starts");
+  assert.equal(parkedAsk("**Task.** First one.\n\nMore teaching.\n\n**Check:** Now expand $(x+1)^2$."), "**Check:** Now expand $(x+1)^2$.", "the last label wins");
+  assert.equal(parkedAsk("Now expand $(x + 4)(x + 5)$ and simplify."), "Now expand $(x + 4)(x + 5)$ and simplify.", "a short reply is its own ask");
+  assert.equal(parkedAsk("Factorise\n$x^2 + 7x + 12$\nand check it."), "Factorise\n$x^2 + 7x + 12$\nand check it.", "one paragraph over several lines");
+
+  const plan = [
+    "Your exam is **Monday, 2–4 pm**. It is cumulative.",
+    "## Order for the content",
+    "| # | Block | Min |\n|---|---|---|\n| 1 | Interpreters | 50 |\n| 2 | Folds | 35 |",
+    "## Block 1, first task",
+    "An expression is a tree:",
+    "```haskell\ndata Expr = ENum Int | EVar String | ELet String Expr Expr\n```",
+    "- **(a)** Write `eval :: Env -> Expr -> Int`, one equation per constructor.\n- **(b)** What does `eval []` return for `let x = 0 in ((let x = 100 in x + 1) + x)`?",
+    "If you can't start, say so and I'll teach it.",
+  ].join("\n\n");
+  assert.equal(parkedAsk(plan), null, "a whole reply of headings, a table, code and a list is never parked");
+  assert.equal(parkedAsk(`${earlier}\n\nWhat is 7 + 7?`), null, "an unlabelled reply of many paragraphs is not parked");
+  assert.equal(parkedAsk("**Task.** Evaluate this:\n```\nlet x = 1 in x\n```"), null, "a task with a code block does not fit on the line");
+  assert.equal(parkedAsk("**Task.** Prove it:\n$$\na^2 + b^2 = c^2\n$$"), null, "nor one with displayed maths");
+  assert.equal(parkedAsk(`**Task.** ${"Explain why this holds. ".repeat(20)}`), null, "nor a task too long to be a reminder");
+  assert.equal(parkedAsk("   "), null);
+  console.log("parked ask: ok");
+}
 
 const t = (text) => ({ text, atomic: false });
 const f = (tex) => ({ text: tex, atomic: true });

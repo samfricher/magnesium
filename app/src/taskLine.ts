@@ -88,6 +88,18 @@ export function taskPlain(markdown: string): string {
   return normal(text.replace(/\u0000(\d+)\u0000/g, (_whole, n: string) => kept[Number(n)]));
 }
 
+const ASK_LABEL = /^[ \t]{0,3}(?:\*\*|__)(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b[^*_\n]{0,40}(?:\*\*|__)/gim;
+const BLOCK_START = /^[ \t]{0,3}(?:```|~~~|#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|\||>|\$\$|\\\[)/m;
+const PARKED_AT_MOST = 320;
+
+export function parkedAsk(task: string): string | null {
+  let from = -1;
+  for (const label of task.matchAll(ASK_LABEL)) from = label.index;
+  const ask = (from >= 0 ? task.slice(from) : task).trim();
+  if (ask === "" || /\n[ \t]*\n/.test(ask) || BLOCK_START.test(ask)) return null;
+  return taskPlain(ask).length <= PARKED_AT_MOST ? ask : null;
+}
+
 export function normal(text: string): string {
   return text.replace(/[\s\u00a0]+/g, " ").trim();
 }
