@@ -264,7 +264,7 @@ function withCaret(html: string): string {
 
 export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
   const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
-  const whole = useMemo(() => renderMarkdown(held.text), [held.text]);
+  const whole = useMemo(() => renderMarkdown(held.text, final && !stopped), [held.text, final, stopped]);
   const html = useMemo(() => {
     const linked = onSource ? setSourcesApart(whole, linksOpen, opensNow) : whole;
     return caret ? withCaret(linked) : linked;

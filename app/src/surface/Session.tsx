@@ -6,7 +6,7 @@ import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, op
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
 import { answerAsk } from "../formats";
-import { coverage, hasTask, heldAnswerGoes, liftMath, poses } from "../render";
+import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
@@ -133,6 +133,25 @@ function taskText(reply: string): string {
 }
 
 type Loaded = { id: string | null; turns: SavedTurn[]; start: PageStart; marks: Mark[] | null; asking: boolean };
+
+const afterFrame = () =>
+  new Promise<void>((done) =>
+    requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => done();
+      channel.port2.postMessage(0);
+    }),
+  );
+
+async function warmReplies(turns: SavedTurn[]): Promise<void> {
+  const left = turns.filter((turn) => !turn.interrupted && turn.tutor.trim() !== "").map((turn) => turn.tutor);
+  while (left.length > 0) {
+    await afterFrame();
+    const until = performance.now() + 3;
+    do renderMarkdown(left.shift() as string, true);
+    while (left.length > 0 && performance.now() < until);
+  }
+}
 
 const freshLoaded = (): Loaded => ({ id: null, turns: [], start: { open: null, beforeMs: null }, marks: null, asking: false });
 const startOf = (page: LessonPage): PageStart => ({ open: page.open_task ?? null, beforeMs: page.before_ms ?? null });
@@ -1442,13 +1461,19 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           held.asking = false;
           return;
         }
-        const start = startOf(page);
-        held.turns = [...page.turns, ...held.turns];
-        held.start = start;
-        const older = rebuild(page.turns, held.marks, id, start);
-        startTransition(() => {
-          dispatch({ type: "older", turns: older });
-          setUnloaded(page.from);
+        void warmReplies(page.turns).then(() => {
+          if (loaded.current !== held) {
+            held.asking = false;
+            return;
+          }
+          const start = startOf(page);
+          held.turns = [...page.turns, ...held.turns];
+          held.start = start;
+          const older = rebuild(page.turns, held.marks, id, start);
+          startTransition(() => {
+            dispatch({ type: "older", turns: older });
+            setUnloaded(page.from);
+          });
         });
       },
       () => {
