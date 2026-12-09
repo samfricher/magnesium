@@ -486,7 +486,12 @@ fn prepare_source_query_reading_with(
         cancellation.with_earlier_deadline(deadline)
     };
     let watched = if trust_watcher {
-        watched_generation(workspace_root, index_path, budget.max_duration / 2)?
+        watched_generation(
+            workspace_root,
+            index_path,
+            budget.max_duration / 2,
+            allowed_source_paths.is_some(),
+        )?
     } else {
         None
     };
@@ -582,8 +587,14 @@ fn watched_generation(
     workspace_root: &Path,
     index_path: &Path,
     patience: Duration,
+    names_its_sources: bool,
 ) -> Result<Option<i64>, ManifestError> {
-    if super::watch::watching(workspace_root, patience) != Watching::CaughtUp {
+    let trusted = match super::watch::watching(workspace_root, patience) {
+        Watching::CaughtUp => true,
+        Watching::Behind => names_its_sources,
+        Watching::Absent => false,
+    };
+    if !trusted {
         return Ok(None);
     }
     let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {
@@ -980,6 +991,7 @@ fn coordinate_one_pass(
         }
         extraction_paths.push(relative);
     }
+    let mut reconciliation = ReconciliationOutcome::Reconciled;
     for relative in extraction_paths {
         if !run.may_start_on_demand() {
             break;
@@ -1000,7 +1012,22 @@ fn coordinate_one_pass(
             extraction_bytes = extraction_bytes.saturating_add(size);
         }
         let extracted = if allowed_source_paths.is_some() {
-            extract_source_with_cancellation(workspace_root, index_path, &relative, cancellation)
+            match extract_source_with_cancellation(
+                workspace_root,
+                index_path,
+                &relative,
+                cancellation,
+            ) {
+                Err(ManifestError::SourceSuperseded) => {
+                    if source_status_and_size(index_path, &relative)?
+                        .is_some_and(|(status, _)| matches!(status.as_str(), "pending" | "failed"))
+                    {
+                        reconciliation = ReconciliationOutcome::DeferredConcurrentUpdate;
+                    }
+                    Ok(Vec::new())
+                }
+                extracted => extracted,
+            }
         } else {
             extract_for_search(workspace_root, index_path, &relative, cancellation)
         };
@@ -1014,7 +1041,7 @@ fn coordinate_one_pass(
     let _ = &candidates;
     Ok(CoordinatorReport {
         generation: manifest_report.generation,
-        reconciliation: ReconciliationOutcome::Reconciled,
+        reconciliation,
         #[cfg(test)]
         coverage,
         #[cfg(test)]
