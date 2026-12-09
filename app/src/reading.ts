@@ -82,8 +82,9 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       const shown = view();
       const page = section();
       if (!shown || !page) return;
-      shown.scrollTop = shown.scrollHeight - shown.clientHeight - fromFoot;
       following = fromFoot < END;
+      shown.scrollTop = shown.scrollHeight;
+      if (!following) shown.scrollTop -= fromFoot;
       look(shown, page);
     },
     settle: () => {

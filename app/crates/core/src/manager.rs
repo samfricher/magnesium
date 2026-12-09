@@ -562,6 +562,10 @@ impl Manager {
         self.store.set_window(value);
     }
 
+    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
+        self.store.transcript_file(folder)
+    }
+
     pub fn recent(&self) -> Vec<String> {
         self.store.recent()
     }

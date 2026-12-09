@@ -325,12 +325,15 @@ async function resume() {
       blank_frames: boot.blank_frames,
       boot_gaps: frameStats(boot.gaps),
       ipc_calls: (ipc.calls ?? []).filter((c) => c.start <= (boot.drawn_at ?? Infinity)),
+      rust: startupNotes(w.logFile),
     });
     await quit(w);
     say(`resume ${i + 1}: lesson drawn ${round(raw[i].lesson_drawn_ms)} ms after main`);
   }
   result.raw.resume = raw;
   const g = "Warm resume (long lesson in front)";
+  metric(g, "main → window shown (Rust)", raw.map((r) => r.rust["window shown, saved image"] ?? r.rust["window shown, page drawn"] ?? r.rust["window shown, page late"] ?? null), "ms", "stderr [startup] notes: the window is made visible, with the image of the window kept at the last quit if one was kept and still fits, otherwise once the page is drawn");
+  metric(g, "launches shown first with the kept image", raw.map((r) => ("window shown, saved image" in r.rust ? 1 : 0)), "of 1", "1 when the window was shown with the image kept at the last quit");
   metric(g, "main → long lesson's last reply in a frame", raw.map((r) => r.lesson_drawn_ms), "ms", `saved window state with the 150-reply lesson in front; boot_watch until ${JSON.stringify(PAGE.longDrawn)} visible and in view`);
   metric(g, "spawn → long lesson's last reply in a frame", raw.map((r) => (r.lesson_drawn_ms === null ? null : r.lesson_drawn_ms + r.spawn_to_main_ms)), "ms", "plus spawn → main");
   metric(g, "main → ready() + paint", raw.map((r) => r.ready_startup_ms), "ms", "harness perf startup_ms");

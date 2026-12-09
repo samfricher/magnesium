@@ -16,6 +16,10 @@ pub fn hold(app: &tauri::App) {
         crate::pacing::full_rate(&window);
         let _ = window.show();
         let _ = window.set_focus();
+        if crate::still::cover(app.handle(), &window) {
+            see_through(&window, false);
+            harness::note("window shown, saved image");
+        }
     }
     let handle = app.handle().clone();
     std::thread::spawn(move || {
@@ -29,6 +33,7 @@ pub fn show(app: &tauri::AppHandle, why: &str) {
     if SHOWN.swap(true, Ordering::SeqCst) {
         return;
     }
+    crate::still::uncover();
     if let Some(window) = app.get_webview_window("main") {
         see_through(&window, false);
         if !harness::driven() {
@@ -36,6 +41,10 @@ pub fn show(app: &tauri::AppHandle, why: &str) {
         }
         harness::note(why);
     }
+}
+
+pub fn shown() -> bool {
+    SHOWN.load(Ordering::SeqCst)
 }
 
 #[tauri::command]

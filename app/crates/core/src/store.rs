@@ -276,7 +276,7 @@ pub struct Store {
     data: Mutex<Data>,
 }
 
-fn default_root() -> PathBuf {
+pub fn default_root() -> PathBuf {
     if let Some(named) = env::var_os(HOME_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(named);
     }
@@ -568,6 +568,10 @@ impl Store {
 
     fn transcript(&self, folder: &Path) -> PathBuf {
         self.root.join("transcripts").join(file_name(&key(folder)))
+    }
+
+    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
+        self.transcript(folder)
     }
 
     fn task_notes(&self, folder: &Path) -> PathBuf {

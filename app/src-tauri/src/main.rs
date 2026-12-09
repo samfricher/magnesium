@@ -31,6 +31,7 @@ mod occlusion;
 mod pacing;
 mod reveal;
 mod share;
+mod still;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -552,6 +553,7 @@ fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
 
 fn main() {
     harness::mark_start();
+    still::start_reading();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
