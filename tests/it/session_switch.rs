@@ -94,6 +94,16 @@ fn an_off_session_prints_nothing_keeps_nothing_and_answers_tools_in_one_line() {
             json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"g"}}),
         ),
         (4, "search_sources", json!({"query":"intervals"})),
+        (
+            5,
+            "turn",
+            json!({"message":"talk","learner_text":"hello","problem":"sources returned nothing for week4.pdf"}),
+        ),
+        (
+            6,
+            "course_map",
+            json!({"action":"inventory","problem":"a scanned page could not be read"}),
+        ),
     ] {
         let response = client.request(id, "tools/call", json!({"name":tool,"arguments":arguments}));
         assert_eq!(response["result"]["isError"], true, "{response}");
