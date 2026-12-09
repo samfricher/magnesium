@@ -68,6 +68,43 @@ async function untilSo(what: string, test: () => Promise<boolean>, limitMs = 10_
 
 type CameraSeen = { armed: boolean; waiting: boolean; waiting_tab: string | null; takes: { id: number; tab: string | null; folder: string | null; group: string }[] };
 
+async function latePhotoOnLine(api: Core, folder: string, picture: string): Promise<Record<string, unknown>> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const camera = <T = Record<string, unknown>>(ask: Record<string, unknown>) => invoke<T>("harness_camera", { ask });
+  const refused = await camera({ op: "seen" }).then(() => null, (problem) => String(problem));
+  if (refused !== null) {
+    if (/on the Mac only/.test(refused)) return { skipped: refused };
+    throw new Error(`the camera's harness could not be reached: ${refused}`);
+  }
+  const tab = document.querySelector<HTMLElement>(".session.in-front")?.dataset.tab;
+  if (!tab) throw new Error("no session is in front to take a photo for");
+  const chips = () => Array.from(document.querySelectorAll<HTMLElement>(`.session[data-tab="${CSS.escape(tab)}"] .attached .file`)).map((chip) => chip.firstChild?.textContent ?? "");
+  if (chips().length !== 0) throw new Error(`the line already holds files: ${JSON.stringify(chips())}`);
+  const kind = /\.png$/i.test(picture) ? "png" : "jpeg";
+  try {
+    await camera({ op: "probe", no_menu: true });
+    const take = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, tab);
+    await untilSo("the take to wait", async () => (await camera<CameraSeen>({ op: "seen" })).waiting_tab === tab);
+    const gaveUp = await camera<{ given_up: boolean }>({ op: "give_up" });
+    if (!gaveUp.given_up) throw new Error("the take could not be made to give up");
+    const none = await within("the take to give up", take);
+    if (none.length !== 0) throw new Error(`a take that gave up still brought a photo: ${JSON.stringify(none)}`);
+    if (chips().length !== 0) throw new Error("a take that gave up put a file on the line");
+    const delivered = await camera<{ taken: boolean }>({ op: "deliver", path: `${folder}/${picture}`, kind, to: "taker", tab });
+    if (!delivered.taken) throw new Error(`the late photo was refused: ${JSON.stringify(delivered)}`);
+    await until("the late photo on the session's line", () => chips().length === 1, 15_000);
+    const shown = chips();
+    if (!/^Photo(-\d+)?\.(png|jpe?g)$/i.test(shown[0])) throw new Error(`the line shows the wrong file: ${JSON.stringify(shown)}`);
+    const otherLines = Array.from(document.querySelectorAll(`.session:not([data-tab="${CSS.escape(tab)}"]) .attached .file`)).length;
+    if (otherLines !== 0) throw new Error("the late photo also went to another session's line");
+    document.querySelector<HTMLButtonElement>(`.session[data-tab="${CSS.escape(tab)}"] .attached .take-off`)?.click();
+    await until("the photo taken off the line", () => chips().length === 0, 3000);
+    return { tab, shown: shown[0] };
+  } finally {
+    await camera({ op: "give_up" }).catch(() => null);
+  }
+}
+
 async function latePhoto(api: Core, folder: string, picture: string): Promise<Record<string, unknown>> {
   const { invoke } = await import("@tauri-apps/api/core");
   const camera = <T = Record<string, unknown>>(ask: Record<string, unknown>) => invoke<T>("harness_camera", { ask });
@@ -437,6 +474,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.diagram = document.querySelectorAll(".session.in-front .tutor .diagram svg").length;
     if (steps.math === 0) throw new Error("the formula did not draw");
     if (steps.diagram === 0) throw new Error("the diagram did not draw");
+    steps.latePhotoLine = await latePhotoOnLine(api, folder, kept);
 
     {
       const line = () => document.querySelector<HTMLElement>(".session.in-front .line.lesson");
