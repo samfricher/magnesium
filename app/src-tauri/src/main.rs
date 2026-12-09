@@ -24,6 +24,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager as _, State, WindowEvent};
 
 mod camera;
+mod first;
 mod glass;
 mod harness;
 mod menu;
@@ -556,6 +557,10 @@ fn main() {
     still::start_reading();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(
+            first::SCHEME,
+            |_context, _request, responder| first::hold(responder),
+        )
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");
@@ -638,6 +643,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            first::first_frame,
             engine,
             set_engine,
             models,

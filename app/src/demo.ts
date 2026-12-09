@@ -541,6 +541,7 @@ export function demoCore(): Core {
     },
     about: async () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
     showWindow: async () => {},
+    firstFrame: async () => {},
     closeWindow: async () => {},
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),

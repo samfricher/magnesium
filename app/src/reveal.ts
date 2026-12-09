@@ -11,6 +11,20 @@ const QUIET_FRAMES = 2;
 const KEY_FRAMES = 30;
 export const GIVE_UP_MS = 1500;
 
+export function whenBuilt(drawn: Drawn = frontDrawn, giveUpAt: number = GIVE_UP_MS): Promise<void> {
+  return new Promise((done) => {
+    if (drawn()) return done();
+    const finish = () => {
+      watch.disconnect();
+      window.clearTimeout(late);
+      done();
+    };
+    const watch = new MutationObserver(() => drawn() && finish());
+    const late = window.setTimeout(finish, Math.max(0, giveUpAt - performance.now()));
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+}
+
 export function whenDrawn(drawn: Drawn = frontDrawn, giveUpAt: number = GIVE_UP_MS): Promise<void> {
   return new Promise((done) => {
     let changed = 0;

@@ -286,6 +286,7 @@ export interface Core {
   signIn(): Promise<void>;
   about(): Promise<About>;
   showWindow(): Promise<void>;
+  firstFrame(): Promise<void>;
   closeWindow(): Promise<void>;
   turns(): Promise<Turn[]>;
   lessons(folder: string): Promise<LessonInfo[]>;

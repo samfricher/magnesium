@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { core, isDemo } from "./bridge";
 import { harnessOn, mark, ready, setProbe } from "./boot";
-import { whenDrawn } from "./reveal";
+import { whenBuilt, whenDrawn } from "./reveal";
 import { HomePage, mostRecent, programNote, setupStep } from "./pages/Home";
 import { checksAlone } from "./next";
 import { TabPage } from "./pages/TabPage";
@@ -528,6 +528,7 @@ export function App() {
   useEffect(() => {
     if (!restored || workspaces === null || shown.current) return;
     shown.current = true;
+    void whenBuilt().then(() => now.current.api?.firstFrame().catch(() => {}));
     void whenDrawn().then(() => {
       ready();
       void now.current.api?.showWindow().catch(() => {});
