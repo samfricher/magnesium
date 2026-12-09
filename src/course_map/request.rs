@@ -125,6 +125,11 @@ pub(crate) struct CourseMapRequest {
     #[serde(default)]
     #[schemars(description = "place: map earlier answers to item ids.")]
     pub(crate) placements: Vec<PlacementWrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Any action: one line when Magnesium or the folder failed you. Kept on this computer; the learner does not see it."
+    )]
+    pub(crate) problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]

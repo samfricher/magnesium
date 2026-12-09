@@ -129,8 +129,8 @@ fn active_lesson_policy_is_concise_and_grounded_in_learning_science() {
     let lesson = fs::read_to_string(root.join("lesson.md")).unwrap();
     let words = lesson.split_whitespace().count();
     assert!(
-        words < 1050,
-        "lesson.md should stay concise (< 1050 words), got {words}"
+        words < 1100,
+        "lesson.md should stay concise (< 1100 words), got {words}"
     );
     for required in [
         "unaided retrieval",

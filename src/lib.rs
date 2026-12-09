@@ -17,6 +17,7 @@ mod lesson;
 mod mcp;
 mod pass_receipts;
 mod practice;
+mod problems;
 mod progress;
 mod readings;
 mod record;

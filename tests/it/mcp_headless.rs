@@ -145,3 +145,65 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
     assert_eq!(calls, 1);
     c.close_cleanly();
 }
+
+#[test]
+fn a_problem_sent_with_turn_or_course_map_is_kept_in_one_file_outside_the_record() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    init(&e);
+    let mut c = McpClient::spawn(&e, true);
+    c.initialize();
+    let file = e.workspace.join(".magnesium/problems.jsonl");
+    c.call_value(
+        2,
+        "turn",
+        json!({"message": "talk", "learner_text": "hello"}),
+    );
+    assert!(!file.exists());
+    let told = c.call_value(
+        3,
+        "turn",
+        json!({"message": "talk", "learner_text": "the slides?", "problem": "sources returned nothing for week4.pdf"}),
+    );
+    assert!(told.get("warnings").is_none(), "{told}");
+    let refused = c.request(
+        4,
+        "tools/call",
+        json!({"name": "turn", "arguments": {"message": "talk", "dispute": [{"item": " "}], "problem": "turn refused a dispute"}}),
+    );
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let mapped = c.call_value(
+        5,
+        "course_map",
+        json!({"action": "inventory", "problem": "a scanned page could not be read"}),
+    );
+    assert!(mapped.get("problem_not_kept").is_none(), "{mapped}");
+    let kept = std::fs::read_to_string(&file)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            let line: Value = serde_json::from_str(line).unwrap();
+            (
+                line["from"].as_str().unwrap().to_owned(),
+                line["problem"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kept,
+        [
+            ("tutor", "sources returned nothing for week4.pdf"),
+            ("tutor", "turn refused a dispute"),
+            ("planner", "a scanned page could not be read"),
+        ]
+        .map(|(from, problem)| (from.to_owned(), problem.to_owned()))
+    );
+    let in_record: i64 = crate::support::lessons::record(&e)
+        .query_row(
+            "SELECT count(*) FROM turns WHERE record_json LIKE '%problem%' OR record_json LIKE '%week4%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(in_record, 0);
+    c.close_cleanly();
+}

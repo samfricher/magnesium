@@ -260,15 +260,31 @@ fn store_for_placing(workspace: &Workspace) -> Result<MapStore, String> {
     })
 }
 
-pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, String> {
+pub(crate) fn handle(cwd: &Path, mut request: CourseMapRequest) -> Result<Value, String> {
     let workspace = workspace_at(cwd)?;
+    let noted = crate::problems::note(
+        &workspace,
+        crate::problems::Sender::Planner,
+        request.problem.take().as_deref(),
+        now_ms(),
+    );
+    let mut value = act(&workspace, request)?;
+    if let Err(why) = noted
+        && let Some(object) = value.as_object_mut()
+    {
+        object.insert("problem_not_kept".to_owned(), json!(why));
+    }
+    Ok(value)
+}
+
+fn act(workspace: &Workspace, request: CourseMapRequest) -> Result<Value, String> {
     match request.action {
-        MapAction::Inventory => inventory(&workspace, request.path_prefix.as_deref()),
+        MapAction::Inventory => inventory(workspace, request.path_prefix.as_deref()),
         MapAction::AddFiles | MapAction::Write => {
             if request.action == MapAction::AddFiles && request.files.is_empty() {
                 return Err("add_files needs files: [{\"path\": \"...\"}]".into());
             }
-            let mut store = MapStore::open(&workspace)?;
+            let mut store = MapStore::open(workspace)?;
             let index = source_index_path(workspace.root());
             let source = Source {
                 root: workspace.root(),
@@ -276,7 +292,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 now_ms: now_ms(),
             };
             let mut request = request;
-            let carried = carry_hand_plan(&workspace, &store, &mut request)?;
+            let carried = carry_hand_plan(workspace, &store, &mut request)?;
             let tx = store.write()?;
             let (report, revision) = write::apply(&tx, &source, &request)?;
             history::keep_rollover(&tx, workspace.rollover().hour(), source.now_ms)?;
@@ -286,7 +302,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 .map(|(id, _)| id.clone())
                 .collect::<Vec<_>>();
             let ((), told) = crate::record::off_the_map(
-                &workspace,
+                workspace,
                 &removed,
                 &report.moved,
                 source.now_ms,
@@ -298,7 +314,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 .iter()
                 .map(|t| t.slug.clone())
                 .collect::<Vec<_>>();
-            let (pages, problems) = write_pages(&workspace, &store, &map, &slugs);
+            let (pages, problems) = write_pages(workspace, &store, &map, &slugs);
             let mut value = report.to_json(revision);
             if !told.is_empty() {
                 value["removed_with_answers"] = json!(
@@ -323,7 +339,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 );
             }
             let written = report.targets.iter().next();
-            let evidence = evidence_for(&workspace, &store, &map, written.map(|slug| &**slug));
+            let evidence = evidence_for(workspace, &store, &map, written.map(|slug| &**slug));
             if let Some(slug) = written {
                 value["coverage"] = target_counts(&map, &evidence, slug);
                 if report.blocks.is_some()
@@ -346,15 +362,15 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             Ok(value)
         }
         MapAction::Read => {
-            let Some(store) = MapStore::open_existing(&workspace)? else {
+            let Some(store) = MapStore::open_existing(workspace)? else {
                 let mut value = json!({"map": "none", "note": "No course map yet. A planning run builds it: inventory the folder, add the files in scope, then write items, links, scope and the schedule."});
-                if let Some(fact) = earlier::before_a_map(&workspace) {
+                if let Some(fact) = earlier::before_a_map(workspace) {
                     value["earlier_answers"] = fact;
                 }
                 return Ok(value);
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &store, &map, request.target.as_deref());
+            let evidence = evidence_for(workspace, &store, &map, request.target.as_deref());
             if let Some(item) = request.item.as_deref() {
                 return item_view(&map, &evidence, item, request.target.as_deref());
             }
@@ -362,16 +378,16 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                 return file_view(&map, &evidence, file, &source_index_path(workspace.root()));
             }
             match request.target.as_deref() {
-                Some(slug) => target_view(&workspace, &map, &evidence, &valid_slug(slug)?, false),
+                Some(slug) => target_view(workspace, &map, &evidence, &valid_slug(slug)?, false),
                 None => Ok(overview(&map, &evidence)),
             }
         }
         MapAction::Reach => {
-            let Some(store) = MapStore::open_existing(&workspace)? else {
+            let Some(store) = MapStore::open_existing(workspace)? else {
                 return Err("no course map yet".into());
             };
             let map = Map::load(&store.conn)?;
-            let evidence = evidence_for(&workspace, &store, &map, request.target.as_deref());
+            let evidence = evidence_for(workspace, &store, &map, request.target.as_deref());
             reach(
                 &map,
                 &evidence,
@@ -380,19 +396,19 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
             )
         }
         MapAction::Earlier => {
-            let store = store_for_placing(&workspace)?;
+            let store = store_for_placing(workspace)?;
             let map = Map::load(&store.conn)?;
-            let found = earlier::Earlier::read(&workspace, &store.conn);
+            let found = earlier::Earlier::read(workspace, &store.conn);
             earlier::list(&map, &found, request.items_page)
         }
         MapAction::Place => {
-            let mut store = store_for_placing(&workspace)?;
+            let mut store = store_for_placing(workspace)?;
             let map = Map::load(&store.conn)?;
-            let found = earlier::Earlier::read(&workspace, &store.conn);
+            let found = earlier::Earlier::read(workspace, &store.conn);
             let tx = store.write()?;
             let mut value = earlier::place(&tx, &map, &found, &request.placements, now_ms())?;
             tx.commit().map_err(store::fail)?;
-            let evidence = evidence_for(&workspace, &store, &map, None);
+            let evidence = evidence_for(workspace, &store, &map, None);
             value["earlier_answers"] = evidence.earlier.counts();
             let slugs = map
                 .targets
@@ -412,7 +428,7 @@ pub(crate) fn handle(cwd: &Path, request: CourseMapRequest) -> Result<Value, Str
                     value["worked_on_earlier"] = json!(worked);
                 }
             }
-            let (_, problems) = write_pages(&workspace, &store, &map, &slugs);
+            let (_, problems) = write_pages(workspace, &store, &map, &slugs);
             if !problems.is_empty() {
                 value["page_warnings"] = json!(problems);
             }

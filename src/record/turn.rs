@@ -155,6 +155,11 @@ pub(crate) struct TurnRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Study window only: brief to launch magnesium:planner.")]
     pub(crate) plan: Option<PlanBrief>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "One line when Magnesium or the study folder did not work as it should: a tool failed or returned nothing where it should, a file cannot be read. Kept on this computer for whoever maintains Magnesium; the learner does not see it."
+    )]
+    pub(crate) problem: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
         description = "Second marker's verdicts for a second_marker packet; alone or with correct."
@@ -2262,6 +2267,31 @@ fn said_of(
 }
 
 pub(crate) fn commit(
+    workspace: &Workspace,
+    host: &HostContext,
+    mut request: TurnRequest,
+    now_ms: i64,
+) -> Result<Value, String> {
+    let problem = request.problem.take();
+    let noted = crate::problems::note(
+        workspace,
+        crate::problems::Sender::Tutor,
+        problem.as_deref(),
+        now_ms,
+    );
+    let mut out = commit_turn(workspace, host, request, now_ms)?;
+    if let Err(why) = noted
+        && let Some(object) = out.as_object_mut()
+    {
+        let warnings = object.entry("warnings").or_insert_with(|| json!([]));
+        if let Some(list) = warnings.as_array_mut() {
+            list.push(json!(why));
+        }
+    }
+    Ok(out)
+}
+
+fn commit_turn(
     workspace: &Workspace,
     host: &HostContext,
     request: TurnRequest,
