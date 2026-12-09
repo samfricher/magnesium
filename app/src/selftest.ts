@@ -8,9 +8,11 @@ import { sourceRef } from "./sources";
 import { readingSpot } from "./reading";
 import { inTask } from "./selection";
 import { whenShown } from "./shown";
-import { rebuild } from "./surface/Session";
-import type { Core, Mark, Turn as SavedTurn } from "./types";
+import { rebuild } from "./rebuild";
+import { FIRST_PAGE, pageOf } from "./ahead";
+import type { Core, Mark, PhotosArrived, Turn as SavedTurn } from "./types";
 import { withoutPaths } from "./words";
+import { boxOf } from "./lineBox";
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
@@ -56,6 +58,134 @@ function noRetiredNames(where: string): void {
   }
 }
 
+async function untilSo(what: string, test: () => Promise<boolean>, limitMs = 10_000): Promise<void> {
+  const started = Date.now();
+  while (!(await test())) {
+    if (Date.now() - started > limitMs) throw new Error(`timed out waiting for ${what}`);
+    await wait(50);
+  }
+}
+
+type CameraSeen = { armed: boolean; waiting: boolean; waiting_tab: string | null; takes: { id: number; tab: string | null; folder: string | null; group: string }[] };
+
+async function latePhotoOnLine(api: Core, folder: string, picture: string): Promise<Record<string, unknown>> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const camera = <T = Record<string, unknown>>(ask: Record<string, unknown>) => invoke<T>("harness_camera", { ask });
+  const refused = await camera({ op: "seen" }).then(() => null, (problem) => String(problem));
+  if (refused !== null) {
+    if (/on the Mac only/.test(refused)) return { skipped: refused };
+    throw new Error(`the camera's harness could not be reached: ${refused}`);
+  }
+  const tab = document.querySelector<HTMLElement>(".session.in-front")?.dataset.tab;
+  if (!tab) throw new Error("no session is in front to take a photo for");
+  const chips = () => Array.from(document.querySelectorAll<HTMLElement>(`.session[data-tab="${CSS.escape(tab)}"] .attached .file`)).map((chip) => chip.firstChild?.textContent ?? "");
+  if (chips().length !== 0) throw new Error(`the line already holds files: ${JSON.stringify(chips())}`);
+  const kind = /\.png$/i.test(picture) ? "png" : "jpeg";
+  try {
+    await camera({ op: "probe", no_menu: true });
+    const take = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, tab);
+    await untilSo("the take to wait", async () => (await camera<CameraSeen>({ op: "seen" })).waiting_tab === tab);
+    const gaveUp = await camera<{ given_up: boolean }>({ op: "give_up" });
+    if (!gaveUp.given_up) throw new Error("the take could not be made to give up");
+    const none = await within("the take to give up", take);
+    if (none.length !== 0) throw new Error(`a take that gave up still brought a photo: ${JSON.stringify(none)}`);
+    if (chips().length !== 0) throw new Error("a take that gave up put a file on the line");
+    const delivered = await camera<{ taken: boolean }>({ op: "deliver", path: `${folder}/${picture}`, kind, to: "taker", tab });
+    if (!delivered.taken) throw new Error(`the late photo was refused: ${JSON.stringify(delivered)}`);
+    await until("the late photo on the session's line", () => chips().length === 1, 15_000);
+    const shown = chips();
+    if (!/^Photo(-\d+)?\.(png|jpe?g)$/i.test(shown[0])) throw new Error(`the line shows the wrong file: ${JSON.stringify(shown)}`);
+    const otherLines = Array.from(document.querySelectorAll(`.session:not([data-tab="${CSS.escape(tab)}"]) .attached .file`)).length;
+    if (otherLines !== 0) throw new Error("the late photo also went to another session's line");
+    document.querySelector<HTMLButtonElement>(`.session[data-tab="${CSS.escape(tab)}"] .attached .take-off`)?.click();
+    await until("the photo taken off the line", () => chips().length === 0, 3000);
+    return { tab, shown: shown[0] };
+  } finally {
+    await camera({ op: "give_up" }).catch(() => null);
+  }
+}
+
+async function latePhoto(api: Core, folder: string, picture: string): Promise<Record<string, unknown>> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const camera = <T = Record<string, unknown>>(ask: Record<string, unknown>) => invoke<T>("harness_camera", { ask });
+  const refused = await camera({ op: "seen" }).then(() => null, (problem) => String(problem));
+  if (refused !== null) {
+    if (/on the Mac only/.test(refused)) return { skipped: refused };
+    throw new Error(`the camera's harness could not be reached: ${refused}`);
+  }
+  const lateTab = "selftest-camera-late";
+  const nowTab = "selftest-camera-now";
+  const oddTab = "selftest-camera-unreadable";
+  const kind = /\.png$/i.test(picture) ? "png" : "jpeg";
+  const path = `${folder}/${picture}`;
+  const arrivals: PhotosArrived[] = [];
+  const stop = await api.onPhotos((arrived) => void arrivals.push(arrived));
+  const waitingFor = (tab: string) => untilSo(`a take for ${tab} to wait`, async () => (await camera<CameraSeen>({ op: "seen" })).waiting_tab === tab);
+  try {
+    await camera({ op: "probe", no_menu: true });
+    const first = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, lateTab);
+    await waitingFor(lateTab);
+    const gaveUp = await camera<{ given_up: boolean }>({ op: "give_up" });
+    if (!gaveUp.given_up) throw new Error("the first take could not be made to give up");
+    const firstPaths = await within("the first take to give up", first);
+    if (firstPaths.length !== 0) throw new Error(`a take that gave up still brought a photo: ${JSON.stringify(firstPaths)}`);
+
+    await camera({ op: "probe", no_menu: true });
+    let second: { paths?: string[]; problem?: string } | null = null;
+    const secondTake = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, nowTab).then(
+      (paths) => (second = { paths }),
+      (problem) => (second = { problem: String(problem) }),
+    );
+    await waitingFor(nowTab);
+    const asked = await camera<{ answer: unknown }>({ op: "requestor", type: "public.png", armed: true });
+    const answeredBy = asked.answer as { tab?: string | null } | null;
+    if (answeredBy?.tab !== nowTab) throw new Error(`the web view did not answer with the waiting take's taker: ${JSON.stringify(asked)}`);
+
+    const lateDelivered = await camera<{ taken: boolean }>({ op: "deliver", path, kind, to: "taker", tab: lateTab });
+    if (!lateDelivered.taken) throw new Error(`the late photo was refused: ${JSON.stringify(lateDelivered)}`);
+    await until("the late photo's event", () => arrivals.some((arrived) => arrived.tab === lateTab), 15_000);
+    const late = arrivals.filter((arrived) => arrived.tab === lateTab);
+    const latePath = late[0].paths[0] ?? "";
+    if (late.length !== 1 || late[0].paths.length !== 1 || late[0].error !== null || late[0].folder !== folder || !latePath.startsWith("Study/handed-in/attached/")) {
+      throw new Error(`the late photo did not come back to the tab that asked for it: ${JSON.stringify(late)}`);
+    }
+    const shown = await within("reading the late photo back", api.image(latePath, folder));
+    if (!shown.startsWith("data:image/")) throw new Error(`the late photo is not in the space: ${latePath}`);
+    await wait(300);
+    const stillWaiting = await camera<CameraSeen>({ op: "seen" });
+    if (second !== null || !stillWaiting.waiting || stillWaiting.waiting_tab !== nowTab || !stillWaiting.armed) {
+      throw new Error(`the late photo answered the take that was waiting: ${JSON.stringify({ second, seen: stillWaiting })}`);
+    }
+
+    const nowDelivered = await camera<{ taken: boolean }>({ op: "deliver", path, kind, to: "taker", tab: nowTab });
+    await within("the waiting take to bring its photo", secondTake);
+    const brought = second as { paths?: string[]; problem?: string } | null;
+    if (!nowDelivered.taken || brought?.paths?.length !== 1 || !brought.paths[0].startsWith("Study/handed-in/attached/") || brought.paths[0] === latePath) {
+      throw new Error(`the waiting take did not bring its own photo: ${JSON.stringify({ nowDelivered, second: brought })}`);
+    }
+    if (arrivals.some((arrived) => arrived.tab === nowTab)) throw new Error("the waiting take's photo was also sent as a late one");
+
+    await camera({ op: "probe", no_menu: true });
+    const odd = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, oddTab).then(
+      () => null,
+      (problem) => String(problem),
+    );
+    await waitingFor(oddTab);
+    const oddDelivered = await camera<{ taken: boolean }>({ op: "deliver", kind: "text", to: "taker", tab: oddTab });
+    const oddProblem = await within("a take given no picture to end", odd);
+    if (oddDelivered.taken || oddProblem === null || !/cannot be kept/.test(oddProblem)) {
+      throw new Error(`a take given something other than a picture did not end with a reason: ${JSON.stringify({ oddDelivered, oddProblem })}`);
+    }
+
+    const after = await camera<CameraSeen>({ op: "seen" });
+    if (after.armed || after.waiting) throw new Error(`the camera was left waiting: ${JSON.stringify(after)}`);
+    return { late: latePath, now: brought.paths[0], unreadable: oddProblem, takes: after.takes.length };
+  } finally {
+    await camera({ op: "give_up" }).catch(() => null);
+    stop();
+  }
+}
+
 export async function run(api: Core, actions: Actions): Promise<void> {
   const steps: Record<string, unknown> = {};
   let failure: string | null = null;
@@ -86,10 +216,12 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.workspace = { title: document.querySelector(".page-title")?.textContent ?? null };
 
     actions.goWorkspace(null);
-    await until("Home", () => document.querySelector('[data-page="home"] [data-drive="start"]') !== null, 10_000);
+    await until("Home", () => document.querySelector('[data-page="home"] .place[data-row]') !== null, 10_000);
     await wait(100);
-    steps.homePage = { rows: document.querySelectorAll('[data-page="home"] [data-row]').length, first: document.querySelector('[data-drive="start"]')?.textContent ?? null };
-    if (document.activeElement?.getAttribute("data-drive") !== "start") throw new Error("Home's first row does not have the focus");
+    steps.homePage = { rows: document.querySelectorAll('[data-page="home"] [data-row]').length, first: document.querySelector('[data-page="home"] .place[data-row]')?.getAttribute("data-drive") ?? null };
+    if (!document.activeElement?.matches('[data-page="home"] .place[data-row]')) throw new Error("Home's first space does not have the focus");
+    const homeNoise = Array.from(document.querySelectorAll('[data-page="home"] .place')).map((row) => row.textContent ?? "").filter((words) => /\bdue\b|\d+\s*(checks?|questions?)\b/i.test(words));
+    if (homeNoise.length > 0) throw new Error(`Home's spaces carry counts: ${JSON.stringify(homeNoise)}`);
     noRawFiles("Home");
     noRetiredNames("Home");
 
@@ -222,6 +354,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     }
 
     actions.goWorkspace(folder);
+    await until("the material link", () => document.querySelector('[data-page="workspace"] [data-drive="material-part"]') !== null, 10_000);
+    if (document.querySelector('[data-page="workspace"] [data-drive="material"]') !== null) throw new Error("the material part was open before its link was followed");
+    document.querySelector<HTMLElement>('[data-page="workspace"] [data-drive="material-part"]')!.click();
     await until("the material folded", () => document.querySelector('[data-page="workspace"] [data-drive="material"]') !== null, 10_000);
     if (document.querySelector('[data-page="workspace"] .file-row') !== null) throw new Error("the material was listed before it was opened");
     document.querySelector<HTMLElement>('[data-page="workspace"] [data-drive="material"]')!.click();
@@ -273,6 +408,8 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (splitAttached(`b = 5\n\n${toRead}`).files[0] !== kept || splitAttached(`b = 5\n\n${toRead}`).text !== "b = 5") throw new Error("a file named in a message was not read back");
     const before = `b = 5\n\nA file for you to read: ${kept}. It may be my working or course material.`;
     if (splitAttached(before).files[0] !== kept || splitAttached(before).text !== "b = 5") throw new Error("a file named in an older message was not read back");
+
+    steps.latePhoto = await latePhoto(api, folder, kept);
 
     const listed = await api.workspaces();
     const plan = await api.plan(folder);
@@ -337,6 +474,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.diagram = document.querySelectorAll(".session.in-front .tutor .diagram svg").length;
     if (steps.math === 0) throw new Error("the formula did not draw");
     if (steps.diagram === 0) throw new Error("the diagram did not draw");
+    steps.latePhotoLine = await latePhotoOnLine(api, folder, kept);
 
     {
       const line = () => document.querySelector<HTMLElement>(".session.in-front .line.lesson");
@@ -366,11 +504,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         const rule = getComputedStyle(words(), "::after");
         const mark = getComputedStyle(words(), "::before");
         const hang = parseFloat(getComputedStyle(root).getPropertyValue("--hang")) || 0;
+        const plus = document.querySelector<HTMLElement>('.session.in-front .line.lesson [data-drive="more"]');
         return {
           rule: rule.content !== "none" && rule.borderTopStyle === "solid" ? rule.borderTopWidth : null,
           from: rule.content !== "none" ? Math.round(parseFloat(rule.left) + hang) : null,
           to: rule.content !== "none" ? Math.round(parseFloat(rule.right)) : null,
           mark: mark.content,
+          plusHangs: plus !== null && plus.getBoundingClientRect().right <= words().getBoundingClientRect().left + 1,
         };
       };
       steps.lineLooks = { bare: look("bare"), ruled: look("ruled"), soft: look("soft") };
@@ -378,7 +518,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       else root.dataset.field = was;
       const { bare, ruled, soft } = steps.lineLooks as Record<string, ReturnType<typeof look>>;
       if (ruled.rule !== "1px" || ruled.from !== 0 || ruled.to !== 0) throw new Error(`the ruled line has no hairline from its "›" to the column's end: ${JSON.stringify(steps.lineLooks)}`);
-      if (ruled.mark !== bare.mark || bare.mark === "none") throw new Error(`the ruled line does not hang the bare line's "›": ${JSON.stringify(steps.lineLooks)}`);
+      if ([bare, ruled, soft].some((each) => each.mark !== "none" || !each.plusHangs)) throw new Error(`a look does not hang the line's + in the margin in place of a "›": ${JSON.stringify(steps.lineLooks)}`);
       if (bare.rule !== null || soft.rule !== null) throw new Error(`a look other than the ruled line drew a rule: ${JSON.stringify(steps.lineLooks)}`);
     }
 
@@ -422,7 +562,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         throw new Error(`the running session did not change its model: ${JSON.stringify(steps.lessonModel)}`);
     }
 
-    const writing = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    const writing = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     writing.focus();
     await wait(2100);
     await actions.session()!.say("PERMISSION", "talk");
@@ -445,16 +585,15 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await until("the reply after the permission", () => session().cards.length === 0 && idle());
 
     const writeOn = (value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(writing, value);
-      writing.dispatchEvent(new Event("input", { bubbles: true }));
+      boxOf(writing)!.put(value);
     };
     writing.focus();
     writeOn("and the second part");
     await actions.session()!.say("PERMISSION", "talk");
     await until("the second permission card", () => session().cards.length > 0);
     await wait(100);
-    steps.cardKeys = { stayed: document.activeElement === writing, words: writing.value };
-    if (document.activeElement !== writing || writing.value !== "and the second part")
+    steps.cardKeys = { stayed: document.activeElement === writing, words: boxOf(writing)!.value() };
+    if (document.activeElement !== writing || boxOf(writing)!.value() !== "and the second part")
       throw new Error(`a card took the keyboard from words on the line: ${JSON.stringify(steps.cardKeys)}`);
     press("Tab", { shift: true });
     if (document.activeElement?.getAttribute("data-drive") !== "allow") throw new Error(`⇧⇥ from the line did not reach the card: ${document.activeElement?.outerHTML.slice(0, 80)}`);
@@ -471,10 +610,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!document.querySelector(".session.in-front .sent-files")?.textContent?.includes(kept.split("/").pop() ?? kept)) throw new Error("the file sent was not named under the message");
 
     {
-      const line = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const line = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const write = (value: string) => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line, value);
-        line.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line)!.put(value);
       };
       const press = (init: KeyboardEventInit) => line.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
       if (actions.session()?.probe().task !== null) throw new Error("a task is open before one was set");
@@ -498,20 +636,19 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await actions.session()!.say("A task, please.\n\n**Task.** What is 2 + 2?", "talk");
     await until("the task open", () => idle() && actions.session()?.probe().task !== null, 10_000);
     actions.run("symbols");
-    await until("the symbols", () => document.querySelector(".session.in-front .symbols") !== null, 3000);
-    const field = document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    await until("the symbols", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words.finding") !== null, 3000);
+    const field = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     const setField = (value: string) => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, value);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+      boxOf(field)!.put(value);
     };
     const onField = (init: KeyboardEventInit) => field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
     field.focus();
     setField("√4");
     onField({ key: "Escape" });
-    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols") === null, 3000);
+    await until("the symbols to close", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words.finding") === null, 3000);
     onField({ key: "Escape" });
     await wait(100);
-    const onLine = field.value;
+    const onLine = boxOf(field)!.value();
     steps.escape = { onLine, away: document.activeElement !== field };
     if (onLine !== "√4") throw new Error(`Esc lost the words on the line: ${onLine}`);
     if (document.activeElement === field) throw new Error("a second Esc did not put the line away");
@@ -570,8 +707,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const drift: Record<string, number | null> = { afterQuote: fromEnd() };
     steps.drift = drift;
 
-    steps.controls = ["more", "plan-toggle", "settings", "tab-1", "tab-2", "home", "new-tab"].filter((name) => document.querySelector(`[data-drive="${name}"]`) !== null);
-    if ((steps.controls as string[]).length !== 7) throw new Error(`a visible control is missing: ${JSON.stringify(steps.controls)}`);
+    steps.controls = ["more", "plan-toggle", "crumb", "tab-1", "tab-2"].filter((name) => document.querySelector(`[data-drive="${name}"]`) !== null);
+    if ((steps.controls as string[]).length !== 5) throw new Error(`a control is missing: ${JSON.stringify(steps.controls)}`);
+    if (document.querySelector('.bar [data-drive="settings"]') !== null) throw new Error("Settings shows in the bar over a session");
     const planWord = document.querySelector('[data-drive="plan-toggle"]')?.textContent ?? null;
     if (planWord !== "Plan") throw new Error(`the tab bar's switch for the plan says ${JSON.stringify(planWord)}`);
     press("k", { meta: true });
@@ -603,9 +741,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const where = lesson ? { fromFoot: Math.round(lesson.scrollHeight - lesson.clientHeight - lesson.scrollTop), footTop: Math.round(document.querySelector(".session.in-front .foot")?.getBoundingClientRect().top ?? -1), bottom: Math.round(lesson.getBoundingClientRect().bottom) } : null;
     if (steps.backFocus !== "composer") throw new Error(`the session's line (${String(backLine)}, ${JSON.stringify(where)}) did not take the focus back: ${String(steps.backFocus)}`);
 
-    const progress = await api.progress(null, folder);
-    steps.progress = { confirmed: progress.confirmed.length, message: progress.message };
-
     await actions.session()!.say("One more.\n\n**Task.** What is 3 + 3?", "talk");
     await until("the task the session is left with", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true, 10_000);
 
@@ -617,7 +752,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const sessions = await api.lessons(folder);
     steps.sessions = sessions.map((each) => ({ title: each.title, turns: each.turns }));
     if (sessions.length === 0 || sessions[0].turns === 0) throw new Error("the session was not listed on its workspace's page");
-    const turns = await api.lessonTurns(folder, sessions[0].session);
+    const turns = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
     if (turns.length === 0) throw new Error("the session's turns were not kept to be read again");
     if (!turns.some((turn) => turn.intent === "talk")) throw new Error("a kept turn does not say it was sent as talk");
     if (turns.find((turn) => turn.learner === "Here is my working")?.intent != null) throw new Error("words sent with no task in view were kept as sent with an intent");
@@ -643,7 +778,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!openLine?.includes("Hide the lesson")) throw new Error(`the open lesson's line does not say it hides the lesson: ${JSON.stringify(openLine)}`);
     const head = document.querySelector(".session.in-front .now.lesson .head")!.getBoundingClientRect().top;
     const first = document.querySelector(".session.in-front .now.lesson article")!.getBoundingClientRect().top;
-    const again = await api.lessonTurns(folder, sessions[0].session);
+    const again = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
     steps.reopened = { headAbove: head < first, turns: again.length, open: session().open };
     if (!(head < first)) throw new Error("a reopened session drew its turns above its heading");
     if (again.length !== turns.length || session().open) throw new Error("opening a kept session sent something");
@@ -653,12 +788,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (probe?.line === "raised") throw new Error("a reopened session opened with its line raised over the page");
 
     {
-      const lineNow = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const lineNow = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
       const write = (value: string) => {
         const line = lineNow();
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line, value);
-        line.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line)!.put(value);
       };
       const frame = () =>
         within("drawing the window's next frame (a covered window draws none)", new Promise<void>((done) => requestAnimationFrame(() => done())), 10_000);
@@ -687,11 +821,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await until("the reply that opens the session again", () => idle() && session().live?.learner === "Before that.", 15_000);
       lineNow().focus();
       write("the caret stays in these words");
-      lineNow().setSelectionRange(9, 9);
+      boxOf(lineNow())!.select(9);
       void actions.session()!.say("By the way.", "talk");
       await until("the reply that ends while words are on the line", () => idle() && session().live?.learner === "By the way.", 15_000);
       await wait(300);
-      const caret = lineNow().selectionStart;
+      const caret = boxOf(lineNow())!.from();
       write("");
 
       const tall = `SLOW\n${Array.from({ length: 60 }, (_, n) => `row ${n + 1}`).join("\n")}`;
@@ -735,18 +869,17 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (afterAnswer !== null) throw new Error(`a task answered in a reopened session stayed open: ${JSON.stringify(steps.reopenedTask)}`);
     if (!nextTask?.includes("5 + 5")) throw new Error(`the task posed in a reopened session is not the open one: ${JSON.stringify(steps.reopenedTask)}`);
 
-    const keptTurns = async () => (await api.lessonTurns(folder, sessions[0].session)).length;
+    const keptTurns = async () => ((await api.lessonPage(folder, sessions[0].session, null, 400)).turns).length;
     const keptBefore = await keptTurns();
-    const lessonLine = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+    const lessonLine = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     lessonLine().focus();
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(lessonLine(), "EXPIRED 10");
-    lessonLine().dispatchEvent(new Event("input", { bubbles: true }));
+    boxOf(lessonLine())!.put("EXPIRED 10");
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the notice that Claude Code is signed out", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.kind === "sign_in"), 15_000);
     await wait(300);
     const signedOut = {
       shownAsReply: document.querySelector(".session.in-front .now.lesson")?.textContent?.includes("Failed to authenticate") ?? true,
-      onLine: lessonLine().value,
+      onLine: boxOf(lessonLine())!.value(),
       task: actions.session()?.probe().task ?? null,
       kept: (await keptTurns()) - keptBefore,
       signIn: document.querySelector('.session.in-front [data-drive="sign-in"]') !== null,
@@ -774,18 +907,62 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!signedIn) throw new Error("Sign in on the notice did not start Claude Code's sign-in");
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    await until("the reply to the answer sent again", () => idle() && session().live?.learner === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
-    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: lessonLine().value };
+    await until("the reply to the answer sent again", () => idle() && (session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: boxOf(lessonLine())!.value() };
     steps.sentAgain = sentAgain;
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
 
     {
+      void actions.session()!.say("[Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1&q=words+on+page+two)", "talk");
+      const citing = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=words"]');
+      await until("the reply that cites words on a page", () => idle() && citing() !== null, 15_000);
+      const panel = () => document.querySelector<HTMLElement>('.session.in-front [data-role="side-panel"]');
+      const shownBefore = panel() !== null;
+      citing()!.click();
+      const shade = () => panel()?.querySelector<HTMLElement>('.doc-page[data-page="2"] .textLayer > .doc-cited') ?? null;
+      await until("the cited words lit up on the page that holds them", () => shade() !== null, 10_000);
+      await wait(300);
+      const words = Array.from(panel()!.querySelectorAll<HTMLElement>('.doc-page[data-page="2"] .textLayer span')).find((span) => (span.textContent ?? "").includes("words on page two"))!;
+      const lit = shade()!.getBoundingClientRect();
+      const line = words.getBoundingClientRect();
+      const frame = panel()!.querySelector<HTMLElement>('[data-role="doc-pages"]')!.getBoundingClientRect();
+      const cited = {
+        shades: panel()!.querySelectorAll(".doc-cited").length,
+        startsAfterTheFirstWord: lit.left > line.left + line.width * 0.2,
+        endsWithTheLine: Math.abs(lit.right - line.right) < 3,
+        onTheLine: lit.top >= line.top - 3 && lit.bottom <= line.bottom + 3,
+        inView: lit.top >= frame.top && lit.bottom <= frame.bottom,
+      };
+      steps.cited = cited;
+      if (cited.shades !== 1 || !cited.startsAfterTheFirstWord || !cited.endsWithTheLine || !cited.onTheLine || !cited.inView) throw new Error(`the words a link cites were not lit up where they are: ${JSON.stringify(cited)}`);
+      panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
+      await until("the cited document to close", () => (panel()?.querySelector(".doc-page") ?? null) === null, 3000);
+
+      void actions.session()!.say("[Week 1 notes](Study/materials/Week%201%20notes.md#q=the+spread+of+the+sample+mean)", "talk");
+      const citingNotes = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=the+spread"]');
+      await until("the reply that cites words in a text file", () => idle() && citingNotes() !== null, 15_000);
+      citingNotes()!.click();
+      const litUp = () => Array.from((CSS.highlights.get("doc-cited") ?? new Highlight()).values())[0] as Range | undefined;
+      await until("the cited words lit up in the text file", () => panel()?.querySelector(".doc-flow") != null && litUp() !== undefined, 10_000);
+      const flow = panel()!.querySelector<HTMLElement>(".doc-flow")!.getBoundingClientRect();
+      const litBox = litUp()!.getBoundingClientRect();
+      const citedText = { words: litUp()!.toString(), inView: litBox.height > 0 && litBox.top >= flow.top && litBox.bottom <= flow.bottom, scrolled: panel()!.querySelector<HTMLElement>(".doc-flow")!.scrollTop > 0 };
+      steps.citedText = citedText;
+      if (citedText.words !== "the spread of the sample mean") throw new Error(`the words cited in a text file were not the ones lit up: ${JSON.stringify(citedText)}`);
+      if (!citedText.inView || !citedText.scrolled) throw new Error(`the words cited in a text file were not brought into view: ${JSON.stringify(citedText)}`);
+      panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
+      await until("the cited text file to close", () => (panel()?.querySelector(".doc-flow") ?? null) === null, 3000);
+      if (CSS.highlights.has("doc-cited")) throw new Error("the shade of a closed text file was left behind");
+      if (!shownBefore && panel() !== null) document.querySelector<HTMLElement>('[data-drive="plan-toggle"]')?.click();
+      await until("the panel as it was before the cited page", () => (panel() !== null) === shownBefore, 3000);
+    }
+
+    {
       const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
       const frame = () => within("drawing the window's next frame (a covered window draws none)", new Promise<void>((done) => requestAnimationFrame(() => done())), 10_000);
-      const line = () => document.querySelector<HTMLTextAreaElement>('.session.in-front [data-drive="composer"]')!;
+      const line = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       const writeLine = (value: string) => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(line(), value);
-        line().dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(line())!.put(value);
       };
       const key = (init: KeyboardEventInit, on: EventTarget = document.body) => on.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
       const paragraphs = (name: string, count: number) =>
@@ -947,29 +1124,46 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await frame();
       await frame();
       const sameFrame = Math.round(topOf(held) - (before + 300));
-      line().focus();
+      const around = line().closest<HTMLElement>(".foot")!;
+      const readAt = view.scrollTop;
+      boxOf(line())!.focus();
+      around.tabIndex = -1;
+      around.focus({ preventScroll: true });
+      around.removeAttribute("tabindex");
+      const picked = window.getSelection();
+      const leftInLine = document.activeElement !== line() && picked !== null && picked.anchorNode !== null && line().contains(picked.anchorNode);
+      boxOf(line())!.focus();
+      const onFocus = { leftInLine, moved: Math.round(view.scrollTop - readAt) };
       writeLine("w");
       await frame();
       const raised = document.querySelector(".session.in-front .foot.raised") !== null;
       const kept: number[] = [];
+      const pageAt: number[] = [];
       let strip: { inside: boolean } | null = null;
       while (!idle()) {
         kept.push(topOf(held));
+        pageAt.push(view.scrollTop);
         const working = document.querySelector<HTMLElement>(".session.in-front .foot.raised > .working");
         if (working?.textContent?.includes("saving")) strip = { inside: working.getBoundingClientRect().top >= working.parentElement!.getBoundingClientRect().top };
         await frame();
       }
+      const whileBusy = kept.length;
       for (let n = 0; n < 10; n++) {
         kept.push(topOf(held));
+        pageAt.push(view.scrollTop);
         await frame();
       }
       spacer.remove();
       await frame();
       await frame();
       kept.push(topOf(held));
+      pageAt.push(view.scrollTop);
+      const moves = kept.flatMap((top, n) => (n > 0 && Math.abs(top - kept[n - 1]) > 1 ? [{ look: n, by: Math.round(top - kept[n - 1]), page: Math.round(pageAt[n] - pageAt[n - 1]) }] : [])).slice(0, 4);
       const task = actions.session()?.probe().task ?? "";
-      steady.readingBack = { held, sameFrame, raised, strip, spread: Math.round(Math.max(...kept) - Math.min(...kept)), task };
+      steady.readingBack = { held, sameFrame, onFocus, raised, strip, spread: Math.round(Math.max(...kept) - Math.min(...kept)), moves, looks: { whileBusy, all: kept.length }, task };
       if (Math.abs(sameFrame) > 1) throw new Error(`a change above the page in the frame the reader scrolled moved the paragraph read by ${sameFrame} px: ${JSON.stringify(steady.readingBack)}`);
+      if (!onFocus.leftInLine) throw new Error(`the selection could not be left in the line while it was out of focus, as a mouse press in the window leaves it: ${JSON.stringify(steady.readingBack)}`);
+      if (Math.abs(onFocus.moved) > 1) throw new Error(`scrolled up, the line took focus with the selection left in it and the page moved by ${onFocus.moved} px: ${JSON.stringify(steady.readingBack)}`);
       if (!task.includes("8 + 8")) throw new Error(`the paced reply's task did not become the open one: ${JSON.stringify(steady.readingBack)}`);
       if (Math.max(...kept) - Math.min(...kept) > 1) throw new Error(`scrolled up, the paragraph read moved while the reply set a new task, saved and ended: ${JSON.stringify(steady.readingBack)}`);
       if (!raised || strip?.inside !== true) throw new Error(`with the line raised, "saving your work" was not inside the line's panel: ${JSON.stringify(steady.readingBack)}`);
@@ -1093,8 +1287,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         tutor: n === REPLIES - 1 ? `${passage(n + 1)}\n\n\`\`\`mermaid\ngraph LR\n  S[sample] --> M[mean]\n\`\`\`\n\n**Task.** What is 6 + 6?` : passage(n + 1),
         interrupted: false,
       }));
-      const kept = api.lessonTurns;
-      api.lessonTurns = (inFolder, session) => (session === LONG ? Promise.resolve(long) : kept.call(api, inFolder, session));
+      const kept = api.lessonPage;
+      let pagesAsked = 0;
+      api.lessonPage = (inFolder, session, before, limit) => {
+        if (session !== LONG) return kept.call(api, inFolder, session, before, limit);
+        pagesAsked += 1;
+        return Promise.resolve(pageOf(long, before, limit));
+      };
       const channel = new MessageChannel();
       const turn = () =>
         new Promise<void>((done) => {
@@ -1121,13 +1320,46 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const diagrams = () => document.querySelectorAll(".session.in-front .now > article.turn.last .diagram svg").length;
       try {
         actions.openSession(folder, LONG, "A long lesson");
-        await until("the long lesson reopened on its task", () => drawn() === REPLIES && page() === "folded", 20_000);
+        await until("the long lesson reopened on its task", () => drawn() > 0 && page() === "folded", 20_000);
         const lesson = actions.active();
         const planWas = document.querySelector(".session.in-front.with-panel") !== null;
         await wait(300);
+        const opened = { drawn: drawn(), asked: pagesAsked };
+        if (opened.drawn > FIRST_PAGE || opened.asked !== 1) throw new Error(`a long lesson opened by reading more than its end: ${JSON.stringify(opened)}`);
         const firstShow = await longestBlock(() => actions.run("look-back"));
         await until("the long lesson shown", () => page() === "open", 3000);
         await until("the diagram in a lesson reopened on its task", () => diagrams() === 1, 10_000);
+        await wait(300);
+        const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
+        const turnAt = (ms: string) => document.querySelector<HTMLElement>(`.session.in-front .now > article.turn[data-ms="${ms}"]`);
+        const reading = () => {
+          const top = view.getBoundingClientRect().top;
+          const turn = [...document.querySelectorAll<HTMLElement>(".session.in-front .now > article.turn")].find((each) => each.getBoundingClientRect().bottom > top + 1);
+          return turn?.dataset.ms ? { ms: turn.dataset.ms, y: turn.getBoundingClientRect().top - top } : null;
+        };
+        let climb = 0;
+        const moved: number[] = [];
+        for (let tries = 0; drawn() < REPLIES && tries < REPLIES; tries++) {
+          const had = drawn();
+          let seen: ReturnType<typeof reading> = null;
+          climb = Math.max(
+            climb,
+            await longestBlock(() => {
+              view.scrollTop = 0;
+              seen = reading();
+            }),
+          );
+          await until("earlier replies drawn above as the reader nears the top", () => drawn() > had, 5000);
+          await wait(50);
+          const was = seen as ReturnType<typeof reading>;
+          const now = was ? turnAt(was.ms) : null;
+          if (was && now) {
+            const by = Math.round(now.getBoundingClientRect().top - view.getBoundingClientRect().top - was.y);
+            if (Math.abs(by) > 1) moved.push(by);
+          }
+        }
+        if (drawn() !== REPLIES || moved.length > 0) throw new Error(`reading up a long lesson did not draw every reply above the reader without moving what was read: ${JSON.stringify({ drawn: drawn(), moved, asked: pagesAsked })}`);
+        view.scrollTop = view.scrollHeight;
         await wait(300);
         await until("the long lesson's replies off screen to be measured", () => document.querySelector(".session.in-front [data-sizing]") === null, 20_000);
         const select = () => {
@@ -1156,12 +1388,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
           for (const [name, act] of acts) best[name] = Math.min(best[name] ?? Infinity, await longestBlock(act));
         }
         const left = { page: page(), replies: drawn(), front: actions.active() === lesson, plan: document.querySelector(".session.in-front.with-panel") !== null === planWas };
-        steps.longLesson = { replies: REPLIES, whole_ms: whole, limit_ms: limit, firstShow, ...best, left };
+        steps.longLesson = { replies: REPLIES, whole_ms: whole, limit_ms: limit, opened, pages: pagesAsked, firstShow, climb, ...best, left };
         if (left.page !== "open" || left.replies !== REPLIES || !left.front || !left.plan) throw new Error(`the long lesson was not left as it was found: ${JSON.stringify(left)}`);
         const slow = Object.entries(best).filter(([, ms]) => ms > limit);
+        if (climb > limit) slow.push(["climb", climb]);
         if (firstShow > 2 * limit || slow.length > 0) throw new Error(`in a lesson of ${REPLIES} replies, something a learner does held the window for more than one part in ${SHARE} of what laying out every reply costs (${whole} ms here, so ${limit} ms, and twice that for the first showing): ${JSON.stringify(steps.longLesson)}`);
       } finally {
-        api.lessonTurns = kept;
+        api.lessonPage = kept;
       }
       actions.run("close-session");
       await until("the long lesson's tab to close", () => actions.session() === null, 10_000);

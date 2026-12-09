@@ -1,36 +1,43 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { busy as isBusyNow, CHECKS_WORDS, emptySession, isHelp, openingWords, opening, pickedWords, reduce, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
-import { marksOfTurns } from "../marks";
+import { DRAWN_AT_MOST, OLDER_PAGE, takeTurns } from "../ahead";
+import { sentMaths } from "../maths";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
-import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
-import { coverage, hasTask, heldAnswerGoes, poses } from "../render";
+import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
+import { answerAsk } from "../formats";
+import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
 import { sentHomeDraft } from "../homeDraft";
+import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
-import type { AgentEvent, Answer, Core, Decision, Home, Mark, Plan, Setup, Turn as SavedTurn } from "../types";
-import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, shortDay, withoutPaths, type PlanDiff } from "../words";
+import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
+import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
+import { firstDue } from "../next";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
 import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
 import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
-import type { DocHandle } from "./DocView";
+import type { Cited, DocHandle } from "./DocView";
 import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
+import { SessionRecord } from "./Record";
 import { pageClock, wordsBatch, type WordsBatch } from "../wordsBatch";
 import { inTask, quotable, selectedWords, selecting } from "../selection";
 import { readingSpot } from "../reading";
+import { rebuild, type PageStart } from "../rebuild";
 import { taskBox } from "../taskRule";
+import { parkedAsk } from "../taskLine";
 
 export type Pending =
   | { kind: "start" }
   | { kind: "checks"; answer?: HomeAnswer }
   | { kind: "paper"; shown: string; sent: string };
 
-export type HomeAnswer = { words: string; question: string; id: string | null };
+export type { HomeAnswer };
 
 export type SessionTab = { key: string; kind: "session"; folder: string; session: string | null; title: string; pending?: Pending };
 
@@ -95,14 +102,23 @@ export function openTaskAt(turns: LessonTurn[]): number {
   return -1;
 }
 
-export type OpenTask = { text: string; at: number };
+export type OpenTask = { text: string; at: number; check?: boolean };
+
+function AnswersOnly() {
+  return (
+    <p className="answers-only" data-role="answers-only">
+      Answers only, until this sitting ends. Say so to practise again.
+    </p>
+  );
+}
 
 export function openTaskOf(session: SessionState, turns: LessonTurn[]): OpenTask | null {
   if (session.task !== undefined && !(session.task.text === null && session.task.fallback)) {
     const text = session.task.text;
     if (!text) return null;
-    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].posed === text || poses(turns[i].tutor, text)) return { text, at: i };
-    return { text, at: -1 };
+    const check = session.task.check === true ? { check: true } : {};
+    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].posed === text || poses(turns[i].tutor, text)) return { text, at: i, ...check };
+    return { text, at: -1, ...check };
   }
   const at = openTaskAt(turns);
   return at >= 0 ? { text: taskText(turns[at].tutor), at } : null;
@@ -112,31 +128,34 @@ export function taskMayBeOpen(session: SessionState): boolean {
   return session.task === undefined || session.task.fallback === true;
 }
 
-export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: string | null): LessonTurn[] {
-  const saids = saved.map((turn): Said | undefined => turn.intent ?? (opening(turn.learner) ? "opening" : isHelp(turn.learner) ? "help" : undefined));
-  const owned = marksOfTurns(saved, marks ?? [], (at) => saids[at] === "answer" || saids[at] === "help" || saids[at] === undefined);
-  const out: LessonTurn[] = [];
-  let open: string | null = null;
-  saved.forEach((turn, at) => {
-    const said = saids[at];
-    const lesson: LessonTurn = { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted, ...(said ? { said } : {}) };
-    if (said === "answer" && open) lesson.question = open;
-    if (turn.noted && turn.posed && turn.task) lesson.posed = turn.task;
-    if (owned[at].length > 0) lesson.marks = owned[at];
-    if (turn.closing && turn.closing.length > 0) lesson.closing = turn.closing;
-    if (turn.step) lesson.step = turn.step;
-    const change = session ? changeOf(session, turn.learner, turn.tutor) : null;
-    if (change) lesson.change = change as PlanDiff;
-    if (turn.noted) open = turn.task ?? null;
-    out.push(lesson);
-  });
-  return out;
-}
-
 function taskText(reply: string): string {
   const found = [...reply.matchAll(/\*\*(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b/gi)].pop();
   return found?.index !== undefined ? reply.slice(found.index) : reply;
 }
+
+type Loaded = { id: string | null; turns: SavedTurn[]; start: PageStart; marks: Mark[] | null; asking: boolean };
+
+const afterFrame = () =>
+  new Promise<void>((done) =>
+    requestAnimationFrame(() => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => done();
+      channel.port2.postMessage(0);
+    }),
+  );
+
+async function warmReplies(turns: SavedTurn[]): Promise<void> {
+  const left = turns.filter((turn) => !turn.interrupted && turn.tutor.trim() !== "").map((turn) => turn.tutor);
+  while (left.length > 0) {
+    await afterFrame();
+    const until = performance.now() + 3;
+    do renderMarkdown(left.shift() as string, true);
+    while (left.length > 0 && performance.now() < until);
+  }
+}
+
+const freshLoaded = (): Loaded => ({ id: null, turns: [], start: { open: null, beforeMs: null }, marks: null, asking: false });
+const startOf = (page: LessonPage): PageStart => ({ open: page.open_task ?? null, beforeMs: page.before_ms ?? null });
 
 type Rest = {
   course: string | null;
@@ -193,6 +212,7 @@ function liveTurn(session: SessionState): LessonTurn | null {
     ...(live.question ? { question: live.question } : {}),
     ...(live.closing ? { closing: live.closing } : {}),
     ...(live.step ? { step: live.step } : {}),
+    ...(live.held ? { held: live.held } : {}),
   };
 }
 
@@ -206,6 +226,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [plan, setPlan] = useState<Plan | null>(null);
   const [session, dispatch] = useReducer(reduce, emptySession);
   const [sittingStart, setSittingStart] = useState(0);
+  const [unloaded, setUnloaded] = useState(0);
+  const [recordPage, setRecordPage] = useState<{ id: string; turns: SavedTurn[]; start: PageStart } | null>(null);
+  const [knownMarks, setKnownMarks] = useState<Mark[] | null>(null);
+  const loaded = useRef<Loaded>(freshLoaded());
   const [sittingTitle, setSittingTitle] = useState<string>(tab.title);
   const [raised, setRaisedState] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
@@ -214,14 +238,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [changed, setChanged] = useState<PlanDiff | null>(null);
   const [draft, setDraft] = useState("");
   const [painted, setPainted] = useState(false);
-  const [headGone, setHeadGone] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [dueTopic, setDueTopic] = useState<string | null>(null);
-  const [fact, setFact] = useState<{ kind: "mark" | "plan"; text: string; title?: string; since: number } | null>(null);
-  const [factSeen, setFactSeen] = useState(true);
   const [markSaid, setMarkSaid] = useState("");
   const [reading, setReading] = useState(false);
   const [lookedBack, setLookedBack] = useState(false);
+  const [peekedTask, setPeekedTask] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
   const [acted, setActed] = useState(0);
   const act = useCallback(() => setActed((n) => n + 1), []);
@@ -241,9 +262,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   inFront.current = props.active;
   const restoring = useRef<number | null>(null);
   const started = useRef(false);
-  const [homeAnswer, setHomeAnswerState] = useState<
-    (HomeAnswer & { ms: number; ended: boolean; sending: boolean; reading: boolean; posed?: string | null }) | null
-  >(null);
+  const [homeAnswer, setHomeAnswerState] = useState<Held | null>(null);
   const [otherCheck, setOtherCheck] = useState<string | null>(null);
   const homeAnswerNow = useRef<typeof homeAnswer>(null);
   const setHomeAnswer = useCallback((next: typeof homeAnswer | ((old: typeof homeAnswer) => typeof homeAnswer)) => {
@@ -253,18 +272,37 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   }, []);
   const withdrawHomeAnswer = useCallback((another = false) => {
     const held = homeAnswerNow.current;
-    if (!held || held.sending) return;
-    setHomeAnswer(null);
+    if (!held || held.sending || held.back) return;
+    setHomeAnswer({ ...held, back: true });
     withdrawn.current = held;
     if (another) setOtherCheck(held.question);
-    let tries = 0;
-    const put = () => {
-      const line = lineRef.current;
-      if (line && line.holds() && tries++ < 20) return void window.setTimeout(put, 50);
-      line?.write(line.holds() ? ` ${held.words}` : held.words);
-    };
-    window.setTimeout(put, 0);
   }, [setHomeAnswer]);
+  const backWaited = useRef(0);
+  const backTimer = useRef<number | null>(null);
+  const giveBack = useCallback(() => {
+    const held = homeAnswerNow.current;
+    if (!held || !held.back) return;
+    const went = giveToLine(held, lineRef.current, backWaited.current, 20);
+    if (went === "given") {
+      backWaited.current = 0;
+      setHomeAnswer(null);
+    } else if (went === "wait" && backTimer.current === null) {
+      backTimer.current = window.setTimeout(() => {
+        backTimer.current = null;
+        if (!homeAnswerNow.current?.back) return;
+        backWaited.current += 1;
+        giveBack();
+      }, 50);
+    }
+  }, [setHomeAnswer]);
+  useLayoutEffect(giveBack);
+  useEffect(
+    () => () => {
+      if (backTimer.current !== null) window.clearTimeout(backTimer.current);
+      backTimer.current = null;
+    },
+    [],
+  );
 
   const withdrawn = useRef<HomeAnswer | null>(null);
 
@@ -282,6 +320,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const docsKey = sessionDocsKey(folder, tab.session, tab.key);
   const [docs, setDocsState] = useState<Docs>(() => docsOf(docsKey));
   const [goTo, setGoTo] = useState(0);
+  const [cited, setCited] = useState<Cited | null>(null);
   const [picking, setPicking] = useState(false);
   useEffect(() => {
     if (!props.active) setPicking(false);
@@ -347,39 +386,44 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     }
   }, [api, folder]);
 
-  const readDueTopic = useCallback(async () => {
-    try {
-      const [progress, marks] = await Promise.all([api.progress(null, folder), api.marks(folder).catch(() => null)]);
-      const row = [...progress.in_progress, ...progress.confirmed].find((each) => each.due);
-      if (!row) return;
-      const last = [...(marks ?? [])].reverse().find((mark) => mark.label.trim() === row.name.trim());
-      setDueTopic(last ? `${row.name}, from ${shortDay(last.at)}` : row.name);
-    } catch {
-    }
-  }, [api, folder]);
-
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const opened = await refreshHome();
-      if (!alive) return;
-      if (opened && (opened.checks_due ?? 0) + opened.redos_due > 0) void readDueTopic();
-      const planning = refreshPlan();
       const kept = placeOf(place);
       setDraft(kept.draft || kept.answerDraft);
       if (tab.session) {
-        const [saved, marks] = await Promise.all([api.lessonTurns(folder, tab.session).catch(() => [] as SavedTurn[]), api.marks(folder).catch(() => null)]);
+        const id = tab.session;
+        const marking = api.marks(folder).catch(() => null);
+        const opening = refreshHome();
+        const planning = refreshPlan();
+        const page = await takeTurns(api, folder, id);
         if (!alive) return;
-        const noted = [...saved].reverse().find((turn) => turn.noted);
-        const shown = rebuild(saved, marks, tab.session);
-        dispatch({ type: "shown", turns: shown, ...(noted ? { task: { text: noted.task ?? null } } : {}) });
+        const held: Loaded = { id, turns: page.turns, start: startOf(page), marks: null, asking: false };
+        loaded.current = held;
+        setUnloaded(page.from);
+        dispatch({ type: "shown", turns: rebuild(page.turns, null, id, held.start), ...(page.last_noted ? { task: { text: page.last_noted.task } } : {}) });
         setSittingStart(0);
-        if (!tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
         restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
         setPhase("lesson");
+        void api
+          .answersOnly(folder)
+          .then((on) => on && alive && dispatch({ type: "event", event: { type: "answers_only", on } }))
+          .catch(() => {});
+        const marks = await marking;
+        if (alive && marks && marks.length > 0) {
+          held.marks = marks;
+          setKnownMarks(marks);
+          dispatch({ type: "marks", turns: rebuild(held.turns, marks, id, held.start) });
+        }
+        const opened = await opening;
+        if (alive && !tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
+        void planning;
       } else {
-        await planning;
+        const known = now.current.home;
+        const [opened] = await Promise.all([known ? Promise.resolve(known) : refreshHome(), refreshPlan()]);
+        if (known) void refreshHome();
         if (!alive) return;
+        void opened;
         setPhase("rest");
       }
     })();
@@ -429,8 +473,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "turn_ended") void refreshHome();
     if (event.type === "turn_started") setMarkSaid("");
     if (event.type === "marked") {
-      const since = now.current.session.live?.since ?? 0;
-      setFact({ kind: "mark", text: markWords(event.mark), since });
       markArrived(event.mark.id);
       const words = [markWords(event.mark), passDaySpoken(event.mark), passWords(event.mark)].filter(Boolean).join(" ");
       setMarkSaid((said) => (said ? `${said} ${words}` : words));
@@ -446,8 +488,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const live = now.current.session.live;
         const sessionId = now.current.props.tab.session;
         if (live && sessionId) keepChange(sessionId, live.learner, tutorText(live), { ...(live.change ?? {}), ...diff, changes: [...(live.change?.changes ?? []), ...diff.changes] });
-        const moved = diff.changes.filter((each) => !each.route);
-        if (moved.length > 0) setFact({ kind: "plan", text: `The plan changed: ${moved.map((each) => `${each.what}, ${each.detail}`).join("; ")}.`, since: live?.since ?? 0 });
         setChanged((old) => ({
           changes: [...(old?.changes ?? []), ...diff.changes],
           moved: { ...(old?.moved ?? {}), ...diff.moved },
@@ -476,8 +516,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     props.claim(props.tab.key);
     try {
       const opened = await api.openSession(resume, { folder, session: resume ? props.tab.session : null, title });
-      if (!resume) dispatch({ type: "opened", turns: opened.turns });
-      else dispatch({ type: "reopened" });
+      if (!resume) {
+        loaded.current = freshLoaded();
+        setUnloaded(0);
+        setRecordPage(null);
+        dispatch({ type: "opened", turns: opened.turns });
+      } else dispatch({ type: "reopened" });
       setSittingStart(0);
       dispatch({ type: "sent", shown, now: Date.now(), said });
       await send(api);
@@ -521,19 +565,18 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   };
 
   const checks = async (answer?: HomeAnswer): Promise<boolean> => {
-    if (!now.current.home) return false;
-    const words = answer?.words.trim() ?? "";
-    if (answer && words !== "") setHomeAnswer({ words, question: answer.question, id: answer.id, ms: Date.now(), ended: false, sending: false, reading: false });
-    const begun = await begin(false, CHECKS_WORDS, "opening", "Quick checks", (api) => api.sendNewLesson(CHECKS_WORDS));
+    if (answer && answer.words.trim() !== "") setHomeAnswer(hold(answer, Date.now()));
+    const begun = now.current.home !== null && (await begin(false, CHECKS_WORDS, "opening", "Quick checks", (api) => api.sendNewLesson(CHECKS_WORDS)));
     if (!begun) withdrawHomeAnswer();
     return begun;
   };
 
-  const say = async (text: string, said?: Said, question?: string, at?: number) => {
+  const say = async (text: string, said?: Said, question?: string, held?: Held, signals?: Signals): Promise<boolean> => {
     const { session, props } = now.current;
-    if (at === undefined) withdrawHomeAnswer();
+    if (!held) withdrawHomeAnswer();
     setOtherCheck(null);
-    const fromHome = at !== undefined ? homeAnswerNow.current : withdrawn.current?.words === text.trim() ? withdrawn.current : null;
+    const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
+    let shown = false;
     try {
       if (!session.open || !props.live) {
         props.claim(props.tab.key);
@@ -542,11 +585,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         props.onEngine();
       }
       spot.follow();
-      setFact(null);
-      dispatch({ type: "sent", shown: text, now: at ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}) });
+      dispatch({ type: "sent", shown: text, now: Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
+      shown = true;
       act();
       const intent = said === "answer" ? "answer" : said === "talk" ? "talk" : undefined;
-      await api.send(text, intent);
+      await api.send(text, intent, signals);
       if (fromHome) {
         sentHomeDraft(folder, fromHome.question, fromHome.words);
         if (fromHome === withdrawn.current) withdrawn.current = null;
@@ -554,6 +597,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     } catch (problem) {
       dispatch({ type: "failed", error: String(problem) });
     }
+    return shown;
   };
 
   const onSend = useCallback((sending: Sending) => {
@@ -565,17 +609,27 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     setRaised(false);
     fromLine.current = sending.text;
     const task = now.current.task?.text;
-    if (isHelp(sending.text)) void sayRef.current(sending.text, "help", task);
-    else if (sending.talk) void sayRef.current(sending.text, "talk");
-    else if (task !== undefined) void sayRef.current(sending.text, "answer", task);
-    else void sayRef.current(sending.text, taskMayBeOpen(now.current.session) ? undefined : "talk");
+    const { signals } = sending;
+    if (isHelp(sending.text)) void sayRef.current(sending.text, "help", task, undefined, signals);
+    else if (sending.talk) void sayRef.current(sending.text, "talk", undefined, undefined, signals);
+    else if (task !== undefined) void sayRef.current(sending.text, "answer", task, undefined, signals);
+    else void sayRef.current(sending.text, taskMayBeOpen(now.current.session) ? undefined : "talk", undefined, undefined, signals);
   }, [setRaised]);
   const startRef = useRef(start);
   startRef.current = start;
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const askHelp = useCallback((words: string) => void sayRef.current(words, "help"), []);
+  const askHelp = useCallback((words: string) => void sayRef.current(words, "help", undefined, undefined, {}), []);
+  const [askedMark, setAskedMark] = useState<string | null>(null);
+  const openMark = useCallback((mark: Mark) => {
+    setAskedMark(mark.id);
+    now.current.props.onShowPanel();
+  }, []);
+  const dispute = useCallback((mark: Mark) => {
+    if (isBusyNow(now.current.session)) return;
+    void sayRef.current(disputeWords(mark), "talk", undefined, undefined, { dispute: mark.id });
+  }, []);
 
   const stop = async () => {
     const { session, props } = now.current;
@@ -620,6 +674,40 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     },
     [api, folder, note],
   );
+  const [camera, setCamera] = useState(false);
+  const lookForCamera = useCallback(() => {
+    void api.cameraDevices().then(
+      (devices) => setCamera(devices.length > 0),
+      () => setCamera(false),
+    );
+  }, [api]);
+  useEffect(() => {
+    if (!props.active) return;
+    const later = window.setTimeout(lookForCamera, 1500);
+    return () => window.clearTimeout(later);
+  }, [props.active, lookForCamera]);
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let alive = true;
+    void api.onPhotos((arrived) => {
+      if (arrived.tab !== tab.key) return;
+      if (arrived.error) note(arrived.error);
+      if (arrived.paths.length > 0) lineRef.current?.add(arrived.paths);
+    }).then((off) => (alive ? (stop = off) : off()));
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, [api, note, tab.key]);
+  const onTakePhoto = useCallback(
+    (at: { x: number; y: number }, working: boolean) => {
+      void api.takePhoto(at, working ? "working" : "attached", folder, undefined, tab.key).then(
+        (paths) => lineRef.current?.add(paths),
+        (problem) => note(String(problem).replace(/^Error: /, "")),
+      );
+    },
+    [api, folder, note, tab.key],
+  );
   const onPasteImage = useCallback((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, working ? "working" : "attached", folder), [api, folder]);
 
   const drop = (paths: string[]) => {
@@ -640,8 +728,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const turnPage = (): boolean => {
     const { page } = now.current;
     if (page === null) return false;
-    if (page === "folded") setLookedBack(true);
-    else {
+    if (page === "folded") {
+      setLookedBack(true);
+      const { task } = now.current;
+      if (task?.check === true) setPeekedTask(task.text);
+    } else {
       setLookedBack(false);
       setReading(false);
     }
@@ -770,7 +861,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       setSettling(false);
     },
     state: () => now.current.session,
-    say: (text, said) => say(text, said ?? "talk"),
+    say: async (text, said) => void (await say(text, said ?? "talk")),
     start: (words) => start(words),
     checks: (answer) => checks(answer),
     taskOpen: () => now.current.task !== null,
@@ -845,6 +936,27 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return () => watch.disconnect();
   }, [phase]);
 
+  const firstDrawnMs = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const section = nowRef.current;
+    const view = surface.current;
+    if (!section || !view) return;
+    const drawnTurns = Array.from(section.querySelectorAll<HTMLElement>(":scope > article.turn"));
+    const first = drawnTurns[0]?.dataset.ms ?? null;
+    const was = firstDrawnMs.current;
+    firstDrawnMs.current = first;
+    if (was === null || first === was || phase !== "lesson" || !props.active || section.classList.contains("folded") || view.scrollTop > view.clientHeight * 1.5) return;
+    const at = drawnTurns.findIndex((turn) => turn.dataset.ms === was);
+    const sized: HTMLElement[] = [];
+    let height = 0;
+    for (let n = at - 1; n >= 0 && height < view.clientHeight * 1.5; n--) {
+      drawnTurns[n].dataset.sizing = "";
+      height += drawnTurns[n].offsetHeight;
+      sized.push(drawnTurns[n]);
+    }
+    if (sized.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => sized.forEach((turn) => delete turn.dataset.sizing)));
+  });
+
   useLayoutEffect(() => {
     if (phase !== "lesson" || !props.active) return;
     spot.settle();
@@ -860,31 +972,17 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     props.onAsking(tab.key, asking);
   }, [asking]);
 
-  useEffect(() => {
-    const root = surface.current;
-    if (!fact || !root) return;
-    const own = root.querySelector<HTMLElement>(`article[data-ms="${fact.since}"] .record`);
-    if (!own) {
-      setFactSeen(false);
-      return;
-    }
-    const watch = new IntersectionObserver((entries) => setFactSeen(entries.some((entry) => entry.isIntersecting)), { root, threshold: 0.5 });
-    watch.observe(own);
-    return () => watch.disconnect();
-  }, [fact, session]);
-
   const placeSeen = () => {
     const el = surface.current;
     if (!el || now.current.phase !== "lesson") return;
     const fromFoot = Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
-    const head = nowRef.current?.querySelector<HTMLElement>(".head");
-    if (head && nowRef.current) setHeadGone(el.scrollTop > nowRef.current.offsetTop + head.offsetTop + head.offsetHeight - 66);
     setScrolled(el.scrollTop > 4);
     keepPlace(now.current.place, { fromFoot: Math.round(fromFoot) });
   };
   const onScroll = () => {
     if (!inFront.current || now.current.phase !== "lesson") return;
     placeSeen();
+    olderIfNear.current();
     if (spot.scrolled()) setCopy(wantedCopy.current());
     const end = measureEnd();
     if (end === false && !now.current.raised && !lineRef.current?.holds() && document.activeElement?.closest(".session.in-front .line.lesson")) {
@@ -928,14 +1026,16 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return live ? [...session.earlier, live] : session.earlier;
   }, [session]);
   const task = useMemo(() => openTaskOf(session, turns), [session, turns]);
+  const taskMaths = useMemo(() => (task ? liftMath(task.text).math.map((each) => each.tex) : []), [task?.text]);
+  const ask = useMemo(() => (task ? answerAsk(task.text) : null), [task?.text]);
   const openAt = task?.at ?? -1;
   now.current.task = task;
-  const homeAnswerSent = homeAnswer !== null && turns.some((turn) => turn.ms === homeAnswer.ms);
+  const homeAnswerSent = homeAnswer !== null && becameTurn(homeAnswer, session);
   useEffect(() => {
     const held = homeAnswerNow.current;
     if (!held) return;
-    if (turns.some((turn) => turn.ms === held.ms)) return setHomeAnswer(null);
-    if (!held.ended || held.sending || held.reading || settling || isBusyNow(session)) return;
+    if (becameTurn(held, session)) return setHomeAnswer(null);
+    if (held.back || !held.ended || held.sending || held.reading || settling || isBusyNow(session)) return;
     if (held.id && held.posed === undefined) {
       setHomeAnswer({ ...held, reading: true });
       void (async () => {
@@ -945,20 +1045,22 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           posed = (await api.home(folder).catch(() => null))?.posed_check ?? null;
         }
         const still = homeAnswerNow.current;
-        if (still && still.ms === held.ms) setHomeAnswer({ ...still, reading: false, posed });
+        if (still && still.key === held.key) setHomeAnswer({ ...still, reading: false, posed });
       })();
       return;
     }
     const goes = heldAnswerGoes(held, { posed: held.id ? held.posed : undefined, task: task?.text ?? null, taskUnseen: task === null && taskMayBeOpen(session), reply: turns[turns.length - 1]?.tutor ?? "" });
     if (goes === "line") return withdrawHomeAnswer(true);
-    const { words, ms } = held;
-    setHomeAnswer({ ...held, sending: true });
-    fromLine.current = words;
-    void sayRef.current(words, goes === "answer" ? "answer" : undefined, task?.text, ms).then(() => {
-      if (!now.current.session.earlier.some((turn) => turn.ms === ms) && now.current.session.live?.since !== ms) {
-        setHomeAnswer(null);
-        lineRef.current?.write(words);
-      }
+    const sending = { ...held, sending: true };
+    const drawn = props.prefs.maths === "built" ? sentMaths(held.words) : { text: held.words, expr: null };
+    const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
+    setHomeAnswer(sending);
+    fromLine.current = drawn.text;
+    void sayRef.current(drawn.text, goes === "answer" ? "answer" : undefined, task?.text, sending, goes === "answer" ? { source: "closed", ...expr } : {}).then((shown) => {
+      const still = homeAnswerNow.current;
+      if (shown || still?.key !== sending.key) return;
+      withdrawn.current = still;
+      setHomeAnswer({ ...still, sending: false, back: true });
     });
   }, [homeAnswer, homeAnswerSent, settling, task, session, turns, setHomeAnswer, withdrawHomeAnswer]);
   const taskText_ = task?.text ?? null;
@@ -982,8 +1084,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     window.addEventListener("resize", resized);
     return () => window.removeEventListener("resize", resized);
   }, []);
-  const firstSaid = phase === "lesson" ? (turns[sittingStart]?.learner ?? "") : "";
-  const titleIsFirstWords = firstSaid.trim() !== "" && sittingTitle.trim() !== "" && firstWords(firstSaid, 80) === sittingTitle;
   const ownBusy = isBusyNow(session);
   const isBusy = ownBusy || props.elsewhereBusy;
   const page: AnswerPage = phase === "lesson" && task !== null && !ownBusy && session.cards.length === 0 ? (reading || lookedBack ? "open" : "folded") : null;
@@ -995,18 +1095,20 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   wantedCopy.current = () => {
     const settingTask = ownBusy && live !== null && replyOf(live.since)?.querySelector(".prose .task") != null;
     const hidden = task === null || raised || folded || (ownBusy && live?.said === "answer") || (settling && !streaming) || settingTask;
-    return hidden || questionInView() ? null : task.text;
+    return hidden || questionInView() ? null : parkedAsk(task.text);
   };
   useLayoutEffect(() => {
     if (!props.active || (!streaming && decided.current === moment)) return;
     decided.current = moment;
     setCopy(wantedCopy.current());
   });
-  const copySpent = copy !== null && (task === null || (copy !== task.text && Math.min(coverage(copy, task.text), coverage(task.text, copy)) < 0.8));
+  const parkable = task === null ? null : parkedAsk(task.text);
+  const copySpent = copy !== null && (parkable === null || (copy !== parkable && Math.min(coverage(copy, parkable), coverage(parkable, copy)) < 0.8));
   const turnsDrawn = turns.length > 0;
   const foldedNow = useRef(folded);
   foldedNow.current = folded;
   const wake = useRef<() => void>(() => {});
+  const sizeAway = useRef<() => void>(() => {});
   useEffect(() => {
     const section = nowRef.current;
     if (!section) return;
@@ -1105,6 +1207,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     sized.observe(section);
     const styled = new MutationObserver(check);
     styled.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    sizeAway.current = () => {
+      owed = owed ?? "away";
+      measure();
+    };
     owed = "all";
     measure();
     return () => {
@@ -1130,8 +1236,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   useLayoutEffect(() => {
     if (heldStep !== null && !holdingStep) setHeldStep(null);
   }, [heldStep, holdingStep]);
-  const stepAt = plan?.steps.findIndex((step) => step.status === "doing") ?? -1;
-  const currentStep = stepAt >= 0 ? plan!.steps[stepAt].step : null;
   const restVerb = rest?.start ? (/^↩ ([a-z]+(?: on)?)/.exec(rest.keys)?.[1] ?? "start") : null;
   const restOthers = rest ? (rest.start ? rest.keys.replace(/^↩ [a-z]+(?: on)?\s*/, "") : rest.keys) : "";
 
@@ -1155,13 +1259,13 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       return { ...base, next: displayName(home.name), where: home.message ? withoutPaths(home.message) : null, choices: [{ label: "Check again", run: () => void refreshHome() }], keys: "" };
     }
     const item = plan?.items.find((each) => each.status === "doing") ?? plan?.items.find((each) => each.status === "todo") ?? null;
-    const due = (home.checks_due ?? 0) + home.redos_due > 0;
+    const due = (home.checks_due ?? 0) > 0;
     const skip = due ? () => void start(undefined, true) : null;
     if (item) {
       return {
         ...base,
         next: item.title,
-        where: due ? `First: ${dueTopic ?? "a question from earlier"}.` : item.note,
+        where: due ? `First: ${firstDue(home) ?? "a question from earlier"}.` : item.note,
         line: true,
         start: () => void start(),
         keys: "↩ start",
@@ -1302,14 +1406,16 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const paperPaths = useMemo(() => new Set(paperList === "" ? [] : paperList.split("\0")), [paperList]);
   const isPaper = useCallback((path: string) => paperPaths.has(path) || /(^|\/)papers?\//i.test(path), [paperPaths]);
   const closesDoc = (open: Docs) => open.shown !== null && !isPaper(open.shown);
-  const docClosed = folded && props.panel && closesDoc(docs);
+  const peeked = task !== null && peekedTask === task.text;
+  const checkCovers = task?.check === true && !peeked && phase === "lesson" && props.panel && closesDoc(docs);
+  const docClosed = checkCovers || (folded && props.panel && closesDoc(docs) && !(task?.check === true && peeked));
   const docClosedNow = useRef(docClosed);
   docClosedNow.current = docClosed;
   const shownBefore = useRef(docs.shown);
   useEffect(() => {
     const was = shownBefore.current;
     shownBefore.current = docs.shown;
-    if (docs.shown !== null && docs.shown !== was && now.current.page === "folded" && closesDoc(docs)) setLookedBack(true);
+    if (docs.shown !== null && docs.shown !== was && now.current.page === "folded" && closesDoc(docs) && now.current.task?.check !== true) setLookedBack(true);
   }, [docs.shown]);
 
   const onSource = useCallback(
@@ -1317,6 +1423,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       void api.source(source.path, folder).then(
         () => {
           setDocs(withOpened(docsNow.current, source.path, source.page));
+          setCited(source.find ? { path: source.path, text: source.find } : null);
           setGoTo((n) => n + 1);
           now.current.props.onShowPanel();
         },
@@ -1329,25 +1436,105 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     withdrawHomeAnswer();
     interrupt();
   }, [interrupt, withdrawHomeAnswer]);
-  const shownFrom = Math.max(sittingStart, turns.length - 150);
-  const sittingTurns = phase === "lesson" ? turns.slice(shownFrom) : [];
+  const firstMs = turns[0]?.ms;
+  const recordBefore = useMemo(() => {
+    if (!recordPage || recordPage.id !== tab.session) return [];
+    const kept = firstMs === undefined ? recordPage.turns : recordPage.turns.filter((turn) => turn.ms < firstMs);
+    return kept.length > 0 ? rebuild(kept, knownMarks, recordPage.id, recordPage.start) : [];
+  }, [recordPage, knownMarks, firstMs, tab.session]);
+  const recordTurns = useMemo(() => (recordBefore.length > 0 ? [...recordBefore, ...turns.slice(sittingStart)] : turns.slice(sittingStart)), [recordBefore, turns, sittingStart]);
+  const shownFrom = Math.max(sittingStart, turns.length - DRAWN_AT_MOST);
+  const drawFrom = shownFrom;
+  const sittingTurns = phase === "lesson" ? turns.slice(drawFrom) : [];
+  const firstIndex = unloaded;
+  const olderIfNear = useRef<() => void>(() => {});
+  olderIfNear.current = () => {
+    const held = loaded.current;
+    const el = surface.current;
+    if (held.asking || unloaded === 0 || !held.id || held.id !== tab.session || phase !== "lesson" || folded || !inFront.current) return;
+    if (turns.length >= DRAWN_AT_MOST || !el || el.clientHeight === 0 || el.scrollTop > el.clientHeight * 2) return;
+    const first = held.turns[0]?.ms;
+    if (first === undefined) return;
+    held.asking = true;
+    const id = held.id;
+    void api.lessonPage(folder, id, first, OLDER_PAGE).then(
+      (page) => {
+        if (loaded.current !== held || page.turns.length === 0) {
+          held.asking = false;
+          return;
+        }
+        void warmReplies(page.turns).then(() => {
+          if (loaded.current !== held) {
+            held.asking = false;
+            return;
+          }
+          const start = startOf(page);
+          held.turns = [...page.turns, ...held.turns];
+          held.start = start;
+          const older = rebuild(page.turns, held.marks, id, start);
+          startTransition(() => {
+            dispatch({ type: "older", turns: older });
+            setUnloaded(page.from);
+          });
+        });
+      },
+      () => {
+        held.asking = false;
+      },
+    );
+  };
+  useEffect(() => {
+    if (phase !== "lesson" || !props.active || unloaded === 0) return;
+    const frame = requestAnimationFrame(() => olderIfNear.current());
+    return () => cancelAnimationFrame(frame);
+  }, [phase, props.active, unloaded, folded, turns.length]);
+  const olderDrawn = useRef(0);
+  useLayoutEffect(() => {
+    loaded.current.asking = false;
+  }, [unloaded]);
+  useEffect(() => {
+    if (unloaded === olderDrawn.current) return;
+    const grew = olderDrawn.current !== 0 && unloaded < olderDrawn.current;
+    olderDrawn.current = unloaded;
+    if (grew) sizeAway.current();
+  }, [unloaded]);
+  useEffect(() => {
+    const held = loaded.current;
+    const first = held.turns[0]?.ms;
+    if (!props.panel || unloaded === 0 || !held.id || first === undefined || recordPage?.id === held.id) return;
+    const id = held.id;
+    let gone = false;
+    void api.lessonPage(folder, id, first, DRAWN_AT_MOST * 3).then(
+      (page) => {
+        if (!gone && loaded.current === held) startTransition(() => setRecordPage({ id, turns: page.turns, start: startOf(page) }));
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+    };
+  }, [props.panel, unloaded, recordPage?.id]);
   const stopKey = keyName(props.prefs.keys["stop-reply"]) || "esc";
   const keys = props.prefs.keys;
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
+  const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const moreRows = useMemo<LineRow[]>(
-    () => [{ id: "model", label: "Model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
+    () => [{ id: "model", label: "Model", icon: "model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
     [picker.name],
   );
+  const closePicker = useCallback(() => {
+    if (pickerRef.current.open) pickerRef.current.toggle();
+  }, []);
   const paused = props.covered || !props.active || session.cards.length > 0;
-  const footFact = fact && task === null && !factSeen ? fact : null;
   const lookKey = keyName(props.prefs.keys["look-back"]);
   const turnLine = (where: string) =>
     page === null ? null : (
       <button type="button" className={`plain page-turn at-${where}`} data-drive={where === "head" ? "look-back" : `look-back-${where}`} aria-expanded={!folded} onMouseDown={(event) => event.preventDefault()} onClick={() => turnPage()}>
         {lookKey && <span className="keys">{lookKey}</span>} {folded ? "Show the lesson" : "Hide the lesson"}
+        {folded && task?.check === true && !peeked && <span className="page-turn-cost">: this answer then counts as practice, not a pass</span>}
       </button>
     );
-  const closedWords = `Closed while you answer. It opens again when you send your answer, or with ${lookKey || "“Show the lesson”"}.`;
+  const closedWords = checkCovers ? "Hidden while you answer this check." : `Closed while you answer. It opens again when you send your answer, or with ${lookKey || "“Show the lesson”"}.`;
 
   return (
     <div
@@ -1361,26 +1548,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       aria-labelledby={tabId(tab.key)}
       aria-hidden={props.active ? undefined : true}
     >
-      {phase === "lesson" && scrolled && (
-        <div className="top-edge" aria-hidden={!headGone}>
-          {headGone && (
-            <div className="inner">
-              {currentStep && !props.panel && (
-                <span className="top-count" data-role="top-count">{`${stepAt + 1} of ${plan!.steps.length}`}</span>
-              )}
-              {currentStep && !props.panel ? <Line text={currentStep} className="top-step" /> : !currentStep ? <Line text={sittingTitle} className="top-name" /> : null}
-              {turnLine("top")}
-            </div>
-          )}
-        </div>
-      )}
       <main className={scrolled ? "surface scrolled" : "surface"} ref={surface} onScroll={onScroll}>
         <div className="column">
           <section className={`now ${phase}${page !== null ? " turnable" : ""}${folded ? " folded" : ""}`} ref={nowRef}>
             {phase === "loading" ? null : rest ? (
               <>
                 <header className="head">
-                  {rest.course && rest.course !== rest.next && <p className="course">{rest.course}</p>}
                   {rest.start ? (
                     <button className="next" data-drive="start-session" onClick={rest.start}>
                       <Line text={rest.next} />
@@ -1408,7 +1581,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     toolBeside={picker.list}
                     more={moreRows}
                     moreHeld={picker.open}
+                    onMenuClosed={closePicker}
+                    onMenuOpened={lookForCamera}
+                    onTakePhoto={camera ? onTakePhoto : undefined}
                     keyFor={keyFor}
+                    takenKey={takenKey}
+                    shown={props.active}
                     active
                     busy={false}
                     paused={paused}
@@ -1447,37 +1625,27 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
               </>
             ) : (
               <>
-                <header className={`head${titleIsFirstWords ? " bare" : ""}${headGone ? " gone" : ""}`}>
-                  {home && <p className="course">{displayName(home.name)}</p>}
-                  {titleIsFirstWords ? (
-                    <h1 className="visually-hidden">
-                      <Line text={sittingTitle} />
-                    </h1>
-                  ) : (
-                    <h1 className="next">
-                      <Line text={sittingTitle} />
-                    </h1>
-                  )}
+                <header className="head bare">
+                  <h1 className="visually-hidden">
+                    <Line text={sittingTitle} />
+                  </h1>
                   {turnLine("head")}
                 </header>
-                {shownFrom > 0 && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
+                {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && lineRef.current?.focus()}>
                     <Rich text={task.text} final linksOpen={false} opensNow={isPaper} onSource={onSource} onNote={note} />
                   </div>
                 )}
-                {[
-                  ...sittingTurns,
-                  ...(homeAnswer && !homeAnswerSent ? [{ session: "", ms: homeAnswer.ms, learner: homeAnswer.words, tutor: "", interrupted: false, said: "answer" } satisfies LessonTurn] : []),
-                ].map((turn, at, drawn) => {
-                  const index = shownFrom + at;
+                {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
+                  const index = drawFrom + at;
                   const live = index === turns.length - 1 && session.live !== null;
                   const before = index > 0 ? turns[index - 1] : null;
                   return (
                     <Turn
-                      key={`${turn.ms}-${index}`}
+                      key={turnKey(turn, firstIndex + index)}
                       turn={holdingStep && turn.step && turn.ms === heldStep ? { ...turn, step: undefined } : turn}
-                      first={at === 0}
+                      first={index === shownFrom}
                       last={at === drawn.length - 1}
                       open={index === openAt}
                       linksOpen={index !== openAt}
@@ -1486,11 +1654,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       divider={at > 0 && (turn.said === "opening" || opening(turn.learner) !== null)}
                       task={index === openAt ? task?.text : undefined}
                       showQuestion={!before || !(before.posed === turn.question || hasTask(before.tutor) || (turn.question !== undefined && poses(before.tutor, turn.question)))}
-                      settled
-                      planKey={turn.change && !props.panel ? keyName(props.prefs.keys.plan) || null : null}
                       onSource={onSource}
                       onNote={note}
-                      waiting={homeAnswer !== null && !homeAnswerSent && turn.ms === homeAnswer.ms}
+                      onMark={openMark}
+                      waiting={homeAnswer !== null && !homeAnswerSent && turn.held === homeAnswer.key}
                     />
                   );
                 })}
@@ -1505,9 +1672,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {error && <p className="record note">{withoutPaths(error)}</p>}
                 <Notices notices={session.notices} onDismiss={onDismiss} onStartAgain={startAgain} onSignIn={props.onSignIn} onPickModel={() => pickerRef.current.toggle()} />
                 <Cards cards={session.cards} onDecide={onDecide} onAnswer={onAnswer} />
-                {home && (
+                {(
                   <div className={`foot${raised ? " raised" : ""}${session.cards.length > 0 ? " asking" : ""}`}>
                     {session.live && session.cards.length === 0 && <Working live={session.live} />}
+                    {session.answersOnly && !isBusyNow(session) && <AnswersOnly />}
                     {copy !== null && (
                       <button className={`parked${copySpent ? " spent" : ""}`} data-drive="open-task" onMouseDown={(event) => event.preventDefault()} onClick={() => lineRef.current?.focus()}>
                         <Line text={copy} />
@@ -1524,11 +1692,21 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       paused={paused}
                       taskOpen={task !== null}
                       taskUnseen={task === null && taskMayBeOpen(session)}
+                      check={task?.check === true}
+                      source={sourceOf(task, peeked)}
+                      ask={ask}
+                      maths={props.prefs.maths}
+                      taskMaths={taskMaths}
                       stopKey={stopKey}
                       toolBeside={picker.list}
                       more={moreRows}
                       moreHeld={picker.open}
+                    onMenuClosed={closePicker}
+                    onMenuOpened={lookForCamera}
+                    onTakePhoto={camera ? onTakePhoto : undefined}
                       keyFor={keyFor}
+                      takenKey={takenKey}
+                      shown={props.active}
                       onSend={onSend}
                       onNote={note}
                       onAttach={onAttach}
@@ -1543,11 +1721,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onPutAway={putAway}
                       onLeftEmpty={putAway}
                     />
-                    {footFact && !raised && (
-                      <p className={`fact ${footFact.kind}`} title={footFact.title} data-role="fact">
-                        <Line text={footFact.text} />
-                      </p>
-                    )}
                   </div>
                 )}
               </>
@@ -1557,10 +1730,15 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       </main>
       {props.panel && (
         <SidePanel
-          plan={<PlanPanel plan={plan} changed={changed} />}
+          plan={
+            <PlanPanel plan={plan} changed={changed}>
+              <SessionRecord turns={recordTurns} asked={askedMark} onDispute={dispute} />
+            </PlanPanel>
+          }
           docs={docs}
           folder={folder}
           goTo={goTo}
+          find={cited}
           width={props.panelWidth}
           expanded={docs.expanded}
           onDocs={setDocs}
@@ -1574,6 +1752,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           picking={picking && props.active}
           onPicking={setPicking}
           closed={docClosed ? closedWords : null}
+          onPeek={checkCovers && task ? () => setPeekedTask(task.text) : undefined}
           id={props.active ? "plan-panel" : undefined}
         />
       )}

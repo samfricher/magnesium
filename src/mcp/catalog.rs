@@ -2,57 +2,80 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::JsonSchema;
 use serde_json::Value;
 use std::sync::Arc;
-pub(crate) const CANONICAL_OPERATIONS: [&str; 5] = [
+pub(crate) const CANONICAL_OPERATIONS: [&str; 6] = [
     "context",
     "memory",
     "learning_step",
     "search_sources",
     "sources",
+    "course_map",
 ];
-pub(crate) const REPLY_TOOL: &str = "reply";
+pub(crate) const RECORD_TOOLS: [&str; 3] = ["turn", "record", "compute"];
+pub(crate) const UNLISTED: [&str; 2] = ["memory", "learning_step"];
+pub(crate) const CALLABLE_OPERATIONS: [&str; 9] = [
+    "context",
+    "memory",
+    "learning_step",
+    "search_sources",
+    "sources",
+    "course_map",
+    "turn",
+    "record",
+    "compute",
+];
 pub(crate) const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
 }
 pub(crate) fn tool_definitions() -> Vec<Tool> {
-    tool_definitions_for(window_surface())
-}
-pub(crate) fn tool_definitions_for(window: bool) -> Vec<Tool> {
     CANONICAL_OPERATIONS
         .iter()
         .copied()
-        .chain(window.then_some(REPLY_TOOL))
-        .filter_map(|name| tool_for(name, window))
+        .filter(|name| !UNLISTED.contains(name))
+        .chain(RECORD_TOOLS)
+        .filter_map(tool_for)
         .collect()
 }
 pub(crate) fn get_tool(name: &str) -> Option<Tool> {
-    tool_for(name, window_surface())
+    tool_for(name)
 }
-fn tool_for(name: &str, window: bool) -> Option<Tool> {
+fn tool_for(name: &str) -> Option<Tool> {
     let (description, schema) = match name {
-        REPLY_TOOL if window => (
-            "Show your reply to the learner. In this session the learner sees only what this tool sends, as you write it. Record the answer's observation and attempt first; then put the whole reply, task included, in text, as you would write it in chat. When a memory edit or a checkpoint is due, set save_after and send them in one learning_step after this call; otherwise the turn ends here. A reply that sets a task, or sets a new one, makes a checkpoint due: its pending_task has this call's event_id as proposal_event_ref and the task's words, copied exactly from text, as conditions. So write a task that stands alone: its words restate every number, name and condition the answer needs, and quote any part of the learner's answer they ask about, since the learner may have only those words in front of them. Write no other text. One call per turn.",
-            generated_schema::<crate::adapter::ReplyRequest>(),
-        ),
         "context" => (
-            "Load Magnesium's teaching instructions, or read the learner's current state. It takes one of two shapes. An instruction load is {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":<stage>}, where stage is orient_and_probe, plan_and_route, teach_and_practice, interpret_and_repair, review_and_transfer, consolidate_and_resume, papers or papers_loop; add \"operation\": state_and_evidence, source_use or tool_recipes to load that contract. A learner-state read is {\"schema\":\"learner-model/v2\",\"action\": status, prepare, session_choices or pending_events, ...}, with no host or stage. prepare returns the current memory descriptions for a goal; status gives the current session revision a checkpoint needs. A session start or resume through learning_step already returns prepare for its goal, so call prepare yourself only for another goal or after a compaction. Reading changes nothing: it does not resume, bind, assess or process a session.",
-            generated_schema::<crate::adapter::ContextRequest>(),
+            "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"}.".to_owned(),
+            generated_schema::<crate::adapter::InstructionRequest>(),
         ),
         "memory" => (
-            "Search, browse, read or inspect current learner memories and explicitly historical supporting work. Search is {\"schema\":\"learner-model/v2\",\"action\":\"search\",\"goal\":\"<topic>\",\"original_query\":\"<learner's words>\"}; read is {\"schema\":\"learner-model/v2\",\"action\":\"read\",\"refs\":[{\"kind\":\"current_memory\"|\"observation\"|\"event\",\"id\":\"<id>\"}]}; browse is {\"schema\":\"learner-model/v2\",\"action\":\"browse\"} with an optional topic. The other actions are topics, history, reviews, observations and pending_work. Action reviews pages suggested reviews with current memory and needs_reconsideration notices; accepts memory_id, limit, cursor and max_bytes. A search result can leave state_text out, so read a memory before relying on its description. An empty search does not mean there is no history: rephrase, use the learner's literal words, or browse. Reading never assesses or processes work.",
+            "Search, browse, read or inspect current learner memories and explicitly historical supporting work. Search is {\"schema\":\"learner-model/v2\",\"action\":\"search\",\"goal\":\"<topic>\",\"original_query\":\"<learner's words>\"}; read is {\"schema\":\"learner-model/v2\",\"action\":\"read\",\"refs\":[{\"kind\":\"current_memory\"|\"observation\"|\"event\",\"id\":\"<id>\"}]}; browse is {\"schema\":\"learner-model/v2\",\"action\":\"browse\"} with an optional topic. The other actions are topics, history, reviews, observations and pending_work. Action reviews pages suggested reviews with current memory and needs_reconsideration notices; accepts memory_id, limit, cursor and max_bytes. A search result can leave state_text out, so read a memory before relying on its description. An empty search does not mean there is no history: rephrase, use the learner's literal words, or browse. Reading never assesses or processes work.".to_owned(),
             generated_schema::<crate::learner::read::MemoryRequest>(),
         ),
         "learning_step" => (
-            "Record observations and descriptive memories atomically, or apply independent learner controls. Load context instructions operation tool_recipes for complete write examples. Every update and control carries request_id, an ID you make up that is new to this study folder. A lesson starts with {\"schema\":\"learner-model/v2\",\"action\":\"update\",\"request_id\":\"start-<last 8 characters of the ticket>\",\"session\":{\"operation\":\"start\",\"client_ref\":\"lesson\",\"goal\":\"<the learner's goal>\"},\"native_capture\":{\"ticket\":\"<the ticket in the notice>\",\"text\":\"<the learner's exact message>\"}}. Observations use description and events:[{event_id,role}]. Memory create/revise nests the complete description in record and supplies change_basis separately. Evidence references are objects, never strings. record.current_basis selects 1–8 observations, not the full history. Explicit preferences use self_report. Event dispositions accept only event_id/outcome; image provenance belongs in metadata.attachments/source_refs. A checkpoint requires session:{operation:use,session_id,expected_revision}, or an explicit session.start/resume. Read context.status for the current session revision; preserve the checkpoint when correcting a rejected request. When the learner says they are stopping for now (for today, they have to go, that is enough), send {\"schema\":\"learner-model/v2\",\"action\":\"end_sitting\"} once, before your reply, and follow its note: that reply sets no task. When the learner asks for just the quick checks that are due and nothing else, send {\"schema\":\"learner-model/v2\",\"action\":\"just_checks\"} once, before your reply, and follow its note.",
+            "Record observations and descriptive memories atomically. Load context instructions operation tool_recipes for complete write examples. Every update carries request_id, an ID you make up that is new to this study folder. A lesson starts with {\"schema\":\"learner-model/v2\",\"action\":\"update\",\"request_id\":\"start-<last 8 characters of the ticket>\",\"session\":{\"operation\":\"start\",\"client_ref\":\"lesson\",\"goal\":\"<the learner's goal>\"},\"native_capture\":{\"ticket\":\"<the ticket in the notice>\",\"text\":\"<the learner's exact message>\"}}. Observations use description and events:[{event_id,role}]. Memory create/revise nests the complete description in record and supplies change_basis separately. Evidence references are objects, never strings. record.current_basis selects 1–8 observations, not the full history. Explicit preferences use self_report. Event dispositions accept only event_id/outcome; image provenance belongs in metadata.attachments/source_refs. A checkpoint requires session:{operation:use,session_id,expected_revision}, or an explicit session.start/resume. Read context.status for the current session revision; preserve the checkpoint when correcting a rejected request. When the learner says they are stopping for now (for today, they have to go, that is enough), send {\"schema\":\"learner-model/v2\",\"action\":\"end_sitting\"} once, before your reply, and follow its note: that reply sets no task. When the learner asks for just the quick checks that are due and nothing else, send {\"schema\":\"learner-model/v2\",\"action\":\"just_checks\"} once, before your reply, and follow its note.".to_owned(),
             generated_schema::<crate::adapter::LearningStepRequest>(),
         ),
         "search_sources" => (
-            "Search the course material in this study folder for a passage, by plain words. Each result names a file and an anchor (a page or a line range) to read in full with the sources tool. Use it before teaching from or citing course material. It keeps to the folder's privacy rules: a file left out for a word in its name, and a PDF with no text layer, are not searched, so an empty result does not show that the material lacks the topic; rephrase in the material's own words, or narrow path_prefix to one folder.",
+            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Ignored files and PDFs without a text layer are skipped.".to_owned(),
             generated_schema::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
-            "Read the original text at a source anchor that search_sources returned. action inspect returns the text for path, anchor_kind (page or line), anchor_start and optional anchor_end, cut at 64 KB with truncated set when it was cut; action status returns the anchor's coverage and extraction limits without the text. Pass the content_sha256 the search result gave to make sure the file has not changed since. Parsed text can miss what a page image shows, such as layout, notation, plots or code indentation: when that matters to the point, Read the page itself.",
+            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (headings/outline with anchors). Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
             generated_schema::<crate::adapter::SourcesRequest>(),
+        ),
+        "course_map" => (
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces), read (coverage/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
+            generated_schema::<crate::course_map::CourseMapRequest>(),
+        ),
+        "turn" => (
+            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, second, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
+            generated_schema::<crate::record::TurnRequest>(),
+        ),
+        "record" => (
+            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over record.* tables and learning_events).".to_owned(),
+            generated_schema::<crate::record::RecordRequest>(),
+        ),
+        "compute" => (
+            compute_description(),
+            generated_schema::<crate::compute::ComputeRequest>(),
         ),
         _ => return None,
     };
@@ -62,14 +85,145 @@ fn tool_for(name: &str, window: bool) -> Option<Tool> {
             crate::learner::SessionEdit::CAPTURE_OPERATIONS.join(" or session.")
         )
     } else {
-        description.to_owned()
+        description
     };
     let tool = Tool::new(name.to_owned(), description, schema).annotate(
         ToolAnnotations::new()
-            .read_only(!matches!(name, "learning_step" | REPLY_TOOL))
+            .read_only(!matches!(
+                name,
+                "learning_step" | "course_map" | "turn" | "compute"
+            ))
             .destructive(false),
     );
-    Some(tool)
+    Some(match output_schema(name) {
+        Some(output) => tool.with_raw_output_schema(output),
+        None => tool,
+    })
+}
+
+const OTHER: &str = "other";
+const TURN_OUTPUT: &[(&str, &str)] = &[
+    ("turn", "string"),
+    ("amended", "string"),
+    ("replayed", "string"),
+    ("guidance", "string"),
+    ("state", "array"),
+    ("checks", "array"),
+    ("recorded", "array"),
+    ("answer", "string"),
+    ("answers", "array"),
+    ("corrected", "array"),
+    ("disputed", "object"),
+    ("checked", "array"),
+    ("recheck", "string"),
+    ("second", "array"),
+    ("second_marker", "object"),
+    ("hypercorrection", "array"),
+    ("foundation_risk", "array"),
+    ("exam_wrapper", "object"),
+    ("open_task", "string"),
+    ("items", "object"),
+    ("written", "object"),
+    ("opening", "string"),
+    ("answers_only", "boolean"),
+    ("skipped", "string"),
+    ("planning", "object"),
+    ("reply", "string"),
+    ("learner", "string"),
+    ("warnings", "array"),
+    ("sitting_ended", "string"),
+    ("closing", "string"),
+];
+const COMPUTE_OUTPUT: &[(&str, &str)] = &[
+    ("ok", "boolean"),
+    ("exit_code", "integer?"),
+    ("stdout", "string"),
+    ("stderr", "string"),
+    ("timed_out", "boolean"),
+    ("truncated", "boolean"),
+    ("libraries", "array"),
+];
+
+fn output_fields(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    match name {
+        "turn" => Some(TURN_OUTPUT),
+        "compute" => Some(COMPUTE_OUTPUT),
+        _ => None,
+    }
+}
+
+fn output_schema(name: &str) -> Option<Arc<JsonObject>> {
+    let fields = output_fields(name)?;
+    let mut properties = serde_json::Map::new();
+    for (key, kind) in fields {
+        let kind = match kind.strip_suffix('?') {
+            Some(kind) => serde_json::json!([kind, "null"]),
+            None => serde_json::json!(kind),
+        };
+        properties.insert((*key).to_owned(), serde_json::json!({"type": kind}));
+    }
+    properties.insert(OTHER.to_owned(), serde_json::json!({"type": "object"}));
+    let schema = serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": properties,
+    });
+    schema.as_object().cloned().map(Arc::new)
+}
+
+fn fits(kind: &str, value: &Value) -> bool {
+    let (kind, null) = match kind.strip_suffix('?') {
+        Some(kind) => (kind, true),
+        None => (kind, false),
+    };
+    match value {
+        Value::Null => null,
+        Value::Bool(_) => kind == "boolean",
+        Value::Number(number) => kind == "number" || (kind == "integer" && !number.is_f64()),
+        Value::String(_) => kind == "string",
+        Value::Array(_) => kind == "array",
+        Value::Object(_) => kind == "object",
+    }
+}
+
+pub(crate) fn structured(name: &str, value: &Value) -> Option<Value> {
+    let fields = output_fields(name)?;
+    let mut kept = serde_json::Map::new();
+    let mut other = serde_json::Map::new();
+    match value {
+        Value::Object(given) => {
+            for (key, value) in given {
+                let declared = fields
+                    .iter()
+                    .any(|(field, kind)| field == key && fits(kind, value));
+                if declared {
+                    kept.insert(key.clone(), value.clone());
+                } else {
+                    other.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        value => {
+            other.insert("value".to_owned(), value.clone());
+        }
+    }
+    if !other.is_empty() {
+        kept.insert(OTHER.to_owned(), Value::Object(other));
+    }
+    Some(Value::Object(kept))
+}
+
+fn compute_description() -> String {
+    let libs = crate::compute::available_libraries();
+    let stack = if libs.is_empty() {
+        "Python 3 standard library only (no sympy/numpy/scipy installed in this environment)"
+            .to_owned()
+    } else {
+        format!("Python 3 with {}", libs.join(", "))
+    };
+    format!(
+        "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b)."
+    )
 }
 pub(crate) fn generated_schema<T: JsonSchema>() -> Arc<JsonObject> {
     let settings = schemars::generate::SchemaSettings::default().with(|settings| {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -56,11 +57,66 @@ def listed_models():
 args = sys.argv[1:]
 log("start", {"args": args, "cwd": os.getcwd(), "env": {k: os.environ.get(k) for k in (
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "ENABLE_CLAUDEAI_MCP_SERVERS",
-    "MAGNESIUM_SURFACE", "CLAUDE_CODE_SESSION_ID")}})
+    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "CLAUDE_CODE_SESSION_ID")}})
 
 if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
     sys.exit(0)
+
+
+def streamed_line():
+    line = sys.stdin.readline()
+    if not line:
+        return None
+    return json.loads(line)["message"]["content"]
+
+
+def helper_run():
+    streamed = "--input-format" in args
+    prompt = streamed_line() if streamed else sys.stdin.read()
+    system = flag_value("--system-prompt")
+    role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
+    if system.startswith("You are a second marker"):
+        role = "second"
+    log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
+    if role == "planner":
+        target = re.search(r"Target: (\S+)", prompt)
+        if "STUCKPLAN" in prompt and target:
+            drills = os.path.join("Study", target.group(1), "drills.md")
+            os.makedirs(os.path.dirname(drills), exist_ok=True)
+            with open(drills, "w", encoding="utf-8") as handle:
+                handle.write("# Drills\n\n1. A first drill.\n")
+            time.sleep(600)
+        if "SLOWPLAN" in prompt and target:
+            warned = streamed_line() if streamed else None
+            log("helper_warned", warned)
+            said = f"Saved what I had for {target.group(1)}. Left: blocks 3 to 5."
+            print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
+            sys.stdout.flush()
+            sys.exit(0)
+        said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
+    elif role == "second":
+        packet = json.loads(prompt)
+        verdict = "right" if "SECONDRIGHT" in packet["submission"] else "wrong"
+        said = "Here is my marking.\n```json\n" + json.dumps({"second": [
+            {"answer": question["answer"], "verdict": verdict, "reason": "Read from the working alone."}
+            for question in packet["questions"]]}) + "\n```"
+    else:
+        said = "Done."
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": said}))
+    sys.exit(0)
+
+
+def flag_value(name):
+    if name in args:
+        at = args.index(name)
+        if at + 1 < len(args):
+            return args[at + 1]
+    return ""
+
+
+if "-p" in args and ("--input-format" not in args or flag_value("--system-prompt").startswith("You are Magnesium's planning run")):
+    helper_run()
 
 session = None
 for arg in args:
@@ -70,6 +126,8 @@ for arg in args:
 if session is None or "--system-prompt" not in args:
     sys.stderr.write("stand-in model: a session id and a system prompt are needed\n")
     sys.exit(2)
+
+log("system", flag_value("--system-prompt"))
 
 init_sent = False
 
@@ -121,20 +179,6 @@ def result(text, subtype="success"):
     emit({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text,
           "session_id": session})
 
-
-def block(**record):
-    base = {"answer": None, "help": "none", "skill": "", "kind": None, "no_start": False,
-            "note": "", "task": None, "guess": False, "steps": None}
-    base.update(record)
-    return "\n\n<record>\n" + json.dumps(base, ensure_ascii=False) + "\n</record>"
-
-
-def flag_value(name):
-    if name in args:
-        at = args.index(name)
-        if at + 1 < len(args):
-            return args[at + 1]
-    return ""
 
 
 def rule_matches(rule, tool, path):
@@ -299,6 +343,20 @@ DONE = [{"step": "Read a, b, c", "status": "done"}, {"step": "Use the formula", 
 FIRST = "What is b in x² − 5x + 6 = 0?"
 SECOND = "What is b in x² + 3x − 4 = 0?"
 THIRD = "Solve x² − 5x + 6 = 0 with the formula."
+STEPS_TASK = "Fill in the missing step."
+COMPARE_TASK = "Which interval does each case need, and what tells them apart?"
+PREDICT_TASK = "Predict what happens to the interval."
+STEPS_REPLY = ("Here is a worked solution with one step left for you.\n\n**Task:** " + STEPS_TASK + "\n\n```steps\n"
+               "A sample of 36 bags has mean 1003 g and $s = 12$ g. Is a mean of 1000 g plausible?\n"
+               "1. The standard error is $s/\\sqrt{n} = 12/\\sqrt{36} = 2$ g.\n"
+               "2. ?\n"
+               "3. $|t| = 1.5 < t^* = 2.03$, so a mean of 1000 g is plausible at the 5% level.\n```")
+COMPARE_REPLY = ("Two cases that look alike.\n\n**Task:** " + COMPARE_TASK + "\n\n```compare\n"
+                 "## Case A\nTwenty students, mean study time 42 minutes, $s = 9$. A 95% interval for the mean.\n"
+                 "## Case B\nTwenty students timed before and after a course; the mean change is 4 minutes, with $s_d = 6$. "
+                 "A 95% interval for the change.\n```")
+PREDICT_REPLY = ("**Task:** " + PREDICT_TASK + "\n\n```predict\nA 95% interval for a mean from $n = 25$ is 47.9 to 56.1 minutes. "
+                 "With $n = 100$, and the same mean and $s$, what happens to the interval, and by about how much?\n```")
 
 
 def redo_question(number):
@@ -310,6 +368,93 @@ redos_listed = []
 repairs_listed = []
 
 
+TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
+WINDOW_SAYS = "(Study window)"
+
+
+def with_the_windows_lines(text):
+    words, found, lines = text.rpartition("\n\n" + WINDOW_SAYS)
+    if not found or (lines and not lines.startswith("\n")):
+        return text
+    return words + ("\n" + lines if lines.strip() else "")
+SCRIPT = os.environ.get("STAND_IN_SCRIPT")
+KNOWN = {
+    STEPS_TASK: ("t-steps", ["t-test-for-a-mean"], "step_supplied"),
+    COMPARE_TASK: ("t-compare", ["paired-or-one-sample"], "as_source"),
+    PREDICT_TASK: ("t-predict", ["width-and-n"], "as_source"),
+    FIRST: ("t-first", ["sign-of-b"], "as_source"),
+    SECOND: ("t-second", ["sign-of-b"], "new_setting"),
+    THIRD: ("t-formula", ["quadratic-formula"], "as_source"),
+    STATS_FIRST: ("t-standard-error", ["standard-error-of-a-mean"], "as_source"),
+    STATS_SECOND: ("t-margin", ["margin-of-error"], "as_source"),
+}
+REF_TEXT = {ref: text for text, (ref, _, _) in KNOWN.items()}
+MARKS = {"right": "right", "wrong": "wrong", "partly": "partly", "declined": "blank"}
+just_posed = [None]
+just_answered = [None]
+
+
+def slug(words):
+    return re.sub(r"[^a-z0-9]+", "-", words.lower()).strip("-") or "general"
+
+
+def task_of(text, skill=""):
+    if text in KNOWN:
+        ref, items, posed = KNOWN[text]
+    else:
+        ref = "t-" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+        items = [slug(skill)] if skill else ["general"]
+        posed = "as_source"
+    REF_TEXT[ref] = text
+    return {"ref": ref, "items": items, "posed": posed}
+
+
+def open_items(skill):
+    if open_task[0] in KNOWN:
+        return KNOWN[open_task[0]][1]
+    return [slug(skill)] if skill else ["general"]
+
+
+def fence(request):
+    return "\n\n```turn\n" + json.dumps(request, ensure_ascii=False) + "\n```"
+
+
+def block(**record):
+    request = {"message": "talk"}
+    answer = record.get("answer")
+    skill = record.get("skill") or ""
+    if answer:
+        request["message"] = "answer"
+        items = []
+        for item in open_items(skill):
+            entry = {"item": item, "mark": MARKS.get(answer, "wrong")}
+            if answer != "right" and record.get("note"):
+                entry["note"] = record["note"]
+            items.append(entry)
+        request["answers"] = [{"items": items, "help": "none"}]
+    elif record.get("help") == "hint":
+        request["message"] = "question"
+        request["reply"] = {"hinted": open_items(skill)}
+    if record.get("task"):
+        reply = request.setdefault("reply", {})
+        reply.setdefault("explained", [])
+        reply["task"] = task_of(record["task"], skill)
+    if record.get("sitting_ends"):
+        request["end_sitting"] = True
+    just_posed[0] = record.get("task")
+    just_answered[0] = answer
+    return fence(request)
+
+
+def scripted(learner):
+    with open(SCRIPT, encoding="utf-8") as handle:
+        steps = json.load(handle)
+    for step in steps:
+        if step.get("learner") == learner or ("starts" in step and learner.startswith(step["starts"])):
+            return step["tutor"] + fence(step["turn"]), False
+    return "Go on." + fence({"message": "talk"}), False
+
+
 def reply_for(learner, state):
     listed = re.findall(r'^(\d+)\. Tag "', state, re.M)
     if listed:
@@ -317,13 +462,25 @@ def reply_for(learner, state):
     for number in re.findall(r'^Repair (\d+)\. Tag "', state, re.M):
         if int(number) not in repairs_listed:
             repairs_listed.append(int(number))
-    if "could not be read" in state:
-        delay = float(os.environ.get("STAND_IN_REPAIR_DELAY", "0"))
-        time.sleep(delay)
+    if not learner and "Write only the corrected turn block" in state:
         if "NEVERBLOCK" in last_learner[0]:
             return "I cannot.", False
-        return "<record>\n" + json.dumps({"answer": None, "help": "none", "task": None}) + "\n</record>", False
+        if "SLOWFIX" in last_learner[0]:
+            time.sleep(float(os.environ.get("STAND_IN_FIX_DELAY", "0")))
+        if "BADBLOCK" in last_learner[0]:
+            return fence({"message": "talk"}).strip(), False
+        return json.dumps({"message": "talk", "reply": {"explained": [], "task": task_of(FIRST)}}), False
     last_learner[0] = learner
+    if learner.startswith("<agent-message"):
+        return "Your plan is ready. How many hours a day can you study?", False
+    if SCRIPT:
+        return scripted(learner)
+    found = re.search(r"^Mark disputed: ([^:\s]+):(\S+)$", learner, re.M)
+    if found:
+        if "STANDS" in learner:
+            return "I looked again and the mark stands." + fence({"message": "talk"}), False
+        return "You are right, and I marked it wrongly. I have corrected the mark." + fence({
+            "message": "talk", "correct": [{"answer": found.group(1), "item": found.group(2), "mark": "right"}]}), False
     for found in re.findall(r"- (m\d+): ", state):
         memory_ids.append(found)
     found = re.search(r"^Study plan: (Study/[^:\n]+/plan\.md): ", state, re.M)
@@ -341,10 +498,19 @@ def reply_for(learner, state):
                     if re.search(r"^\| *Target *\| *Midterm 2 *\|", handle.read(), re.M):
                         course[0] = "stats"
                 break
-    found = re.search(r"^Open task: (.+)$", state, re.M)
-    if found:
-        open_task[0] = None if found.group(1) == "none" else found.group(1)
+    found = re.search(r"^Open task: (\S+)", state, re.M)
+    if found and found.group(1).rstrip(".,") in REF_TEXT:
+        open_task[0] = REF_TEXT[found.group(1).rstrip(".,")]
     lower = learner.lower()
+    if "PLAN" in learner:
+        return "I am building your plan for the midterm now. Meanwhile: " + FIRST + fence({
+            "message": "talk",
+            "plan": {"target": "midterm-1", "brief": "Midterm 1 on Monday, 50 minutes, no aids. Hours: none given."},
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
+    if "BADBLOCK" in learner:
+        return "A reply with a block the record refuses." + fence({
+            "message": "talk", "plan": {"target": "Not A Slug", "brief": "x"},
+            "reply": {"explained": [], "task": task_of(FIRST)}}), False
     if "change the plan" in lower:
         said = change_plan()
         if said is None:
@@ -367,12 +533,6 @@ def reply_for(learner, state):
         text = learner.split(" ", 2)[2]
         note = {"id": memory_ids[-1] if memory_ids else None, "skill": "sign of b", "text": text, "cleared": cleared}
         return "Noted." + block(note="A misunderstanding.", memory=note), False
-    if "RECORDING OFF" in learner:
-        return "Recording is off now." + block(control="recording_off"), False
-    if "RECORDING ON" in learner:
-        return "Recording is on again." + block(control="recording_on"), False
-    if "PAUSE" in learner:
-        return "Paused." + block(control="pause"), False
     if "done for today" in lower:
         return "Good place to stop." + block(note="Stopping for today.", sitting_ends=True), False
     asks_help = learner == "I'm lost" or "hint" in learner.lower()
@@ -386,10 +546,10 @@ def reply_for(learner, state):
         return "What do you see in front of the 5?" + block(note="Lost: asked what they see."), False
     if "NEVERBLOCK" in learner or "NOBLOCK" in learner:
         return "A reply with no notes.", False
-    if "CONTROLREPAIR" in learner:
-        number = repairs_listed[0] if repairs_listed else 1
-        return "Paused, and that finishes the repair." + block(control="pause", repair={
-            "number": number, "done": "taught the step", "next": None}), False
+    if "ENDREPAIR" in learner:
+        number = repairs_listed.pop(0) if repairs_listed else 1
+        return "That finishes the repair, and a good place to stop." + block(sitting_ends=True, repair={
+            "number": number, "done": "taught the step", "next": NEXT_REDO}), False
     if "CHECK AGAIN" in learner:
         return "Quick check 1: What is b in 2x² − 7x − 4 = 0?" + block(task="What is b in 2x² − 7x − 4 = 0?"), False
     if "RIGHTCHECK" in learner:
@@ -406,6 +566,19 @@ def reply_for(learner, state):
             note="The last check of the repair.",
             repair={"number": number, "done": "taught reading Km off the x intercept; three checks",
                     "next": {"question": "A plot crosses the x axis at −0.2: what is Km?", "key": "5"}}), False
+    if "NAMEDSTEP" in learner:
+        return STEPS_REPLY.replace("2. ?\n", "2. ? $t = $ ?\n") + block(task=STEPS_TASK), False
+    if "STEPS" in learner:
+        return STEPS_REPLY + block(task=STEPS_TASK), False
+    if "COMPARE" in learner:
+        return COMPARE_REPLY + block(task=COMPARE_TASK), False
+    if "PREDICT" in learner:
+        return PREDICT_REPLY + block(task=PREDICT_TASK), False
+    if "SLIDES" in learner:
+        return ("Read [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) first.") + block(), False
+    if "CITEWORDS" in learner:
+        return ("The slides say it: [Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3&q=a+larger+SE+(more+spread). "
+                "The page before has the formula: [Week 6 slides, p. 1](Study/materials/week6-slides.pdf#page=1&q=the+spread+of+x-bar).") + block(), False
     if "CITETASK" in learner:
         return ("Take [Midterm 2023, p. 3](Study/midterm-2/papers/Midterm%202023.pdf#page=3) as it is, and read "
                 "[Week 6 slides, p. 3](Study/materials/week6-slides.pdf#page=3) after. "
@@ -418,6 +591,9 @@ def reply_for(learner, state):
         question = os.environ.get("STAND_IN_CHECK_QUESTION") or (
             "Two samples of 10 students have variances $s_1^2 = 4$ and $s_2^2 = 9$. What is their pooled variance?")
         return f"Quick check 1: {question}" + block(task=question), 0.45
+    if "ANSWERSONLY" in learner:
+        return ("Answers only from here, until you stop for today. The standard error of a mean is s/√n: "
+                "with s = 10 and n = 25 it is 2.") + fence({"message": "explain", "answers_only": True}), False
     if "VERYSLOW" in learner:
         return "Ten seconds of careful words, written one small piece at a time, so that it takes a while to finish." + block(), 0.5
     if "SLOW" in learner:
@@ -427,7 +603,7 @@ def reply_for(learner, state):
                      "The test statistic is the distance between them, counted in standard errors.")
         return "\n\n".join([paragraph] * 6 + ["What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?"]) + block(
             note="On to the test.", task="What is t when the sample mean is 52, the claimed mean 50 and the standard error 2?",
-            steps=STATS_TEST), False
+            steps=STATS_TEST), (0.03 if "PACED" in learner else False)
     if "TEACH" in learner:
         return f"Let's start. {FIRST}" + block(note="Lesson start.", task=FIRST, steps=STEPS), False
     if ("BACK" in learner or learner.startswith("I'm back")) and "Quick check" not in learner:
@@ -457,7 +633,8 @@ def reply_for(learner, state):
         if open_task[0] == STATS_SECOND and re.search(r"4\.1", learner):
             return "Right: 2.064 × 2 ≈ 4.13 minutes, so the interval is 47.9 to 56.1." + block(
                 answer="right", skill="margin of error", note="Multiplied t* by the standard error.", cold=True), False
-        if open_task[0] is None and ("Open task: none" in state or not re.search(r"\d", learner)):
+        if open_task[0] is None and (learner.startswith("/magnesium:") or "Open task: none" in state
+                                     or not re.search(r"\d", learner)):
             return f"Let's start with the standard error. {STATS_FIRST}" + block(
                 note="Lesson start.", task=STATS_FIRST, steps=STATS_STEPS), False
     if "Km = 2" in learner:
@@ -487,6 +664,10 @@ def reply_for(learner, state):
         return f"Not quite: b keeps its minus sign, so b = −5. Try this one: {SECOND}" + block(
             answer="wrong", skill="sign of b", kind="reading coefficients", note="Dropped the sign of b.",
             task=SECOND, memory={"skill": "sign of b", "text": "Drops the minus sign of b."}), False
+    if learner.startswith("/magnesium:"):
+        return f"Let's start. {FIRST}" + block(task=FIRST), False
+    if learner.startswith(TALK_LEAD):
+        return "We can talk about that: nothing here is marked." + block(), False
     return "Go on." + block(note="A comment."), False
 
 
@@ -502,8 +683,12 @@ memory_ids = []
 
 def turn(content):
     text = content if isinstance(content, str) else "".join(c.get("text", "") for c in content)
-    learner = re.search(r"<learner>\n?(.*?)\n?</learner>", text, re.S)
-    learner = learner.group(1) if learner else ""
+    found = re.search(r"<learner>\n?(.*?)\n?</learner>", text, re.S)
+    if found:
+        learner = found.group(1)
+    else:
+        found = re.search(r"(<agent-message.*</agent-message>)", text, re.S)
+        learner = found.group(1) if found else ""
     state = re.search(r"<lesson-state>\n?(.*?)\n?</lesson-state>", text, re.S)
     state = state.group(1) if state else ""
     log("message", {"learner": learner, "state": state})
@@ -526,18 +711,16 @@ def turn(content):
               "session_id": session})
         return
     last_kind[0] = None
-    reply, slow = reply_for(learner, state)
-    posed = re.search(r"<record>\n(.*)\n</record>", reply, re.S)
-    if posed and "could not be read" not in state:
-        try:
-            record = json.loads(posed.group(1))
-            if record.get("task"):
-                open_task[0] = record["task"]
-            elif record.get("answer") and record.get("answer") != "declined":
-                open_task[0] = None
-        except ValueError:
-            pass
-    if last_kind[0] is None and "could not be read" not in state:
+    just_posed[0] = None
+    just_answered[0] = None
+    asked_again = not learner and "Write only the corrected turn block" in state
+    reply, slow = reply_for(with_the_windows_lines(learner), state)
+    if not asked_again:
+        if just_posed[0]:
+            open_task[0] = just_posed[0]
+        elif just_answered[0] and just_answered[0] != "declined":
+            open_task[0] = None
+    if last_kind[0] is None and not asked_again:
         due_open[0] = bool(re.search(r"(Quick check|Paper redo) \d+:", reply))
         warned[0] = False
     mode = next((m for m in ("RESTART", "CUTSHORT") if m in learner), None)
@@ -565,6 +748,7 @@ def main():
 
     thread = threading.Thread(target=worker)
     thread.start()
+    running = {"model": flag_value("--model") or "default", "effort": flag_value("--effort") or None}
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -577,6 +761,12 @@ def main():
                 with lock:
                     pending.clear()
             response = {"commands": [], "models": listed_models()} if subtype == "initialize" else {}
+            if subtype == "set_model":
+                running["model"] = message["request"].get("model")
+            elif subtype == "apply_flag_settings":
+                running["effort"] = message["request"].get("settings", {}).get("effortLevel")
+            elif subtype == "get_settings":
+                response = {"applied": {"model": running["model"], "effort": running["effort"]}}
             emit({"type": "control_response",
                   "response": {"subtype": "success", "request_id": message["request_id"], "response": response}})
         elif message.get("type") == "user":

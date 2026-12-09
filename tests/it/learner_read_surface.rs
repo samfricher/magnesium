@@ -23,8 +23,14 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
     .unwrap();
     c.execute("INSERT INTO memory_observations VALUES('m','o')", [])
         .unwrap();
-    let mut client =
-        McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "read-surface")]);
+    let mut client = McpClient::spawn_with_env(
+        &e,
+        true,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "read-surface"),
+            ("MAGNESIUM_SURFACE", "window"),
+        ],
+    );
     client.initialize();
     let listed = client.request(2, "tools/list", json!({}));
     let tools = listed["result"]["tools"].as_array().unwrap();
@@ -32,45 +38,32 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
         tools.iter().find(|t| t["name"] == "context").unwrap()["inputSchema"].to_string();
     for required in [
         "instructions",
-        "orient_and_probe",
-        "prepare",
-        "session_choices",
-        "pending_events",
+        "lesson",
+        "window",
+        "window_engine",
+        "planning",
     ] {
         assert!(context_schema.contains(required), "missing {required}");
     }
-    let memory_schema = &tools.iter().find(|t| t["name"] == "memory").unwrap()["inputSchema"];
-    let read = action_schema(memory_schema, "read").expect("typed read variant");
-    let search = action_schema(memory_schema, "search").expect("typed search variant");
-    let observations =
-        action_schema(memory_schema, "observations").expect("typed observations variant");
-    assert_eq!(read["properties"]["refs"]["maxItems"], 32);
-    assert_eq!(search["properties"]["intents"]["maxItems"], 4);
-    assert_eq!(search["properties"]["literal_terms"]["maxItems"], 4);
-    for key in ["observation_id", "event_id", "cursor"] {
-        assert!(
-            observations["properties"].get(key).is_some(),
-            "missing observations.{key}"
-        );
-    }
     assert!(
-        action_schema(memory_schema, "history").unwrap()["properties"]
-            .get("intents")
-            .is_none()
+        !tools.iter().any(|t| t["name"] == "memory"),
+        "memory is answered when called, and listed on no surface"
     );
-    assert!(action_schema(memory_schema, "prepare").is_none());
-    assert!(action_schema(memory_schema, "pending_work").is_some());
+    assert!(
+        !tools.iter().any(|t| t["name"] == "learning_step"),
+        "learning_step is answered when called, and listed on no surface"
+    );
     let instructions = client.call_value(
         3,
         "context",
-        json!({"action":"instructions","host":"claude","stage":"orient_and_probe"}),
+        json!({"action":"instructions","host":"claude","stage":"lesson"}),
     );
     assert_eq!(instructions["status"], "served", "{instructions}");
     assert!(
         instructions["files"]
             .as_array()
             .unwrap()
-            .contains(&json!("workflows/orient-and-probe.md")),
+            .contains(&json!("lesson.md")),
         "{instructions}"
     );
     assert!(

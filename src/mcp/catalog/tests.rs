@@ -20,17 +20,7 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
         }
     }
     for (name, expected) in [
-        (
-            "context",
-            vec![
-                "instructions",
-                "status",
-                "prepare",
-                "session_choices",
-                "pending_events",
-                "pending_work",
-            ],
-        ),
+        ("context", vec!["instructions"]),
         (
             "memory",
             vec![
@@ -57,6 +47,36 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
 }
 
 #[test]
+fn the_memory_tool_keeps_its_typed_read_actions_for_callers() {
+    fn action<'a>(schema: &'a Value, name: &str) -> Option<&'a Value> {
+        if schema["properties"]["action"]["const"] == name {
+            return Some(schema);
+        }
+        match schema {
+            Value::Object(object) => object.values().find_map(|child| action(child, name)),
+            Value::Array(array) => array.iter().find_map(|child| action(child, name)),
+            _ => None,
+        }
+    }
+    let tool = get_tool("memory").unwrap();
+    let schema = Value::Object((*tool.input_schema).clone());
+    let read = action(&schema, "read").unwrap();
+    let search = action(&schema, "search").unwrap();
+    let observations = action(&schema, "observations").unwrap();
+    assert_eq!(read["properties"]["refs"]["maxItems"], 32);
+    assert_eq!(search["properties"]["intents"]["maxItems"], 4);
+    assert_eq!(search["properties"]["literal_terms"]["maxItems"], 4);
+    for key in ["observation_id", "event_id", "cursor"] {
+        assert!(observations["properties"].get(key).is_some(), "{key}");
+    }
+    let reviews = action(&schema, "reviews").unwrap();
+    for field in ["memory_id", "limit", "cursor", "max_bytes"] {
+        assert!(reviews["properties"].get(field).is_some(), "{field}");
+    }
+    assert!(action(&schema, "prepare").is_none());
+}
+
+#[test]
 fn generated_schemas_keep_structured_memory_edits_and_protocol_identity() {
     let tool = get_tool("learning_step").unwrap();
     let serialized = serde_json::to_string(&tool.input_schema).unwrap();
@@ -64,12 +84,12 @@ fn generated_schemas_keep_structured_memory_edits_and_protocol_identity() {
         "learner-model/v2",
         "current_basis",
         "change_basis",
-        "recording_off",
         "reported_events",
     ] {
         assert!(serialized.contains(expected), "missing {expected}");
     }
     for removed in [
+        "complete_captured",
         "attestation_id",
         "criterion_id",
         "verified_correct",
@@ -166,24 +186,32 @@ fn generated_write_schema_advertises_only_valid_basis_and_closed_choices() {
 }
 
 #[test]
-fn the_reply_tool_is_offered_only_in_a_session_the_window_starts() {
-    let names = |window: bool| -> Vec<String> {
-        tool_definitions_for(window)
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect()
-    };
+fn every_surface_is_offered_the_same_tools() {
+    let tools = tool_definitions();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
     assert_eq!(
-        names(false),
-        CANONICAL_OPERATIONS.map(String::from).to_vec()
+        names,
+        [
+            "context",
+            "search_sources",
+            "sources",
+            "course_map",
+            "turn",
+            "record",
+            "compute"
+        ]
+        .map(String::from)
+        .to_vec()
     );
-    let window = names(true);
-    assert_eq!(window.len(), CANONICAL_OPERATIONS.len() + 1);
-    assert_eq!(window.last().map(String::as_str), Some(REPLY_TOOL));
-    let reply = tool_for(REPLY_TOOL, true).unwrap();
-    let schema = serde_json::to_value(&reply.input_schema).unwrap();
-    assert_eq!(schema["required"], serde_json::json!(["text"]));
-    assert!(tool_for(REPLY_TOOL, false).is_none());
+    assert!(get_tool("learning_step").is_some());
+    assert!(get_tool("memory").is_some());
+    assert!(get_tool("reply").is_none());
+    let serialized = serde_json::to_string(&tools).unwrap();
+    assert!(
+        serialized.len() < 26_000,
+        "advertised tools/list payload grew to {} bytes",
+        serialized.len()
+    );
 }
 
 #[test]
@@ -202,7 +230,7 @@ fn the_id_an_update_needs_is_said_where_the_tutor_reads_it() {
             needing.push(action.to_owned());
         }
     }
-    assert_eq!(needing, ["update", "control"]);
+    assert_eq!(needing, ["update"]);
 
     let description = tool.description.as_deref().unwrap();
     let at = description
@@ -224,4 +252,179 @@ fn the_id_an_update_needs_is_said_where_the_tutor_reads_it() {
         start.session,
         Some(crate::learner::SessionEdit::Start(_))
     ));
+}
+
+#[test]
+fn learning_step_schema_explains_planned_tasks_and_proposal_delivery_refs() {
+    fn object_branch(node: &Value) -> &Value {
+        if node["properties"].is_object() {
+            return node;
+        }
+        node["anyOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["properties"].is_object())
+            .unwrap()
+    }
+    let tool = get_tool("learning_step").unwrap();
+    let schema = Value::Object((*tool.input_schema).clone());
+    let update = schema["anyOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["properties"]["checkpoint"].is_object())
+        .unwrap();
+    let checkpoint = object_branch(&update["properties"]["checkpoint"]);
+    let task_node = &checkpoint["properties"]["pending_task"];
+    let task = object_branch(task_node);
+    assert!(
+        task_node["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("next_action")
+    );
+    assert!(
+        checkpoint["properties"]["next_action"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("planned")
+    );
+    assert!(
+        task["properties"]["proposal_event_ref"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("captured")
+    );
+    assert!(
+        task["properties"]["observed_delivery_refs"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("observed")
+    );
+    assert_eq!(
+        task["required"],
+        serde_json::json!(["proposal_event_ref", "conditions"])
+    );
+    assert_eq!(task["additionalProperties"], false);
+    assert_eq!(task["properties"].as_object().unwrap().len(), 5);
+    assert_eq!(update["additionalProperties"], false);
+    let advertised = serde_json::to_string(&tool).unwrap();
+    for guidance in [
+        "record.current_basis selects 1–8 observations",
+        "Use self_report for an explicitly stated preference",
+        "This is not an append-only history",
+        "this object has no reason field",
+        "not in a metadata.image_path field",
+    ] {
+        assert!(
+            advertised.contains(guidance),
+            "missing guidance: {guidance}"
+        );
+    }
+    let session_variants = update["properties"]["session"]["anyOf"].as_array().unwrap();
+    assert!(session_variants.iter().any(|v| v["type"] == "null"));
+    let session = session_variants
+        .iter()
+        .find(|v| v["type"] != "null")
+        .unwrap();
+    for operation in session["oneOf"].as_array().unwrap() {
+        assert_eq!(operation["type"], "object");
+        assert_eq!(operation["additionalProperties"], false);
+    }
+    assert_eq!(
+        update["properties"]["checkpoint"]["type"],
+        serde_json::json!(["object", "null"])
+    );
+    assert_eq!(
+        update["properties"]["checkpoint"]["additionalProperties"],
+        false
+    );
+}
+
+#[test]
+fn turn_and_compute_declare_every_field_of_their_result_and_no_other_tool_declares_one() {
+    let declared: Vec<String> = CALLABLE_OPERATIONS
+        .iter()
+        .filter_map(|name| get_tool(name))
+        .filter(|tool| tool.output_schema.is_some())
+        .map(|tool| tool.name.to_string())
+        .collect();
+    assert_eq!(declared, ["turn", "compute"]);
+    for name in ["turn", "compute"] {
+        let schema = Value::Object((*get_tool(name).unwrap().output_schema.unwrap()).clone());
+        assert_eq!(schema["type"], "object", "{name}");
+        assert_eq!(schema["additionalProperties"], false, "{name}");
+        assert!(
+            schema.get("required").is_none(),
+            "{name}: every field is optional"
+        );
+        for (field, declared) in schema["properties"].as_object().unwrap() {
+            let kinds = match &declared["type"] {
+                Value::String(kind) => vec![kind.as_str()],
+                Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).collect(),
+                other => panic!("{name}.{field} has no type: {other}"),
+            };
+            assert!(
+                kinds.iter().all(|kind| {
+                    [
+                        "string", "array", "object", "boolean", "integer", "number", "null",
+                    ]
+                    .contains(kind)
+                }),
+                "{name}.{field}: {kinds:?}"
+            );
+        }
+        assert_eq!(schema["properties"]["other"]["type"], "object", "{name}");
+    }
+    let turn = Value::Object((*get_tool("turn").unwrap().output_schema.unwrap()).clone());
+    for field in [
+        "turn",
+        "recorded",
+        "open_task",
+        "checked",
+        "recheck",
+        "second",
+        "second_marker",
+        "hypercorrection",
+        "foundation_risk",
+    ] {
+        assert!(turn["properties"].get(field).is_some(), "{field}");
+    }
+    let compute = Value::Object((*get_tool("compute").unwrap().output_schema.unwrap()).clone());
+    assert_eq!(
+        compute["properties"]["exit_code"]["type"],
+        serde_json::json!(["integer", "null"])
+    );
+}
+
+#[test]
+fn a_structured_result_always_fits_its_schema_and_loses_nothing() {
+    let whole = serde_json::json!({"turn": "t-1", "recorded": ["mean right"], "answers_only": true,
+        "items": {"mean": "1 answer"}, "checked": [{"answer": "a-1", "symbolic_verdict": "pass"}]});
+    assert_eq!(structured("turn", &whole), Some(whole.clone()));
+    let timed_out = serde_json::json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "timed out",
+        "timed_out": true, "truncated": false, "libraries": ["sympy"]});
+    assert_eq!(structured("compute", &timed_out), Some(timed_out.clone()));
+
+    let drifted = serde_json::json!({"turn": "t-1", "open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"});
+    assert_eq!(
+        structured("turn", &drifted),
+        Some(serde_json::json!({"turn": "t-1",
+            "other": {"open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"}}))
+    );
+    assert_eq!(
+        structured("compute", &serde_json::json!("plain")),
+        Some(serde_json::json!({"other": {"value": "plain"}}))
+    );
+    for name in [
+        "context",
+        "search_sources",
+        "sources",
+        "course_map",
+        "record",
+        "memory",
+    ] {
+        assert_eq!(structured(name, &whole), None, "{name}");
+    }
 }

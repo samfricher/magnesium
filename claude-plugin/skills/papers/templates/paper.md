@@ -1,20 +1,18 @@
-<!-- Markdown paper template. Copy to papers/<Name>.md. The key is a separate file, papers/<Name>-KEY.md, with the same questions, the answers, the marks per part, the half-credit rules and one line per question such as `Tags: BACKPROP, CHAINRULE`: the primary tag first, then the other tags the question fully exercises. Tags go in the key only. For code, put runnable key files beside the key and name the check in the plan. -->
+<!-- Copy to papers/<Name>.md. Key goes in papers/<Name>-KEY.md with answers, mark scheme, half-credit rules, one `Items:` line per question (source item first), and runnable/computed verification. -->
 
 # <target>: <Name>
 
-**Level:** <diagnostic, easy, medium, mock or stretch>. **Time:** <minutes> minutes. **Marks:** <total>. **Aids:** <permitted aids>; nothing else.
+**Level:** <section test | mock | stretch>. **Time:** <minutes> min. **Marks:** <total>. **Aids:** <permitted aids only>.
 
-Work on paper, timed, away from the conversation. If you do not know something, write your best attempt and a `?`. After each answer, write how sure you are: `S` sure, `U` unsure or `G` guess. Do not look anything up during the sitting. Open the key only after you return your answers.
+Work timed without aids. Write `?` instead of looking up, and mark `S` (sure), `U` (unsure), or `G` (guess) after each answer. Keep the key closed until graded.
 
 ---
 
-## Q1. <short title> (<marks> marks)
+## Q1. <title> (<marks> marks)
 
 <question>
 
-## Q2. <short title> (<marks> marks)
-
-<question>
+## Q2. <title> (<marks> marks)
 
 1. <part> (<marks> marks)
 2. <part> (<marks> marks)

@@ -17,11 +17,21 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-record-sign.mjs
   node scripts/test-paper-time.mjs
   node scripts/test-prefs.mjs
+  node scripts/test-formats.mjs
+  node scripts/test-earlier.mjs
+  node scripts/test-work-lines.mjs
   node scripts/test-step-head.mjs
   node scripts/test-words-batch.mjs
   node scripts/test-reveal.mjs
   node scripts/test-quote.mjs
+  node scripts/test-dispute.mjs
+  node scripts/test-answer.mjs
+  node scripts/test-held-answer.mjs
+  node scripts/test-blocks.mjs
+  node scripts/test-cite.mjs
   node scripts/test-prove.mjs
+  node scripts/test-maths.mjs
+  node scripts/test-pages.mjs
 fi
 if [ "$PART" != "--pages" ]; then
   [ -d dist ] || npm run build

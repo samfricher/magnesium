@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use mg_core::{study, Store};
+use mg_core::{Store, study};
 
 fn main() {
     let folder = std::env::args()
@@ -17,8 +17,6 @@ fn main() {
         },
         "card": study::card(&folder, &store),
         "home": study::home(&folder, &store),
-        "rail": study::rail(&folder),
-        "progress": study::progress(&folder, None),
     });
     println!(
         "{}",

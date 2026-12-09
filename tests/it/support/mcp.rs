@@ -139,12 +139,41 @@ impl McpClient {
             response["result"]["isError"], true,
             "tool error: {response}"
         );
-        serde_json::from_str(
+        let value: Value = serde_json::from_str(
             response["result"]["content"][0]["text"]
                 .as_str()
                 .expect("tool text"),
         )
-        .expect("tool result JSON")
+        .expect("tool result JSON");
+        if let Some(structured) = response["result"].get("structuredContent") {
+            assert_eq!(
+                structured, &value,
+                "{name}: the structured result is the result itself, every field declared"
+            );
+        }
+        value
+    }
+
+    pub fn output_schemas(environment: &TestEnvironment) -> &'static Value {
+        static LISTED: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+        LISTED.get_or_init(|| {
+            let mut client = Self::spawn(environment, false);
+            client.initialize();
+            let listed = client.request(2, "tools/list", json!({}));
+            client.close_cleanly();
+            let schemas: serde_json::Map<String, Value> = listed["result"]["tools"]
+                .as_array()
+                .expect("listed tools")
+                .iter()
+                .filter_map(|tool| {
+                    Some((
+                        tool["name"].as_str()?.to_owned(),
+                        tool.get("outputSchema")?.clone(),
+                    ))
+                })
+                .collect();
+            Value::Object(schemas)
+        })
     }
 
     pub fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
@@ -185,6 +214,46 @@ impl McpClient {
             thread::sleep(Duration::from_millis(10));
         }
     }
+}
+
+pub fn fits_output_schema(schema: &Value, value: &Value) -> Result<(), String> {
+    let kind = |value: &Value| match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(number) if number.is_f64() => "number",
+        Value::Number(_) => "integer",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    let allows = |schema: &Value, value: &Value| match &schema["type"] {
+        Value::String(one) => one == kind(value),
+        Value::Array(several) => several.iter().any(|one| one == kind(value)),
+        _ => true,
+    };
+    if !allows(schema, value) {
+        return Err(format!("the result is a {}", kind(value)));
+    }
+    let Some(fields) = value.as_object() else {
+        return Ok(());
+    };
+    for (key, value) in fields {
+        match schema["properties"].get(key) {
+            Some(declared) if allows(declared, value) => {}
+            Some(declared) => {
+                return Err(format!(
+                    "{key} is a {}, declared {}",
+                    kind(value),
+                    declared["type"]
+                ));
+            }
+            None if schema["additionalProperties"] == false => {
+                return Err(format!("{key} is not declared in the output schema"));
+            }
+            None => {}
+        }
+    }
+    Ok(())
 }
 
 pub fn write_message(writer: &mut impl Write, message: &Value) {

@@ -1,6 +1,7 @@
 pub(crate) mod convert;
 pub(crate) mod extract;
 pub(crate) mod pdf;
+pub(crate) mod pdf_layout;
 pub(crate) mod publication;
 #[cfg(test)]
 mod publication_tests;
@@ -66,6 +67,7 @@ pub(crate) enum MovePolicy {
 pub(crate) struct ReconcileProgress<'a> {
     pub(crate) moved_ids: HashSet<i64>,
     pub(crate) moves: MovePolicy,
+    pub(crate) selected: bool,
     pub(crate) cancellation: &'a crate::retrieval::OperationCancellation,
     pub(crate) report: ManifestReport,
     pub(crate) hashed: std::collections::HashMap<Vec<u8>, reconcile::HashedContent>,

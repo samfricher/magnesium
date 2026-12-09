@@ -3,6 +3,40 @@ use std::path::Path;
 use chrono::{Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone};
 use rusqlite::{Connection, params};
 
+pub fn study_day(hours_ago: i64) -> chrono::NaiveDate {
+    (Local::now().naive_local() - TimeDelta::hours(hours_ago + 4)).date()
+}
+
+pub fn study_day_of(ms: i64) -> chrono::NaiveDate {
+    let local = Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .expect("a stored time is one instant");
+    (local.naive_local() - TimeDelta::hours(4)).date()
+}
+
+#[cfg(unix)]
+pub fn zone_an_hour_past_midnight() -> (String, chrono::NaiveDate) {
+    use chrono::Timelike;
+    let now = chrono::Utc::now();
+    let east = (25 - i64::from(now.hour()) + 12).rem_euclid(24) - 12;
+    let there = now.naive_utc() + TimeDelta::hours(east);
+    (format!("MGT{}", -east), there.date())
+}
+
+pub fn study_days_ago(days: u64) -> i64 {
+    days_earlier(Local::now().timestamp_millis(), days)
+}
+
+pub fn into_the_study_day() -> TimeDelta {
+    let now = Local::now().naive_local();
+    let began = (now - TimeDelta::hours(4))
+        .date()
+        .and_hms_opt(4, 0, 0)
+        .expect("four in the morning is a time");
+    now - began
+}
+
 pub fn days_earlier(ms: i64, days: u64) -> i64 {
     let local = Local
         .timestamp_millis_opt(ms)

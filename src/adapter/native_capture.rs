@@ -181,13 +181,89 @@ pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str
     if host.host_kind != "claude" {
         return Cow::Borrowed(text);
     }
+    let text = window_block(text).map_or(text, |(words, _)| words);
     let text = without_talk_lead(text).unwrap_or(text);
     match without_paste_tags(text) {
         Cow::Borrowed(text) => Cow::Borrowed(without_magnesium_command(text)),
         Cow::Owned(text) => Cow::Owned(without_magnesium_command(&text).to_owned()),
     }
 }
+pub(crate) const WINDOW_SAYS: &str = "(Study window)";
+
+pub(crate) fn said(host: &HostContext, text: &str) -> Option<crate::learner::WindowSaid> {
+    (host.host_kind == "claude")
+        .then(|| window_block(text))
+        .flatten()
+        .map(|(_, said)| said)
+}
+
+fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
+    let body = text.trim_end();
+    let at = body.rfind(WINDOW_SAYS)?;
+    let begins = body[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    if !body[begins..at].trim().is_empty() {
+        return None;
+    }
+    let mut lines = body[at + WINDOW_SAYS.len()..].lines();
+    if !lines.next().unwrap_or_default().trim().is_empty() {
+        return None;
+    }
+    let mut said = crate::learner::WindowSaid::default();
+    for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
+        if let Some(word) = line.strip_prefix("Confidence: ") {
+            said.confidence = Some(match word {
+                "sure" => crate::learner::Confidence::Sure,
+                "unsure" => crate::learner::Confidence::Unsure,
+                "guess" => crate::learner::Confidence::Guess,
+                _ => return None,
+            });
+        } else if let Some(word) = line.strip_prefix("Source: ") {
+            said.source = Some(match word {
+                "closed" => crate::learner::SourceSeen::Closed,
+                "open" => crate::learner::SourceSeen::Open,
+                "peeked" => crate::learner::SourceSeen::Peeked,
+                _ => return None,
+            });
+        } else if let Some((answer, item)) = line
+            .strip_prefix("Mark disputed: ")
+            .and_then(|mark| mark.split_once(':'))
+            .filter(|(answer, item)| !answer.trim().is_empty() && !item.trim().is_empty())
+        {
+            said.disputes.push(crate::learner::WindowDispute {
+                answer: answer.trim().to_owned(),
+                item: item.trim().to_owned(),
+            });
+        } else if let Some(expression) = line
+            .strip_prefix("Expression: ")
+            .map(str::trim)
+            .filter(|expression| !expression.is_empty())
+        {
+            said.expression = Some(expression.to_owned());
+        } else {
+            return None;
+        }
+    }
+    Some((body[..begins].trim_end(), said))
+}
 pub(crate) const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
+
+pub(crate) fn from_claude_code(text: &str) -> bool {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    let end = rest
+        .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    let (name, after) = rest.split_at(end);
+    let envelope = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.contains('-')
+        && name.split('-').all(|part| !part.is_empty());
+    envelope
+        && after.starts_with(|c: char| c == '>' || c.is_whitespace())
+        && text.len() > name.len() + 2
+        && text.ends_with(&format!("</{name}>"))
+}
 
 fn without_talk_lead(text: &str) -> Option<&str> {
     let rest = text.trim_start().strip_prefix(TALK_LEAD)?;
@@ -267,6 +343,7 @@ pub(crate) fn issue(
     text: &str,
     now: i64,
 ) -> Result<String, String> {
+    let chosen = said(host, text);
     let text = learner_text(host, text);
     if host.host_kind == "tool_only" || now < 0 || text.len() > crate::learner::limits::EVENT_BYTES
     {
@@ -296,7 +373,7 @@ pub(crate) fn issue(
     marker.extend(issued.to_be_bytes());
     marker.extend(expires.to_be_bytes());
     crate::workspace::write_private_atomic(&path, &marker).map_err(|e| e.to_string())?;
-    let mac = signature(workspace, host, &marker, &text)?;
+    let mac = signature(workspace, host, &marker, &text, chosen.as_ref())?;
     Ok(hex(&mac.finalize().into_bytes()[..TAG_BYTES]))
 }
 fn signature(
@@ -304,6 +381,7 @@ fn signature(
     host: &HostContext,
     marker: &[u8],
     text: &str,
+    chosen: Option<&crate::learner::WindowSaid>,
 ) -> Result<Signature, String> {
     let mut mac = Signature::new_from_slice(&key(workspace)?).map_err(|_| failure())?;
     mac.update(DOMAIN);
@@ -311,6 +389,10 @@ fn signature(
     mac.update(&host_digest(host));
     mac.update(marker);
     mac.update(&digest(text.as_bytes()));
+    if let Some(chosen) = chosen {
+        let chosen = serde_json::to_vec(chosen).map_err(|_| failure())?;
+        mac.update(&digest(&chosen));
+    }
     Ok(mac)
 }
 pub(crate) fn verify(
@@ -321,6 +403,7 @@ pub(crate) fn verify(
     now: i64,
 ) -> Result<RawEvent, String> {
     let raw = text;
+    let chosen = said(host, raw);
     let text = learner_text(host, text);
     if host.host_kind == "tool_only" || text.len() > crate::learner::limits::EVENT_BYTES {
         return Err(failure());
@@ -336,7 +419,7 @@ pub(crate) fn verify(
     if issued > now || expires < now || expires.checked_sub(issued) != Some(TTL_MS) {
         return Err(failure());
     }
-    signature(workspace, host, &marker, &text)?
+    signature(workspace, host, &marker, &text, chosen.as_ref())?
         .verify_truncated_left(&tag)
         .map_err(|_| failure())?;
     Ok(RawEvent {
@@ -346,6 +429,7 @@ pub(crate) fn verify(
         text: text.into_owned(),
         metadata: Some(crate::learner::EventMetadata {
             intent: intent(host, raw),
+            said: chosen,
             ..Default::default()
         }),
         occurred_at_ms: None,

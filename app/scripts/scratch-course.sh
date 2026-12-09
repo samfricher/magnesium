@@ -176,6 +176,11 @@ pdf("Practice midterm #2.pdf", [
     ["3. A test gives p = 0.03 at alpha = 0.05.", "What do you conclude, and what error could you be making?"],
 ])
 pdf("Midterm 2023 key.pdf", [["Midterm 2, 2023: answer key", "1(a) 2 g. 1(b) Yes: 1000 is within 2 standard errors."]])
+pdf(os.path.join("..", "..", "materials", "week6-slides.pdf"), [
+    ["Week 6: intervals for a mean", "Lecture slides"],
+    ["The standard error", "SE = s / sqrt(n): the spread of x-bar from sample to sample."],
+    ["What makes an interval wider", "A larger t* (more confidence) or a larger SE (more spread, a smaller n).", "Width = 2 t* SE."],
+])
 PY
 
 cat > "$COURSE/Study/midterm-2/plan.md" <<EOF

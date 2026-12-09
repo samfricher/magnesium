@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Choice, Conversation, Decision,
@@ -27,7 +27,7 @@ const INSTALL_PAGE: &str = "https://code.claude.com/docs/en/setup";
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
-const SURFACE: &str = "window";
+pub(crate) const SURFACE: &str = "window";
 pub const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
 
 pub const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
@@ -87,17 +87,17 @@ pub fn lesson_args(
         args.push(plugin.display().to_string());
     }
     let mut folders = vec![folder.to_path_buf()];
-    if let Ok(real) = std::fs::canonicalize(folder) {
-        if real != folder {
-            folders.push(real);
-        }
+    if let Ok(real) = std::fs::canonicalize(folder)
+        && real != folder
+    {
+        folders.push(real);
     }
     let root = crate::direct::study_root(folder);
     let mut roots = vec![root.clone()];
-    if let Ok(real) = std::fs::canonicalize(&root) {
-        if real != root {
-            roots.push(real);
-        }
+    if let Ok(real) = std::fs::canonicalize(&root)
+        && real != root
+    {
+        roots.push(real);
     }
     let deny: Vec<String> = folders
         .iter()
@@ -254,6 +254,7 @@ impl Harness for ClaudeCode {
             .current_dir(&options.folder)
             .env("PWD", &options.folder)
             .env(SURFACE_ENV, SURFACE)
+            .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
             .args([
                 "-p",
@@ -288,6 +289,35 @@ impl Harness for ClaudeCode {
             .take()
             .ok_or_else(|| AgentError("Claude Code gave no output pipe.".into()))?;
         let stderr = child.stderr.take();
+        let started = Instant::now();
+        let trace_path = env::var_os(TRACE_ENV).filter(|path| !path.is_empty());
+        let helpers = crate::runtime::program().and_then(|runtime| {
+            let version = crate::direct::runtime_version(&runtime)?;
+            let note = trace_path.clone().and_then(|path| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .ok()
+            });
+            let note = Arc::new(note.map(Mutex::new));
+            Some(crate::helpers::Helpers {
+                claude: program.clone(),
+                runtime,
+                version: version.split('+').next().unwrap_or_default().to_owned(),
+                folder: options.folder.clone(),
+                root: crate::direct::study_root(&options.folder),
+                payment: options.payment,
+                pick: crate::helpers::picked(options.model.clone(), options.effort.clone()),
+                planning: Arc::new(AtomicBool::new(false)),
+                trace: Arc::new(move |text: &str| {
+                    if let Some(file) = note.as_ref() {
+                        let ms = started.elapsed().as_millis();
+                        let _ = writeln!(lock(file), "# {ms} {text}");
+                    }
+                }),
+            })
+        });
 
         let shared = Arc::new(Shared {
             sink,
@@ -324,9 +354,10 @@ impl Harness for ClaudeCode {
                         .ok()
                 })
                 .map(Mutex::new),
-            started: Instant::now(),
+            started,
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers,
             opening: Opening {
                 new: options.resume.is_none(),
                 effort: Mutex::new(options.effort.clone().filter(|_| options.resume.is_none())),
@@ -428,7 +459,9 @@ impl Harness for ClaudeCode {
             Err(why) => Account {
                 name: NAME.into(),
                 installed: true,
-                problem: Some(format!("Claude Code could not say whether you are signed in ({why}). It may be too old: update it, then check again.")),
+                problem: Some(format!(
+                    "Claude Code could not say whether you are signed in ({why}). It may be too old: update it, then check again."
+                )),
                 ..Account::default()
             },
         }
@@ -523,6 +556,7 @@ struct Shared {
     opening: Opening,
     asked: crate::models::Asked,
     failed_code: Mutex<Option<String>>,
+    helpers: Option<crate::helpers::Helpers>,
 }
 
 #[derive(Default)]
@@ -769,10 +803,10 @@ fn handle(shared: &Arc<Shared>, value: &Value) {
         Some("control_request") => on_control_request(shared, value),
         Some("control_response") => on_control_response(shared, value),
         Some("control_cancel_request") => {
-            if let Some(id) = value["request_id"].as_str() {
-                if lock(&shared.pending).remove(id).is_some() {
-                    shared.emit(AgentEvent::Withdrawn { id: id.to_owned() });
-                }
+            if let Some(id) = value["request_id"].as_str()
+                && lock(&shared.pending).remove(id).is_some()
+            {
+                shared.emit(AgentEvent::Withdrawn { id: id.to_owned() });
             }
         }
         _ => {}
@@ -780,23 +814,58 @@ fn handle(shared: &Arc<Shared>, value: &Value) {
 }
 
 fn on_tool_results(shared: &Arc<Shared>, value: &Value) {
-    if value["message"]["content"]
+    let results: Vec<Value> = value["message"]["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|part| part["type"] == "tool_result")
-        .any(|part| says_sitting_ended(&part["content"]))
-    {
+        .flat_map(|part| tool_values(&part["content"]))
+        .collect();
+    if results.iter().any(says_sitting_ended) {
         shared.emit(AgentEvent::SittingEnded);
+    }
+    if let Some(helpers) = &shared.helpers {
+        for result in &results {
+            let deliverer = Arc::clone(shared);
+            helpers.after_turn(
+                result,
+                Arc::new(move |report: String| {
+                    if deliverer
+                        .write(&json!({
+                            "type": "user",
+                            "message": {"role": "user", "content": report},
+                            "parent_tool_use_id": null,
+                            "session_id": "default",
+                        }))
+                        .is_ok()
+                    {
+                        deliverer.awaiting.store(true, Ordering::SeqCst);
+                    }
+                }),
+            );
+        }
     }
 }
 
-fn says_sitting_ended(content: &Value) -> bool {
+fn tool_values(content: &Value) -> Vec<Value> {
     match content {
-        Value::String(text) => {
-            serde_json::from_str::<Value>(text).is_ok_and(|parsed| parsed["sitting_ended"] == true)
-        }
-        Value::Array(parts) => parts.iter().any(|part| says_sitting_ended(&part["text"])),
+        Value::String(text) => serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(Value::is_object)
+            .into_iter()
+            .collect(),
+        Value::Array(parts) => parts
+            .iter()
+            .flat_map(|part| tool_values(&part["text"]))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn says_sitting_ended(result: &Value) -> bool {
+    match &result["sitting_ended"] {
+        Value::Bool(ended) => *ended,
+        Value::String(text) => !text.trim().is_empty(),
         _ => false,
     }
 }
@@ -1168,6 +1237,7 @@ pub fn doing(tool: &str, input: &Value, folder: &Path) -> Option<String> {
         _ if magnesium("sources") => "reading your material".into(),
         _ if magnesium("context") || magnesium("memory") => "reading your record".into(),
         _ if magnesium("learning_step") => "saving your work".into(),
+        _ if magnesium("compute") => "checking the calculation".into(),
         _ => return None,
     };
     Some(line)
@@ -1251,14 +1321,9 @@ pub fn partial_text(input: &str) -> String {
                     'f' => '\u{c}',
                     'u' => {
                         let hex: String = chars.by_ref().take(4).collect();
-                        let Ok(unit) =
-                            u32::from_str_radix(&hex, 16).map_err(|_| ()).and_then(|u| {
-                                if hex.len() == 4 {
-                                    Ok(u)
-                                } else {
-                                    Err(())
-                                }
-                            })
+                        let Ok(unit) = u32::from_str_radix(&hex, 16)
+                            .map_err(|_| ())
+                            .and_then(|u| if hex.len() == 4 { Ok(u) } else { Err(()) })
                         else {
                             break;
                         };
@@ -1364,7 +1429,7 @@ fn on_assistant(shared: &Arc<Shared>, value: &Value) {
             }
             Some("tool_use" | "server_tool_use") => {
                 begin_turn(shared);
-                if block["name"].as_str().is_some_and(is_context_tool) || asks_for_checks(block) {
+                if block["name"].as_str().is_some_and(opens_record) || asks_for_checks(block) {
                     shared.opening.record_opened.store(true, Ordering::SeqCst);
                 }
                 shared.emit(AgentEvent::Working {
@@ -1455,8 +1520,10 @@ fn on_result(shared: &Arc<Shared>, value: &Value) {
     look_at_first_reply(shared, !failed && !interrupted);
 }
 
-fn is_context_tool(name: &str) -> bool {
-    name.starts_with("mcp__") && name.contains(PLUGIN) && name.ends_with("__context")
+fn opens_record(name: &str) -> bool {
+    name.starts_with("mcp__")
+        && name.contains(PLUGIN)
+        && (name.ends_with("__turn") || name.ends_with("__context"))
 }
 
 fn asks_for_checks(block: &Value) -> bool {
@@ -1759,6 +1826,9 @@ impl Conversation for ClaudeConversation {
         let changed = crate::models::change(|request| shared.ask(request), model, effort)?;
         *lock(&shared.opening.model) = Some(changed.model.clone());
         *lock(&shared.opening.effort) = effort.map(str::to_owned);
+        if let Some(helpers) = &shared.helpers {
+            helpers.follow(model, effort);
+        }
         Ok(changed)
     }
 
@@ -1833,16 +1903,21 @@ mod tests {
 
     #[test]
     fn a_tool_result_that_says_a_sitting_ended_is_noticed() {
+        let ended = |content: Value| tool_values(&content).iter().any(says_sitting_ended);
         let text = |body: &str| json!([{"type": "text", "text": body}]);
-        assert!(says_sitting_ended(&text(
+        assert!(ended(text(
             r#"{"action":"end_sitting","sitting_ended":true}"#
         )));
-        assert!(says_sitting_ended(&json!(
+        assert!(ended(json!(
             r#"{"update_status":"committed","sitting_ended":true}"#
         )));
-        assert!(!says_sitting_ended(&text(r#"{"sitting_ended":false}"#)));
-        assert!(!says_sitting_ended(&text("the sitting_ended: true")));
-        assert!(!says_sitting_ended(&json!(null)));
+        assert!(ended(text(
+            r#"{"turn":"t-9","sitting_ended":"Sitting ended. Due at the next sitting: mean. It lists them when it begins."}"#
+        )));
+        assert!(!ended(text(r#"{"sitting_ended":false}"#)));
+        assert!(!ended(text(r#"{"sitting_ended":"  "}"#)));
+        assert!(!ended(text("the sitting_ended: true")));
+        assert!(!ended(json!(null)));
     }
 
     #[test]
@@ -1883,12 +1958,16 @@ mod tests {
         let key = json!({"apiKeySource": "ANTHROPIC_API_KEY"});
         assert_eq!(payment_notice(Payment::Plan, &plan), None);
         assert_eq!(payment_notice(Payment::ApiKey, &key), None);
-        assert!(payment_notice(Payment::Plan, &key)
-            .unwrap()
-            .contains("ANTHROPIC_API_KEY"));
-        assert!(payment_notice(Payment::ApiKey, &plan)
-            .unwrap()
-            .contains("Claude plan"));
+        assert!(
+            payment_notice(Payment::Plan, &key)
+                .unwrap()
+                .contains("ANTHROPIC_API_KEY")
+        );
+        assert!(
+            payment_notice(Payment::ApiKey, &plan)
+                .unwrap()
+                .contains("Claude plan")
+        );
         assert_eq!(payment_notice(Payment::Plan, &json!({})), None);
     }
 
@@ -1991,7 +2070,10 @@ mod tests {
         );
         assert!(!format!("{seen:?}").contains("--model"), "{seen:#?}");
         assert_eq!(
-            unavailable_words("There's an issue with the selected model (claude-nope-1).", &[]),
+            unavailable_words(
+                "There's an issue with the selected model (claude-nope-1).",
+                &[]
+            ),
             "This session’s model isn’t available to you. Pick another model, then send your message again."
         );
     }
@@ -2034,6 +2116,7 @@ mod tests {
             started: Instant::now(),
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers: None,
             opening: Opening::default(),
         });
         let mut conversation = ClaudeConversation {
@@ -2241,8 +2324,6 @@ mod tests {
             vec![
                 "Edit(//study/stats/Study/*/plan.md)",
                 "Write(//study/stats/Study/*/plan.md)",
-                "Edit(//study/stats/Study/*/graph.yaml)",
-                "Write(//study/stats/Study/*/graph.yaml)",
             ]
         );
         assert!(!args.iter().any(|a| a == "--bare"));
@@ -2258,8 +2339,10 @@ mod tests {
         let init =
             |mode: &str| json!({"type": "system", "subtype": "init", "permissionMode": mode});
         assert_eq!(auto_notice(Permissions::Auto, &init("auto")), None);
-        assert!(auto_notice(Permissions::Auto, &init("default"))
-            .is_some_and(|text| text.contains("not available")));
+        assert!(
+            auto_notice(Permissions::Auto, &init("default"))
+                .is_some_and(|text| text.contains("not available"))
+        );
         assert_eq!(auto_notice(Permissions::Ask, &init("default")), None);
         assert_eq!(auto_notice(Permissions::Auto, &json!({})), None);
     }
@@ -2281,9 +2364,10 @@ mod tests {
         let own = lesson_args(folder, None, None, None, Permissions::Ask);
         assert!(!own.iter().any(|a| a == "--model" || a == "--effort"));
         let odd = lesson_args(folder, None, Some("--bare"), Some("--x"), Permissions::Ask);
-        assert!(!odd
-            .iter()
-            .any(|a| a == "--model" || a == "--effort" || a == "--bare"));
+        assert!(
+            !odd.iter()
+                .any(|a| a == "--model" || a == "--effort" || a == "--bare")
+        );
     }
 
     #[test]
@@ -2392,12 +2476,31 @@ mod tests {
             )]
         );
         assert!(said(true, None, &["mcp__plugin_magnesium_magnesium__context"]).is_empty());
-        assert!(said(
-            true,
-            Some("low"),
-            &["mcp__plugin_magnesium_magnesium__context"]
-        )
-        .is_empty());
+        assert!(
+            said(
+                true,
+                Some("low"),
+                &["mcp__plugin_magnesium_magnesium__context"]
+            )
+            .is_empty()
+        );
+        assert!(said(true, None, &["mcp__plugin_magnesium_magnesium__turn"]).is_empty());
+        assert!(
+            said(
+                true,
+                Some("xhigh"),
+                &["mcp__plugin_magnesium_magnesium__turn"]
+            )
+            .is_empty()
+        );
+        assert!(said(true, None, &["mcp__magnesium__turn"]).is_empty());
+        assert_eq!(
+            said(true, None, &["mcp__plugin_magnesium_magnesium__compute"]),
+            [(
+                NoticeKind::RecordUnopened,
+                "This lesson started without opening your record, so its answers may not be marked. It ran on Haiku at Claude Code’s usual effort.".to_owned()
+            )]
+        );
         assert!(said(false, None, &["Read"]).is_empty());
     }
 
@@ -2457,6 +2560,7 @@ mod tests {
             started: Instant::now(),
             asked: crate::models::Asked::default(),
             failed_code: Mutex::new(None),
+            helpers: None,
             opening: Opening::default(),
         });
         (shared, seen)

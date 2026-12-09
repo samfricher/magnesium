@@ -1,31 +1,15 @@
 # Past papers: <target>
 
-Personal study use only. Do not redistribute the downloaded papers. <Any terms that the source states.>
-
-Raw files are in `raw/`. Plain-text copies are in `text/`.
+Personal study use only; do not redistribute. Raw files in `raw/`, text copies in `text/`.
 
 ## Sources
 
-| File | What it is | Instructor and term | Bucket | Where it came from |
+| File | Type | Instructor & term | Bucket | Origin |
 |---|---|---|---|---|
-| `raw/<file>.pdf` | <final, midterm, problem set, tutorial> | <instructor>, <term> | <1 or 2> | <URL or collection>, fetched <YYYY-MM-DD> |
+| `raw/<file>.pdf` | <midterm/final/pset> | <instructor>, <term> | <1 or 2> | <source>, fetched <YYYY-MM-DD> |
 
-<!-- State here any evidence that the current instructor reuses a source. Only that evidence moves another instructor's paper to bucket 1. -->
+<!-- Note reuse evidence needed before placing another instructor's paper in bucket 1. -->
 
-## In-scope question map
+## Questions
 
-| Paper | Q | Topic | In scope | Answer |
-|---|---|---|---|---|
-| <paper> | <Q> | <topic> | <yes, no or optional> | <key file and question, or "below"> |
-
-## Searched and not found
-
-- <source>: searched for <terms> on <YYYY-MM-DD>. <Result.>
-
-## Answers for questions without a key
-
-### <paper>, <Q>
-
-<Worked answer.>
-
-Marking: <marks per part, and the half-credit rules>.
+Each question maps to its source exercise/slide and variation in `plan.md` under Earlier tests.

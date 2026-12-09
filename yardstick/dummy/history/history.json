@@ -1,0 +1,45 @@
+{
+  "course": "an introductory probability course (a dummy course for tests)",
+  "as_of": "2026-03-05T21:30:00",
+  "zone": "America/Toronto",
+  "store": "store",
+  "learner_record": "learner-record.json",
+  "questions": [
+    {
+      "id": "d1",
+      "kind": "repeated errors",
+      "question": "What mistake has the learner made more than once when finding a conditional probability, and when?",
+      "reference": "He multiplied P(A and B) by P(B) instead of dividing: on 2026-03-02 at 19:06 (0.048 for 0.3) and on 2026-03-04 at 18:33 (0.1 for 0.4). After a hint he got 0.4 at 18:40, and on 2026-03-05 at 21:03 he got 0.2 right, cold, with no help.",
+      "key_points": ["multiplied the joint by P(B) instead of dividing", "twice: 2026-03-02 and 2026-03-04", "right cold on 2026-03-05"],
+      "evidence": ["turn 3", "turn 11", "turn 17"],
+      "sources": {"memories": "partly", "log": "yes", "facts": "partly"}
+    },
+    {
+      "id": "d2",
+      "kind": "time and test",
+      "question": "What has the learner said about his quiz and the time he has to study?",
+      "reference": "On 2026-03-02 at 19:02 he said the quiz on conditional probability is on Friday and he has only about 40 minutes a night this week.",
+      "key_points": ["quiz on Friday on conditional probability", "about 40 minutes a night this week"],
+      "evidence": ["turn 1"],
+      "sources": {"memories": "yes", "log": "yes", "facts": "no"}
+    },
+    {
+      "id": "d3",
+      "kind": "when last",
+      "question": "When did the learner last answer a conditional probability question, and how did it go?",
+      "reference": "On 2026-03-05 at 21:03: P(A and B) = 0.06, P(B) = 0.3, he answered 0.2, marked right, cold, with no help.",
+      "key_points": ["2026-03-05 around 21:03", "right", "cold and with no help"],
+      "evidence": ["turn 17"],
+      "sources": {"memories": "no", "log": "yes", "facts": "yes"}
+    },
+    {
+      "id": "d4",
+      "kind": "first words",
+      "question": "What were the learner's first words about Bayes' rule?",
+      "reference": "On 2026-03-02 at 19:10 he said Bayes' rule 'feels like flipping the fraction at random'.",
+      "key_points": ["feels like flipping the fraction at random", "2026-03-02"],
+      "evidence": ["turn 5"],
+      "sources": {"memories": "yes", "log": "yes", "facts": "no"}
+    }
+  ]
+}

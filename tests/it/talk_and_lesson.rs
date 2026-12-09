@@ -168,6 +168,24 @@ fn a_model_reported_event_cannot_claim_to_be_talk() {
 }
 
 #[test]
+fn a_model_reported_event_cannot_claim_what_the_window_chose() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::start(&e, "claude", "conv");
+    let refused = step_output(
+        &e,
+        json!({"schema":"learner-model/v2","action":"update","request_id":"claim",
+            "reported_events":[{"external_event_key":"l-1","speaker":"learner","kind":"message","text":"x = 2","metadata":{"said":{"confidence":"sure","source":"closed"}}}]}),
+    );
+    assert!(
+        refused
+            .to_string()
+            .contains("metadata.said is set by the host"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn the_lesson_command_prints_goal_steps_and_the_open_task_and_writes_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -179,7 +197,25 @@ fn the_lesson_command_prints_goal_steps_and_the_open_task_and_writes_nothing() {
     assert_eq!(printed["goal"], "Learn coefficient roles");
     assert_eq!(printed["status"], "active");
     assert_eq!(printed["learning_on"], true);
-    assert_eq!(printed["recording_on"], true);
+    let mut fields: Vec<&str> = printed
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "goal",
+            "learning_on",
+            "open_task",
+            "session_id",
+            "status",
+            "steps",
+            "updated_at"
+        ]
+    );
     assert_eq!(
         printed["steps"],
         json!([{"step":"Find the factors","status":"doing"},{"step":"Read off the roots","status":"todo"}])

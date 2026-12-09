@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mg_core::activity::Activity;
-use mg_core::agent::{Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions};
+use mg_core::agent::{
+    Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions, Signals,
+};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::files::Source;
@@ -14,19 +16,23 @@ use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
 use mg_core::runtime::Mark;
-use mg_core::store::{Engine, PaperSitting, Turn};
-use mg_core::study::{Card, Home, Paper, Progress, Rail};
+use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
+use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
 use mg_core::{Manager, Store};
 use serde::Serialize;
-use tauri::{Emitter, Manager as _, RunEvent, State, WindowEvent};
+use tauri::{Emitter, Manager as _, State, WindowEvent};
 
+mod camera;
+mod first;
 mod glass;
 mod harness;
 mod menu;
 mod occlusion;
+mod pacing;
 mod reveal;
 mod share;
+mod still;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -104,12 +110,18 @@ fn lessons(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Vec<LessonI
 }
 
 #[tauri::command(async)]
-fn lesson_turns(
+fn lesson_page(
     shell: State<'_, Shell>,
     folder: Option<String>,
     session: String,
-) -> Reply<Vec<Turn>> {
-    plain(shell.manager.lesson_turns(named(&folder), &session))
+    before: Option<i64>,
+    limit: usize,
+) -> Reply<LessonPage> {
+    plain(
+        shell
+            .manager
+            .lesson_page(named(&folder), &session, before, limit.clamp(1, 400)),
+    )
 }
 
 #[tauri::command(async)]
@@ -280,8 +292,13 @@ fn open_session(
 }
 
 #[tauri::command(async)]
-fn send(shell: State<'_, Shell>, text: String, intent: Option<Intent>) -> Reply<()> {
-    plain(shell.manager.send_with(&text, intent))
+fn send(
+    shell: State<'_, Shell>,
+    text: String,
+    intent: Option<Intent>,
+    signals: Option<Signals>,
+) -> Reply<()> {
+    plain(shell.manager.send_beside(&text, intent, signals))
 }
 
 #[tauri::command(async)]
@@ -315,11 +332,6 @@ fn stop(shell: State<'_, Shell>, stopped_at: Option<String>) -> Reply<()> {
 }
 
 #[tauri::command(async)]
-fn rail(shell: State<'_, Shell>) -> Reply<Rail> {
-    plain(shell.manager.rail())
-}
-
-#[tauri::command(async)]
 fn turns(shell: State<'_, Shell>) -> Reply<Vec<Turn>> {
     plain(shell.manager.saved_turns())
 }
@@ -327,15 +339,6 @@ fn turns(shell: State<'_, Shell>) -> Reply<Vec<Turn>> {
 #[tauri::command(async)]
 fn plan(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Plan> {
     plain(shell.manager.plan_at(named(&folder)))
-}
-
-#[tauri::command(async)]
-fn progress(
-    shell: State<'_, Shell>,
-    folder: Option<String>,
-    target: Option<String>,
-) -> Reply<Progress> {
-    plain(shell.manager.progress_at(named(&folder), target.as_deref()))
 }
 
 #[tauri::command(async)]
@@ -385,6 +388,24 @@ fn add_material(
 #[tauri::command(async)]
 fn marks(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Option<Vec<Mark>>> {
     plain(shell.manager.marks_at(named(&folder)))
+}
+
+#[tauri::command(async)]
+fn answers_only(shell: State<'_, Shell>, folder: Option<String>) -> Reply<bool> {
+    plain(shell.manager.answers_only_at(named(&folder)))
+}
+
+#[tauri::command(async)]
+fn course_map(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    target: Option<String>,
+) -> Reply<Option<serde_json::Value>> {
+    plain(
+        shell
+            .manager
+            .course_map_at(named(&folder), target.as_deref()),
+    )
 }
 
 #[tauri::command(async)]
@@ -533,8 +554,13 @@ fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
 
 fn main() {
     harness::mark_start();
+    still::start_reading();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(
+            first::SCHEME,
+            |_context, _request, responder| first::hold(responder),
+        )
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");
@@ -548,7 +574,7 @@ fn main() {
                     let _ = handle.emit("agent", event);
                 }),
             )
-            .with_direct(Arc::new(DirectTutor::new().with_store(store)));
+            .with_direct(Arc::new(DirectTutor::new()));
             app.manage(Shell { manager });
             let asker = app.handle().clone();
             std::thread::spawn(move || {
@@ -597,7 +623,7 @@ fn main() {
             visit_folder,
             workspaces,
             lessons,
-            lesson_turns,
+            lesson_page,
             touch_session,
             rename_session,
             share_file,
@@ -617,6 +643,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            first::first_frame,
             engine,
             set_engine,
             models,
@@ -632,16 +659,18 @@ fn main() {
             decide,
             answer,
             stop,
-            rail,
             turns,
             plan,
-            progress,
             set_block_minutes,
             attach,
             attach_bytes,
+            camera::camera_devices,
+            camera::take_photo,
             add_material,
             add_pasted_text,
             marks,
+            course_map,
+            answers_only,
             material_list,
             source,
             source_pdf,
@@ -665,12 +694,14 @@ fn main() {
             harness::harness_menu_native,
             harness::harness_menu_click,
             harness::harness_frame,
+            camera::harness_camera,
         ])
         .build(tauri::generate_context!())
         .expect("the window could not start")
-        .run(|app, event| {
-            if let RunEvent::Reopen { .. } = event {
-                reveal::show(app, "window shown, Dock");
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                reveal::show(_app, "window shown, Dock");
             }
         });
 }

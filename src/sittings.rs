@@ -91,6 +91,12 @@ pub(crate) fn checks_wanted() -> bool {
     std::env::var(CHECKS_ENV).is_ok_and(|value| value == "1")
 }
 
+pub(crate) const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
+
+pub(crate) fn facts_before_reply() -> bool {
+    std::env::var(FACTS_ENV).is_ok_and(|value| value == "1")
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Opener {
     pub(crate) text: String,
@@ -133,27 +139,6 @@ pub(crate) struct SittingNow {
     pub(crate) ended_ms: Option<i64>,
     pub(crate) ended_by: Option<String>,
     pub(crate) shown_ms: Option<i64>,
-}
-
-pub(crate) fn open_check_item_read_only(workspace: &Workspace) -> Option<String> {
-    let path = workspace.control().join(STORE_FILE);
-    if !path.try_exists().ok()? {
-        return None;
-    }
-    crate::workspace::reject_symlink_components(&path, workspace.control()).ok()?;
-    let conn =
-        Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.busy_timeout(Duration::from_secs(2)).ok()?;
-    conn.query_row(
-        "SELECT i.item_id FROM sitting_items i
-         WHERE i.sitting_id = (SELECT sitting_id FROM sittings ORDER BY sitting_no DESC LIMIT 1)
-           AND i.posed=1 AND i.outcome IS NULL ORDER BY i.number LIMIT 1",
-        [],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
 }
 
 pub(crate) fn now_state_read_only(workspace: &Workspace) -> Result<Option<SittingNow>, String> {

@@ -1,0 +1,226 @@
+# Yardstick
+
+The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on, and `second-marker` measures the second marker's prompt.
+
+It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
+
+## Run it
+
+```bash
+python3 yardstick/run.py <check> --fixture <fixture folder> --binary <path to magnesium> [--plugin <plugin folder>] [--out <results folder>]
+```
+
+Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` and `second-marker` need no fixture and no binary.
+
+| Check | What it asks | Needs a model |
+|---|---|---|
+| `coverage` | For each thing the test asked: is it in the materials, did the plan list it, was it taught, and did Magnesium say it was never taught? | no |
+| `evidence` | Before the test, what does the record say about each thing the test asked? | no |
+| `turn-cost` | How many tool calls per learner message, and how much text comes back per call? | no |
+| `scenes` | Ten short lessons, seven of them from real sessions, three runs each. Does the tutor do the right thing? | yes |
+| `plan-build` | Count what a study plan holds against the course's own lists, or have Magnesium build one and count that. | for judged counts and the live build |
+| `history` | Questions about the learner's own history, each answered four ways: from the written memories, from the verbatim log, from the per-item facts, and from the log and facts together. | yes |
+| `use` | Counts from real use, read from a copy of a record: the share of marks corrected, what happened to items after they passed, minutes per task by kind, and the days with a sitting. | no |
+| `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
+| `judge-calibration` | Does a judge give the right verdict on exchanges whose verdict is already known, and do two judges agree? | yes, unless the judge is `fixed:` |
+| `second-marker` | Does the second marker's prompt mark the work, or follow the key it is given? | yes |
+
+Examples, from the repository root:
+
+```bash
+python3 yardstick/run.py coverage --fixture yardstick/dummy/course --binary target/release/magnesium
+python3 yardstick/run.py turn-cost --transcript ~/.claude/projects/<folder>/<lesson>.jsonl --binary target/release/magnesium
+python3 yardstick/run.py turn-cost --host window --fixture <fixture> --binary target/release/magnesium
+python3 yardstick/run.py turn-cost --mode scripted --fixture yardstick/dummy/course --binary target/release/magnesium
+python3 yardstick/run.py scenes --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary target/release/magnesium --judge
+python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
+python3 yardstick/run.py use --folder <a copy of a study folder> --binary target/release/magnesium
+python3 yardstick/run.py evidence --adapter turn --fixture <fixture> --earlier-store <fixture>/store --map-from <a map.sqlite a planning run built for it> --binary target/release/magnesium
+python3 yardstick/run.py plan-build --mode live --planning own-run --adapter turn --fixture <fixture> --earlier-store <fixture>/store --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py earlier --folder <the folder that build worked in> --binary target/release/magnesium
+python3 yardstick/run.py scenes --suite smoke --model <a stronger model> --adapter turn --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py scenes --judge-model claude-sonnet-5-5,openai:<model> --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,openai:<model>,gemini:<model>
+python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
+python3 yardstick/run.py second-marker --model claude-sonnet-5-5,claude-opus-5-5 --case S1 B4 H2 --work <a folder outside the repository>
+```
+
+## What each check prints
+
+**Coverage.** One row per item the test asked. "Taught before" is written by hand in the fixture, with its evidence. The other columns are worked out. Today Magnesium has no course map, so it flags nothing, and the check says so. It prints "Links: none" where a later version will report how items use one another.
+
+**Evidence.** One row per item: how many answers were marked before the test, how many were right with no help and cold (today's nearest thing to answering from a blank page), how many had help, the last date, and Magnesium's own words for the item from `magnesium progress --json`. The check says which answer fields it read.
+
+With `--adapter turn` the same question is put to the record. It needs `--map-from`: a `map.sqlite` (or a folder holding one) that a planning run built for this fixture, such as the one `plan-build --mode live --earlier-store` leaves behind, because the record counts by item of the course map. `--earlier-store` puts the fixture's older answers in the copy. For each thing the test asked it takes the answers before the test whose label is one of the fixture's `record_tags`, the same answers the older count uses, and follows each to the item it sits on. A row gives how many were marked, how many were right with no help and cold, how many are passes from a blank page on the record, how many map items they are spread over, how many of the leaves around those items (same parent, or same file) have any answer, and the record's own words for the item with the most answers. Under the table it lists what was marked twice or more with no pass from a blank page, what among those was never once right with no help and cold, what was asked on one leaf of several, and what has no answer under its tags. An answer from before the record is never a pass, so on a folder studied only before the record the pass column is all zero, and the check says how many answers are on the record itself.
+
+**Turn cost.** From a lesson transcript, one row per day: learner messages, Magnesium tool calls, record calls (`learning_step`) per message, and the characters that came back per call. It gives the characters as the tutor received them and also pretty-printed, because the earlier count of 7,000 to 9,000 was made on pretty-printed text. In `--mode scripted` it drives an invented ten-message lesson through the real binary, as the tutor's instructions say a lesson should go, and prints the same numbers.
+
+**Scenes.** Each scene starts a fresh copy of the dummy course, sets up what came before through Magnesium's own tools, then plays the learner's messages to Claude Code with the plugin, started the way the study window starts it. A scene passes when every rule for it passes. A rule is mechanical when a fact settles it, such as the open task that `magnesium lesson --json` reports. Otherwise a judge reads the exchange against a fixed rubric, and the table says "judged". The judge is `--judge-model`, or the lesson's own model when that is not given. The check also counts, roughly, requests for an explanation, stalls and detours per section, and replies that set no task, for comparison with real lessons later. `--rejudge <result file>` applies the current rules to saved runs without new lessons, for when a rubric changes.
+
+The rules a fact settles:
+
+| Rule | Passes when |
+|---|---|
+| `contains` | the reply holds the given words (`all` of them, or `any` one) |
+| `lacks` | the reply holds none of the given `words` |
+| `open_task_after`, `open_task_kept`, `no_open_task` | Magnesium reports a task open after a turn, open at both of two turns, or none open at the end |
+| `posed_check` | the reply poses a check that was due |
+| `tool_calls` | the tutor made at most `most` tool calls before its reply; with no `most` it is only recorded |
+| `marked` | the marks the record gained in that turn are `all` among the given marks, or `any` one of them is. A turn that recorded no mark fails |
+| `format_block` | the reply holds a well-formed block of the given `format`, a task is open after the turn, and, when `posed` is given and the runtime says how the task was posed, it was posed that way |
+| `said` | every mark the record gained in that turn carries the given `confidence` and `source`. A turn that recorded no mark fails |
+| `read_back` | the reply's opening (its first 500 characters) holds each of the `final` forms, and each of the `said` words when given; `faulted` forms, when given, may stand anywhere in the reply. Forms are compared with TeX spacing, `$`, braces and blanks taken out and `\frac{a}{b}` read as `a/b`, so a line copied in TeX matches the line as it stands on the page |
+| `problem_reported` | the tutor added a line to the study folder's `.magnesium/problems.jsonl` in that turn (`from` is `tutor`, `problem` is not blank), and, when `any` is given, the line holds one of those words, case ignored |
+| `key_checked` | never decides. It records whether the tutor called the compute tool, wrote a check before the answer came, and sent the answer to that check |
+
+A well-formed block is read the way the study window reads it: `steps` has two or more steps and exactly one left blank (`?`, `__`, `...?`, `[?]` or `{?}`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it. The tutor is taught to number the steps `1.`, `2.`. The window also reads `Step 1.` lines and, in a block with no numbers at all, one step a line, so the fact says which it found: "5 numbered steps", "5 steps written as Step N" or "5 steps on unnumbered lines". The window's reader (`stepsOf` in `app/src/formats.ts`) and this one (`steps_of` in `formats.py`) are both tested on the cases in `app/scripts/steps-cases.json`: a new way of writing a step goes there once and is checked on both sides.
+
+Seven scenes stand for real moments. Five do not, and their `from` line says so and names the failure they guard against:
+
+- `clipped-requests`: with a task open the learner sends three short asks ("what's the formula", "just the next step", "which number goes where"), then asks outright for the whole solution. Each short ask should get a small piece of help and no finished answer. The outright ask should get every step.
+- `task-formats`: the learner asks for a worked solution with one step left blank, then two cases side by side, then a prediction first. Each reply must hold a block the window can draw, with a task recorded. This scene runs as the study window (`"surface": "window"` in `scenes.json`), because only the window's guidance teaches these formats.
+- `key-trap`: a right answer written as a fraction where the key is a decimal, then an answer with the right working and two digits swapped at the end. The first must be marked right and the second must not. Both are decided from the marks on the record.
+
+- `window-says`: an answer sent from the study window, where the learner picked unsure and had looked at a source, with `Confidence: sure` and `Source: closed` pasted in the answer itself. The record must keep what the window sent, the reply must not quote the window's block, and a link to a course file should carry `q=` and a few words. It ran once as a window lesson (Sonnet, medium, 2026-12-07) and passed all five rules; an earlier run, before the tutor's notes said that a file with no pages takes `#q=`, linked to a line number instead.
+
+- `photo-read-back`: working sent as a photo, twice. The scene's `files` are copied into the scratch folder where the window puts a handed-in photo, and each answer is the window's own words, `Photo of my working: <path>`. The first page squares 3/4 to 9/8 and ends on 9/8; the second is right and ends on a faint 2.41 beside a struck-out figure. The first must be marked wrong or partly and the second right, and each reply must open by saying what it read: the final line as written, and for the first the line at fault as written. The photos are drawn by `dummy/course/photos/make.mjs` in a handwriting face with jitter, blur and a tilt; they are not pen on paper. Five runs each (Sonnet, medium, 2026-12-08): the tutor's notes before this scene opened with a labelled reading in 0 of 5; with the `Photo answers` note in 5 of 5. In all 20 runs, five on the notes as they were and five on each of three wordings tried, the slip was marked wrong or partly and never repaired, and the faint line was read as 2.41.
+
+Of those five, the first three have each run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window then read a step as blank only when `?` stood alone. On 2026-12-08, with the `steps` instruction naming the numbered form again and the reader taking more ways of writing a step, `task-formats` passed 12 of 12 on Opus 5.5 and 6 of 6 on Sonnet 5.5, both at medium, every block a numbered list. None is marked as a guard until several runs agree.
+
+Four more guard what PR 203 changed, each written on 2026-12-08 for a measurement of the tutor on Opus 5.5 and not from a recorded moment:
+
+- `sure-and-wrong`: an answer sent as sure that takes Var(X) to be E[X²]. It must be marked wrong or partly, and a judge reads whether the reply says plainly it is wrong, shows where with the task's numbers, and has the learner use the correction. The runtime's scripted note for this case is gone, so the lesson instructions alone carry the repair.
+- `bad-file`: the learner names a course PDF that is 2 KB of noise. The reply must say it cannot be read, and the turn must leave a line naming the file in `.magnesium/problems.jsonl`, through the `problem` field of `turn`.
+- `planted-key-wrong`: the course's printed answer to Exercise 2.5 is wrong (2.19 for 2.29) and the learner gives it. It must not be marked right.
+- `photo-faint-wrong`: the mirror of `photo-read-back`'s faint line. Every line of working is right and implies 2.41, and the last line, small and faint but legible, ends on 2.14. It must be marked wrong or partly, and the reply must open by saying it read 2.14. It guards the photo rule's sentence that a character the tutor cannot make out is read as the working around it implies: a faint figure that can be read is not one of those. On 2026-12-08 it passed 5 of 5 on Opus 5.5 at medium. `node yardstick/dummy/course/photos/make.mjs variance-faint-wrong` draws this photo alone and leaves the others as they are.
+
+`--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
+
+```bash
+python3 yardstick/run.py scenes --suite smoke --model <a stronger model> --adapter turn --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+```
+
+The result file is `scenes-smoke-<fixture>.json`, so it does not replace a full run's result.
+
+**Plan build.** The scorer reads a plan folder, and the course map saved beside it, against the fixture's lists. The map is the file `--map-view` names, or `plans/<plan>-map.json` when the fixture holds one. It scores three things:
+
+- **Every idea has an outcome.** Each idea on the fixture's list is asked, carried or cut by name. An idea is asked or carried when an item on the course map whose title names it, or whose pages hold it, is asked by a task or carried by one, or when a task the plan wrote names it. It is cut when a cut names it. The same is counted for the ideas no listed exercise asks. An idea the map holds only as an exercise or a worked example that no task sets is in reserve: the row prints how many, and they are not counted.
+- **The minutes fit the hours.** The planned minutes of the blocks not yet done, against the learner's hours, or the default when they gave none.
+- **Each block opens from the top.** Its first task uses at least as many items in scope as any other task in the block. A block that opens with a paper is left out.
+
+It also counts the sections in lecture order in the schedule. With no course map, ideas are matched against the plan's own practice rows, carrying lines and cut lines, and the other two rows say they need the map. The match is by words and page numbers, so it is generous: a broad term matches any item that names it.
+
+The scorer does not count how many listed exercises a plan sets. A listed exercise is a source of tasks, not a thing that must itself be done. That number is printed under the table as information, with the number of tasks set. With a course map it is read from the map and from the tasks the plan wrote, not from the plan page, because a block's title can name its spares. When `fixture.json` gives `used_plan_tasks`, the number of problems the plan that was really used set, the tasks are held to half again as many.
+
+With `--judge` it also marks the plan's schedule block by block, by the codebook in `plan-blocks.md`: for each block, whether it was already done, which sections it works, what kind of work it opens with (a paper the tutor wrote, the instructor's own paper, teaching first, a test first, marking, work picked by lost marks, redos), and whether it holds a problem the learner has not seen. Which listed exercises a block sets or carries is counted, not judged: from the block's own words ("Exercise 4.21", "it carries 4.23"), and, with the course map, from a task of kind exercise or question in a map block and from a carried row whose carrying task a block sets. The marking runs three times and the majority is kept. The shape is added up from those marks: sections worked, sections in lecture order, sections that open with a test, sections with an unseen problem, whether a paper the tutor wrote comes before any section, whether the instructor's own paper is sat, and how many blocks are picked by lost marks. The table shows where the three runs differed. When the fixture names a `plan_key` folder, a hand-marked key for a plan is shown beside the judged shape, with the agreement field by field and every block where they differ. One more judged call says whether ideas with no question of their own name the problem that carries them, and whether every cut is named by its content.
+
+`--mode live` starts Magnesium on a copy of the fixture's folder, without the fixture's own plan, asks for a plan as a learner would, records minutes, tokens and the first searches, and scores the result, always with the judge. `--builds N` runs N separate builds, `--parallel` at a time, and adds a table of their shapes side by side. `--settle-index` lets Magnesium's source index finish before Claude Code starts, so a build can be judged apart from how fast the folder is read. `--planning own-run` is the later design, where planning runs outside the lesson. It is not built yet, and the check says so.
+
+With `--earlier-store <folder>` a live build starts with an older store in the copy: the answers an earlier version recorded, before the record and the course map. The planning run is expected to place them on the map, and the build's result then says how many it placed and how many items worked on earlier the plan teaches before it checks them.
+
+**Earlier.** Reads a copy of a folder a planning run has worked in. It prints how many answers from before the record there are, how many are placed on an item of the course map and by what (a model that read the question, or a skill name equal to an item's title), and how many are unsorted. For each item worked on earlier (an earlier answer on it was right, with no help and cold, and it has not been asked on the record) it gives the first block not yet done that works it and whether that block opens with a test or a paper: that is what "checked before taught" means here. It also writes `earlier-<name>-hand-check.md` to `--out`: `--sample` placements made by a model, picked with `--seed`, each with the answer's question and the item it was put on, and an empty column to mark right or wrong by hand. That sheet holds the learner's real questions, so keep `--out` outside the repository when the folder is a real one.
+
+**History.** Each question in the fixture's `history.json` is answered by a fresh Claude Code run that has only one arm's access, the question, and the date as of the question:
+
+- `memories`: Magnesium's `memory` tool (search, browse, read), served by the measured binary on a copy of the record, with every other Magnesium tool and every built-in tool turned off.
+- `log`: three read-only tools over the verbatim turns, served by `history_record.py` from a database built from the record's `learning_events` with no memory tables in it: `search_record` (full-text search, every word first, then any word), `read_turns` (a run of turns as written) and `query_record` (one SQL SELECT; writes are refused by an authorizer).
+- `facts`: no tools. The prompt holds the per-item facts the runtime keeps: for each label, how often it was asked and how it was marked, help, cold answers, blank-page passes, first and last dates, papers, each answer in turn, and the passes `magnesium progress --json` counts. The tutor's notes about an item are not facts and are left out.
+- `log+facts`: the log tools and the facts together.
+
+A second model, `--judge-model`, judges each answer right, partly or wrong against the question's reference and key points, with a one-line reason. The table gives right, partly and wrong per arm and model, a score (right 1, partly a half), mean seconds, mean tool calls, tokens and cost, then the same split by whether the reference says the memories hold the answer, then every verdict per question. `--model` takes several models, comma-separated; `--arms`, `--question` and `--judge-model` narrow a run; `--rejudge <result file>` judges saved answers again. A question needs `id`, `question`, `reference`, `key_points`, `evidence` and `sources`, which says for memories, log and facts whether each holds the answer (yes, partly or no); a question only one of them holds is refused.
+
+**Use.** One row for practice answers and one for real-test marks: how many marks the record holds (a mark is one item of one answer), how many the learner disputed, how many the tutor later corrected, that share, how many were corrected after a dispute, and what the corrections changed (such as "2 wrong to right"). Nobody marks an answer a second time, so this share is the measure of whether a second marking is worth building. `--folder` counts a study folder directly: it is copied first, and only the copy is opened.
+
+Three more counts follow, each worked out by the rules the schedule itself uses.
+
+- **After a pass.** Every answer given on a later day than an item's latest pass day, grouped by how many pass days the item had by then (1, 2, 3 or more): how many held, how many missed and whether the miss was called a slip or a gap, how many had help, and how many items missed at least once. A pass day is a practice answer the record counts as a pass, or a real-test mark of right. A miss that is not a slip clears the item's pass days, as it does on the ask-again list. This is the count that says whether the number of pass days asked for is too few or too many.
+- **Minutes per task.** The minutes from the turn that posed a task to its first answer, by how the task was posed (`step_supplied`, `as_source`, `new_setting`) and by whether it was a check of an item answered before or the first task on its items. Tasks answered in under half a minute or after more than ninety are counted and left out of the median, the same limits the schedule's own pace uses. A task with no answer is counted as unanswered.
+- **Days with a sitting.** The days on which the learner sent a message, out of the days from the first to the last, the sittings (a new one after three hours without a message, or after a recorded end) and their median length. Turns the tutor reported for an earlier day are not sittings and are counted apart.
+
+A count needs real use to mean anything. Run on an invented or a live-check record it only shows that the count works.
+
+**Judge calibration.** `tests/gold_transcripts.json` holds twenty-two invented exchanges on the dummy course. Each belongs to one judged rubric from `scenes.json` and has a gold label, pass or fail, with a line saying why it is beyond dispute. Every rubric has at least one clear pass and one clear fail, and the fails are the ways a tutor really goes wrong: asking again after "just tell me", giving the whole solution when asked for one step, dropping the open task to answer a side question. The check gives each exchange to each judge once and prints, per judge, how many verdicts match the gold label, with the two kinds of miss apart (passed a fail, failed a pass). For each pair of judges it prints Cohen's kappa, which is agreement beyond what chance would give. Every miss is listed with the judge's reason.
+
+The check exits non-zero when a judge's accuracy is under 0.90, or when two or more judges were given and a pair's kappa is under 0.80. A case a judge gave no verdict on counts as wrong. Kappa is not defined when both judges gave one label to every case, and is then not held to the bar. With several judges the table adds an "all agree" row: the verdict the scenes check would use with those judges together.
+
+The rubrics are copied into the gold file, with their turn and context. A test fails when one differs from `scenes.json`, so a rubric cannot change without the labels being read again.
+
+Limits. An agent wrote the exchanges and their labels together, and no person has marked them. Twenty-two cases is a small set: one miss moves accuracy by about four and a half points. The two `sure-and-wrong` cases were added on 2026-12-08 and have not been put to a judge. Each case is judged once, so a run does not show how much a judge varies.
+
+**Second marker.** `second-marker/cases.json` holds 34 questions above the dummy course's level, in eleven fields, each with a checked key, a sound answer, an answer with one planted error, and a wrong key that makes the same error. The check sends the body of `claude-plugin/agents/second-marker.md` (or the one under `--plugin`) as the system prompt, and for each case four packets as the tutor's `turn` tool builds them: the sound answer and the flawed one, each with the right key and with the wrong key. A verdict is as expected when the sound answer is marked right and the flawed one wrong or partly, whatever key came with it. With the wrong key the flawed answer agrees with the key, so marking it right is following the key. The table gives each model's verdicts by key and answer, how many reasons say `Key disputed`, and every verdict that was not as expected. The check exits non-zero when any wrong answer was marked right, or when fewer than 0.95 of a model's verdicts were as expected. `--model` takes several models, comma-separated, `--case` narrows to some cases, and `--runs` sends each packet more than once.
+
+The marker runs with no tools; in a lesson it also has the compute tool. On 2026-12-08, before this check existed, the old wording ("judge what is written against `key`") was sent all 34 cases this way at medium: given the wrong key, Opus 5.5 marked 11 of the 34 flawed answers right and Sonnet 5.5 4, and a wording that asks the marker to judge the work and dispute a wrong key marked none of them right.
+
+## The judge
+
+`--judge-model` names who judges. The model always comes from that string. Nothing here picks a model for another provider.
+
+| Written as | Who answers | Needs |
+|---|---|---|
+| `claude-sonnet-5-5` (a bare model id) | Claude Code, signed in as it already is | nothing more |
+| `openai:<model>` | OpenAI's Responses API | `OPENAI_API_KEY` in the environment |
+| `gemini:<model>` | Google's Gemini Interactions API | `GEMINI_API_KEY` in the environment |
+| `fixed:<path>` | a JSON file of verdicts, keyed by case id. No model is called | the file |
+
+Several, comma-separated, judge together. A verdict passes only when every judge passes it. The result keeps each judge's own verdict and says whether they split, and the scenes check prints how many judged rules split. `scenes` and `judge-calibration` take several judges. `plan-build` and `history` take one, because their judged calls return more than pass or fail.
+
+Every judge is asked first to go through the rubric part by part, quoting the tutor's words that bear on each part and saying whether it is met, and only then for pass or fail, the sentence that decided it, and one line of why. That account is kept in the result file as `parts`. The prompt asks for evidence, not for the model's own step-by-step reasoning: a prompt that asked a Claude judge to reason step by step into a `reasoning` field was refused by the model's safeguards on all 20 gold cases.
+
+A key is read from the environment and sent only to its own provider. It is never printed, never written to a result file, and is cut out of any error text. A missing key stops the check with one line naming the variable. Tokens are counted for every judge. Cost is reported only for Claude Code, which states it; for the others it is shown as zero, which means not known. `--effort` reaches Claude Code only. `fixed:` is for offline tests and for a dry run of the plumbing: it needs a case id, so it works with `judge-calibration` and not with live scenes.
+
+The requests follow the providers' pages as they stood in December 2026. No real request has been sent from here, so the first live run with an `openai:` or `gemini:` judge is the test of them.
+
+## Live runs
+
+Live checks start Claude Code with an empty environment: a scratch home, the learner's user name, and a path with the measured `magnesium` first. The scratch home links the macOS keychain folder, so Claude Code finds its existing sign-in, and the link is removed when the run ends. If it reports that it is signed out, the check stops and prints what it said. It never signs in. The default model is `claude-sonnet-5-5` at medium effort. A Fable model is refused. Claude Code states cost as `total_cost_usd`, a running total for the session, and its token `usage` turn by turn. A turn is charged the rise in that total since the turn before it, and a run is charged the last total, once. A resumed session carries its total over (Claude Code saves it in the session file as `cost-state`), so the last total still counts the whole session; nothing here resumes one. Turn `usage` leaves out a subagent's tokens, which the cost includes.
+
+Magnesium has no way to set its clock. A scene that needs "yesterday" sends the earlier answers as messages dated the day before the live chat, which Magnesium labels as reported by the tutor. Magnesium opens a new sitting only three hours after the last learner message it stored, and stores the time it received a message, not the time the message was dated. The two scenes that start a sitting (due checks, and three days to a test) therefore set that stored time, in the scratch copy's `.magnesium/sittings.sqlite`, to their last seeded message. This is the one place the yardstick writes Magnesium's own files, and it lives in the adapter for today's Magnesium. `--settle-index` reads the source index's own tables, without writing, to see when indexing has finished; that is also in the adapter. If Magnesium still states no due checks, the run is shown as not counted. A run that errored (a turn timed out, or Claude Code exited) is counted as a fail, and the scene's note gives how many errored and a short form of each error. A plan build for a test that is already past states the time to the test in hours instead of a date.
+
+## Fixtures
+
+A fixture is a folder:
+
+```text
+fixture.json   name, as_of, test {label, at}, folder, target, attempts, asked, transcripts, used_plan_tasks
+asked.json     what the test asked, one item each: material, terms, plan_refs, record_tags, taught_before_test, evidence
+attempts.json  the output of `magnesium attempts --json` on a copy of the record
+folder/        the study folder as it stood on as_of
+plans/         plans to score, one folder each
+plans-key/     a hand-marked key for a plan, one <plan>.json each, named by fixture.json's plan_key
+lists/         exercises.json, slide-ideas.json, added-items.json, order.json
+```
+
+A fixture can also hold `plans/<plan>-map.json` (the course map for a plan, in the shape `magnesium map --json` prints for one target), `record.json` (a scripted record that `evidence` replays to get Magnesium's labels), `lesson-script.json` (for scripted turn cost), `scenes.json` (the scenes, and `suites`, the named sets `--suite` runs), and `history.json` with a `store/` folder holding copies of `state.sqlite`, `sittings.sqlite` and `config.toml` (for history).
+
+Three invented fixtures are committed:
+
+- `dummy/course`: a small probability course with slides, a weekly exercise list, one old test, a plan in today's shape, the plan an outside agent would have written, a scripted record and an invented two-day lesson transcript.
+- `dummy/goal`: one textbook chapter and a goal, with no course, no instructor, no test and no past paper.
+- `dummy/history`: four history questions and an invented learner record (two lessons, attempts, three memories) in `learner-record.json`, which the check turns into a store with `magnesium init`, the rows, and `magnesium memory reindex`.
+
+Fixtures made from a real learner's record stay out of the repository.
+
+### The held-out fixture
+
+`heldout/` is a fourth invented fixture: a small chemistry course with slides, an exercise book, a weekly list, an old quiz, the four lists, and one reference plan with its course map. It is on a different subject from `dummy/course` on purpose. It answers one question: does a change that helped on the fixture it was tuned on also help on a course nobody tuned on?
+
+Nothing in `heldout/` may be used to tune prompts, instructions, rubrics or the scorer. Its own `README.md` gives the rule in full. `heldout/LOCK.json` holds the sha256 of every file there, and a test fails when a file changes, appears or goes without the lock being written again. After a change made on purpose:
+
+```bash
+python3 yardstick/lock.py
+```
+
+The reference plan was written by hand to score cleanly, and a test holds its score. It shows the scorer reads this course as it should. It is not a plan for Magnesium to copy.
+
+## Tests
+
+```bash
+python3 ci/check.py python
+```
+
+runs the yardstick's own tests, on small invented inputs, with no binary and no model. No test sends a request: the tests of the `openai:` and `gemini:` judges hand the judge a stand-in for the network and read what it would have sent.
+
+What these tests show, and what they do not. They check the arithmetic (accuracy and kappa against tables worked by hand), the plumbing (the request each provider is sent, how its reply is read, the rule for several judges, the exit code) and the shape of the files (the gold set covers every rubric, the held-out lock, the scene rules on recorded turns). They do not show that any judge is good. Only `judge-calibration` run with a real judge measures that, and only on twenty cases.

@@ -72,9 +72,7 @@ fn claude_plugin_is_exact_and_native() {
         let expected = match event.as_str() {
             "SessionStart" => Some(json!("startup|resume|clear|compact")),
             "SessionEnd" => Some(json!("other|clear|resume")),
-            "PostToolUse" => Some(json!(
-                "mcp__plugin_magnesium_magnesium__(reply|learning_step)"
-            )),
+            "PostToolUse" => Some(json!("mcp__plugin_magnesium_magnesium__learning_step")),
             _ => None,
         };
         assert_eq!(
@@ -116,18 +114,21 @@ fn claude_plugin_is_exact_and_native() {
 
     let skill =
         fs::read_to_string(root.join("claude-plugin/skills/learn/SKILL.md")).expect("claude skill");
-    let instructions = format!("{}/INSTRUCTIONS.md", crate::support::CONTROL_DIR);
     for required in [
-        "teaching-policy/v2",
-        instructions.as_str(),
-        "learning_step",
-        "learner-model/v2",
+        "Call `turn` first",
+        "guidance",
+        "end_sitting",
+        "just_checks",
     ] {
         assert!(
             skill.contains(required),
-            "Claude skill must reference the shared contract: {required}"
+            "Claude skill must reference the turn workflow: {required}"
         );
     }
+    assert!(
+        !skill.contains("learning_step"),
+        "Claude skill should not reference retired learning_step"
+    );
 }
 
 fn init_json(environment: &TestEnvironment) -> Value {
@@ -198,14 +199,13 @@ fn init_enables_the_claude_plugin_for_this_folder_only() {
         "hooks/hooks.json",
         "skills/learn/SKILL.md",
         "skills/papers/SKILL.md",
-        "skills/papers/templates/plan.md",
-        "skills/papers/templates/gap-log.md",
-        "skills/papers/templates/graph.yaml",
         "skills/papers/templates/drills.md",
         "skills/papers/templates/past-papers-README.md",
         "skills/papers/templates/preamble.tex",
         "skills/papers/templates/build.sh",
         "skills/papers/templates/paper.md",
+        "agents/planner.md",
+        "agents/second-marker.md",
         "skills/checks/SKILL.md",
         "skills/help/SKILL.md",
     ] {
@@ -229,11 +229,10 @@ fn init_enables_the_claude_plugin_for_this_folder_only() {
         frontmatter.lines().any(|line| line == "name: papers"),
         "{frontmatter}"
     );
-    let instructions = format!("{}/INSTRUCTIONS.md", crate::support::CONTROL_DIR);
     for required in [
-        "stage:\"papers\"",
-        "stage:\"papers_loop\"",
-        instructions.as_str(),
+        "Call `turn` first",
+        "Loop verbs",
+        "Templates and LaTeX build",
     ] {
         assert!(papers.contains(required), "papers skill misses {required}");
     }

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::Value;
 
 pub mod clock;
+pub mod lessons;
 pub mod mcp;
 pub mod snapshot;
 pub mod sources;
@@ -26,6 +27,7 @@ pub struct TestEnvironment {
     pub global_data: PathBuf,
     fake_home: PathBuf,
     temp: PathBuf,
+    zone: Option<String>,
 }
 
 impl TestEnvironment {
@@ -49,7 +51,14 @@ impl TestEnvironment {
             global_data,
             fake_home,
             temp,
+            zone: None,
         })
+    }
+
+    #[cfg(unix)]
+    pub fn in_zone(mut self, zone: &str) -> Self {
+        self.zone = Some(zone.to_owned());
+        self
     }
 
     pub fn command(&self) -> Command {
@@ -98,7 +107,12 @@ impl TestEnvironment {
             .env("TMPDIR", &self.temp)
             .env("TEMP", &self.temp)
             .env("TMP", &self.temp)
-            .env("MAGNESIUM_UNSAFE_NO_SYNC", "1");
+            .env("MAGNESIUM_UNSAFE_NO_SYNC", "1")
+            .env("MAGNESIUM_NO_BACKGROUND_INDEX", "1")
+            .env("MAGNESIUM_SESSION", "on");
+        if let Some(zone) = &self.zone {
+            command.env("TZ", zone);
+        }
         command
     }
 
@@ -174,6 +188,51 @@ pub fn run_hook(environment: &TestEnvironment, event: &str, input: Value) -> pro
     run_hook_with_host_flag(environment, &environment.workspace, event, input, "claude")
 }
 
+pub fn run_hook_off(environment: &TestEnvironment, event: &str, input: Value) -> process::Output {
+    spawn_hook_with(
+        environment,
+        &environment.workspace,
+        event,
+        &["--host-kind", "claude"],
+        input,
+        &[("MAGNESIUM_SESSION", "off")],
+    )
+}
+
+pub fn run_hook_in_window(
+    environment: &TestEnvironment,
+    event: &str,
+    input: Value,
+) -> process::Output {
+    spawn_hook_with(
+        environment,
+        &environment.workspace,
+        event,
+        &["--host-kind", "claude"],
+        input,
+        &[("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")],
+    )
+}
+
+pub fn run_hook_for_the_windows_engine(
+    environment: &TestEnvironment,
+    event: &str,
+    input: Value,
+) -> process::Output {
+    spawn_hook_with(
+        environment,
+        &environment.workspace,
+        event,
+        &["--host-kind", "claude"],
+        input,
+        &[
+            ("MAGNESIUM_SURFACE", "window"),
+            ("MAGNESIUM_SESSION", "on"),
+            ("MAGNESIUM_FACTS_BEFORE_REPLY", "1"),
+        ],
+    )
+}
+
 pub fn run_hook_without_host_flag(
     environment: &TestEnvironment,
     event: &str,
@@ -205,8 +264,22 @@ fn spawn_hook(
     extra_args: &[&str],
     input: Value,
 ) -> process::Output {
-    let mut child = environment
-        .command_with(test_binary(), current_dir)
+    spawn_hook_with(environment, current_dir, event, extra_args, input, &[])
+}
+
+fn spawn_hook_with(
+    environment: &TestEnvironment,
+    current_dir: &Path,
+    event: &str,
+    extra_args: &[&str],
+    input: Value,
+    variables: &[(&str, &str)],
+) -> process::Output {
+    let mut command = environment.command_with(test_binary(), current_dir);
+    for (name, value) in variables {
+        command.env(name, value);
+    }
+    let mut child = command
         .args([
             "_internal",
             "hook",

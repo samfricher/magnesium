@@ -12,6 +12,7 @@ pub(crate) const CONFIG_SCHEMA_VERSION: i64 = 1;
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 const CORE_RULES_KEY: &str = "core_rules";
 const OPENER_KEY: &str = "opener";
+const ROLLOVER_KEY: &str = "rollover_hour";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum OpenerMode {
@@ -92,6 +93,17 @@ impl WorkspaceConfig {
         let workspace_id = required_string(&document, path, "workspace_id")?.to_owned();
         validate_workspace_id(&workspace_id)
             .map_err(|source| ConfigError::invalid(path, source.to_string()))?;
+        if let Some(hour) = optional_integer(&document, path, ROLLOVER_KEY)?
+            && crate::study_day::Rollover::new(hour).is_none()
+        {
+            return Err(ConfigError::invalid(
+                path,
+                format!(
+                    "`{ROLLOVER_KEY}` is the hour a study day begins, from 0 to {}; found {hour}",
+                    crate::study_day::LATEST_ROLLOVER_HOUR
+                ),
+            ));
+        }
         Ok(Self {
             path: path.to_path_buf(),
             document,
@@ -116,6 +128,14 @@ impl WorkspaceConfig {
         } else {
             self.document[CORE_RULES_KEY] = value(false);
         }
+    }
+
+    pub(crate) fn rollover(&self) -> crate::study_day::Rollover {
+        self.document
+            .get(ROLLOVER_KEY)
+            .and_then(toml_edit::Item::as_integer)
+            .and_then(crate::study_day::Rollover::new)
+            .unwrap_or_default()
     }
 
     pub(crate) fn opener(&self) -> OpenerMode {

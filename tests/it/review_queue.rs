@@ -165,22 +165,15 @@ fn generation(f: &Fixture) -> (i64, i64) {
 fn mcp_advertises_reviews_and_records_the_exact_current_packet_without_state_mutation() {
     let f = fixture(3);
     let before = learner_state(&f);
-    let mut client = McpClient::spawn_with_env(&f.e, true, &[("CLAUDE_CODE_SESSION_ID", THREAD)]);
+    let mut client = McpClient::spawn_with_env(
+        &f.e,
+        true,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", THREAD),
+            ("MAGNESIUM_SURFACE", "window"),
+        ],
+    );
     client.initialize();
-    let listed = client.request(2, "tools/list", json!({}));
-    let memory = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|t| t["name"] == "memory")
-        .unwrap();
-    let reviews = action_schema(&memory["inputSchema"], "reviews").expect("runtime reviews schema");
-    for field in ["memory_id", "limit", "cursor", "max_bytes"] {
-        assert!(
-            reviews["properties"].get(field).is_some(),
-            "missing reviews.{field}"
-        );
-    }
     let packet = client.call_value(
         3,
         "memory",
@@ -355,37 +348,6 @@ fn review_only_writes_stale_cursors_without_changing_memory_or_creating_observat
             .iter()
             .all(|item| item["review_id"] != f.reviews[0])
     );
-}
-
-#[test]
-fn recording_off_leaves_no_receipt_or_ability_changes() {
-    let f = fixture(2);
-    assert_eq!(count(&f.e, "context_receipts"), 0);
-    tool(
-        &f.e,
-        "claude",
-        THREAD,
-        "learning_step",
-        json!({"schema":"learner-model/v2",
-        "action":"control","request_id":"off","control":"recording_off",
-        "reported_event":{"external_event_key":"off","speaker":"learner","kind":"message","text":"Stop recording."}}),
-    );
-    let before = learner_state(&f);
-    for _ in 0..2 {
-        let packet = read(&f, json!({}));
-        assert_eq!(packet["trace_status"], "disabled");
-        assert!(packet["trace_id"].is_null());
-        assert_eq!(packet["coverage"]["review_queue_count"], 2);
-        assert!(
-            packet["reviews"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|item| item["status"] == "suggested")
-        );
-    }
-    assert_eq!(count(&f.e, "context_receipts"), 0);
-    assert_eq!(learner_state(&f), before);
 }
 
 #[test]

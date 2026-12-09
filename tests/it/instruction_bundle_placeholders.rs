@@ -7,55 +7,15 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/workspace/learning"
 const PACKAGED_BUNDLE: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/learning-instructions-v2.bin"));
 const FILES: &[(&str, &str, Option<&str>, Option<&str>)] = &[
-    ("MAGNESIUM.md", "orchestrator", None, None),
-    ("teaching-policy.md", "policy", None, None),
-    ("contracts/state-and-evidence.md", "contract", None, None),
-    ("contracts/source-use.md", "contract", None, None),
-    ("contracts/tool-recipes.md", "contract", None, None),
+    ("lesson.md", "workflow", Some("lesson"), None),
+    ("notes/window.md", "workflow", Some("window"), None),
     (
-        "workflows/orient-and-probe.md",
+        "notes/window-engine.md",
         "workflow",
-        Some("orient-and-probe"),
+        Some("window-engine"),
         None,
     ),
-    (
-        "workflows/plan-and-route.md",
-        "workflow",
-        Some("plan-and-route"),
-        None,
-    ),
-    (
-        "workflows/teach-and-practice.md",
-        "workflow",
-        Some("teach-and-practice"),
-        None,
-    ),
-    (
-        "workflows/interpret-and-repair.md",
-        "workflow",
-        Some("interpret-and-repair"),
-        None,
-    ),
-    (
-        "workflows/review-and-transfer.md",
-        "workflow",
-        Some("review-and-transfer"),
-        None,
-    ),
-    (
-        "workflows/consolidate-and-resume.md",
-        "workflow",
-        Some("consolidate-and-resume"),
-        None,
-    ),
-    ("workflows/papers.md", "workflow", Some("papers"), None),
-    (
-        "workflows/papers-loop.md",
-        "workflow",
-        Some("papers-loop"),
-        None,
-    ),
-    ("adapters/claude.md", "adapter", None, Some("claude")),
+    ("workflows/planning.md", "workflow", Some("planning"), None),
 ];
 
 fn sha256(bytes: &[u8]) -> String {
@@ -98,7 +58,7 @@ fn packaged_bundle_holds_every_authored_file_and_its_hash() {
     assert_eq!(authored["bundle_version"], 2);
     assert_eq!(authored["status"], "active");
     assert_eq!(authored["minimum_learning_step_schema"], 2);
-    assert_eq!(authored["entrypoint"], "MAGNESIUM.md");
+    assert_eq!(authored["entrypoint"], "lesson.md");
 
     let mut actual = BTreeSet::new();
     let mut directories = vec![root.to_path_buf()];
@@ -164,29 +124,38 @@ fn installed_workspace_instructions_load_the_approved_policy() {
 }
 
 #[test]
-fn active_policy_uses_descriptive_memory_without_retired_authority_gates() {
+fn active_lesson_policy_is_concise_and_grounded_in_learning_science() {
     let root = Path::new(ROOT);
-    let text = FILES
-        .iter()
-        .map(|(path, ..)| fs::read_to_string(root.join(path)).unwrap())
-        .collect::<Vec<_>>()
-        .join("\n");
+    let lesson = fs::read_to_string(root.join("lesson.md")).unwrap();
+    let words = lesson.split_whitespace().count();
+    assert!(
+        words < 1100,
+        "lesson.md should stay concise (< 1100 words), got {words}"
+    );
     for required in [
-        "cross-conversation",
-        "current_basis",
-        "no_change",
-        "review_resolution",
-        "model_reported",
-        "recording_off",
-        "without mandatory retesting",
-        "Stop retrieving once enough context",
-        "same operation and context",
+        "unaided retrieval",
+        "testing effect",
+        "metacognitive calibration",
+        "worked example",
+        "backward fading",
+        "expertise reversal",
+        "knowledge_type",
+        "cognitive conflict",
+        "plausible-wrong",
+        "hypercorrection",
+        "discriminative contrast",
+        "give all of it in that reply",
+        "compute",
+        "end_sitting",
     ] {
-        assert!(text.contains(required), "missing memory policy: {required}");
+        assert!(
+            lesson.contains(required),
+            "missing lesson concept: {required}"
+        );
     }
     assert!(
-        !text.contains("learning_step` v3"),
-        "retired instruction: learning_step` v3"
+        !lesson.contains("learning_step"),
+        "retired tool in lesson.md"
     );
 }
 
@@ -220,7 +189,7 @@ fn info_reports_actual_installed_bundle_integrity() {
         .join(crate::support::CONTROL_DIR)
         .join("instructions/v2")
         .join(hash)
-        .join("MAGNESIUM.md");
+        .join("lesson.md");
     fs::write(&entry, "locally changed policy").unwrap();
     assert_eq!(read()["instructions"]["status"], "unavailable");
     assert_eq!(fs::read_to_string(entry).unwrap(), "locally changed policy");

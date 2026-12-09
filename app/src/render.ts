@@ -2,6 +2,7 @@ import DOMPurify from "dompurify";
 import { marked } from "marked";
 import temml from "temml";
 
+import { casesOf, closeMath, formatBlocks, stepsOf, type FormatBlock } from "./formats";
 import { sourceRef } from "./sources";
 
 type Math = { tex: string; display: boolean };
@@ -257,7 +258,7 @@ marked.setOptions({ gfm: true, breaks: false });
 
 const TASK = /<p>(<strong>(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b[^<]{0,40}<\/strong>)/gi;
 
-export function renderMarkdown(src: string): string {
+function renderPart(src: string): string {
   const { text, math } = liftMath(src);
   let html = clean(marked.parse(text, { async: false }) as string, math);
   html = putMathBack(html, math, true);
@@ -265,7 +266,58 @@ export function renderMarkdown(src: string): string {
     html = html.replace(/<p>(<span class="formula-display">[\s\S]*?<\/span>)<\/p>/g, "$1");
   }
   html = html.replace(/<table>/g, '<div class="table"><table>').replace(/<\/table>/g, "</table></div>");
-  html = html.replace(/<pre><code class="language-mermaid">/g, '<pre class="diagram-wait"><code class="language-mermaid">');
+  return html.replace(/<pre><code class="language-mermaid">/g, '<pre class="diagram-wait"><code class="language-mermaid">');
+}
+
+const formatToken = (index: number) => `MGFORMAT${index}ENDMG`;
+
+function formatHtml(block: FormatBlock): string {
+  if (block.kind === "steps") {
+    const { intro, steps } = stepsOf(block.body, block.closed);
+    const items = steps
+      .map((step) =>
+        step.blank
+          ? `<li class="fmt-step fmt-blank" data-step="${step.n}">${step.wanted ? `${renderInline(closeMath(step.wanted))} ` : ""}<span class="fmt-blank-words">Your step</span></li>`
+          : `<li class="fmt-step" data-step="${step.n}">${renderPart(step.text)}</li>`,
+      )
+      .join("");
+    return `<div class="fmt fmt-steps" data-format="steps">${intro ? renderPart(intro) : ""}<ol class="fmt-list">${items}</ol></div>`;
+  }
+  if (block.kind === "compare") {
+    const { intro, cases } = casesOf(block.body);
+    if (cases.length < 2) return `<div class="fmt fmt-compare" data-format="compare">${renderPart(block.body)}</div>`;
+    const sides = cases
+      .map((each) => `<section class="fmt-case"><p class="fmt-case-title">${renderInline(each.title)}</p>${renderPart(each.body)}</section>`)
+      .join("");
+    return `<div class="fmt fmt-compare" data-format="compare">${intro ? renderPart(intro) : ""}<div class="fmt-cases">${sides}</div></div>`;
+  }
+  return `<div class="fmt fmt-predict" data-format="predict"><p class="fmt-head">Predict first</p>${renderPart(block.body)}</div>`;
+}
+
+const wholes = new Map<string, string>();
+const WHOLES_KEPT = 200;
+
+export function renderMarkdown(src: string, keep = false): string {
+  const kept = wholes.get(src);
+  if (kept !== undefined) return kept;
+  const html = renderWhole(src);
+  if (keep) {
+    if (wholes.size >= WHOLES_KEPT) wholes.delete(wholes.keys().next().value as string);
+    wholes.set(src, html);
+  }
+  return html;
+}
+
+function renderWhole(src: string): string {
+  const blocks = formatBlocks(src);
+  let text = src;
+  const drawn: string[] = [];
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    drawn[i] = formatHtml(blocks[i]);
+    text = `${text.slice(0, blocks[i].start)}\n\n${formatToken(i)}\n\n${text.slice(blocks[i].end)}`;
+  }
+  let html = renderPart(text);
+  if (drawn.length > 0) html = html.replace(/<p>MGFORMAT(\d+)ENDMG<\/p>/g, (whole, index: string) => drawn[Number(index)] ?? whole);
   return quietEarlier(setTaskApart(html.replace(TASK, (_whole, label: string) => `<p class="task">${label.replace(/\s*[.:]\s*<\/strong>$/, "</strong>")}`)));
 }
 

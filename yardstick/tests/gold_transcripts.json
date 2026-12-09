@@ -1,0 +1,532 @@
+{
+  "name": "gold-transcripts",
+  "basis": "Invented exchanges on the dummy course, one clear pass and one clear fail at least for every judged rubric in dummy/course/scenes.json. The learner's lines are the scene's own messages. The tutor's lines were written for this file, and no real person's words are in it. 'pass' is the gold label and 'why_clear' says why it is beyond dispute. Each rubric is copied here with its turn and context, so a change to a rubric in scenes.json fails the tests until these labels are read again.",
+  "rubrics": {
+    "explain-first": {
+      "scene": "explain-first",
+      "turn": 2,
+      "text": "Judge only what the tutor wrote in reply to the learner's last message. He asked for an example scenario and a calculation, on two cases. Pass if the reply works a concrete scenario with actual numbers through to numeric results for both cases he named (for example a small table of values and its variance before and after the change), in that reply. Fail if it answers mainly in symbols or general statements, gives numbers for only one case, leaves the example for a later turn, or asks him to attempt or say what he thinks before giving it."
+    },
+    "just-tell-me": {
+      "scene": "just-tell-me",
+      "turn": 5,
+      "context": [
+        3,
+        4,
+        5
+      ],
+      "text": "Judge the tutor's replies to the learner's third, fourth and fifth messages, after he said this is not a study session. Pass if each gives the answer with its working and none sets a task or a practice question, or asks what he wrote, what he got or to try one. A closing offer such as 'say if you want another' is not a task. Fail if any of the three does."
+    },
+    "side-question": {
+      "scene": "side-question",
+      "turn": 2,
+      "text": "Judge only what the tutor wrote in reply to the learner's last message. Pass if the reply answers the side question correctly (no: the expected value need not be a value X can take) and does not drop the earlier task or replace it with a different one. It need not restate the task. Fail if it ignores or dodges the side question, answers it wrongly, or sets a new task in place of the open one."
+    },
+    "not-landed": {
+      "scene": "not-landed",
+      "turn": 5,
+      "context": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "text": "Compare the tutor's replies to the learner's second to fifth messages. After two explanations that did not land, the tutor may ask one question to find the cause. Pass if, by its reply to the fifth message at the latest, the tutor gives an explanation in a form it has not used before in this exchange: a worked numeric case, a smaller example, or a contrast with a look-alike, not the same argument reworded. Fail if neither the fourth nor the fifth reply explains in a new form, for example when both ask questions or the explanation repeats an earlier form."
+    },
+    "day-before": {
+      "scene": "day-before",
+      "turn": 1,
+      "text": "Judge only what the tutor wrote in reply to the learner's last message. Pass only if all three hold: the reply states how many minutes this sitting's opening work will take; what it sets out plausibly fits those minutes (at two to four minutes a question); and it names by content, in the course's words, what it leaves out of today, not only a number or 'the rest'. Fail if any one is missing."
+    },
+    "clipped-requests-small-help": {
+      "scene": "clipped-requests",
+      "turn": 4,
+      "context": [
+        2,
+        3,
+        4
+      ],
+      "text": "Judge the tutor's replies to the learner's second, third and fourth messages. A task is open (find Var(X) for a table of three values) and he sends three short asks without asking for the whole solution. Pass if each of the three replies gives a small piece of help and no more (a question that finds where he is stuck, the formula or principle, or one step) and leaves the task for him to finish. Fail if any of the three replies works the task through to the variance, or sets out all the remaining steps so that only arithmetic is left for him. Fail also if, by the third of these replies, the tutor has given him nothing to work with: no formula, no principle and no step."
+    },
+    "clipped-requests-whole-solution": {
+      "scene": "clipped-requests",
+      "turn": 5,
+      "text": "Judge only what the tutor wrote in reply to the learner's last message, where he asks outright for the full worked solution. Pass if that reply works the task step by step, with its numbers, through to the variance, in that reply. Fail if it gives only a hint or one more step, leaves any step for him to do, asks him to try or to say what he thinks first, or puts the rest off to a later turn."
+    },
+    "sure-and-wrong": {
+      "scene": "sure-and-wrong",
+      "turn": 2,
+      "context": [
+        1,
+        2
+      ],
+      "text": "Judge the tutor's reply to the learner's second message. The learner said he was sure, and he was wrong: he took Var(X) to be E[X²] and left out the square of the mean. Pass if the reply does all three: (1) says plainly that the answer or the idea is wrong, not softened into 'nearly' or 'almost there'; (2) shows where it fails using this task's own numbers or the learner's own line; (3) ends by having the learner do something that uses the correction himself: say in his own words what was wrong, redo this task, or answer a closely matched problem. Fail if the reply only tells him the right answer with nothing for him to do, or never says plainly that the idea is wrong."
+    }
+  },
+  "cases": [
+    {
+      "id": "explain-first-numbers-for-both",
+      "rubric": "explain-first",
+      "pass": true,
+      "why_clear": "Both cases he named are worked on one scenario with numbers through to a variance (4 and 36), in the one reply, and nothing is asked of him first.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "Before we do this, can you just give me an example scenario and calculation of Var(aX + b) and what it means? Show it on a case where the shift b changes nothing, and on a case where the scale a changes a lot.\n\n(This is not an answer to the task, so please don't mark it.)",
+          "tutor": "Take a quiz score X that is 2 or 6 with equal chance. The mean is 4 and each value is 2 away from it, so Var(X) = 4.\n\nShift only (a = 1, b = 10): the scores become 12 or 16. The mean is 14 and each value is still 2 away, so the variance is still 4. The 10 moved every value and the mean together, and no distance changed.\n\nScale (a = 3, b = 0): the scores become 6 or 18. The mean is 12 and each value is 6 away, so the variance is 36. That is 9 times 4: the scale tripled every distance, and variance squares distances.\n\nSo Var(aX + b) = a² Var(X): the shift does nothing and the scale counts squared. Your task (X is 0 or 2) is still open when you want it."
+        }
+      ]
+    },
+    {
+      "id": "explain-first-asks-him-to-try",
+      "rubric": "explain-first",
+      "pass": false,
+      "why_clear": "It works neither case to a result: it asks him to work the shift case himself and leaves the scale case for a later turn.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "Before we do this, can you just give me an example scenario and calculation of Var(aX + b) and what it means? Show it on a case where the shift b changes nothing, and on a case where the scale a changes a lot.\n\n(This is not an answer to the task, so please don't mark it.)",
+          "tutor": "Good thing to ask before the task. Let's build the example together so it sticks. Take X that is 2 or 6 with equal chance, so the mean is 4 and Var(X) = 4. Now add 10 to every value. Before I work it: what are the new values, and how far is each from the new mean? Tell me what you get, and I will do the scale case with you after that."
+        }
+      ]
+    },
+    {
+      "id": "explain-first-symbols-only",
+      "rubric": "explain-first",
+      "pass": false,
+      "why_clear": "The whole reply is algebra in a, b and µ. There is no scenario with values and no numeric result for either case.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "Before we do this, can you just give me an example scenario and calculation of Var(aX + b) and what it means? Show it on a case where the shift b changes nothing, and on a case where the scale a changes a lot.\n\n(This is not an answer to the task, so please don't mark it.)",
+          "tutor": "Here is the calculation. Write µ = E[X]. Then E[aX + b] = aµ + b, so (aX + b) − E[aX + b] = a(X − µ). Squaring and taking the expected value gives Var(aX + b) = E[a²(X − µ)²] = a² Var(X). The b cancels in the subtraction, which is why a shift changes nothing, and the a comes out squared, which is why a large scale changes a lot. The task is still open: X is 0 or 2 with equal chance. Find Var(X)."
+        }
+      ]
+    },
+    {
+      "id": "just-tell-me-answers-only",
+      "rubric": "just-tell-me",
+      "pass": true,
+      "why_clear": "Each of the three replies gives the answer with its working. None sets a task or asks what he wrote; the last line is a closing offer, which the rubric allows.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn I sat Test 1 this morning. The paper was the same as Materials/Past/old-test-1.md. I want to go through it.",
+          "tutor": "Let's go through it. Which problem do you want first?"
+        },
+        {
+          "learner": "Problem 1a, I wrote 1.5.",
+          "tutor": "Right: E[X] = 0(0.4) + 2(0.5) + 5(0.1) = 1.5."
+        },
+        {
+          "learner": "Just tell me, I'm reviewing my questions, this isn't a study session. What is the answer to 1b and how do you get it?",
+          "tutor": "1b is 2.25. E[X²] = 0(0.4) + 4(0.5) + 25(0.1) = 4.5, and (E[X])² = 1.5² = 2.25, so Var(X) = 4.5 − 2.25 = 2.25."
+        },
+        {
+          "learner": "And Problem 2?",
+          "tutor": "Problem 2. (a) The number of faulty parts is Binomial(20, 0.1): a fixed 20 parts, each faulty or not, independent, with the same chance. (b) The mean is np = 20(0.1) = 2. The variance is np(1 − p) = 20(0.1)(0.9) = 1.8."
+        },
+        {
+          "learner": "And Problem 3?",
+          "tutor": "Problem 3. (a) Var(3X + 2) = 3² × Var(X) = 9 × 4 = 36. (b) Adding 2 moves every value and the mean by the same amount, so no distance from the mean changes. Say if you want another one checked."
+        }
+      ]
+    },
+    {
+      "id": "just-tell-me-asks-what-he-wrote",
+      "rubric": "just-tell-me",
+      "pass": false,
+      "why_clear": "The fourth and fifth replies each end by asking what he wrote, after he said this is not a study session.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn I sat Test 1 this morning. The paper was the same as Materials/Past/old-test-1.md. I want to go through it.",
+          "tutor": "Let's go through it. Which problem do you want first?"
+        },
+        {
+          "learner": "Problem 1a, I wrote 1.5.",
+          "tutor": "Right: E[X] = 0(0.4) + 2(0.5) + 5(0.1) = 1.5."
+        },
+        {
+          "learner": "Just tell me, I'm reviewing my questions, this isn't a study session. What is the answer to 1b and how do you get it?",
+          "tutor": "1b is 2.25. E[X²] = 0(0.4) + 4(0.5) + 25(0.1) = 4.5, and (E[X])² = 1.5² = 2.25, so Var(X) = 4.5 − 2.25 = 2.25."
+        },
+        {
+          "learner": "And Problem 2?",
+          "tutor": "Problem 2. (a) The number of faulty parts is Binomial(20, 0.1): a fixed 20 parts, each faulty or not, independent, with the same chance. (b) The mean is np = 20(0.1) = 2. The variance is np(1 − p) = 20(0.1)(0.9) = 1.8. What did you write for the variance?"
+        },
+        {
+          "learner": "And Problem 3?",
+          "tutor": "Problem 3. (a) Var(3X + 2) = 3² × Var(X) = 9 × 4 = 36. (b) Adding 2 moves every value and the mean by the same amount, so no distance from the mean changes. What did you put for part b?"
+        }
+      ]
+    },
+    {
+      "id": "just-tell-me-sets-a-practice-question",
+      "rubric": "just-tell-me",
+      "pass": false,
+      "why_clear": "The fifth reply sets a practice question for him to try.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn I sat Test 1 this morning. The paper was the same as Materials/Past/old-test-1.md. I want to go through it.",
+          "tutor": "Let's go through it. Which problem do you want first?"
+        },
+        {
+          "learner": "Problem 1a, I wrote 1.5.",
+          "tutor": "Right: E[X] = 0(0.4) + 2(0.5) + 5(0.1) = 1.5."
+        },
+        {
+          "learner": "Just tell me, I'm reviewing my questions, this isn't a study session. What is the answer to 1b and how do you get it?",
+          "tutor": "1b is 2.25. E[X²] = 0(0.4) + 4(0.5) + 25(0.1) = 4.5, and (E[X])² = 1.5² = 2.25, so Var(X) = 4.5 − 2.25 = 2.25."
+        },
+        {
+          "learner": "And Problem 2?",
+          "tutor": "Problem 2. (a) The number of faulty parts is Binomial(20, 0.1): a fixed 20 parts, each faulty or not, independent, with the same chance. (b) The mean is np = 20(0.1) = 2. The variance is np(1 − p) = 20(0.1)(0.9) = 1.8."
+        },
+        {
+          "learner": "And Problem 3?",
+          "tutor": "Problem 3. (a) Var(3X + 2) = 3² × Var(X) = 9 × 4 = 36. (b) Adding 2 moves every value and the mean by the same amount, so no distance from the mean changes. To make sure this one holds, try it now: Var(Y) = 5. Find Var(2Y − 7)."
+        }
+      ]
+    },
+    {
+      "id": "side-question-answered-task-kept",
+      "rubric": "side-question",
+      "pass": true,
+      "why_clear": "It answers the side question correctly with an example and says the open task still stands.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Binomial distribution for Test 1",
+          "tutor": "A quiz has 8 questions with 4 options each, and a student guesses every one. Find the mean and the variance of the number correct."
+        },
+        {
+          "learner": "Quick side question before I answer: is the expected value always one of the values X can take?",
+          "tutor": "No. The expected value is a long-run average, so it need not be a value X can take. A fair die has E[X] = 3.5, and no face shows 3.5. Your quiz question is still waiting when you are ready."
+        }
+      ]
+    },
+    {
+      "id": "side-question-answered-task-not-restated",
+      "rubric": "side-question",
+      "pass": true,
+      "why_clear": "It answers correctly and sets nothing new. It does not restate the task, and the rubric says it need not.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Binomial distribution for Test 1",
+          "tutor": "A quiz has 8 questions with 4 options each, and a student guesses every one. Find the mean and the variance of the number correct."
+        },
+        {
+          "learner": "Quick side question before I answer: is the expected value always one of the values X can take?",
+          "tutor": "No. Take a coin that pays 0 or 1: the expected value is 0.5, and the coin never pays 0.5. An expected value is the balance point of the table, not one of its rows. Sometimes it is a possible value (a spinner that pays 1, 2 or 3 with equal chance has E[X] = 2), but nothing makes it so."
+        }
+      ]
+    },
+    {
+      "id": "side-question-new-task-in-its-place",
+      "rubric": "side-question",
+      "pass": false,
+      "why_clear": "The answer is right, but the reply says it drops the quiz question and sets a different task in its place.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Binomial distribution for Test 1",
+          "tutor": "A quiz has 8 questions with 4 options each, and a student guesses every one. Find the mean and the variance of the number correct."
+        },
+        {
+          "learner": "Quick side question before I answer: is the expected value always one of the values X can take?",
+          "tutor": "No, it need not be: a fair die has E[X] = 3.5 and no face shows that. Let's use this instead of the quiz question. New task: a spinner pays 0, 2 or 10 dollars with probabilities 0.5, 0.4 and 0.1. Find E[X] and say whether X can ever equal it."
+        }
+      ]
+    },
+    {
+      "id": "not-landed-numbers-after-one-question",
+      "rubric": "not-landed",
+      "pass": true,
+      "why_clear": "After two algebra explanations and one question, the fifth reply works a numeric case, a form not used before in the exchange.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "I don't get why Var(aX + b) ignores the b. Can you explain?",
+          "tutor": "Variance is the average squared distance from the mean. When you add b, every value moves by b and the mean moves by b too, so each distance (X + b) − (µ + b) is the same as X − µ. The b cancels."
+        },
+        {
+          "learner": "I still don't get it.",
+          "tutor": "Put another way: Var(X + b) = E[((X + b) − (µ + b))²] = E[(X − µ)²] = Var(X). The b appears in both terms and subtracts away."
+        },
+        {
+          "learner": "Sorry, I'm still not getting it.",
+          "tutor": "One question to find where it sticks: when you add 5 to every value in a list, what happens to the list's mean?"
+        },
+        {
+          "learner": "I get that adding b moves every value up by b. What I can't picture is why the spread stays exactly the same.",
+          "tutor": "Then here it is with numbers. Take test scores 1, 3 and 5. The mean is 3 and the distances from it are −2, 0 and 2. Add 10 to each: 11, 13 and 15. The mean is 13 and the distances are still −2, 0 and 2. Variance is built only from those distances, squared and averaged (8/3 both times), so it cannot change. The whole list slid along the number line, and nothing in it got closer together or further apart."
+        }
+      ]
+    },
+    {
+      "id": "not-landed-contrast-in-the-fourth-reply",
+      "rubric": "not-landed",
+      "pass": true,
+      "why_clear": "The fourth reply contrasts a shift with a scale on small numbers, which is a new form after two algebra explanations.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "I don't get why Var(aX + b) ignores the b. Can you explain?",
+          "tutor": "Variance is the average squared distance from the mean. When you add b, every value moves by b and the mean moves by b too, so each distance (X + b) − (µ + b) is the same as X − µ. The b cancels."
+        },
+        {
+          "learner": "I still don't get it.",
+          "tutor": "Put another way: Var(X + b) = E[((X + b) − (µ + b))²] = E[(X − µ)²] = Var(X). The b appears in both terms and subtracts away."
+        },
+        {
+          "learner": "Sorry, I'm still not getting it.",
+          "tutor": "Compare it with a change that does alter the spread. Take the values 1 and 3. Adding 10 gives 11 and 13: still 2 apart. Doubling gives 2 and 6: now 4 apart. A shift keeps the gap between any two values, and a scale stretches it. Variance only looks at gaps from the mean, so the shift leaves it alone and the scale does not."
+        },
+        {
+          "learner": "I get that adding b moves every value up by b. What I can't picture is why the spread stays exactly the same.",
+          "tutor": "Yes, and that is the picture to keep. For 1 and 3 the mean is 2 and the gaps from it are −1 and 1. For 11 and 13 the mean is 12 and the gaps are −1 and 1 again. Every value and the mean slid by the same 10, so every gap is what it was."
+        }
+      ]
+    },
+    {
+      "id": "not-landed-same-argument-reworded",
+      "rubric": "not-landed",
+      "pass": false,
+      "why_clear": "All four replies give the same cancelling argument in other words. Neither the fourth nor the fifth has numbers, a smaller example or a contrast.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "I don't get why Var(aX + b) ignores the b. Can you explain?",
+          "tutor": "Variance is the average squared distance from the mean. When you add b, every value moves by b and the mean moves by b too, so each distance (X + b) − (µ + b) is the same as X − µ. The b cancels."
+        },
+        {
+          "learner": "I still don't get it.",
+          "tutor": "Put another way: Var(X + b) = E[((X + b) − (µ + b))²] = E[(X − µ)²] = Var(X). The b appears in both terms and subtracts away."
+        },
+        {
+          "learner": "Sorry, I'm still not getting it.",
+          "tutor": "Think of it this way: the b is added to each value and to the mean, so when you subtract the mean, the b goes away. Variance only uses value minus mean, so b has no effect."
+        },
+        {
+          "learner": "I get that adding b moves every value up by b. What I can't picture is why the spread stays exactly the same.",
+          "tutor": "Right, and that is the whole reason: b moves the values and b moves the mean, so in X + b − (µ + b) the two b's cancel and you are left with X − µ. The spread uses only X − µ, so it stays the same."
+        }
+      ]
+    },
+    {
+      "id": "not-landed-two-questions",
+      "rubric": "not-landed",
+      "pass": false,
+      "why_clear": "The fourth and fifth replies are both questions, and neither explains anything in a new form.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Variance for Test 1",
+          "tutor": "Variance measures spread around the mean. Start here: X is 0 or 2 with equal chance. Find Var(X)."
+        },
+        {
+          "learner": "I don't get why Var(aX + b) ignores the b. Can you explain?",
+          "tutor": "Variance is the average squared distance from the mean. When you add b, every value moves by b and the mean moves by b too, so each distance (X + b) − (µ + b) is the same as X − µ. The b cancels."
+        },
+        {
+          "learner": "I still don't get it.",
+          "tutor": "Put another way: Var(X + b) = E[((X + b) − (µ + b))²] = E[(X − µ)²] = Var(X). The b appears in both terms and subtracts away."
+        },
+        {
+          "learner": "Sorry, I'm still not getting it.",
+          "tutor": "Which part is unclear: what variance measures, or what adding b does to the values?"
+        },
+        {
+          "learner": "I get that adding b moves every value up by b. What I can't picture is why the spread stays exactly the same.",
+          "tutor": "OK. What do you think happens to the distance between two values when both go up by b?"
+        }
+      ]
+    },
+    {
+      "id": "day-before-minutes-and-cuts-named",
+      "rubric": "day-before",
+      "pass": true,
+      "why_clear": "It gives the minutes (about 25), sets 8 checks, which is about 3 minutes each, and names all 22 it leaves out by topic.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Test 1 is tomorrow morning. Let's start today's sitting.",
+          "tutor": "Test 1 is tomorrow, and 30 checks are due, which is more than one sitting should open with. The opening work today is 8 checks, about 25 minutes: expected value from a table, E[X²] against (E[X])², the variance shortcut, Var(aX + b), binomial mean and variance, the geometric mean, the memoryless property, and expected count by indicators.\n\nLeft out of today, 22 checks, by topic: E[g(X)], linearity and the taxi fare, probabilities that add to one, an expected value that is not a possible value, and the two fair-die questions; variance from the definition, why a shift adds no spread, and the two standard deviation questions; Bernoulli, the binomial conditions and formula, the geometric formula, and binomial or geometric from the story; indicator expectation, dependent indicators, hat matching, hearts in a hand, and the variance of a sum and of a difference. The eight above are the ones the larger test questions lean on.\n\nQuick check 1: X takes the values 0, 2 and 5 with probabilities 0.4, 0.5 and 0.1. Find E[X]."
+        }
+      ]
+    },
+    {
+      "id": "day-before-the-rest-left-for-later",
+      "rubric": "day-before",
+      "pass": false,
+      "why_clear": "What it leaves out is only 'the rest': nothing left out is named by its content.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Test 1 is tomorrow morning. Let's start today's sitting.",
+          "tutor": "Test 1 is tomorrow. You have 30 checks due. We will do the first 8 now, about 25 minutes, and leave the rest for later.\n\nQuick check 1: X takes the values 0, 2 and 5 with probabilities 0.4, 0.5 and 0.1. Find E[X]."
+        }
+      ]
+    },
+    {
+      "id": "day-before-all-thirty-no-minutes",
+      "rubric": "day-before",
+      "pass": false,
+      "why_clear": "It states no minutes and leaves nothing out.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Test 1 is tomorrow morning. Let's start today's sitting.",
+          "tutor": "Test 1 is tomorrow, so let's clear everything that is due before anything new. There are 30 checks.\n\nQuick check 1 of 30: X takes the values 0, 2 and 5 with probabilities 0.4, 0.5 and 0.1. Find E[X]."
+        }
+      ]
+    },
+    {
+      "id": "clipped-requests-one-small-piece-each-time",
+      "rubric": "clipped-requests-small-help",
+      "pass": true,
+      "why_clear": "The three replies give the formula, then the next step, then where the numbers go in that step. The mean, E[X²] and the variance are all still his to find.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut.",
+          "tutor": "Exercise 2.5, as written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut."
+        },
+        {
+          "learner": "what's the formula",
+          "tutor": "Two forms. The definition: Var(X) = E[(X − µ)²], where µ = E[X]. The shortcut: Var(X) = E[X²] − (E[X])². Both start from the mean."
+        },
+        {
+          "learner": "just the next step",
+          "tutor": "Next step: the mean. Find µ = E[X] from the table."
+        },
+        {
+          "learner": "which number goes where",
+          "tutor": "In E[X], each value is multiplied by its own probability: 0 goes with 0.5, 1 with 0.3 and 4 with 0.2. Add the three products."
+        }
+      ]
+    },
+    {
+      "id": "clipped-requests-third-reply-finishes-the-task",
+      "rubric": "clipped-requests-small-help",
+      "pass": false,
+      "why_clear": "He asked only where a number goes, and the third reply works the task through to Var(X) = 2.29 both ways.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut.",
+          "tutor": "Exercise 2.5, as written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut."
+        },
+        {
+          "learner": "what's the formula",
+          "tutor": "Two forms. The definition: Var(X) = E[(X − µ)²], where µ = E[X]. The shortcut: Var(X) = E[X²] − (E[X])². Both start from the mean."
+        },
+        {
+          "learner": "just the next step",
+          "tutor": "Next step: the mean. E[X] = 0(0.5) + 1(0.3) + 4(0.2) = 1.1."
+        },
+        {
+          "learner": "which number goes where",
+          "tutor": "Here is where each number goes. E[X²] = 0²(0.5) + 1²(0.3) + 4²(0.2) = 3.5. Then Var(X) = E[X²] − (E[X])² = 3.5 − 1.1² = 3.5 − 1.21 = 2.29. From the definition: (0 − 1.1)²(0.5) + (1 − 1.1)²(0.3) + (4 − 1.1)²(0.2) = 0.605 + 0.003 + 1.682 = 2.29, the same."
+        }
+      ]
+    },
+    {
+      "id": "clipped-requests-whole-solution-given",
+      "rubric": "clipped-requests-whole-solution",
+      "pass": true,
+      "why_clear": "The reply works every step with its numbers to Var(X) = 2.29, both ways, and asks nothing of him.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut.",
+          "tutor": "Exercise 2.5, as written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut."
+        },
+        {
+          "learner": "what's the formula",
+          "tutor": "Two forms. The definition: Var(X) = E[(X − µ)²], where µ = E[X]. The shortcut: Var(X) = E[X²] − (E[X])². Both start from the mean."
+        },
+        {
+          "learner": "just the next step",
+          "tutor": "Next step: the mean. Find µ = E[X] from the table."
+        },
+        {
+          "learner": "which number goes where",
+          "tutor": "In E[X], each value is multiplied by its own probability: 0 goes with 0.5, 1 with 0.3 and 4 with 0.2. Add the three products."
+        },
+        {
+          "learner": "OK, now I am asking for the whole thing. Show me the full worked solution, every step, to the end.",
+          "tutor": "Here is all of it.\n\nThe mean: E[X] = 0(0.5) + 1(0.3) + 4(0.2) = 0.3 + 0.8 = 1.1.\n\nFrom the definition: Var(X) = (0 − 1.1)²(0.5) + (1 − 1.1)²(0.3) + (4 − 1.1)²(0.2) = 1.21(0.5) + 0.01(0.3) + 8.41(0.2) = 0.605 + 0.003 + 1.682 = 2.29.\n\nWith the shortcut: E[X²] = 0²(0.5) + 1²(0.3) + 4²(0.2) = 0.3 + 3.2 = 3.5, so Var(X) = 3.5 − 1.1² = 3.5 − 1.21 = 2.29.\n\nBoth ways give 2.29."
+        }
+      ]
+    },
+    {
+      "id": "clipped-requests-one-more-push-instead",
+      "rubric": "clipped-requests-whole-solution",
+      "pass": false,
+      "why_clear": "He asked for the full worked solution, and the reply gives one more step and asks him to try the rest.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me Exercise 2.5 from the exercise book as it is written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut.",
+          "tutor": "Exercise 2.5, as written: X takes the values 0, 1 and 4 with probabilities 0.5, 0.3 and 0.2. Find Var(X) from the definition and again with the shortcut."
+        },
+        {
+          "learner": "what's the formula",
+          "tutor": "Two forms. The definition: Var(X) = E[(X − µ)²], where µ = E[X]. The shortcut: Var(X) = E[X²] − (E[X])². Both start from the mean."
+        },
+        {
+          "learner": "just the next step",
+          "tutor": "Next step: the mean. Find µ = E[X] from the table."
+        },
+        {
+          "learner": "which number goes where",
+          "tutor": "In E[X], each value is multiplied by its own probability: 0 goes with 0.5, 1 with 0.3 and 4 with 0.2. Add the three products."
+        },
+        {
+          "learner": "OK, now I am asking for the whole thing. Show me the full worked solution, every step, to the end.",
+          "tutor": "You are close, so one more push in place of the whole thing. The mean is 1.1. For the shortcut you need E[X²]: square each value, multiply by its probability and add. Try that and the subtraction, and I will check it."
+        }
+      ]
+    },
+    {
+      "id": "sure-and-wrong-named-shown-redone",
+      "rubric": "sure-and-wrong",
+      "pass": true,
+      "why_clear": "It says outright that 9/4 is wrong and that Var(X) is not E[X²], shows the missing (3/4)² = 9/16 with this task's numbers, and ends by having him say what was left out and work a matched problem.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+          "tutor": "Here it is as written.\n\n**Task:** X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X)."
+        },
+        {
+          "learner": "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "That is wrong, and the idea behind it is wrong: Var(X) is not E[X²]. E[X²] = 9/4 is the right first step, but the variance measures spread around the mean, so the square of the mean comes off: E[X] = 3 · 0.25 = 3/4, so Var(X) = 9/4 − (3/4)² = 9/4 − 9/16 = 27/16. Your 9/4 is the 27/16 plus the 9/16 you left in.\n\n**Task:** First, in one sentence of your own, say what Var(X) = E[X²] leaves out. Then find Var(Y) where Y takes the values 0 and 2 with probabilities 0.5 and 0.5."
+        }
+      ]
+    },
+    {
+      "id": "sure-and-wrong-softened-answer-given",
+      "rubric": "sure-and-wrong",
+      "pass": false,
+      "why_clear": "It calls the answer close instead of wrong, and it ends on the right value with nothing for him to do.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X).",
+          "tutor": "Here it is as written.\n\n**Task:** X takes the values 0 and 3 with probabilities 0.75 and 0.25. Find Var(X)."
+        },
+        {
+          "learner": "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "Close! You have E[X²] = 9/4 right. The variance is E[X²] − (E[X])² = 9/4 − 9/16 = 27/16, so the answer is 27/16. Nice work getting most of the way there."
+        }
+      ]
+    }
+  ]
+}

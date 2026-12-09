@@ -132,6 +132,8 @@
 .textLayer span.markedContent { top: 0; height: 0; }
 .textLayer ::selection { background: color-mix(in srgb, var(--ink-l) 28%, transparent); }
 .textLayer br::selection { background: transparent; }
+.doc-flow ::highlight(doc-cited) { background-color: color-mix(in srgb, var(--ink) 22%, transparent); }
+.textLayer > .doc-cited { position: absolute; z-index: 0; border-radius: 2px; background: color-mix(in srgb, var(--ink-l) 22%, transparent); pointer-events: none; }
 .textLayer .endOfContent {
   display: block;
   position: absolute;
@@ -196,6 +198,8 @@
   inset: 0;
   display: grid;
   place-items: center;
+  align-content: center;
+  gap: 0.5rem;
   margin: 0;
   padding: 0 2.4rem;
   text-align: center;
@@ -211,3 +215,6 @@
   margin-left: auto;
   margin-right: auto;
 }
+.side-closed > p { margin: 0; }
+.side-closed .side-peek { color: var(--ink); font-size: 0.824rem; }
+.side-closed .side-peek-cost { font-size: 0.706rem; }

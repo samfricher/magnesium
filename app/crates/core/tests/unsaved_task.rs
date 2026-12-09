@@ -3,14 +3,14 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mg_core::agent::{AgentEvent, Intent};
 use mg_core::claude::ClaudeCode;
-use mg_core::{runtime, Manager, Store};
-use serde_json::{json, Value};
+use mg_core::{Manager, Store, runtime};
+use serde_json::{Value, json};
 
 fn executable(path: &Path, script: &str) {
     fs::write(path, script).unwrap();
@@ -85,7 +85,7 @@ fn a_task_the_record_does_not_name_may_still_be_found_by_its_bold_word() {
         &runtime_program,
         "#!/bin/sh\ncase \"$1\" in\n  lesson) cat lesson.json 2>/dev/null || echo '{\"lesson\": null}' ;;\n  attempts) echo '{\"attempts\": []}' ;;\n  *) exit 2 ;;\nesac\n",
     );
-    std::env::set_var(runtime::PROGRAM_ENV, &runtime_program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &runtime_program) };
     let agent = dir.path().join("claude");
     executable(
         &agent,

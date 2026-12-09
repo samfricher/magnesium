@@ -16,6 +16,7 @@ use super::manifest::{
     ManifestError, SourceCandidate, extract_source_with_cancellation, load_or_start_reconciliation,
     manifest_coverage, pending_source_paths, source_status_and_size,
 };
+use super::watch::Watching;
 use super::{
     DiscoveryDisposition, DiscoveryEntry, ExclusionReason, classify_file,
     classify_sensitive_directory, display_relative, excluded_source_boundary,
@@ -291,10 +292,12 @@ pub(crate) fn coordinate_source_query_with_allowlist_and_cancellation(
         likely_paths,
         budget,
         allowed_source_paths,
+        false,
         cancellation,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn coordinate_source_query_with_policy(
     workspace_root: &Path,
     index_path: &Path,
@@ -302,6 +305,7 @@ fn coordinate_source_query_with_policy(
     likely_paths: &[PathBuf],
     budget: CoordinatorBudget,
     allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    watched: bool,
     cancellation: &OperationCancellation,
 ) -> Result<CoordinatorReport, ManifestError> {
     if budget.max_metadata_entries == 0 {
@@ -356,6 +360,7 @@ fn coordinate_source_query_with_policy(
             query_scope,
             likely_paths,
             allowed_source_paths,
+            watched,
             &rules,
             &initial_json,
             attempt,
@@ -389,6 +394,28 @@ pub(crate) fn prepare_source_query_with_allowlist_and_cancellation(
         likely_paths,
         budget,
         allowed_source_paths,
+        false,
+        cancellation,
+    )
+}
+
+pub(crate) fn prepare_search_query(
+    workspace_root: &Path,
+    index_path: &Path,
+    query_scope: &Path,
+    likely_paths: &[PathBuf],
+    budget: CoordinatorBudget,
+    allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    cancellation: &OperationCancellation,
+) -> Result<PreparedSourceQuery, ManifestError> {
+    prepare_source_query_with_policy(
+        workspace_root,
+        index_path,
+        query_scope,
+        likely_paths,
+        budget,
+        allowed_source_paths,
+        true,
         cancellation,
     )
 }
@@ -397,6 +424,7 @@ pub(crate) fn prepare_explicit_source_query(
     workspace_root: &Path,
     index_path: &Path,
     relative: &Path,
+    budget: CoordinatorBudget,
     cancellation: &OperationCancellation,
 ) -> Result<PreparedSourceQuery, ManifestError> {
     let selected = BTreeSet::from([relative.to_path_buf()]);
@@ -407,13 +435,15 @@ pub(crate) fn prepare_explicit_source_query(
         &[],
         CoordinatorBudget {
             max_on_demand: 1,
-            ..CoordinatorBudget::default()
+            ..budget
         },
         Some(&selected),
+        true,
         cancellation,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_source_query_with_policy(
     workspace_root: &Path,
     index_path: &Path,
@@ -421,7 +451,33 @@ fn prepare_source_query_with_policy(
     likely_paths: &[PathBuf],
     budget: CoordinatorBudget,
     allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    trust_watcher: bool,
     cancellation: &OperationCancellation,
+) -> Result<PreparedSourceQuery, ManifestError> {
+    prepare_source_query_reading_with(
+        workspace_root,
+        index_path,
+        query_scope,
+        likely_paths,
+        budget,
+        allowed_source_paths,
+        trust_watcher,
+        cancellation,
+        |root, index, relative, token| extract_for_search(root, index, relative, token).map(drop),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_source_query_reading_with(
+    workspace_root: &Path,
+    index_path: &Path,
+    query_scope: &Path,
+    likely_paths: &[PathBuf],
+    budget: CoordinatorBudget,
+    allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    trust_watcher: bool,
+    cancellation: &OperationCancellation,
+    extract: impl Fn(&Path, &Path, &Path, &OperationCancellation) -> Result<(), ManifestError>,
 ) -> Result<PreparedSourceQuery, ManifestError> {
     let deadline = Instant::now() + budget.max_duration;
     let extraction_cutoff = deadline - budget.max_duration / 2;
@@ -430,44 +486,65 @@ fn prepare_source_query_with_policy(
     } else {
         cancellation.with_earlier_deadline(deadline)
     };
-    let report = match coordinate_source_query_with_policy(
-        workspace_root,
-        index_path,
-        query_scope,
-        likely_paths,
-        budget,
-        allowed_source_paths,
-        &preparation_cancellation,
-    ) {
-        Ok(report) => report,
-        Err(ManifestError::Cancelled)
-            if Instant::now() >= deadline && !cancellation.is_cancelled() =>
-        {
-            return deferred_budget_preparation(index_path);
-        }
-        Err(error) => return Err(error),
+    let watched = if trust_watcher {
+        watched_generation(workspace_root, index_path, budget.max_duration / 2)?
+    } else {
+        None
+    };
+    let mut report = match watched {
+        Some((generation, Watching::CaughtUp)) if allowed_source_paths.is_none() => Prepared {
+            generation,
+            reconciliation: ReconciliationOutcome::Reconciled,
+            on_demand_used: 0,
+            indexed_on_demand: 0,
+        },
+        _ => match coordinate_source_query_with_policy(
+            workspace_root,
+            index_path,
+            query_scope,
+            likely_paths,
+            budget,
+            allowed_source_paths,
+            watched.is_some(),
+            &preparation_cancellation,
+        ) {
+            Ok(report) => Prepared {
+                generation: report.generation,
+                reconciliation: report.reconciliation,
+                on_demand_used: report.metrics.on_demand_used,
+                indexed_on_demand: report.metrics.indexed_on_demand,
+            },
+            Err(ManifestError::Cancelled)
+                if Instant::now() >= deadline && !cancellation.is_cancelled() =>
+            {
+                return deferred_budget_preparation(index_path);
+            }
+            Err(error) => return Err(error),
+        },
     };
     let mut fallback_count = 0;
     if !budget.max_duration.is_zero()
         && !report.reconciliation.deferred()
         && allowed_source_paths.is_none()
     {
-        let remaining = budget
-            .max_on_demand
-            .saturating_sub(report.metrics.on_demand_used);
+        let remaining = budget.max_on_demand.saturating_sub(report.on_demand_used);
         let mut pending = Vec::new();
-        for relative in pending_source_paths(index_path, query_scope, remaining)? {
+        for relative in pending_source_paths(index_path, query_scope, likely_paths, remaining)? {
             if !super::source_relative_path_is_excluded(workspace_root, &relative)? {
                 pending.push(relative);
             }
         }
-        let already_used = report.metrics.on_demand_used;
+        let already_used = report.on_demand_used;
+        let mut still_waiting = false;
         let (used, outcome) = run_fallback_extractions(
             &pending,
             &preparation_cancellation,
             |used| may_start_on_demand(already_used + used, extraction_cutoff),
             |relative, token| {
-                extract_for_search(workspace_root, index_path, relative, token).map(|_| ())
+                extract(workspace_root, index_path, relative, token)?;
+                still_waiting |= source_status_and_size(index_path, relative)?
+                    .is_some_and(|(status, _)| status == "pending");
+                Ok(())
             },
         );
         fallback_count = used;
@@ -479,21 +556,121 @@ fn prepare_source_query_with_policy(
             }
             other => other?,
         }
+        if still_waiting {
+            report.reconciliation = ReconciliationOutcome::DeferredConcurrentUpdate;
+        }
     }
     let coverage = if report.reconciliation.deferred() {
         index_coverage(index_path, 0, true)?
     } else {
-        index_coverage(
-            index_path,
-            report.metrics.indexed_on_demand + fallback_count,
-            false,
-        )?
+        index_coverage(index_path, report.indexed_on_demand + fallback_count, false)?
     };
     Ok(PreparedSourceQuery {
         generation: report.generation,
         reconciliation: report.reconciliation,
         coverage,
     })
+}
+
+struct Prepared {
+    generation: i64,
+    reconciliation: ReconciliationOutcome,
+    on_demand_used: usize,
+    indexed_on_demand: usize,
+}
+
+fn watched_generation(
+    workspace_root: &Path,
+    index_path: &Path,
+    patience: Duration,
+) -> Result<Option<(i64, Watching)>, ManifestError> {
+    let watching = super::watch::watching(workspace_root, patience);
+    if watching == Watching::Absent {
+        return Ok(None);
+    }
+    let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {
+        action: "resolve coordinator workspace",
+        path: workspace_root.to_path_buf(),
+        source,
+    })?;
+    reject_symlinked_control(&workspace_root)?;
+    Ok(super::manifest::current_generation(index_path)
+        .ok()
+        .filter(|generation| *generation >= 1)
+        .map(|generation| (generation, watching)))
+}
+
+pub(crate) fn apply_changed_paths(
+    workspace_root: &Path,
+    index_path: &Path,
+    changed: &[(PathBuf, bool)],
+    cancellation: &OperationCancellation,
+) -> Result<bool, ManifestError> {
+    let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {
+        action: "resolve coordinator workspace",
+        path: workspace_root.to_path_buf(),
+        source,
+    })?;
+    reject_symlinked_control(&workspace_root)?;
+    let rules = read_magnesiumignore(&workspace_root)?;
+    let mut entries = Vec::new();
+    let mut sources = Vec::new();
+    let mut reshaped = Vec::new();
+    let mut rescan = false;
+    for (relative, structural) in changed {
+        cancellation.check()?;
+        if validate_relative(relative).is_err() {
+            continue;
+        }
+        let classified = match classify_scoped_path(&workspace_root, relative, &rules) {
+            Err(ManifestError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Some(ClassifiedPath::Entry(excluded(
+                    relative,
+                    None,
+                    ExclusionReason::Unreadable(io::ErrorKind::NotFound),
+                )))
+            }
+            result => result?,
+        };
+        match classified {
+            Some(ClassifiedPath::Directory) => rescan |= *structural,
+            Some(ClassifiedPath::Entry(entry)) => {
+                if *structural {
+                    reshaped.push((relative.clone(), false));
+                }
+                if matches!(entry.disposition, DiscoveryDisposition::Source(_)) {
+                    sources.push(entry.relative_path.clone());
+                }
+                entries.push(entry);
+            }
+            None => reshaped.push((relative.clone(), true)),
+        }
+    }
+    if !rescan && !reshaped.is_empty() {
+        rescan = super::manifest::status::present_source_within(index_path, &reshaped)?;
+    }
+    if !entries.is_empty() {
+        super::manifest::reconcile::reconcile_changed(
+            &workspace_root,
+            index_path,
+            entries,
+            cancellation,
+        )?;
+    }
+    for relative in sources {
+        cancellation.check()?;
+        if source_status_and_size(index_path, &relative)?
+            .is_none_or(|(status, _)| status != "pending")
+        {
+            continue;
+        }
+        match extract_for_search(&workspace_root, index_path, &relative, cancellation) {
+            Err(error @ ManifestError::Sqlite { .. }) => return Err(error),
+            Err(error) if cancellation.is_cancelled() => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(rescan)
 }
 
 fn deferred_budget_preparation(index_path: &Path) -> Result<PreparedSourceQuery, ManifestError> {
@@ -549,18 +726,33 @@ fn coordinate_one_pass(
     query_scope: &Path,
     likely_paths: &[PathBuf],
     allowed_source_paths: Option<&BTreeSet<PathBuf>>,
+    watched: bool,
     rules: &[super::IgnoreRule],
     initial_json: &str,
     attempt: usize,
     run: &mut RunBudget<'_>,
 ) -> Result<CoordinatorReport, ManifestError> {
     let cancellation = run.cancellation;
-    let state = load_or_start_reconciliation(index_path, initial_json, cancellation)?;
-    let mut cursor: ScanCursor = serde_json::from_str(&state.cursor_json).map_err(|error| {
-        ManifestError::Invalid(format!(
-            "invalid persisted source reconciliation cursor: {error}"
-        ))
-    })?;
+    let state = if watched {
+        None
+    } else {
+        Some(load_or_start_reconciliation(
+            index_path,
+            initial_json,
+            cancellation,
+        )?)
+    };
+    let mut cursor = match &state {
+        Some(state) => serde_json::from_str(&state.cursor_json).map_err(|error| {
+            ManifestError::Invalid(format!(
+                "invalid persisted source reconciliation cursor: {error}"
+            ))
+        })?,
+        None => ScanCursor {
+            version: INITIAL_CURSOR_VERSION,
+            directories: Vec::new(),
+        },
+    };
     if cursor.version != INITIAL_CURSOR_VERSION {
         return Err(ManifestError::Invalid(format!(
             "unsupported source reconciliation cursor version {}",
@@ -743,30 +935,38 @@ fn coordinate_one_pass(
             .extend(discovered_directories.into_iter().rev());
     }
 
-    let next_cursor_json = if preserve_cursor {
-        Some(state.cursor_json.clone())
-    } else if cursor.directories.is_empty() {
+    let next_cursor_json = if preserve_cursor || cursor.directories.is_empty() {
         None
     } else {
         Some(serde_json::to_string(&cursor).map_err(|error| {
             ManifestError::Invalid(format!("cannot serialize scan cursor: {error}"))
         })?)
     };
-    let manifest_report = super::manifest::reconcile::reconcile_batch_with_policy(
-        workspace_root,
-        index_path,
-        std::mem::take(&mut batch.entries),
-        &state,
-        if preserve_cursor {
-            super::manifest::reconcile::ReconciliationAdvance::PreserveSelected
-        } else {
-            match next_cursor_json.as_deref() {
-                Some(cursor) => super::manifest::reconcile::ReconciliationAdvance::Cursor(cursor),
-                None => super::manifest::reconcile::ReconciliationAdvance::CompleteScan,
-            }
-        },
-        cancellation,
-    )?;
+    let manifest_report = match &state {
+        Some(state) => super::manifest::reconcile::reconcile_batch_with_policy(
+            workspace_root,
+            index_path,
+            std::mem::take(&mut batch.entries),
+            state,
+            if preserve_cursor {
+                super::manifest::reconcile::ReconciliationAdvance::PreserveSelected
+            } else {
+                match next_cursor_json.as_deref() {
+                    Some(cursor) => {
+                        super::manifest::reconcile::ReconciliationAdvance::Cursor(cursor)
+                    }
+                    None => super::manifest::reconcile::ReconciliationAdvance::CompleteScan,
+                }
+            },
+            cancellation,
+        )?,
+        None => super::manifest::reconcile::reconcile_selected(
+            workspace_root,
+            index_path,
+            std::mem::take(&mut batch.entries),
+            cancellation,
+        )?,
+    };
 
     let mut candidates = Vec::new();
     let mut indexed_on_demand = 0;
@@ -783,6 +983,7 @@ fn coordinate_one_pass(
         }
         extraction_paths.push(relative);
     }
+    let mut reconciliation = ReconciliationOutcome::Reconciled;
     for relative in extraction_paths {
         if !run.may_start_on_demand() {
             break;
@@ -803,7 +1004,22 @@ fn coordinate_one_pass(
             extraction_bytes = extraction_bytes.saturating_add(size);
         }
         let extracted = if allowed_source_paths.is_some() {
-            extract_source_with_cancellation(workspace_root, index_path, &relative, cancellation)
+            match extract_source_with_cancellation(
+                workspace_root,
+                index_path,
+                &relative,
+                cancellation,
+            ) {
+                Err(ManifestError::SourceSuperseded) => {
+                    if source_status_and_size(index_path, &relative)?
+                        .is_some_and(|(status, _)| matches!(status.as_str(), "pending" | "failed"))
+                    {
+                        reconciliation = ReconciliationOutcome::DeferredConcurrentUpdate;
+                    }
+                    Ok(Vec::new())
+                }
+                extracted => extracted,
+            }
         } else {
             extract_for_search(workspace_root, index_path, &relative, cancellation)
         };
@@ -817,7 +1033,7 @@ fn coordinate_one_pass(
     let _ = &candidates;
     Ok(CoordinatorReport {
         generation: manifest_report.generation,
-        reconciliation: ReconciliationOutcome::Reconciled,
+        reconciliation,
         #[cfg(test)]
         coverage,
         #[cfg(test)]
@@ -1126,12 +1342,8 @@ fn classify_path(
             Some(ExclusionReason::Sensitive(class))
         } else if is_excluded_directory(name) {
             Some(ExclusionReason::BuiltIn)
-        } else if let Some(reason) =
-            excluded_source_boundary(&path).map_err(|source| ManifestError::Io {
-                action: "inspect excluded source boundary",
-                path: path.clone(),
-                source,
-            })?
+        } else if let Some(reason) = excluded_source_boundary(&path)
+            .unwrap_or_else(|error| Some(ExclusionReason::Unreadable(error.kind())))
         {
             Some(reason)
         } else if rules_exclude(rules, relative, true) {

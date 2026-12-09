@@ -67,6 +67,11 @@ pub enum AgentEvent {
         posed: bool,
         #[serde(default)]
         fallback: bool,
+        #[serde(default)]
+        check: bool,
+    },
+    AnswersOnly {
+        on: bool,
     },
     Closing {
         lines: Vec<String>,
@@ -75,9 +80,6 @@ pub enum AgentEvent {
         n: usize,
         of: usize,
         name: String,
-    },
-    RouteRead {
-        steps: Option<Vec<crate::runtime::Step>>,
     },
     QueuedDropped {
         count: u64,
@@ -94,6 +96,93 @@ pub enum AgentEvent {
 pub enum Intent {
     Talk,
     Answer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sureness {
+    Sure,
+    Unsure,
+    Guess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceSeen {
+    Closed,
+    Open,
+    Peeked,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Sureness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSeen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
+}
+
+const EXPR_LIMIT: usize = 400;
+
+pub const WINDOW_SAYS: &str = "(Study window)";
+
+impl Signals {
+    pub fn check(&self) -> AgentResult<()> {
+        if let Some(expr) = &self.expr
+            && (expr.trim().is_empty()
+                || expr.len() > EXPR_LIMIT
+                || expr.contains(char::is_control))
+        {
+            return Err(AgentError(
+                "That expression cannot go with the answer: it is not one short line.".into(),
+            ));
+        }
+        match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
+            None => Ok(()),
+            Some(Some((answer, item)))
+                if !answer.trim().is_empty()
+                    && !item.trim().is_empty()
+                    && !answer.contains(char::is_control)
+                    && !item.contains(char::is_control) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(AgentError(
+                "That mark cannot be disputed: it has no id.".into(),
+            )),
+        }
+    }
+
+    pub fn after(&self, words: &str) -> String {
+        let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
+        if let Some(sure) = self.confidence {
+            sent.push_str(match sure {
+                Sureness::Sure => "\nConfidence: sure",
+                Sureness::Unsure => "\nConfidence: unsure",
+                Sureness::Guess => "\nConfidence: guess",
+            });
+        }
+        if let Some(seen) = self.source {
+            sent.push_str(match seen {
+                SourceSeen::Closed => "\nSource: closed",
+                SourceSeen::Open => "\nSource: open",
+                SourceSeen::Peeked => "\nSource: peeked",
+            });
+        }
+        if let Some(mark) = &self.dispute {
+            sent.push_str("\nMark disputed: ");
+            sent.push_str(mark.trim());
+        }
+        if let Some(expr) = &self.expr {
+            sent.push_str("\nExpression: ");
+            sent.push_str(expr.trim());
+        }
+        sent
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

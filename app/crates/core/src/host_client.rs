@@ -1,13 +1,13 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::paths;
+use crate::runtime;
 
 const PROTOCOL: &str = "2";
 const HOST_KIND: &str = "claude";
@@ -16,6 +16,7 @@ const HOOK_LIMIT: Duration = Duration::from_secs(5);
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 pub const CALL_LIMIT_ENV: &str = "MAGNESIUM_APP_RUNTIME_CALL_MS";
 const CHECKS_ENV: &str = "MAGNESIUM_SITTING_CHECKS";
+const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
 const UNKNOWN: &str = "unknown outcome: ";
 
 pub fn unknown(error: &str) -> bool {
@@ -37,6 +38,7 @@ pub struct HostClient {
     version: String,
     server: Mutex<Option<Server>>,
     sitting_ended: std::sync::atomic::AtomicBool,
+    window: bool,
 }
 
 struct Server {
@@ -63,6 +65,20 @@ impl HostClient {
             version,
             server: Mutex::new(None),
             sitting_ended: std::sync::atomic::AtomicBool::new(false),
+            window: true,
+        }
+    }
+
+    pub fn in_a_terminal(mut self) -> Self {
+        self.window = false;
+        self
+    }
+
+    fn surface(&self, command: &mut std::process::Command) {
+        if self.window {
+            command.env(crate::claude::SURFACE_ENV, crate::claude::SURFACE);
+        } else {
+            command.env_remove(crate::claude::SURFACE_ENV);
         }
     }
 
@@ -90,10 +106,12 @@ impl HostClient {
         if let (Some(payload), Some(fields)) = (payload.as_object_mut(), fields.as_object()) {
             payload.extend(fields.clone());
         }
-        let mut command = paths::light_command(&self.program);
+        let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env_remove(SESSION_ENV)
+            .env(FACTS_ENV, "1")
             .args(["_internal", "hook", event])
             .args(self.flags())
             .stdin(Stdio::piped())
@@ -140,7 +158,8 @@ impl HostClient {
     }
 
     fn start_server(&self) -> Result<Server, String> {
-        let mut command = paths::light_command(&self.program);
+        let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env(SESSION_ENV, &self.session)
@@ -209,7 +228,17 @@ impl HostClient {
                 break;
             }
             if guard.is_none() {
-                *guard = Some(self.start_server()?);
+                match self.start_server() {
+                    Ok(server) => *guard = Some(server),
+                    Err(error) => {
+                        return Err(match last {
+                            Some(last) if unknown(&last) => {
+                                format!("{last}; the tool server did not start again: {error}")
+                            }
+                            _ => error,
+                        });
+                    }
+                }
             }
             let server = guard.as_mut().expect("started above");
             match server.request(
@@ -369,7 +398,7 @@ mod tests {
         let inactive = "learner-model/v2 native_capture.ticket=f4acccbef9d1724a; start/resume:exact text; compaction:context.prepare; unbound:0.";
         assert_eq!(ticket(inactive).as_deref(), Some("f4acccbef9d1724a"));
         assert_eq!(current_event(inactive), None);
-        let active = "Magnesium learner-model/v2; generation 0; pending 1; unbound 0; learning true; recording true; current event e-36c4b639. Read context.prepare. Sitting quick checks: due 2, posed 0.";
+        let active = "Magnesium learner-model/v2; generation 0; pending 1; unbound 0; learning true; current event e-36c4b639. Read context.prepare. Sitting quick checks: due 2, posed 0.";
         assert_eq!(current_event(active).as_deref(), Some("e-36c4b639"));
         assert_eq!(ticket(active), None);
         assert_eq!(

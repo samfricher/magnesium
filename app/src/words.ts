@@ -49,7 +49,8 @@ export function markWords(mark: Mark): string {
   }
 }
 
-const PASS_WORDS = ["First", "Second", "Third"];
+const ORDINALS = ["First", "Second", "Third"];
+const COUNTS: Record<number, string> = { 2: "two", 3: "three" };
 
 const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
@@ -58,29 +59,40 @@ export function fromToday(day: string, now = new Date()): "past" | "tomorrow" | 
   return day === isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)) ? "tomorrow" : "later";
 }
 
-function passStep(mark: Mark): { said: string; next: string | null } | null {
-  const said = mark.mark === "right" && mark.help === "none" && mark.pass ? PASS_WORDS[mark.pass - 1] : undefined;
-  if (!said) return null;
-  return { said, next: mark.pass && mark.pass < 3 && mark.next_day ? PASS_WORDS[mark.pass].toLowerCase() : null };
+export function passDay(mark: Mark): number | null {
+  return mark.mark === "right" && mark.help === "none" && mark.pass && mark.pass >= 1 ? mark.pass : null;
+}
+
+export function passDaysNeeded(mark: Mark): number {
+  return mark.needed === 2 || mark.needed === 3 ? mark.needed : 3;
+}
+
+function dayWords(mark: Mark, pass: number): string {
+  if (mark.settled) return "Settled.";
+  const needed = passDaysNeeded(mark);
+  return pass <= needed ? `${ORDINALS[pass - 1]} of ${COUNTS[needed]} days.` : `Pass day ${pass}.`;
 }
 
 export function passWords(mark: Mark, now = new Date()): string | null {
-  const step = passStep(mark);
-  if (!step) return null;
-  if (!step.next || !mark.next_day) return `${step.said} of three days.`;
+  const pass = passDay(mark);
+  if (pass === null) return slipWords(mark) ?? peekWords(mark);
+  if (!mark.next_day) return dayWords(mark, pass);
   const from = fromToday(mark.next_day, now);
   const when = from === "past" ? "today" : from === "tomorrow" ? "from tomorrow" : `from ${shortDay(mark.next_day)}`;
-  return `The ${step.next} day can count ${when}.`;
+  return `${mark.settled ? "Settled. " : ""}The next check can count ${when}${mark.new_setting ? ", on a problem you have not seen" : ""}.`;
 }
 
 export function passDaySpoken(mark: Mark): string | null {
-  const step = passStep(mark);
-  return step && step.next && mark.next_day ? `${step.said} of three days.` : null;
+  const pass = passDay(mark);
+  return pass !== null && mark.next_day && !mark.settled ? dayWords(mark, pass) : null;
 }
 
-export function passDay(mark: Mark): number | null {
-  if (!passStep(mark)) return null;
-  return mark.pass && mark.pass >= 1 && mark.pass <= 3 ? mark.pass : null;
+function slipWords(mark: Mark): string | null {
+  return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip: the days you have earned stand." : null;
+}
+
+function peekWords(mark: Mark): string | null {
+  return mark.source === "peeked" && mark.mark === "right" && mark.help === "none" && !mark.paper ? "You looked back, so this counts as practice, not a pass." : null;
 }
 
 export function markShort(mark: Mark): string {

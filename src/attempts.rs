@@ -1,44 +1,10 @@
-use crate::learner::store::LearnerStore;
-use crate::workspace::{Workspace, reject_symlink_components};
+use crate::workspace::Workspace;
 use chrono::{Local, TimeZone};
-use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
-pub(crate) fn list(conn: &Connection) -> rusqlite::Result<Vec<Value>> {
-    let mut statement = conn.prepare(
-        "SELECT attempt_id,answered_at_ms,question,paper,paper_question,mark,marks,out_of,
-                help,confidence,cold,seconds,label,observation_id,response_event_id,session_id,
-                problem_kind,no_start
-         FROM attempts ORDER BY answered_at_ms,attempt_no",
-    )?;
-    statement
-        .query_map([], |r| {
-            Ok(json!({
-                "attempt_id": r.get::<_, String>(0)?,
-                "answered_at": local_time(r.get(1)?),
-                "question": r.get::<_, String>(2)?,
-                "paper": r.get::<_, Option<String>>(3)?,
-                "paper_question": r.get::<_, Option<String>>(4)?,
-                "mark": r.get::<_, String>(5)?,
-                "marks": r.get::<_, Option<f64>>(6)?,
-                "out_of": r.get::<_, Option<f64>>(7)?,
-                "help": r.get::<_, String>(8)?,
-                "confidence": r.get::<_, Option<String>>(9)?,
-                "cold": r.get::<_, bool>(10)?,
-                "seconds": r.get::<_, Option<i64>>(11)?,
-                "label": r.get::<_, String>(12)?,
-                "observation_id": r.get::<_, String>(13)?,
-                "response_event_id": r.get::<_, String>(14)?,
-                "session_id": r.get::<_, Option<String>>(15)?,
-                "kind": r.get::<_, Option<String>>(16)?,
-                "no_start": r.get::<_, bool>(17)?,
-            }))
-        })?
-        .collect()
-}
-
-fn local_time(ms: i64) -> String {
+pub(crate) fn local_time(ms: i64) -> String {
     Local
         .timestamp_millis_opt(ms)
         .single()
@@ -74,13 +40,13 @@ fn render(attempts: &[Value]) -> String {
                 number(&a["out_of"])
             ),
         };
-        let question = match a["paper"].as_str() {
-            Some(paper) => format!(
-                "{paper} Q{}: {}",
-                a["paper_question"].as_str().unwrap_or(""),
+        let question = match (a["paper"].as_str(), a["paper_question"].as_str()) {
+            (Some(paper), Some(number)) if !number.is_empty() => format!(
+                "{paper} Q{number}: {}",
                 a["question"].as_str().unwrap_or("")
             ),
-            None => a["question"].as_str().unwrap_or("").to_owned(),
+            (Some(paper), _) => format!("{paper}: {}", a["question"].as_str().unwrap_or("")),
+            (None, _) => a["question"].as_str().unwrap_or("").to_owned(),
         };
         let mut facts = vec![
             mark,
@@ -95,6 +61,16 @@ fn render(attempts: &[Value]) -> String {
         ];
         if let Some(seconds) = a["seconds"].as_i64() {
             facts.push(format!("{seconds} s"));
+        }
+        if let Some(outcome) = a["outcome"].as_str() {
+            facts.push(match (a["pass"].as_u64(), a["error"].as_str()) {
+                (Some(day), _) => match a["next_day"].as_str() {
+                    Some(next) => format!("{outcome}, pass day {day}, next check {next}"),
+                    None => format!("{outcome}, pass day {day}"),
+                },
+                (None, Some(error)) => format!("{outcome}, a {error}"),
+                (None, None) => outcome.to_owned(),
+            });
         }
         if let Some(kind) = a["kind"].as_str() {
             facts.push(match a["no_start"] == true {
@@ -113,18 +89,71 @@ fn render(attempts: &[Value]) -> String {
     text
 }
 
+fn plain(text: &str) -> String {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn placed(label: &str, items: &BTreeMap<String, String>) -> Option<String> {
+    let wanted = plain(label);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut found = items
+        .iter()
+        .filter(|(id, title)| id.as_str() == label.trim() || plain(title) == wanted)
+        .map(|(id, _)| id.clone());
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+pub(crate) fn earlier(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    let placing = crate::course_map::placing(workspace);
+    earlier_with(workspace, placing.as_ref())
+}
+
+pub(crate) fn earlier_with(
+    workspace: &Workspace,
+    placing: Option<&crate::course_map::Placing>,
+) -> Result<Vec<Value>, String> {
+    Ok(crate::record::earlier_answers(workspace)?
+        .into_iter()
+        .map(|mut row| {
+            let (item, by) = placing
+                .map(|placing| {
+                    placing.of(
+                        row["attempt_id"].as_str().unwrap_or(""),
+                        row["label"].as_str().unwrap_or(""),
+                    )
+                })
+                .unwrap_or_default();
+            row["from"] = json!("earlier");
+            row["item"] = json!(item);
+            row["placed_by"] = json!(by);
+            row
+        })
+        .collect())
+}
+
 fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let Some(workspace) = Workspace::discover(&cwd).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    let id = workspace.id().map_err(|e| e.to_string())?;
-    reject_symlink_components(&workspace.store_path(), workspace.control())
-        .map_err(|e| e.to_string())?;
-    let store = LearnerStore::open(&workspace.store_path(), &id).map_err(|e| e.to_string())?;
-    list(store.connection())
-        .map(Some)
-        .map_err(|e| e.to_string())
+    let mut rows = earlier(&workspace)?;
+    rows.extend(
+        crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default(),
+    );
+    rows.sort_by(|a, b| {
+        a["answered_at"]
+            .as_str()
+            .cmp(&b["answered_at"].as_str())
+            .then((a["from"] == "record").cmp(&(b["from"] == "record")))
+    });
+    Ok(Some(rows))
 }
 
 pub(crate) fn print_attempts(as_json: bool) -> ExitCode {

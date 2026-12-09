@@ -1,15 +1,40 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { isHelp, opening, splitAttached, splitConfidence, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
-import { useHangs } from "../hangs";
+import { asShown, isHelp, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
 import type { Answer, Decision, Mark } from "../types";
-import { firstWords, markWords, passDay, passDaySpoken, passWords, withoutPaths, type PlanDiff } from "../words";
+import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
+import { boxOf } from "../lineBox";
 import { Line, Rich } from "./Rich";
 
-function Said({ text, className }: { text: string; className: string }) {
-  return <div className={className} dangerouslySetInnerHTML={{ __html: renderPlain(text) }} />;
+const ONE_FORMULA = /^\$([^$]+)\$$/;
+
+function Said({ text, className, mark }: { text: string; className: string; mark?: Mark | null }) {
+  const alone = ONE_FORMULA.exec(text.trim());
+  const shown = alone ? "$" + largeTex(alone[1]) + "$" : text;
+  return <div className={mark ? `${className} marked` : className} data-mark={mark?.mark} dangerouslySetInnerHTML={{ __html: renderPlain(shown) }} />;
+}
+
+const MARK_GLYPH: Record<string, string> = { right: "right", partly: "partly", wrong: "wrong", declined: "declined" };
+
+function MarginMark({ marks, onMark }: { marks: Mark[]; onMark?: (mark: Mark) => void }) {
+  const mark = marks[marks.length - 1];
+  const words = marks.map((each) => markWords(each)).join(" ");
+  return (
+    <button
+      type="button"
+      className="margin-mark"
+      data-mark={MARK_GLYPH[mark.mark] ?? "other"}
+      data-role="margin-mark"
+      data-drive="margin-mark"
+      aria-label={`${words} Open this session’s record`}
+      title={`${words}${onMark ? "  Open this session’s record" : ""}`}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => onMark?.(mark)}
+    />
+  );
 }
 
 function Sent({ files, working }: { files: string[]; working: boolean }) {
@@ -31,34 +56,19 @@ export function markArrived(id: string): void {
 
 function PassDays({ mark, day }: { mark: Mark; day: number }) {
   const [fresh] = useState(() => arrived.has(mark.id) && !filled.has(mark.id));
-  const days = useRef<HTMLSpanElement | null>(null);
-  const edge = useRef<HTMLElement | null>(null);
   useEffect(() => {
     filled.add(mark.id);
   }, [mark.id]);
-  const hangs = useHangs(edge, ".surface", () => {
-    const rings = days.current;
-    return rings ? rings.offsetWidth + parseFloat(getComputedStyle(rings).getPropertyValue("--pass-gap") || "0") * parseFloat(getComputedStyle(document.documentElement).fontSize) : 0;
-  });
   return (
-    <span
-      ref={(element) => {
-        days.current = element;
-        edge.current = element?.parentElement ?? null;
-      }}
-      className={hangs ? "pass-days" : "pass-days inline"}
-      aria-hidden="true"
-      data-role="pass-days"
-      data-day={day}
-    >
-      {[1, 2, 3].map((at) => (
+    <span className="pass-days inline" aria-hidden="true" data-role="pass-days" data-day={day}>
+      {Array.from({ length: passDaysNeeded(mark) }, (_, at) => at + 1).map((at) => (
         <span key={at} className={at < day ? "pass-day earned" : at === day ? (fresh ? "pass-day earned arriving" : "pass-day earned") : "pass-day"} />
       ))}
     </span>
   );
 }
 
-function Marks({ marks }: { marks: Mark[] }) {
+export function Marks({ marks, onDispute, at }: { marks: Mark[]; onDispute?: (mark: Mark) => void; at?: string | null }) {
   return (
     <>
       {marks.map((mark) => {
@@ -66,9 +76,15 @@ function Marks({ marks }: { marks: Mark[] }) {
         const spoken = passDaySpoken(mark);
         const pass = passWords(mark);
         return (
-          <p key={mark.id} className="record mark" data-mark={mark.mark}>
+          <p key={mark.id} className={`record mark${at === mark.id ? " asked" : ""}`} data-mark={mark.mark} data-id={mark.id}>
             {day !== null && <PassDays mark={mark} day={day} />}
             {markWords(mark)}
+            {mark.corrected && <span className="record-corrected"> Corrected.</span>}
+            {onDispute && mark.record && (
+              <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
+                Disagree
+              </button>
+            )}
             {spoken && <span className="visually-hidden"> {spoken}</span>}
             {pass && <span className="record-pass"> {pass}</span>}
             {pass && mark.receipt && (
@@ -84,7 +100,7 @@ function Marks({ marks }: { marks: Mark[] }) {
   );
 }
 
-function Closing({ lines }: { lines: string[] }) {
+export function Closing({ lines }: { lines: string[] }) {
   return (
     <div className="record closing" data-role="closing">
       {lines.map((line) => (
@@ -141,13 +157,15 @@ export function PlanChange({ change, brief, planKey }: { change: PlanDiff; brief
   );
 }
 
-function Learner({ turn, showQuestion }: { turn: LessonTurn; showQuestion: boolean }) {
+function Learner({ turn, showQuestion, onMark }: { turn: LessonTurn; showQuestion: boolean; onMark?: (mark: Mark) => void }) {
   const text = turn.learner;
   if (text.trim() === "") return null;
   if (turn.said === "opening" || opening(text)) return null;
-  const quoted = splitQuote(text);
+  const shown = asShown(turn);
+  const quoted = splitQuote(shown.text);
   const attached = splitAttached(quoted.text);
-  const { text: words, confidence } = splitConfidence(attached.text);
+  const words = attached.text;
+  const tag = [shown.signals.confidence, shown.signals.source === "peeked" ? "looked back" : null].filter(Boolean).join(", ");
   const marks = turn.marks ?? [];
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
@@ -158,10 +176,28 @@ function Learner({ turn, showQuestion }: { turn: LessonTurn; showQuestion: boole
         </p>
       )}
       {quoted.quote && <p className="said-quote" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quoted.quote)}”` }} />}
-      {words.trim() !== "" && <Said text={words} className={`you talk${quiet ? (turn.pick ? " pick" : " help") : ""}`} />}
-      {confidence && <span className="said-sure">{confidence.toLowerCase()}</span>}
+      {words.trim() !== "" && (
+        <div className="you-row">
+          {marks.length > 0 && <MarginMark marks={marks} onMark={onMark} />}
+          <Said text={words} className={`you talk${quiet ? (turn.pick ? " pick" : " help") : ""}`} mark={marks[marks.length - 1] ?? null} />
+        </div>
+      )}
+      {tag && words.trim() !== "" && (
+        <span className="said-sure" data-role="said-how">
+          {tag}
+        </span>
+      )}
       <Sent files={attached.files} working={attached.working} />
-      <Marks marks={marks} />
+      {tag && words.trim() === "" && (
+        <span className="said-sure" data-role="said-how">
+          {tag}
+        </span>
+      )}
+      {marks.length > 0 && words.trim() === "" && (
+        <p className="marked-alone">
+          <MarginMark marks={marks} onMark={onMark} />
+        </p>
+      )}
     </>
   );
 }
@@ -177,30 +213,26 @@ type TurnProps = {
   divider: boolean;
   task?: string;
   showQuestion: boolean;
-  settled?: boolean;
-  planKey: string | null;
   onSource: (source: SourceRef, from?: HTMLElement) => void;
   onNote: (text: string) => void;
+  onMark?: (mark: Mark) => void;
   waiting?: boolean;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, settled, planKey, onSource, onNote, waiting }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, waiting }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
-      <Learner turn={turn} showQuestion={showQuestion} />
+      <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
       {waiting && (
         <p className="record quiet" data-role="held">
           goes when the tutor finishes
         </p>
       )}
       {turn.step && (
-        <h2 className="step-head" data-role="step-head">
-          <span className="step-n" aria-hidden="true">
-            {turn.step.n}
-          </span>
-          <span className="visually-hidden">{`Step ${turn.step.n} of ${turn.step.of}: `}</span>
+        <h2 className="step-head visually-hidden" data-role="step-head">
+          {`Step ${turn.step.n} of ${turn.step.of}: `}
           <Line text={turn.step.name} />
         </h2>
       )}
@@ -209,9 +241,7 @@ export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, ope
           <Rich text={reply} final={!writing} stopped={turn.interrupted} linksOpen={linksOpen} opensNow={opensNow} onSource={onSource} onNote={onNote} task={task ?? turn.posed} caret={writing} />
         </div>
       )}
-      {turn.interrupted && <p className="record quiet">Stopped.</p>}
-      {turn.change && <PlanChange change={turn.change} brief={settled} planKey={planKey} />}
-      {turn.closing && <Closing lines={turn.closing} />}
+      {turn.interrupted && <p className="record quiet stopped">Stopped.</p>}
     </article>
   );
 });
@@ -301,8 +331,9 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  if (!(at instanceof HTMLTextAreaElement) || at.dataset.drive !== "composer") return false;
-  return at.value.trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
+  const line = at instanceof HTMLElement && at.dataset.drive === "composer" ? boxOf(at) : null;
+  if (!line) return false;
+  return line.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }
 
 function useFirstChoice() {

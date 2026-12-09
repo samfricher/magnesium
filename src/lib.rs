@@ -4,21 +4,27 @@ mod adapter;
 mod attempts;
 mod cli;
 mod closing;
+mod compute;
+mod course_map;
 mod diagnostics;
 mod digest;
 mod export;
 mod hooks;
+mod ids;
 mod just_checks;
 pub(crate) mod learner;
 mod lesson;
 mod mcp;
 mod pass_receipts;
 mod practice;
+mod problems;
 mod progress;
 mod readings;
+mod record;
 mod request;
 mod retrieval;
 mod sittings;
+mod study_day;
 mod update;
 mod workspace;
 
@@ -54,7 +60,20 @@ pub fn run() -> ExitCode {
             matches.get_flag("json"),
         ),
         Some(("progress", matches)) => progress::print_progress(matches.get_flag("json")),
+        Some(("map", matches)) => course_map::print_map(
+            matches.get_one::<String>("target").map(String::as_str),
+            matches.get_one::<String>("as-of").map(String::as_str),
+            matches.get_flag("json"),
+            matches.get_flag("write-pages"),
+        ),
+        Some(("schedule", matches)) => record::print_schedule(
+            matches.get_one::<String>("target").map(String::as_str),
+            matches.get_one::<String>("as-of").map(String::as_str),
+            matches.get_flag("json"),
+            matches.get_flag("fit"),
+        ),
         Some(("closing", matches)) => closing::print_closing(matches.get_flag("json")),
+        Some(("metrics", matches)) => record::print_metrics(matches.get_flag("json")),
         Some(("searchable", matches)) => {
             let paths: Vec<PathBuf> = matches
                 .get_many::<PathBuf>("paths")
@@ -143,6 +162,7 @@ pub fn run() -> ExitCode {
                 matches.get_one::<String>("host-kind").cloned(),
             ),
             Some(("extract-pdf", _)) => retrieval::run_pdf_extractor(),
+            Some(("index", _)) => retrieval::run_index(),
             Some(("hook", hook_matches)) => {
                 let event = hook_matches
                     .get_one::<String>("event")

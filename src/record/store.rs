@@ -1,0 +1,642 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
+
+use crate::workspace::Workspace;
+
+pub(crate) const STORE_FILE: &str = "record.sqlite";
+const VERSION: i64 = 6;
+
+#[cfg(test)]
+const SCHEMA_1: &str = include_str!("schema_1.sql");
+
+#[cfg(test)]
+const SCHEMA_2: &str = include_str!("schema_2.sql");
+
+const FROM_1_TO_2: &str = r#"
+DROP VIEW IF EXISTS marks;
+CREATE TABLE corrections_2(
+  correction_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
+  why TEXT NOT NULL,
+  note TEXT,
+  at_ms INTEGER NOT NULL
+);
+INSERT INTO corrections_2(answer_no, item, turn_no, mark, outcome, why, note, at_ms)
+SELECT answer_no, item, turn_no, mark, outcome, why, note, at_ms FROM corrections ORDER BY at_ms, rowid;
+DROP TABLE corrections;
+ALTER TABLE corrections_2 RENAME TO corrections;
+DROP TRIGGER IF EXISTS answer_items_settled_once;
+DROP TRIGGER IF EXISTS tasks_closed_once;
+ALTER TABLE tasks ADD COLUMN key TEXT CHECK (key IS NULL OR key IN ('computed','written'));
+UPDATE meta SET value = '2' WHERE key = 'version';
+"#;
+
+const FROM_2_TO_3: &str = r#"
+DROP VIEW IF EXISTS marks;
+ALTER TABLE answer_items ADD COLUMN error TEXT CHECK (error IS NULL OR error IN ('slip','gap'));
+ALTER TABLE corrections ADD COLUMN error TEXT CHECK (error IS NULL OR error IN ('slip','gap'));
+UPDATE meta SET value = '3' WHERE key = 'version';
+"#;
+
+const FROM_3_TO_4: &str = r#"
+CREATE TABLE IF NOT EXISTS computes(
+  receipt TEXT PRIMARY KEY,
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS computes_kept BEFORE DELETE ON computes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every compute receipt'); END;
+CREATE TRIGGER IF NOT EXISTS computes_written_once BEFORE UPDATE ON computes
+BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
+UPDATE meta SET value = '4' WHERE key = 'version';
+"#;
+
+const FROM_4_TO_5: &str = r#"
+UPDATE meta SET value = '5' WHERE key = 'version';
+"#;
+
+const GUESS: &str =
+    "ALTER TABLE answers ADD COLUMN guess INTEGER CHECK (guess IS NULL OR guess IN (0,1))";
+
+const FROM_5_TO_6: &str = r#"
+UPDATE meta SET value = '6' WHERE key = 'version';
+"#;
+
+const ITEM_MOVES: &str = r#"
+CREATE TABLE IF NOT EXISTS item_moves(
+  move_no INTEGER PRIMARY KEY,
+  item TEXT NOT NULL CHECK (length(trim(item)) > 0),
+  moved_to TEXT CHECK (moved_to IS NULL OR (length(trim(moved_to)) > 0 AND moved_to <> item)),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS item_moves_item ON item_moves(item, move_no);
+CREATE TRIGGER IF NOT EXISTS item_moves_kept BEFORE DELETE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'the record keeps every item move'); END;
+CREATE TRIGGER IF NOT EXISTS item_moves_written_once BEFORE UPDATE ON item_moves
+BEGIN SELECT RAISE(ABORT, 'an item move is written once'); END;
+"#;
+
+const EARLIER_ANSWERS: &str = r#"
+CREATE TABLE IF NOT EXISTS earlier_answers(
+  answer TEXT PRIMARY KEY CHECK (length(trim(answer)) > 0),
+  answered_ms INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  paper TEXT,
+  paper_question TEXT,
+  label TEXT NOT NULL,
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','declined')),
+  marks REAL,
+  out_of REAL,
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  confidence TEXT CHECK (confidence IS NULL OR confidence IN ('sure','unsure','guess')),
+  cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+  slow INTEGER NOT NULL CHECK (slow IN (0,1)),
+  seconds INTEGER,
+  kind TEXT,
+  no_start INTEGER NOT NULL CHECK (no_start IN (0,1)),
+  learner_event TEXT,
+  observation TEXT,
+  session TEXT,
+  imported_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS earlier_answers_when ON earlier_answers(answered_ms, answer);
+CREATE TRIGGER IF NOT EXISTS earlier_answers_kept BEFORE DELETE ON earlier_answers
+BEGIN SELECT RAISE(ABORT, 'the record keeps every earlier answer'); END;
+CREATE TRIGGER IF NOT EXISTS earlier_answers_written_once BEFORE UPDATE ON earlier_answers
+BEGIN SELECT RAISE(ABORT, 'an earlier answer is written once'); END;
+
+CREATE TABLE IF NOT EXISTS earlier_corrections(
+  correction_no INTEGER PRIMARY KEY,
+  answer TEXT NOT NULL REFERENCES earlier_answers(answer),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','declined')),
+  marks REAL,
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+  slow INTEGER NOT NULL CHECK (slow IN (0,1)),
+  kind TEXT,
+  no_start INTEGER NOT NULL CHECK (no_start IN (0,1)),
+  imported_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS earlier_corrections_answer ON earlier_corrections(answer, correction_no);
+CREATE TRIGGER IF NOT EXISTS earlier_corrections_kept BEFORE DELETE ON earlier_corrections
+BEGIN SELECT RAISE(ABORT, 'the record keeps every correction of an earlier answer'); END;
+CREATE TRIGGER IF NOT EXISTS earlier_corrections_written_once BEFORE UPDATE ON earlier_corrections
+BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a later one is added beside it'); END;
+"#;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT OR IGNORE INTO meta VALUES('version', '6');
+
+CREATE TABLE IF NOT EXISTS turns(
+  turn_no INTEGER PRIMARY KEY,
+  turn_id TEXT NOT NULL UNIQUE,
+  thread TEXT NOT NULL,
+  target TEXT,
+  at_ms INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  message TEXT NOT NULL CHECK (message IN ('answer','question','explain','talk')),
+  learner_event TEXT,
+  learner_reported INTEGER NOT NULL DEFAULT 0 CHECK (learner_reported IN (0,1)),
+  reply_event TEXT,
+  record_json TEXT NOT NULL CHECK (json_valid(record_json))
+);
+CREATE INDEX IF NOT EXISTS turns_thread ON turns(thread, turn_no);
+
+CREATE TABLE IF NOT EXISTS touches(
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  item TEXT NOT NULL,
+  how TEXT NOT NULL CHECK (how IN ('explained','hinted','worked','read')),
+  PRIMARY KEY(turn_no, item, how)
+);
+CREATE INDEX IF NOT EXISTS touches_item ON touches(item, turn_no);
+
+CREATE TABLE IF NOT EXISTS tasks(
+  task_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  thread TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  posed TEXT NOT NULL CHECK (posed IN ('step_supplied','as_source','new_setting')),
+  closed_turn INTEGER REFERENCES turns(turn_no),
+  key TEXT CHECK (key IS NULL OR key IN ('computed','written'))
+);
+CREATE INDEX IF NOT EXISTS tasks_thread ON tasks(thread, task_no);
+
+CREATE TABLE IF NOT EXISTS task_items(
+  task_no INTEGER NOT NULL REFERENCES tasks(task_no),
+  item TEXT NOT NULL,
+  PRIMARY KEY(task_no, item)
+);
+CREATE INDEX IF NOT EXISTS task_items_item ON task_items(item);
+
+CREATE TABLE IF NOT EXISTS answers(
+  answer_no INTEGER PRIMARY KEY,
+  answer_id TEXT NOT NULL UNIQUE,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  task_no INTEGER REFERENCES tasks(task_no),
+  kind TEXT NOT NULL CHECK (kind IN ('practice','test')),
+  test TEXT,
+  posed TEXT CHECK (posed IS NULL OR posed IN ('step_supplied','as_source','new_setting')),
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  confidence TEXT CHECK (confidence IS NULL OR confidence IN ('sure','unsure','guess')),
+  source TEXT CHECK (source IS NULL OR source IN ('closed','open','peeked')),
+  at_ms INTEGER NOT NULL,
+  day TEXT NOT NULL,
+  ref TEXT,
+  guess INTEGER CHECK (guess IS NULL OR guess IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS answer_items(
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
+  why TEXT NOT NULL,
+  error TEXT CHECK (error IS NULL OR error IN ('slip','gap')),
+  PRIMARY KEY(answer_no, item)
+);
+CREATE INDEX IF NOT EXISTS answer_items_item ON answer_items(item, answer_no);
+
+CREATE TABLE IF NOT EXISTS notes(
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  text TEXT NOT NULL,
+  PRIMARY KEY(answer_no, item)
+);
+
+CREATE TABLE IF NOT EXISTS choices(
+  choice_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  item TEXT NOT NULL,
+  target TEXT,
+  choice TEXT NOT NULL CHECK (choice IN ('set_aside','cut','back')),
+  holds TEXT,
+  at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS choices_item ON choices(item, choice_no);
+
+CREATE TABLE IF NOT EXISTS wishes(
+  wish_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  wish TEXT NOT NULL CHECK (wish IN ('answers_only')),
+  state INTEGER NOT NULL CHECK (state IN (0,1)),
+  at_ms INTEGER NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS turns_kept BEFORE DELETE ON turns
+BEGIN SELECT RAISE(ABORT, 'the record keeps every turn'); END;
+CREATE TRIGGER IF NOT EXISTS turns_written_once BEFORE UPDATE ON turns
+WHEN OLD.reply_event IS NOT NULL OR NEW.turn_id IS NOT OLD.turn_id OR NEW.thread IS NOT OLD.thread
+  OR NEW.target IS NOT OLD.target OR NEW.at_ms IS NOT OLD.at_ms OR NEW.day IS NOT OLD.day
+  OR NEW.message IS NOT OLD.message OR NEW.learner_event IS NOT OLD.learner_event
+  OR NEW.learner_reported IS NOT OLD.learner_reported OR NEW.record_json IS NOT OLD.record_json
+BEGIN SELECT RAISE(ABORT, 'a turn is written once; only its reply is added'); END;
+CREATE TRIGGER IF NOT EXISTS touches_kept BEFORE DELETE ON touches
+BEGIN SELECT RAISE(ABORT, 'the record keeps every touch'); END;
+CREATE TRIGGER IF NOT EXISTS touches_written_once BEFORE UPDATE ON touches
+BEGIN SELECT RAISE(ABORT, 'a touch is written once'); END;
+CREATE TRIGGER IF NOT EXISTS tasks_kept BEFORE DELETE ON tasks
+BEGIN SELECT RAISE(ABORT, 'the record keeps every task'); END;
+CREATE TRIGGER IF NOT EXISTS tasks_closed_only_once BEFORE UPDATE ON tasks
+WHEN OLD.closed_turn IS NOT NULL OR NEW.turn_no IS NOT OLD.turn_no OR NEW.thread IS NOT OLD.thread
+  OR NEW.ref IS NOT OLD.ref OR NEW.posed IS NOT OLD.posed OR NEW.key IS NOT OLD.key
+BEGIN SELECT RAISE(ABORT, 'a task is closed once and never changed'); END;
+CREATE TRIGGER IF NOT EXISTS task_items_kept BEFORE DELETE ON task_items
+BEGIN SELECT RAISE(ABORT, 'the record keeps every task item'); END;
+CREATE TRIGGER IF NOT EXISTS task_items_written_once BEFORE UPDATE ON task_items
+BEGIN SELECT RAISE(ABORT, 'a task item is written once'); END;
+CREATE TRIGGER IF NOT EXISTS answers_kept BEFORE DELETE ON answers
+BEGIN SELECT RAISE(ABORT, 'the record keeps every answer'); END;
+CREATE TRIGGER IF NOT EXISTS answers_written_once BEFORE UPDATE ON answers
+BEGIN SELECT RAISE(ABORT, 'an answer is written once'); END;
+CREATE TRIGGER IF NOT EXISTS answer_items_kept BEFORE DELETE ON answer_items
+BEGIN SELECT RAISE(ABORT, 'the record keeps every mark'); END;
+CREATE TRIGGER IF NOT EXISTS answer_items_written_once BEFORE UPDATE ON answer_items
+BEGIN SELECT RAISE(ABORT, 'a mark is written once; a correction is added beside it'); END;
+CREATE TRIGGER IF NOT EXISTS notes_kept BEFORE DELETE ON notes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every note'); END;
+CREATE TRIGGER IF NOT EXISTS notes_written_once BEFORE UPDATE ON notes
+BEGIN SELECT RAISE(ABORT, 'a note is written once'); END;
+CREATE TRIGGER IF NOT EXISTS choices_kept BEFORE DELETE ON choices
+BEGIN SELECT RAISE(ABORT, 'the record keeps every choice'); END;
+CREATE TRIGGER IF NOT EXISTS choices_written_once BEFORE UPDATE ON choices
+BEGIN SELECT RAISE(ABORT, 'a choice is written once'); END;
+CREATE TRIGGER IF NOT EXISTS wishes_kept BEFORE DELETE ON wishes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every wish'); END;
+CREATE TRIGGER IF NOT EXISTS wishes_written_once BEFORE UPDATE ON wishes
+BEGIN SELECT RAISE(ABORT, 'a wish is written once'); END;
+
+CREATE TABLE IF NOT EXISTS threads(
+  thread TEXT PRIMARY KEY,
+  opened_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS threads_kept BEFORE DELETE ON threads
+BEGIN SELECT RAISE(ABORT, 'the record keeps every conversation'); END;
+CREATE TRIGGER IF NOT EXISTS threads_written_once BEFORE UPDATE ON threads
+BEGIN SELECT RAISE(ABORT, 'a conversation is opened once'); END;
+
+CREATE TABLE IF NOT EXISTS corrections(
+  correction_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','blank')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('pass','awaiting_second','practised','helped','missed','disputed','test')),
+  why TEXT NOT NULL,
+  note TEXT,
+  at_ms INTEGER NOT NULL,
+  error TEXT CHECK (error IS NULL OR error IN ('slip','gap'))
+);
+CREATE INDEX IF NOT EXISTS corrections_mark ON corrections(answer_no, item, correction_no);
+CREATE TRIGGER IF NOT EXISTS corrections_kept BEFORE DELETE ON corrections
+BEGIN SELECT RAISE(ABORT, 'the record keeps every correction'); END;
+CREATE TRIGGER IF NOT EXISTS corrections_written_once BEFORE UPDATE ON corrections
+BEGIN SELECT RAISE(ABORT, 'a correction is written once; a later one is added beside it'); END;
+
+CREATE TABLE IF NOT EXISTS disputes(
+  dispute_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  item TEXT NOT NULL,
+  at_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS disputes_mark ON disputes(answer_no, item);
+CREATE TRIGGER IF NOT EXISTS disputes_kept BEFORE DELETE ON disputes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every disputed mark'); END;
+CREATE TRIGGER IF NOT EXISTS disputes_written_once BEFORE UPDATE ON disputes
+BEGIN SELECT RAISE(ABORT, 'a disputed mark is written once'); END;
+
+CREATE TABLE IF NOT EXISTS sitting_ends(
+  turn_no INTEGER PRIMARY KEY REFERENCES turns(turn_no),
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS sitting_ends_kept BEFORE DELETE ON sitting_ends
+BEGIN SELECT RAISE(ABORT, 'the record keeps every sitting end'); END;
+CREATE TRIGGER IF NOT EXISTS sitting_ends_written_once BEFORE UPDATE ON sitting_ends
+BEGIN SELECT RAISE(ABORT, 'a sitting end is written once'); END;
+
+CREATE TABLE IF NOT EXISTS openings(
+  opening_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  target TEXT,
+  ref TEXT NOT NULL,
+  items_json TEXT NOT NULL CHECK (json_valid(items_json) AND json_type(items_json) = 'array'),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  key TEXT NOT NULL CHECK (length(trim(key)) > 0),
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS openings_kept BEFORE DELETE ON openings
+BEGIN SELECT RAISE(ABORT, 'the record keeps every opening task'); END;
+CREATE TRIGGER IF NOT EXISTS openings_written_once BEFORE UPDATE ON openings
+BEGIN SELECT RAISE(ABORT, 'an opening task is written once'); END;
+
+CREATE TABLE IF NOT EXISTS amendments(
+  amendment_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  at_ms INTEGER NOT NULL,
+  record_json TEXT NOT NULL CHECK (json_valid(record_json))
+);
+CREATE TRIGGER IF NOT EXISTS amendments_kept BEFORE DELETE ON amendments
+BEGIN SELECT RAISE(ABORT, 'the record keeps every amendment'); END;
+CREATE TRIGGER IF NOT EXISTS amendments_written_once BEFORE UPDATE ON amendments
+BEGIN SELECT RAISE(ABORT, 'an amendment is written once'); END;
+
+CREATE TABLE IF NOT EXISTS computes(
+  receipt TEXT PRIMARY KEY,
+  at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS computes_kept BEFORE DELETE ON computes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every compute receipt'); END;
+CREATE TRIGGER IF NOT EXISTS computes_written_once BEFORE UPDATE ON computes
+BEGIN SELECT RAISE(ABORT, 'a compute receipt is written once'); END;
+
+CREATE TABLE IF NOT EXISTS item_state_proj(
+  item TEXT PRIMARY KEY,
+  state TEXT NOT NULL CHECK (json_valid(state))
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS calibration_proj(
+  item TEXT NOT NULL,
+  confidence TEXT NOT NULL CHECK (confidence IN ('sure','unsure','guess')),
+  answers INTEGER NOT NULL CHECK (answers > 0),
+  right INTEGER NOT NULL CHECK (right BETWEEN 0 AND answers),
+  PRIMARY KEY(item, confidence)
+) STRICT, WITHOUT ROWID;
+
+CREATE VIEW IF NOT EXISTS turn_kinds AS
+SELECT t.turn_no AS turn_no, t.at_ms AS at_ms,
+       CASE WHEN EXISTS(SELECT 1 FROM answers a WHERE a.turn_no = t.turn_no) THEN 'answer'
+            ELSE coalesce(
+              (SELECT json_extract(m.record_json, '$.message') FROM amendments m
+                WHERE m.turn_no = t.turn_no AND json_extract(m.record_json, '$.message') IS NOT NULL
+                ORDER BY m.amendment_no DESC LIMIT 1),
+              t.message) END AS message
+  FROM turns t;
+
+CREATE VIEW IF NOT EXISTS marks AS
+SELECT i.answer_no AS answer_no, i.item AS item,
+       coalesce(c.mark, i.mark) AS mark,
+       CASE WHEN coalesce(c.outcome, i.outcome) IN ('awaiting_second','disputed') THEN 'pass'
+            ELSE coalesce(c.outcome, i.outcome) END AS outcome,
+       CASE WHEN coalesce(c.outcome, i.outcome) = 'disputed' THEN 'from a blank page; a second marking that disagreed is no longer counted'
+            ELSE coalesce(c.why, i.why) END AS why,
+       i.mark AS first_mark, c.turn_no AS corrected_turn,
+       CASE WHEN c.correction_no IS NULL THEN i.error ELSE c.error END AS error
+  FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
+   AND c.correction_no = (SELECT max(d.correction_no) FROM corrections d
+                           WHERE d.answer_no = i.answer_no AND d.item = i.item);
+"#;
+
+const CHECK_TABLES: &str = r#"
+CREATE TABLE IF NOT EXISTS task_words(
+  task_no INTEGER PRIMARY KEY REFERENCES tasks(task_no),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS task_words_kept BEFORE DELETE ON task_words
+BEGIN SELECT RAISE(ABORT, 'the record keeps every task as it was posed'); END;
+CREATE TRIGGER IF NOT EXISTS task_words_written_once BEFORE UPDATE ON task_words
+BEGIN SELECT RAISE(ABORT, 'a task''s words are written once'); END;
+
+CREATE TABLE IF NOT EXISTS checks(
+  check_no INTEGER PRIMARY KEY,
+  task_no INTEGER UNIQUE REFERENCES tasks(task_no),
+  opening_no INTEGER UNIQUE REFERENCES openings(opening_no),
+  kind TEXT NOT NULL CHECK (kind IN ('expr','script')),
+  source TEXT NOT NULL CHECK (length(trim(source)) > 0),
+  expected TEXT NOT NULL,
+  at_ms INTEGER NOT NULL,
+  CHECK ((task_no IS NULL) <> (opening_no IS NULL))
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS checks_kept BEFORE DELETE ON checks
+BEGIN SELECT RAISE(ABORT, 'the record keeps every check written before a task was posed'); END;
+CREATE TRIGGER IF NOT EXISTS checks_written_once BEFORE UPDATE ON checks
+BEGIN SELECT RAISE(ABORT, 'a check is written once, before its task is answered'); END;
+
+CREATE TABLE IF NOT EXISTS answer_checks(
+  answer_no INTEGER PRIMARY KEY REFERENCES answers(answer_no),
+  check_no INTEGER NOT NULL REFERENCES checks(check_no),
+  given TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('pass','fail','error')),
+  expected TEXT,
+  why TEXT,
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS answer_checks_kept BEFORE DELETE ON answer_checks
+BEGIN SELECT RAISE(ABORT, 'the record keeps every check''s verdict'); END;
+CREATE TRIGGER IF NOT EXISTS answer_checks_written_once BEFORE UPDATE ON answer_checks
+BEGIN SELECT RAISE(ABORT, 'a check''s verdict is written once'); END;
+
+CREATE TABLE IF NOT EXISTS second_opinions(
+  opinion_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  dispute_no INTEGER REFERENCES disputes(dispute_no),
+  verdict TEXT NOT NULL CHECK (verdict IN ('right','partly','wrong','unclear')),
+  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS second_opinions_answer ON second_opinions(answer_no, opinion_no);
+CREATE TRIGGER IF NOT EXISTS second_opinions_kept BEFORE DELETE ON second_opinions
+BEGIN SELECT RAISE(ABORT, 'the record keeps every second marking'); END;
+CREATE TRIGGER IF NOT EXISTS second_opinions_written_once BEFORE UPDATE ON second_opinions
+BEGIN SELECT RAISE(ABORT, 'a second marking is written once'); END;
+"#;
+
+pub(crate) fn fail(error: impl std::fmt::Display) -> String {
+    format!("record: {error}")
+}
+
+pub(crate) fn path(workspace: &Workspace) -> PathBuf {
+    workspace.control().join(STORE_FILE)
+}
+
+fn refuse_links(path: &Path) -> Result<(), String> {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let candidate = PathBuf::from(format!("{}{suffix}", path.display()));
+        if std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(fail("a symlinked record store is not allowed"));
+        }
+    }
+    Ok(())
+}
+
+fn create_private(path: &Path) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(fail(e)),
+    }
+}
+
+pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
+    let path = path(workspace);
+    crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
+    refuse_links(&path)?;
+    create_private(&path)?;
+    let conn =
+        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(fail)?;
+    prepare(conn)
+}
+
+fn version(conn: &Connection) -> Result<i64, String> {
+    let known: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if !known {
+        return Ok(0);
+    }
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get(0)
+        })
+        .optional()
+        .map_err(fail)?;
+    Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, String> {
+    let path = path(workspace);
+    crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
+    refuse_links(&path)?;
+    if !path.try_exists().map_err(fail)? {
+        return Ok(None);
+    }
+    let read = || -> Result<Connection, String> {
+        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .or_else(|_| Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
+            .map_err(fail)?;
+        conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+        conn.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")
+            .map_err(fail)?;
+        Ok(conn)
+    };
+    let conn = read()?;
+    if version(&conn)? == VERSION {
+        return Ok(Some(conn));
+    }
+    drop(conn);
+    drop(open(workspace)?);
+    read().map(Some)
+}
+
+#[cfg(test)]
+pub(crate) fn in_memory() -> Result<Connection, String> {
+    prepare(Connection::open_in_memory().map_err(fail)?)
+}
+
+#[cfg(test)]
+pub(crate) fn in_memory_as_first_made() -> Result<Connection, String> {
+    let conn = Connection::open_in_memory().map_err(fail)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(fail)?;
+    conn.execute_batch(SCHEMA_1).map_err(fail)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn in_memory_as_made_before_error_kinds() -> Result<Connection, String> {
+    let conn = Connection::open_in_memory().map_err(fail)?;
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(fail)?;
+    conn.execute_batch(SCHEMA_2).map_err(fail)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
+    prepare(conn)
+}
+
+fn tune(conn: &Connection) -> Result<(), String> {
+    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+    conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+        .map_err(fail)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
+    )
+    .map_err(fail)?;
+    crate::workspace::apply_sync_policy(conn).map_err(fail)
+}
+
+fn prepare(mut conn: Connection) -> Result<Connection, String> {
+    tune(&conn)?;
+    bring_up_to_date(&mut conn)?;
+    conn.execute_batch(SCHEMA).map_err(fail)?;
+    conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
+    add_answer_ref(&conn)?;
+    conn.execute_batch(CHECK_TABLES).map_err(fail)?;
+    conn.execute_batch(ITEM_MOVES).map_err(fail)?;
+    if !super::state::projections_current(&conn) {
+        super::state::rebuild_projections(&mut conn)?;
+    }
+    Ok(conn)
+}
+
+fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
+    if !(1..VERSION).contains(&version(conn)?) {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(fail)?;
+    if version(&tx)? == 1 {
+        tx.execute_batch(FROM_1_TO_2).map_err(fail)?;
+    }
+    if version(&tx)? == 2 {
+        tx.execute_batch(FROM_2_TO_3).map_err(fail)?;
+    }
+    if version(&tx)? == 3 {
+        tx.execute_batch(FROM_3_TO_4).map_err(fail)?;
+    }
+    if version(&tx)? == 4 {
+        tx.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
+        tx.execute_batch(CHECK_TABLES).map_err(fail)?;
+        tx.execute_batch(FROM_4_TO_5).map_err(fail)?;
+    }
+    if version(&tx)? == 5 {
+        if tx.prepare("SELECT guess FROM answers LIMIT 0").is_err() {
+            tx.execute_batch(GUESS).map_err(fail)?;
+        }
+        tx.execute_batch(ITEM_MOVES).map_err(fail)?;
+        tx.execute_batch(FROM_5_TO_6).map_err(fail)?;
+    }
+    tx.commit().map_err(fail)
+}
+
+pub(crate) fn record_compute_call(workspace: &Workspace, at_ms: i64) -> Result<(), String> {
+    let call = crate::workspace::os_random_hex(8).map_err(fail)?;
+    let conn = open(workspace)?;
+    conn.execute(
+        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
+        rusqlite::params![format!("cmp_{call}"), at_ms],
+    )
+    .map_err(fail)?;
+    Ok(())
+}
+
+fn add_answer_ref(conn: &Connection) -> Result<(), String> {
+    if conn.prepare("SELECT ref FROM answers LIMIT 0").is_ok() {
+        return Ok(());
+    }
+    match conn.execute_batch("ALTER TABLE answers ADD COLUMN ref TEXT") {
+        Ok(()) => Ok(()),
+        Err(error) if error.to_string().contains("duplicate column name") => Ok(()),
+        Err(error) => Err(fail(error)),
+    }
+}

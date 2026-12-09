@@ -25,16 +25,10 @@ fn metadata_for(path: &str) -> (&'static str, Option<&str>, Option<&str>) {
         path.strip_prefix(folder)
             .and_then(|name| name.strip_suffix(".md"))
     };
-    if path == "MAGNESIUM.md" {
-        ("orchestrator", None, None)
-    } else if path == "teaching-policy.md" {
-        ("policy", None, None)
-    } else if name_in("contracts/").is_some() {
-        ("contract", None, None)
-    } else if let Some(stage) = name_in("workflows/") {
+    if path == "lesson.md" {
+        ("workflow", Some("lesson"), None)
+    } else if let Some(stage) = name_in("workflows/").or_else(|| name_in("notes/")) {
         ("workflow", Some(stage), None)
-    } else if let Some(host) = name_in("adapters/") {
-        ("adapter", None, Some(host))
     } else {
         panic!("unexpected learning bundle path: {path}")
     }

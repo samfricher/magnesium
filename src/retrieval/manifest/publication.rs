@@ -9,7 +9,7 @@ use super::extract::candidate_id;
 use super::schema::{INDEX_INITIALIZATION_BUDGET, begin_write};
 use super::status::stale_candidates;
 use super::{AnchorKind, CurrentSource, ManifestError, PublishedSource, SourceCandidate, sqlite};
-use crate::retrieval::chunking::{ChunkDraft, ChunkKind};
+use crate::retrieval::chunking::{ChunkDraft, ChunkKind, reader_version};
 use crate::retrieval::{OperationCancellation, SensitivityClass};
 
 pub(super) enum PreparedOutcome {
@@ -227,17 +227,33 @@ pub(super) fn publish_extraction(
             transaction.execute(
                 "UPDATE source_manifest SET index_status = 'indexed', last_error = NULL,
                     extraction_method = ?2, extraction_method_version = ?3,
-                    extraction_coverage = ?4, extraction_missing_json = ?5, extraction_warnings_json = ?6
+                    extraction_coverage = ?4, extraction_missing_json = ?5, extraction_warnings_json = ?6,
+                    reader_version = ?7, reader_content_sha256 = content_sha256
                  WHERE manifest_id = ?1",
                 params![expected.manifest_id, provenance.method, provenance.method_version,
-                    provenance.coverage, provenance.missing_json, provenance.warnings_json],
+                    provenance.coverage, provenance.missing_json, provenance.warnings_json,
+                    reader_version(&expected.source_kind, Path::new(&expected.display_path))],
             ).map_err(|error| sqlite(index_path, "complete source extraction", error))?;
         }
         PreparedOutcome::Failed { diagnostic } => {
-            transaction.execute(
-                "UPDATE source_manifest SET index_status = 'failed', last_error = ?2 WHERE manifest_id = ?1",
-                params![expected.manifest_id, diagnostic],
-            ).map_err(|error| sqlite(index_path, "record source extraction failure", error))?;
+            let kept = if expected.index_status == "indexed" {
+                "indexed"
+            } else {
+                "failed"
+            };
+            transaction
+                .execute(
+                    "UPDATE source_manifest SET index_status = ?3, last_error = ?2,
+                    reader_version = ?4, reader_content_sha256 = content_sha256
+                 WHERE manifest_id = ?1",
+                    params![
+                        expected.manifest_id,
+                        diagnostic,
+                        kept,
+                        reader_version(&expected.source_kind, Path::new(&expected.display_path))
+                    ],
+                )
+                .map_err(|error| sqlite(index_path, "record source extraction failure", error))?;
         }
         PreparedOutcome::ChangedDuringRead => {
             stale_candidates(&transaction, expected.manifest_id, index_path)?;

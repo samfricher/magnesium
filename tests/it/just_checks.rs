@@ -98,11 +98,11 @@ fn three_checks_due(e: &TestEnvironment) {
 }
 
 #[test]
-fn the_plugin_command_poses_the_due_checks_alone_and_the_last_answer_ends_the_sitting() {
+fn asking_for_just_the_checks_poses_the_due_checks_alone_and_the_last_answer_ends_the_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
 
-    let notice = prompt(&e, "p-1", "/magnesium:checks");
+    let notice = prompt(&e, "p-1", "just the checks");
     assert!(
         notice.contains(" Sitting of quick checks alone: 3 left."),
         "{notice}"
@@ -153,18 +153,14 @@ fn the_plugin_command_poses_the_due_checks_alone_and_the_last_answer_ends_the_si
     );
 
     let shown = stop(&e, "p-4", "That's all three. Well done for showing up.");
-    let lines = shown["systemMessage"].as_str().unwrap();
-    assert!(lines.starts_with("Earned today: a pass on "), "{lines}");
+    assert_eq!(
+        shown,
+        json!({}),
+        "checks kept the older way earn no pass on the record, so nothing is shown"
+    );
     let output = e.command().args(["closing", "--json"]).output().unwrap();
     let read: Value = serde_json::from_slice(&output.stdout).unwrap();
-    let words: Vec<&str> = read["closing"]["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert_eq!(words.len(), 2, "{read}");
-    assert_eq!(lines, words.join("\n"));
+    assert!(read["closing"].is_null(), "{read}");
     assert!(read["sitting"]["ended_ms"].is_i64(), "{read}");
 
     prompt(&e, "p-5", "actually, teach me the slope");
@@ -250,7 +246,7 @@ fn alone_rows(e: &TestEnvironment) -> i64 {
 fn asking_for_a_lesson_part_way_makes_it_an_ordinary_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
-    prompt(&e, "p-1", "/magnesium:checks");
+    prompt(&e, "p-1", "just the checks");
     let event = event_of(&prompt(&e, "p-2", "-5"));
     answer(&e, "right", &event, LABELS[0], "right");
     stop(&e, "p-2", "Right. Quick check 2: what are its units?");
@@ -289,7 +285,7 @@ fn asking_for_a_lesson_part_way_makes_it_an_ordinary_sitting() {
 fn a_second_conversation_in_the_folder_goes_on_as_in_any_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     three_checks_due(&e);
-    let notice = prompt(&e, "p-1", "/magnesium:checks");
+    let notice = prompt(&e, "p-1", "just the checks");
     assert!(notice.contains("quick checks alone: 3 left"), "{notice}");
     let notice = prompt_in(&e, "conv-2", "q-1", "teach me the slope");
     assert!(!notice.contains("quick checks alone"), "{notice}");
@@ -299,22 +295,6 @@ fn a_second_conversation_in_the_folder_goes_on_as_in_any_sitting() {
     assert_eq!(alone_rows(&e), 1);
     let notice = prompt(&e, "p-2", "-5");
     assert!(notice.contains("quick checks alone: 3 left"), "{notice}");
-}
-
-#[test]
-fn recording_off_part_way_makes_it_an_ordinary_sitting() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    three_checks_due(&e);
-    prompt(&e, "p-1", "/magnesium:checks");
-    let event = event_of(&prompt(&e, "p-2", "turn recording off"));
-    let off = step(
-        &e,
-        json!({"schema":"learner-model/v2","action":"control","request_id":"off-1","control":"recording_off","turn_ref":event}),
-    );
-    assert_eq!(off["durable"], true, "{off}");
-    assert_eq!(alone_rows(&e), 0);
-    let loaded = load(&e, "teach_and_practice");
-    assert!(loaded.get("error").is_none(), "{loaded}");
 }
 
 fn step_with_checks(e: &TestEnvironment, conversation: &str, request: Value) -> Value {

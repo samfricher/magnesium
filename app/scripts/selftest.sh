@@ -43,6 +43,11 @@ EOF
 fi
 
 mkdir -p "$WORK/Demo-Course/Study/materials"
+{
+  printf '# Week 1 notes\n\n'
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do printf 'Paragraph %s of the notes, a line of plain words about samples and their means.\n\n' "$n"; done
+  printf 'The standard error is the *spread* of the sample mean from sample to sample.\n'
+} > "$WORK/Demo-Course/Study/materials/Week 1 notes.md"
 python3 -I - "$WORK/Demo-Course/Study/materials/Week 1 slides.pdf" <<'PY'
 import sys
 objs = []

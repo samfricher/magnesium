@@ -23,7 +23,7 @@ const { run, problem, save, scratch, runtime, agent, pluginAgent, photo, launch,
 
 async function paperStates() {
   const kept = JSON.parse(readFileSync(join(scratch, "window", "state.json"), "utf8"));
-  const rest = ["Your work", "Material", "Take this space off the list"];
+  const rest = ["Your work", "Material"];
   const pageShows = async (window, label, running) => {
     const read = await window.op({ op: "text" });
     const text = String(read.text ?? "");
@@ -62,7 +62,7 @@ async function paperStates() {
   await shoot(q, "workspace-paper-ended", "Workspace: the paper ended without handing in, the page as before it");
   await pageShows(q, "the page back after the paper", false);
   const after = await step(q, "where the keyboard is after the paper", { op: "key", key: "Shift" });
-  if (!/data-drive=next\b/.test(String(after.focused ?? ""))) problem(`after the paper, the keyboard is not on Next: ${JSON.stringify(after.focused)}`);
+  if (!/data-drive=new-session\b/.test(String(after.focused ?? ""))) problem(`after the paper, the keyboard is not on New session: ${JSON.stringify(after.focused)}`);
   await quit(q);
   const r = await paperWindow("paper-over", sitting(100, "Midterm 2023, all three questions with every part, from the paper the course set last spring"));
   await step(r, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
@@ -112,7 +112,7 @@ async function dueStates() {
     await step(window, `${stem}: the workspace`, { op: "click", target: "workspace-Intro Statistics", by: "drive" });
     await settle(window, 800);
     await shoot(window, `workspace-${stem}`, `Workspace: ${what}`);
-    await step(window, `${stem}: ‹ Home`, { op: "click", target: "‹ Home" });
+    await step(window, `${stem}: ‹ Home`, { op: "menu_click", path: ["View", "Home"] });
     await settle(window, 600);
   };
   const says = async (window, label, line) => {
@@ -131,38 +131,32 @@ async function dueStates() {
   const dir = join(scratch, "due-record");
   mkdirSync(dir, { recursive: true });
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir], { encoding: "utf8" });
+  execFileSync("python3", [join(APP, "scripts/scratch-map.py"), dir], { encoding: "utf8" });
   const course = join(dir, "Intro-Statistics");
   const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
-  const recordWindow = (name) => {
+  const recordWindow = (name, more = {}) => {
     const home = join(scratch, `window-${name}`);
     mkdirSync(home, { recursive: true });
     writeFileSync(join(home, "state.json"), JSON.stringify({ ...listed, folders: {} }, null, 2));
-    return launch(name, home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
+    return launch(name, home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium"), ...more });
   };
-  const hoursAgo = (hours) =>
-    execFileSync("python3", ["-I", "-c", "import sqlite3,sys,time; c=sqlite3.connect(sys.argv[1]); c.execute('UPDATE meta SET last_learner_ms=?', (int((time.time()-float(sys.argv[2])*3600)*1000),)); c.commit()", join(course, ".magnesium", "sittings.sqlite"), String(hours)]);
-  const same = await recordWindow("due-same-sitting");
-  await says(same, "a check due, the sitting carrying on", null);
-  await shotsOf(same, "due-same-sitting", "a quick check due while the sitting carries on: the row says nothing, the page says it is due");
-  await quit(same);
 
-  hoursAgo(4);
   const k = await recordWindow("due-check");
-  await says(k, "a check due, a new sitting", "A quick check, about a minute.");
+  await says(k, "checks due on the record, a new sitting", "Starts with 2 quick checks");
   const shown = await k.op({ op: "text" });
-  if (shown.ok && !String(shown.text).includes("pooled variance")) problem("a check due, a new sitting: Home does not show the check's question");
-  if (shown.ok && String(shown.text).includes("6.5")) problem("a check due, a new sitting: Home shows the check's answer key");
-  await shotsOf(k, "due-check", "a quick check due and a new sitting next: its question first, Then the plan's item");
-  await step(k, "write an answer on Home", { op: "focus", target: "home-answer", by: "drive" });
-  await step(k, "type it", { op: "type", text: "(9·4 + 9·9)/18 = 6.5" });
-  await settle(k, 300);
-  await shoot(k, "home-due-check-typed", "Home: an answer written under the question, its line ending in Check ↩");
-  await step(k, "clear it", { op: "type", text: "", replace: true });
+  if (shown.ok && String(shown.text).includes("paper redo")) problem("checks due: the page counts a paper redo, which the record does not keep");
+  await shotsOf(k, "due-check", "quick checks due on the record and a new sitting next: what it starts with, and the minutes his own checks have taken");
+  await step(k, "the new session's page", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
+  await step(k, "a new session", { op: "key", key: "n", meta: true });
+  await settle(k, 800);
+  const first = await k.op({ op: "text" });
+  if (first.ok && !/First: (?!a question from earlier)/.test(String(first.text))) problem("checks due: the new session's page does not name the first check the record has due");
+  await shoot(k, "session-due-first", "New session with checks due: First names the check the record asks first");
+  await step(k, "back to Home", { op: "click", target: "home", by: "drive" });
   await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
   for (let n = 0; n < 11; n++) await k.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await settle(k, 400);
-  await shotsOf(k, "due-check-big", "a quick check due, at 720 by 560 and the largest text");
+  await shotsOf(k, "due-check-big", "quick checks due, at 720 by 560 and the largest text");
   await step(k, "the text back to its own size", { op: "menu_click", path: ["View", "Actual Size"] });
   await quit(k);
 
@@ -171,38 +165,48 @@ async function dueStates() {
   writeFileSync(
     planFile,
     planText.replace(
-      /\| 1 \| Sampling distributions \|[^|]*\|/,
-      "| 1 | Sampling distributions of a mean and of a proportion, from a small sample | the standard error of a mean, when x̄ is normal, and why the sample size matters more than the population's |",
+      /\| 2 \| Confidence intervals \|/,
+      "| 2 | Confidence intervals for a mean and for a proportion, from a small sample, and what the level does and does not promise |",
     ),
   );
-  const day = (offset) => {
-    const at = new Date(Date.now() + offset * 86_400_000);
-    return `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
-  };
-  writeFileSync(
-    join(course, "Study", "midterm-2", "gap-log.md"),
-    `## Gaps\n\n| # | Date | Paper | Q | Tag | What went wrong | Type | Repair done | Passes | Next redo | Status |\n|---|---|---|---|---|---|---|---|---|---|---|\n| 1 | ${day(-3)} | Midterm 2023 | Q1 | standard error | used s for the standard error | A | tighten | | ${day(-1)} | open |\n`,
-  );
-  const r = await recordWindow("due-redo");
-  await says(r, "a check and a redo due", "Starts with 1 quick check and 1 paper redo");
-  await shotsOf(r, "due-redo-long", "a quick check and a paper redo due, under a long item");
+  const r = await recordWindow("due-long");
+  await says(r, "checks due under a long item", "Starts with 2 quick checks");
+  await shotsOf(r, "due-long", "quick checks due, under a long item");
   await quit(r);
-  writeFileSync(planFile, planText.replace(/\| todo \|/g, "| done |"));
+  writeFileSync(planFile, planText.replace(/\| to do \|/g, "| done 2026-12-05, 60 min |"));
   const d = await recordWindow("due-all-done");
-  await says(d, "every item done", "Starts with 1 quick check and 1 paper redo");
+  await says(d, "every item done", "Starts with 2 quick checks");
   await shotsOf(d, "due-all-done", "every item done: New session, and what it starts with");
   await quit(d);
   writeFileSync(planFile, planText);
 
-  const s = await recordWindow("due-begun");
+  const begins = join(dir, "begins.json");
+  writeFileSync(
+    begins,
+    JSON.stringify([
+      {
+        learner: "/magnesium:learn Let's work on Confidence intervals.",
+        tutor: "One from earlier first.\n\n**Check.** Waiting times at a clinic are strongly skewed to the right. What does the central limit theorem say about the mean of a random sample of 50 of them?",
+        turn: { message: "talk", reply: { task: { ref: "c-clt", items: ["week5-sampling.4"], posed: "new_setting" } } },
+      },
+    ]),
+  );
+  const s = await recordWindow("due-begun", { STAND_IN_SCRIPT: begins });
   await step(s, "start from Next", { op: "click", target: "start", by: "drive" });
   await step(s, "the first reply", { op: "wait_idle", timeout_ms: TURN_MS, quiet_ms: 2500 });
-  await shoot(s, "session-due-begun", "Session: begun from Next with a quick check and a paper redo due");
+  const begun = await s.op({ op: "text" });
+  if (begun.ok && String(begun.text).includes("could not be kept")) problem("due-begun: the first turn was not kept on the record");
+  await shoot(s, "session-due-begun", "Session: begun from Next with quick checks due");
   await step(s, "Home after the lesson began", { op: "click", target: "home", by: "drive" });
   await settle(s, 800);
   await says(s, "Home after the lesson began", null);
   await shoot(s, "home-due-begun", "Home after a lesson began the sitting: the row says nothing more");
   await quit(s);
+
+  const same = await recordWindow("due-same-sitting");
+  await says(same, "checks due, the sitting carrying on", null);
+  await shotsOf(same, "due-same-sitting", "quick checks due while the record has the sitting under way: the row says nothing, the page says they are due");
+  await quit(same);
 }
 
 if (process.env.PAGES_ONLY === "due") {
@@ -362,7 +366,7 @@ async function answerPages() {
   await turn(a, "⌘↑: Show the lesson");
   await looked(a, "open", "⌘↑ on the folded page");
   await shoot(a, "answer-bare-looked-back", "Answer: ⌘↑ opens the whole lesson over the task, at its end");
-  await step(a, "fold it from its line", { op: "click", target: "look-back", by: "drive" });
+  await step(a, "fold it again", { op: "menu_click", path: ["Session", "Hide the Lesson"] });
   await settle(a, 400);
   await looked(a, "folded", "the line under the heading");
   await shoot(a, "answer-bare-folded-again", "Answer: folded again from “Hide the lesson”");
@@ -439,6 +443,7 @@ async function answerPages() {
   await step(a, "write on the soft line", { op: "type", text: ANSWER });
   await settle(a, 300);
   await shoot(a, "answer-soft-typed", "Answer: words on the soft field, under the task alone");
+  await step(a, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(a, "stuck on the soft line", { op: "click", target: "stuck", by: "drive" });
   await settle(a, 300);
   await shoot(a, "answer-soft-stuck", "Answer: Stuck's row open on the soft field");
@@ -452,6 +457,7 @@ async function answerPages() {
   await step(a, "write on the ruled line", { op: "type", text: ANSWER });
   await settle(a, 300);
   await shoot(a, "answer-ruled-typed", "Answer: words on the ruled line, under the task alone");
+  await step(a, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(a, "stuck on the ruled line", { op: "click", target: "stuck", by: "drive" });
   await settle(a, 300);
   await shoot(a, "answer-ruled-stuck", "Answer: Stuck's row open on the ruled line");
@@ -606,6 +612,12 @@ async function modelPick() {
     const older = text.indexOf("Older models");
     run.steps.push({ label: `where Fable 5.2 is listed, ${label}`, fable, older });
     if (fable < 0 || (older >= 0 && fable > older)) problem(`${label}: the list does not show Fable 5.2 with the current models`);
+    const list = await m.op({ op: "boxes", selector: ".session.in-front .model-list" });
+    const rows = await m.op({ op: "boxes", selector: ".session.in-front .model-list .model-row" });
+    const box = list.boxes?.[0];
+    const cut = box ? (rows.boxes ?? []).filter((row) => row.top < Math.max(box.top, 0) - 1 || row.bottom > Math.min(box.bottom, list.view.height) + 1).map((row) => row.text) : ["no list"];
+    run.steps.push({ label: `the model list's rows, ${label}`, list: box, rows: (rows.boxes ?? []).length, cut });
+    if (!box || box.scrolls || cut.length > 0) problem(`${label}: the model list cuts off ${JSON.stringify(cut)}${box?.scrolls ? " and scrolls" : ""}`);
     await shoot(m, stem, what);
   };
   await listShows("in the session on Fable 5.2", "model-in-session", "The model list in a session on Fable 5.2");
@@ -618,6 +630,27 @@ async function modelPick() {
   await step(m, "older models", { op: "click", target: "model-older", by: "drive" });
   await settle(m, 400);
   await shoot(m, "model-next-session-older", "The older models in the session after one on Fable 5.2");
+  await step(m, "close the older models", { op: "key", key: "Escape" });
+  const wide = await m.op({ op: "frame" });
+  await step(m, "a small window", { op: "frame", width: 720, height: 560 });
+  await settle(m, 500);
+  await listShows("at 720 by 560", "model-narrow", "The model list at 720 by 560");
+  await step(m, "close the small list", { op: "key", key: "Escape" });
+  if (wide.ok) await step(m, "the window's size again", { op: "frame", width: wide.frame.width, height: wide.frame.height });
+  await step(m, "the Plan panel", { op: "click", target: "plan-toggle", by: "drive" });
+  await settle(m, 600);
+  await listShows("beside the Plan panel", "model-plan", "The model list in place of the menu, with the Plan panel open");
+  await step(m, "close the list beside the panel", { op: "key", key: "Escape" });
+  await step(m, "a small window with the panel", { op: "frame", width: 720, height: 560 });
+  await settle(m, 500);
+  await listShows("at 720 by 560 with the Plan panel", "model-plan-narrow", "The model list at 720 by 560 with the Plan panel open");
+  await step(m, "close the small list beside the panel", { op: "key", key: "Escape" });
+  if (wide.ok) await step(m, "the window's size again, after the panel", { op: "frame", width: wide.frame.width, height: wide.frame.height });
+  await step(m, "the Plan panel closed", { op: "click", target: "plan-toggle", by: "drive" });
+  await lineLook(m, "Soft field");
+  await settle(m, 600);
+  await listShows("on the soft field", "model-soft", "The model list on the soft field");
+  await step(m, "close the soft list", { op: "key", key: "Escape" });
   await quit(m);
 }
 
@@ -626,8 +659,10 @@ async function stepHeads() {
   const heads = async (w, want, label) => {
     const at = await w.op({ op: "session" });
     const found = at.heads ?? [];
-    run.steps.push({ label, heads: found, top_count: at.top_count });
-    if (found.join(" | ") !== want.join(" | ")) problem(`${label}: the step heads drawn are ${JSON.stringify(found)}, not ${JSON.stringify(want)}`);
+    const spoken = at.spoken_heads ?? [];
+    run.steps.push({ label, heads: found, spoken_heads: spoken, top_count: at.top_count });
+    if (found.length > 0) problem(`${label}: step heads are drawn: ${JSON.stringify(found)}`);
+    if (spoken.join(" | ") !== want.join(" | ")) problem(`${label}: the step heads a screen reader finds are ${JSON.stringify(spoken)}, not ${JSON.stringify(want)}`);
   };
   const both = ["Step 1 of 3: The standard error", "Step 2 of 3: A 95% interval"];
   const lessonSoFar = async (w, label) => {
@@ -688,7 +723,7 @@ async function stepHeads() {
   await settle(s, 500);
   const edge = await s.op({ op: "session" });
   run.steps.push({ label: "the top edge, scrolled", top_count: edge.top_count });
-  if (edge.top_count !== "2 of 3") problem(`scrolled down, the top edge counts ${JSON.stringify(edge.top_count)}, not "2 of 3"`);
+  if (edge.top_count !== null) problem(`scrolled down, a top edge counts ${JSON.stringify(edge.top_count)}`);
   await shoot(s, "steps-bare-scrolled", "Steps: scrolled down, the top edge says how far through the route");
   await step(s, "to the second head", { op: "scroll", target: "A 95% interval" });
   await s.op({ op: "scroll", by: -120 });
@@ -793,19 +828,21 @@ try {
   await step(w, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(w, 800);
   await shoot(w, "workspace", "Workspace: Intro Statistics, its past papers and no other material");
-  await step(w, "back home for a note", { op: "click", target: "‹ Home" });
+  await step(w, "back home for a note", { op: "menu_click", path: ["View", "Home"] });
   await step(w, "open Linear Algebra", { op: "click", target: "workspace-Linear Algebra", by: "drive" });
   await settle(w, 800);
   await shoot(w, "workspace-no-plan", "Workspace with no plan: New session first, the material folded to its count");
+  await step(w, "the material part", { op: "click", target: "material-part", by: "drive" });
   await step(w, "open the material", { op: "click", target: "material", by: "drive" });
   await settle(w, 300);
   await step(w, "open its note", { op: "click", target: "Week 3 eigenvalues" });
   await settle(w, 1000);
   await shoot(w, "material", "A note of the material, opened from the workspace");
   await closeDocument(w, "Week 3 eigenvalues");
-  await step(w, "back to Home", { op: "click", target: "‹ Home" });
+  await step(w, "back to Home", { op: "menu_click", path: ["View", "Home"] });
   await step(w, "Intro Statistics again", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(w, 600);
+  await step(w, "the material part again", { op: "click", target: "material-part", by: "drive" });
   await step(w, "paste text", { op: "click", target: "Paste text…" });
   await settle(w);
   await shoot(w, "paste", "Paste text as material");
@@ -828,8 +865,7 @@ try {
   await step(w, "marked", { op: "wait_idle", timeout_ms: TURN_MS });
   {
     const at = await w.op({ op: "session" });
-    const want = "Step 1 of 3: The standard error";
-    if ((at.heads ?? []).join(" | ") !== want) problem(`the lesson's step heads are ${JSON.stringify(at.heads)}, not ${want}`);
+    if ((at.heads ?? []).length > 0) problem(`the lesson draws step heads: ${JSON.stringify(at.heads)}`);
   }
   await shoot(w, "session-marked", "Session: an answer marked by the record, the next task open");
   await step(w, "more", { op: "click", target: "more", by: "drive" });
@@ -889,7 +925,7 @@ try {
   await shoot(w, "switch", "⌘K: switch workspace");
   await step(w, "close ⌘K", { op: "key", key: "Escape" });
 
-  await step(w, "settings", { op: "click", target: "settings", by: "drive" });
+  await step(w, "settings", { op: "menu_click", path: ["Magnesium", "Settings…"] });
   await settle(w, 500);
   await shoot(w, "settings", "Settings, from the top: Reading");
   for (const [section, stem] of [
@@ -920,12 +956,14 @@ try {
   await step(w, "write on it", { op: "type", text: ANSWER });
   await settle(w, 300);
   await shoot(w, "session-bare-typed", "Session: words on the bare line");
+  await step(w, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(w, "stuck", { op: "click", target: "stuck", by: "drive" });
   await settle(w, 300);
   await shoot(w, "session-bare-stuck", "Session: Stuck open on the bare line");
   await step(w, "close Stuck", { op: "key", key: "Escape" });
   await step(w, "more on the bare line", { op: "click", target: "more", by: "drive" });
   await step(w, "symbols on the bare line", { op: "click", target: "symbols", by: "drive" });
+  await step(w, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(w, "stuck with the symbols open", { op: "click", target: "stuck", by: "drive" });
   await settle(w, 300);
   await shoot(w, "session-bare-stuck-symbols", "Session: Stuck open on the bare line, the symbols open under it");
@@ -948,6 +986,7 @@ try {
   for (let n = 0; n < 11; n++) await w.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await step(w, "focus the small bare line", { op: "focus", target: "composer", by: "drive" });
   await step(w, "write on the small bare line", { op: "type", text: ANSWER });
+  await step(w, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(w, "stuck on the small bare line", { op: "click", target: "stuck", by: "drive" });
   await settle(w, 400);
   await shoot(w, "session-bare-narrow-stuck", "Session: Stuck open on the bare line at 720 by 560, the largest text");
@@ -961,7 +1000,7 @@ try {
   await step(w, "close the new session", { op: "key", key: "w", meta: true });
   await settle(w, 300);
 
-  await step(w, "settings for the ruled line", { op: "click", target: "tab-3", by: "drive" });
+  await step(w, "settings for the ruled line", { op: "menu_click", path: ["Magnesium", "Settings…"] });
   await step(w, "your line: ruled", { op: "click", target: "Ruled line" });
   await step(w, "settings: Your line", { op: "scroll", target: "Your line" });
   await w.op({ op: "scroll", by: -330 });
@@ -974,6 +1013,7 @@ try {
   await step(w, "write on the ruled line", { op: "type", text: ANSWER });
   await settle(w, 300);
   await shoot(w, "session-ruled-typed", "Session: words on the ruled line");
+  await step(w, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(w, "stuck on the ruled line", { op: "click", target: "stuck", by: "drive" });
   await settle(w, 300);
   await shoot(w, "session-ruled-stuck", "Session: Stuck open on the ruled line");
@@ -988,6 +1028,7 @@ try {
   for (let n = 0; n < 11; n++) await w.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await step(w, "focus the small ruled line", { op: "focus", target: "composer", by: "drive" });
   await step(w, "write on the small ruled line", { op: "type", text: ANSWER });
+  await step(w, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(w, "stuck on the small ruled line", { op: "click", target: "stuck", by: "drive" });
   await settle(w, 400);
   await shoot(w, "session-ruled-narrow-stuck", "Session: Stuck open on the ruled line at 720 by 560, the largest text");
@@ -1000,13 +1041,13 @@ try {
   await shoot(w, "session-rest-ruled", "Session: a new session before it starts, the line ruled");
   await step(w, "close the ruled new session", { op: "key", key: "w", meta: true });
   await settle(w, 300);
-  await step(w, "settings again", { op: "click", target: "tab-3", by: "drive" });
-  await step(w, "your line: soft", { op: "click", target: "Soft field" });
+  await step(w, "settings again", { op: "menu_click", path: ["Magnesium", "Settings…"] });
+  await step(w, "your line: bare", { op: "click", target: "Bare line" });
   await settle(w, 300);
 
   await step(w, "home", { op: "click", target: "tab-1", by: "drive" });
   await settle(w, 300);
-  await step(w, "‹ Home", { op: "click", target: "‹ Home" });
+  await step(w, "‹ Home", { op: "menu_click", path: ["View", "Home"] });
   await settle(w, 600);
   await shoot(w, "home-recent", "Home with a session to carry on; three tabs open");
   await step(w, "workspace again", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
@@ -1016,6 +1057,7 @@ try {
   await settle(w, 300);
   await shoot(w, "workspace-work", "Workspace with a session, at its foot: each skill's days in Your work");
   await step(w, "back to the top", { op: "scroll", to: "top" });
+  await step(w, "the papers part", { op: "click", target: "papers", by: "drive" });
   await step(w, "open the past paper", { op: "click", target: "Midterm 2023" });
   await settle(w, 1800);
   await shoot(w, "workspace-document", "Workspace: a past paper opened from its name");
@@ -1023,15 +1065,15 @@ try {
 
   const planFile = join(scratch, "Intro-Statistics", "Study", "midterm-2", "plan.md");
   const planText = readFileSync(planFile, "utf8");
-  writeFileSync(planFile, planText.replace(/\| todo \|/g, "| done |"));
-  await step(w, "‹ Home, every item done", { op: "click", target: "‹ Home" });
+  writeFileSync(planFile, planText.replace(/\| to do \|/g, "| done 2026-12-05, 60 min |"));
+  await step(w, "‹ Home, every item done", { op: "menu_click", path: ["View", "Home"] });
   await settle(w, 800);
   await shoot(w, "home-all-done", "Home when every item on the plan is done: the session carried on");
   await step(w, "the workspace, every item done", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(w, 800);
   await shoot(w, "workspace-all-done", "Workspace when every item on the plan is done");
   writeFileSync(planFile, planText);
-  await step(w, "‹ Home, small window", { op: "click", target: "‹ Home" });
+  await step(w, "‹ Home, small window", { op: "menu_click", path: ["View", "Home"] });
   await step(w, "720 by 560", { op: "frame", width: 720, height: 560 });
   await settle(w, 800);
   await shoot(w, "home-narrow", "Home at 720 by 560");
@@ -1062,10 +1104,8 @@ try {
   await step(p, "ask for something that needs permission", { op: "type", text: "PERMISSION: make the paper into a PDF" });
   await step(p, "send", { op: "key", key: "Enter" });
   await settle(p, 3000);
-  let settingsTab = null;
   const lineLook = async (which) => {
-    await step(p, `settings for the ${which}`, { op: "click", target: settingsTab ?? "settings", by: "drive" });
-    settingsTab = "tab-3";
+    await step(p, `settings for the ${which}`, { op: "menu_click", path: ["Magnesium", "Settings…"] });
     await step(p, `your line: ${which}`, { op: "click", target: which });
     await step(p, "the session", { op: "click", target: "tab-2", by: "drive" });
     await settle(p, 500);
@@ -1113,7 +1153,7 @@ try {
   await settle(p, 500);
   await shoot(p, "session-model-unavailable-list-bare", "Session: Pick a model opens the list of models");
   await step(p, "close the list", { op: "key", key: "Escape" });
-  await step(p, "settings again", { op: "click", target: "tab-3", by: "drive" });
+  await step(p, "settings again", { op: "menu_click", path: ["Magnesium", "Settings…"] });
   await step(p, "your line: soft", { op: "click", target: "Soft field" });
   await step(p, "the session again", { op: "click", target: "tab-2", by: "drive" });
   await settle(p, 500);
@@ -1127,7 +1167,7 @@ try {
   await shoot(p, "session-error", "Session: the reply stopped by an error (a usage limit)");
   await step(p, "home for the unset folder", { op: "click", target: "tab-1", by: "drive" });
   await settle(p, 300);
-  await step(p, "‹ Home for the unset folder", { op: "click", target: "‹ Home" });
+  await step(p, "‹ Home for the unset folder", { op: "menu_click", path: ["View", "Home"] });
   await settle(p, 500);
   await step(p, "open the folder", { op: "click", target: "Reading" });
   await settle(p, 800);

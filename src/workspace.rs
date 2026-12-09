@@ -66,14 +66,30 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub(crate) fn discover(start: &Path) -> io::Result<Option<Self>> {
-        Ok(resolution::nearest_boundary(start)?.map(|root| Self {
+        let found = resolution::nearest_boundary(start)?.map(|root| Self {
             control: root.join(CONTROL_DIR),
             root,
-        }))
+        });
+        if let Some(workspace) = &found {
+            workspace.rollover().make_current();
+        }
+        Ok(found)
+    }
+
+    pub(crate) fn rollover(&self) -> crate::study_day::Rollover {
+        config::WorkspaceConfig::load(&self.config_path())
+            .map_or_else(|_| Default::default(), |config| config.rollover())
     }
 
     pub(crate) fn store_path(&self) -> PathBuf {
         self.control.join("state.sqlite")
+    }
+
+    pub(crate) fn upgrade_needed(&self) -> Result<bool, String> {
+        Ok(
+            crate::learner::store::needs_upgrade(&self.store_path()).map_err(|e| e.to_string())?
+                || instruction_bundle::earlier_bundle_active(&self.control),
+        )
     }
 
     pub(crate) fn root(&self) -> &Path {

@@ -201,16 +201,16 @@ fn the_papers_stage_and_skill_send_the_tutor_back_to_a_cut_line() {
         json!({"action":"instructions","host":"claude","stage":"papers"}),
     );
     let text = served["text"].as_str().unwrap();
-    for rule in [
-        "Never give the learner a paper or key with a line cut off at the edge of the page.",
-        "When the build names such a line, rewrite it so it can break, and build again.",
-    ] {
-        assert!(text.contains(rule), "the papers stage lacks: {rule}");
-    }
+    assert!(
+        text.contains("inspect rendered pages/figures for clipping"),
+        "the lesson guidance lacks clipping inspection: {text}"
+    );
     let skill = include_str!("../../claude-plugin/skills/papers/SKILL.md");
     let script = include_str!("../../claude-plugin/skills/papers/templates/build.sh");
     assert!(
-        skill.contains("`papers/src/build.sh` has no `CUT LINE` in it"),
+        skill.contains("CUT LINE")
+            && skill.contains("rebuild until clean")
+            && skill.contains("Refresh old `build.sh` copies"),
         "{skill}"
     );
     assert!(script.contains("\"CUT LINE in %s: "), "{script}");

@@ -11,10 +11,17 @@ pub(crate) use server::run;
 use crate::adapter::{CompatibilityError, InvocationIdentity, SUPPORTED_PROTOCOL_VERSION};
 use crate::workspace::resolve_initialized;
 
-pub(crate) fn tool_success(value: Value) -> CallToolResponse {
+pub(crate) fn tool_success(name: &str, value: Value) -> CallToolResponse {
     let text = serde_json::to_string(&value)
         .expect("serializing a bounded Magnesium MCP result cannot fail");
-    CallToolResult::success(vec![ContentBlock::text(text)]).into()
+    let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
+    result.structured_content = catalog::structured(name, &value);
+    result.into()
+}
+
+pub(crate) const OFF_LINE: &str = "Magnesium is off in this session, so nothing here is kept. Tell the user: to study with Magnesium, type /magnesium:learn or /magnesium:papers.";
+pub(crate) fn tool_off() -> CallToolResponse {
+    CallToolResult::error(vec![ContentBlock::text(OFF_LINE)]).into()
 }
 
 pub(crate) fn tool_error(action: &str, error: &str) -> CallToolResponse {

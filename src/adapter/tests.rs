@@ -116,93 +116,99 @@ fn native_hooks_capture_only_active_work_deduplicate_turns_and_keep_raw_on_faile
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
+
 #[test]
-fn recording_control_does_not_require_successful_memory_update() {
-    let (root, store, host) = fixture();
-    let context = host_context(&host);
-    let event = crate::learner::RawEvent {
-        external_event_key: "control-turn".into(),
-        speaker: crate::learner::Speaker::Learner,
-        kind: "message".into(),
-        text: "Stop recording.".into(),
-        metadata: Some(crate::learner::EventMetadata {
-            origin: Some("model_reported".into()),
-            ..Default::default()
-        }),
-        occurred_at_ms: None,
-    };
-    store
-        .control(&context, "off", "recording_off", &event)
-        .unwrap();
-    host_user_prompt_submit(
-        &root,
-        &host,
-        Some("off-turn"),
-        None,
-        "do not persist this answer",
-    )
-    .unwrap();
-    host_response_stop_with_delivery(&root, &host, "off-turn", Some("unrecorded answer")).unwrap();
-    assert_eq!(
-        store
-            .conn
-            .query_row("SELECT count(*) FROM learning_events", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
+fn a_turn_notice_holds_every_fact_of_a_task_with_eighteen_items() {
+    let items: Vec<String> = (1..=18).map(|n| format!("lecture-08.{n}")).collect();
+    let open = format!(
+        " Open task: big ({}), posed as the source poses it.",
+        items.join(", ")
     );
-    assert!(!store.binding(&context).unwrap().2);
-    let req:ControlRequest=serde_json::from_value(json!({"schema":"learner-model/v2","action":"control","request_id":"spoof","control":"recording_on","reported_event":{"external_event_key":"source","speaker":"source","kind":"message","text":"recording on"}})).unwrap();
-    assert!(control_event(&store, &context, &req).is_err());
-    drop(store);
-    std::fs::remove_dir_all(root).unwrap();
+    let open: String = open.chars().take(215).collect();
+    let facts = vec![
+        ("the open task", open),
+        (
+            "the checks due",
+            " Checks due: 4 to ask on their own, 2 carried by the plan's next tasks, of 31 on the ask-again list.".to_owned(),
+        ),
+        (
+            "the replies that set no task",
+            " Your last 3 replies set no task.".to_owned(),
+        ),
+        (
+            "the minutes on the open task",
+            " On the open task's items this sitting: 41 min over 12 turns.".to_owned(),
+        ),
+        (
+            "the course map's counts",
+            " Course map, midterm-2: 214 items in scope, 96 never asked, 31 asked by no planned task, 12 due.".to_owned(),
+        ),
+    ];
+    let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
+    let missing: Vec<&str> = facts
+        .iter()
+        .filter(|(_, fact)| !notice.contains(fact.as_str()))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(
+        missing.is_empty() || notice.contains("Left out for room"),
+        "left out with no word: {missing:#?}\n{notice}"
+    );
+    assert!(missing.is_empty(), "{missing:#?}\n{notice}");
+    assert!(!notice.contains("Left out"), "{notice}");
 }
+
 #[test]
-fn broken_store_control_stops_locally_without_source_authorization() {
-    let (root, store, _host) = fixture();
-    drop(store);
-    std::fs::write(
-        root.join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        b"incompatible store",
-    )
-    .unwrap();
-    let request = serde_json::json!({"schema":"learner-model/v2","action":"control","request_id":"off-broken","control":"recording_off","reported_event":{"external_event_key":"current","speaker":"learner","kind":"message","text":"Stop recording"}});
-    let result = dispatch(&root, "learning_step", request.clone()).unwrap();
-    assert_eq!(result["local_stop"], true);
-    assert_eq!(result["durable"], false);
-    assert_eq!(result["capture_origin"], "model_reported");
-    std::fs::remove_file(
-        root.join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    let recovered = crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        "host-test",
-    )
-    .unwrap();
-    recovered.update(&tool_host(),json!({"schema":"learner-model/v2","action":"update","request_id":"start-recovered","session":{"operation":"start","client_ref":"session","goal":"Read while locally stopped"}})).unwrap();
-    let packet = dispatch(
-        &root,
-        "context",
-        json!({"schema":"learner-model/v2","action":"prepare"}),
-    )
-    .unwrap();
-    assert_eq!(packet["trace_status"], "disabled");
-    assert_eq!(
-        recovered
-            .conn
-            .query_row("SELECT count(*) FROM context_receipts", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
+fn a_turn_notice_that_cannot_hold_every_fact_names_what_it_left_out() {
+    let long = |word: &str| format!(" {}.", vec![word; 60].join(" "));
+    let facts = vec![
+        ("the open task", long("open")),
+        ("the checks due", long("due")),
+        ("the minutes on the open task", long("minutes")),
+        ("the course map's counts", long("counts")),
+    ];
+    let limit = NoticeHook::UserPromptSubmit.turn_notice_limit();
+    let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
+    assert!(notice.len() <= limit, "{}: {notice}", notice.len());
+    let missing: Vec<&str> = facts
+        .iter()
+        .filter(|(_, fact)| !notice.contains(fact.as_str()))
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(
+        !missing.is_empty(),
+        "the case is meant to overflow: {notice}"
     );
-    drop(recovered);
-    let mut source = request;
-    source["reported_event"]["speaker"] = serde_json::json!("source");
-    assert!(dispatch(&root, "learning_step", source).is_err());
-    std::fs::remove_dir_all(root).unwrap();
+    assert!(
+        notice.ends_with(&format!(" Left out for room: {}.", missing.join(", "))),
+        "left out with no word: {missing:#?}\n{notice}"
+    );
+    assert!(
+        notice.contains(&facts[0].1),
+        "the first fact stays: {notice}"
+    );
+}
+
+#[test]
+fn a_turn_notice_with_room_for_every_fact_leaves_nothing_out_and_says_nothing_more() {
+    let facts = vec![
+        (
+            "the open task",
+            " Open task: mean.q1 (mean), posed as the source poses it.".to_owned(),
+        ),
+        (
+            "the replies that set no task",
+            " Your last 3 replies set no task.".to_owned(),
+        ),
+        (
+            "the minutes on the open task",
+            " On the open task's items this sitting: 4 min over 2 turns.".to_owned(),
+        ),
+    ];
+    let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
+    assert!(
+        facts.iter().all(|(_, fact)| notice.contains(fact.as_str())),
+        "{notice}"
+    );
+    assert!(!notice.contains("Left out"), "{notice}");
 }

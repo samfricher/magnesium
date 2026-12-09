@@ -1,86 +1,39 @@
 ---
 name: help
-description: Help for a learner in a folder set up with Magnesium (it has a .magnesium directory). It looks at the folder and suggests next steps, or shows a fixed help topic. Use for /magnesium:help, for questions about Magnesium itself, such as "how do I use Magnesium", "what can Magnesium do", "what commands does Magnesium have" or "help with Magnesium", and for "what should I do next with Magnesium". Ordinary coding or repository work does not start it. It never starts a lesson or writes learner records.
+description: Show help and a next step for this study folder. It does not turn Magnesium on.
+disable-model-invocation: true
 ---
 
 # Magnesium help
 
-With no words after `/magnesium:help`, or a question such as "what should I do next", build the next-steps screen. Your first action is to run `magnesium digest`, which lists the study folder. Do not print Topic: overview in this case. Topic: overview is only a fallback for when the folder cannot be listed.
+Read-only skill: do not turn Magnesium on, call Magnesium tools, or write files. Run `magnesium digest` once as written, use `Glob`/`Grep`/`Read` (`pages` for PDFs), and never chain shell commands.
 
-Otherwise, choose from the words after `/magnesium:help`:
+## Routing
 
-| Words | Show |
-|---|---|
-| none, or "what should I do next" in any phrasing | the next-steps screen below |
-| `papers`, or a close word such as paper, practice, exam, mock | Topic: papers |
-| `recording`, or a close word such as privacy, pause, export, memory | Topic: recording |
-| `setup`, or a close word such as install, init, upgrade | Topic: setup |
-| `trouble`, or a close word such as problem, error, broken | Topic: trouble |
-| `overview` | Topic: overview |
-
-The topics are at the end of this file. To show a topic, print the text inside its fence word for word. Leave out the fence lines, and add no preface or summary.
-
-When the learner asks a specific question instead, answer it in two to five plain sentences. Use facts from the topics first. If the topics do not answer it, Read `<base>/user-guide.md`, the full user guide, if that file exists. `<base>` is the path after "Base directory for this skill:", which Claude Code prints when it loads this skill. After the answer, name the `/magnesium:help <topic>` command that has more, if one does. When neither the topics nor the guide covers the question, say so in one sentence and suggest the learner ask the tutor directly.
-
-Use only tools that read, and never cause a permission prompt:
-
-- To read the study folder and the learner record, run `magnesium digest` exactly as written, once.
-- To list a folder, use Glob if this session has it. Otherwise run `ls -A <folder>`, one folder per call.
-- To find dates and assessment words in a text file, use Grep if this session has it. Otherwise run `grep -n -i -E '<words>' <file>`, one file per call.
-- Read opens a file. For a PDF, give Read its `pages` parameter to read only the first pages.
-
-Run each shell command alone. Never use `find`, `cd`, pipes, `;`, `&&`, loops or any other command, because those ask the learner for permission.
-
-This skill only reads. Leave lessons, Magnesium sessions, Magnesium's tools and learner records as they are, and write no file.
+- Empty / "what should I do next": run `magnesium digest` once and build the next-steps screen (fallback `Topic: overview` if unreadable).
+- `papers` / `privacy` / `setup` / `trouble` / `overview` (or obvious synonyms): print the matching `Topic:` block verbatim (no fence or preface).
+- Specific question: answer in 2–5 plain sentences from the topics first, then `<base>/user-guide.md` if present; point to `/magnesium:help <topic>` or `/magnesium:learn`.
 
 ## Next-steps screen
 
-The learner wants one clear next step for this folder, and wants it fast. Many learners find long or changing text hard to follow. So the screen keeps one shape, says only what you saw, and ends with one action.
+Trust `magnesium digest` JSON (`today`, `files`, `plans`, `unreadable`, `record.sessions`, `record.checks`, `upgrade_needed`). If `upgrade_needed` is set, tell the learner to run `magnesium init --upgrade-instructions`. If digest fails, list the study folder two levels deep and read `plan.md`.
 
-### Look, in about a minute
+Inspect only what digest omits: classify folder (Empty / Course / Code); check syllabus dates after `today`; put non-empty `planned_sessions_today` first under `## In this folder`.
 
-Run `magnesium digest` once. It changes nothing. It prints JSON facts that code has already worked out:
-
-- `today`, and `files`: the study folder listed two levels deep, without hidden entries, `AGENTS.md` and `CLAUDE.md`.
-- `plans`: each `Study/<target>/plan.md`, with its `date`, `days_left`, `blocks`, gap counts, paper `scores`, and the latest Magnesium `session` whose goal names the target. `unfixed_gaps` counts the gap-log rows that are not closed. With `gap_log_from` `record`, Magnesium works the counts out from the learner record. With `file`, for a gap log it has not brought in yet, it reads them from the table, where a status closes a row only when it is exactly closed or 3 of 3, ignoring case, spaces at the ends and * or _ marks. Every other status is unfixed. `redos_due` counts those whose next redo is today or earlier. `first_due` is the most overdue one, with the `paper` and `question` where its gap was logged, and `more_due`, the count of the other gap-log rows due. One redo question can cover several rows, and a row can be overdue. `planned_sessions_today` lists the start times, earliest first, of the plan's planned sessions that fall today. A planned session is a line under the plan's Sessions heading, a time the learner chose to practise, and is not a Magnesium session. A line the digest cannot read is not in the list. It is in `unreadable`, so an empty list is not proof that no session is planned.
-- `unreadable`, inside each plan: what the digest could not read in the plan's files. Each item has a `file`, a `section`, a `line` and a `reason`. The counts leave these out, so a plan with any items is not counted in full.
-- `record.sessions`: the latest Magnesium sessions, newest first. Each has a `goal`, the checkpoint's `current_problem` and `next_action`, and `days_ago`, which counts from the session's last change, not from a paper's date.
-- `record.reviews`: `ready` is the count of review suggestions ready now, with their `ready_purposes`. A suggestion is an offer, not a task the learner must clear.
-- `upgrade_needed`: present when an earlier Magnesium set the folder up. The digest then holds no plans and no record, because reading the record would upgrade it. Tell the learner that `magnesium init --upgrade-instructions`, run in the study folder, upgrades it and keeps a copy of the record first.
-
-Use these facts as printed. Do not recount them or redo their date sums. If `magnesium digest` fails, leave out the record and look at the folder yourself. The study folder is the nearest folder, at or above the working directory, that holds `.magnesium/`. List it two levels deep: the folder itself, then each subfolder. Skip `.magnesium`, `.claude`, `.git`, other hidden entries, and `AGENTS.md` or `CLAUDE.md`.
-
-Then look only for what the digest does not hold:
-
-- Sort the listed files into one kind. **Empty** has none. **Course** has a syllabus or course outline, slides, lecture notes, a textbook, assignments, tutorials, quizzes, old tests or exams, or photos of work. **Code or other** is anything else, such as a software project.
-- For a course, find the course name and the dated assessments in the syllabus or course outline, if there is one. Read only the first pages of a PDF, or Grep a text file for words such as midterm, test, exam, quiz and due. Keep the next one or two dates after today's date. Count the days to each one from `today` in the digest.
-- Take chapter, week and lecture names from file names. Judge slides, notes and textbooks by their names alone.
-- For a plan, the next block is in its Magnesium session's `next_action` or `current_problem`, which name the current paper and the next block. Without a Magnesium session, the next block is the first block whose paper has no score. When you name a score, give the date in `scores`. If `magnesium digest` failed, read the plan's Facts and Blocks sections and its `gap-log.md` instead.
-
-If a file cannot be read, or a fact is unclear, leave it out. A short screen is better than a wrong one. If you cannot list the folder at all, show Topic: overview instead.
-
-Put a planned session first under In this folder, for a plan with times in `planned_sessions_today` and a `days_left` of 0 or more, or no date. Give the time and `redos_due` as printed: "Your 08:00 session: 2 gaps are ready to redo." For a `redos_due` of 1, say "1 gap is ready to redo". For 0, say "Your 08:00 session is today." For two or more times, join them with commas and a last "and", and say "sessions": "Your 08:00, 12:15 and 18:30 sessions: 2 gaps are ready to redo." or "Your 08:00 and 18:30 sessions are today." When several plans have a planned session today, add "for <the plan's title>" after "session" or "sessions", or "for <the plan's target>" when its `title` is null.
-
-### Choose 2 to 4 actions
-
-Put the most urgent first. When the record adds an action, drop the least urgent one, so the screen stays short. Base each one on what you saw:
-
-- A plan with items in `unreadable`: this action comes before every other. Name the `file` and the `line` of the first item, and its `reason` in a few words. Say how many items there are. Do not trust that plan's `unfixed_gaps`, `redos_due` or `planned_sessions_today`: say "at least" before a count. Say "fix my plan files".
-- A plan with `redos_due` above 0 and a `days_left` of 0 or more, or no date: this action comes next. With several such plans, use the one with the smallest `days_left`, and a plan with no date last. Name `first_due` by its paper and question, and give its `more_due` as printed. "Redo Diagnostic Q4 cold. 2 more gaps are ready to redo." For a `more_due` of 1, say "1 more gap is ready to redo." For 0, leave that sentence out. If `first_due` lacks its paper or its question, name it by the one it has. If it has neither, say "A gap is ready to redo." Say "cold redo".
-- A saved lesson in `record.sessions[0]` with a `next_action`, and no plan that uses it: "Last time you stopped at <next_action, as a short phrase about the learner>." Say "Continue my last lesson".
-- A review suggestion ready: lead with one of `ready_purposes`, not the count. "A review is ready: <the purpose in a few words>." Say "Review <the same few words>".
-- A plan with no `date`: name the plan, and say nothing about days left. Its next block follows the plan rule above.
-- A plan with a `days_left` of 0 or more: the next block's words, such as "mark my Diagnostic" or "re-time today". Offer "cold redo" only when `redos_due` is above 0. If the next block is unclear, offer `/magnesium:papers`, which continues the plan.
-- An assessment ahead with no plan: "I have <assessment> on <date>", or `/magnesium:papers`.
-- Course files by chapter or week: "Teach me <a chapter or week you saw> from the slides", or "Quiz me on <it>. One question at a time." When the syllabus gives the next assessment's coverage, pick a chapter or week inside it.
-- An empty folder: the learner may not know what the folder is for. Under In this folder, say that a study folder is for their course files and their learning history. Add a `## What Magnesium does` section after In this folder. Its three bullets say that Magnesium teaches from their files, remembers their answers and weak points between lessons, and builds practice papers and marks them. Then offer two actions. They can copy course files into the study folder, such as a syllabus, slides, notes, assignments, old tests and photos of work, then type `/magnesium:help` again. They can also say "Teach me" and name a topic.
-- Code or other: "Help me understand <a file or folder you saw>", or "Quiz me on how <it> works".
-
-End each action with the exact words to say in straight quotes, or the command to type in backticks.
+Pick 2–4 actions (most urgent first), each ending with an exact command in backticks:
+1. Plan `unreadable` entries: name first `file`, `line`, `reason`, count, prefix plan counts `"at least"`, offer `/magnesium:papers fix my plan files`.
+2. Active/undated plan with `checks_due > 0` (smallest `days_left` first): name `first_check.title` and `first_check.more_due`, offer `/magnesium:checks`.
+3. Saved non-plan session in `record.sessions[0]`: offer `/magnesium:learn Continue my last lesson`.
+4. `record.checks.due > 0` and no plan has a check due: name `record.checks.first.title`, offer `/magnesium:checks`.
+5. Plan next block: offer `/magnesium:papers <next block>`.
+6. Dated assessment without plan: offer `/magnesium:papers I have <assessment> on <date>`.
+7. Course files: offer `/magnesium:learn Teach me <topic> from the slides`.
+8. Empty folder: explain study folders, add `## What Magnesium does` (3 bullets), offer copying files or `/magnesium:learn`.
+9. Code/other: offer `/magnesium:learn Help me understand <file/folder>`.
 
 ### Show the screen
 
-Your first text is the heading. Use this shape:
+Output only the screen (≤ 180 words, sentences ≤ 15 words, straight quotes, no long dashes, semicolons, markdown links, or `e.g.`/`i.e.`/`etc.`).
 
 ```markdown
 # Magnesium help
@@ -89,136 +42,39 @@ Magnesium turns Claude into a tutor that remembers your work.
 
 ## In this folder
 
-- <1 to 3 short facts you saw>
+- <1 to 3 short facts>
 
 ## What you can do now
 
-1. **<Short verb phrase>.** <One short sentence, if needed.> Say "<exact words>".
-2. <2 to 4 actions in all>
+1. **<Short verb phrase>.** <One short sentence, if needed.> Type `<command>`.
+2. <2 to 4 actions total>
 
 ## More help
 
 - `/magnesium:help papers` shows how practice papers work.
-- `/magnesium:help recording` shows what Magnesium keeps and how to stop it.
+- `/magnesium:help privacy` shows what Magnesium keeps and how to talk off the record.
 - `/magnesium:help setup` shows how to install Magnesium.
 - `/magnesium:help trouble` shows fixes for common problems.
 
-Next: <action 1, with its words or command>.
-```
-
-Write the screen by these rules:
-
-- Keep each sentence under 15 words where you can, and never over 20. Split a long list of files into two sentences.
-- Give each sentence one idea. Use common words, and call the learner "you".
-- Use one word for one thing: study folder, tutor, session, plan, gap. On this screen, a session is always a planned session. Call a Magnesium session a lesson.
-- Copy names and dates exactly as found. Never invent a date, chapter, paper or file.
-- Use straight quotes. Leave out long dashes, semicolons, markdown links, and e.g., i.e. or etc.
-- Stay under about 180 words.
-- Write nothing before the heading and nothing after the Next line.
-
-### Examples
-
-These folders are made up. The heading, the first sentence and More help are as in the shape above. `<N>` stands for a count of days that you work out from today's date.
-
-#### Example: empty folder
-
-The study folder holds only `.magnesium/` and `.claude/`.
-
-```markdown
-## In this folder
-
-- This is a study folder. It is for your course files and your learning history.
-- It has no course files yet.
-
-## What Magnesium does
-
-- **Teaches** you from the notes and files in this folder.
-- **Remembers** your answers, strong points and weak points between lessons.
-- **Builds practice papers** for a test and marks your answers.
-
-## What you can do now
-
-1. **Add your course files.** Copy them into this folder. A syllabus, slides, notes and old tests all help. Then type `/magnesium:help` again.
-2. **Magnesium without files.** Say "Teach me" and name a topic.
-
-Next: copy your course files into this folder, then type `/magnesium:help`.
-```
-
-#### Example: course with a test ahead
-
-The folder holds `BIO110-syllabus.pdf`, `Slides/Week01.pdf` to `Slides/Week06.pdf` and `Old tests/Midterm-2024.pdf`. The syllabus lists "Midterm 1, October 23". There is no `Study/` folder.
-
-```markdown
-## In this folder
-
-- BIO 110 files: the syllabus, slides for weeks 1 to 6, and one old midterm.
-- The syllabus lists Midterm 1 on October 23. That is in <N> days.
-
-## What you can do now
-
-1. **Plan for Midterm 1.** The tutor writes a study plan and timed practice papers. Say "I have Midterm 1 on October 23", or type `/magnesium:papers`.
-2. **Learn one week.** Say "Teach me week 6 from the slides".
-3. **Check what you know.** Say "Quiz me on week 1. One question at a time."
-
-Next: say "I have Midterm 1 on October 23".
-```
-
-#### Example: lesson history, no plan
-
-The folder holds `BIO110-syllabus.pdf` and `Slides/Week01.pdf` to `Slides/Week05.pdf`. The syllabus lists "Midterm 1, October 23". The digest has no plans. Its newest Magnesium session has the goal "Week 4: enzyme kinetics", `days_ago` 1, and the `next_action` "Ask the learner to read Km and Vmax off a Lineweaver-Burk plot". `record.reviews.ready` is 2, and one purpose is "Recall the meaning of Km without notes".
-
-```markdown
-## In this folder
-
-- BIO 110 files: the syllabus and slides for weeks 1 to 5.
-- The syllabus lists Midterm 1 on October 23. That is in <N> days.
-- Yesterday you studied week 4, enzyme kinetics.
-
-## What you can do now
-
-1. **Pick up where you stopped.** Last time you stopped at reading Km and Vmax off a plot. Say "Continue my last lesson".
-2. **Try a review.** A review is ready: the meaning of Km. Say "Review the meaning of Km".
-3. **Plan for Midterm 1.** Say "I have Midterm 1 on October 23", or type `/magnesium:papers`.
-
-Next: say "Continue my last lesson".
+Next: <action 1 with its command>.
 ```
 
 #### Example: plan in progress
 
-The digest has a plan for `midterm-1` with the date 2026-10-23, a Diagnostic score of 18/30 dated 2026-10-15, 3 unfixed gaps and 3 redos due. `first_due` is Diagnostic Q4, with a `more_due` of 2. Its `planned_sessions_today` is `["08:00"]`. Its Magnesium session's `next_action` is "Cold redo of Q4, Q5 and Q6, then sit Paper1-Easy".
-
 ```markdown
 ## In this folder
 
-- Your 08:00 session: 3 gaps are ready to redo.
-- Your plan for Midterm 1 is in `Study/midterm-1/`. The test is on 2026-10-23, in <N> days.
-- The tutor marked your Diagnostic 18/30 on 2026-10-15. 3 gaps are not fixed yet.
+- Your 08:00 session: 3 checks are due.
+- Your Midterm 1 plan is in `Study/midterm-1/`. The test is on 2026-10-23, in <N> days.
+- Diagnostic scored 18/30 on 2026-10-15.
 
 ## What you can do now
 
-1. **Redo Diagnostic Q4 cold.** 2 more gaps are ready to redo. You answer from a blank page. Say "cold redo".
-2. **Sit Paper1-Easy next.** Use a timer. Then send photos and say "mark my Paper1-Easy".
-3. **Fit today to your time.** Say "re-time today" and give your free hours.
+1. **Answer the check on reading Vmax.** 2 more checks are due. Type `/magnesium:checks`.
+2. **Sit Paper1-Easy next.** Time yourself, then type `/magnesium:papers mark my Paper1-Easy` with photos of your work.
+3. **Fit today to your time.** Type `/magnesium:papers re-time today` with your free hours.
 
-Next: redo Diagnostic Q4 cold. 2 more gaps are ready to redo. Say "cold redo".
-```
-
-#### Example: a plan with rows the digest could not read
-
-The digest has a plan for `midterm-1` with the date 2026-10-23, 1 unfixed gap and 1 redo due. `first_due` is Diagnostic Q4, with a `more_due` of 0. Its `unreadable` has 2 items in `Study/midterm-1/gap-log.md`. Line 9 has the reason "the row has 9 cells but the header has 10 columns". Line 11 has the reason that its Next redo is not a date.
-
-```markdown
-## In this folder
-
-- Your plan for Midterm 1 is in `Study/midterm-1/`. The test is on 2026-10-23, in <N> days.
-- 2 rows in your gap log could not be read. The counts leave them out.
-
-## What you can do now
-
-1. **Fix your gap log.** Line 9 of `Study/midterm-1/gap-log.md` is a cell short. Line 11 has no date. Say "fix my plan files".
-2. **Redo Diagnostic Q4 cold.** At least 1 gap is ready to redo. Say "cold redo".
-
-Next: fix your gap log. Say "fix my plan files".
+Next: answer the check on reading Vmax. Type `/magnesium:checks`.
 ```
 
 ## Topic: overview
@@ -231,31 +87,31 @@ Each study folder keeps its own learning history.
 
 ## What Magnesium does
 
-- **Teaches** you from the notes and files in this folder.
-- **Remembers** your answers, strong points and weak points between lessons.
-- **Builds practice papers** for a test and marks your answers.
+- **Teaches** you from your notes and course files.
+- **Remembers** your answers, strengths and weak points across lessons.
+- **Builds practice papers** for tests and marks your answers.
 
 ## How to start
 
-Tell the tutor what you want to learn. For example:
+Magnesium starts off in each new Claude Code session.
+Type `/magnesium:learn` and what you want to study:
 
-- "Teach me confidence intervals from my notes."
-- "Quiz me on chapter 3. One question at a time."
-- "Review what we did last time."
+- `/magnesium:learn Teach me confidence intervals from my notes.`
+- `/magnesium:learn Quiz me on chapter 3.`
+- `/magnesium:learn Review what we did last time.`
 
-The tutor starts a lesson only when you ask to learn, practise or review.
+The study window turns Magnesium on automatically.
 
 ## Practice papers
 
-Say "I have a midterm Monday" to start.
-Type `/magnesium:help papers` to see the steps.
+Type `/magnesium:papers I have a midterm Monday` to build a plan.
 
 ## Help topics
 
-- `/magnesium:help papers` shows how practice papers work.
-- `/magnesium:help recording` shows what Magnesium keeps and how to stop it.
-- `/magnesium:help setup` shows how to install Magnesium.
-- `/magnesium:help trouble` shows fixes for common problems.
+- `/magnesium:help papers`
+- `/magnesium:help privacy`
+- `/magnesium:help setup`
+- `/magnesium:help trouble`
 
 Next: type `/magnesium:help papers`.
 ````
@@ -265,97 +121,67 @@ Next: type `/magnesium:help papers`.
 ````markdown
 # Practice papers
 
-You sit timed practice papers.
-The tutor marks them and helps you fix each gap.
+Work through your course sections, then sit timed papers.
+The tutor marks them and repairs each gap with you.
 
 ## Steps
 
-1. Tell the tutor about your test, like "I have a midterm Monday", or type `/magnesium:papers`.
-2. Answer the tutor's questions.
-3. The tutor writes your plan and papers, starting with the Diagnostic.
-4. **Sit the Diagnostic** alone and timed. Write `?` where you would look something up. After each answer, write S (sure), U (unsure) or G (guess).
-5. **Send photos or a PDF** of your answers. Then say "mark my Diagnostic".
-6. The tutor marks your answers. Magnesium logs each part that lost marks.
-7. **Repair** each gap with the tutor.
-8. Later, do a **cold redo** of each gap with no help, on three different days. Three passes close it.
+1. Type `/magnesium:papers` and your test, like `/magnesium:papers I have a midterm Monday`.
+2. Magnesium plans from your files and asks before cutting anything.
+3. Work problems alone. Write `?` instead of looking answers up.
+4. Send photos or a PDF and say "mark my PAPER".
+5. Repair each gap, then pass cold redos on later days to close it.
 
-## What to say
+## Commands
 
 | Say this | What happens |
 |---|---|
-| "mark my PAPER" | The tutor marks that paper. |
-| "teach me TAG" | The tutor teaches that topic. |
-| "repair TAG" | The tutor does a short repair on that topic. |
-| "cold redo" | You redo the gaps that are due. |
-| "new mock" | You get another paper at test level. |
-| "re-time today" | The tutor fits today's work to the hours you have. |
-| "rebuild" | The tutor starts the plan again. |
+| "mark my PAPER" | Marks that paper. |
+| "teach me SECTION" | Teaches that section. |
+| "repair ITEM" | Repairs that item. |
+| "cold redo" | Tests due gaps cold. |
+| "new mock" | Builds a test-level mock. |
+| "re-time today" | Fits today to your hours. |
+| "fix my plan files" | Repairs unreadable plan lines. |
+| "rebuild" | Rebuilds the plan from scratch. |
 
-PAPER is a paper, like Diagnostic. TAG is a topic from your gap log.
+Keep `KEY` files closed until after you send your answers.
+Your plan lives in `Study/<target>/plan.md` and `map.md`.
 
-## Your files
-
-Your files are in `Study/<target>/`, like `Study/midterm-1/`.
-Each new session continues from `plan.md`.
-
-## Rules
-
-- **Keep the KEY files closed** until you send your answers.
-- The tutor asks before it adds much time.
-
-Next: tell the tutor about your test.
+Next: type `/magnesium:papers` and your test.
 ````
 
-## Topic: recording
+## Topic: privacy
 
 ````markdown
-# What Magnesium records
+# What Magnesium keeps
 
-Magnesium keeps your learning history in `.magnesium/` inside your study folder.
-This history stays on your computer.
+## When Magnesium is on
 
-## What Magnesium keeps
+Magnesium is off in each new Claude Code session.
+Type `/magnesium:learn`, `/magnesium:papers` or `/magnesium:checks` to turn it on.
+The study window turns it on automatically.
+`/magnesium:help` never turns it on.
 
-- Your answers and how you got to them.
-- Your strong points and weak points.
-- The help that the tutor gave you.
-- Where you stopped, so that you can continue later.
+## Local history
 
-## What Claude sees
+Everything you type in an active session stays in `.magnesium/` on your computer.
+Magnesium records your answers, gaps, tutor help and checkpoints.
+When Magnesium or a file fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 
-Claude's model gets the memories and the parts of your files that a lesson needs.
-Magnesium uses your usual Claude connection. Your usual limits and charges apply.
+## Off the record
 
-## How to control it
+Start a new Claude Code session and type no Magnesium command.
+Magnesium keeps nothing there. Claude Code keeps its own chat log either way.
 
-| Say this | What happens |
-|---|---|
-| "pause" or "stop learning" | The lesson stops, and Magnesium stops recording it. |
-| "turn recording off" | Magnesium makes no new records of your words. |
-| "turn recording on" | Magnesium records your words again. |
+## Hide files and export
 
-To continue a paused lesson, ask the tutor to continue it.
-"Turn recording on" alone does not continue a lesson.
+- List files or folders to skip in `.magnesium/magnesiumignore`.
+- Run `magnesium export ../study-export` (add `--format zip` for a zip).
 
-Turning recording off does not:
-- delete old Magnesium records or exports.
-- delete your Claude chat history.
-- stop Claude from answering you.
+Magnesium uses your existing Claude connection and billing.
 
-## Hide files from Magnesium
-
-Write one file or folder name per line in `.magnesium/magnesiumignore`.
-Magnesium's file search skips those files.
-
-## Keep a copy
-
-1. Open a terminal in your study folder.
-2. Run `magnesium export ../study-export`.
-3. Add `--format zip` to get one zip file.
-
-Keep your exports private.
-
-Next: type `/magnesium:help papers` to start practice papers.
+Next: type `/magnesium:help papers`.
 ````
 
 ## Topic: setup
@@ -363,38 +189,33 @@ Next: type `/magnesium:help papers` to start practice papers.
 ````markdown
 # Set up Magnesium
 
-## Install Magnesium
+## Install
 
-Give the Magnesium repository to your coding agent.
-Say "Install Magnesium by following docs/install.md".
-The agent asks before it installs anything beyond the build.
+Point your coding agent at the Magnesium repo and ask it to follow docs/install.md.
+Keep `magnesium` on your PATH.
 
-Keep the `magnesium` command on your PATH. Claude runs it by name.
-
-## Set up a study folder
+## Initialize a study folder
 
 1. Open a terminal in your study folder.
 2. Run `magnesium init`.
-3. **Start a new Claude Code session** in that folder.
+3. Start a new Claude Code session there.
+4. Type `/magnesium:learn` to begin.
 
-Magnesium works only in folders where you ran `magnesium init`.
-Your study files stay where they are.
-Subfolders share the learning history of the study folder.
+Your files stay untouched. Subfolders share the same learning history.
 
-## After you upgrade Magnesium
+## After upgrading Magnesium
 
 1. Run `magnesium init --upgrade-instructions` in each study folder.
-2. **Start a new Claude Code session.**
+2. Start a new Claude Code session.
 
-Your learning history stays the same.
+Your learning history is preserved.
 
-## For LaTeX papers
+## LaTeX papers
 
-The tutor uses tectonic to build LaTeX papers.
-The tutor asks before it installs tectonic.
-Without tectonic, the tutor writes your papers in Markdown or HTML.
+The tutor uses tectonic for PDF math papers and asks before installing it.
+Without tectonic, it writes Markdown or HTML papers.
 
-Next: type `/magnesium:help` to see what Magnesium does.
+Next: type `/magnesium:help`.
 ````
 
 ## Topic: trouble
@@ -402,44 +223,32 @@ Next: type `/magnesium:help` to see what Magnesium does.
 ````markdown
 # Fix a problem
 
-Find your problem below. Then do the steps under it.
-
-## Claude asks permission for every Magnesium step
+## Repeated permission prompts or unavailable instructions
 
 1. Run `magnesium init --upgrade-instructions` in this study folder.
 2. Start a new Claude Code session.
 
-## Claude says Magnesium's instructions are unavailable
+## Magnesium does nothing
 
-1. Run `magnesium init --upgrade-instructions` in this study folder.
-2. Start a new Claude Code session.
+1. Type `/magnesium:learn`. New sessions start with Magnesium off.
+2. If it still fails, run `magnesium init --upgrade-instructions` and start a new session.
 
-## Magnesium does nothing in a folder
+## Cannot find `magnesium`
 
-1. Run `magnesium init --upgrade-instructions` in that folder.
-2. Start a new Claude Code session in that folder.
+Put `magnesium` on your PATH (see Step 4 of docs/install.md).
 
-## Claude cannot find the `magnesium` command
+## Stopped working after `/clear`
 
-Ask your coding agent to put `magnesium` on your PATH. Step 4 of docs/install.md shows how.
+Start a new Claude Code session instead of using `/clear`, then type `/magnesium:learn`.
 
-## Magnesium stops working after `/clear`
+## Missing tectonic
 
-Start a new Claude Code session.
-During a lesson, start a new session instead of `/clear`.
+Ask the tutor to install tectonic, or ask for Markdown or HTML papers.
 
-## The paper build says "tectonic is not on PATH"
+## Wrong learner memory
 
-1. Ask the tutor to install tectonic. It asks before it installs anything.
-2. Or ask the tutor for Markdown or HTML papers.
+Tell the tutor what actually happened and ask it to correct the memory.
+It checks your original work and updates the record while keeping history.
 
-## A memory about you is wrong
-
-Tell the tutor what really happened. For example:
-"That was not a gap. I misread the question. Please correct the memory."
-
-The tutor reads your original work and corrects the memory.
-It keeps the old history.
-
-Next: type `/magnesium:help` to see all help topics.
+Next: type `/magnesium:help`.
 ````

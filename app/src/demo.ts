@@ -1,7 +1,10 @@
 import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
-import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, Progress, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import { CHECKS_WORDS } from "./lesson";
+import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import { boxOf } from "./lineBox";
+import { pageOf } from "./ahead";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -14,7 +17,9 @@ const GOAL = "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot";
 const paperB: Paper = { target: "midterm-1", name: "Paper B", path: "Study/midterm-1/papers/Paper B.pdf", minutes: 50, sat: false };
 const paperA: Paper = { target: "midterm-1", name: "Paper A", path: "Study/midterm-1/papers/Paper A.pdf", minutes: 50, sat: true };
 
-const week = has("s5-week", "s5-week-next");
+const week = has("s5-week", "s5-week-next", "s5-week-check");
+const posesHomeCheck = has("s5-week-check");
+const HOME_CHECK = "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?";
 const firstOpen = has("s1-cold-first");
 let signedIn = !has("setup-signed-out");
 let payment: Payment = "plan";
@@ -119,7 +124,7 @@ const VMAX_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM. What
 const KM_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM, so $V_{max} = 4$ µM/s, and its slope is $0.5$ s. What is $K_m$?";
 const CHECK_TASK = "A line meets the y-axis at $0.2$ s/µM. What is $V_{max}$?";
 const NEXT_TASK = "A Lineweaver-Burk line meets the y-axis at $0.5$ s/µM. What is its $V_{max}$?";
-const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK];
+const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK, HOME_CHECK];
 
 const OPENING =
   "You had the reciprocal form last time:\n\n$$\\frac{1}{v} = \\frac{K_m}{V_{max}}\\cdot\\frac{1}{[S]} + \\frac{1}{V_{max}}$$\n\n" +
@@ -156,9 +161,7 @@ function home(folder: string | null = open): Home {
       exam: null,
       last: name === "Statistics" ? null : { days_ago: 1, goal: "Diagonalising a matrix with a repeated eigenvalue", stopped_at: null, next_action: "Find the eigenvectors for $\\lambda = 2$." },
       checks_due: 0,
-      redos_due: 0,
       opening: null,
-      first_redo: null,
       papers: [],
       can_resume: name !== "Statistics",
       sitting: null,
@@ -180,11 +183,11 @@ function home(folder: string | null = open): Home {
     last: upgraded ? { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." } : null,
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
-    redos_due: 0,
-    opening: week ? { checks: 1, redos: 0 } : null,
-    first_check: week ? "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?" : null,
+    opening: week ? { checks: 1 } : null,
+    first_due: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7) } : null,
+    pace_minutes: week ? 4 : null,
+    first_check: week ? HOME_CHECK : null,
     can_count_today: week ? 2 : 0,
-    first_redo: "Diagnostic Q4",
     papers: [paperB, paperA],
     can_resume: true,
     sitting,
@@ -199,7 +202,6 @@ const card = (folder: string, more: Partial<Card>): Card => ({
   exam: null,
   goal: null,
   days_ago: null,
-  proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
   due: 0,
   sitting: null,
   ...more,
@@ -292,7 +294,30 @@ let replying = false;
 let unopenedSaid = false;
 let holdRelease: (() => void) | null = null;
 
-async function reply(text: string, after?: () => void, hold = false) {
+export const STREAM_ASK = "stream the fixed reply";
+export const STREAM_PIECES = 50;
+export const STREAM_REPLY = [
+  "## Reading the plot",
+  "A Lineweaver–Burk plot puts $1/v$ against $1/[S]$, so the rate equation becomes a straight line.",
+  "Start from the rate equation and take reciprocals of both sides:",
+  "$$\\begin{aligned}\nv &= \\frac{V_{max}[S]}{K_m + [S]} \\\\\n\\frac{1}{v} &= \\frac{K_m + [S]}{V_{max}[S]} \\\\\n\\frac{1}{v} &= \\frac{K_m}{V_{max}} \\cdot \\frac{1}{[S]} + \\frac{1}{V_{max}}\n\\end{aligned}$$",
+  "Three things can be read straight off the line:",
+  "1. The **y-intercept** is $1/V_{max}$.\n2. The **slope** is $K_m/V_{max}$.\n3. The **x-intercept** is $-1/K_m$, where $1/v = 0$.",
+  "| Read from the plot | Equals | So |\n|---|---|---|\n| y-intercept $0.25$ | $1/V_{max}$ | $V_{max} = 4$ |\n| slope $0.5$ | $K_m/V_{max}$ | $K_m = 2$ |",
+  "> A competitive inhibitor changes the slope and leaves the y-intercept where it was.",
+  "With an inhibitor the slope is multiplied by a factor $\\alpha$:",
+  "\\[\n\\alpha = 1 + \\frac{[I]}{K_i}\n\\]",
+  "```text\nslope      = Km / Vmax\ny-intercept = 1 / Vmax\n```",
+  "### Now you",
+  "A plot has y-intercept $0.2$ and slope $0.8$. Find $V_{max}$ and $K_m$, and say which one an uncompetitive inhibitor would change.",
+].join("\n\n");
+
+function inPieces(text: string, count: number): string[] {
+  const size = Math.ceil(text.length / count);
+  return text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? [];
+}
+
+async function reply(text: string, after?: () => void, hold = false, count?: number) {
   replying = true;
   emit({ type: "turn_started" });
   await wait(has("working") ? 400 : 160);
@@ -301,12 +326,12 @@ async function reply(text: string, after?: () => void, hold = false) {
     await new Promise<void>(() => {});
   }
   let shown = "";
-  const pieces = text.match(/[\s\S]{1,14}/g) ?? [];
+  const pieces = count ? inPieces(text, count) : (text.match(/[\s\S]{1,14}/g) ?? []);
   for (let i = 0; i < pieces.length; i++) {
     if (hold && i === Math.floor(pieces.length * 0.55)) await new Promise<void>((done) => (holdRelease = done));
     shown += pieces[i];
     emit({ type: "text_delta", text: pieces[i] });
-    await wait(8);
+    await wait(count ? 50 : 8);
   }
   emit({ type: "text_done", text: shown });
   emit({ type: "turn_ended", ok: true, interrupted: false, error: null });
@@ -342,6 +367,7 @@ function answerReply(text: string): { words: string; mark: Mark["mark"] | null }
 }
 
 async function respond(text: string, intent: Intent | undefined) {
+  if (text.trim() === STREAM_ASK) return reply(STREAM_REPLY, undefined, false, STREAM_PIECES);
   const lower = text.toLowerCase();
   const base = demoBaseReply(text);
   if (lower.includes("into my plan")) {
@@ -413,8 +439,9 @@ function addMark(mark: Mark["mark"]) {
       mark,
       help: helpAsked ? "hint" : "none",
       cold: !helpAsked,
+      record: true,
       paper: null,
-      ...(mark === "right" && !helpAsked && !marks.some((kept) => kept.pass && kept.label === (task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope")) ? { pass: 1, next_day: dayFromNow(1), ...demoReceipt() } : {}),
+      ...(mark === "right" && !helpAsked && !marks.some((kept) => kept.pass && kept.label === (task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope")) ? { pass: 1, needed: 2, next_day: dayFromNow(1), ...demoReceipt() } : {}),
     };
     helpAsked = false;
     marks.push(row);
@@ -514,10 +541,11 @@ export function demoCore(): Core {
     },
     about: async () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
     showWindow: async () => {},
+    firstFrame: async () => {},
     closeWindow: async () => {},
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
-    lessonTurns: async (folder, session) => savedTurns(folder, session),
+    lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),
     touchSession: async () => {},
     renameSession: async () => {},
     shareFile: async () => {
@@ -532,6 +560,7 @@ export function demoCore(): Core {
     },
     sendNewLesson: async (goal) => {
       if (/^(I'm back|No checks|Let's work on)/.test(goal)) void reply(week ? WEEK_OPENING : OPENING);
+      else if (posesHomeCheck && goal === CHECKS_WORDS) void reply(`Quick check 1: ${HOME_CHECK}`, undefined, false, 24);
       else void respond(goal, "talk");
     },
     sendShown: async (shown) => {
@@ -548,32 +577,13 @@ export function demoCore(): Core {
     stop: async (line) => {
       stoppedAt = line;
     },
-    rail: async () => ({ goal: GOAL, steps: demoPlan().steps, next_action: null }),
     plan: async (folder) => plan(folder),
-    progress: async (): Promise<Progress> => ({
-      targets: [],
-      exam: null,
-      confirmed: [{ dots: [2, 2, 2], name: "what $V_{max}$ means", what: "", note: "confirmed", due: false, next_day: null, last_answer: "m0" }],
-      in_progress: [
-        { dots: [0, 0, 0], name: "reading $V_{max}$ from the y-intercept", what: "", note: week ? "due today" : "–", due: week, next_day: week ? dayFromNow(0) : dayFromNow(1), last_answer: "m4" },
-        { dots: [2, 0, 0], name: "units of a rate", what: "", note: "–", due: false, next_day: dayFromNow(0), last_answer: "m1" },
-        { dots: [1, 0, 0], name: "the slope gives $K_m / V_{max}$ when the plot is drawn the other way round", what: "", note: "–", due: false, next_day: dayFromNow(3), last_answer: "m2" },
-        { dots: [0, 0, 0], name: "taking reciprocals of the rate equation", what: "", note: "–", due: false, next_day: dayFromNow(1), last_answer: "m3" },
-      ],
-      untested: [],
-      scores: [{ paper: "Paper A", date: "2026-11-07", score: "31/50", sure_right: null, sure_total: null }],
-      helped: [],
-      helped_count: 0,
-      unreadable: 0,
-      checks_unknown: false,
-      proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
-      level_unknown: true,
-      today: null,
-      message: null,
-    }),
     setBlockMinutes: async () => {},
     attach: async (path, group) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
     attachBytes: async (name, _bytes, group) => `Study/handed-in/${group}/2026-11-12/${name}`,
+    cameraDevices: async () => [],
+    takePhoto: async () => [],
+    onPhotos: async () => () => {},
     addMaterial: async (paths): Promise<Added> => {
       const names = paths.map((path) => path.split("/").pop() ?? path);
       materialNames = [...names, ...materialNames];
@@ -582,6 +592,8 @@ export function demoCore(): Core {
     addPastedText: async (): Promise<Added> => ({ saved: ["Study/materials/Pasted text 10.41.txt"], keys: 0, lines: ["Kept the pasted text with the material."] }),
     materialList: async () => ({ names: materialNames, files: materialNames.length + 4, keys: 1 }),
     marks: async () => [...keptMarks(), ...marks],
+    courseMap: async () => null,
+    answersOnly: async () => has("answers-only"),
     onDrop: async () => () => {},
     source: async (path): Promise<Source> => {
       if (/key|solution/i.test(path)) throw new Error("That looks like an answer key, so the window does not open it.");
@@ -733,10 +745,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "line-stuck-typing":
       await answered(actions);
       if (has("line-stuck-typing")) {
-        const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+        const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
         if (field) {
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-          field.dispatchEvent(new Event("input", { bubbles: true }));
+          boxOf(field)!.put("Kₘ = 4 × 0.5 =");
         }
         await wait(100);
       }
@@ -744,10 +755,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       return wait(150);
     case "line-more-typing": {
       await answered(actions);
-      const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+      const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
       if (field) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(field)!.put("Kₘ = 4 × 0.5 =");
       }
       await wait(100);
       document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
@@ -798,6 +808,7 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "upgrade":
       return actions.goWorkspace(FOLDER);
     case "session-earlier":
+    case "answers-only":
       actions.openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
       return wait(300);
     case "tabs":

@@ -83,38 +83,6 @@ fn claude_prompt_notice_reports_only_the_reply_to_the_previous_prompt() {
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
-#[test]
-fn claude_feedback_never_judges_a_reply_across_an_unrecorded_turn() {
-    let (root, store, host) = claude_lesson();
-    let context = host_context(&host);
-    let control = |request: &str, action: &str| {
-        let event = crate::learner::RawEvent {
-            external_event_key: request.into(),
-            speaker: crate::learner::Speaker::Learner,
-            kind: "message".into(),
-            text: action.into(),
-            metadata: Some(crate::learner::EventMetadata {
-                origin: Some("model_reported".into()),
-                ..Default::default()
-            }),
-            occurred_at_ms: None,
-        };
-        store.control(&context, request, action, &event).unwrap();
-    };
-    claude_prompt(&root, &host, "one");
-    control("off", "recording_off");
-    claude_stop(&root, &host, "one", &"unrecorded ".repeat(300)).unwrap();
-    claude_prompt(&root, &host, "two");
-    control("on", "recording_on");
-    claude_stop(&root, &host, "two", &"recorded ".repeat(300)).unwrap();
-    let after_gap = claude_prompt(&root, &host, "three");
-    assert!(!after_gap.contains("Previous reply"), "{after_gap}");
-    claude_stop(&root, &host, "three", &"recorded ".repeat(300)).unwrap();
-    let resumed = claude_prompt(&root, &host, "four");
-    assert!(resumed.contains(" Previous reply: 300 words."), "{resumed}");
-    drop(store);
-    std::fs::remove_dir_all(root).unwrap();
-}
 fn long_reply() -> String {
     "This is the idea and it is what you need. ".repeat(30)
 }
@@ -170,7 +138,7 @@ fn a_long_reply_shortens_the_state_line_and_keeps_every_reminder() {
     let (root, store, host) = claude_lesson();
     store
         .conn
-        .execute("UPDATE workspace_meta SET memory_generation=?1", [9999])
+        .execute("UPDATE workspace_meta SET memory_generation=?1", [i64::MAX])
         .unwrap();
     claude_prompt(&root, &host, "one");
 
@@ -276,22 +244,10 @@ fn notice_clauses_give_way_in_order_and_required_ones_stay() {
     assert_eq!(fit_to(1), "state lesson");
 }
 #[test]
-fn notice_limits_match_the_claude_plugin_hooks() {
-    let hooks: serde_json::Value =
-        serde_json::from_str(include_str!("../../claude-plugin/hooks/hooks.json")).unwrap();
-    for (event, hook) in [
-        (
-            "SessionStart",
-            NoticeHook::SessionStart { core_rules: true },
-        ),
-        ("UserPromptSubmit", NoticeHook::UserPromptSubmit),
-    ] {
-        assert_eq!(
-            hooks["hooks"][event][0]["hooks"][0]["additionalContextLimit"],
-            hook.additional_context_limit(),
-            "{event}"
-        );
-    }
+fn the_claude_plugin_hooks_declare_no_context_limit_claude_code_does_not_read() {
+    let hooks = include_str!("../../claude-plugin/hooks/hooks.json");
+    serde_json::from_str::<serde_json::Value>(hooks).unwrap();
+    assert!(!hooks.contains("additionalContextLimit"), "{hooks}");
 }
 fn deliveries(store: &crate::learner::LearnerStore, host: &HostIdentity) -> Vec<(String, String)> {
     let context = host_context(host);
@@ -306,88 +262,11 @@ fn deliveries(store: &crate::learner::LearnerStore, host: &HostIdentity) -> Vec<
         .unwrap()
 }
 #[test]
-fn a_reply_from_the_window_tool_is_kept_once_and_answers_its_prompt() {
-    let (root, store, host) = claude_lesson();
-    let context = host_context(&host);
-    claude_prompt(&root, &host, "one");
-    let long = "word ".repeat(300);
-    host_reply(&root, &context, &long).unwrap();
-    host_reply(&root, &context, &long).unwrap();
-    claude_stop(&root, &host, "one", long.trim()).unwrap();
-    assert_eq!(deliveries(&store, &host).len(), 1);
-    let learner_key = native_capture::event_key(&host.stored_turn_id("one").unwrap());
-    assert_eq!(deliveries(&store, &host)[0].0, reply_key(&learner_key, 1));
-    assert_eq!(answered_key(&reply_key(&learner_key, 2)), learner_key);
-    let second = claude_prompt(&root, &host, "two");
-    assert!(second.contains(" Previous reply: 300 words."), "{second}");
-
-    let id = host_reply(&root, &context, "Right. Now: what is c?")
-        .unwrap()
-        .expect("the reply was kept");
-    let kept_text: String = store
-        .conn
-        .query_row(
-            "SELECT text FROM learning_events WHERE event_id=?1",
-            [&id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(kept_text, "Right. Now: what is c?");
-    assert_eq!(
-        host_reply(&root, &context, "Right. Now: what is c?").unwrap(),
-        None
-    );
-    claude_stop(&root, &host, "two", "One more line the tutor wrote.").unwrap();
-    let kept = deliveries(&store, &host);
-    assert_eq!(kept.len(), 3, "{kept:?}");
-    assert_eq!(kept[2].1, "One more line the tutor wrote.");
-
-    assert!(host_reply(&root, &context, "  ").is_err(), "an empty reply");
-    drop(store);
-    std::fs::remove_dir_all(root).unwrap();
-}
-#[test]
-fn a_reply_outside_a_recording_lesson_is_shown_and_not_kept() {
+fn a_reply_outside_a_recording_lesson_is_not_kept() {
     let (root, store, _) = super::tests::fixture();
     let host = HostIdentity::claude("no-lesson").unwrap();
-    host_reply(
-        &root,
-        &host_context(&host),
-        "Hello. What would you like to learn?",
-    )
-    .unwrap();
+    claude_stop(&root, &host, "one", "Hello. What would you like to learn?").unwrap();
     assert!(deliveries(&store, &host).is_empty());
-    drop(store);
-    std::fs::remove_dir_all(root).unwrap();
-}
-#[test]
-fn a_learning_step_after_the_reply_is_known_as_the_turns_last_write() {
-    let (root, store, host) = claude_lesson();
-    let context = host_context(&host);
-    claude_prompt(&root, &host, "one");
-    assert!(!replied_this_turn(&root, &host).unwrap(), "no reply yet");
-    host_reply(&root, &context, "Right. Now: what is c?").unwrap();
-    assert!(replied_this_turn(&root, &host).unwrap());
-    claude_prompt(&root, &host, "two");
-    assert!(!replied_this_turn(&root, &host).unwrap());
-    drop(store);
-    std::fs::remove_dir_all(root).unwrap();
-}
-#[test]
-fn a_refused_save_after_the_reply_gets_one_retry() {
-    let (root, store, host) = claude_lesson();
-    claude_prompt(&root, &host, "one");
-    host_reply(&root, &host_context(&host), "Right. Now: what is c?").unwrap();
-    assert!(
-        !refused_save_after_reply(&root, &host).unwrap(),
-        "the first refusal: retry"
-    );
-    assert!(
-        refused_save_after_reply(&root, &host).unwrap(),
-        "the retry refused too: the turn ends"
-    );
-    claude_prompt(&root, &host, "two");
-    assert!(!refused_save_after_reply(&root, &host).unwrap());
     drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }

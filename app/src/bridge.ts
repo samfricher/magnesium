@@ -1,9 +1,10 @@
+import { logged } from "./ipcLog";
 import type { Core } from "./types";
 
 const inWindow = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function tauriCore(): Promise<Core> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const invoke = logged((await import("@tauri-apps/api/core")).invoke);
   const { listen } = await import("@tauri-apps/api/event");
   const dialog = await import("@tauri-apps/plugin-dialog");
   const list = (picked: string | string[] | null): string[] =>
@@ -51,32 +52,36 @@ async function tauriCore(): Promise<Core> {
     signIn: () => invoke("sign_in"),
     about: () => invoke("about"),
     showWindow: () => invoke("show_window"),
+    firstFrame: () => invoke("first_frame"),
     closeWindow: () => invoke("close_window"),
     turns: () => invoke("turns"),
     lessons: (folder) => invoke("lessons", { folder }),
-    lessonTurns: (folder, session) => invoke("lesson_turns", { folder, session }),
+    lessonPage: (folder, session, before, limit) => invoke("lesson_page", { folder, session, before, limit }),
     touchSession: (folder, session) => invoke("touch_session", { folder, session }),
     renameSession: (folder, session, title) => invoke("rename_session", { folder, session, title }),
     shareFile: (path, folder, at) => invoke("share_file", { folder, path, ...at }),
     openSession: (resume, where) =>
       invoke("open_session", { resume, folder: where?.folder ?? null, session: where?.session ?? null, title: where?.title ?? null }),
-    send: (text, intent) => invoke("send", { text, intent: intent ?? null }),
+    send: (text, intent, signals) => invoke("send", { text, intent: intent ?? null, signals: signals ?? null }),
     sendNewLesson: (goal) => invoke("send_new_lesson", { goal }),
     sendShown: (shown, sent) => invoke("send_shown", { shown, sent }),
     interrupt: () => invoke("interrupt"),
     decide: (id, decision) => invoke("decide", { id, decision }),
     answer: (id, answers) => invoke("answer", { id, answers }),
     stop: (stoppedAt) => invoke("stop", { stoppedAt }),
-    rail: () => invoke("rail"),
     plan: (folder) => invoke("plan", { folder: folder ?? null }),
-    progress: (target, folder) => invoke("progress", { target, folder: folder ?? null }),
     setBlockMinutes: (minutes) => invoke("set_block_minutes", { minutes }),
     attach: (path, group, folder) => invoke("attach", { path, group, folder: folder ?? null }),
     attachBytes: (name, bytes, group, folder) => invoke("attach_bytes", { name, bytes: Array.from(bytes), group, folder: folder ?? null }),
+    cameraDevices: () => invoke("camera_devices"),
+    takePhoto: (at, group, folder, pick, tab) => invoke("take_photo", { x: at.x, y: at.y, group, folder: folder ?? null, pick: pick ?? null, tab: tab ?? null }),
+    onPhotos: (handler) => listen("photos", (event) => handler(event.payload as never)),
     addMaterial: (paths, folder) => invoke("add_material", { paths, folder: folder ?? null }),
     addPastedText: (text, folder) => invoke("add_pasted_text", { text, folder: folder ?? null }),
     materialList: (folder) => invoke("material_list", { folder: folder ?? null }),
     marks: (folder) => invoke("marks", { folder: folder ?? null }),
+    courseMap: (folder, target) => invoke("course_map", { folder: folder ?? null, target: target ?? null }),
+    answersOnly: (folder) => invoke("answers_only", { folder: folder ?? null }),
     onDrop: async (handler, hover) => {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
       return getCurrentWebview().onDragDropEvent((event) => {

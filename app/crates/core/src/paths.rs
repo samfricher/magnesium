@@ -1,5 +1,6 @@
 use std::env;
 use std::ffi::OsString;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
@@ -76,10 +77,10 @@ pub fn child_path() -> OsString {
             }
         };
         env::split_paths(&current).for_each(&mut add);
-        if !looks_like_a_terminal_path(&current) {
-            if let Some(from_shell) = shell_path() {
-                env::split_paths(&from_shell).for_each(&mut add);
-            }
+        if !looks_like_a_terminal_path(&current)
+            && let Some(from_shell) = shell_path()
+        {
+            env::split_paths(&from_shell).for_each(&mut add);
         }
         usual_folders().into_iter().for_each(&mut add);
         env::join_paths(folders).unwrap_or_else(|_| OsString::from(current))
@@ -158,13 +159,21 @@ pub fn run_to_end(
     mut command: Command,
     limit: Duration,
 ) -> Result<(ExitStatus, String, String), String> {
-    let mut child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::piped());
     let started = Instant::now();
+    let mut child = loop {
+        match command.spawn() {
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && started.elapsed() < limit =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            spawned => break spawned.map_err(|e| e.to_string())?,
+        }
+    };
     let mut stdout = child.stdout.take().ok_or("no output pipe")?;
     let mut stderr = child.stderr.take().ok_or("no error pipe")?;
     let out = std::thread::spawn(move || {
@@ -191,4 +200,45 @@ pub fn run_to_end(
     let out = out.join().unwrap_or_default();
     let err = err.join().unwrap_or_default();
     Ok((status, out, err))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &Path) -> PathBuf {
+        let path = dir.join("says-ready");
+        fs::write(&path, "#!/bin/sh\necho ready\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_program_still_open_for_writing_runs_once_the_writer_lets_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = script(dir.path());
+        let writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let lets_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(writer);
+        });
+        let said = run(Command::new(&path), Duration::from_secs(10));
+        lets_go.join().unwrap();
+        assert_eq!(said.as_deref().map(str::trim), Ok("ready"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_program_that_stays_open_for_writing_is_refused_when_the_limit_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = script(dir.path());
+        let _writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let started = Instant::now();
+        let refused = run(Command::new(&path), Duration::from_millis(200)).unwrap_err();
+        assert!(refused.contains("os error 26"), "{refused}");
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 }

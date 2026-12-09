@@ -45,12 +45,15 @@ export type Prefs = {
   textDark: string;
   hints: boolean;
   line: LineLook;
+  maths: MathsWay;
   glass: number;
   keys: Record<KeyAction, string>;
 };
 
 export type LineLook = "bare" | "ruled" | "soft";
 export const LINE_LOOKS: LineLook[] = ["bare", "ruled", "soft"];
+export type MathsWay = "plain" | "built";
+export const MATHS_WAYS: MathsWay[] = ["plain", "built"];
 
 export const KEY_ACTIONS: [KeyAction, string][] = [
   ["home", "Home"],
@@ -96,7 +99,8 @@ export const DEFAULTS: Prefs = {
   text: "",
   textDark: "",
   hints: true,
-  line: "soft",
+  line: "bare",
+  maths: "built",
   glass: 0,
   keys: {
     home: "cmd+1",
@@ -235,6 +239,7 @@ export function cleanPrefs(raw: Partial<Prefs>): Prefs {
     textDark: str(raw.textDark, ""),
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULTS.hints,
     line: LINE_LOOKS.includes(raw.line as LineLook) ? (raw.line as LineLook) : DEFAULTS.line,
+    maths: MATHS_WAYS.includes(raw.maths as MathsWay) ? (raw.maths as MathsWay) : DEFAULTS.maths,
     glass: num(raw.glass, -10, 10, DEFAULTS.glass),
     keys,
   };
@@ -272,6 +277,7 @@ export function applyPrefs(prefs: Prefs, schemeChanged = false): void {
   set("--text-d", colour(prefs.textDark, true));
   root.dataset.hints = prefs.hints ? "on" : "off";
   root.dataset.field = prefs.line;
+  root.dataset.maths = prefs.maths;
   if (prefs.scheme !== "system") root.dataset.scheme = prefs.scheme;
   else if (schemeChanged) delete root.dataset.scheme;
 }
@@ -393,8 +399,12 @@ export function keepChange(session: string, learner: string, tutor: string, chan
   writeJson(CHANGES, all);
 }
 
-export function changeOf(session: string, learner: string, tutor: string): unknown {
-  return readJson<Record<string, { at: number; change: unknown }>>(CHANGES)?.[changeKey(session, learner, tutor)]?.change ?? null;
+export function changesOf(session: string): (learner: string, tutor: string) => unknown {
+  const all = readJson<Record<string, { at: number; change: unknown }>>(CHANGES);
+  if (!all) return () => null;
+  const prefix = `${session}\u241f`;
+  if (!Object.keys(all).some((key) => key.startsWith(prefix))) return () => null;
+  return (learner, tutor) => all[changeKey(session, learner, tutor)]?.change ?? null;
 }
 
 export const SITTING_GAP_MS = 3 * 60 * 60 * 1000;

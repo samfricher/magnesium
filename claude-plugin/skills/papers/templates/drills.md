@@ -1,31 +1,23 @@
 # Drills: <target>
 
-Short items for one gap tag, used during repair. Do the items for a tag where you lost marks. The cold redos come on later days, on that question or one that covers its tag. Answers are at the end of this file.
+Authored tasks covering uncovered or high-reach items, registered on the map as `<code>.d<n>`. Work from a blank page; answers are below.
 
-## <TAG>
+## d1
 
-Re-read: `<file>` pages <pages>.
+<standalone task with all numbers and conditions; never name the method>
 
-1. <item>
-2. <item>
+## d2
 
-## <TAG>
-
-Re-read: `<file>` pages <pages>.
-
-3. <item>
-4. <item>
+<task>
 
 ---
 
 ## Answers
 
-### <TAG>
+### d1
 
-1. <answer, with the step that the gap log says was missing>
-2. <answer>
+<marking steps>
 
-### <TAG>
+### d2
 
-3. <answer>
-4. <answer>
+<answer>

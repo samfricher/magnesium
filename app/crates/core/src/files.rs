@@ -1,6 +1,8 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::Local;
@@ -13,6 +15,8 @@ const IMAGES: [&str; 9] = [
     "heic", "heif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "bmp",
 ];
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
+const MOST_COPIES: u32 = 10_000;
+static SCRATCH: AtomicU64 = AtomicU64::new(0);
 const DOCUMENTS: [&str; 11] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "md", "tex", "txt", "csv", "html",
 ];
@@ -42,15 +46,32 @@ fn safe_name(text: &str) -> String {
     }
 }
 
-fn free_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let first = dir.join(format!("{stem}.{ext}"));
-    if !first.exists() {
-        return first;
+fn claim(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let candidates = std::iter::once(dir.join(format!("{stem}.{ext}")))
+        .chain((2..MOST_COPIES).map(|n| dir.join(format!("{stem}-{n}.{ext}"))));
+    for candidate in candidates {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("This space could not be written to: {e}.")),
+        }
     }
-    (2..)
-        .map(|n| dir.join(format!("{stem}-{n}.{ext}")))
-        .find(|candidate| !candidate.exists())
-        .unwrap_or(first)
+    Err("This space already holds too many files of that name.".into())
+}
+
+fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let target = claim(dir, stem, ext)?;
+    match fs::copy(source, &target) {
+        Ok(_) => Ok(target),
+        Err(e) => {
+            let _ = fs::remove_file(&target);
+            Err(format!("The file could not be copied: {e}."))
+        }
+    }
 }
 
 pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String> {
@@ -79,18 +100,15 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
             .unwrap_or_default(),
     );
     let target = if is_image {
-        let target = free_path(&dir, &stem, "jpg");
-        if !shrink(source, &target) {
-            let target = free_path(&dir, &stem, &ext);
-            fs::copy(source, &target).map_err(|e| format!("The file could not be copied: {e}."))?;
+        let target = claim(&dir, &stem, "jpg")?;
+        if shrink(source, &target) {
             target
         } else {
-            target
+            let _ = fs::remove_file(&target);
+            copy_to(source, &dir, &stem, &ext)?
         }
     } else {
-        let target = free_path(&dir, &stem, "pdf");
-        fs::copy(source, &target).map_err(|e| format!("The file could not be copied: {e}."))?;
-        target
+        copy_to(source, &dir, &stem, "pdf")?
     };
     let name = target
         .file_name()
@@ -116,9 +134,10 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
             .unwrap_or_else(|| "pasted".into()),
     );
     let scratch = std::env::temp_dir().join(format!(
-        "magnesium-paste-{}-{}",
+        "magnesium-paste-{}-{}-{}",
         std::process::id(),
-        Local::now().timestamp_millis()
+        Local::now().timestamp_millis(),
+        SCRATCH.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&scratch).map_err(|e| format!("The image could not be kept: {e}."))?;
     let file = scratch.join(format!(
@@ -154,7 +173,8 @@ fn shrink(source: &Path, target: &Path) -> bool {
         .arg(source)
         .arg("--out")
         .arg(target);
-    paths::run(command, Duration::from_secs(60)).is_ok() && target.is_file()
+    paths::run(command, Duration::from_secs(60)).is_ok()
+        && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
 }
 
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
@@ -382,6 +402,36 @@ mod tests {
     }
 
     #[test]
+    fn pictures_saved_at_once_never_share_a_name() {
+        let root = tempfile::tempdir().unwrap();
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50, 0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9,
+            0x8c, 0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let saved: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| hand_in_bytes(root.path(), "attached", "Photo.png", png)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap().unwrap())
+                .collect()
+        });
+        let distinct: std::collections::HashSet<&String> = saved.iter().collect();
+        assert_eq!(distinct.len(), saved.len(), "{saved:?}");
+        for path in &saved {
+            let kept = fs::metadata(root.path().join(path)).unwrap();
+            assert!(kept.len() > 0, "{path} is empty");
+        }
+        let day_dir = root.path().join(&saved[0]);
+        let listed = fs::read_dir(day_dir.parent().unwrap()).unwrap().count();
+        assert_eq!(listed, saved.len(), "no empty claims are left behind");
+    }
+
+    #[test]
     fn other_kinds_of_file_are_refused() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("notes.docx");
@@ -399,11 +449,13 @@ mod tests {
             outside.path().file_name().unwrap().to_string_lossy()
         );
         assert!(inside(root.path(), &escape).is_err());
-        assert!(inside(
-            root.path(),
-            &outside.path().join("secret.png").to_string_lossy()
-        )
-        .is_err());
+        assert!(
+            inside(
+                root.path(),
+                &outside.path().join("secret.png").to_string_lossy()
+            )
+            .is_err()
+        );
 
         fs::create_dir_all(root.path().join("Study/m/papers")).unwrap();
         fs::write(root.path().join("Study/m/papers/PaperB-key.pdf"), b"x").unwrap();
@@ -568,19 +620,25 @@ mod tests {
                 "{key}: {refused_pdf}"
             );
         }
-        assert!(source(root.path(), "Study/stats/innocent.pdf")
-            .unwrap_err()
-            .contains("answer key"));
+        assert!(
+            source(root.path(), "Study/stats/innocent.pdf")
+                .unwrap_err()
+                .contains("answer key")
+        );
 
         assert!(source(root.path(), "../secret.pdf").is_err());
-        assert!(source(
-            root.path(),
-            &outside.path().join("secret.pdf").to_string_lossy()
-        )
-        .is_err());
-        assert!(source(root.path(), "Study/stats/link.pdf")
-            .unwrap_err()
-            .contains("outside"));
+        assert!(
+            source(
+                root.path(),
+                &outside.path().join("secret.pdf").to_string_lossy()
+            )
+            .is_err()
+        );
+        assert!(
+            source(root.path(), "Study/stats/link.pdf")
+                .unwrap_err()
+                .contains("outside")
+        );
         assert!(source_pdf(root.path(), "Study/stats/link.pdf").is_err());
         assert!(source(root.path(), "Study/stats/missing.pdf").is_err());
         assert!(source(root.path(), "Study/stats").is_err());
@@ -592,9 +650,11 @@ mod tests {
         fs::write(root.path().join("run.sh"), b"echo").unwrap();
         fs::write(root.path().join("deck.pptx"), b"x").unwrap();
         for name in ["run.sh", "deck.pptx"] {
-            assert!(source(root.path(), name)
-                .unwrap_err()
-                .contains("Other files stay closed"));
+            assert!(
+                source(root.path(), name)
+                    .unwrap_err()
+                    .contains("Other files stay closed")
+            );
         }
     }
 

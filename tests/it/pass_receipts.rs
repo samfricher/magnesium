@@ -81,7 +81,7 @@ fn post_tool_use(e: &TestEnvironment, tool: &str, result: &Value, surface: Optio
 const LEARNING_STEP: &str = "mcp__plugin_magnesium_magnesium__learning_step";
 
 #[test]
-fn a_pass_after_a_miss_carries_its_receipt_to_the_window_and_the_terminal() {
+fn a_pass_after_a_miss_the_older_way_carries_its_receipt_to_the_terminal_and_not_to_the_record() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     v2::start(&e, "claude", THREAD);
@@ -110,39 +110,30 @@ fn a_pass_after_a_miss_carries_its_receipt_to_the_window_and_the_terminal() {
         "e^x + C",
         json!({"label":"integral of e^{x}","question":"Integrate e^{x}.","first_try":"right","help":"none","cold":true}),
     );
-    let id = |result: &Value| {
-        result["practice"]["attempts"][0]["attempt_id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let (passed, other) = (id(&right), id(&symbol));
-
-    let printed = progress(&e);
-    let receipt = &printed["pass_receipts"][&passed];
-    assert_eq!(receipt["missed"], "sign of b", "{printed}");
-    assert_eq!(receipt["missed_mark"], "wrong", "{receipt}");
-    assert_eq!(receipt["days"], 3, "{receipt}");
-    let text = receipt["text"].as_str().unwrap();
-    assert!(text.starts_with("Not right on "), "{text}");
+    let said: Value =
+        serde_json::from_str(&post_tool_use(&e, LEARNING_STEP, &right, None)).unwrap();
+    let text = said["systemMessage"].as_str().unwrap();
+    assert!(
+        text.starts_with("First of three days. Not right on "),
+        "{text}"
+    );
     assert!(
         text.ends_with(": sign of b. It held through the 3 days since you last answered it."),
         "{text}"
     );
-    assert!(printed["pass_receipts"].get(&other).is_none(), "{printed}");
-
-    let said: Value =
-        serde_json::from_str(&post_tool_use(&e, LEARNING_STEP, &right, None)).unwrap();
+    let printed = progress(&e);
     assert_eq!(
-        said,
-        json!({"systemMessage": format!("First of three days. {text}")})
+        printed["pass_receipts"],
+        json!({}),
+        "an answer kept the older way is no pass on the record: {printed}"
     );
+    assert_eq!(printed["earlier"]["answers"], 4, "{printed}");
     assert_eq!(post_tool_use(&e, LEARNING_STEP, &symbol, None), "");
     assert_eq!(post_tool_use(&e, LEARNING_STEP, &right, Some("window")), "");
 }
 
 #[test]
-fn the_reply_tools_end_of_turn_is_unchanged() {
+fn no_magnesium_tool_ends_the_turn() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     v2::start(&e, "claude", THREAD);
@@ -154,7 +145,7 @@ fn the_reply_tools_end_of_turn_is_unchanged() {
                 &json!({}),
                 surface
             ),
-            r#"{"continue":false,"suppressOutput":true}"#
+            ""
         );
     }
 }

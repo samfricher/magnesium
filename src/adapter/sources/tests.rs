@@ -56,6 +56,19 @@ fn initialized_source_environment() -> TestEnvironment {
     environment
 }
 
+fn launch_the_built_worker_once_before_anything_is_timed() {
+    let worker = std::env::current_exe().ok().and_then(|test| {
+        Some(test.parent()?.parent()?.join(if cfg!(windows) {
+            "magnesium.exe"
+        } else {
+            "magnesium"
+        }))
+    });
+    if let Some(worker) = worker.filter(|path| path.is_file()) {
+        let _ = std::process::Command::new(worker).arg("--version").output();
+    }
+}
+
 fn exact_inspection(root: &Path, request: &SourcesRequest) -> Value {
     for _ in 0..3 {
         let value = handle_sources(root, request).unwrap();
@@ -74,6 +87,7 @@ fn direct_inspection_and_pdf_copy_do_zero_lexical_work_with_positive_search_cont
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    launch_the_built_worker_once_before_anything_is_timed();
     let environment = initialized_source_environment();
     let root = &environment.workspace;
     let text = b"meaningful lexical positive control\n";
@@ -564,6 +578,89 @@ fn pending_pdf_inspection_keeps_empty_text_and_exact_hashed_physical_page() {
         "pending"
     );
     writer.execute_batch("ROLLBACK").unwrap();
+}
+
+#[test]
+fn sections_of_a_file_not_indexed_yet_say_so_and_how_far_the_folder_is() {
+    let environment = initialized_source_environment();
+    let root = &environment.workspace;
+    fs::create_dir_all(root.join("slides")).unwrap();
+    fs::write(
+        root.join("slides/lec08.qmd"),
+        "# Recurrent Networks\n\n## Parity\n\nbody\n",
+    )
+    .unwrap();
+    let index = crate::workspace::source_index_path(root);
+    retrieve_workspace_sources(
+        root,
+        &index,
+        Path::new(""),
+        &RetrievalRequest {
+            active_workspace_id: "source-fixture".into(),
+            lexical: SourceSearchRequest {
+                query: "lesson".into(),
+                path_prefix: None,
+                limit: 10,
+            },
+        },
+        CoordinatorBudget {
+            max_on_demand: 0,
+            max_duration: std::time::Duration::from_secs(5),
+            ..CoordinatorBudget::default()
+        },
+    )
+    .unwrap();
+    prepare_explicit_source(
+        root,
+        Path::new("lesson.md"),
+        FactsInterest::IdentityOnly,
+        &OperationCancellation::none(),
+    )
+    .unwrap();
+    let status = |path: &str| {
+        read_manifest_row(&index, Path::new(path))
+            .unwrap()
+            .unwrap()
+            .index_status
+    };
+    assert_eq!(status("lesson.md"), "indexed");
+    assert_eq!(status("slides/lec08.qmd"), "pending");
+    let resolved = resolve_workspace(root).unwrap().unwrap();
+    let reference = SourcesRequest {
+        action: SourceAction::Sections,
+        schema_version: None,
+        path: Some("slides/lec08.qmd".into()),
+        content_sha256: None,
+        anchor_kind: None,
+        anchor_start: None,
+        anchor_end: None,
+    };
+    let writer = Connection::open(&index).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let waiting = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    assert_eq!(waiting["indexed"], false, "{waiting}");
+    assert_eq!(waiting["sections"], json!([]), "{waiting}");
+    assert_eq!(waiting["folder"]["indexed"], 1, "{waiting}");
+    assert_eq!(waiting["folder"]["readable"], 2, "{waiting}");
+    let note = waiting["note"].as_str().unwrap();
+    assert!(note.contains("not indexed yet"), "{waiting}");
+    assert!(note.contains("1 of 2 readable files"), "{waiting}");
+    assert!(!note.contains("by eye"), "{waiting}");
+
+    let listed = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+    assert_eq!(listed["indexed"], true, "{listed}");
+    assert_eq!(
+        listed["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|section| section["heading"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Recurrent Networks", "Recurrent Networks > Parity"],
+        "{listed}"
+    );
 }
 
 #[test]

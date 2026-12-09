@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 
 import type { Plan } from "../types";
 import { shortDay, type PlanDiff } from "../words";
@@ -23,7 +23,7 @@ function Steps({ steps }: { steps: Plan["steps"] }) {
   );
 }
 
-export const PlanPanel = memo(function PlanPanel({ plan, changed }: { plan: Plan | null; changed: PlanDiff | null }) {
+export const PlanPanel = memo(function PlanPanel({ plan, changed, children }: { plan: Plan | null; changed: PlanDiff | null; children?: ReactNode }) {
   const current = plan ? (plan.items.find((item) => item.status === "doing")?.id ?? plan.items.find((item) => item.status !== "done")?.id) : undefined;
   const steps = plan?.goal && plan.steps.length > 0 ? plan.steps : [];
   const empty = plan !== null && plan.items.length === 0 && !plan.exam_date && steps.length === 0;
@@ -79,6 +79,7 @@ export const PlanPanel = memo(function PlanPanel({ plan, changed }: { plan: Plan
           {empty && <p className="panel-note">No plan yet. Tell the tutor what this space is for, and it writes one.</p>}
         </>
       )}
+      {children}
     </div>
   );
 });

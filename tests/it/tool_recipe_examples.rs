@@ -21,17 +21,7 @@ fn substitute(value: &mut Value, key: &str, replacement: &Value) {
 fn run_examples(mcp: bool) {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let served = v2::tool(
-        &e,
-        "claude",
-        "monday",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"interpret_and_repair","operation":"tool_recipes"}),
-    );
-    let text = served["text"].as_str().expect("instruction text");
-    assert!(text.contains("session.client_ref"));
-    assert!(text.contains("native_capture"));
-    assert!(text.contains("Do not drop the checkpoint"));
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let mut monday = mcp.then(|| {
         let mut c = McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "monday")]);
         c.initialize();
@@ -183,20 +173,11 @@ fn shipped_recipes_execute_through_mcp_across_new_conversations() {
 fn a_memory_edit_may_cite_the_observation_its_previous_request_named() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let text = v2::tool(
-        &e,
-        "claude",
-        "monday",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"interpret_and_repair","operation":"tool_recipes"}),
-    )["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let call = |request: Value| v2::tool(&e, "claude", "monday", "learning_step", request);
-    let first = call(recipe(&text, "start_capture"));
+    let first = call(recipe(text, "start_capture"));
     let session = first["references"]["monday_session"].clone();
-    let mut answer = recipe(&text, "observe_answer");
+    let mut answer = recipe(text, "observe_answer");
     substitute(
         &mut answer,
         "$MONDAY_EVENT_ID",
@@ -207,7 +188,7 @@ fn a_memory_edit_may_cite_the_observation_its_previous_request_named() {
     let answered = call(answer);
     assert_eq!(answered["update_status"], "committed", "{answered}");
 
-    let mut describe = recipe(&text, "describe_and_checkpoint");
+    let mut describe = recipe(text, "describe_and_checkpoint");
     let by_name = json!({"new_observation": "monday_work"});
     describe["memory_edits"][0]["record"]["current_basis"][0] = by_name.clone();
     describe["memory_edits"][0]["change_basis"][0] = by_name;
@@ -217,7 +198,7 @@ fn a_memory_edit_may_cite_the_observation_its_previous_request_named() {
     let described = call(describe);
     assert_eq!(described["update_status"], "committed", "{described}");
 
-    let mut unknown = recipe(&text, "describe_and_checkpoint");
+    let mut unknown = recipe(text, "describe_and_checkpoint");
     unknown["request_id"] = json!("monday-unknown");
     unknown["memory_edits"][0]["client_ref"] = json!("other_memory");
     unknown["memory_edits"][0]["record"]["current_basis"][0] =
@@ -238,25 +219,16 @@ fn a_memory_edit_may_cite_the_observation_its_previous_request_named() {
 fn a_session_start_carries_the_memory_on_its_goal() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let text = v2::tool(
-        &e,
-        "claude",
-        "monday",
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"interpret_and_repair","operation":"tool_recipes"}),
-    )["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let text = include_str!("../fixtures/learner_model/v2-recipes.md");
     let call =
         |thread: &str, request: Value| v2::tool(&e, "claude", thread, "learning_step", request);
-    let first = call("monday", recipe(&text, "start_capture"));
+    let first = call("monday", recipe(text, "start_capture"));
     assert!(
         first["context"].is_object(),
         "an empty record still has its context: {first}"
     );
     let session = first["references"]["monday_session"].clone();
-    let mut answer = recipe(&text, "observe_answer");
+    let mut answer = recipe(text, "observe_answer");
     substitute(
         &mut answer,
         "$MONDAY_EVENT_ID",
@@ -265,7 +237,7 @@ fn a_session_start_carries_the_memory_on_its_goal() {
     substitute(&mut answer, "$MONDAY_SESSION_ID", &session);
     answer["session"]["expected_revision"] = first["revisions"][session.as_str().unwrap()].clone();
     let answered = call("monday", answer);
-    let mut describe = recipe(&text, "describe_and_checkpoint");
+    let mut describe = recipe(text, "describe_and_checkpoint");
     substitute(
         &mut describe,
         "$MONDAY_OBSERVATION_ID",
