@@ -984,29 +984,46 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await frame();
       await frame();
       const sameFrame = Math.round(topOf(held) - (before + 300));
+      const around = line().closest<HTMLElement>(".foot")!;
+      const readAt = view.scrollTop;
       boxOf(line())!.focus();
+      around.tabIndex = -1;
+      around.focus({ preventScroll: true });
+      around.removeAttribute("tabindex");
+      const picked = window.getSelection();
+      const leftInLine = document.activeElement !== line() && picked !== null && picked.anchorNode !== null && line().contains(picked.anchorNode);
+      boxOf(line())!.focus();
+      const onFocus = { leftInLine, moved: Math.round(view.scrollTop - readAt) };
       writeLine("w");
       await frame();
       const raised = document.querySelector(".session.in-front .foot.raised") !== null;
       const kept: number[] = [];
+      const pageAt: number[] = [];
       let strip: { inside: boolean } | null = null;
       while (!idle()) {
         kept.push(topOf(held));
+        pageAt.push(view.scrollTop);
         const working = document.querySelector<HTMLElement>(".session.in-front .foot.raised > .working");
         if (working?.textContent?.includes("saving")) strip = { inside: working.getBoundingClientRect().top >= working.parentElement!.getBoundingClientRect().top };
         await frame();
       }
+      const whileBusy = kept.length;
       for (let n = 0; n < 10; n++) {
         kept.push(topOf(held));
+        pageAt.push(view.scrollTop);
         await frame();
       }
       spacer.remove();
       await frame();
       await frame();
       kept.push(topOf(held));
+      pageAt.push(view.scrollTop);
+      const moves = kept.flatMap((top, n) => (n > 0 && Math.abs(top - kept[n - 1]) > 1 ? [{ look: n, by: Math.round(top - kept[n - 1]), page: Math.round(pageAt[n] - pageAt[n - 1]) }] : [])).slice(0, 4);
       const task = actions.session()?.probe().task ?? "";
-      steady.readingBack = { held, sameFrame, raised, strip, spread: Math.round(Math.max(...kept) - Math.min(...kept)), task };
+      steady.readingBack = { held, sameFrame, onFocus, raised, strip, spread: Math.round(Math.max(...kept) - Math.min(...kept)), moves, looks: { whileBusy, all: kept.length }, task };
       if (Math.abs(sameFrame) > 1) throw new Error(`a change above the page in the frame the reader scrolled moved the paragraph read by ${sameFrame} px: ${JSON.stringify(steady.readingBack)}`);
+      if (!onFocus.leftInLine) throw new Error(`the selection could not be left in the line while it was out of focus, as a mouse press in the window leaves it: ${JSON.stringify(steady.readingBack)}`);
+      if (Math.abs(onFocus.moved) > 1) throw new Error(`scrolled up, the line took focus with the selection left in it and the page moved by ${onFocus.moved} px: ${JSON.stringify(steady.readingBack)}`);
       if (!task.includes("8 + 8")) throw new Error(`the paced reply's task did not become the open one: ${JSON.stringify(steady.readingBack)}`);
       if (Math.max(...kept) - Math.min(...kept) > 1) throw new Error(`scrolled up, the paragraph read moved while the reply set a new task, saved and ended: ${JSON.stringify(steady.readingBack)}`);
       if (!raised || strip?.inside !== true) throw new Error(`with the line raised, "saving your work" was not inside the line's panel: ${JSON.stringify(steady.readingBack)}`);
