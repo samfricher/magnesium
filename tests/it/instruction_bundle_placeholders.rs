@@ -146,8 +146,6 @@ fn active_lesson_policy_is_concise_and_grounded_in_learning_science() {
         "discriminative contrast",
         "give all of it in that reply",
         "compute",
-        "reply.task.receipt",
-        "equiv(a, b)",
         "end_sitting",
     ] {
         assert!(

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::facts;
 use super::store::fail;
-use crate::ids::{ComputeReceipt, ItemId, TurnId};
+use crate::ids::{ItemId, TurnId};
 use crate::learner::{HostContext, LearnerStore};
 use crate::study_day::{PassWait, Rollover, pass_wait};
 use crate::workspace::Workspace;
@@ -85,13 +85,6 @@ pub(crate) enum Choice {
     SetAside,
     Cut,
     Back,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum KeyHow {
-    Computed,
-    Written,
 }
 
 pub(crate) fn wire<T: Serialize>(value: &T) -> String {
@@ -330,16 +323,6 @@ pub(crate) struct TaskRecord {
         description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; required to settle)."
     )]
     pub(crate) posed: Posed,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "How numeric/symbolic key was verified before posing: computed (requires a compute tool receipt on receipt; otherwise recorded as written) or written."
-    )]
-    pub(crate) key: Option<KeyHow>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        description = "Receipt returned by the compute tool (cmp_...) proving key: computed."
-    )]
-    pub(crate) receipt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Exact task words as posed; kept for a second marker.")]
     pub(crate) text: Option<String>,
@@ -1625,7 +1608,7 @@ pub(crate) fn write(
         .map_err(fail)?;
     }
     if let Some(reply) = &request.reply {
-        write_reply(&tx, thread, turn_no, reply, now_ms, &mut warnings)?;
+        write_reply(&tx, thread, turn_no, reply)?;
     }
     if let Some(on) = request.answers_only {
         tx.execute(
@@ -1816,61 +1799,11 @@ fn resolve_slip(
     Ok(Some(ErrorKind::Slip))
 }
 
-fn verified_key(
-    tx: &Connection,
-    task: &TaskRecord,
-    now_ms: i64,
-    warnings: &mut Vec<String>,
-) -> Result<Option<KeyHow>, String> {
-    let receipt = task
-        .receipt
-        .as_deref()
-        .map(str::trim)
-        .filter(|r| !r.is_empty());
-    let has_receipt = match receipt.and_then(|text| ComputeReceipt::parse(text).ok()) {
-        Some(receipt) => tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM computes WHERE receipt = ?1 AND at_ms <= ?2)",
-                params![receipt, now_ms],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(fail)?,
-        None => false,
-    };
-    match task.key {
-        Some(KeyHow::Computed) => {
-            if has_receipt {
-                Ok(Some(KeyHow::Computed))
-            } else {
-                warnings.push(format!(
-                    "task {} claimed key: computed without a valid compute receipt; recorded as written instead",
-                    task.reference.trim()
-                ));
-                Ok(Some(KeyHow::Written))
-            }
-        }
-        None if receipt.is_some() => {
-            if has_receipt {
-                Ok(Some(KeyHow::Computed))
-            } else {
-                warnings.push(format!(
-                    "task {} passed an unknown compute receipt; key not recorded as computed",
-                    task.reference.trim()
-                ));
-                Ok(None)
-            }
-        }
-        other => Ok(other),
-    }
-}
-
 fn write_reply(
     tx: &Connection,
     thread: &str,
     turn_no: i64,
     reply: &ReplyRecord,
-    now_ms: i64,
-    warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     for (how, items) in [
         ("explained", reply.explained.as_deref().unwrap_or_default()),
@@ -1906,21 +1839,14 @@ fn write_reply(
             }
             return Ok(());
         }
-        let key = verified_key(tx, task, now_ms, warnings)?;
         tx.execute(
             "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
             params![turn_no, thread],
         )
         .map_err(fail)?;
         tx.execute(
-            "INSERT INTO tasks(turn_no, thread, ref, posed, key) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![
-                turn_no,
-                thread,
-                task.reference.trim(),
-                wire(&task.posed),
-                key.as_ref().map(wire)
-            ],
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, ?3, ?4)",
+            params![turn_no, thread, task.reference.trim(), wire(&task.posed)],
         )
         .map_err(fail)?;
         let task_no = tx.last_insert_rowid();

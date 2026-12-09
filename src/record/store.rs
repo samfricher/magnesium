@@ -619,15 +619,12 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
     tx.commit().map_err(fail)
 }
 
-pub(crate) fn record_compute_receipt(
-    workspace: &Workspace,
-    receipt: &crate::ids::ComputeReceipt,
-    at_ms: i64,
-) -> Result<(), String> {
+pub(crate) fn record_compute_call(workspace: &Workspace, at_ms: i64) -> Result<(), String> {
+    let call = crate::workspace::os_random_hex(8).map_err(fail)?;
     let conn = open(workspace)?;
     conn.execute(
         "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params![receipt, at_ms],
+        rusqlite::params![format!("cmp_{call}"), at_ms],
     )
     .map_err(fail)?;
     Ok(())

@@ -502,121 +502,98 @@ fn a_mark_the_learner_disputes_is_recorded_whether_or_not_it_is_corrected() {
     assert!(nothing.warnings[0].contains("no answer marked on it"));
 }
 
-#[test]
-fn a_task_says_whether_its_key_was_computed_or_written() {
-    let mut conn = store::in_memory().unwrap();
-    conn.execute(
-        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params!["cmp_0000000000000001", noon() - MINUTE],
-    )
-    .unwrap();
-    let verified = say(
-        &mut conn,
-        1,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_0000000000000001"}}}),
-        noon(),
-    );
-    assert!(verified.warnings.is_empty(), "{:?}", verified.warnings);
-    say(
-        &mut conn,
-        2,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "written"}}}),
-        noon() + MINUTE,
-    );
-    say(
-        &mut conn,
-        3,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["a"], "posed": "as_source"}}}),
-        noon() + 2 * MINUTE,
-    );
-    let keys: Vec<Option<String>> = conn
-        .prepare("SELECT key FROM tasks ORDER BY task_no")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .flatten()
-        .collect();
-    assert_eq!(
-        keys,
-        vec![
-            Some("computed".to_owned()),
-            Some("written".to_owned()),
-            None
-        ]
-    );
-    assert!(
-        conn.execute("UPDATE tasks SET key = 'computed' WHERE ref = 'd3'", [])
-            .is_err()
-    );
-    assert!(conn.execute("DELETE FROM computes", []).is_err());
-    assert!(conn.execute("UPDATE computes SET at_ms = 0", []).is_err());
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 #[test]
-fn claiming_computed_key_without_a_valid_receipt_is_recorded_as_written_with_a_warning() {
-    let mut conn = store::in_memory().unwrap();
-    conn.execute(
-        "INSERT INTO computes(receipt, at_ms) VALUES(?1, ?2)",
-        rusqlite::params!["cmp_future0000000001", noon() + DAY],
-    )
-    .unwrap();
-    let missing = say(
-        &mut conn,
-        1,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source", "key": "computed"}}}),
-        noon(),
-    );
-    assert!(
-        missing
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        missing.warnings
-    );
-    let forged = say(
-        &mut conn,
-        2,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d2", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_forged"}}}),
-        noon() + MINUTE,
-    );
-    assert!(
-        forged
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        forged.warnings
-    );
-    let future = say(
-        &mut conn,
-        3,
-        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d3", "items": ["a"], "posed": "as_source", "key": "computed", "receipt": "cmp_future0000000001"}}}),
-        noon() + 2 * MINUTE,
-    );
-    assert!(
-        future
-            .warnings
-            .iter()
-            .any(|w| w.contains("without a valid compute receipt")),
-        "{:?}",
-        future.warnings
-    );
-    let keys: Vec<Option<String>> = conn
-        .prepare("SELECT key FROM tasks ORDER BY task_no")
+fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
+    let root = std::env::temp_dir().join(crate::learner::store::new_id("keys-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
         .unwrap()
-        .query_map([], |r| r.get(0))
+        .unwrap();
+    let old = r#"{"message":"talk","reply":{"explained":[],"task":{"ref":"d1","items":["a"],"posed":"as_source","key":"computed","receipt":"cmp_0000000000000001"}}}"#;
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute(
+            "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES (1, 't0', 'claude:lesson', ?1, '2026-12-01', 'talk', ?2)",
+            rusqlite::params![noon() - MINUTE, old],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(task_no, turn_no, thread, ref, posed, key) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source', 'computed');
+             INSERT INTO task_items(task_no, item) VALUES (1, 'a');
+             INSERT INTO computes(receipt, at_ms) VALUES ('cmp_0000000000000001', 1000);",
+        )
+        .unwrap();
+    }
+    let read = store::open_read(&workspace).unwrap().unwrap();
+    assert_eq!(
+        super::facts::open_task(&read, "claude:lesson")
+            .as_deref()
+            .map(|t| t.contains("d1")),
+        Some(true)
+    );
+    drop(read);
+    let mut conn = store::open(&workspace).unwrap();
+    let answered = say(&mut conn, 2, right("a"), noon());
+    assert!(answered.warnings.is_empty(), "{:?}", answered.warnings);
+    say(&mut conn, 3, task_only("a", "d2"), noon() + MINUTE);
+    let keys: Vec<(String, Option<String>, Option<i64>)> = conn
+        .prepare("SELECT ref, key, closed_turn FROM tasks ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
         .flatten()
         .collect();
     assert_eq!(
         keys,
         vec![
-            Some("written".to_owned()),
-            Some("written".to_owned()),
-            Some("written".to_owned())
+            ("d1".to_owned(), Some("computed".to_owned()), Some(2)),
+            ("d2".to_owned(), None, None),
         ]
     );
+    let kept: String = conn
+        .query_row("SELECT record_json FROM turns WHERE turn_no = 1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept, old);
+    for refused in [
+        "UPDATE tasks SET key = 'written' WHERE ref = 'd1'",
+        "UPDATE tasks SET key = 'computed' WHERE ref = 'd2'",
+        "DELETE FROM computes",
+        "UPDATE computes SET at_ms = 0",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_task_that_still_says_how_its_key_was_checked_is_refused_naming_the_field() {
+    for field in [
+        json!({"key": "computed"}),
+        json!({"receipt": "cmp_0000000000000001"}),
+    ] {
+        let mut task = json!({"ref": "d1", "items": ["a"], "posed": "as_source"});
+        let name = field.as_object().unwrap().keys().next().unwrap().clone();
+        task[&name] = field[&name].clone();
+        let refused = serde_json::from_value::<TurnRequest>(
+            json!({"message": "talk", "reply": {"explained": [], "task": task}}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            refused.contains(&format!("unknown field `{name}`")),
+            "{refused}"
+        );
+    }
 }
 
 #[test]

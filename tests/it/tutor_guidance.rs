@@ -502,9 +502,6 @@ fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft()
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     for required in [
         "`compute`",
-        "key: \"computed\"",
-        "reply.task.receipt",
-        "equiv(a, b)",
         "devil's advocate",
         "counterexample",
         "plausible-wrong",

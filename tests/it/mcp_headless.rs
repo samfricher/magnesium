@@ -124,8 +124,7 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
     );
     assert_eq!(ok["ok"], true, "{ok}");
     assert_eq!(ok["stdout"], "720 True\n", "{ok}");
-    let receipt = ok["receipt"].as_str().unwrap().to_owned();
-    assert!(receipt.starts_with("cmp_"), "{ok}");
+    assert!(ok.get("receipt").is_none(), "{ok}");
     assert!(ok["libraries"].is_array(), "{ok}");
     let blocked = c.call_value(
         3,
@@ -140,32 +139,9 @@ fn compute_verifies_math_and_cannot_access_the_workspace() {
             .contains("PermissionError"),
         "{blocked}"
     );
-    assert!(blocked.get("receipt").is_none(), "{blocked}");
-    let verified = c.call_value(
-        4,
-        "turn",
-        json!({
-            "message": "talk",
-            "learner_text": "ready",
-            "reply": {"explained": [], "task": {"ref": "q1", "items": ["fact-1"], "posed": "as_source", "key": "computed", "receipt": receipt}}
-        }),
-    );
-    assert!(verified.get("warnings").is_none(), "{verified}");
-    let unverified = c.call_value(
-        5,
-        "turn",
-        json!({
-            "message": "talk",
-            "learner_text": "next",
-            "reply": {"explained": [], "task": {"ref": "q2", "items": ["fact-1"], "posed": "as_source", "key": "computed"}}
-        }),
-    );
-    assert!(
-        unverified["warnings"].as_array().unwrap().iter().any(|w| w
-            .as_str()
-            .unwrap_or_default()
-            .contains("without a valid compute receipt")),
-        "{unverified}"
-    );
+    let calls: i64 = crate::support::lessons::record(&e)
+        .query_row("SELECT count(*) FROM computes", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(calls, 1);
     c.close_cleanly();
 }
