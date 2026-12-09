@@ -1000,6 +1000,12 @@ fn a_new_lesson_that_never_opens_the_record_says_so_at_any_effort() {
 
     manager.open_session(false).unwrap();
     events.seen.clear();
+    manager.send("BY_CONTEXT").unwrap();
+    events.turn_end();
+    assert!(unopened(&events).is_empty());
+
+    manager.open_session(false).unwrap();
+    events.seen.clear();
     manager.send("UNOPENED").unwrap();
     events.turn_end();
     let said = events.until("the notice", |e| {
@@ -1041,4 +1047,11 @@ fn a_new_lesson_that_never_opens_the_record_says_so_at_any_effort() {
             "This lesson started without opening your record, so its answers may not be marked. It ran at low effort.".to_owned()
         )]
     );
+
+    manager.set_pick("opus", Some("xhigh")).unwrap();
+    manager.open_session(false).unwrap();
+    events.seen.clear();
+    manager.send("a lesson at extra high effort").unwrap();
+    events.turn_end();
+    assert!(unopened(&events).is_empty());
 }

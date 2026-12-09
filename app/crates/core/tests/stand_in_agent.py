@@ -299,7 +299,10 @@ def open_record(text):
     if opened_record or resumed or "UNOPENED" in text:
         return
     opened_record = True
-    tool_id = use_tool("mcp__plugin_magnesium_magnesium__context", {})
+    if "BY_CONTEXT" in text:
+        tool_id = use_tool("mcp__plugin_magnesium_magnesium__context", {})
+    else:
+        tool_id = use_tool("mcp__plugin_magnesium_magnesium__turn", {"message": text})
     emit({"type": "user", "parent_tool_use_id": None, "session_id": session,
           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "{}"}]}})
 
