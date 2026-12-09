@@ -119,7 +119,6 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("second", "array"),
     ("second_marker", "object"),
     ("hypercorrection", "array"),
-    ("hypercorrection_note", "string"),
     ("foundation_risk", "array"),
     ("exam_wrapper", "object"),
     ("open_task", "string"),

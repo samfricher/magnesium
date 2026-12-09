@@ -192,9 +192,8 @@ fn sure_and_wrong_is_flagged_for_refuting_and_nothing_else_is() {
             flagged.then(|| json!(["a"])).as_ref(),
             "{mark} {sure:?} {error:?}"
         );
-        assert_eq!(
-            result.get("hypercorrection_note").is_some(),
-            flagged,
+        assert!(
+            result.get("hypercorrection_note").is_none(),
             "{mark} {sure:?} {error:?}"
         );
         let notice =

@@ -10,7 +10,6 @@ const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
 const MISSES: usize = 20;
 const OPEN_TASK_CHARS: usize = 200;
-pub(crate) const SURE_AND_WRONG: &str = "Sure and wrong. Before anything else, say plainly that the belief is wrong and show where it fails on this very task, then give what is right. Have the learner say in one sentence of their own why their answer was wrong, and set nothing new until they have.";
 const WRAPPER: [&str; 3] = [
     "1. Ask how they prepared: what they did, for how long, and how much of it was answering from a blank page.",
     "2. Go through each lost mark with them and sort it: a gap (could not do it), recognised but not recalled (knew it on sight, could not produce it), or a slip (could do it, did it wrong).",
@@ -872,7 +871,6 @@ pub(crate) fn result(
         .collect();
     if !sure_and_wrong.is_empty() {
         out["hypercorrection"] = json!(sure_and_wrong);
-        out["hypercorrection_note"] = json!(SURE_AND_WRONG);
     }
     if let Some(wrapper) = exam_wrapper(conn, view, committed, request) {
         out["exam_wrapper"] = wrapper;
