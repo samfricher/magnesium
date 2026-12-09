@@ -90,7 +90,7 @@ type Props = {
   moreHeld?: boolean;
   onMenuClosed?: () => void;
   onMenuOpened?: () => void;
-  onTakePhoto?: (at: { x: number; y: number }, working: boolean) => Promise<string[]>;
+  onTakePhoto?: (at: { x: number; y: number }, working: boolean) => void;
   keyFor?: (action: KeyAction) => string;
   takenKey?: (event: KeyboardEvent) => boolean;
   shown?: boolean;
@@ -575,16 +575,11 @@ export const Composer = memo(
       setMenu(null);
       if (back) box.current?.focus();
     };
-    const takePhoto = async () => {
+    const takePhoto = () => {
       const at = moreRef.current?.getBoundingClientRect();
       closeMenu(false);
-      const taking = latest.current.onTakePhoto?.({ x: at ? at.left : 0, y: at ? at.top : 0 }, working());
+      latest.current.onTakePhoto?.({ x: at ? at.left : 0, y: at ? at.top : 0 }, working());
       box.current?.focus();
-      try {
-        add((await taking) ?? []);
-      } catch (error) {
-        latest.current.onNote(String(error).replace(/^Error: /, ""));
-      }
     };
     const rest = place === "rest";
     const taps = props.check === true && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
@@ -598,7 +593,7 @@ export const Composer = memo(
       ...((props.taskOpen || props.taskUnseen) && typed && quote === null
         ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
         : []),
-      ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: () => void takePhoto() }] : []),
+      ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),
       { id: "attach", label: "Photo or file", icon: "photo", keys: key("attach"), group: "attach", run: () => (closeMenu(false), void pick()) },
       {
         id: "symbols",

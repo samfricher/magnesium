@@ -670,7 +670,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     let stop: (() => void) | null = null;
     let alive = true;
     void api.onPhotos((arrived) => {
-      if (!inFront.current || arrived.folder !== folder) return;
+      if (arrived.tab !== tab.key) return;
       if (arrived.error) note(arrived.error);
       if (arrived.paths.length > 0) lineRef.current?.add(arrived.paths);
     }).then((off) => (alive ? (stop = off) : off()));
@@ -678,8 +678,16 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       alive = false;
       stop?.();
     };
-  }, [api, folder, note]);
-  const onTakePhoto = useCallback((at: { x: number; y: number }, working: boolean) => api.takePhoto(at, working ? "working" : "attached", folder), [api, folder]);
+  }, [api, note, tab.key]);
+  const onTakePhoto = useCallback(
+    (at: { x: number; y: number }, working: boolean) => {
+      void api.takePhoto(at, working ? "working" : "attached", folder, undefined, tab.key).then(
+        (paths) => lineRef.current?.add(paths),
+        (problem) => note(String(problem).replace(/^Error: /, "")),
+      );
+    },
+    [api, folder, note, tab.key],
+  );
   const onPasteImage = useCallback((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, working ? "working" : "attached", folder), [api, folder]);
 
   const drop = (paths: string[]) => {

@@ -10,7 +10,7 @@ import { inTask } from "./selection";
 import { whenShown } from "./shown";
 import { rebuild } from "./rebuild";
 import { FIRST_PAGE, pageOf } from "./ahead";
-import type { Core, Mark, Turn as SavedTurn } from "./types";
+import type { Core, Mark, PhotosArrived, Turn as SavedTurn } from "./types";
 import { withoutPaths } from "./words";
 import { boxOf } from "./lineBox";
 
@@ -55,6 +55,97 @@ function noRetiredNames(where: string): void {
   for (const piece of pieces) {
     const found = RETIRED.find((pattern) => pattern.test(piece));
     if (found) throw new Error(`${where} names a space by an old name (${found}): ${JSON.stringify(piece.trim().slice(0, 160))}`);
+  }
+}
+
+async function untilSo(what: string, test: () => Promise<boolean>, limitMs = 10_000): Promise<void> {
+  const started = Date.now();
+  while (!(await test())) {
+    if (Date.now() - started > limitMs) throw new Error(`timed out waiting for ${what}`);
+    await wait(50);
+  }
+}
+
+type CameraSeen = { armed: boolean; waiting: boolean; waiting_tab: string | null; takes: { id: number; tab: string | null; folder: string | null; group: string }[] };
+
+async function latePhoto(api: Core, folder: string, picture: string): Promise<Record<string, unknown>> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const camera = <T = Record<string, unknown>>(ask: Record<string, unknown>) => invoke<T>("harness_camera", { ask });
+  const refused = await camera({ op: "seen" }).then(() => null, (problem) => String(problem));
+  if (refused !== null) {
+    if (/on the Mac only/.test(refused)) return { skipped: refused };
+    throw new Error(`the camera's harness could not be reached: ${refused}`);
+  }
+  const lateTab = "selftest-camera-late";
+  const nowTab = "selftest-camera-now";
+  const oddTab = "selftest-camera-unreadable";
+  const kind = /\.png$/i.test(picture) ? "png" : "jpeg";
+  const path = `${folder}/${picture}`;
+  const arrivals: PhotosArrived[] = [];
+  const stop = await api.onPhotos((arrived) => void arrivals.push(arrived));
+  const waitingFor = (tab: string) => untilSo(`a take for ${tab} to wait`, async () => (await camera<CameraSeen>({ op: "seen" })).waiting_tab === tab);
+  try {
+    await camera({ op: "probe", no_menu: true });
+    const first = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, lateTab);
+    await waitingFor(lateTab);
+    const gaveUp = await camera<{ given_up: boolean }>({ op: "give_up" });
+    if (!gaveUp.given_up) throw new Error("the first take could not be made to give up");
+    const firstPaths = await within("the first take to give up", first);
+    if (firstPaths.length !== 0) throw new Error(`a take that gave up still brought a photo: ${JSON.stringify(firstPaths)}`);
+
+    await camera({ op: "probe", no_menu: true });
+    let second: { paths?: string[]; problem?: string } | null = null;
+    const secondTake = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, nowTab).then(
+      (paths) => (second = { paths }),
+      (problem) => (second = { problem: String(problem) }),
+    );
+    await waitingFor(nowTab);
+    const asked = await camera<{ answer: unknown }>({ op: "requestor", type: "public.png", armed: true });
+    const answeredBy = asked.answer as { tab?: string | null } | null;
+    if (answeredBy?.tab !== nowTab) throw new Error(`the web view did not answer with the waiting take's taker: ${JSON.stringify(asked)}`);
+
+    const lateDelivered = await camera<{ taken: boolean }>({ op: "deliver", path, kind, to: "taker", tab: lateTab });
+    if (!lateDelivered.taken) throw new Error(`the late photo was refused: ${JSON.stringify(lateDelivered)}`);
+    await until("the late photo's event", () => arrivals.some((arrived) => arrived.tab === lateTab), 15_000);
+    const late = arrivals.filter((arrived) => arrived.tab === lateTab);
+    const latePath = late[0].paths[0] ?? "";
+    if (late.length !== 1 || late[0].paths.length !== 1 || late[0].error !== null || late[0].folder !== folder || !latePath.startsWith("Study/handed-in/attached/")) {
+      throw new Error(`the late photo did not come back to the tab that asked for it: ${JSON.stringify(late)}`);
+    }
+    const shown = await within("reading the late photo back", api.image(latePath, folder));
+    if (!shown.startsWith("data:image/")) throw new Error(`the late photo is not in the space: ${latePath}`);
+    await wait(300);
+    const stillWaiting = await camera<CameraSeen>({ op: "seen" });
+    if (second !== null || !stillWaiting.waiting || stillWaiting.waiting_tab !== nowTab || !stillWaiting.armed) {
+      throw new Error(`the late photo answered the take that was waiting: ${JSON.stringify({ second, seen: stillWaiting })}`);
+    }
+
+    const nowDelivered = await camera<{ taken: boolean }>({ op: "deliver", path, kind, to: "taker", tab: nowTab });
+    await within("the waiting take to bring its photo", secondTake);
+    const brought = second as { paths?: string[]; problem?: string } | null;
+    if (!nowDelivered.taken || brought?.paths?.length !== 1 || !brought.paths[0].startsWith("Study/handed-in/attached/") || brought.paths[0] === latePath) {
+      throw new Error(`the waiting take did not bring its own photo: ${JSON.stringify({ nowDelivered, second: brought })}`);
+    }
+    if (arrivals.some((arrived) => arrived.tab === nowTab)) throw new Error("the waiting take's photo was also sent as a late one");
+
+    await camera({ op: "probe", no_menu: true });
+    const odd = api.takePhoto({ x: 10, y: 10 }, "attached", folder, undefined, oddTab).then(
+      () => null,
+      (problem) => String(problem),
+    );
+    await waitingFor(oddTab);
+    const oddDelivered = await camera<{ taken: boolean }>({ op: "deliver", kind: "text", to: "taker", tab: oddTab });
+    const oddProblem = await within("a take given no picture to end", odd);
+    if (oddDelivered.taken || oddProblem === null || !/cannot be kept/.test(oddProblem)) {
+      throw new Error(`a take given something other than a picture did not end with a reason: ${JSON.stringify({ oddDelivered, oddProblem })}`);
+    }
+
+    const after = await camera<CameraSeen>({ op: "seen" });
+    if (after.armed || after.waiting) throw new Error(`the camera was left waiting: ${JSON.stringify(after)}`);
+    return { late: latePath, now: brought.paths[0], unreadable: oddProblem, takes: after.takes.length };
+  } finally {
+    await camera({ op: "give_up" }).catch(() => null);
+    stop();
   }
 }
 
@@ -280,6 +371,8 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (splitAttached(`b = 5\n\n${toRead}`).files[0] !== kept || splitAttached(`b = 5\n\n${toRead}`).text !== "b = 5") throw new Error("a file named in a message was not read back");
     const before = `b = 5\n\nA file for you to read: ${kept}. It may be my working or course material.`;
     if (splitAttached(before).files[0] !== kept || splitAttached(before).text !== "b = 5") throw new Error("a file named in an older message was not read back");
+
+    steps.latePhoto = await latePhoto(api, folder, kept);
 
     const listed = await api.workspaces();
     const plan = await api.plan(folder);

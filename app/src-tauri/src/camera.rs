@@ -1,8 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::State;
-
-use crate::Shell;
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, Deserialize)]
@@ -18,27 +15,38 @@ pub struct Device {
     actions: Vec<String>,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Debug)]
+struct Place {
+    folder: Option<String>,
+    group: String,
+    tab: Option<String>,
+}
+
 #[tauri::command(async)]
 pub fn camera_devices(app: tauri::AppHandle) -> Vec<Device> {
     mac::devices(&app)
 }
 
-#[tauri::command(async)]
-pub fn take_photo(
+#[tauri::command]
+pub async fn take_photo(
     app: tauri::AppHandle,
-    shell: State<'_, Shell>,
     x: f64,
     y: f64,
     folder: Option<String>,
     group: String,
     pick: Option<Pick>,
+    tab: Option<String>,
 ) -> Result<Vec<String>, String> {
-    mac::take(&app, &shell, (x, y), pick, folder, group)
+    let place = Place { folder, group, tab };
+    tauri::async_runtime::spawn_blocking(move || mac::take(&app, (x, y), pick, place))
+        .await
+        .map_err(|_| "The photo could not be taken.".to_owned())?
 }
 
 #[tauri::command(async)]
 pub fn harness_camera(app: tauri::AppHandle, ask: Value) -> Result<Value, String> {
-    if !crate::harness::driven() {
+    if !crate::harness::driven() && !crate::selftest() {
         return Err("the harness is off".into());
     }
     mac::harness(&app, &ask)
@@ -49,8 +57,7 @@ mod mac {
     use serde_json::Value;
     use tauri::AppHandle;
 
-    use super::{Device, Pick};
-    use crate::Shell;
+    use super::{Device, Pick, Place};
 
     pub fn devices(_app: &AppHandle) -> Vec<Device> {
         Vec::new()
@@ -58,11 +65,9 @@ mod mac {
 
     pub fn take(
         _app: &AppHandle,
-        _shell: &Shell,
         _at: (f64, f64),
         _pick: Option<Pick>,
-        _folder: Option<String>,
-        _group: String,
+        _place: Place,
     ) -> Result<Vec<String>, String> {
         Err("Photos from an iPhone or iPad can be taken on a Mac only.".into())
     }
@@ -74,7 +79,7 @@ mod mac {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::ffi::c_void;
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -84,7 +89,9 @@ mod mac {
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, Imp, Method, NSObject, ProtocolObject, Sel};
-    use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
+    use objc2::{
+        define_class, msg_send, sel, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly,
+    };
     use objc2_app_kit::{
         NSApplication, NSMenu, NSMenuItem, NSMenuItemImportFromDeviceIdentifier, NSPasteboard,
         NSPasteboardItem, NSPasteboardWriting, NSServicesMenuRequestor,
@@ -97,16 +104,20 @@ mod mac {
     use serde_json::{json, Value};
     use tauri::{AppHandle, Emitter, Manager as _};
 
-    use super::{Device, Pick};
+    use super::{Device, Pick, Place};
     use crate::{harness, Shell};
 
     const LONGEST: Duration = Duration::from_secs(15 * 60);
     const POLL: Duration = Duration::from_secs(1);
     const GONE_FOR: u32 = 3;
+    const RETRY_AFTER_S: f64 = 0.05;
+    const RETRIES: u32 = 40;
     const NO_DEVICE: &str = "No iPhone or iPad is near enough to take the photo. It needs to be signed in to your Apple Account, with Wi-Fi and Bluetooth on.";
+    const UNREADABLE: &str = "The photo from your iPhone or iPad came in a form that cannot be kept. Take it again, or attach it as a file.";
     const PDF_TYPES: [&str; 2] = ["com.adobe.pdf", "Apple PDF pasteboard type"];
-    const IMAGE_TYPES: [(&str, &str); 6] = [
+    const IMAGE_TYPES: [(&str, &str); 7] = [
         ("public.heic", "heic"),
+        ("public.heif", "heif"),
         ("public.jpeg", "jpg"),
         ("public.png", "png"),
         ("Apple PNG pasteboard type", "png"),
@@ -114,12 +125,6 @@ mod mac {
         ("NeXT TIFF v4.0 pasteboard type", "tiff"),
     ];
     const ASKED_KEPT: usize = 200;
-
-    #[derive(Clone, Debug, Serialize)]
-    struct Place {
-        folder: Option<String>,
-        group: String,
-    }
 
     struct Picture {
         name: String,
@@ -141,19 +146,17 @@ mod mac {
     struct Probe {
         close_after_ms: u64,
         chosen: bool,
+        no_menu: bool,
     }
 
     #[derive(Default)]
     struct Kept {
-        app: Option<AppHandle>,
-        taker: Option<Retained<Taker>>,
-        webview: Option<Retained<NSView>>,
-        window: Option<Retained<NSWindow>>,
+        takers: Vec<Retained<Taker>>,
         host: Option<Retained<NSMenuItem>>,
         magic: Option<Retained<NSMenuItem>>,
+        retired: Vec<Retained<NSMenuItem>>,
         armed: bool,
         waiting: Option<Waiting>,
-        last: Option<Place>,
         probe: Option<Probe>,
         seen: Value,
         asked: Vec<Value>,
@@ -167,6 +170,7 @@ mod mac {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     static TAKEN_OVER: AtomicBool = AtomicBool::new(false);
     static ORIGINAL: OnceLock<Imp> = OnceLock::new();
+    static APP: OnceLock<AppHandle> = OnceLock::new();
 
     type Requestor = unsafe extern "C-unwind" fn(
         *mut AnyObject,
@@ -175,10 +179,18 @@ mod mac {
         *mut NSString,
     ) -> *mut AnyObject;
 
+    struct TakerIvars {
+        id: u64,
+        place: Place,
+        held: RefCell<Option<Vec<Picture>>>,
+        tries: Cell<u32>,
+    }
+
     define_class!(
         #[unsafe(super(NSObject))]
         #[thread_kind = MainThreadOnly]
         #[name = "MagnesiumPhotoTaker"]
+        #[ivars = TakerIvars]
         struct Taker;
 
         unsafe impl NSObjectProtocol for Taker {}
@@ -186,7 +198,13 @@ mod mac {
         unsafe impl NSServicesMenuRequestor for Taker {
             #[unsafe(method(readSelectionFromPasteboard:))]
             fn read_selection(&self, pasteboard: &NSPasteboard) -> bool {
-                arrived(pasteboard)
+                let pictures = pictures_in(pasteboard);
+                harness::note(&format!(
+                    "camera: {} picture(s) arrived for take {}",
+                    pictures.len(),
+                    self.ivars().id
+                ));
+                arrive(self, pictures)
             }
 
             #[unsafe(method(writeSelectionToPasteboard:types:))]
@@ -205,12 +223,25 @@ mod mac {
             fn close_menu(&self, menu: &NSMenu) {
                 closed_by_harness(menu)
             }
+
+            #[unsafe(method(arriveHeld:))]
+            fn arrive_held(&self, _nothing: Option<&AnyObject>) {
+                let held = self.ivars().held.borrow_mut().take();
+                if let Some(pictures) = held {
+                    arrive(self, pictures);
+                }
+            }
         }
     );
 
     impl Taker {
-        fn new(mtm: MainThreadMarker) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(());
+        fn new(mtm: MainThreadMarker, id: u64, place: Place) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(TakerIvars {
+                id,
+                place,
+                held: RefCell::new(None),
+                tries: Cell::new(0),
+            });
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -223,8 +254,8 @@ mod mac {
     fn taker_pointer() -> Option<*mut AnyObject> {
         KEPT.with(|kept| {
             let kept = kept.try_borrow().ok()?;
-            kept.taker
-                .as_ref()
+            kept.takers
+                .last()
                 .map(|taker| Retained::as_ptr(taker) as *mut AnyObject)
         })
     }
@@ -246,11 +277,12 @@ mod mac {
         send: Option<&NSString>,
         ret: Option<&NSString>,
         answer: *mut AnyObject,
+        webview: *const AnyObject,
     ) {
         if !harness::driven() {
             return;
         }
-        let answered = name_of(answer);
+        let answered = name_of(answer, webview);
         KEPT.with(|kept| {
             if let Ok(mut kept) = kept.try_borrow_mut() {
                 if kept.asked.len() < ASKED_KEPT {
@@ -275,7 +307,7 @@ mod mac {
         } else {
             std::ptr::null_mut()
         };
-        remember_asked("taker", send, ret, answer);
+        remember_asked("taker", send, ret, answer, std::ptr::null());
         answer
     }
 
@@ -295,7 +327,7 @@ mod mac {
             }
             _ => std::ptr::null_mut(),
         };
-        remember_asked("web view", send_ref, ret_ref, answer);
+        remember_asked("web view", send_ref, ret_ref, answer, this);
         answer
     }
 
@@ -331,17 +363,11 @@ mod mac {
         window: Retained<NSWindow>,
     }
 
-    fn install(
-        mtm: MainThreadMarker,
-        app: &AppHandle,
-        webview: *mut c_void,
-        window: *mut c_void,
-    ) -> Option<Ctx> {
+    fn install(mtm: MainThreadMarker, webview: *mut c_void, window: *mut c_void) -> Option<Ctx> {
         let webview: Retained<NSView> = unsafe { Retained::retain(webview as *mut NSView) }?;
         let window: Retained<NSWindow> = unsafe { Retained::retain(window as *mut NSWindow) }?;
-        let first = KEPT.with(|kept| kept.borrow().taker.is_none());
+        let first = KEPT.with(|kept| kept.borrow().takers.is_empty());
         if first {
-            let taker = Taker::new(mtm);
             let types: Vec<Retained<NSString>> = PDF_TYPES
                 .iter()
                 .copied()
@@ -352,18 +378,18 @@ mod mac {
                 &NSArray::new(),
                 &NSArray::from_retained_slice(&types),
             );
-            KEPT.with(|kept| {
-                let mut kept = kept.borrow_mut();
-                kept.taker = Some(taker);
-                kept.app = Some(app.clone());
-            });
+            let idle = Taker::new(
+                mtm,
+                0,
+                Place {
+                    folder: None,
+                    group: "attached".into(),
+                    tab: None,
+                },
+            );
+            KEPT.with(|kept| kept.borrow_mut().takers.push(idle));
         }
         take_over(&webview);
-        KEPT.with(|kept| {
-            let mut kept = kept.borrow_mut();
-            kept.webview = Some(webview.clone());
-            kept.window = Some(window.clone());
-        });
         Some(Ctx {
             mtm,
             webview,
@@ -375,23 +401,42 @@ mod mac {
         app: &AppHandle,
         work: impl FnOnce(&Ctx) -> T + Send + 'static,
     ) -> Result<T, String> {
+        let _ = APP.set(app.clone());
         let window = app
             .get_webview_window("main")
             .ok_or("The window is not open.")?;
         let (tx, rx) = mpsc::channel();
-        let handle = app.clone();
         window
             .with_webview(move |webview| {
                 let Some(mtm) = MainThreadMarker::new() else {
                     return;
                 };
-                if let Some(ctx) = install(mtm, &handle, webview.inner(), webview.ns_window()) {
+                if let Some(ctx) = install(mtm, webview.inner(), webview.ns_window()) {
                     let _ = tx.send(work(&ctx));
                 }
             })
             .map_err(|e| e.to_string())?;
         rx.recv()
             .map_err(|_| "The window could not be reached.".to_owned())
+    }
+
+    fn in_bar(bar: &NSMenu, item: &NSMenuItem) -> bool {
+        bar.itemArray()
+            .iter()
+            .any(|each| std::ptr::eq(&*each, item))
+    }
+
+    fn fresh_host(mtm: MainThreadMarker) -> (Retained<NSMenuItem>, Retained<NSMenuItem>) {
+        let magic = NSMenuItem::new(mtm);
+        magic.setTitle(&NSString::from_str("Import from iPhone or iPad"));
+        magic.setIdentifier(Some(unsafe { NSMenuItemImportFromDeviceIdentifier }));
+        let inner = NSMenu::new(mtm);
+        inner.addItem(&magic);
+        let host = NSMenuItem::new(mtm);
+        host.setTitle(&NSString::from_str("Camera"));
+        host.setSubmenu(Some(&inner));
+        host.setHidden(true);
+        (host, magic)
     }
 
     fn host(mtm: MainThreadMarker) -> Option<Retained<NSMenuItem>> {
@@ -401,35 +446,21 @@ mod mac {
             let kept = kept.borrow();
             kept.host.clone().zip(kept.magic.clone())
         });
-        let (host, magic) = match made {
-            Some(made) => made,
-            None => {
-                let magic = NSMenuItem::new(mtm);
-                magic.setTitle(&NSString::from_str("Import from iPhone or iPad"));
-                magic.setIdentifier(Some(unsafe { NSMenuItemImportFromDeviceIdentifier }));
-                let inner = NSMenu::new(mtm);
-                inner.addItem(&magic);
-                let host = NSMenuItem::new(mtm);
-                host.setTitle(&NSString::from_str("Camera"));
-                host.setSubmenu(Some(&inner));
-                host.setHidden(true);
-                KEPT.with(|kept| {
-                    let mut kept = kept.borrow_mut();
-                    kept.host = Some(host.clone());
-                    kept.magic = Some(magic.clone());
-                });
-                (host, magic)
+        if let Some((host, magic)) = made {
+            if in_bar(&main, &host) {
+                return Some(magic);
             }
-        };
-        if main.indexOfItem(&host) < 0 {
-            if let Some(old) = unsafe { host.menu() } {
-                old.removeItem(&host);
-            }
-            main.addItem(&host);
-            app.setMainMenu(None);
-            app.setMainMenu(Some(&main));
-            harness::note("camera: Continuity Camera's item put in the menu bar, hidden");
         }
+        let (host, magic) = fresh_host(mtm);
+        main.addItem(&host);
+        app.setMainMenu(None);
+        app.setMainMenu(Some(&main));
+        KEPT.with(|kept| {
+            let mut kept = kept.borrow_mut();
+            let old = [kept.host.replace(host), kept.magic.replace(magic.clone())];
+            kept.retired.extend(old.into_iter().flatten());
+        });
+        harness::note("camera: Continuity Camera's item put in the menu bar, hidden");
         Some(magic)
     }
 
@@ -449,6 +480,11 @@ mod mac {
         actions: Vec<(isize, String)>,
     }
 
+    fn heads_a_section(item: &NSMenuItem, first: bool) -> bool {
+        let header = item.respondsToSelector(sel!(isSectionHeader)) && item.isSectionHeader();
+        header || (!item.isEnabled() && (first || item.action().is_none()))
+    }
+
     fn sections(menu: &NSMenu) -> Vec<Section> {
         let mut found: Vec<Section> = Vec::new();
         let mut current: Option<Section> = None;
@@ -461,20 +497,18 @@ mod mac {
                 continue;
             }
             let title = item.title().to_string();
-            let section = match current.as_mut() {
-                Some(section) => section,
-                None if !item.isEnabled() => {
-                    current = Some(Section {
-                        device: title,
-                        actions: Vec::new(),
-                    });
-                    continue;
-                }
-                None => current.insert(Section {
-                    device: String::new(),
+            if heads_a_section(&item, current.is_none()) {
+                found.extend(current.take().filter(|s| !s.actions.is_empty()));
+                current = Some(Section {
+                    device: title,
                     actions: Vec::new(),
-                }),
-            };
+                });
+                continue;
+            }
+            let section = current.get_or_insert_with(|| Section {
+                device: String::new(),
+                actions: Vec::new(),
+            });
             if item.action().is_some() {
                 section.actions.push((index as isize, title));
             }
@@ -544,15 +578,22 @@ mod mac {
         if !webview_first {
             ctx.window.makeFirstResponder(Some(&ctx.webview));
         }
-        KEPT.with(|kept| {
+        let taker = Taker::new(ctx.mtm, id, place);
+        let probe = KEPT.with(|kept| {
             let mut kept = kept.borrow_mut();
             kept.armed = true;
             kept.waiting = Some(Waiting {
                 id,
                 reply: reply.clone(),
             });
-            kept.last = Some(place);
+            kept.takers.push(taker.clone());
+            kept.probe.take()
         });
+        if probe.as_ref().is_some_and(|probe| probe.no_menu) {
+            harness::note("camera: the harness took the place of the device menu");
+            let _ = reply.send(Outcome::Fired);
+            return;
+        }
         let Some(devices) = offered(ctx.mtm) else {
             finish(id, Outcome::Failed(NO_DEVICE.into()));
             return;
@@ -600,16 +641,12 @@ mod mac {
         for item in &trailing {
             item.setHidden(true);
         }
-        let probe = KEPT.with(|kept| kept.borrow_mut().probe.take());
         if let Some(probe) = &probe {
-            let taker = KEPT.with(|kept| kept.borrow().taker.clone());
-            if let Some(taker) = taker {
-                let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
-                let delay = probe.close_after_ms as f64 / 1000.0;
-                let _: () = unsafe {
-                    msg_send![&*taker, performSelector: sel!(closeMenu:), withObject: &*devices, afterDelay: delay, inModes: &*modes]
-                };
-            }
+            let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
+            let delay = probe.close_after_ms as f64 / 1000.0;
+            let _: () = unsafe {
+                msg_send![&*taker, performSelector: sel!(closeMenu:), withObject: &*devices, afterDelay: delay, inModes: &*modes]
+            };
             KEPT.with(|kept| {
                 kept.borrow_mut().seen = json!({
                     "at": [point.x, point.y],
@@ -643,13 +680,10 @@ mod mac {
 
     pub fn take(
         app: &AppHandle,
-        shell: &Shell,
         at: (f64, f64),
         pick: Option<Pick>,
-        folder: Option<String>,
-        group: String,
+        place: Place,
     ) -> Result<Vec<String>, String> {
-        let place = Place { folder, group };
         let id = NEXT.fetch_add(1, Ordering::SeqCst) + 1;
         let (tx, rx) = mpsc::channel();
         let keep_place = place.clone();
@@ -661,7 +695,7 @@ mod mac {
         let mut giving_up = false;
         loop {
             match rx.recv_timeout(POLL) {
-                Ok(Outcome::Taken(pictures)) => return keep(shell, &place, &pictures),
+                Ok(Outcome::Taken(pictures)) => return kept_for(app, &place, &pictures),
                 Ok(Outcome::Dismissed) => return Ok(Vec::new()),
                 Ok(Outcome::Failed(why)) => return Err(why),
                 Ok(Outcome::Fired) => fired = true,
@@ -695,21 +729,46 @@ mod mac {
         }
     }
 
-    fn keep(shell: &Shell, place: &Place, pictures: &[Picture]) -> Result<Vec<String>, String> {
+    fn keep(shell: &Shell, place: &Place, pictures: &[Picture]) -> (Vec<String>, Option<String>) {
         let folder = place
             .folder
             .as_deref()
             .filter(|f| !f.is_empty())
             .map(Path::new);
-        pictures
-            .iter()
-            .map(|picture| {
-                shell
-                    .manager
-                    .attach_bytes_at(folder, &picture.name, &picture.bytes, &place.group)
-                    .map_err(|e| e.to_string())
-            })
-            .collect()
+        let mut paths = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
+        for picture in pictures {
+            match shell
+                .manager
+                .attach_bytes_at(folder, &picture.name, &picture.bytes, &place.group)
+            {
+                Ok(path) => paths.push(path),
+                Err(e) => {
+                    let why = e.to_string();
+                    if !problems.contains(&why) {
+                        problems.push(why);
+                    }
+                }
+            }
+        }
+        let error = (!problems.is_empty()).then(|| problems.join(" "));
+        (paths, error)
+    }
+
+    fn kept_for(
+        app: &AppHandle,
+        place: &Place,
+        pictures: &[Picture],
+    ) -> Result<Vec<String>, String> {
+        let (paths, error) = keep(&app.state::<Shell>(), place, pictures);
+        match error {
+            None => Ok(paths),
+            Some(why) if paths.is_empty() => Err(why),
+            Some(why) => {
+                tell(app, place, Vec::new(), Some(why));
+                Ok(paths)
+            }
+        }
     }
 
     #[derive(Clone, Serialize)]
@@ -717,7 +776,21 @@ mod mac {
         paths: Vec<String>,
         folder: Option<String>,
         group: String,
+        tab: Option<String>,
         error: Option<String>,
+    }
+
+    fn tell(app: &AppHandle, place: &Place, paths: Vec<String>, error: Option<String>) {
+        let _ = app.emit(
+            "photos",
+            Arrived {
+                paths,
+                folder: place.folder.clone(),
+                group: place.group.clone(),
+                tab: place.tab.clone(),
+                error,
+            },
+        );
     }
 
     fn pictures_in(pasteboard: &NSPasteboard) -> Vec<Picture> {
@@ -766,48 +839,78 @@ mod mac {
         }
     }
 
-    fn arrived(pasteboard: &NSPasteboard) -> bool {
-        let pictures = pictures_in(pasteboard);
-        harness::note(&format!("camera: {} picture(s) arrived", pictures.len()));
-        if pictures.is_empty() {
-            return false;
+    fn hold_for_later(taker: &Taker, pictures: Vec<Picture>) {
+        let ivars = taker.ivars();
+        ivars.tries.set(ivars.tries.get() + 1);
+        let mut held = ivars.held.borrow_mut();
+        if let Some(earlier) = held.as_mut() {
+            earlier.extend(pictures);
+            return;
         }
-        let (waiting, last, app) = KEPT.with(|kept| match kept.try_borrow_mut() {
-            Ok(mut kept) => {
-                kept.armed = false;
-                (kept.waiting.take(), kept.last.clone(), kept.app.clone())
-            }
-            Err(_) => (None, None, None),
-        });
-        let pictures = match waiting {
-            Some(waiting) => match waiting.reply.send(Outcome::Taken(pictures)) {
-                Ok(()) => return true,
-                Err(SendError(Outcome::Taken(pictures))) => pictures,
-                Err(_) => return true,
-            },
-            None => pictures,
+        *held = Some(pictures);
+        drop(held);
+        let modes = NSArray::from_slice(&[unsafe { NSRunLoopCommonModes }]);
+        let nothing: Option<&AnyObject> = None;
+        let _: () = unsafe {
+            msg_send![taker, performSelector: sel!(arriveHeld:), withObject: nothing, afterDelay: RETRY_AFTER_S, inModes: &*modes]
         };
-        let Some(app) = app else {
+    }
+
+    fn arrive(taker: &Taker, pictures: Vec<Picture>) -> bool {
+        let ivars = taker.ivars();
+        let readable = !pictures.is_empty();
+        let claimed = KEPT.with(|kept| {
+            kept.try_borrow_mut().ok().map(|mut kept| {
+                if kept.waiting.as_ref().is_some_and(|w| w.id == ivars.id) {
+                    kept.armed = false;
+                    kept.waiting.take()
+                } else {
+                    None
+                }
+            })
+        });
+        let pictures = match claimed {
+            None if ivars.tries.get() < RETRIES => {
+                hold_for_later(taker, pictures);
+                return readable;
+            }
+            None => pictures,
+            Some(Some(waiting)) => {
+                let outcome = if readable {
+                    Outcome::Taken(pictures)
+                } else {
+                    Outcome::Failed(UNREADABLE.into())
+                };
+                match waiting.reply.send(outcome) {
+                    Ok(()) => {
+                        ivars.tries.set(0);
+                        return readable;
+                    }
+                    Err(SendError(Outcome::Taken(pictures))) => pictures,
+                    Err(_) => Vec::new(),
+                }
+            }
+            Some(None) => pictures,
+        };
+        ivars.tries.set(0);
+        late(ivars.place.clone(), pictures)
+    }
+
+    fn late(place: Place, pictures: Vec<Picture>) -> bool {
+        let Some(app) = APP.get().cloned() else {
             return false;
         };
-        let place = last.unwrap_or(Place {
-            folder: None,
-            group: "attached".into(),
-        });
+        let readable = !pictures.is_empty();
+        harness::note("camera: a picture came after its take ended; kept for its tab");
         std::thread::spawn(move || {
-            let shell = app.state::<Shell>();
-            let kept = keep(&shell, &place, &pictures);
-            let _ = app.emit(
-                "photos",
-                Arrived {
-                    paths: kept.as_ref().cloned().unwrap_or_default(),
-                    folder: place.folder.clone(),
-                    group: place.group.clone(),
-                    error: kept.err(),
-                },
-            );
+            let (paths, error) = if pictures.is_empty() {
+                (Vec::new(), Some(UNREADABLE.to_owned()))
+            } else {
+                keep(&app.state::<Shell>(), &place, &pictures)
+            };
+            tell(&app, &place, paths, error);
         });
-        true
+        readable
     }
 
     fn describe(menu: &NSMenu) -> Value {
@@ -839,35 +942,28 @@ mod mac {
         menu.cancelTracking();
     }
 
-    fn name_of(answer: *mut AnyObject) -> Value {
+    fn name_of(answer: *mut AnyObject, webview: *const AnyObject) -> Value {
         if answer.is_null() {
             return Value::Null;
         }
-        let (taker, webview) = KEPT.with(|kept| {
-            kept.try_borrow()
-                .map(|kept| {
-                    (
-                        kept.taker
-                            .as_ref()
-                            .map(|t| Retained::as_ptr(t) as *const AnyObject),
-                        kept.webview
-                            .as_ref()
-                            .map(|w| Retained::as_ptr(w) as *const AnyObject),
-                    )
-                })
-                .unwrap_or((None, None))
-        });
-        if taker == Some(answer as *const AnyObject) {
-            return "taker".into();
-        }
-        if webview == Some(answer as *const AnyObject) {
+        if std::ptr::eq(answer as *const AnyObject, webview) {
             return "web view".into();
         }
         let class = unsafe { &*answer }.class();
+        if class == Taker::class() {
+            let taker = unsafe { &*(answer as *const Taker) };
+            return json!({ "taker": taker.ivars().id, "tab": taker.ivars().place.tab });
+        }
         class.name().to_string_lossy().into_owned().into()
     }
 
-    fn deliver(ctx: &Ctx, bytes: Vec<u8>, kind: &str, to: &str) -> Result<Value, String> {
+    fn deliver(
+        ctx: &Ctx,
+        bytes: Vec<u8>,
+        kind: &str,
+        to: &str,
+        tab: Option<String>,
+    ) -> Result<Value, String> {
         let pasteboard = NSPasteboard::pasteboardWithUniqueName();
         pasteboard.clearContents();
         let data = NSData::with_bytes(&bytes);
@@ -881,11 +977,13 @@ mod mac {
         let items = match kind {
             "png" => vec![put(&["public.png"])],
             "jpeg" => vec![put(&["public.jpeg"])],
+            "heif" => vec![put(&["public.heif"])],
             "tiff" => vec![put(&["public.tiff"])],
             "pdf" => vec![put(&["com.adobe.pdf"])],
             "png+tiff" => vec![put(&["public.png", "public.tiff"])],
             "two" => vec![put(&["public.png"]), put(&["public.png"])],
             "pdf+png" => vec![put(&["com.adobe.pdf"]), put(&["public.png"])],
+            "text" => vec![put(&["public.utf8-plain-text"])],
             other => return Err(format!("no such kind: {other}")),
         };
         let writers: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = items
@@ -905,7 +1003,18 @@ mod mac {
             },
             _ => {
                 let taker = KEPT
-                    .with(|kept| kept.borrow().taker.clone())
+                    .with(|kept| {
+                        let kept = kept.borrow();
+                        match &tab {
+                            Some(tab) => kept
+                                .takers
+                                .iter()
+                                .rev()
+                                .find(|taker| taker.ivars().place.tab.as_ref() == Some(tab))
+                                .cloned(),
+                            None => kept.takers.last().cloned(),
+                        }
+                    })
                     .ok_or("no taker")?;
                 unsafe { msg_send![&*taker, readSelectionFromPasteboard: &*pasteboard] }
             }
@@ -920,12 +1029,14 @@ mod mac {
             "probe" => {
                 let close_after_ms = ask["close_after_ms"].as_u64().unwrap_or(1500);
                 let chosen = ask["chosen"].as_bool().unwrap_or(false);
+                let no_menu = ask["no_menu"].as_bool().unwrap_or(false);
                 on_main(app, move |_| {
                     KEPT.with(|kept| {
                         let mut kept = kept.borrow_mut();
                         kept.probe = Some(Probe {
                             close_after_ms,
                             chosen,
+                            no_menu,
                         });
                         kept.seen = Value::Null;
                         kept.asked.clear();
@@ -938,18 +1049,40 @@ mod mac {
                 let bar = NSApplication::sharedApplication(ctx.mtm).mainMenu();
                 KEPT.with(|kept| {
                     let kept = kept.borrow();
-                    let in_bar = match (&bar, &kept.host) {
-                        (Some(bar), Some(host)) => bar.indexOfItem(host) >= 0,
+                    let in_menu_bar = match (&bar, &kept.host) {
+                        (Some(bar), Some(host)) => in_bar(bar, host),
                         _ => false,
                     };
+                    let waiting = kept.waiting.as_ref().map(|w| w.id);
+                    let waiting_tab = kept
+                        .takers
+                        .iter()
+                        .find(|taker| Some(taker.ivars().id) == waiting)
+                        .and_then(|taker| taker.ivars().place.tab.clone());
+                    let takes: Vec<Value> = kept
+                        .takers
+                        .iter()
+                        .map(|taker| {
+                            let ivars = taker.ivars();
+                            json!({
+                                "id": ivars.id,
+                                "tab": ivars.place.tab,
+                                "folder": ivars.place.folder,
+                                "group": ivars.place.group,
+                            })
+                        })
+                        .collect();
                     json!({
                         "menu": kept.seen.clone(),
                         "asked": kept.asked.clone(),
                         "panels": kept.panels.clone(),
                         "armed": kept.armed,
-                        "waiting": kept.waiting.is_some(),
-                        "host_in_menu_bar": in_bar,
+                        "waiting": waiting.is_some(),
+                        "waiting_tab": waiting_tab,
+                        "takes": takes,
+                        "host_in_menu_bar": in_menu_bar,
                         "host_hidden": kept.host.as_ref().map(|h| h.isHidden()),
+                        "hosts_retired": kept.retired.len() / 2,
                     })
                 })
             }),
@@ -968,16 +1101,27 @@ mod mac {
                         .window
                         .firstResponder()
                         .map(|first| first.class().name().to_string_lossy().into_owned());
-                    json!({ "answer": name_of(answer), "first_responder": first })
+                    let webview = Retained::as_ptr(&ctx.webview) as *const AnyObject;
+                    json!({ "answer": name_of(answer, webview), "first_responder": first })
                 })
             }
             "deliver" => {
                 let path = ask["path"].as_str().unwrap_or_default().to_owned();
                 let kind = ask["kind"].as_str().unwrap_or("png").to_owned();
                 let to = ask["to"].as_str().unwrap_or("taker").to_owned();
-                let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                on_main(app, move |ctx| deliver(ctx, bytes, &kind, &to))?
+                let tab = ask["tab"].as_str().map(str::to_owned);
+                let bytes = if kind == "text" {
+                    b"not a photo".to_vec()
+                } else {
+                    std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?
+                };
+                on_main(app, move |ctx| deliver(ctx, bytes, &kind, &to, tab))?
             }
+            "give_up" => on_main(app, |_| {
+                let waiting = KEPT.with(|kept| kept.borrow().waiting.as_ref().map(|w| w.id));
+                let given_up = waiting.is_some_and(|id| finish(id, Outcome::Dismissed));
+                json!({ "given_up": given_up })
+            }),
             "replace_bar" => on_main(app, |ctx| {
                 let ns = NSApplication::sharedApplication(ctx.mtm);
                 let host = KEPT.with(|kept| kept.borrow().host.clone());

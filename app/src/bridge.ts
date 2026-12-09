@@ -73,7 +73,7 @@ async function tauriCore(): Promise<Core> {
     attach: (path, group, folder) => invoke("attach", { path, group, folder: folder ?? null }),
     attachBytes: (name, bytes, group, folder) => invoke("attach_bytes", { name, bytes: Array.from(bytes), group, folder: folder ?? null }),
     cameraDevices: () => invoke("camera_devices"),
-    takePhoto: (at, group, folder, pick) => invoke("take_photo", { x: at.x, y: at.y, group, folder: folder ?? null, pick: pick ?? null }),
+    takePhoto: (at, group, folder, pick, tab) => invoke("take_photo", { x: at.x, y: at.y, group, folder: folder ?? null, pick: pick ?? null, tab: tab ?? null }),
     onPhotos: (handler) => listen("photos", (event) => handler(event.payload as never)),
     addMaterial: (paths, folder) => invoke("add_material", { paths, folder: folder ?? null }),
     addPastedText: (text, folder) => invoke("add_pasted_text", { text, folder: folder ?? null }),
