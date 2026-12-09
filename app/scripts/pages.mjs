@@ -612,6 +612,12 @@ async function modelPick() {
     const older = text.indexOf("Older models");
     run.steps.push({ label: `where Fable 5.2 is listed, ${label}`, fable, older });
     if (fable < 0 || (older >= 0 && fable > older)) problem(`${label}: the list does not show Fable 5.2 with the current models`);
+    const list = await m.op({ op: "boxes", selector: ".session.in-front .model-list" });
+    const rows = await m.op({ op: "boxes", selector: ".session.in-front .model-list .model-row" });
+    const box = list.boxes?.[0];
+    const cut = box ? (rows.boxes ?? []).filter((row) => row.top < Math.max(box.top, 0) - 1 || row.bottom > Math.min(box.bottom, list.view.height) + 1).map((row) => row.text) : ["no list"];
+    run.steps.push({ label: `the model list's rows, ${label}`, list: box, rows: (rows.boxes ?? []).length, cut });
+    if (!box || box.scrolls || cut.length > 0) problem(`${label}: the model list cuts off ${JSON.stringify(cut)}${box?.scrolls ? " and scrolls" : ""}`);
     await shoot(m, stem, what);
   };
   await listShows("in the session on Fable 5.2", "model-in-session", "The model list in a session on Fable 5.2");
@@ -624,6 +630,27 @@ async function modelPick() {
   await step(m, "older models", { op: "click", target: "model-older", by: "drive" });
   await settle(m, 400);
   await shoot(m, "model-next-session-older", "The older models in the session after one on Fable 5.2");
+  await step(m, "close the older models", { op: "key", key: "Escape" });
+  const wide = await m.op({ op: "frame" });
+  await step(m, "a small window", { op: "frame", width: 720, height: 560 });
+  await settle(m, 500);
+  await listShows("at 720 by 560", "model-narrow", "The model list at 720 by 560");
+  await step(m, "close the small list", { op: "key", key: "Escape" });
+  if (wide.ok) await step(m, "the window's size again", { op: "frame", width: wide.frame.width, height: wide.frame.height });
+  await step(m, "the Plan panel", { op: "click", target: "plan-toggle", by: "drive" });
+  await settle(m, 600);
+  await listShows("beside the Plan panel", "model-plan", "The model list in place of the menu, with the Plan panel open");
+  await step(m, "close the list beside the panel", { op: "key", key: "Escape" });
+  await step(m, "a small window with the panel", { op: "frame", width: 720, height: 560 });
+  await settle(m, 500);
+  await listShows("at 720 by 560 with the Plan panel", "model-plan-narrow", "The model list at 720 by 560 with the Plan panel open");
+  await step(m, "close the small list beside the panel", { op: "key", key: "Escape" });
+  if (wide.ok) await step(m, "the window's size again, after the panel", { op: "frame", width: wide.frame.width, height: wide.frame.height });
+  await step(m, "the Plan panel closed", { op: "click", target: "plan-toggle", by: "drive" });
+  await lineLook(m, "Soft field");
+  await settle(m, 600);
+  await listShows("on the soft field", "model-soft", "The model list on the soft field");
+  await step(m, "close the soft list", { op: "key", key: "Escape" });
   await quit(m);
 }
 
@@ -1015,7 +1042,7 @@ try {
   await step(w, "close the ruled new session", { op: "key", key: "w", meta: true });
   await settle(w, 300);
   await step(w, "settings again", { op: "menu_click", path: ["Magnesium", "Settings…"] });
-  await step(w, "your line: soft", { op: "click", target: "Soft field" });
+  await step(w, "your line: bare", { op: "click", target: "Bare line" });
   await settle(w, 300);
 
   await step(w, "home", { op: "click", target: "tab-1", by: "drive" });

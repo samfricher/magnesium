@@ -761,6 +761,14 @@ async function run(op: Op): Promise<Result> {
       if (!was) root.removeAttribute("data-whole");
       return { ok: true, text };
     }
+    case "boxes": {
+      const found = Array.from(document.querySelectorAll<HTMLElement>(String(op.selector ?? "")));
+      const boxes = found.map((el) => {
+        const box = el.getBoundingClientRect();
+        return { top: Math.round(box.top), bottom: Math.round(box.bottom), left: Math.round(box.left), right: Math.round(box.right), scrolls: el.scrollHeight > el.clientHeight + 1, text: (el.textContent ?? "").trim().slice(0, 60) };
+      });
+      return { ok: true, boxes, view: { width: window.innerWidth, height: window.innerHeight } };
+    }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;
       const field = line?.querySelector<HTMLElement & { getValue: (format: string) => string }>("math-field") ?? null;
