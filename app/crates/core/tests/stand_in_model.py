@@ -73,6 +73,12 @@ def helper_run():
     log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
     if role == "planner":
         target = re.search(r"Target: (\S+)", prompt)
+        if "STUCKPLAN" in prompt and target:
+            drills = os.path.join("Study", target.group(1), "drills.md")
+            os.makedirs(os.path.dirname(drills), exist_ok=True)
+            with open(drills, "w", encoding="utf-8") as handle:
+                handle.write("# Drills\n\n1. A first drill.\n")
+            time.sleep(600)
         said = f"Plan built for {target.group(1) if target else 'the test'}. Ask: how many hours a day can you study?"
     elif role == "second":
         packet = json.loads(prompt)

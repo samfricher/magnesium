@@ -1231,6 +1231,45 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
 }
 
 #[test]
+fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
+    let bench = Bench::new(None, &[]);
+    let (delivered, reports) = channel();
+    let delivered = Mutex::new(delivered);
+    let helpers = mg_core::helpers::Helpers {
+        claude: bench.model.clone(),
+        runtime: bench.runtime.clone(),
+        version: "0.2.0".into(),
+        folder: bench.folder.clone(),
+        root: bench.root.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(None, None),
+        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        trace: Arc::new(|_| {}),
+    };
+    let started = Instant::now();
+    helpers.plan_for(
+        "midterm-1",
+        "STUCKPLAN for Monday".into(),
+        Duration::from_secs(4),
+        Arc::new(move |report| {
+            let _ = delivered.lock().unwrap().send(report);
+        }),
+    );
+    let report = reports.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(started.elapsed() >= Duration::from_secs(4));
+    assert!(
+        report.starts_with("<agent-message from=\"magnesium:planner\">\nThe planning run for midterm-1 was stopped at its limit of 4 seconds before it sent a report. What it wrote before it ended stays."),
+        "{report}"
+    );
+    assert!(
+        report.contains("It wrote Study/midterm-1/drills.md.")
+            && !report.contains("drills-key.md")
+            && !report.contains("Nothing was planned"),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_planner_started_after_a_model_change_runs_on_the_model_and_effort_picked_mid_lesson() {
     let bench = Bench::new(None, &[]);
     let (manager, mut events) = bench.manager();
