@@ -205,6 +205,30 @@ class Conversation:
         self.log.close()
 
 
+def once(message: str, env: dict, cwd: Path, model: str, effort: str, system: str, timeout: float = 600) -> dict:
+    command = [program(), "-p", "--output-format", "json", "--model", model, "--effort", effort, "--system-prompt", system,
+               "--tools", "", "--setting-sources", "", "--settings", json.dumps({"disableAllHooks": True}), "--disable-slash-commands",
+               "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": {}}), "--no-session-persistence"]
+    started = time.monotonic()
+    try:
+        out = subprocess.run(command, cwd=cwd, env=env, input=message, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"text": "", "usage": {}, "seconds": float(timeout), "cost_usd": 0.0, "error": "timed out"}
+    seconds = time.monotonic() - started
+    try:
+        value = json.loads(out.stdout)
+    except json.JSONDecodeError:
+        if signed_out(out.stdout + out.stderr):
+            raise SignedOut((out.stdout + out.stderr)[:500])
+        return {"text": "", "usage": {}, "seconds": seconds, "cost_usd": 0.0, "error": f"no JSON: {(out.stdout + out.stderr)[:500]}"}
+    if value.get("is_error") and signed_out(str(value.get("result"))):
+        raise SignedOut(str(value.get("result"))[:500])
+    usage: dict = {}
+    add_usage(usage, value.get("usage") or {})
+    return {"text": str(value.get("result") or ""), "usage": usage, "seconds": seconds, "cost_usd": float(value.get("total_cost_usd") or 0),
+            "error": str(value.get("result") or value.get("subtype")) if value.get("is_error") else None}
+
+
 def ask(prompt: str, env: dict, cwd: Path, model: str, effort: str, schema: dict, timeout: float = 600) -> dict:
     command = [program(), "-p", "--output-format", "json", "--model", model, "--effort", effort, "--tools", "",
                "--setting-sources", "", "--no-session-persistence", "--json-schema", json.dumps(schema)]

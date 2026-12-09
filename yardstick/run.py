@@ -15,6 +15,7 @@ import check_evidence
 import check_history
 import check_plan_build
 import check_scenes
+import check_second_marker
 import check_turn_cost
 import check_use
 from common import default_out, emit
@@ -29,9 +30,10 @@ CHECKS = {
     "use": check_use,
     "earlier": check_earlier,
     "judge-calibration": check_calibration,
+    "second-marker": check_second_marker,
 }
-LIVE = {"scenes", "plan-build", "history", "judge-calibration"}
-NO_RUNTIME = {"judge-calibration"}
+LIVE = {"scenes", "plan-build", "history", "judge-calibration", "second-marker"}
+NO_RUNTIME = {"judge-calibration", "second-marker"}
 ONE_JUDGE = {"plan-build", "history"}
 
 
@@ -39,17 +41,17 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="yardstick/run.py", description="Measure Magnesium with the same checks every phase.")
     p.add_argument("check", choices=sorted(CHECKS))
     p.add_argument("--fixture", type=Path, help="a fixture folder with fixture.json")
-    p.add_argument("--binary", type=Path, help="the magnesium binary to measure (every check but judge-calibration needs it)")
+    p.add_argument("--binary", type=Path, help="the magnesium binary to measure (every check but judge-calibration and second-marker needs it)")
     p.add_argument("--plugin", type=Path, help="the Claude Code plugin folder for live runs (default: the one init installs)")
     p.add_argument("--out", type=Path, default=default_out(), help="where results are written")
     p.add_argument("--work", type=Path, help="where scratch run folders go (default: a runs folder beside --out)")
     p.add_argument("--adapter", default="today", choices=sorted(adapters.ADAPTERS), help="how the checks reach the runtime")
-    p.add_argument("--model", default="claude-sonnet-5-5", help="history: one model or several, comma-separated")
+    p.add_argument("--model", default="claude-sonnet-5-5", help="history and second-marker: one model or several, comma-separated")
     p.add_argument("--effort", default="medium")
     p.add_argument("--mode", default=None, help="turn-cost: transcript or scripted; plan-build: score or live")
     p.add_argument("--transcript", help="turn-cost transcript mode: a lesson .jsonl, instead of the fixture's transcripts")
     p.add_argument("--days", nargs="*", help="turn-cost transcript mode: only these days (YYYY-MM-DD)")
-    p.add_argument("--runs", type=int, default=3, help="scenes: runs per scene")
+    p.add_argument("--runs", type=int, help="scenes: runs per scene (default 3); second-marker: times each case is sent (default 1)")
     p.add_argument("--scene", nargs="*", help="scenes: only these scene ids")
     p.add_argument("--suite", help="scenes: a named set of scenes from scenes.json, run once each (smoke is three scenes for an occasional run on a stronger model)")
     p.add_argument("--parallel", type=int, default=3, help="scenes and history: live runs at a time")
@@ -67,6 +69,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--map-from", help="coverage, and evidence with --adapter turn: a study folder whose .magnesium/map.sqlite a planning run built (evidence also takes the map file itself)")
     p.add_argument("--arms", nargs="*", choices=list(check_history.ARMS), help="history: only these arms")
     p.add_argument("--question", nargs="*", help="history: only these question ids")
+    p.add_argument("--case", nargs="*", help="second-marker: only these case ids")
     p.add_argument("--judge-model", help="the judge: a Claude model id, openai:<model>, gemini:<model> or fixed:<path to canned verdicts>; "
                    "scenes and judge-calibration take several, comma-separated, and a verdict passes only when all pass it "
                    "(default: claude-sonnet-5-5 for history and judge-calibration, --model for scenes and plan-build)")
@@ -88,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("turn-cost --mode is transcript or scripted")
     if args.check == "plan-build" and args.mode not in ("score", "live"):
         raise SystemExit("plan-build --mode is score or live")
+    if args.runs is None:
+        args.runs = 1 if args.check == "second-marker" else 3
     needs_runtime = args.check not in NO_RUNTIME
     if needs_runtime and not args.binary:
         raise SystemExit("--binary is needed")

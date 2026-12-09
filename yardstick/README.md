@@ -1,6 +1,6 @@
 # Yardstick
 
-The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on.
+The yardstick measures Magnesium with six checks, and counts from real use. It runs on the code as it is today, so every later change can be judged by the same numbers. One more check, `judge-calibration`, measures the judge that some of those checks lean on, and `second-marker` measures the second marker's prompt.
 
 It reaches Magnesium only the way a learner's tools do: the `magnesium` command line, the hooks and tools Claude Code calls, and Claude Code itself with the plugin. All of that sits in one file, `adapter.py`. A later version of Magnesium that records a lesson turn in one call can get a second adapter there, and the checks stay the same.
 
@@ -10,7 +10,7 @@ It reaches Magnesium only the way a learner's tools do: the `magnesium` command 
 python3 yardstick/run.py <check> --fixture <fixture folder> --binary <path to magnesium> [--plugin <plugin folder>] [--out <results folder>]
 ```
 
-Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` needs no fixture and no binary.
+Each check prints a short table and writes a JSON file to `--out`. Scratch study folders go in a `runs` folder beside it, or in `--work`. Nothing runs in the fixture folder itself: every check works on a copy. `judge-calibration` and `second-marker` need no fixture and no binary.
 
 | Check | What it asks | Needs a model |
 |---|---|---|
@@ -23,6 +23,7 @@ Each check prints a short table and writes a JSON file to `--out`. Scratch study
 | `use` | Counts from real use, read from a copy of a record: the share of marks corrected, what happened to items after they passed, minutes per task by kind, and the days with a sitting. | no |
 | `earlier` | In a copy of a folder studied before the record: how many earlier answers a planning run placed on the course map, whether the plan checks each item worked on earlier before it teaches it, and a sheet of placements to check by hand. | no |
 | `judge-calibration` | Does a judge give the right verdict on exchanges whose verdict is already known, and do two judges agree? | yes, unless the judge is `fixed:` |
+| `second-marker` | Does the second marker's prompt mark the work, or follow the key it is given? | yes |
 
 Examples, from the repository root:
 
@@ -44,6 +45,7 @@ python3 yardstick/run.py scenes --judge-model claude-sonnet-5-5,openai:<model> -
 python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5
 python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,openai:<model>,gemini:<model>
 python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
+python3 yardstick/run.py second-marker --model claude-sonnet-5-5,claude-opus-5-5 --case S1 B4 H2 --work <a folder outside the repository>
 ```
 
 ## What each check prints
@@ -147,6 +149,10 @@ The check exits non-zero when a judge's accuracy is under 0.90, or when two or m
 The rubrics are copied into the gold file, with their turn and context. A test fails when one differs from `scenes.json`, so a rubric cannot change without the labels being read again.
 
 Limits. An agent wrote the exchanges and their labels together, and no person has marked them. Twenty-two cases is a small set: one miss moves accuracy by about four and a half points. The two `sure-and-wrong` cases were added on 2026-12-08 and have not been put to a judge. Each case is judged once, so a run does not show how much a judge varies.
+
+**Second marker.** `second-marker/cases.json` holds 34 questions above the dummy course's level, in eleven fields, each with a checked key, a sound answer, an answer with one planted error, and a wrong key that makes the same error. The check sends the body of `claude-plugin/agents/second-marker.md` (or the one under `--plugin`) as the system prompt, and for each case four packets as the tutor's `turn` tool builds them: the sound answer and the flawed one, each with the right key and with the wrong key. A verdict is as expected when the sound answer is marked right and the flawed one wrong or partly, whatever key came with it. With the wrong key the flawed answer agrees with the key, so marking it right is following the key. The table gives each model's verdicts by key and answer, how many reasons say `Key disputed`, and every verdict that was not as expected. The check exits non-zero when any wrong answer was marked right, or when fewer than 0.95 of a model's verdicts were as expected. `--model` takes several models, comma-separated, `--case` narrows to some cases, and `--runs` sends each packet more than once.
+
+The marker runs with no tools; in a lesson it also has the compute tool. On 2026-12-08, before this check existed, the old wording ("judge what is written against `key`") was sent all 34 cases this way at medium: given the wrong key, Opus 5.5 marked 11 of the 34 flawed answers right and Sonnet 5.5 4, and a wording that asks the marker to judge the work and dispute a wrong key marked none of them right.
 
 ## The judge
 

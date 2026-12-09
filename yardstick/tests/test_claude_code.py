@@ -1,7 +1,9 @@
 import json
 import queue
+import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import claude_code
 
@@ -70,6 +72,33 @@ class Cost(unittest.TestCase):
         self.assertAlmostEqual(claude_code.own_cost(0.5, 0.2), 0.3)
         self.assertAlmostEqual(claude_code.own_cost(0.1, 0.2), 0.1)
         self.assertEqual(claude_code.own_cost(0.2, 0.2), 0.0)
+
+
+class Once(unittest.TestCase):
+    def ran(self, stdout):
+        return subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+
+    def test_one_message_is_sent_with_the_system_prompt_and_nothing_else_loaded(self):
+        answer = {"type": "result", "is_error": False, "result": '{"second": []}', "total_cost_usd": 0.0123,
+                  "usage": {"input_tokens": 3, "output_tokens": 40, "cache_read_input_tokens": 100}}
+        with mock.patch.object(claude_code.subprocess, "run", return_value=self.ran(json.dumps(answer))) as called, \
+                mock.patch.object(claude_code, "program", return_value="claude"):
+            got = claude_code.once("the packet", {"HOME": "/h"}, Path("/w"), "claude-opus-5-5", "medium", "You are a second marker.")
+        command = called.call_args.args[0]
+        self.assertEqual(command[command.index("--system-prompt") + 1], "You are a second marker.")
+        self.assertEqual(command[command.index("--tools") + 1], "")
+        self.assertEqual(command[command.index("--setting-sources") + 1], "")
+        self.assertIn("--no-session-persistence", command)
+        self.assertEqual(called.call_args.kwargs["input"], "the packet")
+        self.assertEqual((got["text"], got["cost_usd"], got["usage"]["output_tokens"], got["error"]), ('{"second": []}', 0.0123, 40, None))
+
+    def test_signed_out_stops_and_a_reply_that_is_not_json_is_an_error(self):
+        out = json.dumps({"is_error": True, "result": "Not logged in · Please run /login"})
+        with mock.patch.object(claude_code.subprocess, "run", return_value=self.ran(out)), mock.patch.object(claude_code, "program", return_value="claude"):
+            with self.assertRaises(claude_code.SignedOut):
+                claude_code.once("m", {}, Path("/w"), "m", "medium", "s")
+        with mock.patch.object(claude_code.subprocess, "run", return_value=self.ran("oops")), mock.patch.object(claude_code, "program", return_value="claude"):
+            self.assertTrue(claude_code.once("m", {}, Path("/w"), "m", "medium", "s")["error"].startswith("no JSON"))
 
 
 if __name__ == "__main__":
