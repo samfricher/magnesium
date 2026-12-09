@@ -334,9 +334,28 @@ async function resume() {
   metric(g, "main → long lesson's last reply in a frame", raw.map((r) => r.lesson_drawn_ms), "ms", `saved window state with the 150-reply lesson in front; boot_watch until ${JSON.stringify(PAGE.longDrawn)} visible and in view`);
   metric(g, "spawn → long lesson's last reply in a frame", raw.map((r) => (r.lesson_drawn_ms === null ? null : r.lesson_drawn_ms + r.spawn_to_main_ms)), "ms", "plus spawn → main");
   metric(g, "main → ready() + paint", raw.map((r) => r.ready_startup_ms), "ms", "harness perf startup_ms");
-  metric(g, "main → DOM quiet", raw.map((r) => r.lesson_quiet_ms), "ms", "last mutation before 500 ms without one (includes the harness's first-input measurement if it lands first)");
-  metric(g, "longest frame gap during launch", raw.map((r) => r.boot_gaps.max), "ms", "rAF gaps from the boot watch start to DOM quiet");
+  metric(g, "main → DOM quiet, with 60 keystrokes typed", raw.map((r) => r.lesson_quiet_ms), "ms", "last mutation before 500 ms without one; perf mode types 60 keystrokes into the line once it appears, two frames each, so this tracks the frame rate (see the next group)");
+  metric(g, "longest frame gap during launch, with 60 keystrokes typed", raw.map((r) => r.boot_gaps.max), "ms", "rAF gaps from the boot watch start to DOM quiet");
   metric(g, "IPC calls before the lesson was drawn", raw.map((r) => r.ipc_calls.length), "calls", "ipc log");
+  const quiet = [];
+  for (let i = 0; i < RUNS; i++) {
+    const w = await start("resume-untouched", home, { pre: [{ op: "boot_watch", until: PAGE.longDrawn, ms: 30_000, quiet_ms: 500 }] });
+    const boot = await must(w, "boot_take", { op: "boot_take" });
+    const started = boot.started_ms;
+    quiet.push({
+      lesson_drawn_ms: boot.drawn_at === null ? null : boot.drawn_at - started,
+      lesson_quiet_ms: boot.quiet_at === null ? null : boot.quiet_at - started,
+      boot_gaps: frameStats(boot.gaps),
+    });
+    await quit(w);
+    say(`resume untouched ${i + 1}: DOM quiet ${round(quiet[i].lesson_quiet_ms)} ms after main`);
+  }
+  result.raw.resume_untouched = quiet;
+  const u = "Warm resume, nothing typed";
+  metric(u, "main → long lesson's last reply in a frame", quiet.map((r) => r.lesson_drawn_ms), "ms", "as above, without the harness's perf mode, so no first-input measurement types into the line");
+  metric(u, "main → DOM quiet", quiet.map((r) => r.lesson_quiet_ms), "ms", "last mutation before 500 ms without one; only the window's own work");
+  metric(u, "longest frame gap during launch", quiet.map((r) => r.boot_gaps.max), "ms", "rAF gaps from the boot watch start to DOM quiet");
+  metric(u, "frames over 25 ms during launch", quiet.map((r) => r.boot_gaps.over_16_7), "frames", "rAF gaps over 25 ms");
 }
 
 function chain(calls, from, to) {
