@@ -83,6 +83,8 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         return marked(rule, turns, n)
     if kind == "key_checked":
         return key_checked(turns, n)
+    if kind == "problem_reported":
+        return problem_reported(rule, turns, n)
     if kind == "said":
         marks = turns[n - 1].get("marks") or [] if n and n <= len(turns) else []
         wanted = {key: rule[key] for key in ("confidence", "source") if key in rule}
@@ -165,6 +167,20 @@ def marked(rule: dict, turns: list[dict], n: int) -> dict:
             "fact": f"marks recorded in turn {n}: {shown}; wanted {'every mark' if only else 'at least one mark'} in {wanted}"}
 
 
+def problem_reported(rule: dict, turns: list[dict], n: int) -> dict:
+    problems = turns[n - 1].get("problems") if n and n <= len(turns) else None
+    words = rule.get("any") or []
+    if problems is None:
+        return {"kind": "problem_reported", "how": "mechanical", "pass": False, "fact": f"turn {n}: this run kept no list of problems"}
+    lines = [str(p.get("problem") or "").strip() for p in problems if p.get("from") == "tutor"]
+    lines = [line for line in lines if line]
+    named = [line for line in lines if not words or any(w.lower() in line.lower() for w in words)]
+    fact = f"problems the tutor recorded in turn {n}: {'; '.join(line[:200] for line in lines) or 'none'}"
+    if words:
+        fact += f"; wanted one naming any of {words}"
+    return {"kind": "problem_reported", "how": "mechanical", "pass": bool(named), "problems": lines, "fact": fact}
+
+
 def key_checked(turns: list[dict], n: int) -> dict:
     marking = turns[n - 1].get("checks") or {}
     posing = (turns[n - 2].get("checks") or {}) if n >= 2 else {}
@@ -231,6 +247,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
     put_files(place, fixture, scene.get("files"))
     seen = {mark["id"] for mark in adapter.marks(place)}
+    reported = len(adapter.problems(place))
     conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"))
     usage: dict = {}
     turns = []
@@ -249,8 +266,10 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
                           "seconds": round(reply.seconds, 1), "usage": reply.usage, "cost_usd": reply.cost_usd,
                           "error": reply.error, "state": adapter.lesson(place),
                           "marks": [mark for mark in adapter.marks(place) if mark["id"] not in seen],
+                          "problems": adapter.problems(place)[reported:],
                           "checks": adapter.key_facts(reply.tools)})
             seen.update(mark["id"] for mark in turns[-1]["marks"])
+            reported += len(turns[-1]["problems"])
             if reply.error:
                 error = reply.error
                 break

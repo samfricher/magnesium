@@ -575,6 +575,20 @@ class Today:
         return [{"id": a.get("attempt_id"), "item": a.get("item") or a.get("label"), "mark": a.get("mark"), "help": a.get("help"),
                  "error": a.get("error"), "confidence": a.get("confidence"), "source": a.get("source")} for a in self.attempts(place)]
 
+    def problems(self, place: Place) -> list[dict]:
+        path = place.folder / ".magnesium" / "problems.jsonl"
+        if not path.is_file():
+            return []
+        found = []
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                value = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(value, dict):
+                found.append(value)
+        return found
+
     def posed_check(self, reply: str, state: dict | None = None) -> bool:
         return re.search(r"quick check \d+(?!\d)", reply.lower()) is not None
 
