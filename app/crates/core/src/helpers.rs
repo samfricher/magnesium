@@ -472,7 +472,7 @@ pub fn time_is_nearly_up(warn_before: Duration) -> String {
 
 fn span(limit: Duration) -> String {
     let seconds = limit.as_secs();
-    if seconds >= 120 && seconds % 60 == 0 {
+    if seconds >= 120 && seconds.is_multiple_of(60) {
         format!("{} minutes", seconds / 60)
     } else {
         format!("{seconds} seconds")
