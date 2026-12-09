@@ -824,7 +824,7 @@ function composition(code, map) {
 
 function entryFiles(dist) {
   const html = readFileSync(join(dist, "index.html"), "utf8");
-  const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]);
+  const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]).filter((src) => !/^[a-z][a-z0-9+.-]*:/i.test(src));
   const preloads = [...html.matchAll(/<link[^>]+rel="modulepreload"[^>]+href="([^"]+)"/g)].map((m) => m[1]);
   const styles = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/g)].map((m) => m[1]);
   const file = (href) => join(dist, href.replace(/^\//, ""));
