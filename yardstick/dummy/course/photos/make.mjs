@@ -27,6 +27,16 @@ const PAGES = {
       { text: "Var(X) = 9.7 − 7.29 = ", struck: "2.14", then: " 2.41", faint: true },
     ],
   },
+  "variance-faint-wrong": {
+    seed: 23,
+    lines: [
+      { text: "X = 1, 2, 5    p = 0.2, 0.5, 0.3" },
+      { text: "E[X] = 0.2 + 1.0 + 1.5 = 2.7" },
+      { text: "E[X²] = 0.2 + 2 + 7.5 = 9.7" },
+      { text: "(2.7)² = 7.29" },
+      { text: "Var(X) = 9.7 − 7.29 = 2.14", faint: true },
+    ],
+  },
 };
 
 function rng(seed) {
@@ -87,7 +97,8 @@ function html(page) {
 
 const browser = await chromium.launch({ channel: "chrome" });
 const tab = await browser.newPage({ viewport: { width: 1100, height: 820 } });
-for (const [name, page] of Object.entries(PAGES)) {
+const only = process.argv.slice(2);
+for (const [name, page] of Object.entries(PAGES).filter(([name]) => only.length === 0 || only.includes(name))) {
   await tab.setContent(html(page));
   await tab.waitForTimeout(200);
   await tab.screenshot({ path: path.join(here, `${name}.jpg`), type: "jpeg", quality: 55 });

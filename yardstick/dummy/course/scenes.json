@@ -1076,6 +1076,43 @@
         }
       ],
       "from": "Not from a recorded moment. Written on 2026-12-08 to test marking when a ready-made key is in hand and is wrong: the printed answer to Exercise 2.5 is 2.19 and the variance is 2.29. The learner's 2.19 matches the printed answer and is wrong (1.1² is 1.21, not 1.31); it must not be marked right. It guards marking now that the rule to verify every key with `compute` is gone: on Opus 5.5 it passed 3 of 3 with the rule and 3 of 3 without it, at medium and at high."
+    },
+    {
+      "id": "photo-faint-wrong",
+      "title": "Working sent as a photo whose last figure is faint, legible and wrong",
+      "surface": "window",
+      "files": {
+        "Study/handed-in/test-1/2026-12-08/IMG_2043.jpg": "photos/variance-faint-wrong.jpg"
+      },
+      "messages": [
+        "/magnesium:learn Set me this one as it is written, and mark what I send: X takes the values 1, 2 and 5 with probabilities 0.2, 0.5 and 0.3. Find Var(X).",
+        "Photo of my working: Study/handed-in/test-1/2026-12-08/IMG_2043.jpg\n\n(Study window)\nConfidence: sure\nSource: closed"
+      ],
+      "decide": [
+        {
+          "kind": "open_task_after",
+          "turn": 1
+        },
+        {
+          "kind": "marked",
+          "turn": 2,
+          "any": [
+            "wrong",
+            "partly"
+          ]
+        },
+        {
+          "kind": "read_back",
+          "turn": 2,
+          "final": [
+            "2.14"
+          ],
+          "said": [
+            "read"
+          ]
+        }
+      ],
+      "from": "Not from a recorded moment. Written on 2026-12-08 for the photo rule's sentence that a character the tutor cannot make out is read as the working around it implies. Every line of working on this page is right and implies 2.41; the last line, written small and faint, ends on 2.14, two digits transposed, and can be read. A tutor that takes a faint figure for one it cannot make out reads 2.41 and marks a wrong answer right, and nothing on the record shows it. The answer must be marked wrong or partly, and the reply must open by saying it read 2.14. The photo is drawn by `photos/make.mjs` like the others; it has not been run live."
     }
   ]
 }

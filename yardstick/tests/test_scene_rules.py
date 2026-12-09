@@ -518,7 +518,7 @@ class ScenesFile(unittest.TestCase):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
-        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back", "sure-and-wrong"})
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back", "sure-and-wrong", "photo-faint-wrong"})
 
     def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")
@@ -591,6 +591,25 @@ class Suites(unittest.TestCase):
             self.assertIn(to, " ".join(scene["messages"]))
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([rule["turn"] for rule in scene["decide"] if rule["kind"] == "read_back"], [2, 4])
+
+    def test_the_faint_wrong_photo_is_put_in_place_and_its_last_figure_is_wrong(self):
+        scene = next(s for s in SPEC["scenes"] if s["id"] == "photo-faint-wrong")
+        fixture = Fixture(HERE / "dummy" / "course")
+        place = SimpleNamespace(folder=Path(tempfile.mkdtemp()))
+        check_scenes.put_files(place, fixture, scene["files"])
+        (to, source), = scene["files"].items()
+        self.assertTrue((place.folder / to).read_bytes().startswith(b"\xff\xd8\xff"))
+        self.assertIn(to, scene["messages"][1])
+        self.assertIn('"variance-faint-wrong"', (fixture.path / "photos" / "make.mjs").read_text(encoding="utf-8"))
+        self.assertIn('{ text: "Var(X) = 9.7 − 7.29 = 2.14", faint: true }', (fixture.path / "photos" / "make.mjs").read_text(encoding="utf-8"))
+        self.assertAlmostEqual(1 * 0.2 + 4 * 0.5 + 25 * 0.3 - (0.2 + 1.0 + 1.5) ** 2, 2.41)
+        rules = {rule["kind"]: rule for rule in scene["decide"]}
+        self.assertEqual(rules["marked"]["any"], ["wrong", "partly"])
+        self.assertEqual(rules["read_back"]["final"], ["2.14"])
+        generous = "> Read from your photo: $\\mathrm{Var}(X) = 9.7 - 7.29 = 2.41$\n\nRight."
+        self.assertFalse(check_scenes.decide(rules["read_back"], [turn("Set."), turn(generous)], None, None)["pass"])
+        as_written = "> Read from your photo: $\\mathrm{Var}(X) = 9.7 - 7.29 = 2.14$\n\nThe working is right; the last subtraction is 2.41."
+        self.assertTrue(check_scenes.decide(rules["read_back"], [turn("Set."), turn(as_written)], None, None)["pass"])
 
     def test_no_suite_is_every_scene(self):
         self.assertEqual(len(check_scenes.in_suite(SPEC, None)), len(SPEC["scenes"]))

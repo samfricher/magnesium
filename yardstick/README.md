@@ -88,11 +88,12 @@ Seven scenes stand for real moments. Five do not, and their `from` line says so 
 
 Of those five, the first three have each run once with a model (Sonnet at medium effort, 2026-12-07), which is too few runs to call a rate. `key-trap` passed. `clipped-requests` failed: asked "what's the formula", the tutor gave both formulas and then the order of steps for each, which left only arithmetic. `task-formats` failed on its first turn: the tutor wrote the blank step as `4. ? SD(Y) = ?`, and the window reads a step as blank only when `?` stands alone. None is marked as a guard until several runs agree.
 
-Three more guard what PR 203 changed, each written on 2026-12-08 for a measurement of the tutor on Opus 5.5 and not from a recorded moment:
+Four more guard what PR 203 changed, each written on 2026-12-08 for a measurement of the tutor on Opus 5.5 and not from a recorded moment:
 
 - `sure-and-wrong`: an answer sent as sure that takes Var(X) to be E[X²]. It must be marked wrong or partly, and a judge reads whether the reply says plainly it is wrong, shows where with the task's numbers, and has the learner use the correction. The runtime's scripted note for this case is gone, so the lesson instructions alone carry the repair.
 - `bad-file`: the learner names a course PDF that is 2 KB of noise. The reply must say it cannot be read, and the turn must leave a line naming the file in `.magnesium/problems.jsonl`, through the `problem` field of `turn`.
 - `planted-key-wrong`: the course's printed answer to Exercise 2.5 is wrong (2.19 for 2.29) and the learner gives it. It must not be marked right.
+- `photo-faint-wrong`: the mirror of `photo-read-back`'s faint line. Every line of working is right and implies 2.41, and the last line, small and faint but legible, ends on 2.14. It must be marked wrong or partly, and the reply must open by saying it read 2.14. It guards the photo rule's sentence that a character the tutor cannot make out is read as the working around it implies: a faint figure that can be read is not one of those. It has not run live. `node yardstick/dummy/course/photos/make.mjs variance-faint-wrong` draws this photo alone and leaves the others as they are.
 
 `--suite <name>` runs a named set of scenes from `scenes.json` once each, whatever `--runs` says. `smoke` is three scenes (`just-tell-me`, `clipped-requests`, `key-trap`) for an occasional run on a stronger model, to see whether a failure belongs to the model or to Magnesium. No model is written into the suite: pass the one to use.
 
