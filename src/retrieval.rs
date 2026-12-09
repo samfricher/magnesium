@@ -110,33 +110,52 @@ pub(crate) fn prepare_explicit_source(
     interest: FactsInterest,
     cancellation: &OperationCancellation,
 ) -> Result<manifest::status::SelectedSourceSnapshot, ManifestError> {
+    prepare_explicit_source_within(
+        root,
+        relative,
+        interest,
+        CoordinatorBudget::default(),
+        cancellation,
+    )
+}
+
+pub(crate) fn prepare_explicit_source_within(
+    root: &Path,
+    relative: &Path,
+    interest: FactsInterest,
+    budget: CoordinatorBudget,
+    cancellation: &OperationCancellation,
+) -> Result<manifest::status::SelectedSourceSnapshot, ManifestError> {
     cancellation.check()?;
     #[cfg(test)]
     crate::request::test_checkpoint("explicit_source_before_prepare");
     cancellation.check()?;
     let index = crate::workspace::source_index_path(root);
-    let (preparation, published) =
-        match coordinator::prepare_explicit_source_query(root, &index, relative, cancellation) {
-            Ok(prepared) => (
-                match prepared.reconciliation {
-                    coordinator::ReconciliationOutcome::Reconciled => {
-                        PreparationDisposition::Complete
-                    }
-                    coordinator::ReconciliationOutcome::DeferredBudget => {
-                        PreparationDisposition::DeferredBudget
-                    }
-                    coordinator::ReconciliationOutcome::DeferredConcurrentUpdate => {
-                        PreparationDisposition::DeferredConcurrentUpdate
-                    }
-                },
-                None,
-            ),
-            Err(ManifestError::PdfContentPublished(failure)) => {
-                (PreparationDisposition::PdfContentFailure, Some(failure))
-            }
-            Err(ManifestError::SourceFailurePublished(error)) => return Err(*error),
-            Err(error) => return Err(error),
-        };
+    let (preparation, published) = match coordinator::prepare_explicit_source_query(
+        root,
+        &index,
+        relative,
+        budget,
+        cancellation,
+    ) {
+        Ok(prepared) => (
+            match prepared.reconciliation {
+                coordinator::ReconciliationOutcome::Reconciled => PreparationDisposition::Complete,
+                coordinator::ReconciliationOutcome::DeferredBudget => {
+                    PreparationDisposition::DeferredBudget
+                }
+                coordinator::ReconciliationOutcome::DeferredConcurrentUpdate => {
+                    PreparationDisposition::DeferredConcurrentUpdate
+                }
+            },
+            None,
+        ),
+        Err(ManifestError::PdfContentPublished(failure)) => {
+            (PreparationDisposition::PdfContentFailure, Some(failure))
+        }
+        Err(ManifestError::SourceFailurePublished(error)) => return Err(*error),
+        Err(error) => return Err(error),
+    };
     cancellation.check()?;
     manifest::status::read_selected_facts(
         &index,

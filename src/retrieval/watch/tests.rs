@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use notify::event::ModifyKind;
@@ -11,10 +11,21 @@ use pdf_extract::{Document, Object, Stream, content::Content, content::Operation
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use super::{Applied, Job, Observed, Route, Shared, State, covers, route, start, stop, wait_for};
+use super::{
+    Applied, Job, Observed, Route, Shared, State, Watching, hook_applies, route, start, stop,
+    wait_for, watching,
+};
+use crate::request::enter_request_cancellation;
+use crate::retrieval::{
+    FactsInterest, ManifestError, OperationCancellation, PreparationDisposition,
+};
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 const PATIENCE: Duration = Duration::from_secs(120);
+
+fn covers(workspace_root: &Path, patience: Duration) -> bool {
+    watching(workspace_root, patience) == Watching::CaughtUp
+}
 
 struct Folder {
     root: PathBuf,
@@ -96,13 +107,15 @@ impl Folder {
     }
 
     fn applied(&self, after: usize, relative: &str) -> Applied {
-        wait_for(&self.root, PATIENCE, |observed: &Observed| {
-            observed.applied[after.min(observed.applied.len())..]
-                .iter()
-                .find(|batch| batch.paths.iter().any(|path| path == Path::new(relative)))
-                .cloned()
-        })
-        .unwrap_or_else(|| panic!("the watcher applies the change to {relative}"))
+        applied_in(&self.root, after, relative)
+    }
+
+    fn waiting_outside(&self, relative: &str, contents: &str) -> (PathBuf, PathBuf) {
+        let outside = self
+            .outside
+            .join(Path::new(relative).file_name().expect("file name"));
+        fs::write(&outside, contents).expect("write file outside the folder");
+        (outside, self.root.join(relative))
     }
 
     fn search(&self, query: &str) -> Value {
@@ -162,6 +175,16 @@ impl Folder {
             )
             .expect("read manifest id")
     }
+}
+
+fn applied_in(root: &Path, after: usize, relative: &str) -> Applied {
+    wait_for(root, PATIENCE, |observed: &Observed| {
+        observed.applied[after.min(observed.applied.len())..]
+            .iter()
+            .find(|batch| batch.paths.iter().any(|path| path == Path::new(relative)))
+            .cloned()
+    })
+    .unwrap_or_else(|| panic!("the watcher applies the change to {relative}"))
 }
 
 impl Drop for Folder {
@@ -263,8 +286,9 @@ fn a_search_waits_for_a_change_the_watcher_is_holding_and_does_not_wait_out_the_
         state.first = Some(far);
         state.last = Some(far);
     });
-    assert!(
-        !shared.settled(Duration::ZERO),
+    assert_eq!(
+        shared.settled(Duration::ZERO),
+        Watching::Behind,
         "with no patience a waiting change is not covered"
     );
 
@@ -280,8 +304,9 @@ fn a_search_waits_for_a_change_the_watcher_is_holding_and_does_not_wait_out_the_
             (batch.len(), waited)
         })
     };
-    assert!(
+    assert_eq!(
         shared.settled(PATIENCE),
+        Watching::CaughtUp,
         "the search goes on once the edit is read"
     );
     let (read, waited) = worker.join().unwrap();
@@ -389,6 +414,154 @@ fn created_edited_renamed_and_deleted_files_reach_search_without_another_scan() 
         scanned.0 + 1,
         "without a watcher a search walks the folder as it did before"
     );
+}
+
+fn once_at(
+    checkpoint: &'static str,
+    then: impl Fn() + Send + Sync + 'static,
+) -> Arc<dyn Fn(&'static str) + Send + Sync> {
+    let reached = AtomicBool::new(false);
+    Arc::new(move |name| {
+        if name == checkpoint && !reached.swap(true, Ordering::SeqCst) {
+            then();
+        }
+    })
+}
+
+fn watcher_publishes_after_the_open_has_read(
+    folder: &Folder,
+    reading: Option<mpsc::Sender<()>>,
+) -> mpsc::Sender<()> {
+    let (read, read_by_open) = mpsc::channel();
+    let read_by_open = Mutex::new(read_by_open);
+    hook_applies(
+        &folder.root,
+        once_at("source_publication_before_lock", move || {
+            if let Some(reading) = &reading {
+                reading.send(()).expect("the test waits for the watcher");
+            }
+            read_by_open
+                .lock()
+                .expect("open's signal")
+                .recv_timeout(PATIENCE)
+                .expect("the open reads the same file before the watcher publishes it");
+        }),
+    );
+    read
+}
+
+fn open_losing_to_the_watcher(
+    folder: &Folder,
+    before: usize,
+    relative: &'static str,
+    read: mpsc::Sender<()>,
+    budget: Duration,
+) {
+    let root = folder.root.clone();
+    let token = OperationCancellation::none().with_test_hook(once_at(
+        "source_publication_before_lock",
+        move || {
+            read.send(()).expect("the watcher waits for the open");
+            applied_in(&root, before, relative);
+        },
+    ));
+    let scope = enter_request_cancellation(&token);
+    let opened = crate::retrieval::prepare_explicit_source_within(
+        &folder.root,
+        Path::new(relative),
+        FactsInterest::IdentityOnly,
+        crate::retrieval::CoordinatorBudget {
+            max_duration: budget,
+            ..crate::retrieval::CoordinatorBudget::default()
+        },
+        &token,
+    );
+    drop(scope);
+    let opened = match opened {
+        Err(ManifestError::SourceSuperseded) => {
+            panic!("the open failed because the watcher published {relative} first")
+        }
+        opened => opened.expect("open one named source"),
+    };
+    assert!(matches!(
+        opened.preparation,
+        PreparationDisposition::Complete
+    ));
+    let row = opened.row.expect("the named source has a row");
+    let current = crate::retrieval::manifest_test_facts::read_manifest_row(
+        &folder.index(),
+        Path::new(relative),
+    )
+    .expect("read the current row")
+    .expect("the named source is in the index");
+    assert_eq!(
+        (row.index_status.as_str(), row.present, row.source_revision),
+        ("indexed", true, current.source_revision),
+        "the open reports what the watcher published"
+    );
+}
+
+#[test]
+fn a_named_file_the_watcher_publishes_first_opens_with_what_the_watcher_published() {
+    let folder = Folder::new("named-after");
+    folder.write("week1/notes.md", "# Week 1\n\nconsistency of estimators\n");
+    folder.watch();
+    let scanned = folder.scan_position();
+    let before = folder.batches();
+    let read = watcher_publishes_after_the_open_has_read(&folder, None);
+    let (outside, inside) = folder.waiting_outside(
+        "week1/unread.md",
+        "# Unread\n\nopened before it is searched\n",
+    );
+    let arrived = AtomicBool::new(false);
+    let _arrives = super::super::coordinator::install_cursor_load_hook(
+        &folder.index(),
+        Arc::new(move |_, _, _| {
+            if !arrived.swap(true, Ordering::SeqCst) {
+                fs::rename(&outside, &inside).expect("the file arrives");
+            }
+        }),
+    );
+
+    open_losing_to_the_watcher(&folder, before, "week1/unread.md", read, PATIENCE);
+
+    assert_eq!(folder.found("unread"), ["week1/unread.md"]);
+    assert_eq!(folder.scan_position(), scanned);
+}
+
+#[test]
+fn a_named_file_opened_while_the_watcher_is_still_reading_it_opens_without_a_folder_scan() {
+    let folder = Folder::new("named-during");
+    folder.write("week1/notes.md", "# Week 1\n\nconsistency of estimators\n");
+    folder.watch();
+    let scanned = folder.scan_position();
+    let before = folder.batches();
+    let (reading, watcher_reading) = mpsc::channel();
+    let read = watcher_publishes_after_the_open_has_read(&folder, Some(reading));
+    let (outside, inside) = folder.waiting_outside(
+        "week1/unread.md",
+        "# Unread\n\nopened before it is searched\n",
+    );
+    fs::rename(&outside, &inside).expect("the file arrives");
+    watcher_reading
+        .recv_timeout(PATIENCE)
+        .expect("the watcher reads the new file");
+
+    open_losing_to_the_watcher(
+        &folder,
+        before,
+        "week1/unread.md",
+        read,
+        Duration::from_secs(4),
+    );
+
+    assert_eq!(folder.found("unread"), ["week1/unread.md"]);
+    assert_eq!(
+        folder.scan_position(),
+        scanned,
+        "an open the watcher was too busy to answer started no walk of the folder"
+    );
+    assert_eq!(folder.search("consistency")["coverage"], "complete");
 }
 
 #[cfg(unix)]

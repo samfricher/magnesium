@@ -2782,6 +2782,79 @@ fn exact_missing_known_source_is_deleted_and_unknown_absence_creates_no_row() {
 }
 
 #[test]
+fn an_exact_read_overtaken_by_a_newer_unread_version_reports_the_update_still_coming() {
+    use std::sync::atomic::AtomicBool;
+    let fixture = Fixture::new("exact-overtaken");
+    fixture.write("selected.md", b"first version\n");
+    let first = exact_snapshot(&fixture, "selected.md").row.unwrap();
+    fixture.write("selected.md", b"second version, read by the open\n");
+    let (root, index) = (fixture.root.clone(), fixture.index());
+    let wrote = Arc::new(AtomicBool::new(false));
+    let wrote_hook = Arc::clone(&wrote);
+    let token = OperationCancellation::none().with_test_hook(Arc::new(move |checkpoint| {
+        if checkpoint == "source_publication_before_lock"
+            && !wrote_hook.swap(true, Ordering::SeqCst)
+        {
+            let (root, index) = (root.clone(), index.clone());
+            std::thread::spawn(move || {
+                fs::write(
+                    root.join("selected.md"),
+                    b"third version, written while the second was read\n",
+                )
+                .unwrap();
+                coordinate_source_query_with_allowlist(
+                    &root,
+                    &index,
+                    Path::new(""),
+                    &[],
+                    CoordinatorBudget {
+                        max_on_demand: 0,
+                        ..budget(8)
+                    },
+                    Some(&BTreeSet::from([PathBuf::from("selected.md")])),
+                )
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+    }));
+    let scope = enter_request_cancellation(&token);
+    let result = crate::retrieval::prepare_explicit_source_within(
+        &fixture.root,
+        Path::new("selected.md"),
+        crate::retrieval::FactsInterest::IdentityOnly,
+        CoordinatorBudget {
+            max_duration: Duration::from_secs(30),
+            ..CoordinatorBudget::default()
+        },
+        &token,
+    );
+    drop(scope);
+    assert!(wrote.load(Ordering::SeqCst));
+    let snapshot = result.expect("an overtaken read is not an error");
+    assert!(matches!(
+        snapshot.preparation,
+        crate::retrieval::PreparationDisposition::DeferredConcurrentUpdate
+    ));
+    let row = snapshot.row.unwrap();
+    assert_eq!(row.manifest_id, first.manifest_id);
+    assert_eq!(row.index_status, "pending");
+    assert_eq!(
+        row.content_sha256.as_deref(),
+        Some(
+            super::super::manifest::sha256_hex(
+                b"third version, written while the second was read\n"
+            )
+            .as_str()
+        )
+    );
+    let settled = exact_snapshot(&fixture, "selected.md").row.unwrap();
+    assert_eq!(settled.index_status, "indexed");
+    assert_eq!(settled.content_sha256, row.content_sha256);
+}
+
+#[test]
 fn exact_absence_reappearing_at_precommit_rolls_back_the_tombstone() {
     use std::sync::atomic::AtomicBool;
     let fixture = Fixture::new("exact-reappearance");
