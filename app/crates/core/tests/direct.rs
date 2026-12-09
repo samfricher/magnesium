@@ -1202,7 +1202,9 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
     assert_eq!(helpers[0]["role"], "planner");
     let prompt = helpers[0]["prompt"].as_str().unwrap();
     assert!(
-        prompt.starts_with("Target: midterm-1\n\nMidterm 1 on Monday"),
+        prompt.starts_with(
+            "Target: midterm-1\n\nTime: the window stops this run 60 minutes after it starts"
+        ) && prompt.ends_with("\n\nMidterm 1 on Monday, 50 minutes, no aids. Hours: none given."),
         "{prompt}"
     );
     let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
