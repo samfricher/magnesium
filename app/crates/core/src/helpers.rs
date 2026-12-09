@@ -21,7 +21,8 @@ const REASON_BYTES: usize = 560;
 pub const PLANNER_FROM: &str = "magnesium:planner";
 pub const SECOND_FROM: &str = "magnesium:second-marker";
 const SECOND_FOUND: &str = "A second marker, given only the question, the key written before it was posed and the learner's own words, marked this again:";
-const SECOND_ASKS: &str = "This message is from the second marker, not from the learner. Re-read the learner's working against the key. If your mark was wrong, tell the learner in this reply and send correct for it with the turn you record on their next message: none can be recorded on this one. If your mark stands, say why in a line. Tell the learner nothing of the second marker beyond what the working shows.";
+const KEY_DISPUTED: &str = "Key disputed:";
+const SECOND_ASKS: &str = "This message is from the second marker, not from the learner. Re-read the learner's working against the key. Where a finding says `Key disputed:`, the second marker worked the question itself and found your key wrong at the step it names: work that step yourself before you trust the key, and if the key was wrong, correct in this reply anything you told the learner from it. If your mark was wrong, tell the learner in this reply and send correct for it with the turn you record on their next message: none can be recorded on this one. If your mark stands, say why in a line. Tell the learner nothing of the second marker beyond what the working shows.";
 
 pub fn body(agent: &str) -> &str {
     let Some(rest) = agent.strip_prefix("---") else {
@@ -253,14 +254,19 @@ pub fn second_verdicts(report: &str, packet: &Value) -> Vec<Value> {
 }
 
 pub fn second_message(recorded: &Value) -> Option<String> {
-    recorded["recheck"].as_str()?;
-    let lines: Vec<String> = recorded["second"]
+    let found: Vec<&str> = recorded["second"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|line| format!("- {line}"))
         .collect();
+    let disputed = found
+        .iter()
+        .any(|line| line.contains(&format!("({KEY_DISPUTED}")));
+    if recorded["recheck"].as_str().is_none() && !disputed {
+        return None;
+    }
+    let lines: Vec<String> = found.iter().map(|line| format!("- {line}")).collect();
     (!lines.is_empty()).then(|| {
         from_second(&format!(
             "{SECOND_FOUND}\n{}\n\n{SECOND_ASKS}",
@@ -556,9 +562,20 @@ mod tests {
     }
 
     #[test]
-    fn the_tutor_hears_from_the_second_marker_only_when_it_disagrees() {
+    fn the_tutor_hears_from_the_second_marker_only_when_it_disagrees_with_the_mark_or_the_key() {
         let agreed = json!({"second": ["q1 (a1): the second marker also finds it wrong (sign)"]});
         assert_eq!(second_message(&agreed), None);
+        let key = json!({"second": [
+            "q1 (a1): the second marker also finds it wrong (sign)",
+            "q2 (a2): the second marker also finds it wrong (Key disputed: the key drops the minus sign in step 2; the learner's 3 is also wrong)"]});
+        let message = second_message(&key).unwrap();
+        assert!(
+            message.contains(
+                "- q2 (a2): the second marker also finds it wrong (Key disputed: the key drops"
+            ) && message.contains("- q1 (a1)")
+                && message.contains("found your key wrong at the step it names"),
+            "{message}"
+        );
         let differs = json!({
             "second": ["q1 (a1): you marked wrong, the second marker finds it right (sign)"],
             "recheck": "q1 (a1): marked wrong, second marker right. Re-read."});
