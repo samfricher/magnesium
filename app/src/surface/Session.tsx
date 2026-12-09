@@ -1438,8 +1438,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const id = held.id;
     void api.lessonPage(folder, id, first, OLDER_PAGE).then(
       (page) => {
-        held.asking = false;
-        if (loaded.current !== held || page.turns.length === 0) return;
+        if (loaded.current !== held || page.turns.length === 0) {
+          held.asking = false;
+          return;
+        }
         const start = startOf(page);
         held.turns = [...page.turns, ...held.turns];
         held.start = start;
@@ -1460,6 +1462,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return () => cancelAnimationFrame(frame);
   }, [phase, props.active, unloaded, folded, turns.length]);
   const olderDrawn = useRef(0);
+  useLayoutEffect(() => {
+    loaded.current.asking = false;
+  }, [unloaded]);
   useEffect(() => {
     if (unloaded === olderDrawn.current) return;
     const grew = olderDrawn.current !== 0 && unloaded < olderDrawn.current;
