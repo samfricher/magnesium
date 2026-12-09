@@ -498,7 +498,7 @@ impl Manager {
         let folder = self.at(folder)?;
         let state = self.store.folder(&folder);
         let mut listed = workspace::sessions(
-            &self.store.all_turns(&folder),
+            &self.store.turn_heads(&folder),
             state.session_id.as_deref(),
             &state.sessions,
         );

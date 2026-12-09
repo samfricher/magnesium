@@ -155,6 +155,39 @@ pub fn page_of(mut turns: Vec<Turn>, before: Option<i64>, limit: usize) -> Lesso
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TurnHead {
+    pub session: String,
+    pub ms: i64,
+    pub learner: String,
+}
+
+#[derive(Deserialize)]
+struct HeadLine {
+    session: String,
+    ms: i64,
+    learner: String,
+    tutor: Reached,
+}
+
+struct Reached(bool);
+
+impl<'de> Deserialize<'de> for Reached {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Reply;
+        impl serde::de::Visitor<'_> for Reply {
+            type Value = Reached;
+            fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+                out.write_str("the tutor's reply")
+            }
+            fn visit_str<E: serde::de::Error>(self, reply: &str) -> Result<Reached, E> {
+                Ok(Reached(!no_tutor(reply)))
+            }
+        }
+        from.deserialize_str(Reply)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub session: String,
@@ -616,7 +649,7 @@ impl Store {
         }
         let step = step.flatten();
         let before = self
-            .all_turns(folder)
+            .turn_heads(folder)
             .into_iter()
             .filter(|turn| turn.session == session && turn.ms < ms)
             .map(|turn| turn.ms)
@@ -656,6 +689,21 @@ impl Store {
         text.lines()
             .filter_map(|line| serde_json::from_str::<Turn>(line).ok())
             .filter(|turn| !reached_no_tutor(turn))
+            .collect()
+    }
+
+    pub fn turn_heads(&self, folder: &Path) -> Vec<TurnHead> {
+        let Ok(text) = fs::read_to_string(self.transcript(folder)) else {
+            return Vec::new();
+        };
+        text.lines()
+            .filter_map(|line| serde_json::from_str::<HeadLine>(line).ok())
+            .filter(|head| head.tutor.0)
+            .map(|head| TurnHead {
+                session: head.session,
+                ms: head.ms,
+                learner: head.learner,
+            })
             .collect()
     }
 
@@ -736,7 +784,11 @@ impl Store {
 }
 
 fn reached_no_tutor(turn: &Turn) -> bool {
-    let reply = turn.tutor.trim();
+    no_tutor(&turn.tutor)
+}
+
+fn no_tutor(reply: &str) -> bool {
+    let reply = reply.trim();
     reply.starts_with("Failed to authenticate")
         || reply.starts_with("Invalid API key ·")
         || reply.starts_with("Not logged in ·")
@@ -914,6 +966,51 @@ mod tests {
         assert_eq!(turns.len(), 1, "{turns:#?}");
         assert_eq!(turns[0].ms, 1);
         assert_eq!(store.all_turns(folder.path()).len(), 1);
+        assert_eq!(store.turn_heads(folder.path()).len(), 1);
+    }
+
+    #[test]
+    fn the_heads_of_turns_are_the_turns_without_their_replies() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        let turn = |session: &str, ms: i64, learner: &str, tutor: &str| Turn {
+            session: session.into(),
+            ms,
+            learner: learner.into(),
+            tutor: tutor.into(),
+            intent: Some(Intent::Answer),
+            task: Some("Find $\\sigma$.".into()),
+            mark_ids: Some(vec!["a".into()]),
+            ..Turn::default()
+        };
+        store.append_turn(
+            folder.path(),
+            &turn(
+                "a",
+                1,
+                "Teach me \"sampling\"\nplease",
+                "Take $\\bar x$.\n\n**Your turn.**",
+            ),
+        );
+        store.append_turn(
+            folder.path(),
+            &turn("b", 2, "é ✓", "  Not logged in · Please run /login"),
+        );
+        store.append_turn(folder.path(), &turn("b", 3, "", "Good."));
+        let heads = store.turn_heads(folder.path());
+        let whole: Vec<TurnHead> = store
+            .all_turns(folder.path())
+            .iter()
+            .map(|turn| TurnHead {
+                session: turn.session.clone(),
+                ms: turn.ms,
+                learner: turn.learner.clone(),
+            })
+            .collect();
+        assert_eq!(heads, whole);
+        assert_eq!(heads.len(), 2);
+        assert_eq!(heads[0].learner, "Teach me \"sampling\"\nplease");
     }
 
     #[test]
