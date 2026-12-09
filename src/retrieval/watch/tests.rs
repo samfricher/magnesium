@@ -553,6 +553,81 @@ fn a_named_file_opened_while_the_watcher_is_still_reading_it_opens_without_a_fol
     assert_eq!(folder.search("consistency")["coverage"], "complete");
 }
 
+fn search_while_the_watcher_reads(name: &str, notes: usize) {
+    let folder = Folder::new(name);
+    folder.write("week1/notes.md", "# Week 1\n\nconsistency of estimators\n");
+    for note in 0..notes {
+        folder.write(
+            &format!("notes/note-{note:03}.md"),
+            &format!("# Note {note}\n\nlecture {note} filler\n"),
+        );
+    }
+    folder.watch();
+    let scanned = folder.scan_position();
+    let before = folder.batches();
+    let (reading, watcher_reading) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    hook_applies(
+        &folder.root,
+        once_at("source_publication_before_lock", move || {
+            let _ = reading.send(());
+            let _ = released
+                .lock()
+                .expect("release signal")
+                .recv_timeout(PATIENCE);
+        }),
+    );
+    let (outside, inside) = folder.waiting_outside(
+        "week1/unread.md",
+        "# Unread\n\nwritten while the tutor searches\n",
+    );
+    fs::rename(&outside, &inside).expect("the file arrives");
+    watcher_reading
+        .recv_timeout(PATIENCE)
+        .expect("the watcher reads the new file");
+
+    let during = folder.search("consistency");
+    let busy = watching(&folder.root, Duration::ZERO);
+    let walked = folder.scan_position();
+    release.send(()).expect("the watcher waits to be let go");
+    folder.applied(before, "week1/unread.md");
+    folder.scanned(scanned.2);
+
+    assert_eq!(
+        busy,
+        Watching::Behind,
+        "the search ran while the watcher was reading"
+    );
+    assert_eq!(
+        during["hits"][0]["path"], "week1/notes.md",
+        "the search answers while the watcher is busy"
+    );
+    assert_ne!(
+        during["coverage"], "complete",
+        "a search made while a file is still being read does not call the index complete"
+    );
+    assert_eq!(
+        walked, scanned,
+        "a search the watcher was too busy to answer started no walk of the folder"
+    );
+    let after = folder.search("consistency");
+    assert_eq!(after["coverage"], "complete");
+    assert_eq!(after["files"]["rechecking"], false);
+    assert_eq!(folder.found("unread"), ["week1/unread.md"]);
+    assert_eq!(folder.scan_position(), scanned);
+}
+
+#[test]
+fn a_search_the_watcher_is_too_busy_to_answer_leaves_no_walk_of_the_folder_unfinished() {
+    search_while_the_watcher_reads("search-during-large", 300);
+}
+
+#[test]
+fn a_search_the_watcher_is_too_busy_to_answer_does_not_walk_a_small_folder() {
+    search_while_the_watcher_reads("search-during-small", 0);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_watcher_never_follows_a_link_or_indexes_an_excluded_path() {
