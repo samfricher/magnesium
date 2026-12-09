@@ -336,7 +336,13 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
           },
         });
       },
-      focus: () => view.current?.focus(),
+      focus: () => {
+        const editor = view.current;
+        if (!editor) return;
+        const picked = window.getSelection();
+        if (picked && picked.rangeCount > 0 && document.activeElement !== editor.contentDOM && editor.contentDOM.contains(picked.anchorNode)) picked.removeAllRanges();
+        editor.focus();
+      },
       focused: () => view.current !== null && document.activeElement === view.current.contentDOM,
       blur: () => view.current?.contentDOM.blur(),
       put: (value) => {
