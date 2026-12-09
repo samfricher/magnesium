@@ -89,7 +89,7 @@ async function look({ binary, runtimeProgram }, tag, lineName) {
 
   if (size) await step(w, options.size, { op: "frame", width: Number(size[1]), height: Number(size[2]) });
   if (options.big) for (let n = 0; n < 11; n++) await w.op({ op: "menu_click", path: ["View", "Bigger Text"] });
-  if (lineName !== "soft" && !["home", "workspace"].includes(options.at)) {
+  if (lineName !== "bare" && !["home", "workspace"].includes(options.at)) {
     await lineLook(w, LOOKS[lineName]);
     await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
   }

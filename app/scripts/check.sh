@@ -31,6 +31,7 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-cite.mjs
   node scripts/test-prove.mjs
   node scripts/test-maths.mjs
+  node scripts/test-pages.mjs
 fi
 if [ "$PART" != "--pages" ]; then
   [ -d dist ] || npm run build

@@ -81,7 +81,7 @@ math .tml-tag { padding-left: 2em; }
 .prose div.task {
   margin: 1.2rem 0 0 calc(-1 * var(--hang));
   padding: 0.05rem 0 0.05rem calc(var(--hang) - 2px);
-  border-left: 2px solid var(--faint);
+  border-left: 2px solid transparent;
 }
 .prose div.task > :last-child { margin-bottom: 0; }
 .turn.open .prose div.task { border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
@@ -96,7 +96,7 @@ math .tml-tag { padding-left: 2em; }
   top: var(--task-top);
   height: var(--task-height);
   width: 2px;
-  background: var(--faint);
+  background: transparent;
   pointer-events: none;
 }
 .turn.open .prose.has-task-rule::before { background: color-mix(in srgb, var(--ink) 45%, var(--faint)); }

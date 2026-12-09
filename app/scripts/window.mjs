@@ -116,8 +116,8 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
   const settle = (window, ms = 500) => window.op({ op: "wait", ms });
 
   async function lineLook(w, look) {
-    const bar = await w.op({ op: "click", target: "settings", by: "drive" });
-    if (!bar.ok) await step(w, `settings for the ${look}`, { op: "click", target: "Settings" });
+    const opened = await w.op({ op: "menu_click", path: ["Magnesium", "Settings…"] });
+    if (!opened.ok) await step(w, `settings for the ${look}`, { op: "click", target: "settings", by: "drive" });
     await step(w, `your line: ${look}`, { op: "click", target: look });
     await step(w, `close Settings after the ${look}`, { op: "key", key: "w", meta: true });
     await settle(w, 300);

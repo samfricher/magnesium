@@ -17,7 +17,7 @@ function anchorAt(view: HTMLElement, section: HTMLElement): Anchor | null {
   const folded = section.classList.contains("folded");
   for (const part of Array.from(section.children) as HTMLElement[]) {
     const turn = part.matches("article.turn");
-    if ((folded && turn) || part.matches(".foot.raised") || part.getClientRects().length === 0 || part.getBoundingClientRect().bottom <= line) continue;
+    if ((folded && turn) || part.matches(".foot.raised, .head, .earlier-note") || part.getClientRects().length === 0 || part.getBoundingClientRect().bottom <= line) continue;
     const ms = turn ? (part.dataset.ms ?? null) : null;
     const held = (el: Element, at: number): Anchor => ({ el: el as HTMLElement, ms, at, y: el.getBoundingClientRect().top });
     if (ms === null) return held(part, -1);
@@ -82,8 +82,9 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
       const shown = view();
       const page = section();
       if (!shown || !page) return;
-      shown.scrollTop = shown.scrollHeight - shown.clientHeight - fromFoot;
       following = fromFoot < END;
+      shown.scrollTop = shown.scrollHeight;
+      if (!following) shown.scrollTop -= fromFoot;
       look(shown, page);
     },
     settle: () => {

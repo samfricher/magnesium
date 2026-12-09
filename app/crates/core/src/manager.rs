@@ -23,7 +23,7 @@ use crate::models::{self, ModelOption, Pick};
 use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
-use crate::store::{Engine, FolderState, PaperSitting, StepBegun, Store, Turn};
+use crate::store::{Engine, FolderState, LessonPage, PaperSitting, StepBegun, Store, Turn};
 use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
 
@@ -498,7 +498,7 @@ impl Manager {
         let folder = self.at(folder)?;
         let state = self.store.folder(&folder);
         let mut listed = workspace::sessions(
-            &self.store.all_turns(&folder),
+            &self.store.turn_heads(&folder),
             state.session_id.as_deref(),
             &state.sessions,
         );
@@ -512,6 +512,21 @@ impl Manager {
     pub fn lesson_turns(&self, folder: Option<&Path>, session: &str) -> AgentResult<Vec<Turn>> {
         let folder = self.at(folder)?;
         Ok(self.store.turns(&folder, session))
+    }
+
+    pub fn lesson_page(
+        &self,
+        folder: Option<&Path>,
+        session: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> AgentResult<LessonPage> {
+        let folder = self.at(folder)?;
+        Ok(crate::store::page_of(
+            self.store.turns(&folder, session),
+            before,
+            limit,
+        ))
     }
 
     pub fn rename_session(
@@ -545,6 +560,10 @@ impl Manager {
 
     pub fn set_window_state(&self, value: serde_json::Value) {
         self.store.set_window(value);
+    }
+
+    pub fn transcript_file(&self, folder: &Path) -> PathBuf {
+        self.store.transcript_file(folder)
     }
 
     pub fn recent(&self) -> Vec<String> {

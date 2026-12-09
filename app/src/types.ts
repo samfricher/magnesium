@@ -81,6 +81,15 @@ export type Turn = {
 
 export type StepBegun = { n: number; of: number; name: string };
 
+export type LessonPage = {
+  total: number;
+  from: number;
+  turns: Turn[];
+  before_ms?: number;
+  open_task?: string;
+  last_noted?: { task: string | null };
+};
+
 export type LessonInfo = {
   session: string;
   first_ms: number;
@@ -277,10 +286,11 @@ export interface Core {
   signIn(): Promise<void>;
   about(): Promise<About>;
   showWindow(): Promise<void>;
+  firstFrame(): Promise<void>;
   closeWindow(): Promise<void>;
   turns(): Promise<Turn[]>;
   lessons(folder: string): Promise<LessonInfo[]>;
-  lessonTurns(folder: string, session: string): Promise<Turn[]>;
+  lessonPage(folder: string, session: string, before: number | null, limit: number): Promise<LessonPage>;
   touchSession(folder: string, session: string): Promise<void>;
   renameSession(folder: string, session: string, title: string): Promise<void>;
   shareFile(path: string, folder: string, at: { x: number; y: number; width: number; height: number }): Promise<void>;
@@ -296,6 +306,9 @@ export interface Core {
   setBlockMinutes(minutes: number): Promise<void>;
   attach(path: string, group: string, folder?: string): Promise<string>;
   attachBytes(name: string, bytes: Uint8Array, group: string, folder?: string): Promise<string>;
+  cameraDevices(): Promise<CameraDevice[]>;
+  takePhoto(at: { x: number; y: number }, group: "working" | "attached", folder?: string | null, pick?: CameraPick, tab?: string | null): Promise<string[]>;
+  onPhotos(handler: (arrived: PhotosArrived) => void): Promise<() => void>;
   addMaterial(paths: string[], folder?: string): Promise<Added>;
   addPastedText(text: string, folder?: string): Promise<Added>;
   materialList(folder?: string): Promise<Materials>;
@@ -320,6 +333,10 @@ export interface Core {
   glassState(): Promise<GlassState>;
   setGlass(material: GlassMaterial | null, dark: boolean | null): Promise<void>;
 }
+
+export type CameraDevice = { device: string; actions: string[] };
+export type CameraPick = { device: string; action: string };
+export type PhotosArrived = { paths: string[]; folder: string | null; group: string; tab: string | null; error: string | null };
 
 export type GlassState = { can: boolean; liquid: boolean; reduce: boolean };
 export type GlassMaterial = "frosted" | "liquid";
