@@ -487,17 +487,12 @@ fn prepare_source_query_reading_with(
         cancellation.with_earlier_deadline(deadline)
     };
     let watched = if trust_watcher {
-        watched_generation(
-            workspace_root,
-            index_path,
-            budget.max_duration / 2,
-            allowed_source_paths.is_some(),
-        )?
+        watched_generation(workspace_root, index_path, budget.max_duration / 2)?
     } else {
         None
     };
     let mut report = match watched {
-        Some(generation) if allowed_source_paths.is_none() => Prepared {
+        Some((generation, Watching::CaughtUp)) if allowed_source_paths.is_none() => Prepared {
             generation,
             reconciliation: ReconciliationOutcome::Reconciled,
             on_demand_used: 0,
@@ -588,14 +583,9 @@ fn watched_generation(
     workspace_root: &Path,
     index_path: &Path,
     patience: Duration,
-    names_its_sources: bool,
-) -> Result<Option<i64>, ManifestError> {
-    let trusted = match super::watch::watching(workspace_root, patience) {
-        Watching::CaughtUp => true,
-        Watching::Behind => names_its_sources,
-        Watching::Absent => false,
-    };
-    if !trusted {
+) -> Result<Option<(i64, Watching)>, ManifestError> {
+    let watching = super::watch::watching(workspace_root, patience);
+    if watching == Watching::Absent {
         return Ok(None);
     }
     let workspace_root = fs::canonicalize(workspace_root).map_err(|source| ManifestError::Io {
@@ -606,7 +596,8 @@ fn watched_generation(
     reject_symlinked_control(&workspace_root)?;
     Ok(super::manifest::current_generation(index_path)
         .ok()
-        .filter(|generation| *generation >= 1))
+        .filter(|generation| *generation >= 1)
+        .map(|generation| (generation, watching)))
 }
 
 pub(crate) fn apply_changed_paths(
@@ -742,7 +733,7 @@ fn coordinate_one_pass(
     run: &mut RunBudget<'_>,
 ) -> Result<CoordinatorReport, ManifestError> {
     let cancellation = run.cancellation;
-    let state = if watched && allowed_source_paths.is_some() {
+    let state = if watched {
         None
     } else {
         Some(load_or_start_reconciliation(
