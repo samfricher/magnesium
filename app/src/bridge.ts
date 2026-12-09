@@ -55,7 +55,7 @@ async function tauriCore(): Promise<Core> {
     closeWindow: () => invoke("close_window"),
     turns: () => invoke("turns"),
     lessons: (folder) => invoke("lessons", { folder }),
-    lessonTurns: (folder, session) => invoke("lesson_turns", { folder, session }),
+    lessonPage: (folder, session, before, limit) => invoke("lesson_page", { folder, session, before, limit }),
     touchSession: (folder, session) => invoke("touch_session", { folder, session }),
     renameSession: (folder, session, title) => invoke("rename_session", { folder, session, title }),
     shareFile: (path, folder, at) => invoke("share_file", { folder, path, ...at }),

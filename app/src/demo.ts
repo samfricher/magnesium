@@ -4,6 +4,7 @@ import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS } from "./lesson";
 import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
+import { pageOf } from "./ahead";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -543,7 +544,7 @@ export function demoCore(): Core {
     closeWindow: async () => {},
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
-    lessonTurns: async (folder, session) => savedTurns(folder, session),
+    lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),
     touchSession: async () => {},
     renameSession: async () => {},
     shareFile: async () => {

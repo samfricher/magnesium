@@ -1,18 +1,17 @@
 import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
-import { takeTurns } from "../ahead";
+import { DRAWN_AT_MOST, OLDER_PAGE, takeTurns } from "../ahead";
 import { sentMaths } from "../maths";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
-import { marksOfTurns } from "../marks";
 import { drawHeadNow, stillHeld } from "../stepHead";
-import { actionOf, changeOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
+import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
 import { answerAsk } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, liftMath, poses } from "../render";
 import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
-import type { AgentEvent, Answer, Core, Decision, Home, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
+import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
@@ -29,6 +28,7 @@ import { SessionRecord } from "./Record";
 import { pageClock, wordsBatch, type WordsBatch } from "../wordsBatch";
 import { inTask, quotable, selectedWords, selecting } from "../selection";
 import { readingSpot } from "../reading";
+import { rebuild, type PageStart } from "../rebuild";
 import { taskBox } from "../taskRule";
 
 export type Pending =
@@ -127,31 +127,15 @@ export function taskMayBeOpen(session: SessionState): boolean {
   return session.task === undefined || session.task.fallback === true;
 }
 
-export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: string | null): LessonTurn[] {
-  const saids = saved.map((turn): Said | undefined => turn.intent ?? (opening(turn.learner) ? "opening" : isHelp(turn.learner) ? "help" : undefined));
-  const owned = marksOfTurns(saved, marks ?? [], (at) => saids[at] === "answer" || saids[at] === "help" || saids[at] === undefined);
-  const out: LessonTurn[] = [];
-  let open: string | null = null;
-  saved.forEach((turn, at) => {
-    const said = saids[at];
-    const lesson: LessonTurn = { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted, ...(said ? { said } : {}), ...(turn.signals ? { signals: turn.signals } : {}) };
-    if (said === "answer" && open) lesson.question = open;
-    if (turn.noted && turn.posed && turn.task) lesson.posed = turn.task;
-    if (owned[at].length > 0) lesson.marks = owned[at];
-    if (turn.closing && turn.closing.length > 0) lesson.closing = turn.closing;
-    if (turn.step) lesson.step = turn.step;
-    const change = session ? changeOf(session, turn.learner, turn.tutor) : null;
-    if (change) lesson.change = change as PlanDiff;
-    if (turn.noted) open = turn.task ?? null;
-    out.push(lesson);
-  });
-  return out;
-}
-
 function taskText(reply: string): string {
   const found = [...reply.matchAll(/\*\*(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b/gi)].pop();
   return found?.index !== undefined ? reply.slice(found.index) : reply;
 }
+
+type Loaded = { id: string | null; turns: SavedTurn[]; start: PageStart; marks: Mark[] | null; asking: boolean };
+
+const freshLoaded = (): Loaded => ({ id: null, turns: [], start: { open: null, beforeMs: null }, marks: null, asking: false });
+const startOf = (page: LessonPage): PageStart => ({ open: page.open_task ?? null, beforeMs: page.before_ms ?? null });
 
 type Rest = {
   course: string | null;
@@ -214,9 +198,6 @@ function liveTurn(session: SessionState): LessonTurn | null {
 
 const SIZING_MS = 6;
 
-const FIRST_DRAWN = 6;
-const GROW_BY = 8;
-
 export const Session = forwardRef<HTMLDivElement, Props>(function Session(props, outer) {
   const { tab, api } = props;
   const folder = tab.folder;
@@ -225,7 +206,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [plan, setPlan] = useState<Plan | null>(null);
   const [session, dispatch] = useReducer(reduce, emptySession);
   const [sittingStart, setSittingStart] = useState(0);
-  const [drawnFrom, setDrawnFrom] = useState<number | null>(null);
+  const [unloaded, setUnloaded] = useState(0);
+  const [recordPage, setRecordPage] = useState<{ id: string; turns: SavedTurn[]; start: PageStart } | null>(null);
+  const [knownMarks, setKnownMarks] = useState<Mark[] | null>(null);
+  const loaded = useRef<Loaded>(freshLoaded());
   const [sittingTitle, setSittingTitle] = useState<string>(tab.title);
   const [raised, setRaisedState] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
@@ -392,12 +376,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const marking = api.marks(folder).catch(() => null);
         const opening = refreshHome();
         const planning = refreshPlan();
-        const saved = await takeTurns(api, folder, id);
+        const page = await takeTurns(api, folder, id);
         if (!alive) return;
-        const noted = [...saved].reverse().find((turn) => turn.noted);
-        const shown = rebuild(saved, null, id);
-        if (shown.length > FIRST_DRAWN) setDrawnFrom(shown.length - FIRST_DRAWN);
-        dispatch({ type: "shown", turns: shown, ...(noted ? { task: { text: noted.task ?? null } } : {}) });
+        const held: Loaded = { id, turns: page.turns, start: startOf(page), marks: null, asking: false };
+        loaded.current = held;
+        setUnloaded(page.from);
+        dispatch({ type: "shown", turns: rebuild(page.turns, null, id, held.start), ...(page.last_noted ? { task: { text: page.last_noted.task } } : {}) });
         setSittingStart(0);
         restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
         setPhase("lesson");
@@ -406,7 +390,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
           .then((on) => on && alive && dispatch({ type: "event", event: { type: "answers_only", on } }))
           .catch(() => {});
         const marks = await marking;
-        if (alive && marks && marks.length > 0) dispatch({ type: "marks", turns: rebuild(saved, marks, id) });
+        if (alive && marks && marks.length > 0) {
+          held.marks = marks;
+          setKnownMarks(marks);
+          dispatch({ type: "marks", turns: rebuild(held.turns, marks, id, held.start) });
+        }
         const opened = await opening;
         if (alive && !tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
         void planning;
@@ -508,8 +496,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     props.claim(props.tab.key);
     try {
       const opened = await api.openSession(resume, { folder, session: resume ? props.tab.session : null, title });
-      if (!resume) dispatch({ type: "opened", turns: opened.turns });
-      else dispatch({ type: "reopened" });
+      if (!resume) {
+        loaded.current = freshLoaded();
+        setUnloaded(0);
+        setRecordPage(null);
+        dispatch({ type: "opened", turns: opened.turns });
+      } else dispatch({ type: "reopened" });
       setSittingStart(0);
       dispatch({ type: "sent", shown, now: Date.now(), said });
       await send(api);
@@ -916,6 +908,27 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return () => watch.disconnect();
   }, [phase]);
 
+  const firstDrawnMs = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const section = nowRef.current;
+    const view = surface.current;
+    if (!section || !view) return;
+    const drawnTurns = Array.from(section.querySelectorAll<HTMLElement>(":scope > article.turn"));
+    const first = drawnTurns[0]?.dataset.ms ?? null;
+    const was = firstDrawnMs.current;
+    firstDrawnMs.current = first;
+    if (was === null || first === was || phase !== "lesson" || !props.active || section.classList.contains("folded")) return;
+    const at = drawnTurns.findIndex((turn) => turn.dataset.ms === was);
+    const sized: HTMLElement[] = [];
+    let height = 0;
+    for (let n = at - 1; n >= 0 && height < view.clientHeight * 1.5; n--) {
+      drawnTurns[n].dataset.sizing = "";
+      height += drawnTurns[n].offsetHeight;
+      sized.push(drawnTurns[n]);
+    }
+    if (sized.length > 0) requestAnimationFrame(() => requestAnimationFrame(() => sized.forEach((turn) => delete turn.dataset.sizing)));
+  });
+
   useLayoutEffect(() => {
     if (phase !== "lesson" || !props.active) return;
     spot.settle();
@@ -941,6 +954,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const onScroll = () => {
     if (!inFront.current || now.current.phase !== "lesson") return;
     placeSeen();
+    olderIfNear.current();
     if (spot.scrolled()) setCopy(wantedCopy.current());
     const end = measureEnd();
     if (end === false && !now.current.raised && !lineRef.current?.holds() && document.activeElement?.closest(".session.in-front .line.lesson")) {
@@ -1393,29 +1407,73 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     withdrawHomeAnswer();
     interrupt();
   }, [interrupt, withdrawHomeAnswer]);
-  const recordTurns = useMemo(() => turns.slice(sittingStart), [turns, sittingStart]);
-  const shownFrom = Math.max(sittingStart, turns.length - 150);
-  const drawFrom = drawnFrom === null ? shownFrom : Math.max(shownFrom, drawnFrom);
+  const firstMs = turns[0]?.ms;
+  const recordBefore = useMemo(() => {
+    if (!recordPage || recordPage.id !== tab.session) return [];
+    const kept = firstMs === undefined ? recordPage.turns : recordPage.turns.filter((turn) => turn.ms < firstMs);
+    return kept.length > 0 ? rebuild(kept, knownMarks, recordPage.id, recordPage.start) : [];
+  }, [recordPage, knownMarks, firstMs, tab.session]);
+  const recordTurns = useMemo(() => (recordBefore.length > 0 ? [...recordBefore, ...turns.slice(sittingStart)] : turns.slice(sittingStart)), [recordBefore, turns, sittingStart]);
+  const shownFrom = Math.max(sittingStart, turns.length - DRAWN_AT_MOST);
+  const drawFrom = shownFrom;
   const sittingTurns = phase === "lesson" ? turns.slice(drawFrom) : [];
+  const firstIndex = unloaded;
+  const olderIfNear = useRef<() => void>(() => {});
+  olderIfNear.current = () => {
+    const held = loaded.current;
+    const el = surface.current;
+    if (held.asking || unloaded === 0 || !held.id || held.id !== tab.session || phase !== "lesson" || folded || !inFront.current) return;
+    if (turns.length >= DRAWN_AT_MOST || !el || el.clientHeight === 0 || el.scrollTop > el.clientHeight * 2) return;
+    const first = held.turns[0]?.ms;
+    if (first === undefined) return;
+    held.asking = true;
+    const id = held.id;
+    void api.lessonPage(folder, id, first, OLDER_PAGE).then(
+      (page) => {
+        held.asking = false;
+        if (loaded.current !== held || page.turns.length === 0) return;
+        const start = startOf(page);
+        held.turns = [...page.turns, ...held.turns];
+        held.start = start;
+        const older = rebuild(page.turns, held.marks, id, start);
+        startTransition(() => {
+          dispatch({ type: "older", turns: older });
+          setUnloaded(page.from);
+        });
+      },
+      () => {
+        held.asking = false;
+      },
+    );
+  };
   useEffect(() => {
-    if (drawnFrom === null || phase !== "lesson") return;
-    if (drawnFrom <= shownFrom) {
-      setDrawnFrom(null);
-      sizeAway.current();
-      return;
-    }
-    if (!props.active) return;
+    if (phase !== "lesson" || !props.active || unloaded === 0) return;
+    const frame = requestAnimationFrame(() => olderIfNear.current());
+    return () => cancelAnimationFrame(frame);
+  }, [phase, props.active, unloaded, folded, turns.length]);
+  const olderDrawn = useRef(0);
+  useEffect(() => {
+    if (unloaded === olderDrawn.current) return;
+    const grew = olderDrawn.current !== 0 && unloaded < olderDrawn.current;
+    olderDrawn.current = unloaded;
+    if (grew) sizeAway.current();
+  }, [unloaded]);
+  useEffect(() => {
+    const held = loaded.current;
+    const first = held.turns[0]?.ms;
+    if (!props.panel || unloaded === 0 || !held.id || first === undefined || recordPage?.id === held.id) return;
+    const id = held.id;
     let gone = false;
-    const frame = requestAnimationFrame(() =>
-      setTimeout(() => {
-        if (!gone) startTransition(() => setDrawnFrom((from) => (from === null ? null : Math.max(shownFrom, from - GROW_BY))));
-      }, 0),
+    void api.lessonPage(folder, id, first, DRAWN_AT_MOST * 3).then(
+      (page) => {
+        if (!gone && loaded.current === held) startTransition(() => setRecordPage({ id, turns: page.turns, start: startOf(page) }));
+      },
+      () => {},
     );
     return () => {
       gone = true;
-      cancelAnimationFrame(frame);
     };
-  }, [drawnFrom, phase, shownFrom, props.active]);
+  }, [props.panel, unloaded, recordPage?.id]);
   const stopKey = keyName(props.prefs.keys["stop-reply"]) || "esc";
   const keys = props.prefs.keys;
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
@@ -1533,7 +1591,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                   </h1>
                   {turnLine("head")}
                 </header>
-                {shownFrom > 0 && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
+                {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && lineRef.current?.focus()}>
                     <Rich text={task.text} final linksOpen={false} opensNow={isPaper} onSource={onSource} onNote={note} />
@@ -1545,7 +1603,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                   const before = index > 0 ? turns[index - 1] : null;
                   return (
                     <Turn
-                      key={turnKey(turn, index)}
+                      key={turnKey(turn, firstIndex + index)}
                       turn={holdingStep && turn.step && turn.ms === heldStep ? { ...turn, step: undefined } : turn}
                       first={index === shownFrom}
                       last={at === drawn.length - 1}

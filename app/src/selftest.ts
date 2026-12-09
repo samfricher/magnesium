@@ -8,7 +8,8 @@ import { sourceRef } from "./sources";
 import { readingSpot } from "./reading";
 import { inTask } from "./selection";
 import { whenShown } from "./shown";
-import { rebuild } from "./surface/Session";
+import { rebuild } from "./rebuild";
+import { FIRST_PAGE, pageOf } from "./ahead";
 import type { Core, Mark, Turn as SavedTurn } from "./types";
 import { withoutPaths } from "./words";
 import { boxOf } from "./lineBox";
@@ -620,7 +621,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const sessions = await api.lessons(folder);
     steps.sessions = sessions.map((each) => ({ title: each.title, turns: each.turns }));
     if (sessions.length === 0 || sessions[0].turns === 0) throw new Error("the session was not listed on its workspace's page");
-    const turns = await api.lessonTurns(folder, sessions[0].session);
+    const turns = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
     if (turns.length === 0) throw new Error("the session's turns were not kept to be read again");
     if (!turns.some((turn) => turn.intent === "talk")) throw new Error("a kept turn does not say it was sent as talk");
     if (turns.find((turn) => turn.learner === "Here is my working")?.intent != null) throw new Error("words sent with no task in view were kept as sent with an intent");
@@ -646,7 +647,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!openLine?.includes("Hide the lesson")) throw new Error(`the open lesson's line does not say it hides the lesson: ${JSON.stringify(openLine)}`);
     const head = document.querySelector(".session.in-front .now.lesson .head")!.getBoundingClientRect().top;
     const first = document.querySelector(".session.in-front .now.lesson article")!.getBoundingClientRect().top;
-    const again = await api.lessonTurns(folder, sessions[0].session);
+    const again = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
     steps.reopened = { headAbove: head < first, turns: again.length, open: session().open };
     if (!(head < first)) throw new Error("a reopened session drew its turns above its heading");
     if (again.length !== turns.length || session().open) throw new Error("opening a kept session sent something");
@@ -737,7 +738,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (afterAnswer !== null) throw new Error(`a task answered in a reopened session stayed open: ${JSON.stringify(steps.reopenedTask)}`);
     if (!nextTask?.includes("5 + 5")) throw new Error(`the task posed in a reopened session is not the open one: ${JSON.stringify(steps.reopenedTask)}`);
 
-    const keptTurns = async () => (await api.lessonTurns(folder, sessions[0].session)).length;
+    const keptTurns = async () => ((await api.lessonPage(folder, sessions[0].session, null, 400)).turns).length;
     const keptBefore = await keptTurns();
     const lessonLine = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     lessonLine().focus();
@@ -1155,8 +1156,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         tutor: n === REPLIES - 1 ? `${passage(n + 1)}\n\n\`\`\`mermaid\ngraph LR\n  S[sample] --> M[mean]\n\`\`\`\n\n**Task.** What is 6 + 6?` : passage(n + 1),
         interrupted: false,
       }));
-      const kept = api.lessonTurns;
-      api.lessonTurns = (inFolder, session) => (session === LONG ? Promise.resolve(long) : kept.call(api, inFolder, session));
+      const kept = api.lessonPage;
+      let pagesAsked = 0;
+      api.lessonPage = (inFolder, session, before, limit) => {
+        if (session !== LONG) return kept.call(api, inFolder, session, before, limit);
+        pagesAsked += 1;
+        return Promise.resolve(pageOf(long, before, limit));
+      };
       const channel = new MessageChannel();
       const turn = () =>
         new Promise<void>((done) => {
@@ -1183,13 +1189,46 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const diagrams = () => document.querySelectorAll(".session.in-front .now > article.turn.last .diagram svg").length;
       try {
         actions.openSession(folder, LONG, "A long lesson");
-        await until("the long lesson reopened on its task", () => drawn() === REPLIES && page() === "folded", 20_000);
+        await until("the long lesson reopened on its task", () => drawn() > 0 && page() === "folded", 20_000);
         const lesson = actions.active();
         const planWas = document.querySelector(".session.in-front.with-panel") !== null;
         await wait(300);
+        const opened = { drawn: drawn(), asked: pagesAsked };
+        if (opened.drawn > FIRST_PAGE || opened.asked !== 1) throw new Error(`a long lesson opened by reading more than its end: ${JSON.stringify(opened)}`);
         const firstShow = await longestBlock(() => actions.run("look-back"));
         await until("the long lesson shown", () => page() === "open", 3000);
         await until("the diagram in a lesson reopened on its task", () => diagrams() === 1, 10_000);
+        await wait(300);
+        const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;
+        const turnAt = (ms: string) => document.querySelector<HTMLElement>(`.session.in-front .now > article.turn[data-ms="${ms}"]`);
+        const reading = () => {
+          const top = view.getBoundingClientRect().top;
+          const turn = [...document.querySelectorAll<HTMLElement>(".session.in-front .now > article.turn")].find((each) => each.getBoundingClientRect().bottom > top + 1);
+          return turn?.dataset.ms ? { ms: turn.dataset.ms, y: turn.getBoundingClientRect().top - top } : null;
+        };
+        let climb = 0;
+        const moved: number[] = [];
+        for (let tries = 0; drawn() < REPLIES && tries < REPLIES; tries++) {
+          const had = drawn();
+          let seen: ReturnType<typeof reading> = null;
+          climb = Math.max(
+            climb,
+            await longestBlock(() => {
+              view.scrollTop = 0;
+              seen = reading();
+            }),
+          );
+          await until("earlier replies drawn above as the reader nears the top", () => drawn() > had, 5000);
+          await wait(50);
+          const was = seen as ReturnType<typeof reading>;
+          const now = was ? turnAt(was.ms) : null;
+          if (was && now) {
+            const by = Math.round(now.getBoundingClientRect().top - view.getBoundingClientRect().top - was.y);
+            if (Math.abs(by) > 1) moved.push(by);
+          }
+        }
+        if (drawn() !== REPLIES || moved.length > 0) throw new Error(`reading up a long lesson did not draw every reply above the reader without moving what was read: ${JSON.stringify({ drawn: drawn(), moved, asked: pagesAsked })}`);
+        view.scrollTop = view.scrollHeight;
         await wait(300);
         await until("the long lesson's replies off screen to be measured", () => document.querySelector(".session.in-front [data-sizing]") === null, 20_000);
         const select = () => {
@@ -1218,12 +1257,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
           for (const [name, act] of acts) best[name] = Math.min(best[name] ?? Infinity, await longestBlock(act));
         }
         const left = { page: page(), replies: drawn(), front: actions.active() === lesson, plan: document.querySelector(".session.in-front.with-panel") !== null === planWas };
-        steps.longLesson = { replies: REPLIES, whole_ms: whole, limit_ms: limit, firstShow, ...best, left };
+        steps.longLesson = { replies: REPLIES, whole_ms: whole, limit_ms: limit, opened, pages: pagesAsked, firstShow, climb, ...best, left };
         if (left.page !== "open" || left.replies !== REPLIES || !left.front || !left.plan) throw new Error(`the long lesson was not left as it was found: ${JSON.stringify(left)}`);
         const slow = Object.entries(best).filter(([, ms]) => ms > limit);
+        if (climb > limit) slow.push(["climb", climb]);
         if (firstShow > 2 * limit || slow.length > 0) throw new Error(`in a lesson of ${REPLIES} replies, something a learner does held the window for more than one part in ${SHARE} of what laying out every reply costs (${whole} ms here, so ${limit} ms, and twice that for the first showing): ${JSON.stringify(steps.longLesson)}`);
       } finally {
-        api.lessonTurns = kept;
+        api.lessonPage = kept;
       }
       actions.run("close-session");
       await until("the long lesson's tab to close", () => actions.session() === null, 10_000);

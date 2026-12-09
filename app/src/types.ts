@@ -81,6 +81,15 @@ export type Turn = {
 
 export type StepBegun = { n: number; of: number; name: string };
 
+export type LessonPage = {
+  total: number;
+  from: number;
+  turns: Turn[];
+  before_ms?: number;
+  open_task?: string;
+  last_noted?: { task: string | null };
+};
+
 export type LessonInfo = {
   session: string;
   first_ms: number;
@@ -280,7 +289,7 @@ export interface Core {
   closeWindow(): Promise<void>;
   turns(): Promise<Turn[]>;
   lessons(folder: string): Promise<LessonInfo[]>;
-  lessonTurns(folder: string, session: string): Promise<Turn[]>;
+  lessonPage(folder: string, session: string, before: number | null, limit: number): Promise<LessonPage>;
   touchSession(folder: string, session: string): Promise<void>;
   renameSession(folder: string, session: string, title: string): Promise<void>;
   shareFile(path: string, folder: string, at: { x: number; y: number; width: number; height: number }): Promise<void>;

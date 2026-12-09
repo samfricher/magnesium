@@ -106,6 +106,55 @@ pub struct ModelList {
     pub failed: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct NotedTask {
+    pub task: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct LessonPage {
+    pub total: usize,
+    pub from: usize,
+    pub turns: Vec<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open_task: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_noted: Option<NotedTask>,
+}
+
+pub fn page_of(mut turns: Vec<Turn>, before: Option<i64>, limit: usize) -> LessonPage {
+    let total = turns.len();
+    let end = before
+        .and_then(|ms| turns.iter().position(|turn| turn.ms >= ms))
+        .unwrap_or(total);
+    let from = end.saturating_sub(limit.max(1));
+    let open_task = turns[..from]
+        .iter()
+        .rev()
+        .find(|turn| turn.noted)
+        .and_then(|turn| turn.task.clone());
+    let last_noted = turns
+        .iter()
+        .rev()
+        .find(|turn| turn.noted)
+        .map(|turn| NotedTask {
+            task: turn.task.clone(),
+        });
+    let before_ms = from.checked_sub(1).map(|at| turns[at].ms);
+    turns.truncate(end);
+    let turns = turns.split_off(from);
+    LessonPage {
+        total,
+        from,
+        turns,
+        before_ms,
+        open_task,
+        last_noted,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Turn {
     pub session: String,
@@ -1182,5 +1231,85 @@ mod tests {
             .map(|turn| turn.step)
             .collect();
         assert_eq!(heads, [step(1, 2, "A"), step(2, 2, "B"), step(1, 2, "A")]);
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::{Turn, page_of};
+
+    fn turn(ms: i64, task: Option<&str>) -> Turn {
+        Turn {
+            session: "s".into(),
+            ms,
+            learner: format!("l{ms}"),
+            tutor: format!("t{ms}"),
+            noted: task.is_some(),
+            task: task.map(str::to_owned),
+            ..Turn::default()
+        }
+    }
+
+    #[test]
+    fn a_page_from_the_end_carries_what_came_before_it() {
+        let turns = vec![
+            turn(1, Some("first")),
+            turn(2, None),
+            turn(3, None),
+            turn(4, None),
+            turn(5, None),
+        ];
+        let page = page_of(turns, None, 2);
+        assert_eq!(page.total, 5);
+        assert_eq!(page.from, 3);
+        assert_eq!(
+            page.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+        assert_eq!(page.before_ms, Some(3));
+        assert_eq!(page.open_task.as_deref(), Some("first"));
+        assert_eq!(
+            page.last_noted.and_then(|n| n.task).as_deref(),
+            Some("first")
+        );
+    }
+
+    #[test]
+    fn an_earlier_page_ends_where_asked_and_a_short_lesson_is_whole() {
+        let turns = vec![
+            turn(1, None),
+            turn(2, Some("second")),
+            turn(3, None),
+            turn(4, Some("fourth")),
+        ];
+        let page = page_of(turns.clone(), Some(4), 2);
+        assert_eq!((page.from, page.total), (1, 4));
+        assert_eq!(
+            page.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(page.before_ms, Some(1));
+        assert_eq!(page.open_task, None);
+        assert_eq!(
+            page.last_noted.and_then(|n| n.task).as_deref(),
+            Some("fourth")
+        );
+        let whole = page_of(turns.clone(), None, 50);
+        assert_eq!(
+            (whole.from, whole.turns.len(), whole.before_ms),
+            (0, 4, None)
+        );
+        let past = page_of(turns.clone(), Some(99), 2);
+        assert_eq!(
+            past.turns.iter().map(|t| t.ms).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
+        let first = page_of(turns, Some(1), 2);
+        assert_eq!(
+            (first.from, first.turns.len(), first.before_ms),
+            (0, 0, None)
+        );
+        let none = page_of(Vec::new(), None, 8);
+        assert_eq!((none.total, none.from, none.turns.len()), (0, 0, 0));
     }
 }

@@ -399,8 +399,12 @@ export function keepChange(session: string, learner: string, tutor: string, chan
   writeJson(CHANGES, all);
 }
 
-export function changeOf(session: string, learner: string, tutor: string): unknown {
-  return readJson<Record<string, { at: number; change: unknown }>>(CHANGES)?.[changeKey(session, learner, tutor)]?.change ?? null;
+export function changesOf(session: string): (learner: string, tutor: string) => unknown {
+  const all = readJson<Record<string, { at: number; change: unknown }>>(CHANGES);
+  if (!all) return () => null;
+  const prefix = `${session}\u241f`;
+  if (!Object.keys(all).some((key) => key.startsWith(prefix))) return () => null;
+  return (learner, tutor) => all[changeKey(session, learner, tutor)]?.change ?? null;
 }
 
 export const SITTING_GAP_MS = 3 * 60 * 60 * 1000;

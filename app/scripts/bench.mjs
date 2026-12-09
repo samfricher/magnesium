@@ -455,8 +455,8 @@ async function navigate() {
     single(g, "space → session: calls", ipc.space_to_session.calls, "calls", "calls started between the click and the replies drawn");
     single(g, "space → session: critical path", ipc.space_to_session.critical_path, "calls", "as above");
     single(g, "space → session: IPC in flight", ipc.space_to_session.ipc_in_flight_ms, "ms", "union of call spans inside the window");
-    const turns = ipc.launch_to_session_by_command.find((c) => c.cmd === "lesson_turns");
-    if (turns) single(g, "lesson_turns payload (150-reply lesson)", turns.bytes_max, "bytes", "UTF-8 length of the JSON result");
+    const turns = ipc.launch_to_session_by_command.filter((c) => c.cmd === "lesson_turns" || c.cmd === "lesson_page");
+    if (turns.length > 0) single(g, "lesson turns payload (150-reply lesson)", turns.reduce((sum, c) => sum + c.bytes_total, 0), "bytes", "UTF-8 length of every JSON result that carried the lesson's turns before its last reply was drawn");
   }
 }
 

@@ -16,7 +16,7 @@ use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
 use mg_core::runtime::Mark;
-use mg_core::store::{Engine, PaperSitting, Turn};
+use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
 use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
 use mg_core::{Manager, Store};
@@ -107,12 +107,18 @@ fn lessons(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Vec<LessonI
 }
 
 #[tauri::command(async)]
-fn lesson_turns(
+fn lesson_page(
     shell: State<'_, Shell>,
     folder: Option<String>,
     session: String,
-) -> Reply<Vec<Turn>> {
-    plain(shell.manager.lesson_turns(named(&folder), &session))
+    before: Option<i64>,
+    limit: usize,
+) -> Reply<LessonPage> {
+    plain(
+        shell
+            .manager
+            .lesson_page(named(&folder), &session, before, limit.clamp(1, 400)),
+    )
 }
 
 #[tauri::command(async)]
@@ -609,7 +615,7 @@ fn main() {
             visit_folder,
             workspaces,
             lessons,
-            lesson_turns,
+            lesson_page,
             touch_session,
             rename_session,
             share_file,

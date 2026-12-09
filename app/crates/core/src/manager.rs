@@ -23,7 +23,7 @@ use crate::models::{self, ModelOption, Pick};
 use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
-use crate::store::{Engine, FolderState, PaperSitting, StepBegun, Store, Turn};
+use crate::store::{Engine, FolderState, LessonPage, PaperSitting, StepBegun, Store, Turn};
 use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
 
@@ -512,6 +512,21 @@ impl Manager {
     pub fn lesson_turns(&self, folder: Option<&Path>, session: &str) -> AgentResult<Vec<Turn>> {
         let folder = self.at(folder)?;
         Ok(self.store.turns(&folder, session))
+    }
+
+    pub fn lesson_page(
+        &self,
+        folder: Option<&Path>,
+        session: &str,
+        before: Option<i64>,
+        limit: usize,
+    ) -> AgentResult<LessonPage> {
+        let folder = self.at(folder)?;
+        Ok(crate::store::page_of(
+            self.store.turns(&folder, session),
+            before,
+            limit,
+        ))
     }
 
     pub fn rename_session(
