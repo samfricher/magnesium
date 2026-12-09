@@ -23,7 +23,6 @@ const REASON_BYTES: usize = 560;
 pub const PLANNER_FROM: &str = "magnesium:planner";
 pub const SECOND_FROM: &str = "magnesium:second-marker";
 const SECOND_FOUND: &str = "A second marker, given only the question, the key written before it was posed and the learner's own words, marked this again:";
-const KEY_DISPUTED: &str = "Key disputed:";
 const SECOND_ASKS: &str = "This message is from the second marker, not from the learner. Re-read the learner's working against the key. Where a finding says `Key disputed:`, the second marker worked the question itself and found your key wrong at the step it names: work that step yourself before you trust the key, and if the key was wrong, correct in this reply anything you told the learner from it. If your mark was wrong, tell the learner in this reply and send correct for it with the turn you record on their next message: none can be recorded on this one. If your mark stands, say why in a line. Tell the learner nothing of the second marker beyond what the working shows.";
 
 pub fn body(agent: &str) -> &str {
@@ -185,14 +184,6 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
     helper_args(helpers, PLANNER, "Read,Edit,Write", &allowed)
 }
 
-fn second_prompt() -> String {
-    format!(
-        "{}\n\nThe window stops you {} after you start, and a reply not sent by then is lost.",
-        body(SECOND),
-        span(SECOND_LIMIT)
-    )
-}
-
 pub fn second_args(helpers: &Helpers) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     push_picked(&mut args, helpers);
@@ -202,7 +193,7 @@ pub fn second_args(helpers: &Helpers) -> Vec<String> {
             "--output-format",
             "json",
             "--system-prompt",
-            &second_prompt(),
+            body(SECOND),
             "--setting-sources",
             "",
             "--settings",
@@ -273,12 +264,7 @@ pub fn second_message(recorded: &Value) -> Option<String> {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let disputed = found
-        .iter()
-        .any(|line| line.contains(&format!("({KEY_DISPUTED}")));
-    if recorded["recheck"].as_str().is_none() && !disputed {
-        return None;
-    }
+    recorded["recheck"].as_str()?;
     let lines: Vec<String> = found.iter().map(|line| format!("- {line}")).collect();
     (!lines.is_empty()).then(|| {
         from_second(&format!(
@@ -823,9 +809,7 @@ mod tests {
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert_eq!(after(&args, "--setting-sources"), "");
         assert!(after(&args, "--system-prompt").starts_with("You are a second marker."));
-        assert!(after(&args, "--system-prompt").ends_with(
-            "\n\nThe window stops you 3 minutes after you start, and a reply not sent by then is lost."
-        ));
+        assert_eq!(after(&args, "--system-prompt"), body(SECOND));
         assert_eq!(after(&args, "--output-format"), "json");
         assert!(
             !args
@@ -874,7 +858,8 @@ mod tests {
         assert_eq!(second_message(&agreed), None);
         let key = json!({"second": [
             "q1 (a1): the second marker also finds it wrong (sign)",
-            "q2 (a2): the second marker also finds it wrong (Key disputed: the key drops the minus sign in step 2; the learner's 3 is also wrong)"]});
+            "q2 (a2): the second marker also finds it wrong (Key disputed: the key drops the minus sign in step 2; the learner's 3 is also wrong)"],
+            "recheck": "q2 (a2): the second marker disputes the key. Re-read."});
         let message = second_message(&key).unwrap();
         assert!(
             message.contains(

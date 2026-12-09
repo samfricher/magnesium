@@ -400,6 +400,31 @@ fn a_disputed_mark_hands_a_second_marker_only_the_question_the_key_and_the_learn
         1,
         "the second marker's verdict changes no mark"
     );
+    let reason = format!(
+        "Key disputed: the key expands (x+1)^2 as x^2+1 and drops the middle term 2x. {}",
+        "The submission also has -1 for the constant term. "
+            .repeat(6)
+            .trim_end()
+    );
+    assert!(reason.chars().count() > 300 && reason.len() <= 600);
+    let key = turn(
+        &e,
+        json!({"second": [{"answer": id, "verdict": "wrong", "reason": reason}]}),
+    );
+    assert!(
+        key["second"][0]
+            .as_str()
+            .is_some_and(|line| line.contains("also finds it wrong") && line.contains(&reason)),
+        "a disputed key's reason reaches the tutor whole: {key}"
+    );
+    let recheck = key["recheck"].as_str().unwrap_or_else(|| panic!("{key}"));
+    assert!(
+        recheck.contains("the second marker disputes the key")
+            && recheck.contains("work that step yourself before you trust the key")
+            && !recheck.contains("marked wrong"),
+        "{recheck}"
+    );
+    assert_eq!(recheck.lines().count(), 1, "{recheck}");
     let unknown = turn(
         &e,
         json!({"second": [{"answer": "a999", "verdict": "right", "reason": "x"}]}),

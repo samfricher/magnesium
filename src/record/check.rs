@@ -956,6 +956,7 @@ pub(crate) struct Seconded {
     lines: Vec<String>,
     clashes: Vec<String>,
     warnings: Vec<String>,
+    key_disputed: bool,
 }
 
 fn standing(conn: &Connection, answer_no: i64, item: Option<&str>) -> Option<Mark> {
@@ -1045,7 +1046,8 @@ pub(crate) fn keep_second(conn: &Connection, seconds: &[SecondMark], now_ms: i64
             (SecondVerdict::Wrong, Some(mark)) => Some(matches!(mark, Mark::Wrong | Mark::Blank)),
         };
         let marked = mark.map(|m| wire(&m)).unwrap_or_default();
-        let reason = brief(reason, 300);
+        let disputed = reason.starts_with(KEY_DISPUTED);
+        let reason = brief(reason, REASON_BYTES);
         match agrees {
             None => out.lines.push(format!(
                 "{name}: the second marker could not tell ({reason}); your mark {marked} stands"
@@ -1060,6 +1062,11 @@ pub(crate) fn keep_second(conn: &Connection, seconds: &[SecondMark], now_ms: i64
                 out.clashes
                     .push(format!("{name}: marked {marked}, second marker {verdict}"));
             }
+        }
+        if disputed {
+            out.key_disputed = true;
+            out.clashes
+                .push(format!("{name}: the second marker disputes the key"));
         }
     }
     out
@@ -1081,13 +1088,16 @@ pub(crate) fn second_alone(request: &TurnRequest) -> bool {
 }
 
 pub(crate) const RECHECK: &str = "Re-read the learner's working against the key. If your mark was wrong, send correct for it; if it stands, say why in a line. Say nothing of the check or the second marker to the learner beyond what the working shows.";
+const KEY_DISPUTED: &str = "Key disputed:";
+pub(crate) const RECHECK_KEY: &str = "Where the second marker disputes the key, it worked the question itself and found the key wrong at the step it names: work that step yourself before you trust the key, and if the key was wrong, correct what you told the learner from it.";
 
-fn tell_second(out: &mut Value, seconded: Seconded, clashes: &mut Vec<String>) {
+fn tell_second(out: &mut Value, seconded: Seconded, clashes: &mut Vec<String>) -> bool {
     if !seconded.lines.is_empty() {
         out["second"] = json!(seconded.lines);
     }
     clashes.extend(seconded.clashes);
     push_warnings(out, seconded.warnings);
+    seconded.key_disputed
 }
 
 fn push_warnings(out: &mut Value, warnings: Vec<String>) {
@@ -1100,21 +1110,27 @@ fn push_warnings(out: &mut Value, warnings: Vec<String>) {
     }
 }
 
-fn tell_recheck(out: &mut Value, clashes: Vec<String>) {
-    if !clashes.is_empty() {
-        out["recheck"] = json!(format!("{}. {RECHECK}", clashes.join("; ")));
+fn tell_recheck(out: &mut Value, clashes: Vec<String>, key_disputed: bool) {
+    if clashes.is_empty() {
+        return;
     }
+    let key = if key_disputed {
+        format!(" {RECHECK_KEY}")
+    } else {
+        String::new()
+    };
+    out["recheck"] = json!(format!("{}. {RECHECK}{key}", clashes.join("; ")));
 }
 
 pub(crate) fn second_result(conn: &Connection, request: &TurnRequest, now_ms: i64) -> Value {
     let mut out = json!({});
     let mut clashes = Vec::new();
-    tell_second(
+    let key_disputed = tell_second(
         &mut out,
         keep_second(conn, &request.second, now_ms),
         &mut clashes,
     );
-    tell_recheck(&mut out, clashes);
+    tell_recheck(&mut out, clashes, key_disputed);
     out
 }
 
@@ -1179,14 +1195,13 @@ pub(crate) fn finish(
             });
         }
     }
-    if !request.second.is_empty() {
-        tell_second(
+    let key_disputed = !request.second.is_empty()
+        && tell_second(
             out,
             keep_second(conn, &request.second, now_ms),
             &mut clashes,
         );
-    }
-    tell_recheck(out, clashes);
+    tell_recheck(out, clashes, key_disputed);
     push_warnings(out, std::mem::take(&mut prepared.warnings));
     if committed.disputed.is_empty() && !is_paper(request) {
         return;
