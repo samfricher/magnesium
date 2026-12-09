@@ -39,7 +39,7 @@ const flag = (name, fallback) => {
 };
 const [binaryArg, outArg] = args.filter((arg, at) => !arg.startsWith("--") && !(at > 0 && args[at - 1].startsWith("--")));
 if (!binaryArg || !outArg) {
-  console.error("usage: node scripts/bench.mjs <window-binary> <out-dir> [--runs N] [--repeats N] [--only bundle,cold,resume,navigate,session,stream,memory] [--app <app dir>]");
+  console.error("usage: node scripts/bench.mjs <window-binary> <out-dir> [--runs N] [--repeats N] [--only bundle,cold,resume,navigate,session,stream,behind,memory] [--app <app dir>]");
   process.exit(64);
 }
 const binary = resolve(binaryArg);
@@ -103,6 +103,24 @@ function frameStats(gaps) {
     over_50: list.filter((g) => g > 50).length,
   };
 }
+
+function workStats(work) {
+  const list = (work ?? []).filter((w) => Number.isFinite(w));
+  if (list.length === 0) return null;
+  const sorted = [...list].sort((a, b) => a - b);
+  const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
+  return { frames: list.length, median: round(at(50)), p95: round(at(95)), p99: round(at(99)), max: round(sorted[sorted.length - 1]), over_5: list.filter((w) => w > 5).length, over_8_3: list.filter((w) => w > 8.33).length };
+}
+
+function workRows(g, w, how) {
+  if (!w) return;
+  single(g, "main-thread work per frame: median", w.median, "ms", how);
+  single(g, "main-thread work per frame: p99", w.p99, "ms", how);
+  single(g, "main-thread work per frame: max", w.max, "ms", how);
+  single(g, "frames with over 5 ms of work", w.over_5, `of ${w.frames}`, how);
+}
+
+const WORK_HOW = "from each frame's rAF timestamp to two message hops after it: rAF callbacks, scroll events, style, layout, paint, and any task posted during the frame (React's render of streamed words)";
 
 const fnv = (text) => {
   let hash = 0xcbf29ce484222325n;
@@ -527,7 +545,7 @@ async function sessionPage() {
   await settle(w, 300);
   const scroll = await must(w, "scroll", { op: "smooth", ms: 6000, scroll_by: 40 });
   await quit(w);
-  result.raw.session = { toLong: toLong.map(({ gaps, ...r }) => r), toShort: toShort.map(({ gaps, ...r }) => r), planOpen: planOpen.map(({ gaps, ...r }) => r), planClose: planClose.map(({ gaps, ...r }) => r), settings: settings.map(({ gaps, ...r }) => r), typing, scroll: { ...scroll, gaps: undefined, stats: frameStats(scroll.gaps ?? []) } };
+  result.raw.session = { toLong: toLong.map(({ gaps, ...r }) => r), toShort: toShort.map(({ gaps, ...r }) => r), planOpen: planOpen.map(({ gaps, ...r }) => r), planClose: planClose.map(({ gaps, ...r }) => r), settings: settings.map(({ gaps, ...r }) => r), typing, scroll: { ...scroll, gaps: undefined, work: undefined, stats: frameStats(scroll.gaps ?? []), workStats: workStats(scroll.work) } };
   for (const [g, list] of [
     ["Tab switch → long lesson", toLong],
     ["Tab switch → short lesson", toShort],
@@ -548,6 +566,10 @@ async function sessionPage() {
   metric(g, "keystroke → paint, median of each 60-key run", typing.map((t) => t.median_ms), "ms", "harness perf op: keydown, insert, keyup, then rAF + message (3 runs × 60 keys)");
   metric(g, "keystroke → paint, p95 of each run", typing.map((t) => t.p95_ms), "ms", "as above");
   metric(g, "keystroke → paint, max of each run", typing.map((t) => t.max_ms), "ms", "as above");
+  const keyHow = "keydown, insert and keyup handlers with their microtasks, plus the next frame's work from its rAF timestamp to two message hops after it";
+  metric(g, "keystroke → work done, median of each run", typing.map((t) => t.work_median_ms ?? null), "ms", keyHow);
+  metric(g, "keystroke → work done, p95 of each run", typing.map((t) => t.work_p95_ms ?? null), "ms", keyHow);
+  metric(g, "keystroke → work done, max of each run", typing.map((t) => t.work_max_ms ?? null), "ms", keyHow);
   const s = frameStats(scroll.gaps ?? []);
   result.notes.push(`Frame rate: while scrolling, requestAnimationFrame ran with a median gap of ${s.median} ms (about ${Math.round(1000 / s.median)} Hz), so a gap above ${round(LATE_60)} ms is a missed 60 Hz frame and one above ${round(LATE_120)} ms a missed 120 Hz frame.`);
   const gs = "Scrolling the long lesson";
@@ -557,6 +579,7 @@ async function sessionPage() {
   single(gs, "gaps > 12.5 ms (missed 120 Hz vsync)", s.over_8_3, `of ${s.frames}`, "gaps over 12.5 ms (a missed 120 Hz vsync)");
   single(gs, "gaps > 25 ms (missed 60 Hz vsync)", s.over_16_7, `of ${s.frames}`, "gaps over 25 ms (a missed 60 Hz vsync)");
   single(gs, "gaps > 50 ms", s.over_50, `of ${s.frames}`, "gaps over 50 ms");
+  workRows(gs, workStats(scroll.work), WORK_HOW);
 }
 
 function streamingAgent() {
@@ -600,11 +623,11 @@ async function stream() {
     await settle(w, 1500);
     const said = await w.op({ op: "transcript" });
     const reply = [...(said.transcript ?? [])].reverse().find((e) => e.kind === "reply");
-    runs.push({ ...smooth, gaps: undefined, stats: frameStats(smooth.gaps ?? []), gapsAll: smooth.gaps, reply_chars: reply?.text?.length ?? 0 });
+    runs.push({ ...smooth, gaps: undefined, work: undefined, stats: frameStats(smooth.gaps ?? []), workStats: workStats(smooth.work), gapsAll: smooth.gaps, workAll: smooth.work, reply_chars: reply?.text?.length ?? 0 });
     say(`stream ${i + 1}: ${runs[i].stats.frames} frames, max gap ${runs[i].stats.max} ms, reply ${runs[i].reply_chars} chars`);
   }
   await quit(w);
-  result.raw.stream = runs.map(({ gapsAll, ...r }) => r);
+  result.raw.stream = runs.map(({ gapsAll, workAll, ...r }) => r);
   const all = runs.flatMap((r) => r.gapsAll ?? []);
   const s = frameStats(all);
   const g = "Streaming a long maths reply (long lesson)";
@@ -615,7 +638,49 @@ async function stream() {
   single(g, "gaps > 12.5 ms (missed 120 Hz vsync)", s.over_8_3, `of ${s.frames}`, "gaps over 12.5 ms (a missed 120 Hz vsync)");
   single(g, "gaps > 25 ms (missed 60 Hz vsync)", s.over_16_7, `of ${s.frames}`, "gaps over 25 ms (a missed 60 Hz vsync)");
   single(g, "gaps > 50 ms", s.over_50, `of ${s.frames}`, "gaps over 50 ms");
+  workRows(g, workStats(runs.flatMap((r) => r.workAll ?? [])), WORK_HOW);
   if (runs.some((r) => r.reply_chars < made.chars * 0.5)) result.notes.push(`Streaming: a reply was shorter than the scripted one (${runs.map((r) => r.reply_chars).join(", ")} of ${made.chars} chars); the stand-in may not have matched.`);
+}
+
+async function behind() {
+  const made = streamingAgent();
+  if (!made) {
+    result.notes.push("Streaming behind: the stand-in's script reply line has changed; not measured.");
+    return;
+  }
+  const home = seedHome(join(run.scratch, "home-behind"));
+  const w = await start("behind", home, { agentPath: made.agent, env: { STAND_IN_SCRIPT: made.script } });
+  await settle(w);
+  await transition(w, "Home → space", PAGE.openSpace, PAGE.spaceDrawn);
+  await transition(w, "space → long lesson", PAGE.openLong, PAGE.longDrawn);
+  await settle(w, 500);
+  await transition(w, "back to the space tab", PAGE.tab(1), PAGE.spaceDrawn);
+  await transition(w, "space → short lesson", PAGE.openShort, PAGE.shortDrawn);
+  await settle(w, 500);
+  const runs = [];
+  const expectMs = (made.chars / 5) * STREAM_PIECE_S * 1000;
+  for (let i = 0; i < 3; i++) {
+    await must(w, `the long lesson ${i + 1}`, { op: "transition", action: PAGE.tab(2), until: { selector: ".session.in-front .line.lesson" }, allow_already: true, ms: 15_000, quiet_ms: 300 });
+    await must(w, "focus the line", { op: "focus", ...PAGE.lessonLine });
+    await must(w, "type", { op: "type", text: `${STREAM_WORD} ${i + 1}: go on` });
+    await must(w, "send", { op: "key", ...PAGE.send });
+    await w.op({ op: "wait_reply", timeout_ms: 20_000 });
+    await must(w, `the short lesson ${i + 1}`, { op: "transition", action: PAGE.tab(3), until: PAGE.shortDrawn, allow_already: true, ms: 15_000, quiet_ms: 100 });
+    const smooth = await must(w, "frames while the long lesson streams behind", { op: "smooth", ms: Math.round(expectMs * 0.8) });
+    runs.push({ gaps: smooth.gaps ?? [], work: smooth.work ?? [] });
+    await settle(w, Math.round(expectMs * 0.3) + 1500);
+  }
+  await quit(w);
+  const gaps = runs.flatMap((r) => r.gaps);
+  const work = workStats(runs.flatMap((r) => r.work));
+  const s = frameStats(gaps);
+  result.raw.behind = { stats: s, workStats: work };
+  const g = "A long maths reply streaming in another tab";
+  const how = "the front tab is the short lesson; the long lesson streams the paced stand-in reply behind it; smooth op, no input, 80% of the stream; 3 replies pooled";
+  single(g, "frame gap median", s.median, "ms", how);
+  single(g, "frame gap max", s.max, "ms", how);
+  single(g, "gaps > 12.5 ms (missed 120 Hz vsync)", s.over_8_3, `of ${s.frames}`, how);
+  workRows(g, work, WORK_HOW);
 }
 
 function cpuSeconds(pid) {
@@ -671,6 +736,13 @@ async function memory() {
   await settle(w, 1500);
   await sleep(1500);
   const onLesson = { window: memoryOf(w.child.pid), web: web ? memoryOf(web) : null, cpu: await idleCpu(pids) };
+  await transition(w, "back to the space tab", PAGE.tab(1), PAGE.spaceDrawn);
+  await transition(w, "space → short lesson", PAGE.openShort, PAGE.shortDrawn);
+  await settle(w, 500);
+  await transition(w, "the long lesson in front again", PAGE.tab(2), PAGE.longDrawn);
+  await settle(w, 1500);
+  await sleep(1500);
+  const threeTabs = { window: memoryOf(w.child.pid), web: web ? memoryOf(web) : null, cpu: await idleCpu(pids) };
   await quit(w);
   let webExited = null;
   if (web) {
@@ -680,13 +752,13 @@ async function memory() {
     }
     webExited ??= false;
   }
-  result.raw.memory = { new_web_content_pids: fresh, attributed: web, web_exited_after_quit: webExited, onHome, onLesson };
+  result.raw.memory = { new_web_content_pids: fresh, attributed: web, web_exited_after_quit: webExited, onHome, onLesson, threeTabs };
   const g = "Memory and idle CPU";
   const sure = web && webExited;
   if (!web) result.notes.push(`Memory: ${fresh.length} WebContent processes started during the launch, so none was attributed to the window.`);
   else if (!webExited) result.notes.push(`Memory: WebContent pid ${web} was new at launch but did not exit with the window, so its numbers may belong to another app.`);
   const how = (what) => `${what}; window = the spawned binary; WebContent = the one new com.apple.WebKit.WebContent pid since spawn${sure ? ", confirmed by its exit when the window quit" : " (not confirmed)"}`;
-  for (const [label, at] of [["on Home", onHome], ["long lesson open", onLesson]]) {
+  for (const [label, at] of [["on Home", onHome], ["long lesson open", onLesson], ["space, long and short lessons in tabs, long in front", threeTabs]]) {
     single(g, `window process footprint, ${label}`, at.window.footprint_mb, "MB", how("top -stats mem (phys_footprint)"));
     single(g, `window process RSS, ${label}`, at.window.rss_mb, "MB", how("ps rss"));
     single(g, `WebContent footprint, ${label}`, at.web?.footprint_mb ?? null, "MB", how("top -stats mem (phys_footprint)"));
@@ -851,6 +923,7 @@ async function main() {
     ["navigate", navigate],
     ["session", sessionPage],
     ["stream", stream],
+    ["behind", behind],
     ["memory", memory],
   ];
   for (const [name, phase] of phases) {

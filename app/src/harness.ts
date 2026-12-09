@@ -6,7 +6,7 @@ import type { AgentEvent, Intent, Signals } from "./types";
 
 type Op = { id: number; op: string; [key: string]: unknown };
 type Result = { ok: boolean; error?: string; [key: string]: unknown };
-type Latency = { samples: number; median_ms: number; p95_ms: number; max_ms: number };
+type Latency = { samples: number; median_ms: number; p95_ms: number; max_ms: number; work_median_ms?: number; work_p95_ms?: number; work_max_ms?: number };
 
 const QUIET_MS = 1500;
 const KEYSTROKES = 60;
@@ -30,6 +30,31 @@ function nextPaint(): Promise<number> {
     requestAnimationFrame(() => {
       const channel = new MessageChannel();
       channel.port1.onmessage = () => done(performance.now());
+      channel.port2.postMessage(0);
+    });
+  });
+}
+
+function afterTasks(): Promise<number> {
+  return new Promise((done) => {
+    const first = new MessageChannel();
+    first.port1.onmessage = () => {
+      const second = new MessageChannel();
+      second.port1.onmessage = () => done(performance.now());
+      second.port2.postMessage(0);
+    };
+    first.port2.postMessage(0);
+  });
+}
+
+function frameWork(): Promise<{ painted: number; frame: number; done: number }> {
+  return new Promise((resolve) => {
+    requestAnimationFrame((frame) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        const painted = performance.now();
+        void afterTasks().then((done) => resolve({ painted, frame, done }));
+      };
       channel.port2.postMessage(0);
     });
   });
@@ -306,6 +331,7 @@ async function measureInput(): Promise<Latency | { error: string }> {
     const focusedBefore = document.activeElement as HTMLElement | null;
     field.focus();
     const samples: number[] = [];
+    const work: number[] = [];
     let text = typed;
     for (let i = 0; i < KEYSTROKES; i++) {
       const key = "abcdefghijklmnopqrstuvwxyz"[i % 26];
@@ -320,8 +346,11 @@ async function measureInput(): Promise<Latency | { error: string }> {
         field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: key }));
       }
       field.dispatchEvent(keyEvent("keyup", key, {}));
-      const painted = await nextPaint();
+      await Promise.resolve();
+      const handled = performance.now();
+      const { painted, frame, done } = await frameWork();
       samples.push(painted - start);
+      work.push(handled - start + (done - Math.max(frame, handled)));
     }
     if (isField) setValue(field as Field, before);
     else if (box) box.put(before);
@@ -338,6 +367,10 @@ async function measureInput(): Promise<Latency | { error: string }> {
       p95_ms: round(percentile(sorted, 95)),
       max_ms: round(sorted[sorted.length - 1]),
     };
+    const worked = [...work].sort((a, b) => a - b);
+    latency.work_median_ms = round(percentile(worked, 50));
+    latency.work_p95_ms = round(percentile(worked, 95));
+    latency.work_max_ms = round(worked[worked.length - 1]);
     perfResult.input = latency;
     delete perfResult.input_error;
     await writePerf();
@@ -864,10 +897,12 @@ async function run(op: Op): Promise<Result> {
       let nextType = started + every;
       let direction = 1;
       const gaps: number[] = [];
+      const work: number[] = [];
       await new Promise<void>((done) => {
         const tick = (now: number) => {
           gaps.push(now - last);
           last = now;
+          void afterTasks().then((end) => work.push(end - now));
           if (surface && by > 0) {
             if (surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 2) direction = -1;
             if (surface.scrollTop <= 0) direction = 1;
@@ -893,6 +928,7 @@ async function run(op: Op): Promise<Result> {
         over100: gaps.filter((gap) => gap > 100).length,
         typed,
         gaps: gaps.map((gap) => Math.round(gap * 10) / 10),
+        work: work.map((ms) => Math.round(ms * 10) / 10),
         startedAt: Math.round(started),
         pdf: pdfInView(),
       };
