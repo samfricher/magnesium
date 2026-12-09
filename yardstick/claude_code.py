@@ -30,6 +30,7 @@ class Reply:
     results: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=dict)
     cost_usd: float = 0.0
+    session_cost_usd: float = 0.0
     seconds: float = 0.0
     error: str | None = None
     session_id: str | None = None
@@ -39,6 +40,10 @@ class Reply:
 def add_usage(total: dict, usage: dict):
     for key in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
         total[key] = total.get(key, 0) + int(usage.get(key) or 0)
+
+
+def own_cost(total: float, spent: float) -> float:
+    return total - spent if total >= spent else total
 
 
 def signed_out(text: str) -> bool:
@@ -60,6 +65,7 @@ class Conversation:
         self.counter = 0
         self.background: set[str] = set()
         self.ended = False
+        self.spent = 0.0
         threading.Thread(target=self._read, daemon=True).start()
         threading.Thread(target=self._read_err, daemon=True).start()
         self._write({"type": "control_request", "request_id": self._id(), "request": {"subtype": "initialize", "hooks": None}})
@@ -166,14 +172,15 @@ class Conversation:
                             part.get("text", "") for part in content or [] if isinstance(part, dict))
                         reply.results.append({"id": block.get("tool_use_id"), "chars": len(body), "error": bool(block.get("is_error"))})
             elif kind == "result":
+                total = float(value.get("total_cost_usd") or 0)
+                reply.cost_usd += own_cost(total, self.spent)
+                self.spent = total
+                reply.session_cost_usd = total
+                add_usage(reply.usage, value.get("usage") or {})
                 if quiet_after_background is not None:
-                    add_usage(reply.usage, value.get("usage") or {})
-                    reply.cost_usd += float(value.get("total_cost_usd") or 0)
                     continue
                 reply.session_id = value.get("session_id")
                 self.session_id = reply.session_id or self.session_id
-                add_usage(reply.usage, value.get("usage") or {})
-                reply.cost_usd += float(value.get("total_cost_usd") or 0)
                 if value.get("is_error"):
                     reply.error = str(value.get("result") or value.get("subtype"))
                 if signed_out(str(value.get("result") or "")) or signed_out(reply.text):

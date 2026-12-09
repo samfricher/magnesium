@@ -261,7 +261,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     path = adapter.transcript_of(place, conversation.session_id) if conversation.session_id else None
     run = {"scene": scene["id"], "run": number, "seed": seeded, "turns": turns, "error": error,
            "minutes": round((time.monotonic() - started) / 60, 2), "usage": usage, "tokens": sum(usage.values()),
-           "cost_usd": round(sum(t["cost_usd"] for t in turns), 3), "transcript": str(path or ""),
+           "cost_usd": round(conversation.spent, 3), "transcript": str(path or ""),
            "stated": transcript.stated_checks(path) if path else {},
            "real_use_counts": transcript.real_use_counts(path, sections, adapter.tutor_text) if path else None}
     return settle(run, scene, adapter, judge)

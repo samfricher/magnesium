@@ -326,7 +326,7 @@ def build(args, adapter, fixture: Fixture, judge: Judge | None, place, suffix: s
     return {"removed_before_build": removed, "index_settled_first": settled, "plan_found_in": where, "request": request_for(fixture, adapter),
             "planning": trace, "map": map_size(view), "earlier": check_earlier.counts(view),
             "place": str(place.root),
-            "turns": turns, "minutes": minutes, "usage": usage, "tokens": sum(usage.values()), "cost_usd": round(sum(t["cost_usd"] for t in turns), 3),
+            "turns": turns, "minutes": minutes, "usage": usage, "tokens": sum(usage.values()), "cost_usd": round(conversation.spent, 3),
             "built": built, "scores": scores, "session_id": conversation.session_id, "searches": searches(log),
             "transcript": str(adapter.transcript_of(place, conversation.session_id) or "")}
 
