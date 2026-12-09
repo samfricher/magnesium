@@ -616,6 +616,7 @@ impl Store {
         };
         let mut turns: Vec<Turn> = text
             .lines()
+            .filter(|line| line.contains(session))
             .filter_map(|line| serde_json::from_str::<Turn>(line).ok())
             .filter(|turn| turn.session == session && !reached_no_tutor(turn))
             .collect();
@@ -624,6 +625,7 @@ impl Store {
         if let Ok(notes) = fs::read_to_string(self.task_notes(folder)) {
             let by_ms: BTreeMap<i64, TaskNote> = notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<TaskNote>(line).ok())
                 .filter(|note| note.session == session)
                 .map(|note| (note.ms, note))
@@ -640,6 +642,7 @@ impl Store {
             let mut by_ms: BTreeMap<i64, Vec<String>> = BTreeMap::new();
             for note in notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<MarksNote>(line).ok())
                 .filter(|note| note.session == session)
             {
@@ -659,6 +662,7 @@ impl Store {
         if let Ok(notes) = fs::read_to_string(self.closing_notes(folder)) {
             let by_ms: BTreeMap<i64, Vec<String>> = notes
                 .lines()
+                .filter(|line| line.contains(session))
                 .filter_map(|line| serde_json::from_str::<ClosingNote>(line).ok())
                 .filter(|note| note.session == session && !note.lines.is_empty())
                 .map(|note| (note.ms, note.lines))

@@ -87,10 +87,12 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.workspace = { title: document.querySelector(".page-title")?.textContent ?? null };
 
     actions.goWorkspace(null);
-    await until("Home", () => document.querySelector('[data-page="home"] [data-drive="start"]') !== null, 10_000);
+    await until("Home", () => document.querySelector('[data-page="home"] .place[data-row]') !== null, 10_000);
     await wait(100);
-    steps.homePage = { rows: document.querySelectorAll('[data-page="home"] [data-row]').length, first: document.querySelector('[data-drive="start"]')?.textContent ?? null };
-    if (document.activeElement?.getAttribute("data-drive") !== "start") throw new Error("Home's first row does not have the focus");
+    steps.homePage = { rows: document.querySelectorAll('[data-page="home"] [data-row]').length, first: document.querySelector('[data-page="home"] .place[data-row]')?.getAttribute("data-drive") ?? null };
+    if (!document.activeElement?.matches('[data-page="home"] .place[data-row]')) throw new Error("Home's first space does not have the focus");
+    const homeNoise = Array.from(document.querySelectorAll('[data-page="home"] .place')).map((row) => row.textContent ?? "").filter((words) => /\bdue\b|\d+\s*(checks?|questions?)\b/i.test(words));
+    if (homeNoise.length > 0) throw new Error(`Home's spaces carry counts: ${JSON.stringify(homeNoise)}`);
     noRawFiles("Home");
     noRetiredNames("Home");
 
@@ -223,6 +225,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     }
 
     actions.goWorkspace(folder);
+    await until("the material link", () => document.querySelector('[data-page="workspace"] [data-drive="material-part"]') !== null, 10_000);
+    if (document.querySelector('[data-page="workspace"] [data-drive="material"]') !== null) throw new Error("the material part was open before its link was followed");
+    document.querySelector<HTMLElement>('[data-page="workspace"] [data-drive="material-part"]')!.click();
     await until("the material folded", () => document.querySelector('[data-page="workspace"] [data-drive="material"]') !== null, 10_000);
     if (document.querySelector('[data-page="workspace"] .file-row') !== null) throw new Error("the material was listed before it was opened");
     document.querySelector<HTMLElement>('[data-page="workspace"] [data-drive="material"]')!.click();
@@ -367,11 +372,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         const rule = getComputedStyle(words(), "::after");
         const mark = getComputedStyle(words(), "::before");
         const hang = parseFloat(getComputedStyle(root).getPropertyValue("--hang")) || 0;
+        const plus = document.querySelector<HTMLElement>('.session.in-front .line.lesson [data-drive="more"]');
         return {
           rule: rule.content !== "none" && rule.borderTopStyle === "solid" ? rule.borderTopWidth : null,
           from: rule.content !== "none" ? Math.round(parseFloat(rule.left) + hang) : null,
           to: rule.content !== "none" ? Math.round(parseFloat(rule.right)) : null,
           mark: mark.content,
+          plusHangs: plus !== null && plus.getBoundingClientRect().right <= words().getBoundingClientRect().left + 1,
         };
       };
       steps.lineLooks = { bare: look("bare"), ruled: look("ruled"), soft: look("soft") };
@@ -379,7 +386,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       else root.dataset.field = was;
       const { bare, ruled, soft } = steps.lineLooks as Record<string, ReturnType<typeof look>>;
       if (ruled.rule !== "1px" || ruled.from !== 0 || ruled.to !== 0) throw new Error(`the ruled line has no hairline from its "›" to the column's end: ${JSON.stringify(steps.lineLooks)}`);
-      if (ruled.mark !== bare.mark || bare.mark === "none") throw new Error(`the ruled line does not hang the bare line's "›": ${JSON.stringify(steps.lineLooks)}`);
+      if ([bare, ruled, soft].some((each) => each.mark !== "none" || !each.plusHangs)) throw new Error(`a look does not hang the line's + in the margin in place of a "›": ${JSON.stringify(steps.lineLooks)}`);
       if (bare.rule !== null || soft.rule !== null) throw new Error(`a look other than the ruled line drew a rule: ${JSON.stringify(steps.lineLooks)}`);
     }
 
@@ -568,8 +575,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const drift: Record<string, number | null> = { afterQuote: fromEnd() };
     steps.drift = drift;
 
-    steps.controls = ["more", "plan-toggle", "settings", "tab-1", "tab-2", "home", "new-tab"].filter((name) => document.querySelector(`[data-drive="${name}"]`) !== null);
-    if ((steps.controls as string[]).length !== 7) throw new Error(`a visible control is missing: ${JSON.stringify(steps.controls)}`);
+    steps.controls = ["more", "plan-toggle", "crumb", "tab-1", "tab-2"].filter((name) => document.querySelector(`[data-drive="${name}"]`) !== null);
+    if ((steps.controls as string[]).length !== 5) throw new Error(`a control is missing: ${JSON.stringify(steps.controls)}`);
+    if (document.querySelector('.bar [data-drive="settings"]') !== null) throw new Error("Settings shows in the bar over a session");
     const planWord = document.querySelector('[data-drive="plan-toggle"]')?.textContent ?? null;
     if (planWord !== "Plan") throw new Error(`the tab bar's switch for the plan says ${JSON.stringify(planWord)}`);
     press("k", { meta: true });

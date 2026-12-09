@@ -66,6 +66,7 @@ export const emptySession: SessionState = {
 export type Action =
   | { type: "opened"; turns: Turn[] }
   | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
+  | { type: "marks"; turns: LessonTurn[] }
   | { type: "reopened" }
   | { type: "released" }
   | { type: "sent"; shown: string; now: number; said?: Said; question?: string; signals?: Signals; held?: string }
@@ -239,6 +240,14 @@ export function reduce(state: SessionState, action: Action): SessionState {
           ? { ...blankLive(last.learner, last.ms, "idle"), done: last.tutor ? [last.tutor] : [], interrupted: last.interrupted }
           : null,
       };
+    }
+    case "marks": {
+      const turns = action.turns;
+      if (state.open || turns.length !== state.earlier.length + (state.live ? 1 : 0) || (state.live && state.live.status !== "idle")) return state;
+      const earlier = state.earlier.map((turn, at) => (turns[at].marks && turns[at].ms === turn.ms ? { ...turn, marks: turns[at].marks } : turn));
+      const last = turns[turns.length - 1];
+      const live = state.live && last?.marks && last.ms === state.live.since ? { ...state.live, marks: last.marks } : state.live;
+      return { ...state, earlier, live };
     }
     case "shown": {
       const turns = action.turns;

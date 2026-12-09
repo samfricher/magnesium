@@ -3,6 +3,7 @@ import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
 import { core } from "../bridge";
+import { useFullInline } from "../inline";
 import { holdBack, renderInline, renderMarkdown, setSourcesApart } from "../render";
 import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
@@ -353,7 +354,6 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
   );
 });
 
-export const Line = memo(function Line({ text, className }: { text: string; className?: string }) {
-  const html = useMemo(() => renderInline(text), [text]);
-  return <span className={className ? `line ${className}` : "line"} dangerouslySetInnerHTML={{ __html: html }} />;
-});
+useFullInline(renderInline);
+
+export { Line } from "./Line";

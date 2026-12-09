@@ -133,7 +133,7 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
     const line = list?.parentElement;
     if (!open || !list || !line) return setRoom(null);
     const box = line.getBoundingClientRect();
-    const top = document.querySelector(".tabs")?.getBoundingClientRect().bottom ?? 0;
+    const top = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0;
     const above = box.top - top - 40;
     const below = window.innerHeight - box.bottom - 16;
     const wanted = Math.min(list.scrollHeight, window.innerHeight * 0.62);

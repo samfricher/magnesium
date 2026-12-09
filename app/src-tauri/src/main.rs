@@ -23,6 +23,7 @@ use mg_core::{Manager, Store};
 use serde::Serialize;
 use tauri::{Emitter, Manager as _, State, WindowEvent};
 
+mod camera;
 mod glass;
 mod harness;
 mod menu;
@@ -648,6 +649,8 @@ fn main() {
             set_block_minutes,
             attach,
             attach_bytes,
+            camera::camera_devices,
+            camera::take_photo,
             add_material,
             add_pasted_text,
             marks,
@@ -676,6 +679,7 @@ fn main() {
             harness::harness_menu_native,
             harness::harness_menu_click,
             harness::harness_frame,
+            camera::harness_camera,
         ])
         .build(tauri::generate_context!())
         .expect("the window could not start")

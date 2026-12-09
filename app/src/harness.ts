@@ -1,8 +1,9 @@
-import { core, isDemo } from "./bridge";
+import { core } from "./bridge";
+import { takeIpcLog } from "./ipcLog";
+import { marks, onReady, shared, type Config } from "./boot";
 import { boxOf } from "./lineBox";
 import type { AgentEvent, Intent, Signals } from "./types";
 
-type Config = { drive: boolean; perf: boolean; started_ms: number };
 type Op = { id: number; op: string; [key: string]: unknown };
 type Result = { ok: boolean; error?: string; [key: string]: unknown };
 type Latency = { samples: number; median_ms: number; p95_ms: number; max_ms: number };
@@ -10,20 +11,9 @@ type Latency = { samples: number; median_ms: number; p95_ms: number; max_ms: num
 const QUIET_MS = 1500;
 const KEYSTROKES = 60;
 
-let readyCalled = false;
 let config: Config | null = null;
 let invokeFn: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
 const perfResult: { startup_ms?: number; ready_ms?: number; input?: Latency; input_error?: string; marks?: Record<string, number> } = {};
-const marks: Record<string, number> = {};
-
-export function mark(name: string): void {
-  if (!(name in marks)) marks[name] = Date.now();
-}
-type Probe = { session: () => unknown; attach: (paths: string[]) => boolean };
-let probe: Probe | null = null;
-export function setProbe(given: Probe): void {
-  probe = given;
-}
 
 let measuring: Promise<unknown> | null = null;
 
@@ -47,12 +37,9 @@ function nextPaint(): Promise<number> {
 
 const sleep = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
-export function ready(): void {
-  if (readyCalled) return;
-  readyCalled = true;
-  const calledAt = Date.now();
-  void configured.then(async (found) => {
-    if (!found?.perf) return;
+function measureStartup(found: Config): void {
+  const calledAt = shared.readyAt ?? Date.now();
+  void (async () => {
     await nextPaint();
     perfResult.startup_ms = Date.now() - found.started_ms;
     perfResult.ready_ms = calledAt - found.started_ms;
@@ -63,7 +50,7 @@ export function ready(): void {
       await sleep(250);
     }
     await measureInput();
-  });
+  })();
 }
 
 async function writePerf(): Promise<void> {
@@ -73,6 +60,7 @@ async function writePerf(): Promise<void> {
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
 const drawnNow = (element: HTMLElement): boolean => element.checkVisibility?.() !== false && element.getClientRects().length > 0;
+const headDrawn = (element: HTMLElement): boolean => drawnNow(element) && element.getBoundingClientRect().height > 1;
 
 function visible(element: Element): boolean {
   if (!(element instanceof HTMLElement) && !(element instanceof SVGElement)) return false;
@@ -109,7 +97,9 @@ const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 const CLICKABLE = "button, a[href], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], label, summary, input, select, textarea, [tabindex], [data-drive]";
 
 function find(target: string, driveOnly = false): HTMLElement | null {
-  const named = Array.from(document.querySelectorAll<HTMLElement>(`[data-drive="${CSS.escape(target)}"]`)).filter(visible);
+  const all_ = Array.from(document.querySelectorAll<HTMLElement>(`[data-drive="${CSS.escape(target)}"]`));
+  const named = all_.filter(visible);
+  if (named.length === 0 && /^tab-\d+$/.test(target)) return all_.find((element) => element.closest(".tabs[hidden]")) ?? null;
   if (named.length > 0 || driveOnly) return named[0] ?? null;
   const wanted = collapse(target).toLowerCase();
   const all = Array.from(document.body.querySelectorAll<HTMLElement>("*")).filter(
@@ -471,6 +461,155 @@ async function waitIdle(timeoutMs: number, quietMs = QUIET_MS): Promise<Result> 
   return { ok: false, error: `still busy after ${timeoutMs} ms`, waited_ms: Date.now() - start };
 }
 
+type Until = { text?: string; drive?: string; selector?: string; gone?: boolean; anywhere?: boolean };
+
+const quoted = (words: string) =>
+  !words.includes("'") ? `'${words}'` : !words.includes('"') ? `"${words}"` : `concat('${words.split("'").join(`', "'", '`)}')`;
+
+function inView(element: Element): boolean {
+  return Array.from(element.getClientRects()).some((rect) => rect.bottom > 0 && rect.right > 0 && rect.top < window.innerHeight && rect.left < window.innerWidth && rect.width > 0 && rect.height > 0);
+}
+
+function holds(until: Until): boolean {
+  const seen = (element: Element | null | undefined) =>
+    !!element && visible(element) && element.checkVisibility?.({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true }) !== false && (until.anywhere || inView(element));
+  let found = false;
+  if (until.drive !== undefined) found = Array.from(document.querySelectorAll(`[data-drive="${CSS.escape(until.drive)}"]`)).some(seen);
+  else if (until.selector !== undefined) found = Array.from(document.querySelectorAll(until.selector)).some(seen);
+  else if (until.text !== undefined) {
+    const hits = document.evaluate(`//text()[contains(., ${quoted(until.text)})]`, document.body, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+    for (let i = 0; i < hits.snapshotLength && !found; i++) found = seen(hits.snapshotItem(i)?.parentElement);
+  }
+  return until.gone ? !found : found;
+}
+
+const epochNow = () => performance.timeOrigin + performance.now();
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+type Boot = { frames: number; blank_frames: number; frames_before_drawn: number; drawn_at: number | null; quiet_at: number | null; watch_from: number; gaps: number[]; timed_out: boolean };
+let booting: Promise<Boot> | null = null;
+
+function watchBoot(op: Op): Promise<Boot> {
+  const until = (op.until ?? {}) as Until;
+  const ms = Number(op.ms ?? 15_000);
+  const quiet = Number(op.quiet_ms ?? 300);
+  const from = performance.now();
+  let changed = from;
+  const watch = new MutationObserver(() => (changed = performance.now()));
+  watch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  return new Promise((done) => {
+    const boot: Boot = { frames: 0, blank_frames: 0, frames_before_drawn: 0, drawn_at: null, quiet_at: null, watch_from: round1(performance.timeOrigin + from), gaps: [], timed_out: false };
+    let last = from;
+    let drawnAt: number | null = null;
+    const finish = (timedOut: boolean) => {
+      watch.disconnect();
+      boot.timed_out = timedOut;
+      done(boot);
+    };
+    const tick = (now: number) => {
+      boot.frames += 1;
+      boot.gaps.push(round1(now - last));
+      last = now;
+      if (drawnAt === null) {
+        const root = document.getElementById("root");
+        if (!root || root.childElementCount === 0 || (root.textContent ?? "").trim() === "") boot.blank_frames += 1;
+        if (holds(until)) {
+          drawnAt = now;
+          const channel = new MessageChannel();
+          channel.port1.onmessage = () => (boot.drawn_at = round1(epochNow()));
+          channel.port2.postMessage(0);
+        } else boot.frames_before_drawn += 1;
+      } else if (now - Math.max(changed, drawnAt) >= quiet) {
+        boot.quiet_at = round1(performance.timeOrigin + Math.max(changed, drawnAt));
+        return finish(false);
+      }
+      if (now - from > ms) return finish(true);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function act(spec: Record<string, unknown>): Promise<string | null> {
+  if (spec.click !== undefined) {
+    const element = find(String(spec.click), spec.by === "drive");
+    if (!element) return `nothing visible is named ${JSON.stringify(spec.click)}`;
+    click(element);
+    return null;
+  }
+  if (spec.key !== undefined) {
+    press(String(spec.key), spec as { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean });
+    return null;
+  }
+  if (Array.isArray(spec.menu)) {
+    try {
+      await invoke<string>("harness_menu_click", { path: spec.menu.map(String) });
+      return null;
+    } catch (error) {
+      return String(error);
+    }
+  }
+  return "name a click, a key or a menu";
+}
+
+async function transition(op: Op): Promise<Result> {
+  const until = (op.until ?? null) as Until | null;
+  const ms = Number(op.ms ?? 10_000);
+  const quiet = Number(op.quiet_ms ?? 300);
+  const action = (op.action ?? {}) as Record<string, unknown>;
+  if (until && !op.allow_already && holds(until)) return { ok: false, error: `already holds before the action: ${JSON.stringify(until)}` };
+  await nextPaint();
+  let changed = 0;
+  const watch = new MutationObserver(() => (changed = performance.now()));
+  watch.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+  const started = performance.now();
+  changed = started;
+  const failed = await act(action);
+  if (failed) {
+    watch.disconnect();
+    return { ok: false, error: failed };
+  }
+  const painted = await nextPaint();
+  const gaps: { at: number; ms: number }[] = [{ at: painted, ms: painted - started }];
+  let drawnFrame: number | null = until ? null : painted;
+  let drawnPaint: number | null = until ? null : painted;
+  let settled: number | null = null;
+  await new Promise<void>((done) => {
+    let last = painted;
+    const tick = (now: number) => {
+      gaps.push({ at: now, ms: now - last });
+      last = now;
+      if (drawnFrame === null && until && holds(until)) {
+        drawnFrame = now;
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => (drawnPaint = performance.now());
+        channel.port2.postMessage(0);
+      }
+      if (drawnFrame !== null && now - Math.max(changed, drawnFrame) >= quiet) {
+        settled = Math.max(changed, drawnFrame);
+        return done();
+      }
+      if (now - started > ms) return done();
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  watch.disconnect();
+  if (drawnFrame !== null && drawnPaint === null) await nextPaint();
+  const end: number = settled ?? performance.now();
+  const within = gaps.filter((gap) => gap.at <= end + 1).map((gap) => round1(gap.ms));
+  return {
+    ok: drawnFrame !== null,
+    ...(drawnFrame === null ? { error: `not drawn within ${ms} ms: ${JSON.stringify(until)}` } : {}),
+    paint_ms: round1(painted - started),
+    drawn_ms: drawnPaint === null ? null : round1(drawnPaint - started),
+    settled_ms: settled === null ? null : round1(settled - started),
+    started_at: round1(performance.timeOrigin + started),
+    gaps_until_settled: within,
+    gaps: gaps.map((gap) => round1(gap.ms)),
+  };
+}
+
 async function run(op: Op): Promise<Result> {
   switch (op.op) {
     case "type": {
@@ -662,20 +801,21 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "ready":
-      return { ok: true, ready: readyCalled, startup_ms: perfResult.startup_ms };
+      return { ok: true, ready: shared.readyAt !== null, startup_ms: perfResult.startup_ms };
     case "errors":
       return { ok: true, errors: [...(window.__mgErrors ?? [])] };
     case "session": {
-      const found = probe?.session() ?? null;
+      const found = shared.probe?.session() ?? null;
       if (!found) return { ok: false, error: "no session is in front" };
       const files = Array.from(document.querySelectorAll(".session.in-front .attached .file")).map((file) => collapse((file as HTMLElement).innerText).replace(/\s*×$/, ""));
-      const heads = Array.from(document.querySelectorAll<HTMLElement>(".session.in-front .step-head"))
-        .filter(drawnNow)
-        .map((head) => collapse(head.textContent ?? "").replace(/^\d+\s*/, ""));
+      const stepHeads = Array.from(document.querySelectorAll<HTMLElement>(".session.in-front .step-head"));
+      const headText = (head: HTMLElement) => collapse(head.textContent ?? "").replace(/^\d+\s*/, "");
+      const heads = stepHeads.filter(headDrawn).map(headText);
+      const spokenHeads = stepHeads.filter(drawnNow).map(headText);
       const count = document.querySelector<HTMLElement>(".session.in-front .top-edge .top-count");
       const markSaid = document.querySelector<HTMLElement>('.session.in-front [data-role="mark-said"]')?.textContent ?? null;
       const passDays = Array.from(document.querySelectorAll<HTMLElement>('.session.in-front [data-role="pass-days"]')).map((days) => ({ day: Number(days.dataset.day), arriving: days.querySelector(".arriving") !== null, hung: !days.classList.contains("inline"), left: Math.round(days.getBoundingClientRect().left) }));
-      return { ok: true, ...(found as object), files, heads, top_count: count ? collapse(count.textContent ?? "") : null, focus: focusName(), key_window: document.hasFocus(), document: pdfInView(), mark_said: markSaid, pass_days: passDays };
+      return { ok: true, ...(found as object), files, heads, spoken_heads: spokenHeads, top_count: count ? collapse(count.textContent ?? "") : null, focus: focusName(), key_window: document.hasFocus(), document: pdfInView(), mark_said: markSaid, pass_days: passDays };
     }
     case "smooth": {
       const ms = Number(op.ms ?? 5000);
@@ -717,6 +857,7 @@ async function run(op: Op): Promise<Result> {
         over50: gaps.filter((gap) => gap > 50).length,
         over100: gaps.filter((gap) => gap > 100).length,
         typed,
+        gaps: gaps.map((gap) => Math.round(gap * 10) / 10),
         startedAt: Math.round(started),
         pdf: pdfInView(),
       };
@@ -760,7 +901,7 @@ async function run(op: Op): Promise<Result> {
         const last = replies[replies.length - 1];
         return last ? Math.round(last.getBoundingClientRect().top * 10) / 10 : null;
       };
-      const drawn = () => Array.from(document.querySelectorAll<HTMLElement>(".session.in-front .step-head")).filter(drawnNow).length;
+      const drawn = () => Array.from(document.querySelectorAll<HTMLElement>(".session.in-front .step-head")).filter(headDrawn).length;
       let endedAt: number | null = null;
       let stepAt: number | null = null;
       let headAt: number | null = null;
@@ -1047,7 +1188,7 @@ async function run(op: Op): Promise<Result> {
     case "attach": {
       const paths = Array.isArray(op.paths) ? op.paths.map(String) : op.path ? [String(op.path)] : [];
       if (paths.length === 0) return { ok: false, error: "name a path or paths" };
-      if (!probe?.attach(paths)) return { ok: false, error: "no session is in front" };
+      if (!shared.probe?.attach(paths)) return { ok: false, error: "no session is in front" };
       for (let i = 0; i < 50 && document.querySelectorAll(".session.in-front .attached .file").length === 0; i++) await sleep(100);
       await nextPaint();
       return { ok: true };
@@ -1101,6 +1242,15 @@ async function run(op: Op): Promise<Result> {
         return { ok: false, error: String(error) };
       }
     }
+    case "ipc":
+      return { ok: true, now: performance.timeOrigin + performance.now(), calls: takeIpcLog() };
+    case "boot_watch":
+      booting = watchBoot(op);
+      return { ok: true };
+    case "boot_take":
+      return booting ? { ok: true, ...(await booting), started_ms: config?.started_ms ?? null } : { ok: false, error: "no boot_watch was asked for" };
+    case "transition":
+      return transition(op);
     default:
       return { ok: false, error: `no such op: ${op.op}` };
   }
@@ -1137,17 +1287,9 @@ async function driveLoop(): Promise<void> {
   }
 }
 
-const configured: Promise<Config | null> = isDemo
-  ? Promise.resolve(null)
-  : invoke<Config>("harness_config")
-      .then((found) => {
-        config = found;
-        if (found.drive || found.perf) void listen();
-        if (found.drive) void driveLoop();
-        return found;
-      })
-      .catch(() => null);
-
-export function harnessOn(): boolean {
-  return !!config && (config.drive || config.perf);
+export function start(found: Config): void {
+  config = found;
+  void listen();
+  if (found.drive) void driveLoop();
+  if (found.perf) onReady(() => measureStartup(found));
 }

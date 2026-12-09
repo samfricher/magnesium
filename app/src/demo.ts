@@ -579,6 +579,9 @@ export function demoCore(): Core {
     setBlockMinutes: async () => {},
     attach: async (path, group) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
     attachBytes: async (name, _bytes, group) => `Study/handed-in/${group}/2026-11-12/${name}`,
+    cameraDevices: async () => [],
+    takePhoto: async () => [],
+    onPhotos: async () => () => {},
     addMaterial: async (paths): Promise<Added> => {
       const names = paths.map((path) => path.split("/").pop() ?? path);
       materialNames = [...names, ...materialNames];

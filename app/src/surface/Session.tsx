@@ -1,5 +1,6 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 
+import { takeTurns } from "../ahead";
 import { sentMaths } from "../maths";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { marksOfTurns } from "../marks";
@@ -24,6 +25,7 @@ import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, typ
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
+import { SessionRecord } from "./Record";
 import { pageClock, wordsBatch, type WordsBatch } from "../wordsBatch";
 import { inTask, quotable, selectedWords, selecting } from "../selection";
 import { readingSpot } from "../reading";
@@ -212,6 +214,9 @@ function liveTurn(session: SessionState): LessonTurn | null {
 
 const SIZING_MS = 6;
 
+const FIRST_DRAWN = 6;
+const GROW_BY = 8;
+
 export const Session = forwardRef<HTMLDivElement, Props>(function Session(props, outer) {
   const { tab, api } = props;
   const folder = tab.folder;
@@ -220,6 +225,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [plan, setPlan] = useState<Plan | null>(null);
   const [session, dispatch] = useReducer(reduce, emptySession);
   const [sittingStart, setSittingStart] = useState(0);
+  const [drawnFrom, setDrawnFrom] = useState<number | null>(null);
   const [sittingTitle, setSittingTitle] = useState<string>(tab.title);
   const [raised, setRaisedState] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
@@ -228,10 +234,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const [changed, setChanged] = useState<PlanDiff | null>(null);
   const [draft, setDraft] = useState("");
   const [painted, setPainted] = useState(false);
-  const [headGone, setHeadGone] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  const [fact, setFact] = useState<{ kind: "mark" | "plan"; text: string; title?: string; since: number } | null>(null);
-  const [factSeen, setFactSeen] = useState(true);
   const [markSaid, setMarkSaid] = useState("");
   const [reading, setReading] = useState(false);
   const [lookedBack, setLookedBack] = useState(false);
@@ -382,28 +385,37 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const opened = await refreshHome();
-      if (!alive) return;
-      const planning = refreshPlan();
       const kept = placeOf(place);
       setDraft(kept.draft || kept.answerDraft);
       if (tab.session) {
-        const [saved, marks] = await Promise.all([api.lessonTurns(folder, tab.session).catch(() => [] as SavedTurn[]), api.marks(folder).catch(() => null)]);
+        const id = tab.session;
+        const marking = api.marks(folder).catch(() => null);
+        const opening = refreshHome();
+        const planning = refreshPlan();
+        const saved = await takeTurns(api, folder, id);
         if (!alive) return;
         const noted = [...saved].reverse().find((turn) => turn.noted);
-        const shown = rebuild(saved, marks, tab.session);
+        const shown = rebuild(saved, null, id);
+        if (shown.length > FIRST_DRAWN) setDrawnFrom(shown.length - FIRST_DRAWN);
         dispatch({ type: "shown", turns: shown, ...(noted ? { task: { text: noted.task ?? null } } : {}) });
         setSittingStart(0);
+        restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
+        setPhase("lesson");
         void api
           .answersOnly(folder)
           .then((on) => on && alive && dispatch({ type: "event", event: { type: "answers_only", on } }))
           .catch(() => {});
-        if (!tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
-        restoring.current = kept.seenMs > 0 ? kept.fromFoot : 0;
-        setPhase("lesson");
+        const marks = await marking;
+        if (alive && marks && marks.length > 0) dispatch({ type: "marks", turns: rebuild(saved, marks, id) });
+        const opened = await opening;
+        if (alive && !tab.title && opened?.last?.goal) setSittingTitle(opened.last.goal);
+        void planning;
       } else {
-        await planning;
+        const known = now.current.home;
+        const [opened] = await Promise.all([known ? Promise.resolve(known) : refreshHome(), refreshPlan()]);
+        if (known) void refreshHome();
         if (!alive) return;
+        void opened;
         setPhase("rest");
       }
     })();
@@ -453,8 +465,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "turn_ended") void refreshHome();
     if (event.type === "turn_started") setMarkSaid("");
     if (event.type === "marked") {
-      const since = now.current.session.live?.since ?? 0;
-      setFact({ kind: "mark", text: markWords(event.mark), since });
       markArrived(event.mark.id);
       const words = [markWords(event.mark), passDaySpoken(event.mark), passWords(event.mark)].filter(Boolean).join(" ");
       setMarkSaid((said) => (said ? `${said} ${words}` : words));
@@ -470,8 +480,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const live = now.current.session.live;
         const sessionId = now.current.props.tab.session;
         if (live && sessionId) keepChange(sessionId, live.learner, tutorText(live), { ...(live.change ?? {}), ...diff, changes: [...(live.change?.changes ?? []), ...diff.changes] });
-        const moved = diff.changes.filter((each) => !each.route);
-        if (moved.length > 0) setFact({ kind: "plan", text: `The plan changed: ${moved.map((each) => `${each.what}, ${each.detail}`).join("; ")}.`, since: live?.since ?? 0 });
         setChanged((old) => ({
           changes: [...(old?.changes ?? []), ...diff.changes],
           moved: { ...(old?.moved ?? {}), ...diff.moved },
@@ -565,7 +573,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         props.onEngine();
       }
       spot.follow();
-      setFact(null);
       dispatch({ type: "sent", shown: text, now: Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
       shown = true;
       act();
@@ -602,6 +609,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   sayRef.current = say;
 
   const askHelp = useCallback((words: string) => void sayRef.current(words, "help", undefined, undefined, {}), []);
+  const [askedMark, setAskedMark] = useState<string | null>(null);
+  const openMark = useCallback((mark: Mark) => {
+    setAskedMark(mark.id);
+    now.current.props.onShowPanel();
+  }, []);
   const dispute = useCallback((mark: Mark) => {
     if (isBusyNow(now.current.session)) return;
     void sayRef.current(disputeWords(mark), "talk", undefined, undefined, { dispute: mark.id });
@@ -650,6 +662,32 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     },
     [api, folder, note],
   );
+  const [camera, setCamera] = useState(false);
+  const lookForCamera = useCallback(() => {
+    void api.cameraDevices().then(
+      (devices) => setCamera(devices.length > 0),
+      () => setCamera(false),
+    );
+  }, [api]);
+  useEffect(() => {
+    if (!props.active) return;
+    const later = window.setTimeout(lookForCamera, 1500);
+    return () => window.clearTimeout(later);
+  }, [props.active, lookForCamera]);
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let alive = true;
+    void api.onPhotos((arrived) => {
+      if (!inFront.current || arrived.folder !== folder) return;
+      if (arrived.error) note(arrived.error);
+      if (arrived.paths.length > 0) lineRef.current?.add(arrived.paths);
+    }).then((off) => (alive ? (stop = off) : off()));
+    return () => {
+      alive = false;
+      stop?.();
+    };
+  }, [api, folder, note]);
+  const onTakePhoto = useCallback((at: { x: number; y: number }, working: boolean) => api.takePhoto(at, working ? "working" : "attached", folder), [api, folder]);
   const onPasteImage = useCallback((name: string, bytes: Uint8Array, working: boolean) => api.attachBytes(name, bytes, working ? "working" : "attached", folder), [api, folder]);
 
   const drop = (paths: string[]) => {
@@ -893,25 +931,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     props.onAsking(tab.key, asking);
   }, [asking]);
 
-  useEffect(() => {
-    const root = surface.current;
-    if (!fact || !root) return;
-    const own = root.querySelector<HTMLElement>(`article[data-ms="${fact.since}"] .record`);
-    if (!own) {
-      setFactSeen(false);
-      return;
-    }
-    const watch = new IntersectionObserver((entries) => setFactSeen(entries.some((entry) => entry.isIntersecting)), { root, threshold: 0.5 });
-    watch.observe(own);
-    return () => watch.disconnect();
-  }, [fact, session]);
-
   const placeSeen = () => {
     const el = surface.current;
     if (!el || now.current.phase !== "lesson") return;
     const fromFoot = Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
-    const head = nowRef.current?.querySelector<HTMLElement>(".head");
-    if (head && nowRef.current) setHeadGone(el.scrollTop > nowRef.current.offsetTop + head.offsetTop + head.offsetHeight - 66);
     setScrolled(el.scrollTop > 4);
     keepPlace(now.current.place, { fromFoot: Math.round(fromFoot) });
   };
@@ -1019,8 +1042,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     window.addEventListener("resize", resized);
     return () => window.removeEventListener("resize", resized);
   }, []);
-  const firstSaid = phase === "lesson" ? (turns[sittingStart]?.learner ?? "") : "";
-  const titleIsFirstWords = firstSaid.trim() !== "" && sittingTitle.trim() !== "" && firstWords(firstSaid, 80) === sittingTitle;
   const ownBusy = isBusyNow(session);
   const isBusy = ownBusy || props.elsewhereBusy;
   const page: AnswerPage = phase === "lesson" && task !== null && !ownBusy && session.cards.length === 0 ? (reading || lookedBack ? "open" : "folded") : null;
@@ -1044,6 +1065,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const foldedNow = useRef(folded);
   foldedNow.current = folded;
   const wake = useRef<() => void>(() => {});
+  const sizeAway = useRef<() => void>(() => {});
   useEffect(() => {
     const section = nowRef.current;
     if (!section) return;
@@ -1142,6 +1164,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     sized.observe(section);
     const styled = new MutationObserver(check);
     styled.observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+    sizeAway.current = () => {
+      owed = owed ?? "away";
+      measure();
+    };
     owed = "all";
     measure();
     return () => {
@@ -1167,8 +1193,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   useLayoutEffect(() => {
     if (heldStep !== null && !holdingStep) setHeldStep(null);
   }, [heldStep, holdingStep]);
-  const stepAt = plan?.steps.findIndex((step) => step.status === "doing") ?? -1;
-  const currentStep = stepAt >= 0 ? plan!.steps[stepAt].step : null;
   const restVerb = rest?.start ? (/^↩ ([a-z]+(?: on)?)/.exec(rest.keys)?.[1] ?? "start") : null;
   const restOthers = rest ? (rest.start ? rest.keys.replace(/^↩ [a-z]+(?: on)?\s*/, "") : rest.keys) : "";
 
@@ -1369,18 +1393,41 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     withdrawHomeAnswer();
     interrupt();
   }, [interrupt, withdrawHomeAnswer]);
+  const recordTurns = useMemo(() => turns.slice(sittingStart), [turns, sittingStart]);
   const shownFrom = Math.max(sittingStart, turns.length - 150);
-  const sittingTurns = phase === "lesson" ? turns.slice(shownFrom) : [];
+  const drawFrom = drawnFrom === null ? shownFrom : Math.max(shownFrom, drawnFrom);
+  const sittingTurns = phase === "lesson" ? turns.slice(drawFrom) : [];
+  useEffect(() => {
+    if (drawnFrom === null || phase !== "lesson") return;
+    if (drawnFrom <= shownFrom) {
+      setDrawnFrom(null);
+      sizeAway.current();
+      return;
+    }
+    if (!props.active) return;
+    let gone = false;
+    const frame = requestAnimationFrame(() =>
+      setTimeout(() => {
+        if (!gone) startTransition(() => setDrawnFrom((from) => (from === null ? null : Math.max(shownFrom, from - GROW_BY))));
+      }, 0),
+    );
+    return () => {
+      gone = true;
+      cancelAnimationFrame(frame);
+    };
+  }, [drawnFrom, phase, shownFrom, props.active]);
   const stopKey = keyName(props.prefs.keys["stop-reply"]) || "esc";
   const keys = props.prefs.keys;
   const keyFor = useCallback((action: KeyAction) => keyName(keys[action]), [keys]);
   const takenKey = useCallback((event: KeyboardEvent) => actionOf(event, keys) !== null, [keys]);
   const moreRows = useMemo<LineRow[]>(
-    () => [{ id: "model", label: "Model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
+    () => [{ id: "model", label: "Model", icon: "model", detail: picker.name ?? undefined, leads: true, group: "session", run: () => pickerRef.current.toggle() }],
     [picker.name],
   );
+  const closePicker = useCallback(() => {
+    if (pickerRef.current.open) pickerRef.current.toggle();
+  }, []);
   const paused = props.covered || !props.active || session.cards.length > 0;
-  const footFact = fact && task === null && !factSeen ? fact : null;
   const lookKey = keyName(props.prefs.keys["look-back"]);
   const turnLine = (where: string) =>
     page === null ? null : (
@@ -1403,26 +1450,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       aria-labelledby={tabId(tab.key)}
       aria-hidden={props.active ? undefined : true}
     >
-      {phase === "lesson" && scrolled && (
-        <div className="top-edge" aria-hidden={!headGone}>
-          {headGone && (
-            <div className="inner">
-              {currentStep && !props.panel && (
-                <span className="top-count" data-role="top-count">{`${stepAt + 1} of ${plan!.steps.length}`}</span>
-              )}
-              {currentStep && !props.panel ? <Line text={currentStep} className="top-step" /> : !currentStep ? <Line text={sittingTitle} className="top-name" /> : null}
-              {turnLine("top")}
-            </div>
-          )}
-        </div>
-      )}
       <main className={scrolled ? "surface scrolled" : "surface"} ref={surface} onScroll={onScroll}>
         <div className="column">
           <section className={`now ${phase}${page !== null ? " turnable" : ""}${folded ? " folded" : ""}`} ref={nowRef}>
             {phase === "loading" ? null : rest ? (
               <>
                 <header className="head">
-                  {rest.course && rest.course !== rest.next && <p className="course">{rest.course}</p>}
                   {rest.start ? (
                     <button className="next" data-drive="start-session" onClick={rest.start}>
                       <Line text={rest.next} />
@@ -1450,6 +1483,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                     toolBeside={picker.list}
                     more={moreRows}
                     moreHeld={picker.open}
+                    onMenuClosed={closePicker}
+                    onMenuOpened={lookForCamera}
+                    onTakePhoto={camera ? onTakePhoto : undefined}
                     keyFor={keyFor}
                     takenKey={takenKey}
                     shown={props.active}
@@ -1491,17 +1527,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
               </>
             ) : (
               <>
-                <header className={`head${titleIsFirstWords ? " bare" : ""}${headGone ? " gone" : ""}`}>
-                  {home && <p className="course">{displayName(home.name)}</p>}
-                  {titleIsFirstWords ? (
-                    <h1 className="visually-hidden">
-                      <Line text={sittingTitle} />
-                    </h1>
-                  ) : (
-                    <h1 className="next">
-                      <Line text={sittingTitle} />
-                    </h1>
-                  )}
+                <header className="head bare">
+                  <h1 className="visually-hidden">
+                    <Line text={sittingTitle} />
+                  </h1>
                   {turnLine("head")}
                 </header>
                 {shownFrom > 0 && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
@@ -1511,14 +1540,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
-                  const index = shownFrom + at;
+                  const index = drawFrom + at;
                   const live = index === turns.length - 1 && session.live !== null;
                   const before = index > 0 ? turns[index - 1] : null;
                   return (
                     <Turn
                       key={turnKey(turn, index)}
                       turn={holdingStep && turn.step && turn.ms === heldStep ? { ...turn, step: undefined } : turn}
-                      first={at === 0}
+                      first={index === shownFrom}
                       last={at === drawn.length - 1}
                       open={index === openAt}
                       linksOpen={index !== openAt}
@@ -1527,11 +1556,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       divider={at > 0 && (turn.said === "opening" || opening(turn.learner) !== null)}
                       task={index === openAt ? task?.text : undefined}
                       showQuestion={!before || !(before.posed === turn.question || hasTask(before.tutor) || (turn.question !== undefined && poses(before.tutor, turn.question)))}
-                      settled
-                      planKey={turn.change && !props.panel ? keyName(props.prefs.keys.plan) || null : null}
                       onSource={onSource}
                       onNote={note}
-                      onDispute={dispute}
+                      onMark={openMark}
                       waiting={homeAnswer !== null && !homeAnswerSent && turn.held === homeAnswer.key}
                     />
                   );
@@ -1547,7 +1574,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {error && <p className="record note">{withoutPaths(error)}</p>}
                 <Notices notices={session.notices} onDismiss={onDismiss} onStartAgain={startAgain} onSignIn={props.onSignIn} onPickModel={() => pickerRef.current.toggle()} />
                 <Cards cards={session.cards} onDecide={onDecide} onAnswer={onAnswer} />
-                {home && (
+                {(
                   <div className={`foot${raised ? " raised" : ""}${session.cards.length > 0 ? " asking" : ""}`}>
                     {session.live && session.cards.length === 0 && <Working live={session.live} />}
                     {session.answersOnly && !isBusyNow(session) && <AnswersOnly />}
@@ -1576,6 +1603,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       toolBeside={picker.list}
                       more={moreRows}
                       moreHeld={picker.open}
+                    onMenuClosed={closePicker}
+                    onMenuOpened={lookForCamera}
+                    onTakePhoto={camera ? onTakePhoto : undefined}
                       keyFor={keyFor}
                       takenKey={takenKey}
                       shown={props.active}
@@ -1593,11 +1623,6 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onPutAway={putAway}
                       onLeftEmpty={putAway}
                     />
-                    {footFact && !raised && (
-                      <p className={`fact ${footFact.kind}`} title={footFact.title} data-role="fact">
-                        <Line text={footFact.text} />
-                      </p>
-                    )}
                   </div>
                 )}
               </>
@@ -1607,7 +1632,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       </main>
       {props.panel && (
         <SidePanel
-          plan={<PlanPanel plan={plan} changed={changed} />}
+          plan={
+            <PlanPanel plan={plan} changed={changed}>
+              <SessionRecord turns={recordTurns} asked={askedMark} onDispute={dispute} />
+            </PlanPanel>
+          }
           docs={docs}
           folder={folder}
           goTo={goTo}

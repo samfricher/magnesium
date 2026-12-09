@@ -1,9 +1,10 @@
+import { logged } from "./ipcLog";
 import type { Core } from "./types";
 
 const inWindow = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function tauriCore(): Promise<Core> {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const invoke = logged((await import("@tauri-apps/api/core")).invoke);
   const { listen } = await import("@tauri-apps/api/event");
   const dialog = await import("@tauri-apps/plugin-dialog");
   const list = (picked: string | string[] | null): string[] =>
@@ -71,6 +72,9 @@ async function tauriCore(): Promise<Core> {
     setBlockMinutes: (minutes) => invoke("set_block_minutes", { minutes }),
     attach: (path, group, folder) => invoke("attach", { path, group, folder: folder ?? null }),
     attachBytes: (name, bytes, group, folder) => invoke("attach_bytes", { name, bytes: Array.from(bytes), group, folder: folder ?? null }),
+    cameraDevices: () => invoke("camera_devices"),
+    takePhoto: (at, group, folder, pick) => invoke("take_photo", { x: at.x, y: at.y, group, folder: folder ?? null, pick: pick ?? null }),
+    onPhotos: (handler) => listen("photos", (event) => handler(event.payload as never)),
     addMaterial: (paths, folder) => invoke("add_material", { paths, folder: folder ?? null }),
     addPastedText: (text, folder) => invoke("add_pasted_text", { text, folder: folder ?? null }),
     materialList: (folder) => invoke("material_list", { folder: folder ?? null }),

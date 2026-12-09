@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { core, isDemo } from "./bridge";
-import { harnessOn, mark, ready, setProbe } from "./harness";
+import { harnessOn, mark, ready, setProbe } from "./boot";
 import { whenDrawn } from "./reveal";
-import { HomePage, leadOf, mostRecent, programNote, readAhead, setupStep } from "./pages/Home";
+import { HomePage, mostRecent, programNote, setupStep } from "./pages/Home";
 import { checksAlone } from "./next";
-import { SettingsPage } from "./pages/Settings";
 import { TabPage } from "./pages/TabPage";
-import { Tabs, tabId, type TabView } from "./pages/Tabs";
-import { OPEN_WAIT_MS, readWorkspace, WorkspacePage, type Reading } from "./pages/Workspace";
+import { Tabs, tabId, type Crumb, type TabView } from "./pages/Tabs";
+import { WorkspacePage } from "./pages/Workspace";
 import { wantGlass } from "./glass";
 import { actionOf, applyPrefs, flushPlaces, keepPanelWidth, keyName, loadPrefs, panelWidthKept, savePrefs, SITTING_GAP_MS, type KeyAction, type Prefs } from "./prefs";
 import { docsOf, fitPanelWidth, workspaceDocsKey } from "./docs";
 import { Commands } from "./surface/Commands";
-import { Session, setupReady, type AnswerPage, type Pending, type SessionHandle, type SessionTab } from "./surface/Session";
+import { loadSession, loadSettings, type SessionKit, type SettingsKit } from "./later";
+import { setupReady } from "./setup";
+import type { AnswerPage, Pending, SessionHandle, SessionTab } from "./surface/Session";
 import { PasteSheet } from "./surface/Sheets";
 import type { About, AgentEvent, Core, Engine, EngineChoice, MenuChoice, MenuSpec, Payment, Permissions, Setup, Workspace } from "./types";
 import { displayName, withoutPaths } from "./words";
@@ -72,7 +73,6 @@ export function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[] | null>(null);
   const [tabs, setTabs] = useState<Tab[]>([HOME]);
   const [active, setActive] = useState<string>("home");
-  const [firsts, setFirsts] = useState<Record<string, { folder: string; first: Reading | Promise<Reading> }>>({});
   const [panel, setPanel] = useState(false);
   const [panelWanted, setPanelWanted] = useState(panelWidthKept);
   const [room, setRoom] = useState(() => window.innerWidth);
@@ -93,8 +93,6 @@ export function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [restored, setRestored] = useState(false);
-  const [homeShown, setHomeShown] = useState(false);
-  const onHomeShown = useCallback(() => setHomeShown(true), []);
   const [settingsSection, setSettingsSection] = useState<{ name: string | null; asked: number }>({ name: null, asked: 0 });
   const [blockMinutes, setBlockMinutes] = useState(50);
   const [readAgain, setReadAgain] = useState(0);
@@ -156,50 +154,17 @@ export function App() {
     if (tab?.kind === "session" && tab.session) void now.current.api?.touchSession(tab.folder, tab.session).catch(() => {});
   }, []);
 
-  const opening = useRef<{ asked: number; key: string | null; folder: string | null } | null>(null);
-  const asks = useRef(0);
-  const justRead = useRef<string | null>(null);
   const navigate = useCallback(
     (key: string | null, folder: string | null) => {
-      if (opening.current && opening.current.key === key && opening.current.folder === folder) return;
-      const asked = ++asks.current;
-      opening.current = null;
-      const { api, active, workspaces, tabs } = now.current;
+      const { tabs } = now.current;
       const tab = key === null ? null : tabs.find((each): each is HomeTab => each.key === key && each.kind === "home");
       if (key !== null && !tab) return;
-      const show = (first?: Reading | Promise<Reading>) => {
-        if (key !== null && !now.current.tabs.some((each) => each.key === key)) return;
-        const into = key ?? newKey();
-        justRead.current = first !== undefined && now.current.active !== into ? into : null;
-        setFirsts((old) => {
-          const { [into]: _, ...rest } = old;
-          return folder && first ? { ...rest, [into]: { folder, first } } : rest;
-        });
-        if (key === null) now.current.tabs = insertTab(now.current.tabs, { key: into, kind: "home", folder });
-        setTabs((old) => (key === null ? insertTab(old, { key: into, kind: "home", folder }) : old.map((each) => (each.key === into && each.kind === "home" ? { ...each, folder } : each))));
-        activate(into);
-      };
-      if (!api || (tab && folder === tab.folder)) return show();
-      let read: Reading | null = null;
-      let reading: Promise<Reading> | null = null;
-      let ready: Promise<unknown> | null;
-      if (folder) {
-        reading = readWorkspace(api, folder, true).then((done) => (read = done));
-        void reading.then(() => loadWorkspaces());
-        ready = reading;
-      } else {
-        const lead = workspaces ? leadOf(workspaces) : null;
-        ready = lead ? readAhead(api, lead.folder) : null;
-      }
-      if (!ready) return show();
-      opening.current = { asked, key, folder };
-      void Promise.race([ready, new Promise((done) => window.setTimeout(done, OPEN_WAIT_MS))]).then(() => {
-        if (asked !== asks.current) return;
-        opening.current = null;
-        if (now.current.active === active) show(read ?? reading ?? undefined);
-      });
+      const into = key ?? newKey();
+      if (key === null) now.current.tabs = insertTab(now.current.tabs, { key: into, kind: "home", folder });
+      setTabs((old) => (key === null ? insertTab(old, { key: into, kind: "home", folder }) : old.map((each) => (each.key === into && each.kind === "home" ? { ...each, folder } : each))));
+      activate(into);
     },
-    [activate, loadWorkspaces],
+    [activate],
   );
 
   const goWorkspace = useCallback(
@@ -303,11 +268,6 @@ export function App() {
       if (tabs.length === 1) return void closeWindow();
       now.current.tabs = tabs.filter((each) => each.key !== key);
       setTabs((old) => old.filter((each) => each.key !== key));
-      setFirsts((old) => {
-        if (!(key in old)) return old;
-        const { [key]: _, ...rest } = old;
-        return rest;
-      });
       if (now.current.active === key) activate((tabs[at - 1] ?? tabs[at + 1]).key);
       void loadWorkspaces();
     },
@@ -502,12 +462,12 @@ export function App() {
       }
       let wanted = saved && recently ? (left ?? back[0]) : undefined;
       if (initial) {
-        await api.visitFolder(initial).catch(() => null);
+        const visiting = api.visitFolder(initial).catch(() => null);
         const home = back.find((each) => each.kind === "home" && each.folder === initial) ?? back.find((each) => each.kind === "home");
         if (home?.kind === "home") back = back.map((each) => (each === home ? { ...home, folder: initial } : each));
         else back.unshift({ key: "home", kind: "home", folder: initial });
         wanted = back.find((each) => each.kind === "home" && each.folder === initial);
-        void loadWorkspaces();
+        void visiting.then(() => loadWorkspaces());
       } else if (!wanted) {
         const home = back.find((each) => each.kind === "home" && each.folder === null);
         if (!home) back.unshift({ key: back.some((each) => each.key === "home") ? newKey() : "home", kind: "home", folder: null });
@@ -543,17 +503,37 @@ export function App() {
 
   const shown = useRef(false);
   const [firstScreen, setFirstScreen] = useState(false);
+  const [lessonKit, setLessonKit] = useState<SessionKit | null>(null);
+  const [settingsKit, setSettingsKit] = useState<SettingsKit | null>(null);
+  const wantsLesson = tabs.some((tab) => tab.kind === "session");
+  const wantsSettings = tabs.some((tab) => tab.kind === "settings");
   useEffect(() => {
-    const front = tabs.find((each) => each.key === active);
-    const homeWaits = front?.kind === "home" && front.folder === null && !homeShown;
-    if (!restored || workspaces === null || homeWaits || shown.current) return;
+    if (lessonKit || !(wantsLesson || firstScreen)) return;
+    let alive = true;
+    void loadSession().then((kit) => alive && setLessonKit(kit));
+    return () => {
+      alive = false;
+    };
+  }, [wantsLesson, firstScreen, lessonKit]);
+  useEffect(() => {
+    if (settingsKit || !(wantsSettings || firstScreen)) return;
+    let alive = true;
+    const later = wantsSettings ? 0 : window.setTimeout(() => void loadSettings().then((kit) => alive && setSettingsKit(kit)), 400);
+    if (wantsSettings) void loadSettings().then((kit) => alive && setSettingsKit(kit));
+    return () => {
+      alive = false;
+      window.clearTimeout(later);
+    };
+  }, [wantsSettings, firstScreen, settingsKit]);
+  useEffect(() => {
+    if (!restored || workspaces === null || shown.current) return;
     shown.current = true;
     void whenDrawn().then(() => {
       ready();
       void now.current.api?.showWindow().catch(() => {});
       setFirstScreen(true);
     });
-  }, [restored, workspaces, active, tabs, homeShown]);
+  }, [restored, workspaces, active, tabs]);
 
   useEffect(() => {
     if (!signingIn) return;
@@ -657,8 +637,7 @@ export function App() {
     const was = lastActive.current;
     lastActive.current = active;
     if (was === active || now.current.tabs.find((each) => each.key === active)?.kind !== "home") return;
-    if (justRead.current === active) justRead.current = null;
-    else readPagesAgain();
+    readPagesAgain();
   }, [active, readPagesAgain]);
   useEffect(() => () => {
     if (pagesTimer.current !== null) window.clearTimeout(pagesTimer.current);
@@ -757,12 +736,9 @@ export function App() {
   for (const key of opened) if (!tabs.some((tab) => tab.key === key)) opened.delete(key);
   const folderName = useCallback((folder: string) => displayName(workspaces?.find((each) => each.folder === folder)?.name ?? folder.split("/").pop() ?? ""), [workspaces]);
   const tabTitles = useMemo(() => {
-    const seen: Record<string, number> = {};
     const named: Record<string, string> = {};
     for (const tab of tabs) {
-      const title = tab.kind === "home" ? (tab.folder ? folderName(tab.folder) : "Home") : tab.kind === "settings" ? "Settings" : tab.title || NEW_TITLE;
-      seen[title] = (seen[title] ?? 0) + 1;
-      named[tab.key] = seen[title] > 1 ? `${title} (${seen[title]})` : title;
+      named[tab.key] = tab.kind === "home" ? (tab.folder ? folderName(tab.folder) : "Home") : tab.kind === "settings" ? "Settings" : tab.title || NEW_TITLE;
     }
     return named;
   }, [tabs, folderName]);
@@ -975,7 +951,6 @@ export function App() {
     folder: tab.kind === "session" ? tab.folder : null,
   }));
   const k = (action: KeyAction) => keyName(prefs.keys[action]);
-  const takenKey = (event: KeyboardEvent) => actionOf(event, prefs.keys) !== null;
   void docsSeen;
   const frontDocs = activeTab.kind === "session" ? (panel ? (handles.current[activeTab.key]?.docs() ?? null) : null) : pageFolder ? docsOf(workspaceDocsKey(pageFolder)) : null;
   const flipState: string | null =
@@ -988,22 +963,39 @@ export function App() {
       : null;
   const covered = overlay !== null;
   const sessionRunning = (folder: string) => tabs.some((tab) => tab.kind === "session" && tab.folder === folder && handles.current[tab.key]?.state().open);
+  const openSessions = (folder: string) => {
+    const open: Record<string, "open" | "live"> = {};
+    for (const tab of tabs) if (tab.kind === "session" && tab.folder === folder && tab.session) open[tab.session] = tab.key === busyKey ? "live" : "open";
+    return open;
+  };
+  const openFolders = new Set(tabs.flatMap((tab) => (tab.kind === "session" ? [tab.folder] : [])));
+  const placeTabs = tabs.filter((tab) => tab.kind !== "settings");
+  const strip = placeTabs.length >= 3 || placeTabs.filter((tab) => tab.kind === "home").length >= 2;
+  const beforeSettings = useRef<string>("home");
+  if (activeTab.kind !== "settings") beforeSettings.current = activeTab.key;
+  const crumb: Crumb | null =
+    activeTab.kind === "session"
+      ? { label: folderName(activeTab.folder), title: `Back to ${folderName(activeTab.folder)}`, run: () => goWorkspace(activeTab.folder) }
+      : activeTab.kind === "settings"
+        ? { label: tabTitles[beforeSettings.current] ?? "Home", title: "Close Settings   ⌘W", run: () => void closeTab("settings") }
+        : null;
 
   return (
     <div className="app" data-active={activeTab.kind} data-panel={panel ? "shown" : "hidden"}>
       <Tabs
         tabs={tabViews}
         active={active}
+        strip={strip}
+        crumb={crumb}
         plan={inSession ? panel : null}
         planKey={k("plan")}
         flip={flipState}
         flipKey={k("flip-panel")}
         onFlip={() => run("flip-panel")}
+        settings={activeTab.kind === "home" && activeTab.folder === null}
         settingsKey={k("settings")}
-        newKey={k("new-tab")}
         onPick={(key) => (key === active && activeTab.kind === "home" && activeTab.folder ? navigate(key, null) : activate(key))}
         onClose={(key) => void closeTab(key)}
-        onNew={newTab}
         onPlan={() => run("plan")}
         onSettings={() => openSettings()}
       />
@@ -1012,7 +1004,6 @@ export function App() {
           tabs.map((tab) => {
             if (tab.kind !== "home" || !opened.has(tab.key)) return null;
             const front = tab.key === active;
-            const first = firsts[tab.key];
             return (
           <TabPage key={tab.key} front={front} labelledBy={tabId(tab.key)}>
             {tab.folder ? (
@@ -1020,17 +1011,14 @@ export function App() {
                 key={tab.folder}
                 api={api}
                 folder={tab.folder}
-                first={first?.folder === tab.folder ? first.first : undefined}
                 front={front}
                 focus={!covered && front}
                 running={sessionRunning(tab.folder)}
                 refresh={readAgain}
                 onBack={() => goWorkspace(null)}
+                open={openSessions(tab.folder)}
                 onNewSession={(folder) => newSession(folder)}
-                onStartSession={(folder) => newSession(folder, { kind: "start" })}
-                onChecks={(folder) => newSession(folder, { kind: "checks" })}
                 onChecksDue={onChecksDue}
-                checksKey={k("just-checks")}
                 onOpenSession={(folder, session, title) => openSession(folder, session, title)}
                 onHandedIn={(folder, words, title) => addSession({ folder, session: null, title, pending: { kind: "paper", shown: words.shown, sent: words.sent } })}
                 onForget={(folder) =>
@@ -1061,19 +1049,11 @@ export function App() {
                 focus={!covered && restored && front}
                 notes={notes}
                 front={front}
-                onContinue={(folder, session, title) => openSession(folder, session, title)}
-                onStartIn={(folder) => newSession(folder, { kind: "start" })}
-                onNewSession={(folder) => newSession(folder)}
-                onChecks={(folder, answer) => newSession(folder, { kind: "checks", ...(answer ? { answer } : {}) })}
-                onChecksDue={onChecksDue}
-                checksKey={k("just-checks")}
-                takenKey={takenKey}
+                open={openFolders}
                 onWorkspace={(folder) => goWorkspace(folder)}
                 onPickFolder={() => void pickFolder()}
                 onNewFolder={() => void newFolder()}
                 onFindFolders={() => void findFolders()}
-                onShown={onHomeShown}
-                maths={prefs.maths}
               />
             )}
             {tab.folder && notes.length > 0 && (
@@ -1091,9 +1071,9 @@ export function App() {
           </TabPage>
             );
           })}
-        {tabs.some((tab) => tab.kind === "settings") && opened.has(SETTINGS.key) && (
+        {settingsKit && tabs.some((tab) => tab.kind === "settings") && opened.has(SETTINGS.key) && (
           <TabPage front={activeTab.kind === "settings"} labelledBy={tabId("settings")}>
-            <SettingsPage
+            <settingsKit.SettingsPage
               prefs={prefs}
               change={changePrefs}
               setup={setup}
@@ -1114,9 +1094,10 @@ export function App() {
           </TabPage>
         )}
         {api &&
+          lessonKit &&
           tabs.map((tab) =>
             tab.kind === "session" ? (
-              <Session
+              <lessonKit.Session
                 key={tab.key}
                 tab={tab}
                 active={tab.key === active}
