@@ -335,8 +335,7 @@ impl Harness for DirectTutor {
             folder: folder.clone(),
             root: root.clone(),
             payment: options.payment,
-            model: options.model.clone(),
-            effort: options.effort.clone(),
+            pick: helpers::picked(options.model.clone(), options.effort.clone()),
             planning: Arc::new(AtomicBool::new(false)),
             trace: {
                 let file = trace_file.clone();
@@ -1445,7 +1444,9 @@ impl Conversation for DirectConversation {
         effort: Option<&str>,
     ) -> AgentResult<crate::agent::Applied> {
         let shared = &self.shared;
-        crate::models::change(|request| shared.ask(request), model, effort)
+        let changed = crate::models::change(|request| shared.ask(request), model, effort)?;
+        shared.helpers.follow(model, effort);
+        Ok(changed)
     }
 
     fn applied(&mut self) -> AgentResult<crate::agent::Applied> {

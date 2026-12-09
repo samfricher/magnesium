@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -80,10 +80,24 @@ pub struct Helpers {
     pub folder: PathBuf,
     pub root: PathBuf,
     pub payment: Payment,
-    pub model: Option<String>,
-    pub effort: Option<String>,
+    pub pick: Arc<Mutex<Picked>>,
     pub planning: Arc<AtomicBool>,
     pub trace: Trace,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Picked {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+pub fn picked(model: Option<String>, effort: Option<String>) -> Arc<Mutex<Picked>> {
+    Arc::new(Mutex::new(Picked { model, effort }))
+}
+
+fn push_picked(args: &mut Vec<String>, helpers: &Helpers) {
+    let now = helpers.picked();
+    claude::push_pick(args, now.model.as_deref(), now.effort.as_deref());
 }
 
 pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[String]) -> Vec<String> {
@@ -97,11 +111,7 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
         },
     }}});
     let mut args: Vec<String> = Vec::new();
-    claude::push_pick(
-        &mut args,
-        helpers.model.as_deref(),
-        helpers.effort.as_deref(),
-    );
+    push_picked(&mut args, helpers);
     let deny = ["Edit", "Write"]
         .iter()
         .map(|tool| format!("{tool}(/{}/.magnesium/**)", helpers.root.display()))
@@ -171,11 +181,7 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
 
 pub fn second_args(helpers: &Helpers) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
-    claude::push_pick(
-        &mut args,
-        helpers.model.as_deref(),
-        helpers.effort.as_deref(),
-    );
+    push_picked(&mut args, helpers);
     args.extend(
         [
             "-p",
@@ -342,6 +348,23 @@ fn run(
 }
 
 impl Helpers {
+    pub fn picked(&self) -> Picked {
+        self.pick
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub fn follow(&self, model: &str, effort: Option<&str>) {
+        *self
+            .pick
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Picked {
+            model: Some(model.to_owned()),
+            effort: effort.map(str::to_owned),
+        };
+    }
+
     pub fn after_turn(&self, result: &Value, deliver: Deliver) {
         let planning = &result["planning"];
         if let (Some(target), Some(brief)) =
@@ -470,8 +493,7 @@ mod tests {
             folder: PathBuf::from(folder),
             root: PathBuf::from(root),
             payment: Payment::Plan,
-            model: Some("sonnet".into()),
-            effort: Some("medium".into()),
+            pick: picked(Some("sonnet".into()), Some("medium".into())),
             planning: Arc::new(AtomicBool::new(false)),
             trace: Arc::new(|_| {}),
         }
@@ -573,6 +595,24 @@ mod tests {
             server["mcpServers"]["magnesium"]["env"]["MAGNESIUM_SESSION"],
             "on"
         );
+    }
+
+    #[test]
+    fn helpers_started_after_a_model_change_run_on_the_new_model_and_effort() {
+        let lesson = helpers("/study", "/study");
+        let marker = Helpers {
+            folder: PathBuf::from("/tmp/alone"),
+            ..lesson.clone()
+        };
+        lesson.follow("opus", Some("high"));
+        for args in [planner_args(&lesson, "test-2"), second_args(&marker)] {
+            assert_eq!(after(&args, "--model"), "opus", "{args:?}");
+            assert_eq!(after(&args, "--effort"), "high", "{args:?}");
+        }
+        lesson.follow("haiku", None);
+        let args = planner_args(&marker, "test-2");
+        assert_eq!(after(&args, "--model"), "haiku");
+        assert!(!args.contains(&"--effort".to_owned()), "{args:?}");
     }
 
     #[test]

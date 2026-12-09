@@ -727,6 +727,7 @@ def main():
 
     thread = threading.Thread(target=worker)
     thread.start()
+    running = {"model": flag_value("--model") or "default", "effort": flag_value("--effort") or None}
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -739,6 +740,12 @@ def main():
                 with lock:
                     pending.clear()
             response = {"commands": [], "models": listed_models()} if subtype == "initialize" else {}
+            if subtype == "set_model":
+                running["model"] = message["request"].get("model")
+            elif subtype == "apply_flag_settings":
+                running["effort"] = message["request"].get("settings", {}).get("effortLevel")
+            elif subtype == "get_settings":
+                response = {"applied": {"model": running["model"], "effort": running["effort"]}}
             emit({"type": "control_response",
                   "response": {"subtype": "success", "request_id": message["request_id"], "response": response}})
         elif message.get("type") == "user":

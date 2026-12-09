@@ -1231,6 +1231,34 @@ fn a_plan_brief_starts_the_planner_and_its_report_reaches_the_tutor_unrecorded()
 }
 
 #[test]
+fn a_planner_started_after_a_model_change_runs_on_the_model_and_effort_picked_mid_lesson() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("hello").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let choice = manager
+        .set_model_at(Some(&bench.folder), None, true, "sonnet", Some("high"))
+        .unwrap();
+    let picked = choice.pick.unwrap().model;
+    manager.send("PLAN my midterm").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let end = done(&manager, &mut events);
+    assert!(ended_well(&end), "{end:?}");
+    let helpers = bench.logged("helper");
+    assert_eq!(helpers.len(), 1, "{helpers:#?}");
+    let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .map(|at| args[at + 1].clone())
+    };
+    assert_eq!(after("--model"), Some(picked), "{args:?}");
+    assert_eq!(after("--effort").as_deref(), Some("high"), "{args:?}");
+    manager.shut_down();
+}
+
+#[test]
 fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept_beside_the_dispute()
  {
     let answer = "I multiplied it out and got x^2+2x-1 SECONDRIGHT";
