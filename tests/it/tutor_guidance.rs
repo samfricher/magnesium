@@ -536,7 +536,10 @@ fn the_window_notes_ask_for_a_photo_answer_to_be_read_back_as_written() {
         "> Marks come off at: $…$",
         "the line at fault as written",
         "never tidy, complete or repair a line",
+        "A character you cannot make out is not a mistake",
+        "read it as the working around it implies",
         "name that character",
+        "mark on that reading",
     ] {
         assert!(
             photo.contains(required),
