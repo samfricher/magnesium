@@ -438,6 +438,7 @@ async function navigate() {
     ["Space → long lesson", session, "each round closes the lesson tab and goes back Home"],
   ]) {
     const how = `transition op: harness click, rAF poll for the target condition, then DOM quiet for 300 ms; ${first}`;
+    metric(g, "action → work done (script, style, layout)", list.map((t) => t.work_ms ?? null), "ms", "from the click to the end of the handlers, React's commit and a forced layout");
     metric(g, "action → first paint", list.map((t) => t.paint_ms), "ms", how);
     metric(g, "action → target drawn (paint)", list.map((t) => t.drawn_ms), "ms", how);
     metric(g, "action → DOM quiet", list.map((t) => t.settled_ms), "ms", "time of the last mutation before 300 ms of none");
@@ -513,8 +514,10 @@ async function sessionPage() {
     ["Settings open", settings],
   ]) {
     const how = "transition op; click or menu, rAF poll for the target, DOM quiet for 300 ms";
+    metric(g, "action → work done (script, style, layout)", list.map((t) => t.work_ms ?? null), "ms", "from the click to the end of the handlers, React's commit and a forced layout");
+    metric(g, "target in the first frame after the action", [list.some((t) => typeof t.first_frame === "boolean") ? list.filter((t) => t.first_frame === true).length : null], "of " + list.length, "the target already holds in the first rAF after the action");
     metric(g, "action → first paint", list.map((t) => t.paint_ms), "ms", how);
-    metric(g, "action → target drawn (paint)", list.map((t) => t.drawn_ms), "ms", how);
+    metric(g, "action → target drawn (paint)", list.map((t) => t.drawn_ms), "ms", how + "; the poll starts one frame after the first paint, so a target drawn in the first frame counts that frame too");
     metric(g, "longest frame until quiet", list.map((t) => frameStats(t.gaps_until_settled).max), "ms", "rAF gap, including action → first paint");
     metric(g, "gaps > 25 ms (missed 60 Hz vsync) until quiet", list.map((t) => frameStats(t.gaps_until_settled).over_16_7), "frames", "rAF gaps over 25 ms");
   }

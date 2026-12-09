@@ -569,7 +569,18 @@ async function transition(op: Op): Promise<Result> {
     watch.disconnect();
     return { ok: false, error: failed };
   }
-  const painted = await nextPaint();
+  await Promise.resolve();
+  document.documentElement.getBoundingClientRect();
+  const worked = performance.now();
+  let firstFrame = false;
+  const painted = await new Promise<number>((done) => {
+    requestAnimationFrame(() => {
+      firstFrame = until ? holds(until) : true;
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => done(performance.now());
+      channel.port2.postMessage(0);
+    });
+  });
   const gaps: { at: number; ms: number }[] = [{ at: painted, ms: painted - started }];
   let drawnFrame: number | null = until ? null : painted;
   let drawnPaint: number | null = until ? null : painted;
@@ -602,6 +613,8 @@ async function transition(op: Op): Promise<Result> {
     ok: drawnFrame !== null,
     ...(drawnFrame === null ? { error: `not drawn within ${ms} ms: ${JSON.stringify(until)}` } : {}),
     paint_ms: round1(painted - started),
+    work_ms: round1(worked - started),
+    first_frame: firstFrame,
     drawn_ms: drawnPaint === null ? null : round1(drawnPaint - started),
     settled_ms: settled === null ? null : round1(settled - started),
     started_at: round1(performance.timeOrigin + started),
