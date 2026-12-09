@@ -925,7 +925,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const first = drawnTurns[0]?.dataset.ms ?? null;
     const was = firstDrawnMs.current;
     firstDrawnMs.current = first;
-    if (was === null || first === was || phase !== "lesson" || !props.active || section.classList.contains("folded")) return;
+    if (was === null || first === was || phase !== "lesson" || !props.active || section.classList.contains("folded") || view.scrollTop > view.clientHeight * 1.5) return;
     const at = drawnTurns.findIndex((turn) => turn.dataset.ms === was);
     const sized: HTMLElement[] = [];
     let height = 0;
