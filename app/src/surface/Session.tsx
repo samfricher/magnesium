@@ -30,6 +30,7 @@ import { inTask, quotable, selectedWords, selecting } from "../selection";
 import { readingSpot } from "../reading";
 import { rebuild, type PageStart } from "../rebuild";
 import { taskBox } from "../taskRule";
+import { parkedAsk } from "../taskLine";
 
 export type Pending =
   | { kind: "start" }
@@ -1094,14 +1095,15 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   wantedCopy.current = () => {
     const settingTask = ownBusy && live !== null && replyOf(live.since)?.querySelector(".prose .task") != null;
     const hidden = task === null || raised || folded || (ownBusy && live?.said === "answer") || (settling && !streaming) || settingTask;
-    return hidden || questionInView() ? null : task.text;
+    return hidden || questionInView() ? null : parkedAsk(task.text);
   };
   useLayoutEffect(() => {
     if (!props.active || (!streaming && decided.current === moment)) return;
     decided.current = moment;
     setCopy(wantedCopy.current());
   });
-  const copySpent = copy !== null && (task === null || (copy !== task.text && Math.min(coverage(copy, task.text), coverage(task.text, copy)) < 0.8));
+  const parkable = task === null ? null : parkedAsk(task.text);
+  const copySpent = copy !== null && (parkable === null || (copy !== parkable && Math.min(coverage(copy, parkable), coverage(parkable, copy)) < 0.8));
   const turnsDrawn = turns.length > 0;
   const foldedNow = useRef(folded);
   foldedNow.current = folded;

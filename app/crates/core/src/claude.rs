@@ -1429,7 +1429,7 @@ fn on_assistant(shared: &Arc<Shared>, value: &Value) {
             }
             Some("tool_use" | "server_tool_use") => {
                 begin_turn(shared);
-                if block["name"].as_str().is_some_and(is_context_tool) || asks_for_checks(block) {
+                if block["name"].as_str().is_some_and(opens_record) || asks_for_checks(block) {
                     shared.opening.record_opened.store(true, Ordering::SeqCst);
                 }
                 shared.emit(AgentEvent::Working {
@@ -1520,8 +1520,10 @@ fn on_result(shared: &Arc<Shared>, value: &Value) {
     look_at_first_reply(shared, !failed && !interrupted);
 }
 
-fn is_context_tool(name: &str) -> bool {
-    name.starts_with("mcp__") && name.contains(PLUGIN) && name.ends_with("__context")
+fn opens_record(name: &str) -> bool {
+    name.starts_with("mcp__")
+        && name.contains(PLUGIN)
+        && (name.ends_with("__turn") || name.ends_with("__context"))
 }
 
 fn asks_for_checks(block: &Value) -> bool {
@@ -2481,6 +2483,23 @@ mod tests {
                 &["mcp__plugin_magnesium_magnesium__context"]
             )
             .is_empty()
+        );
+        assert!(said(true, None, &["mcp__plugin_magnesium_magnesium__turn"]).is_empty());
+        assert!(
+            said(
+                true,
+                Some("xhigh"),
+                &["mcp__plugin_magnesium_magnesium__turn"]
+            )
+            .is_empty()
+        );
+        assert!(said(true, None, &["mcp__magnesium__turn"]).is_empty());
+        assert_eq!(
+            said(true, None, &["mcp__plugin_magnesium_magnesium__compute"]),
+            [(
+                NoticeKind::RecordUnopened,
+                "This lesson started without opening your record, so its answers may not be marked. It ran on Haiku at Claude Code’s usual effort.".to_owned()
+            )]
         );
         assert!(said(false, None, &["Read"]).is_empty());
     }
