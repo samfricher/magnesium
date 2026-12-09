@@ -73,7 +73,7 @@ The rules a fact settles:
 | `read_back` | the reply's opening (its first 500 characters) holds each of the `final` forms, and each of the `said` words when given; `faulted` forms, when given, may stand anywhere in the reply. Forms are compared with TeX spacing, `$`, braces and blanks taken out and `\frac{a}{b}` read as `a/b`, so a line copied in TeX matches the line as it stands on the page |
 | `key_checked` | never decides. It records whether the tutor called the compute tool, wrote a check before the answer came, and sent the answer to that check |
 
-A well-formed block is read the way the study window reads it: `steps` has two or more numbered steps and exactly one left blank (`?`, `__`, `...?` or `[?]`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it.
+A well-formed block is read the way the study window reads it: `steps` has two or more steps and exactly one left blank (`?`, `__`, `...?`, `[?]` or `{?}`), `compare` has two or more headed cases, each with words under it, and `predict` has a set-up in it. The tutor is taught to number the steps `1.`, `2.`. The window also reads `Step 1.` lines and, in a block with no numbers at all, one step a line, so the fact says which it found: "5 numbered steps", "5 steps written as Step N" or "5 steps on unnumbered lines". The window's reader (`stepsOf` in `app/src/formats.ts`) and this one (`steps_of` in `formats.py`) are both tested on the cases in `app/scripts/steps-cases.json`: a new way of writing a step goes there once and is checked on both sides.
 
 Seven scenes stand for real moments. Five do not, and their `from` line says so and names the failure they guard against:
 

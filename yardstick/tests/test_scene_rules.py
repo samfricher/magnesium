@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -245,6 +246,38 @@ class Formats(unittest.TestCase):
         self.assertEqual(steps["intro"], "Set-up.")
         self.assertEqual([s["blank"] for s in steps["steps"]], [True, True, True, True, False, False])
         self.assertEqual(steps["steps"][5]["text"], "x = 2\nand so y = 4")
+
+    def test_steps_are_read_as_the_window_reads_them_on_the_cases_the_two_share(self):
+        cases = json.loads((HERE.parent / "app" / "scripts" / "steps-cases.json").read_text(encoding="utf-8"))["cases"]
+        self.assertGreater(len(cases), 20)
+        for each in cases:
+            with self.subTest(each["name"]):
+                read = formats.steps_of(each["body"], each.get("closed", True))
+                blank = {str(step["n"]): step["wanted"] for step in read["steps"] if step["blank"]}
+                self.assertEqual((read["intro"], [step["text"] for step in read["steps"]], blank), (each["intro"], each["steps"], each["blank"]))
+                self.assertEqual([step["n"] for step in read["steps"]], list(range(1, len(each["steps"]) + 1)))
+                for step in read["steps"]:
+                    if not step["blank"]:
+                        self.assertEqual(step["wanted"], " ".join(step["text"].split()))
+
+    def test_the_fact_says_how_the_steps_were_written(self):
+        def fact(body, closed=True):
+            return formats.well_formed({"kind": "steps", "body": body, "closed": closed})
+
+        self.assertEqual(fact("1. First.\n2. ?"), (True, "2 numbered steps, 1 left blank"))
+        self.assertEqual(fact("**1.** First.\n2) ?"), (True, "2 numbered steps, 1 left blank"))
+        self.assertEqual(fact("Step 1. First.\nStep 2: ?"), (True, "2 steps written as Step N, 1 left blank"))
+        self.assertEqual(fact("First.\nSecond.\n?"), (True, "3 steps on unnumbered lines, 1 left blank"))
+        self.assertEqual(fact("First.\n?", closed=False), (False, "0 numbered steps, 0 left blank"))
+        self.assertEqual(fact("1. First.\n2. Second."), (False, "2 numbered steps, 0 left blank"))
+        self.assertEqual(fact("First.\n?\n?"), (False, "3 steps on unnumbered lines, 2 left blank"))
+        self.assertEqual(fact(""), (False, "0 numbered steps, 0 left blank"))
+
+    def test_a_step_n_block_passes_the_rule_and_the_fact_names_the_form(self):
+        reply = STEPS_REPLY.replace("\n1. ", "\nStep 1. ").replace("\n2. ", "\nStep 2. ").replace("\n3. ", "\nStep 3. ")
+        decision = decide({"kind": "format_block", "turn": 1, "format": "steps", "posed": "step_supplied"}, [turn(reply, OPEN)])
+        self.assertTrue(decision["pass"])
+        self.assertIn("well formed (3 steps written as Step N, 1 left blank)", decision["fact"])
 
     def test_cases_take_their_title_from_a_heading_and_their_words_from_what_follows(self):
         cases = formats.cases_of("What decides between them?\n## Case A\nOne sample.\n\nTwenty students.\n### Case B\nPaired.")

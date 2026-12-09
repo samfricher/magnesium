@@ -273,7 +273,7 @@ const formatToken = (index: number) => `MGFORMAT${index}ENDMG`;
 
 function formatHtml(block: FormatBlock): string {
   if (block.kind === "steps") {
-    const { intro, steps } = stepsOf(block.body);
+    const { intro, steps } = stepsOf(block.body, block.closed);
     const items = steps
       .map((step) =>
         step.blank
