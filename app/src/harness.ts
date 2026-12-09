@@ -43,7 +43,7 @@ function measureStartup(found: Config): void {
     await nextPaint();
     perfResult.startup_ms = Date.now() - found.started_ms;
     perfResult.ready_ms = calledAt - found.started_ms;
-    perfResult.marks = Object.fromEntries(Object.entries(marks).map(([name, at]) => [name, at - found.started_ms]));
+    perfResult.marks = Object.fromEntries(Object.entries({ ...marks, ...loadTimes() }).map(([name, at]) => [name, at - found.started_ms]));
     await writePerf();
     for (;;) {
       if (composer()) break;
@@ -51,6 +51,18 @@ function measureStartup(found: Config): void {
     }
     await measureInput();
   })();
+}
+
+function loadTimes(): Record<string, number> {
+  const at = (ms: number) => Math.round(performance.timeOrigin + ms);
+  const times: Record<string, number> = {};
+  const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+  if (nav) {
+    times["html asked"] = at(nav.requestStart || nav.startTime);
+    times["html fetched"] = at(nav.responseEnd);
+    times["html parsed"] = at(nav.domInteractive);
+  }
+  return times;
 }
 
 async function writePerf(): Promise<void> {
@@ -570,6 +582,7 @@ async function transition(op: Op): Promise<Result> {
     return { ok: false, error: failed };
   }
   await Promise.resolve();
+  const scripted = performance.now();
   document.documentElement.getBoundingClientRect();
   const worked = performance.now();
   let firstFrame = false;
@@ -614,6 +627,7 @@ async function transition(op: Op): Promise<Result> {
     ...(drawnFrame === null ? { error: `not drawn within ${ms} ms: ${JSON.stringify(until)}` } : {}),
     paint_ms: round1(painted - started),
     work_ms: round1(worked - started),
+    script_ms: round1(scripted - started),
     first_frame: firstFrame,
     drawn_ms: drawnPaint === null ? null : round1(drawnPaint - started),
     settled_ms: settled === null ? null : round1(settled - started),

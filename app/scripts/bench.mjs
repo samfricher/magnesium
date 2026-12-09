@@ -279,7 +279,7 @@ async function cold() {
   const how = "fresh window home per run, page starts on Home; times from the Rust main() start (harness started_ms)";
   metric(g, "process spawn → Rust main()", raw.map((r) => r.spawn_to_main_ms), "ms", "node Date.now() at spawn vs harness_config started_ms");
   for (const note of ["setup start", "setup done", "page load started", "page load finished"]) metric(g, `main → ${note} (Rust)`, raw.map((r) => r.rust[note]), "ms", "stderr [startup] notes, MAGNESIUM_APP_PERF on");
-  for (const mark of ["script", "page", "core", "first-calls", "home", "home-shown"]) metric(g, `main → mark ${mark}`, raw.map((r) => r.marks[mark]), "ms", "harness mark() relative to started_ms");
+  for (const mark of ["html asked", "html fetched", "html parsed", "script", "page", "core", "first-calls", "home", "home-shown"]) metric(g, `main → mark ${mark}`, raw.map((r) => r.marks[mark]), "ms", "harness mark() relative to started_ms");
   metric(g, "main → Home content in a frame", raw.map((r) => r.home_drawn_ms), "ms", `boot_watch op queued before launch: first rAF where ${JSON.stringify(PAGE.homeDrawn)} is visible and in view, then the paint after it`);
   metric(g, "main → ready() + paint (startup_ms)", raw.map((r) => r.ready_startup_ms), "ms", "harness perf startup_ms");
   metric(g, "main → show_window (window made opaque)", raw.map((r) => r.shown_ms), "ms", "ipc log start of show_window");
@@ -515,6 +515,7 @@ async function sessionPage() {
   ]) {
     const how = "transition op; click or menu, rAF poll for the target, DOM quiet for 300 ms";
     metric(g, "action → work done (script, style, layout)", list.map((t) => t.work_ms ?? null), "ms", "from the click to the end of the handlers, React's commit and a forced layout");
+    metric(g, "of which script (handlers and React)", list.map((t) => t.script_ms ?? null), "ms", "from the click to the end of the handlers and React's commit, before the forced layout");
     metric(g, "target in the first frame after the action", [list.some((t) => typeof t.first_frame === "boolean") ? list.filter((t) => t.first_frame === true).length : null], "of " + list.length, "the target already holds in the first rAF after the action");
     metric(g, "action → first paint", list.map((t) => t.paint_ms), "ms", how);
     metric(g, "action → target drawn (paint)", list.map((t) => t.drawn_ms), "ms", how + "; the poll starts one frame after the first paint, so a target drawn in the first frame counts that frame too");
