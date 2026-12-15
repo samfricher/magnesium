@@ -12,7 +12,7 @@ use crate::runtime;
 const PROTOCOL: &str = "2";
 const HOST_KIND: &str = "claude";
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
-const HOOK_LIMIT: Duration = Duration::from_secs(5);
+const HOOKS: &str = include_str!("../../../../claude-plugin/hooks/hooks.json");
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 pub const CALL_LIMIT_ENV: &str = "MAGNESIUM_APP_RUNTIME_CALL_MS";
 const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
@@ -28,6 +28,14 @@ fn call_limit() -> Duration {
         .and_then(|ms| ms.parse().ok())
         .map(Duration::from_millis)
         .unwrap_or(CALL_LIMIT)
+}
+
+fn hook_limit(name: &str) -> Result<Duration, String> {
+    serde_json::from_str::<Value>(HOOKS)
+        .ok()
+        .and_then(|told| told["hooks"][name][0]["hooks"][0]["timeout"].as_u64())
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("the plugin gives no time limit for the {name} hook"))
 }
 
 pub struct HostClient {
@@ -106,6 +114,7 @@ impl HostClient {
     }
 
     pub fn hook(&self, event: &str, name: &str, fields: Value) -> Result<Option<String>, String> {
+        let limit = hook_limit(name)?;
         let mut payload = json!({
             "session_id": self.session,
             "cwd": self.folder,
@@ -144,7 +153,7 @@ impl HostClient {
         loop {
             match child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() > HOOK_LIMIT => {
+                Ok(None) if started.elapsed() > limit => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("the hook took too long".into());
@@ -373,6 +382,15 @@ pub fn ticket(notice: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hook_has_the_time_the_plugin_gives_it_in_claude_code() {
+        let seconds = |name| hook_limit(name).map(|limit| limit.as_secs());
+        assert_eq!(seconds("SessionStart"), Ok(30));
+        assert_eq!(seconds("UserPromptSubmit"), Ok(10));
+        assert_eq!(seconds("Stop"), Ok(10));
+        assert!(seconds("Unknown").is_err());
+    }
 
     #[test]
     fn the_ticket_in_a_prompts_notice_is_read() {
