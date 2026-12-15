@@ -409,12 +409,18 @@ fn empty_main_file_never_adopts_an_unowned_rollback_journal() {
     let journal = index.with_file_name("source-search.sqlite-journal");
     fs::write(&journal, b"foreign orphaned rollback journal").unwrap();
     let before = fs::read(&journal).unwrap();
+    let started = std::time::Instant::now();
     let error = initialize_index(
         &index,
         Duration::from_millis(20),
         &crate::retrieval::OperationCancellation::none(),
     )
     .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a file that is not ours is given up on within the caller's wait, not the upgrade's: {:?}",
+        started.elapsed()
+    );
     assert!(
         error
             .to_string()

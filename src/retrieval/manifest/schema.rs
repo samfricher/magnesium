@@ -187,12 +187,12 @@ fn ranks_by_word_stem(connection: &Connection, path: &Path) -> Result<bool, Mani
         .map_err(|source| sqlite(path, "inspect the source-index ranking table", source))
 }
 
-fn upgrade_ranked_table(path: &Path) -> Result<(), ManifestError> {
-    let budget = IndexBudget::new(
-        RANKED_TABLE_UPGRADE_BUDGET,
-        &OperationCancellation::none(),
-        "ranking upgrade",
-    );
+fn upgrade_ranked_table(
+    path: &Path,
+    to_check: Duration,
+    cancellation: &OperationCancellation,
+) -> Result<(), ManifestError> {
+    let budget = IndexBudget::new(to_check, cancellation, "ranking check");
     let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, true)?;
     let due = identity(&checked, path)
         .map(|found| found == (INDEX_APPLICATION_ID, INDEX_SCHEMA_VERSION))
@@ -201,6 +201,7 @@ fn upgrade_ranked_table(path: &Path) -> Result<(), ManifestError> {
         return Ok(());
     }
     drop(checked);
+    let budget = IndexBudget::new(RANKED_TABLE_UPGRADE_BUDGET, cancellation, "ranking upgrade");
     let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE, &budget, false)?;
     let result = (|| {
         let transaction = begin_write(
@@ -225,7 +226,11 @@ fn upgrade_ranked_table(path: &Path) -> Result<(), ManifestError> {
 }
 
 pub(crate) fn open_index_for_write(path: &Path) -> Result<Connection, ManifestError> {
-    upgrade_ranked_table(path)?;
+    upgrade_ranked_table(
+        path,
+        INDEX_INITIALIZATION_BUDGET,
+        &OperationCancellation::none(),
+    )?;
     let budget = IndexBudget::new(
         INDEX_INITIALIZATION_BUDGET,
         &OperationCancellation::none(),
@@ -286,7 +291,7 @@ pub(crate) fn initialize_index(
         .try_exists()
         .map_err(|source| io_error("inspect source index", path, source))?;
     if exists {
-        upgrade_ranked_table(path)?;
+        upgrade_ranked_table(path, duration, cancellation)?;
     }
     let budget = IndexBudget::new(duration, cancellation, "initialization");
     budget.check(path)?;

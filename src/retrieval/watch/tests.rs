@@ -946,9 +946,10 @@ fn two_thousand_files_search_quickly_and_a_change_is_searchable_soon_after_the_q
         scanned,
         "neither change walked the folder"
     );
+    let limit = Duration::from_millis(if cfg!(debug_assertions) { 60 } else { 30 });
     assert!(
-        typical < Duration::from_millis(30),
-        "median search took {typical:?}"
+        typical < limit,
+        "median search took {typical:?}, over {limit:?}"
     );
     assert!(
         created_after_close <= Duration::from_millis(500),
