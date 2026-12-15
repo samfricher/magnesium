@@ -880,10 +880,12 @@ impl Manager {
                 }
                 AgentEvent::SittingEnded => lock(&settling.watch).sitting_ended = true,
                 AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += count,
-                AgentEvent::OpenTask { task, posed, .. } if live => {
+                AgentEvent::OpenTask {
+                    task, posed, check, ..
+                } if live => {
                     let buffer = lock(&buffer);
                     if let (Some(session), Some(ms)) = (buffer.session.clone(), buffer.last_ms) {
-                        store.note_task(&folder, &session, ms, task.as_deref(), *posed);
+                        store.note_task(&folder, &session, ms, task.as_deref(), *posed, *check);
                     }
                 }
                 _ => {}
@@ -1501,7 +1503,7 @@ fn settle(
                 return;
             }
             if let Some((store, session, ms)) = &turn {
-                store.note_task(&folder, session, *ms, task.as_deref(), posed);
+                store.note_task(&folder, session, *ms, task.as_deref(), posed, check);
             }
             if lock(&settling.watch).seq == seq && live() {
                 let fallback = task.is_none();

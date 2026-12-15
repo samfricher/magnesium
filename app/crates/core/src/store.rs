@@ -109,6 +109,8 @@ pub struct ModelList {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct NotedTask {
     pub task: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -141,6 +143,7 @@ pub fn page_of(mut turns: Vec<Turn>, before: Option<i64>, limit: usize) -> Lesso
         .find(|turn| turn.noted)
         .map(|turn| NotedTask {
             task: turn.task.clone(),
+            check: turn.check,
         });
     let before_ms = from.checked_sub(1).map(|at| turns[at].ms);
     turns.truncate(end);
@@ -206,6 +209,8 @@ pub struct Turn {
     pub posed: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub noted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub check: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,6 +258,8 @@ struct TaskNote {
     task: Option<String>,
     #[serde(default)]
     posed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    check: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -589,12 +596,14 @@ impl Store {
         ms: i64,
         task: Option<&str>,
         posed: bool,
+        check: bool,
     ) {
         let note = TaskNote {
             session: session.to_owned(),
             ms,
             task: task.map(str::to_owned),
             posed,
+            check,
         };
         append_line(&self.task_notes(folder), &note);
     }
@@ -735,6 +744,7 @@ impl Store {
                 if let Some(note) = by_ms.get(&turn.ms) {
                     turn.task.clone_from(&note.task);
                     turn.posed = note.posed;
+                    turn.check = note.check;
                     turn.noted = true;
                 }
             }
@@ -940,13 +950,39 @@ mod tests {
         let state = again.folder(folder.path());
         assert_eq!(state.session_id.as_deref(), Some("abc"));
         assert_eq!(state.stopped_at.as_deref(), Some("step 3"));
-        again.note_task(folder.path(), "abc", 1, Some("What is b?"), true);
+        again.note_task(folder.path(), "abc", 1, Some("What is b?"), true, true);
         let turns = again.turns(folder.path(), "abc");
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].tutor, "hello");
         assert_eq!(turns[0].intent, Some(Intent::Answer));
         assert_eq!(turns[0].task.as_deref(), Some("What is b?"));
-        assert!(turns[0].posed && turns[0].noted);
+        assert!(turns[0].posed && turns[0].noted && turns[0].check);
+        assert!(page_of(turns, None, 2).last_noted.unwrap().check);
+    }
+
+    #[test]
+    fn a_task_noted_before_checks_were_kept_is_read_back_as_no_check() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        store.append_turn(
+            folder.path(),
+            &Turn {
+                session: "abc".into(),
+                ms: 1,
+                learner: "hi".into(),
+                tutor: "hello".into(),
+                ..Turn::default()
+            },
+        );
+        std::fs::write(
+            store.task_notes(folder.path()),
+            "{\"session\":\"abc\",\"ms\":1,\"task\":\"What is b?\",\"posed\":true}\n",
+        )
+        .unwrap();
+        let turns = store.turns(folder.path(), "abc");
+        assert_eq!(turns[0].task.as_deref(), Some("What is b?"));
+        assert!(turns[0].noted && !turns[0].check);
     }
 
     #[test]
