@@ -475,27 +475,31 @@ fn left_out(map: &Map, evidence: &Evidence, slug: &str, mut removed: Vec<Value>)
     })
 }
 
-fn forms_value(map: &Map, evidence: &Evidence, slug: &str) -> Option<Value> {
+fn forms_value(map: &Map, evidence: &Evidence, slug: &str, full: bool) -> Option<Value> {
     let forms = facts::forms(map, slug, &evidence.marks);
     if forms.all.is_empty() && forms.without.is_empty() {
         return None;
     }
     let count =
         |kept: &dyn Fn(&facts::Form) -> bool| forms.all.values().filter(|f| kept(f)).count();
+    let missing = forms.missing();
+    let way = |id: &String| {
+        let mut row = json!({"id": id, "state": forms.all[id].state()});
+        if full || missing.contains(id) {
+            row["title"] = json!(map.title(id));
+        }
+        row
+    };
     let mut value = json!({
         "forms": count(&|f| map.kind(&f.id) == "form"),
         "bridges": count(&|f| map.kind(&f.id) == "bridge"),
         "tried": count(&|f| f.tried),
         "cut": count(&|f| f.cut),
-        "no_task": forms.missing(),
+        "no_task": missing,
         "ideas": forms.ideas.iter().map(|(idea, ids)| json!({
             "id": idea,
             "title": map.title(idea),
-            "asked_as": ids.iter().map(|id| json!({
-                "id": id,
-                "title": map.title(id),
-                "state": forms.all[id].state(),
-            })).collect::<Vec<_>>(),
+            "asked_as": ids.iter().map(way).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "ideas_with_one_form": forms.without,
         "note": "Each idea with the forms it is asked in and the bridges that join it to another idea. A form is tried once it, or anything that uses it, has an answer on the record. no_task lists the forms and bridges that were never tried, are in no open block's task and are not cut: each is something the learner will meet for the first time on the test. ideas_with_one_form names the ideas with no forms written: each counts as asked one way only.",
@@ -558,6 +562,39 @@ fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>)
         })
         .collect();
     ((per_task * 10.0).round() / 10.0, short)
+}
+
+fn every_cut(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
+    scoped
+        .cuts
+        .iter()
+        .map(|c| json!({"ref": c.reference, "title": map.item(&c.reference).map(|i| i.title.clone()).or_else(|| map.file(&c.reference).map(|f| f.path.clone())), "reason": c.reason, "agreed": c.confirmed}))
+        .collect()
+}
+
+fn cuts_by_reason(scoped: &facts::Scoped) -> Vec<Value> {
+    let mut groups: Vec<(&str, bool, Vec<&str>)> = Vec::new();
+    for cut in &scoped.cuts {
+        let reason = cut.reason.as_deref().unwrap_or_default();
+        match groups
+            .iter_mut()
+            .find(|(r, agreed, _)| *r == reason && *agreed == cut.confirmed)
+        {
+            Some((_, _, refs)) => refs.push(&cut.reference),
+            None => groups.push((reason, cut.confirmed, vec![&cut.reference])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(reason, agreed, refs)| {
+            json!({
+                "reason": reason,
+                "agreed": agreed,
+                "cuts": refs.len(),
+                "refs": refs.iter().take(LISTED).collect::<Vec<_>>(),
+            })
+        })
+        .collect()
 }
 
 fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
@@ -803,7 +840,15 @@ fn target_view(
         .filter(|id| plan.needs_a_task(map, evidence, &in_scope, id))
         .cloned()
         .collect::<Vec<_>>();
-    let files = render::coverage_by_top(map, evidence, &scoped)
+    let (asking, silent): (Vec<_>, Vec<_>) = render::coverage_by_top(map, evidence, &scoped)
+        .into_iter()
+        .partition(|(_, counts)| full || counts.items > 0);
+    let silent = silent
+        .iter()
+        .filter_map(|(group, _)| map.file(group))
+        .map(|file| file.path.as_str())
+        .collect::<Vec<_>>();
+    let files = asking
         .into_iter()
         .map(|(group, counts)| {
             let mut value = counts.to_json();
@@ -851,11 +896,11 @@ fn target_view(
             row
         })
         .collect::<Vec<_>>();
-    let cuts = scoped
-        .cuts
-        .iter()
-        .map(|c| json!({"ref": c.reference, "title": map.item(&c.reference).map(|i| i.title.clone()).or_else(|| map.file(&c.reference).map(|f| f.path.clone())), "reason": c.reason, "agreed": c.confirmed}))
-        .collect::<Vec<_>>();
+    let cuts = if full {
+        every_cut(map, &scoped)
+    } else {
+        cuts_by_reason(&scoped)
+    };
     let mut value = json!({
         "target": slug,
         "label": target.label,
@@ -870,7 +915,13 @@ fn target_view(
         "cuts": cuts,
         "pages": [format!("Study/{slug}/map.md"), format!("Study/{slug}/plan.md")],
     });
-    if let Some(forms) = forms_value(map, evidence, slug) {
+    if !silent.is_empty() {
+        value["files_with_only_headings"] = json!({
+            "count": silent.len(),
+            "files": silent.iter().take(LISTED).collect::<Vec<_>>(),
+        });
+    }
+    if let Some(forms) = forms_value(map, evidence, slug, full) {
         value["forms"] = forms;
     }
     if let Some(left) = left_out(map, evidence, slug, Vec::new()) {

@@ -717,6 +717,31 @@ fn a_whole_file_cut_counts_as_cut() {
 }
 
 #[test]
+fn cuts_made_for_one_reason_are_read_as_one_row() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+        {"ref": "Materials/week8-list.png", "state": "in"},
+        {"ref": "lec08.2", "state": "cut", "reason": "after this test"},
+        {"ref": "lec08.5", "state": "cut", "reason": "after this test"},
+        {"ref": "lec08.6", "state": "cut", "reason": "the learner set it aside", "confirmed": true}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let scoped = map.in_scope("m");
+    assert_eq!(
+        json!(super::cuts_by_reason(&scoped)),
+        json!([
+            {"reason": "after this test", "agreed": false, "cuts": 2, "refs": ["lec08.2", "lec08.5"]},
+            {"reason": "the learner set it aside", "agreed": true, "cuts": 1, "refs": ["lec08.6"]}
+        ])
+    );
+    assert_eq!(super::every_cut(&map, &scoped).len(), 3);
+}
+
+#[test]
 fn reach_counts_what_a_section_and_the_items_inside_it_use_from_elsewhere() {
     let (mut store, folder) = course();
     write(
@@ -2411,7 +2436,7 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
     );
     let map = Map::load(&store.conn).unwrap();
     let none = knowing(marks(&[], &[]));
-    let read = super::forms_value(&map, &none, "m").unwrap();
+    let read = super::forms_value(&map, &none, "m", true).unwrap();
     assert_eq!((&read["forms"], &read["bridges"]), (&json!(3), &json!(1)));
     assert_eq!(
         read["no_task"],
@@ -2435,8 +2460,23 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
         "a bridge stands under each idea it joins"
     );
 
+    let short = super::forms_value(&map, &none, "m", false).unwrap();
+    let rows = short["ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|idea| idea["asked_as"].as_array().unwrap());
+    for row in rows {
+        let waits = short["no_task"].as_array().unwrap().contains(&row["id"]);
+        assert_eq!(
+            row["title"].is_string(),
+            waits,
+            "the tutor's read names only the forms still without a task: {row}"
+        );
+    }
+
     let through = knowing(marks(&[("lec08.2", true, 50)], &[("week8-list.1", 60)]));
-    let read = super::forms_value(&map, &through, "m").unwrap();
+    let read = super::forms_value(&map, &through, "m", true).unwrap();
     assert_eq!(read["tried"], 1, "{read}");
     assert_eq!(
         read["no_task"],
@@ -2472,7 +2512,7 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    let read = super::forms_value(&map, &through, "m").unwrap();
+    let read = super::forms_value(&map, &through, "m", true).unwrap();
     assert_eq!(read["no_task"], json!(["lec08.2.step.weight"]));
     assert_eq!(read["cut"], 1);
 
