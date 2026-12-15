@@ -42,7 +42,7 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices, record.observations (what a message showed on an item: gap or used), record.explained_as (the form each explanation took)."
+        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices, record.noticed (item, saw, words: what a message showed, gap or used, or how it was explained; none the learner struck)."
     )]
     pub(crate) sql: Option<String>,
 }
