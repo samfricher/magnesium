@@ -952,10 +952,14 @@ fn a_mark_struck_on_the_page_comes_back_struck_with_its_task_open_and_can_be_put
         "a later task is already open, so it stays the open one"
     );
 
-    let back = manager
-        .strike_at(None, Some(&session), &answer, false)
-        .unwrap();
+    let back = manager.strike_at(None, None, &answer, false).unwrap();
     assert!(!back.marks.unwrap()[0].struck);
+    assert_eq!(
+        back.session.as_deref(),
+        Some(session.as_str()),
+        "struck from the page of his work, the lesson it was answered in is found"
+    );
+    assert_eq!(back.task.and_then(|task| task.task), open);
     assert_eq!(manager.lesson_turns(None, &session).unwrap(), before);
     assert!(
         manager

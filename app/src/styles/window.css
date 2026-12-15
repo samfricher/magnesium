@@ -598,7 +598,7 @@ input[type="range"]::-webkit-slider-thumb {
 .symbol:hover { background: var(--tint); }
 .symbol .overline { text-decoration: overline; text-decoration-thickness: 1px; text-underline-offset: 0; }
 .sent-files { margin: 0.15rem 0 0; font: 400 0.765rem/1.5 var(--app); color: var(--quiet); }
-.you.talk + .sent-files,
+.you + .sent-files,
 .you-row + .sent-files { margin: -0.9rem 0 1.1rem; }
 .plain.skip { margin-left: 0; }
 
@@ -789,6 +789,13 @@ dialog.layer::backdrop { background: transparent; }
 .map-link.quiet { color: var(--quiet); }
 .map-link-word { color: var(--quiet); }
 .map-where .mg-act { margin-left: calc(0.8rem - 8px); }
+.map-marks { margin: 0.35rem 0 0.5rem; }
+.map-mark { width: 100%; margin: 0; padding: 2px 0; flex-wrap: nowrap; column-gap: 20px; }
+.map-mark .mg-row-name { flex: 1 1 0; min-width: 0; font: 400 0.882rem/1.45 var(--read); color: var(--quiet); }
+.map-mark .mg-row-end { flex: none; min-width: 0; }
+.map-mark-words { color: var(--text); }
+.map-mark-day { margin-left: 0.5em; white-space: nowrap; }
+.map-mark.struck .map-mark-words { color: var(--quiet); text-decoration: line-through; }
 .map-tests,
 .map-cuts { margin-top: 2.6rem; }
 .map-tests + .map-cuts { margin-top: 1.6rem; }

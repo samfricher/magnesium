@@ -25,7 +25,7 @@ const minute = (ms) => {
 const all = Array.from({ length: 41 }, (_, n) => {
   const ms = base + n * 90_000;
   const turn = { session: "s", ms, learner: n === 0 ? "Teach me standard errors" : `answer ${n}`, tutor: `Reply ${n}.\n\n**Task.** Question ${n}?`, interrupted: false };
-  if (n > 0) turn.intent = n % 5 === 0 ? "talk" : "answer";
+  if (n > 0) turn.signals = n % 5 === 0 ? {} : { answer: true };
   if (n % 3 === 0) Object.assign(turn, { noted: true, task: `Question ${n}?`, posed: n % 6 === 0 });
   if (n % 7 === 0) turn.mark_ids = [`m-${n}`];
   if (n % 11 === 0) turn.closing = [`Closing ${n}`];

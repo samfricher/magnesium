@@ -82,6 +82,7 @@ const BUSY_LOOKS: usize = 3;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Struck {
+    pub session: Option<String>,
     pub marks: Option<Vec<runtime::Mark>>,
     pub task: Option<NotedTask>,
 }
@@ -680,8 +681,9 @@ impl Manager {
         struck: bool,
     ) -> AgentResult<Struck> {
         let folder = self.at(folder)?;
-        runtime::strike(&folder, answer, struck).map_err(AgentError)?;
-        let task = session.and_then(|session| {
+        let answered_in = runtime::strike(&folder, answer, struck).map_err(AgentError)?;
+        let session = session.map(str::to_owned).or(answered_in);
+        let task = session.as_deref().and_then(|session| {
             let lesson = runtime::lesson(&folder, Some(session))??;
             let open = lesson.open_task;
             let task = NotedTask {
@@ -693,6 +695,7 @@ impl Manager {
         });
         Ok(Struck {
             marks: runtime::marks(&folder),
+            session,
             task,
         })
     }

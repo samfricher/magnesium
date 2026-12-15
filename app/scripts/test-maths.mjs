@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
+const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor, texSpans } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -107,10 +107,21 @@ assert.equal(keys.betahat, "\\hat{\\beta}");
 assert.equal(keys.inf, "\\infty");
 assert.equal(keys.pi, "\\pi");
 
-const line = { text: "$\\frac{1}{2}$", files: [], quote: null, confidence: null, source: null, ask: null, expr: "1/2", place: "lesson", taskOpen: true, talk: false };
+assert.deepEqual(
+  texSpans("The half is $\\frac{1}{2}$, so\n\n$$\\begin{aligned}\na &= b\\\\\nc &= d\n\\end{aligned}$$ and \\$5").map(({ tex, display }) => [tex, display]),
+  [["\\frac{1}{2}", false], ["\\begin{aligned}\na &= b\\\\\nc &= d\n\\end{aligned}", true]],
+  "formulas in TeX are found inline and across lines",
+);
+assert.deepEqual(texSpans("a ticket is $5 and $6, or $ 7 $"), [], "money is not a formula");
+assert.equal(sentMaths("$\\frac{1}{2}$").expr, sentMaths("1/2").expr, "a pasted formula alone is checked as the typed one is");
+assert.deepEqual(sentMaths("$$\nx = 2\n$$"), { text: "$$\nx = 2\n$$", expr: sentMaths("x = 2").expr }, "maths inside a pasted formula is left as it is");
+assert.equal(sentMaths("$t^*$ is 2.1 so x = 1/2").text.startsWith("$t^*$ is 2.1 so "), true);
+
+const line = { text: "$\\frac{1}{2}$", files: [], quote: null, confidence: null, source: null, expr: "1/2", role: "answer", taskOpen: true };
 assert.equal(sentWords(line).signals?.expr, "1/2");
-assert.equal(sentWords({ ...line, talk: true }).signals?.expr, undefined);
-assert.equal(sentWords({ ...line, taskOpen: false }).signals?.expr, undefined);
+assert.equal(sentWords({ ...line, role: "line" }).signals?.expr, "1/2");
+assert.equal(sentWords({ ...line, role: "chat" }).signals?.expr, undefined);
+assert.equal(sentWords({ ...line, role: "line", taskOpen: false }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, files: ["a.png"] }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, expr: null }).signals?.expr, undefined);
 

@@ -7,6 +7,7 @@ import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs }
 import { checksAlone, namedSessions, openedDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
+import { onStruck } from "../itemMarks";
 import { Line } from "../surface/Line";
 import { sourceRef } from "../sources";
 import type { Core, CourseMap, Home, LessonInfo, Materials, Paper, PaperSitting } from "../types";
@@ -360,6 +361,14 @@ export function WorkspacePage(props: Props) {
   useEffect(() => {
     if (front) read(true);
   }, [front, read, props.refresh]);
+  useEffect(
+    () =>
+      onStruck(folder, () => {
+        void readMap(api, folder, known.get(folder)?.map?.target ?? null);
+        void readHome(api, folder, false);
+      }),
+    [api, folder],
+  );
 
   const toggle = (part: Opened) => {
     setParts((old) => {

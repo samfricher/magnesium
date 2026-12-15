@@ -24,6 +24,7 @@ import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type Untrie
 import { Line } from "../surface/Line";
 import type { CourseMap, MapItem, NotTried } from "../types";
 import { materialTitle, shortDay } from "../words";
+import { ItemMarks } from "./ItemMarks";
 import { Part } from "./Margin";
 
 type Props = {
@@ -142,6 +143,7 @@ function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: 
           <Line text={line} />
         </p>
       ))}
+      <ItemMarks item={item.id} />
       {item.evidence.note && <p className="map-note">What broke last time: {item.evidence.note}</p>}
       <Links label="Uses" ids={item.uses} byId={byId} onPick={onPick} />
       <Links label="Used later by" ids={item.used_by} byId={byId} onPick={onPick} />

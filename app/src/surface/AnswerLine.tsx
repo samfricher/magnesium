@@ -5,7 +5,7 @@ import { Decoration, type DecorationSet, EditorView, type KeyBinding, WidgetType
 import { history, historyKeymap, insertNewline, standardKeymap } from "@codemirror/commands";
 
 import { keepBox, type LineBox } from "../lineBox";
-import { buildUp, largeTex, readLine } from "../maths";
+import { buildUp, largeTex, readLine, texSpans } from "../maths";
 import { renderPlain } from "../render";
 import { whenShown } from "../shown";
 
@@ -167,13 +167,18 @@ function draw(state: EditorState): DecorationSet {
   const picked = state.selection.main;
   const typing = !state.field(walked);
   const marks: Range<Decoration>[] = [];
+  const given = texSpans(doc.toString());
+  for (const span of given) {
+    const open = picked.empty ? picked.head > span.from && picked.head < span.to : picked.from < span.to && picked.to > span.from;
+    if (!open) marks.push(Decoration.replace({ widget: new Drawn(span.tex, doc.sliceString(span.from, span.to)) }).range(span.from, span.to));
+  }
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
     if (line.length === 0) continue;
     let at = line.from;
     for (const part of readLine(line.text, true).parts) {
       const length = part.kind === "text" ? part.text.length : part.src.length;
-      if (part.kind === "maths") {
+      if (part.kind === "maths" && !given.some((span) => span.from < at + length && span.to > at)) {
         const to = at + length;
         const within = picked.empty && picked.head > at && picked.head < to;
         const closing = within && typing && /^[)\]]+$/.test(doc.sliceString(picked.head, to));
@@ -186,7 +191,7 @@ function draw(state: EditorState): DecorationSet {
       at += length;
     }
   }
-  return Decoration.set(marks);
+  return Decoration.set(marks, true);
 }
 
 const drawing = StateField.define<DecorationSet>({

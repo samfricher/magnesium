@@ -57,6 +57,7 @@ export type Card = {
 export type Activity = { today: string; days: string[]; run: number; studied_today: boolean };
 
 export type Signals = {
+  answer?: boolean;
   confidence?: "sure" | "unsure" | "guess" | null;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
@@ -69,7 +70,6 @@ export type Turn = {
   learner: string;
   tutor: string;
   interrupted: boolean;
-  intent?: Intent | null;
   signals?: Signals | null;
   task?: string | null;
   posed?: boolean;
@@ -135,8 +135,6 @@ export type Opened = { resumed: boolean; turns: Turn[]; engine: Engine };
 
 export type Step = { step: string; status: "todo" | "doing" | "done" | string };
 
-export type Intent = "talk" | "answer";
-
 export type PlanItem = {
   id: string;
   title: string;
@@ -193,7 +191,10 @@ export type Words = { shown: string; sent: string };
 
 export type Added = { saved: string[]; keys: number; lines: string[] };
 
+export type Struck = { session: string | null; marks: Mark[] | null; task: { task: string | null; check?: boolean } | null };
+
 export type Mark = {
+  struck?: boolean;
   id: string;
   at: string;
   label: string;
@@ -296,7 +297,7 @@ export interface Core {
   renameSession(folder: string, session: string, title: string): Promise<void>;
   shareFile(path: string, folder: string, at: { x: number; y: number; width: number; height: number }): Promise<void>;
   openSession(resume: boolean, where?: Where): Promise<Opened>;
-  send(text: string, intent?: Intent, signals?: Signals): Promise<void>;
+  send(text: string, signals?: Signals): Promise<void>;
   sendNewLesson(goal: string): Promise<void>;
   sendShown(shown: string, sent: string): Promise<void>;
   interrupt(): Promise<void>;
@@ -314,6 +315,7 @@ export interface Core {
   addPastedText(text: string, folder?: string): Promise<Added>;
   materialList(folder?: string): Promise<Materials>;
   marks(folder?: string): Promise<Mark[] | null>;
+  strike(folder: string, session: string | null, answer: string, struck: boolean): Promise<Struck>;
   courseMap(folder?: string, target?: string | null): Promise<CourseMap | null>;
   answersOnly(folder?: string): Promise<boolean>;
   onDrop(handler: (paths: string[]) => void, hover: (over: boolean) => void): Promise<() => void>;

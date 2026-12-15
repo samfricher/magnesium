@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useGlassState } from "../glass";
 import { Line } from "../surface/Rich";
 import { DEFAULTS, FACES, INKS, KEY_ACTIONS, MEASURES, SCHEMES, VOICES, comboOf, faceCss, keyName, type KeyAction, type Prefs } from "../prefs";
+import { fixedKeys } from "../fixedKeys";
 import type { About, Engine, EngineChoice, Payment, Permissions, Setup } from "../types";
 
 const ENGINE_NAMES: Record<Engine, string> = { plugin: "Claude Code", direct: "Magnesium" };
@@ -374,6 +375,18 @@ export function SettingsPage(props: Props) {
               onPick={(line) => change({ line })}
             />
           </Setting>
+          <Setting name="Where you answer">
+            <Choice
+              name="Where you answer"
+              options={[
+                ["card", "On the task"],
+                ["line", "On the one line"],
+              ]}
+              value={prefs.answer}
+              onPick={(answer) => change({ answer })}
+            />
+            <span className="setting-note">{prefs.answer === "card" ? "The task holds its own answer. The line below it is for anything else." : "One line for everything. The tutor tells an answer from a question."}</span>
+          </Setting>
           <Setting name="Typing maths">
             <Choice
               name="Typing maths"
@@ -453,16 +466,23 @@ export function SettingsPage(props: Props) {
           {KEY_ACTIONS.map(([action, what]) => (
             <KeyRow key={action} action={action} what={what} combo={prefs.keys[action]} taken={taken} onSet={(combo) => setKey(action, combo)} />
           ))}
-          <div className="fixed-keys">
-            <p>
-              <span className="key-cap static">esc</span> stop the reply, or leave the line · <span className="key-cap static">⌥↩</span> send without a mark
-            </p>
-            <p>
-              <span className="key-cap static">⌥1 ⌥2 ⌥3</span> sure, unsure, a guess, with an answer
-            </p>
-            <p>
-              <span className="key-cap static">⌘1</span> to <span className="key-cap static">⌘9</span> a tab · <span className="key-cap static">⇧⌘[ ⇧⌘]</span> the tab before or after
-            </p>
+          <div className="fixed-keys" data-role="fixed-keys">
+            {fixedKeys(prefs.answer).map((line, at) => (
+              <p key={at}>
+                {line.map(([keys, what], n) => (
+                  <span key={n}>
+                    {n > 0 && " · "}
+                    {keys.map((key, k) => (
+                      <span key={key}>
+                        {k > 0 && " to "}
+                        <span className="key-cap static">{key}</span>
+                      </span>
+                    ))}{" "}
+                    {what}
+                  </span>
+                ))}
+              </p>
+            ))}
           </div>
         </section>
 

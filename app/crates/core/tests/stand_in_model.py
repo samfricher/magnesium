@@ -442,7 +442,7 @@ def scripted(learner):
         steps = json.load(handle)
     for step in steps:
         if step.get("learner") == learner or ("starts" in step and learner.startswith(step["starts"])):
-            return step["tutor"] + fence(step["turn"]), False
+            return step["tutor"] + fence(step["turn"]), step.get("slow", False)
     return "Go on." + fence({"message": "talk"}), False
 
 

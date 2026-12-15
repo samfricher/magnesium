@@ -140,13 +140,15 @@ pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     marks_from(&out)
 }
 
-pub fn strike(folder: &Path, answer: &str, struck: bool) -> Result<(), String> {
+pub fn strike(folder: &Path, answer: &str, struck: bool) -> Result<Option<String>, String> {
     let mut args = vec!["_internal", "strike"];
     if !struck {
         args.push("--back");
     }
     args.push(answer);
-    run(folder, &args, Duration::from_secs(15)).map(|_| ())
+    let printed = run(folder, &args, Duration::from_secs(15))?;
+    let value: Value = serde_json::from_str(&printed).map_err(|e| e.to_string())?;
+    Ok(value["conversation"].as_str().map(str::to_owned))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

@@ -897,14 +897,32 @@ pub(crate) fn strike(
     )
 }
 
+fn conversation_of(workspace: &Workspace, answer: &str) -> Option<String> {
+    let thread: String = store::open_read(workspace)
+        .ok()??
+        .query_row(
+            "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
+            [answer.trim()],
+            |r| r.get(0),
+        )
+        .ok()?;
+    thread.rsplit_once(':').map(|(_, id)| id.to_owned())
+}
+
 pub(crate) fn print_strike(answer: &str, struck: bool) -> std::process::ExitCode {
     let result = std::env::current_dir()
         .map_err(|e| e.to_string())
         .and_then(|cwd| workspace_at(&cwd))
-        .and_then(|workspace| strike(&workspace, answer, struck, crate::learner::store::now_ms()));
+        .and_then(|workspace| {
+            let changed = strike(&workspace, answer, struck, crate::learner::store::now_ms())?;
+            Ok((changed, conversation_of(&workspace, answer)))
+        });
     match result {
-        Ok(changed) => {
-            println!("{}", json!({"struck": struck, "changed": changed}));
+        Ok((changed, conversation)) => {
+            println!(
+                "{}",
+                json!({"struck": struck, "changed": changed, "conversation": conversation})
+            );
             std::process::ExitCode::SUCCESS
         }
         Err(error) => {

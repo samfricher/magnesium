@@ -986,7 +986,58 @@ function readOne(src: string, open: boolean): MathsLine {
   return { parts, any, expr: sole };
 }
 
+export type TexSpan = { from: number; to: number; tex: string; display: boolean };
+
+export function texSpans(src: string): TexSpan[] {
+  const found: TexSpan[] = [];
+  let at = 0;
+  while (at < src.length) {
+    if (src[at] === "\\") {
+      at += 2;
+      continue;
+    }
+    if (src[at] !== "$") {
+      at += 1;
+      continue;
+    }
+    const display = src[at + 1] === "$";
+    const start = at + (display ? 2 : 1);
+    let to = -1;
+    if (display) to = src.indexOf("$$", start);
+    else if (src[start] !== undefined && !/\s/.test(src[start])) {
+      for (let j = start; j < src.length && src[j] !== "\n"; j++) {
+        if (src[j] === "\\") j += 1;
+        else if (src[j] === "$") {
+          if (!/\s/.test(src[j - 1]) && !/\d/.test(src[j + 1] ?? "")) to = j;
+          break;
+        }
+      }
+    }
+    const tex = to === -1 ? "" : src.slice(start, to).trim();
+    if (tex === "") {
+      at = start;
+      continue;
+    }
+    const end = to + (display ? 2 : 1);
+    found.push({ from: at, to: end, tex, display });
+    at = end;
+  }
+  return found;
+}
+
 export function sentMaths(src: string): { text: string; expr: string | null } {
+  const given = src.trimStart().startsWith("/") ? [] : texSpans(src);
+  if (given.length > 0) {
+    let at = 0;
+    let text = "";
+    for (const span of given) {
+      text += sentMaths(src.slice(at, span.from)).text + src.slice(span.from, span.to);
+      at = span.to;
+    }
+    text += sentMaths(src.slice(at)).text;
+    const sole = given.length === 1 && src.slice(0, given[0].from).trim() === "" && src.slice(given[0].to).trim() === "";
+    return { text, expr: sole ? fieldMaths(given[0].tex).expr : null };
+  }
   const line = readLine(src);
   if (!line.any) return { text: src, expr: line.expr };
   return { text: line.parts.map((part) => (part.kind === "text" ? part.text : `$${part.tex}$`)).join(""), expr: line.expr };
