@@ -248,10 +248,7 @@ def local_ms(days_ago: int, minute: int) -> int:
 
 
 def fill_past(course: Path, ids: dict):
-    text = (APP.parent / "src" / "record" / "store.rs").read_text()
-    schema = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', text, re.S).group(1)
     db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
-    db.executescript(schema)
     serial = [0]
 
     def turn(thread, at, message):
@@ -308,7 +305,12 @@ def fill_past(course: Path, ids: dict):
 
 
 def fill_earlier(course: Path):
-    db = sqlite3.connect(course / ".magnesium" / "state.sqlite")
+    control = course / ".magnesium"
+    folder = re.search(r'workspace_id = "([^"]+)"', (control / "config.toml").read_text()).group(1)
+    db = sqlite3.connect(control / "state.sqlite")
+    db.executescript((APP.parent / "tests" / "fixtures" / "learner_model" / "schema-5.sql").read_text())
+    db.execute("INSERT INTO workspace_meta(singleton, workspace_id, storage_family, schema_version, created_at_ms) VALUES(1, ?, 'learner-model/v2', 5, ?)",
+               (folder, local_ms(41, 0)))
     rows = [
         (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure", 0),
         (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure", 0),

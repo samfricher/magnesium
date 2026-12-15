@@ -25,11 +25,7 @@ pub const PROMPT_ENV: &str = "MAGNESIUM_TUTOR_PROMPT";
 pub const FENCE: &str = "```turn";
 const STAGE: &str = "window_engine";
 
-pub const REFUSED_TOOLS: [&str; 3] = [
-    "mcp__magnesium__turn",
-    "mcp__magnesium__learning_step",
-    "mcp__magnesium__memory",
-];
+pub const REFUSED_TOOLS: [&str; 1] = ["mcp__magnesium__turn"];
 const LOOKUP_TOOLS: [&str; 6] = [
     "mcp__magnesium__search_sources",
     "mcp__magnesium__sources",
@@ -1513,8 +1509,7 @@ mod tests {
         assert_eq!(after("--add-dir"), "/study");
         assert_eq!(
             after("--disallowedTools"),
-            "mcp__magnesium__turn,mcp__magnesium__learning_step,mcp__magnesium__memory,\
-             Edit(//study/.magnesium/**),Write(//study/.magnesium/**)",
+            "mcp__magnesium__turn,Edit(//study/.magnesium/**),Write(//study/.magnesium/**)",
             "the window sends turn itself: the model never records"
         );
         assert_eq!(

@@ -221,7 +221,7 @@ async function workRecord() {
   const dir = join(scratch, "record");
   mkdirSync(dir, { recursive: true });
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir], { encoding: "utf8" });
+  execFileSync("python3", [join(APP, "scripts/scratch-map.py"), dir], { encoding: "utf8" });
   const home = join(scratch, "window-record");
   mkdirSync(home, { recursive: true });
   const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
@@ -229,71 +229,27 @@ async function workRecord() {
   const k = await launch("record", home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
   await step(k, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(k, 800);
-  await shoot(k, "workspace-work-many", "Workspace over a record of six skills: Your work under Next, by the day each can count again");
+  await shoot(k, "workspace-work-many", "Workspace over a record of many answers: Your work under Next, by the day each can count again");
   await step(k, "to Your work, wide", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-list", "Workspace over six skills, scrolled to Your work: each day in the margin, the exam among them");
+  await shoot(k, "workspace-work-list", "Workspace over many answers, scrolled to Your work: each day in the margin, the exam among them");
   await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
   await settle(k, 400);
-  await shoot(k, "workspace-work-narrow", "Workspace over six skills at 720 by 560");
+  await shoot(k, "workspace-work-narrow", "Workspace over many answers at 720 by 560");
   await step(k, "to Your work", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-narrow-list", "Workspace over six skills at 720 by 560, scrolled to Your work");
+  await shoot(k, "workspace-work-narrow-list", "Workspace over many answers at 720 by 560, scrolled to Your work");
   for (let n = 0; n < 11; n++) await k.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await settle(k, 400);
   await step(k, "to Your work, larger", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-big", "Workspace over six skills at 720 by 560, the largest text");
+  await shoot(k, "workspace-work-big", "Workspace over many answers at 720 by 560, the largest text");
   await step(k, "1040 by 720, larger", { op: "frame", width: 1040, height: 720 });
   await settle(k, 400);
   await step(k, "to Your work, larger and wide", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-big-wide", "Workspace over six skills at 1040 by 720, the largest text");
+  await shoot(k, "workspace-work-big-wide", "Workspace over many answers at 1040 by 720, the largest text");
   await step(k, "the text back to its own size", { op: "menu_click", path: ["View", "Actual Size"] });
-  await quit(k);
-}
-
-async function repairRecord() {
-  const dir = join(scratch, "repair");
-  mkdirSync(dir, { recursive: true });
-  execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir, "--repair"], { encoding: "utf8" });
-  const home = join(scratch, "window-repair");
-  mkdirSync(home, { recursive: true });
-  const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
-  writeFileSync(join(home, "state.json"), JSON.stringify({ ...listed, folders: {} }, null, 2));
-  const k = await launch("repair", home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
-  const says = async (label, pattern) => {
-    const read = await k.op({ op: "text" });
-    if (read.ok && !pattern.test(String(read.text))) problem(`${label}: ${pattern} is not on the page`);
-  };
-  const keyboardOn = async (label, drive) => {
-    await settle(k, 300);
-    const now = await k.op({ op: "key", key: "Shift" });
-    if (!String(now.focused ?? "").includes(`data-drive=${drive}`)) problem(`${label}: the keyboard left the control: ${now.focused}`);
-  };
-  await step(k, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
-  await settle(k, 800);
-  await step(k, "to To repair", { op: "scroll", target: "To repair" });
-  await settle(k, 300);
-  await says("repair, closed", /and \d+ more/);
-  await shoot(k, "workspace-repair", "Workspace: skills a paper left waiting for their repair, one run of names ending in and N more");
-  await step(k, "the keyboard on and N more", { op: "focus", target: "show-repair", by: "drive" });
-  await step(k, "open the run with Return", { op: "key", key: "Enter" });
-  await keyboardOn("repair, opened", "show-repair");
-  await says("repair, opened", /Show fewer/);
-  await shoot(k, "workspace-repair-open", "Workspace: the run of skills to repair opened, the keyboard on Show fewer");
-  await step(k, "close it with Return", { op: "key", key: "Enter" });
-  await keyboardOn("repair, closed again", "show-repair");
-  await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
-  await settle(k, 400);
-  await step(k, "to To repair, small", { op: "scroll", target: "To repair" });
-  await settle(k, 300);
-  await shoot(k, "workspace-repair-narrow", "Workspace at 720 by 560: To repair leads its run of names, the keyboard on and N more");
-  await step(k, "open the run, small", { op: "key", key: "Enter" });
-  await settle(k, 300);
-  await shoot(k, "workspace-repair-narrow-open", "Workspace at 720 by 560: the run of skills to repair opened");
-  await step(k, "1040 by 720", { op: "frame", width: 1040, height: 720 });
   await quit(k);
 }
 
@@ -812,7 +768,6 @@ try {
 
   if (process.env.PAGES_ONLY === "work") {
     await workRecord();
-    await repairRecord();
     throw "only";
   }
   if (process.env.PAGES_ONLY === "answer") {
@@ -1185,7 +1140,6 @@ try {
 
   await answerPages();
   await workRecord();
-  await repairRecord();
 
   const newer = join(scratch, "bundled-magnesium");
   writeFileSync(newer, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "magnesium 99.0.0"; exit 0; }\nexec '${runtime}' "$@"\n`, { mode: 0o755 });

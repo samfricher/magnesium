@@ -253,12 +253,12 @@ impl Bench {
 
     fn learner_words(&self) -> Vec<String> {
         let conn = Connection::open_with_flags(
-            self.root.join(".magnesium/state.sqlite"),
+            self.root.join(".magnesium/record.sqlite"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
         let mut statement = conn
-            .prepare("SELECT text FROM learning_events WHERE speaker = 'learner' ORDER BY event_no")
+            .prepare("SELECT text FROM messages WHERE speaker = 'learner' ORDER BY message_no")
             .unwrap();
         statement
             .query_map([], |r| r.get::<_, String>(0))
