@@ -35,6 +35,7 @@ pub struct HostClient {
     program: PathBuf,
     folder: PathBuf,
     session: String,
+    lesson: Option<String>,
     version: String,
     server: Mutex<Option<Server>>,
     sitting_ended: std::sync::atomic::AtomicBool,
@@ -62,11 +63,17 @@ impl HostClient {
             program,
             folder,
             session,
+            lesson: None,
             version,
             server: Mutex::new(None),
             sitting_ended: std::sync::atomic::AtomicBool::new(false),
             window: true,
         }
+    }
+
+    pub fn within(mut self, lesson: Option<String>) -> Self {
+        self.lesson = lesson;
+        self
     }
 
     pub fn in_a_terminal(mut self) -> Self {
@@ -75,8 +82,12 @@ impl HostClient {
     }
 
     fn surface(&self, command: &mut std::process::Command) {
+        command.env_remove(crate::claude::LESSON_ENV);
         if self.window {
             command.env(crate::claude::SURFACE_ENV, crate::claude::SURFACE);
+            if let Some(lesson) = &self.lesson {
+                command.env(crate::claude::LESSON_ENV, lesson);
+            }
         } else {
             command.env_remove(crate::claude::SURFACE_ENV);
         }

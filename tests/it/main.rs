@@ -3,6 +3,7 @@ mod support;
 mod adapter_call;
 mod attempts;
 mod captured_turn_lifecycle;
+mod carried_on;
 mod checkpoint_recovery;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod checks;

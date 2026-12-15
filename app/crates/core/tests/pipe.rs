@@ -611,10 +611,11 @@ fn a_program_that_is_missing_gives_a_plain_message() {
 }
 
 #[test]
-fn a_conversation_the_agent_no_longer_has_is_forgotten_not_asked_for_twice() {
+fn a_lesson_whose_conversation_the_agent_no_longer_has_goes_on_in_a_clean_one() {
     let bench = Bench::new(&[]);
+    let lesson = "0b9f1c1e-7a52-4f6e-9a57-3f1b8d2c4e10";
     Store::at(bench.home.clone()).update(&bench.folder.canonicalize().unwrap(), |state| {
-        state.session_id = Some("0b9f1c1e-7a52-4f6e-9a57-3f1b8d2c4e10".into());
+        state.session_id = Some(lesson.into());
     });
     let (manager, mut events) = bench.manager();
     assert!(manager.open_session(true).unwrap().resumed);
@@ -624,12 +625,440 @@ fn a_conversation_the_agent_no_longer_has_is_forgotten_not_asked_for_twice() {
     };
     assert!(!expected);
     assert!(detail.unwrap().contains("No conversation found"));
-    assert_eq!(manager.store().folder(&bench.folder).session_id, None);
 
-    let opened = manager.open_session(true).unwrap();
-    assert!(!opened.resumed);
+    assert!(manager.open_session(true).unwrap().resumed);
     manager.send("hello again").unwrap();
     assert!(ended_well(&events.turn_end()));
+    let starts = bench.logged("start");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(resumed(&starts[1]), None, "it is not asked for twice");
+    assert_eq!(starts[1]["lesson"], lesson);
+    assert_eq!(
+        manager.store().folder(&bench.folder).session_id.as_deref(),
+        Some(lesson)
+    );
+}
+
+fn resumed(start: &Value) -> Option<String> {
+    start["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|arg| arg.as_str()?.strip_prefix("--resume=").map(str::to_owned))
+}
+
+fn flag(start: &Value, name: &str) -> Option<String> {
+    let args = start["args"].as_array().unwrap();
+    let at = args.iter().position(|arg| arg == name)?;
+    args[at + 1].as_str().map(str::to_owned)
+}
+
+fn hours_pass(store: &Store, home: &Path, folder: &Path, hours: i64) {
+    let back = hours * 3_600_000;
+    for file in fs::read_dir(home.join("transcripts")).unwrap() {
+        let path = file.unwrap().path();
+        let text: String = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut value: Value = serde_json::from_str(line).unwrap();
+                value["ms"] = (value["ms"].as_i64().unwrap() - back).into();
+                format!("{value}\n")
+            })
+            .collect();
+        fs::write(&path, text).unwrap();
+    }
+    for lesson in store.folder(folder).sessions.keys() {
+        store.note_session(folder, lesson, |note| {
+            note.over_ms = note.over_ms.map(|ms| ms - back);
+            for later in &mut note.conversations {
+                later.began_ms -= back;
+            }
+        });
+    }
+}
+
+struct Lesson {
+    bench: Bench,
+    manager: Manager,
+    events: Events,
+    folder: PathBuf,
+    id: String,
+}
+
+impl Lesson {
+    fn begun(title: &str) -> Self {
+        let bench = Bench::new(&[]);
+        let (manager, mut events) = bench.manager();
+        let folder = bench.folder.canonicalize().unwrap();
+        manager
+            .open_session_at(Some(&folder), false, None, Some(title))
+            .unwrap();
+        manager.send("first").unwrap();
+        let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
+        let AgentEvent::Ready { session_id: id, .. } = ready else {
+            unreachable!()
+        };
+        assert!(ended_well(&events.turn_end()));
+        events.take_text();
+        Self {
+            bench,
+            manager,
+            events,
+            folder,
+            id,
+        }
+    }
+
+    fn hours_pass(&self, hours: i64) {
+        hours_pass(self.manager.store(), &self.bench.home, &self.folder, hours);
+    }
+
+    fn say(&mut self, words: &str) -> String {
+        self.manager.send(words).unwrap();
+        assert!(ended_well(&self.events.turn_end()));
+        self.events.take_text()
+    }
+
+    fn quit_and_reopen(&mut self) {
+        self.manager.shut_down();
+        let (manager, events) = self.bench.manager();
+        self.manager = manager;
+        self.events = events;
+        let opened = self
+            .manager
+            .open_session_at(Some(&self.folder), true, Some(&self.id), None)
+            .unwrap();
+        assert!(opened.resumed);
+    }
+
+    fn conversation(&self) -> String {
+        let state = self.manager.store().folder(&self.folder);
+        state.sessions[&self.id].conversation(&self.id).to_owned()
+    }
+
+    fn learner(&self) -> Vec<String> {
+        self.manager
+            .lesson_turns(Some(&self.folder), &self.id)
+            .unwrap()
+            .into_iter()
+            .map(|turn| turn.learner)
+            .collect()
+    }
+}
+
+#[test]
+fn after_an_hour_of_quiet_the_same_lesson_goes_on_in_a_clean_conversation() {
+    let mut lesson = Lesson::begun("Sampling distributions");
+    let id = lesson.id.clone();
+    lesson
+        .manager
+        .set_model_at(
+            Some(&lesson.folder),
+            Some(&id),
+            true,
+            "sonnet",
+            Some("high"),
+        )
+        .unwrap();
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 2 of {id}."));
+    lesson.manager.set_pick("haiku", None).unwrap();
+    assert_eq!(lesson.conversation(), id);
+
+    lesson.hours_pass(2);
+    lesson.manager.send("HISTORY").unwrap();
+    let ready = lesson
+        .events
+        .until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
+    assert!(
+        matches!(&ready, AgentEvent::Ready { session_id, .. } if *session_id == id),
+        "the page is told of the lesson it shows: {ready:?}"
+    );
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(
+        !lesson
+            .events
+            .seen
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Exited { .. } | AgentEvent::Notice { .. })),
+        "nothing of the change is drawn: {:#?}",
+        lesson.events.seen
+    );
+    let second = lesson.conversation();
+    assert_ne!(second, id);
+    assert_eq!(
+        lesson.events.take_text(),
+        format!("This is turn 1 of {second}.")
+    );
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}."),
+        "one clean start for one break"
+    );
+
+    let starts = lesson.bench.logged("start");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0]["lesson"], Value::Null);
+    assert_eq!(resumed(&starts[1]), None);
+    assert_eq!(starts[1]["lesson"], id.as_str());
+    assert_eq!(
+        (flag(&starts[1], "--model"), flag(&starts[1], "--effort")),
+        (Some("claude-sonnet-5-5".into()), Some("high".into())),
+        "the lesson keeps its own model and effort, not the one picked for the next lesson"
+    );
+    assert_eq!(
+        flag(&starts[1], "--permission-mode").as_deref(),
+        Some("auto")
+    );
+
+    let listed = lesson.manager.lessons(Some(&lesson.folder)).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:#?}");
+    assert_eq!(listed[0].session, id);
+    assert_eq!(listed[0].title.as_deref(), Some("Sampling distributions"));
+    assert_eq!(listed[0].turns, 4);
+    assert!(listed[0].current);
+    assert_eq!(lesson.learner(), ["first", "HISTORY", "HISTORY", "HISTORY"]);
+    let page = lesson
+        .manager
+        .lesson_page(Some(&lesson.folder), &id, None, 3)
+        .unwrap();
+    assert_eq!((page.total, page.turns.len()), (4, 3));
+
+    let on = lesson
+        .manager
+        .set_model_at(Some(&lesson.folder), Some(&id), true, "haiku", None)
+        .unwrap()
+        .on
+        .unwrap();
+    assert_eq!((on.model.as_str(), on.live), ("claude-haiku-5-5", true));
+    lesson
+        .manager
+        .rename_session(Some(&lesson.folder), &id, "The sampling distribution")
+        .unwrap();
+    let listed = lesson.manager.lessons(Some(&lesson.folder)).unwrap();
+    assert_eq!(
+        listed[0].title.as_deref(),
+        Some("The sampling distribution")
+    );
+}
+
+#[test]
+fn a_lesson_quit_and_reopened_resumes_its_newest_conversation_within_the_hour_and_not_after() {
+    let mut lesson = Lesson::begun("Intervals");
+    lesson.hours_pass(2);
+    lesson.say("second");
+    let second = lesson.conversation();
+
+    lesson.quit_and_reopen();
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}.")
+    );
+    lesson.hours_pass(30);
+    lesson.quit_and_reopen();
+    lesson.say("third");
+    let third = lesson.conversation();
+    assert_ne!(third, second);
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 2 of {third}."));
+
+    let starts = lesson.bench.logged("start");
+    assert_eq!(
+        starts.iter().map(resumed).collect::<Vec<_>>(),
+        [None, None, Some(second.clone()), None]
+    );
+    assert!(
+        starts[1..]
+            .iter()
+            .all(|s| s["lesson"] == lesson.id.as_str())
+    );
+    let state = lesson.manager.store().folder(&lesson.folder);
+    let chain: Vec<&str> = state.sessions[&lesson.id]
+        .conversations
+        .iter()
+        .map(|later| later.id.as_str())
+        .collect();
+    assert_eq!(chain, [second.as_str(), third.as_str()]);
+    assert_eq!(state.session_id.as_deref(), Some(lesson.id.as_str()));
+    assert_eq!(
+        lesson.learner(),
+        ["first", "second", "HISTORY", "third", "HISTORY"]
+    );
+}
+
+#[test]
+fn the_message_after_a_sitting_ends_starts_a_clean_conversation_at_once() {
+    let mut lesson = Lesson::begun("Intervals");
+    lesson.say("DONE FOR TODAY");
+    assert_eq!(lesson.conversation(), lesson.id);
+    assert!(lesson.say("HISTORY").starts_with("This is turn 1 of "));
+    let second = lesson.conversation();
+    assert_ne!(second, lesson.id);
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}.")
+    );
+
+    lesson.say("DONE FOR TODAY");
+    lesson.quit_and_reopen();
+    assert!(lesson.say("HISTORY").starts_with("This is turn 1 of "));
+    assert_eq!(lesson.bench.logged("start").len(), 3);
+}
+
+#[test]
+fn a_long_lesson_kept_by_an_older_window_is_listed_whole_and_goes_on_clean() {
+    let bench = Bench::new(&[]);
+    let folder = bench.folder.canonicalize().unwrap();
+    let id = "0b9f1c1e-7a52-4f6e-9a57-3f1b8d2c4e10";
+    let key = folder.to_string_lossy().into_owned();
+    fs::create_dir_all(bench.home.join("transcripts")).unwrap();
+    fs::write(
+        bench.home.join("state.json"),
+        serde_json::json!({"recent": [key], "folders": {(key.clone()): {
+            "session_id": id, "engine": "plugin", "opened_ms": 1_765_000_000_000_i64,
+            "sessions": {(id): {"title": "The whole course", "opened_ms": 1_765_000_000_000_i64, "engine": "plugin", "model": "claude-opus-5-5", "effort": "medium"}},
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let store = Store::at(bench.home.clone());
+    let saved: String = (0..3)
+        .map(|n| {
+            format!(
+                "{}\n",
+                serde_json::json!({"session": id, "ms": 1_765_000_000_000_i64 + n, "learner": format!("message {n}"), "tutor": format!("reply {n}")})
+            )
+        })
+        .collect();
+    fs::write(store.transcript_file(&folder), saved).unwrap();
+
+    let (manager, mut events) = bench.manager();
+    let listed = manager.lessons(Some(&folder)).unwrap();
+    assert_eq!((listed.len(), listed[0].turns), (1, 3));
+    let opened = manager
+        .open_session_at(Some(&folder), true, Some(id), None)
+        .unwrap();
+    assert_eq!(opened.turns.len(), 3);
+    manager.send("HISTORY").unwrap();
+    assert!(ended_well(&events.turn_end()));
+    assert!(events.take_text().starts_with("This is turn 1 of "));
+    let starts = bench.logged("start");
+    assert_eq!(starts.len(), 1, "one start, though two steps could make it");
+    assert_eq!(resumed(&starts[0]), None);
+    assert_eq!(starts[0]["lesson"], id);
+    assert_eq!(flag(&starts[0], "--effort").as_deref(), Some("medium"));
+    let listed = manager.lessons(Some(&folder)).unwrap();
+    assert_eq!((listed.len(), listed[0].turns), (1, 4));
+    assert_eq!(listed[0].title.as_deref(), Some("The whole course"));
+}
+
+#[test]
+fn a_reply_being_written_or_a_request_waiting_is_never_a_break() {
+    let mut lesson = Lesson::begun("Intervals");
+    lesson.hours_pass(0);
+    lesson.manager.send("SLOW").unwrap();
+    lesson
+        .events
+        .until("first words", |e| matches!(e, AgentEvent::TextDelta { .. }));
+    lesson.hours_pass(3);
+    lesson.manager.send("HISTORY").unwrap();
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(
+        lesson
+            .events
+            .take_text()
+            .ends_with(&format!("This is turn 3 of {}.", lesson.id))
+    );
+
+    lesson.manager.send("OUTSIDE").unwrap();
+    let asked = lesson.events.until("permission request", |e| {
+        matches!(e, AgentEvent::Permission { .. })
+    });
+    let AgentEvent::Permission { id, .. } = asked else {
+        unreachable!()
+    };
+    lesson.hours_pass(3);
+    lesson.manager.send("HISTORY").unwrap();
+    lesson.manager.decide(&id, Decision::AllowOnce).unwrap();
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(
+        lesson
+            .events
+            .take_text()
+            .ends_with(&format!("This is turn 5 of {}.", lesson.id))
+    );
+    assert_eq!(lesson.bench.logged("start").len(), 1);
+}
+
+#[test]
+fn what_was_allowed_for_the_session_is_not_asked_again_after_a_break_and_nothing_more_is() {
+    let mut lesson = Lesson::begun("Intervals");
+    let ask = |lesson: &mut Lesson, words: &str, decision: Decision| {
+        lesson.manager.send(words).unwrap();
+        let asked = lesson.events.until("permission request", |e| {
+            matches!(e, AgentEvent::Permission { .. })
+        });
+        let AgentEvent::Permission { id, .. } = asked else {
+            unreachable!()
+        };
+        lesson.manager.decide(&id, decision).unwrap();
+        assert!(ended_well(&lesson.events.turn_end()));
+        lesson.events.take_text()
+    };
+    assert_eq!(
+        ask(&mut lesson, "PLANEDIT", Decision::AllowAlways),
+        "The plan was changed."
+    );
+    assert_eq!(
+        ask(&mut lesson, "PERMISSION", Decision::AllowAlways),
+        "The command ran and it is remembered."
+    );
+    assert_eq!(
+        ask(&mut lesson, "OUTSIDE", Decision::AllowOnce),
+        "It was read."
+    );
+
+    lesson.hours_pass(2);
+    lesson.manager.send("PLANEDIT").unwrap();
+    assert!(ended_well(&lesson.events.turn_end()));
+    assert!(
+        !lesson
+            .events
+            .seen
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Permission { .. }))
+    );
+    assert_eq!(lesson.events.take_text(), "The plan was changed.");
+    let passed_on = lesson
+        .bench
+        .logged("received")
+        .into_iter()
+        .rfind(|m| m["type"] == "control_response")
+        .unwrap();
+    assert_eq!(
+        passed_on["response"]["response"]["updatedPermissions"][0]["destination"], "session",
+        "Claude Code is told to keep it for this conversation: {passed_on}"
+    );
+    assert_eq!(
+        ask(&mut lesson, "PLANEDIT", Decision::Refuse),
+        "The plan was left as it was.",
+        "a conversation that asks again after that is asking the learner"
+    );
+    assert_eq!(
+        ask(&mut lesson, "PERMISSION", Decision::AllowOnce),
+        "The command ran.",
+        "what was allowed for good is the settings file's to say"
+    );
+    assert_eq!(
+        ask(&mut lesson, "OUTSIDE", Decision::Refuse),
+        "It was left unread.",
+        "what was allowed once was allowed once"
+    );
+    assert_eq!(lesson.bench.logged("start").len(), 2);
+
+    lesson.quit_and_reopen();
+    ask(&mut lesson, "PLANEDIT", Decision::AllowOnce);
 }
 
 #[test]

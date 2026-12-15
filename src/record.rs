@@ -1,4 +1,5 @@
 mod adapt;
+mod carried;
 mod check;
 mod earlier;
 mod evidence;
@@ -228,31 +229,90 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
-    state_of(workspace, &conn, &thread, target.as_deref(), now_ms, false)
+    let view = crate::course_map::record_view(workspace);
+    let words = open_task_words(workspace, &conn, Some(&thread), now_ms);
+    let lines = lines_of(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &thread,
+        target.as_deref(),
+        now_ms,
+        false,
+    );
+    let first = usize::from(!lines.is_empty());
+    let mut lines = lines;
+    lines.splice(first..first, words);
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn state_of(
+fn lines_of(
     workspace: &Workspace,
     conn: &rusqlite::Connection,
+    view: Option<&crate::course_map::RecordView>,
     thread: &str,
     target: Option<&str>,
     now_ms: i64,
     checks_only: bool,
-) -> Option<String> {
-    let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(
-        conn,
-        view.as_ref(),
-        Some(thread),
-        target,
-        now_ms,
-        Some(checks_only),
-    );
+) -> Vec<String> {
+    let mut lines = facts::state_lines(conn, view, Some(thread), target, now_ms, Some(checks_only));
     if !checks_only {
         lines.extend(adapt::sitting_lines(workspace, conn, target));
     }
-    lines.extend(open_task_words(workspace, conn, Some(thread), now_ms));
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    lines
+}
+
+pub(crate) struct Standing {
+    pub(crate) target: Option<String>,
+    pub(crate) lines: Vec<String>,
+}
+
+pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
+    let conn = store::open_read(workspace).ok()??;
+    let thread = turn::thread_key(host);
+    let view = crate::course_map::record_view(workspace);
+    let target = last_target(&conn, view.as_ref(), &thread);
+    let lines = lines_of(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &thread,
+        target.as_deref(),
+        now_ms,
+        false,
+    );
+    (!lines.is_empty()).then_some(Standing { target, lines })
+}
+
+fn last_target(
+    conn: &rusqlite::Connection,
+    view: Option<&crate::course_map::RecordView>,
+    thread: &str,
+) -> Option<String> {
+    conn.query_row(
+        "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+        [thread],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .or_else(|| match view?.targets.as_slice() {
+        [only] => Some(only.slug.clone()),
+        _ => None,
+    })
+}
+
+pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
+    let conn = store::open(workspace).ok()?;
+    let view = crate::course_map::record_view(workspace);
+    Some(carried::text(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &turn::thread_key(host),
+        now_ms,
+    ))
 }
 
 pub(crate) fn opening_facts(
@@ -260,6 +320,7 @@ pub(crate) fn opening_facts(
     host: &HostContext,
     now_ms: i64,
     checks_only: bool,
+    carried: Option<String>,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let thread = turn::thread_key(host);
@@ -270,32 +331,25 @@ pub(crate) fn opening_facts(
             |r| r.get(0),
         )
         .ok()?;
-    if on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
+    if carried.is_none() && on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
         return None;
     }
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
-    let target = last.or_else(|| {
-        let view = crate::course_map::record_view(workspace)?;
-        match view.targets.as_slice() {
-            [only] => Some(only.slug.clone()),
-            _ => None,
-        }
-    });
-    state_of(
+    let view = crate::course_map::record_view(workspace);
+    let target = last_target(&conn, view.as_ref(), &thread);
+    let mut lines = lines_of(
         workspace,
         &conn,
+        view.as_ref(),
         &thread,
         target.as_deref(),
         now_ms,
         checks_only,
-    )
+    );
+    match carried {
+        Some(carried) => lines.push(format!("\n{carried}")),
+        None => lines.extend(open_task_words(workspace, &conn, Some(&thread), now_ms)),
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 const TASK_WORDS: usize = 600;

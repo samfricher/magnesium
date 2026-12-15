@@ -254,6 +254,65 @@ pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
     event_message(workspace, event).map(|(_, text)| text)
 }
 
+pub(super) fn event_at(workspace: &Workspace, event: &str) -> Option<i64> {
+    open_log(workspace)
+        .ok()?
+        .query_row(
+            "SELECT coalesce(occurred_at_ms, captured_at_ms) FROM learning_events WHERE event_id = ?1",
+            [event],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+}
+
+pub(super) struct Spoken {
+    pub(super) event: String,
+    pub(super) tutor: bool,
+    pub(super) at_ms: i64,
+    pub(super) text: String,
+    pub(super) said: Option<crate::learner::WindowSaid>,
+}
+
+const SPOKEN_AT_MOST: i64 = 400;
+
+pub(super) fn spoken(workspace: &Workspace, threads: &[&str], after: Option<&str>) -> Vec<Spoken> {
+    let read = || -> rusqlite::Result<Vec<Spoken>> {
+        let Ok(conn) = open_log(workspace) else {
+            return Ok(Vec::new());
+        };
+        let threads = serde_json::to_string(threads).unwrap_or_default();
+        let mut statement = conn.prepare(
+            "SELECT event_id, speaker, coalesce(occurred_at_ms, captured_at_ms), text, metadata_json
+               FROM learning_events
+              WHERE host_kind || ':' || host_thread_id IN (SELECT value FROM json_each(?1))
+                AND kind IN ('message', 'delivery') AND speaker IN ('learner', 'tutor')
+                AND event_no > coalesce((SELECT event_no FROM learning_events WHERE event_id = ?2), 0)
+              ORDER BY event_no DESC LIMIT ?3",
+        )?;
+        let mut found = statement
+            .query_map(rusqlite::params![threads, after, SPOKEN_AT_MOST], |r| {
+                Ok(Spoken {
+                    event: r.get(0)?,
+                    tutor: r.get::<_, String>(1)? == "tutor",
+                    at_ms: r.get(2)?,
+                    text: r.get(3)?,
+                    said: serde_json::from_str::<Option<crate::learner::EventMetadata>>(
+                        &r.get::<_, String>(4)?,
+                    )
+                    .ok()
+                    .flatten()
+                    .and_then(|metadata| metadata.said),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        found.reverse();
+        Ok(found)
+    };
+    read().unwrap_or_default()
+}
+
 pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {
     event_metadata(workspace, event)?.said
 }

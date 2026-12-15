@@ -515,9 +515,16 @@ class Today:
     def live(self, place: Place, model: str, effort: str, log: Path, planning: str = "lesson",
              surface: str | None = None, resume: str | None = None) -> "claude_code.Conversation":
         place.surface = surface or self.surface
-        env = place.env(ENABLE_CLAUDEAI_MCP_SERVERS="false", PWD=str(place.folder))
+        guidance = self.window_guidance(place) if place.surface == "window" else None
+        env = place.env(ENABLE_CLAUDEAI_MCP_SERVERS="false", PWD=str(place.folder), MAGNESIUM_GUIDANCE="system" if guidance else None)
         args = self.lesson_command(place, model, effort, planning) + ([f"--resume={resume}"] if resume else [])
+        if guidance:
+            at = args.index("--append-system-prompt") + 1
+            args[at] = f"{args[at]}\n\n{guidance}"
         return claude_code.Conversation(cwd=place.folder, env=env, args=args, log=log)
+
+    def window_guidance(self, place: Place) -> str | None:
+        return None
 
     def before(self, place: Place, exchanges: list[dict], surface: str | None = None) -> tuple[str, str | None]:
         raise SystemExit(f"The {self.name} adapter cannot set up earlier exchanges; run this scene with --adapter turn.")
@@ -714,6 +721,12 @@ class TurnAdapter(Today):
         if "Agent" not in args[tools].split(","):
             args[tools] += ",Agent"
         return args
+
+    def window_guidance(self, place: Place) -> str | None:
+        async def load() -> dict:
+            async with self.channel(place, str(uuid.uuid4())) as channel:
+                return await channel.call("context", {"action": "instructions", "host": "claude", "stage": "window"})
+        return asyncio.run(load())["text"].strip()
 
     def opening(self, message: str) -> str:
         return message if message.lstrip().startswith("/magnesium:") else f"/magnesium:learn {message}"

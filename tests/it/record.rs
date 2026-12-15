@@ -2237,7 +2237,7 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     {
         let conn = record(&e);
         for (n, item) in due_items.iter().enumerate() {
-            let at = earlier + n as i64 * 60_000;
+            let at = earlier + n as i64;
             conn.execute(
                 "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
                 rusqlite::params![format!("earlier-{n}"), at, day],
