@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Pieces, useHeld, Words } from "./Pieces";
 import { pathOf, visualOf, type Shown, type Visual as Held } from "./store";
@@ -8,6 +8,7 @@ import "../styles/visual.css";
 
 const PLAY_MS = 1100;
 const UNDRAWN = 300;
+const TALLEST = 4000;
 
 function useNear(box: RefObject<HTMLElement | null>, margin: string, first: boolean): boolean {
   const [near, setNear] = useState(first);
@@ -41,22 +42,24 @@ class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
   }
 }
 
-export default function Visual(props: Props) {
+function Fallen({ visual }: { visual: Held }) {
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => visual.stand(box.current!), [visual]);
+  return (
+    <figure ref={box} className="vis failed" data-role="visual" data-failed="it could not be shown">
+      <p>{undrawn(titleIn(visual.source))}</p>
+    </figure>
+  );
+}
+
+export default memo(function Visual(props: Props) {
   const visual = visualOf(props.source);
   return (
-    <Shelter
-      of={props.source}
-      onFall={visual.refuse}
-      instead={
-        <figure className="vis failed" data-role="visual" data-failed="it could not be shown">
-          <p>{undrawn(titleIn(props.source))}</p>
-        </figure>
-      }
-    >
+    <Shelter of={props.source} onFall={visual.refuse} instead={<Fallen visual={visual} />}>
       <Picture {...props} />
     </Shelter>
   );
-}
+});
 
 const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
@@ -138,6 +141,10 @@ function Body({ visual, shown, tall }: { visual: Held; shown: Shown; tall: boole
     let wide = -1;
     const keepTallest = () => {
       const { offsetWidth: width, offsetHeight: height } = el;
+      if (height > TALLEST) {
+        requestAnimationFrame(() => visual.refuse("the drawing is too tall to show"));
+        return;
+      }
       setMost((was) => (width !== was.width ? { width, height: 0 } : height > was.height ? { width, height } : was));
     };
     const afterResize = () => {

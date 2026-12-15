@@ -69,6 +69,14 @@
 .prose .formula-display { display: block; margin: 0.7em 0 0.9em; overflow-x: auto; overflow-y: hidden; padding: 0.1em 0; }
 .prose .formula-display math { margin-block: 0; }
 .formula math > mrow { padding: 0; }
+.formula .spaced-rel { margin-inline: 0.2778em; }
+.formula .spaced-bin { margin-inline: 0.2222em; }
+.formula :is(msub, msup, msubsup, munder, mover, munderover, mfrac, mroot) > :is(.spaced-rel, .spaced-bin),
+.formula :is(.spaced-rel, .spaced-bin):only-child { margin-inline: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):first-child,
+.formula math > mrow:first-child > :is(.spaced-rel, .spaced-bin):first-child { margin-inline-start: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):last-child,
+.formula math > mrow:last-child > :is(.spaced-rel, .spaced-bin):last-child { margin-inline-end: 0; }
 math .wbk-acc { transform: none; margin-bottom: -0.431em; }
 math .wbk-sml-acc { transform: translate(0.07em, 0); margin-bottom: -0.431em; }
 math .wbk-med-acc { transform: translate(0.14em, 0); margin-bottom: -0.431em; }

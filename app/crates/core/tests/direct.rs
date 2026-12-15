@@ -133,7 +133,11 @@ impl Bench {
             None => root.clone(),
         };
         let log = base.join("model.log");
-        let mut exports = format!("export STAND_IN_LOG='{}'\n", log.display());
+        let mut exports = format!(
+            "export STAND_IN_LOG='{}'\nexport STAND_IN_LOST='{}/lost'\n",
+            log.display(),
+            flags.display()
+        );
         for (name, value) in extra_env {
             exports.push_str(&format!("export {name}='{value}'\n"));
         }
@@ -1135,7 +1139,6 @@ fn hours_pass(bench: &Bench, manager: &Manager, hours: i64) {
     let store = manager.store();
     for lesson in store.folder(&bench.folder).sessions.keys() {
         store.note_session(&bench.folder, lesson, |note| {
-            note.over_ms = note.over_ms.map(|ms| ms - back);
             for later in &mut note.conversations {
                 later.began_ms -= back;
             }
@@ -1294,6 +1297,91 @@ fn an_answer_whose_reply_was_cut_off_by_quitting_is_handed_to_the_clean_conversa
     assert!(opening.contains("NOT ON THE RECORD YET"), "{opening}");
     assert!(opening.contains("b = -5, VERYSLOW"), "{opening}");
     assert_eq!(conversations(&bench).len(), 2);
+    manager.shut_down();
+}
+
+#[test]
+fn a_direct_lesson_whose_clean_conversation_cannot_start_goes_on_and_is_recorded() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    hours_pass(&bench, &manager, 2);
+    let away = bench.model.with_extension("away");
+    fs::rename(&bench.model, &away).unwrap();
+    events.clear();
+    manager.send("b = -5").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    assert!(!bench.states().last().unwrap().contains(GOES_ON));
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
+    assert_eq!(conversations(&bench).len(), 1);
+
+    fs::rename(&away, &bench.model).unwrap();
+    hours_pass(&bench, &manager, 2);
+    manager.send("go on").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(bench.states().last().unwrap().contains(GOES_ON));
+    assert_eq!(conversations(&bench).len(), 2);
+    manager.shut_down();
+}
+
+#[test]
+fn a_message_sent_to_a_conversation_that_is_gone_is_kept_once_when_it_is_sent_again() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let lesson = lesson_of(&events);
+    manager.shut_down();
+    drop(manager);
+
+    fs::write(bench.flags.join("lost"), "").unwrap();
+    let (manager, mut events) = bench.manager();
+    let reopen = |manager: &Manager| {
+        manager
+            .open_session_at(Some(&bench.folder), true, Some(&lesson), None)
+            .unwrap()
+    };
+    reopen(&manager);
+    manager.send("b = -5").unwrap();
+    let end = events.until("the turn to end", |e| {
+        matches!(e, AgentEvent::TurnEnded { .. })
+    });
+    assert!(
+        matches!(end, AgentEvent::TurnEnded { ok: false, .. }),
+        "{end:?}"
+    );
+    let gone = events.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    assert!(
+        matches!(&gone, AgentEvent::Exited { expected: false, detail: Some(why) } if why.contains("No conversation found")),
+        "{gone:?}"
+    );
+    assert_eq!(
+        bench.learner_words(),
+        ["TEACH me"],
+        "words no tutor took are still the learner's to send"
+    );
+
+    reopen(&manager);
+    manager.send("b = -5").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let states = bench.states();
+    let opening = states.last().unwrap();
+    assert!(
+        opening.contains(GOES_ON) && !opening.contains("NOT ON THE RECORD YET"),
+        "{opening}"
+    );
+    assert_eq!(bench.learner_words(), ["TEACH me", "b = -5"]);
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
     manager.shut_down();
 }
 

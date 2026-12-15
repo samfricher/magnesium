@@ -5,31 +5,39 @@ import { Line } from "../surface/Line";
 import type { Core, StandingChange, StandingWish } from "../types";
 import { Part } from "./Margin";
 
-export function Requests({ api, folder, onNote }: { api: Core; folder: string; onNote: (note: string) => void }) {
+export function Requests({ api, folder, front, refresh, onNote }: { api: Core; folder: string; front: boolean; refresh: number; onNote: (note: string) => void }) {
   const [kept, setKept] = useState<StandingWish[] | null>(null);
   const [gone, setGone] = useState<StandingWish[]>([]);
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   const line = useRef<HTMLInputElement>(null);
   const problem = (found: unknown) => onNote(String(found).replace(/^Error: /, ""));
-  useEffect(() => {
-    let alive = true;
-    setGone([]);
+  const reads = useRef(0);
+  useEffect(() => setGone([]), [folder]);
+  const read = () => {
+    const mine = ++reads.current;
+    const latest = () => mine === reads.current;
     api.standing(folder).then(
-      (found) => alive && setKept(found),
-      (found) => alive && (setKept([]), problem(found)),
+      (found) => latest() && setKept(found),
+      (found) => latest() && (setKept((was) => was ?? []), problem(found)),
     );
-    return () => {
-      alive = false;
-    };
-  }, [api, folder]);
+  };
+  useEffect(() => {
+    if (!front) return;
+    read();
+    return () => void (reads.current += 1);
+  }, [api, folder, front, refresh]);
   const change = async (asked: StandingChange): Promise<boolean> => {
     setBusy(true);
+    reads.current += 1;
     try {
-      setKept(await api.standing(folder, asked));
+      const found = await api.standing(folder, asked);
+      reads.current += 1;
+      setKept(found);
       return true;
     } catch (found) {
       problem(found);
+      read();
       return false;
     } finally {
       setBusy(false);

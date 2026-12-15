@@ -1,4 +1,5 @@
 import type { Actions } from "./App";
+import { drawBlocks } from "./blocks";
 import { attachedWords, splitAttached, tutorText, type LessonTurn } from "./lesson";
 import { tinyPdf } from "./demoPdf";
 import { drawPage, openPdf } from "./pdf";
@@ -321,6 +322,14 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (!box || box.children.length !== 3 || task.firstElementChild?.tagName !== "P" || box.querySelectorAll(".formula-display").length !== 1) {
       throw new Error(`the task was not set apart as one block: ${task.innerHTML.slice(0, 200)}`);
     }
+
+    const streamed = document.createElement("div");
+    const posing = "Before.\n\n**Task.** Look at this.\n\n```visual\nvisual({})\n```\n\nSay";
+    drawBlocks(streamed, renderMarkdown(posing));
+    const place = streamed.querySelector("div.task > .visual");
+    drawBlocks(streamed, renderMarkdown(`${posing} why it moves.`));
+    steps.streamedTask = { held: place !== null && streamed.querySelector(".visual") === place, words: streamed.querySelector("div.task > p:last-child")?.textContent };
+    if (place === null || streamed.querySelector(".visual") !== place || streamed.querySelector("div.task > p:last-child")?.textContent !== "Say why it moves.") throw new Error(`a picture in a task was made again with the next word: ${JSON.stringify(steps.streamedTask)}`);
 
     const cited = renderMarkdown("See [Week 4 slides, p. 12](Study/stats/week%204.pdf#page=12) and [the web](https://example.com).\n\n**Task.** Say why.");
     const shut = document.createElement("div");

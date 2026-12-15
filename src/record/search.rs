@@ -47,7 +47,7 @@ pub(crate) struct RecordRequest {
     pub(crate) sql: Option<String>,
 }
 
-fn open_log(workspace: &Workspace) -> Result<Connection, String> {
+pub(super) fn open_log(workspace: &Workspace) -> Result<Connection, String> {
     let path = workspace.store_path();
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     let conn =

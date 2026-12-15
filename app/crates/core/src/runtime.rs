@@ -234,10 +234,10 @@ pub fn record_checks(folder: &Path) -> Option<RecordChecks> {
 pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
     let out = run(folder, &["map", "--json"], Duration::from_secs(10)).ok()?;
     let overview: Value = serde_json::from_str(&out).ok()?;
-    if overview["map"] == "none" {
-        return Some(json!({"map": "none"}));
-    }
     let targets = overview["targets"].as_array().cloned().unwrap_or_default();
+    if overview["map"] == "none" || targets.is_empty() {
+        return Some(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
+    }
     let slug = target
         .filter(|wanted| {
             targets

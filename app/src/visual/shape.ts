@@ -114,6 +114,13 @@ export function areaPath(points: (number | string | null)[][], x: Scale, y: Scal
   return `M${whole.map((point) => at(x(point[0]), y(point[1]))).join("L")}L${whole.reverse().map((point) => at(x(point[0]), y(point[2] ?? 0))).join("L")}Z`;
 }
 
+export function barGap(layers: Layer[], [low, high]: [number, number]): number {
+  const at = layers.flatMap((each) => (each.layer === "bars" ? (each.points ?? []).map(([x]) => x) : [])).filter((x): x is number => typeof x === "number").sort((a, b) => a - b);
+  const least = (high - low) * 1e-6;
+  const gap = at.reduce((most, x, n) => (n > 0 && x - at[n - 1] > least ? Math.min(most, x - at[n - 1]) : most), Infinity);
+  return Number.isFinite(gap) ? gap : Math.max(1, (high - low) / 12);
+}
+
 export type Place = { x: number; y: number };
 
 export function placeNodes(graph: GraphPiece): Map<string, Place> {
@@ -235,34 +242,98 @@ export function cellsShown(count: number, head: number | undefined, room: number
 }
 
 const list = (given: unknown): unknown[] => (Array.isArray(given) ? given : []);
+const named = (given: unknown): Record<string, unknown> => (typeof given === "object" && given !== null ? (given as Record<string, unknown>) : {});
 const PIECES_AT_MOST = 60;
-const MARKS_AT_MOST = 4000;
+const PIECE_MARKS = 20;
+const MARKS_AT_MOST = 5000;
 const VALUES_AT_MOST = 150_000;
-const LETTERS_AT_MOST = 200_000;
+const DRAWN_AT_MOST = 200_000;
+const READ_AT_MOST = 40_000;
 const DEEP_AT_MOST = 60;
+export const TOO_MANY = "the drawing has too many marks to show";
 
 function weigh(given: unknown): void {
   let values = 0;
-  let written = 0;
+  let marks = 0;
+  let drawn = 0;
+  let read = 0;
+  const count = (words: string) => {
+    for (const each of words.match(/[\n<$]/g) ?? []) marks += each === "$" ? 0.5 : 1;
+  };
+  const check = (deep: number) => {
+    if (marks > MARKS_AT_MOST || values > VALUES_AT_MOST || drawn > DRAWN_AT_MOST || read > READ_AT_MOST || deep > DEEP_AT_MOST) throw new Error(TOO_MANY);
+  };
   const walk = (each: unknown, deep: number) => {
     values += 1;
-    if (typeof each === "string") written += each.length;
-    if (values > VALUES_AT_MOST || written > LETTERS_AT_MOST || deep > DEEP_AT_MOST) throw new Error("the drawing has too many marks to show");
-    if (Array.isArray(each)) for (const one of each) walk(one, deep + 1);
-    else if (typeof each === "object" && each !== null) for (const one of Object.values(each)) walk(one, deep + 1);
+    if (typeof each === "string") {
+      read += each.length;
+      count(each);
+    }
+    check(deep);
+    if (Array.isArray(each)) {
+      marks += each.length;
+      for (const one of each) walk(one, deep + 1);
+    } else if (typeof each === "object" && each !== null) {
+      const { kind, layer } = each as Record<string, unknown>;
+      if (kind !== undefined) marks += PIECE_MARKS;
+      for (const [name, one] of Object.entries(each)) {
+        if (name === "points" && layer !== "bars") for (const point of list(one)) for (const part of list(point)) walk(part, deep + 3);
+        else if (name === "text" && kind === "markup" && typeof one === "string") {
+          drawn += one.length;
+          if (drawn <= DRAWN_AT_MOST) count(one);
+        } else walk(one, deep + 1);
+      }
+    }
   };
   walk(given, 0);
+  check(0);
 }
 
+const LABEL_AT_MOST = 300;
+const CONTROLS_AT_MOST = 12;
+const OPTIONS_AT_MOST = 60;
+
+const label = (given: unknown): string => (typeof given === "string" ? given.slice(0, LABEL_AT_MOST) : "");
+
+function readControl(given: unknown): Control {
+  const raw = named(given);
+  const key = raw.key;
+  if (typeof key !== "string" || key === "" || key.length > 60 || key in {}) throw new Error(`a control cannot be called ${String(key).slice(0, 60)}`);
+  const about = { key, ...(typeof raw.label === "string" ? { label: label(raw.label) } : {}) };
+  if (raw.kind === "switch" && typeof raw.value === "boolean") return { ...about, kind: "switch", value: raw.value };
+  if (raw.kind === "button" && raw.value === 0) return { ...about, kind: "button", value: 0 };
+  if (raw.kind === "choice") {
+    const offered = list(raw.options).slice(0, OPTIONS_AT_MOST + 1);
+    const options = [...new Set(offered.filter((each): each is string => typeof each === "string" && each.length <= LABEL_AT_MOST))];
+    const first = options.find((each) => each === raw.value) ?? options[0];
+    if (first !== undefined && offered.length <= OPTIONS_AT_MOST) return { ...about, kind: "choice", options, value: first };
+  }
+  if (raw.kind === "slider") {
+    const [min, max, step, value] = [raw.min, raw.max, raw.step, raw.value].map((each) => (typeof each === "number" && Number.isFinite(each) ? each : NaN));
+    if (min < max && Number.isFinite(max - min) && step > 0 && value >= min && value <= max) return { ...about, kind: "slider", min, max, step, value };
+  }
+  throw new Error(`the control ${key} is not one the window can show`);
+}
+
+export function readAbout(given: unknown): About {
+  const raw = named(given);
+  const controls = list(raw.controls).slice(0, CONTROLS_AT_MOST).map(readControl);
+  if (new Set(controls.map((each) => each.key)).size < controls.length) throw new Error("two controls have one name");
+  return { title: label(raw.title), predict: typeof raw.predict === "string" ? raw.predict.slice(0, 2000) : "", controls };
+}
+
+export const asLine = (words: string): string =>
+  words
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .slice(0, LABEL_AT_MOST)
+    .replace(/\p{Cs}/gu, "");
+
 export function readDrawing(given: unknown): Drawing {
-  const raw = (given ?? {}) as Record<string, unknown>;
+  const raw = named(given);
   weigh(raw.pieces);
-  let marks = 0;
   const read = (piece: unknown): Piece | null => {
     if (typeof piece !== "object" || piece === null) return null;
     const each = piece as Record<string, unknown>;
-    marks += 1 + list(each.layers).reduce((sum: number, layer) => sum + (((layer as Record<string, unknown>)?.layer === "bars" ? list((layer as Record<string, unknown>).points).length : 1) as number), 0) + list(each.nodes).length + list(each.edges).length + list(each.cells).length + list(each.rows).reduce((sum: number, row) => sum + list(row).length, 0) + list(each.items).length;
-    if (marks > MARKS_AT_MOST) throw new Error("the drawing has too many marks to show");
     if (["row", "column", "box"].includes(String(each.kind))) return { ...each, title: String(each.title ?? ""), pieces: list(each.pieces).map(read).filter((one) => one !== null) } as Piece;
     return each as Piece;
   };

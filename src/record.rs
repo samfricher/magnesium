@@ -58,7 +58,14 @@ pub(crate) fn evidence(
     now_ms: i64,
 ) -> Option<RecordEvidence> {
     let conn = store::open_read(workspace).ok()??;
-    Some(evidence::read(&conn, view, target, now_ms))
+    let log = search::open_log(workspace).ok();
+    Some(evidence::read_beside(
+        &conn,
+        log.as_ref(),
+        view,
+        target,
+        now_ms,
+    ))
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {
@@ -304,7 +311,12 @@ fn last_target(
     })
 }
 
-pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
+pub(crate) fn carried(
+    workspace: &Workspace,
+    host: &HostContext,
+    now_ms: i64,
+    room: usize,
+) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let view = crate::course_map::record_view(workspace);
     Some(carried::text(
@@ -313,6 +325,7 @@ pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) ->
         view.as_ref(),
         &turn::thread_key(host),
         now_ms,
+        room,
     ))
 }
 
@@ -550,10 +563,7 @@ pub(crate) fn turn_facts(
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let Some(conn) = store::open_read(workspace).ok().flatten() else {
-        return facts::standing_line(None)
-            .map(|line| ("standing requests", format!(" {line}")))
-            .into_iter()
-            .collect();
+        return facts::requests_fact(None, &[]).into_iter().collect();
     };
     let view = crate::course_map::record_view(workspace);
     facts::turn_facts(
@@ -736,13 +746,13 @@ pub(crate) fn standing_by_hand(
     if let Some(words) = add {
         standing::add(&tx, None, words, every_course, now_ms)?;
     }
-    if let Some(id) = end {
-        standing::end(&tx, id, now_ms)?;
-    }
-    if let Some(id) = moved {
-        standing::rescope(&tx, id, every_course, now_ms)?;
-    }
+    let ending = match (end, moved) {
+        (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
+        (None, Some(id)) => standing::rescope(&tx, id, every_course, now_ms)?.1,
+        (None, None) => standing::Ending::default(),
+    };
     tx.commit().map_err(store::fail)?;
+    ending.finish(now_ms)?;
     Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
 

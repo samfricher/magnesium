@@ -551,6 +551,7 @@ export function demoCore(): Core {
     showWindow: async () => {},
     firstFrame: async () => {},
     closeWindow: async () => {},
+    visualMemory: async () => null,
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
     lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),

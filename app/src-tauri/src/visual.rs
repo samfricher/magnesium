@@ -57,8 +57,66 @@ pub fn close_message_channel(window: &tauri::WebviewWindow) {
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub fn close_message_channel(window: &tauri::WebviewWindow) {
+    use webkit2gtk::{UserContentManagerExt as _, WebViewExt as _};
+
+    let _ = window.with_webview(|webview| {
+        if let Some(content) = webview.inner().user_content_manager() {
+            content.unregister_script_message_handler("ipc");
+        }
+    });
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn close_message_channel(_window: &tauri::WebviewWindow) {}
+
+#[tauri::command]
+pub async fn visual_memory(window: tauri::WebviewWindow) -> Option<u64> {
+    page_memory(&window)
+}
+
+#[cfg(target_os = "macos")]
+fn page_memory(window: &tauri::WebviewWindow) -> Option<u64> {
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, sel};
+
+    let (tell, told) = std::sync::mpsc::channel();
+    window
+        .with_webview(move |webview| {
+            let view: &AnyObject = unsafe { &*(webview.inner() as *const AnyObject) };
+            let asked = sel!(_webProcessIdentifier);
+            let known: bool = unsafe { msg_send![view, respondsToSelector: asked] };
+            let process: i32 = match known {
+                true => unsafe { msg_send![view, _webProcessIdentifier] },
+                false => 0,
+            };
+            let _ = tell.send(process);
+        })
+        .ok()?;
+    footprint(told.recv_timeout(std::time::Duration::from_secs(1)).ok()?)
+}
+
+#[cfg(target_os = "macos")]
+fn footprint(process: i32) -> Option<u64> {
+    if process <= 0 {
+        return None;
+    }
+    let mut used = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
+    let read = unsafe {
+        libc::proc_pid_rusage(
+            process,
+            libc::RUSAGE_INFO_V4,
+            used.as_mut_ptr().cast::<libc::rusage_info_t>(),
+        )
+    };
+    (read == 0).then(|| unsafe { used.assume_init() }.ri_phys_footprint)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn page_memory(_window: &tauri::WebviewWindow) -> Option<u64> {
+    None
+}
 
 #[cfg(test)]
 mod tests {
@@ -84,6 +142,19 @@ mod tests {
             asked("visual://localhost/kit.js").status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_memory_a_process_holds_is_read_as_it_grows() {
+        let own = std::process::id() as i32;
+        let before = footprint(own).unwrap();
+        let held = std::hint::black_box(vec![1_u8; 64 << 20]);
+        let after = footprint(own).unwrap();
+        assert!(after > before + (48 << 20), "{before} then {after}");
+        drop(held);
+        assert_eq!(footprint(0), None);
+        assert_eq!(footprint(-1), None);
     }
 
     #[test]
