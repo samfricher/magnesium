@@ -95,6 +95,7 @@ type Props = {
 export { setupReady };
 
 const CARD_SEEN = 64;
+const PART_SEEN = 96;
 
 export function openTaskAt(turns: LessonTurn[]): number {
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -204,6 +205,9 @@ function liveTurn(session: SessionState): LessonTurn | null {
 }
 
 const NO_MATHS: string[] = [];
+
+const inShort = (task: string) => parkedAsk(task) ?? firstWords(askInShort(task));
+const copyOf = (task: string) => (askOf(task) !== task.trim() || /^(?:\*\*|#)/.test(task.trim()) ? inShort(task) : parkedAsk(task));
 
 function asksSomething(live: NonNullable<SessionState["live"]>): boolean {
   return live.said === "help" || (live.said !== "answer" && (Boolean(live.signals?.dispute) || live.learner.startsWith("> ") || /\?\s*$/.test(live.learner)));
@@ -1159,6 +1163,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const view = root.getBoundingClientRect();
     const fade = foot?.classList.contains("raised") ? 24 : 0;
     const lineTop = (foot?.getBoundingClientRect().top ?? view.bottom) + (pinned?.offsetHeight ?? 0) - fade;
+    if (task !== null && parkedAsk(task.text) === null) return (inView.current = box.bottom >= view.top + PART_SEEN && box.top <= lineTop - PART_SEEN);
     const was = inView.current;
     return (inView.current = was ? box.top >= view.top + 40 && box.bottom <= lineTop + 4 : box.top >= view.top + 56 && box.bottom <= lineTop - 24);
   };
@@ -1193,14 +1198,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   wantedCopy.current = () => {
     const settingTask = ownBusy && live !== null && replyOf(live.since)?.querySelector(".prose .task") != null;
     const hidden = cards || task === null || folded || (ownBusy && live !== null && !asksSomething(live)) || (settling && !streaming) || settingTask;
-    return hidden || questionInView() ? null : parkedAsk(task.text);
+    return hidden || questionInView() ? null : copyOf(task.text);
   };
   useLayoutEffect(() => {
     if (!props.active || (!streaming && decided.current === moment)) return;
     decided.current = moment;
     setCopy(wantedCopy.current());
   });
-  const parkable = task === null ? null : parkedAsk(task.text);
+  const parkable = task === null ? null : copyOf(task.text);
   const copySpent = copy !== null && (parkable === null || (copy !== parkable && Math.min(coverage(copy, parkable), coverage(parkable, copy)) < 0.8));
   const turnsDrawn = turns.length > 0;
   const foldedNow = useRef(folded);
@@ -1333,7 +1338,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const liftedIn = useRef<{ prose: HTMLElement; task: string; html: string; done: boolean } | null>(null);
   const cardLast = cardTask !== null && cardTask.at >= 0 && cardTask.at === turns.length - 1;
   const cardAsks = lifted || !cardLast || folded;
-  const cardShort = cardTask ? (parkedAsk(cardTask.text) ?? firstWords(askInShort(cardTask.text))) : null;
+  const cardShort = cardTask ? inShort(cardTask.text) : null;
   useLayoutEffect(() => {
     const was = liftedIn.current;
     const prose = cardUp && cardTask && cardTask.at >= 0 ? (nowRef.current?.querySelector<HTMLElement>(`:scope > article.turn[data-ms="${turns[cardTask.at].ms}"] > .tutor > .prose`) ?? null) : null;
@@ -1796,7 +1801,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       first={index === shownFrom}
                       last={at === drawn.length - 1}
                       open={index === openAt}
-                      linksOpen={linksBeside || openAt < 0 || index < openAt}
+                      linksOpen={linksBeside || openAt < 0}
                       opensNow={isPaper}
                       writing={live && session.live!.status !== "idle"}
                       divider={at > 0 && (turn.said === "opening" || opening(turn.learner) !== null)}

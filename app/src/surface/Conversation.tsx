@@ -210,7 +210,7 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
       )}
       {quoted.quote && <p className="said-quote" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quoted.quote)}”` }} />}
       {words.trim() !== "" && (
-        <div className="you-row">
+        <div className={tag ? "you-row tagged" : "you-row"}>
           {marks.length > 0 && <MarginMark marks={marks} onMark={onMark} />}
           <Said text={words} className={`you${quiet ? (turn.pick ? " pick" : " help") : ""}`} mark={marks[marks.length - 1] ?? null} />
           {notAnswer}

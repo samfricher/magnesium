@@ -1248,6 +1248,7 @@ div.line {
   font: 400 0.765rem/1.35 var(--app);
   color: var(--quiet);
 }
+.you-row.tagged > .not-answer { top: calc(100% + 4px); }
 .you-row > .not-answer:not(.struck) { opacity: 0; }
 .turn.last .you-row > .not-answer,
 .you-row:hover > .not-answer,
