@@ -239,6 +239,7 @@ pub fn harness_menu_click(app: tauri::AppHandle, path: Vec<String>) -> Result<St
 }
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Held {
     #[serde(default)]
     meta: bool,
