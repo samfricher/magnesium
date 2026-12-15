@@ -507,7 +507,7 @@ fn the_guidance_teaches_new_content_before_it_asks_for_a_whole_problem() {
         "the whole problem alone while it is fresh",
         "Never repeat with new numbers what held",
         "set the next question, never a menu",
-        "repair one miss",
+        "not its answer",
         "wrong-and-sure misses first",
         "give all of it in that reply",
         "no credit for unstated steps",
