@@ -237,17 +237,21 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
     Ok(out)
 }
 
-pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
+pub(super) fn event_message(workspace: &Workspace, event: &str) -> Option<(String, String)> {
     open_log(workspace)
         .ok()?
         .query_row(
-            "SELECT text FROM learning_events WHERE event_id = ?1",
+            "SELECT speaker, text FROM learning_events WHERE event_id = ?1",
             [event],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
         .flatten()
+}
+
+pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
+    event_message(workspace, event).map(|(_, text)| text)
 }
 
 pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {

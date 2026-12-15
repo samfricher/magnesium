@@ -656,6 +656,12 @@ pub(crate) fn strike_by_hand(
     Ok(json!({"item": item, "struck": struck}))
 }
 
+pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {
+    search::event_message(workspace, event)
+        .map(|(speaker, text)| json!({"speaker": speaker, "text": text}))
+        .ok_or_else(|| "that message is not in this folder's log".to_owned())
+}
+
 pub(crate) fn standing_by_hand(
     workspace: &Workspace,
     add: Option<&str>,

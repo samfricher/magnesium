@@ -321,6 +321,10 @@ pub(crate) fn command() -> ClapCommand {
                         .arg(Arg::new("back").long("back").action(ArgAction::SetTrue)),
                 )
                 .subcommand(
+                    ClapCommand::new("message")
+                        .arg(Arg::new("event").long("event").required(true)),
+                )
+                .subcommand(
                     ClapCommand::new("standing")
                         .arg(Arg::new("add").long("add").allow_hyphen_values(true))
                         .arg(Arg::new("end").long("end").conflicts_with("add"))

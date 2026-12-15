@@ -1133,6 +1133,24 @@ fn target_view(
                 "reach": reach_of(map, evidence, id),
             })
         }).collect::<Vec<_>>());
+        let shown = map
+            .targets
+            .iter()
+            .flat_map(|target| map.in_scope(&target.slug).items)
+            .filter(|id| map.counted(id))
+            .collect::<BTreeSet<_>>();
+        value["noticed_beside"] = json!(
+            evidence
+                .detail
+                .iter()
+                .filter(|(id, detail)| detail.noticed.is_some() && !shown.contains(*id))
+                .map(|(id, detail)| json!({
+                    "id": id,
+                    "title": map.item(id).map(|_| map.title(id)),
+                    "noticed": detail.noticed,
+                }))
+                .collect::<Vec<_>>()
+        );
         value["carried"] = json!(
             map.carried
                 .get(slug)

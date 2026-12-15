@@ -175,6 +175,14 @@ pub fn run() -> ExitCode {
                     now_ms,
                 )
             }),
+            Some(("message", matches)) => record::by_hand(|workspace, _| {
+                record::message_by_hand(
+                    workspace,
+                    matches
+                        .get_one::<String>("event")
+                        .expect("clap requires the event"),
+                )
+            }),
             Some(("standing", matches)) => record::by_hand(|workspace, now_ms| {
                 let named = |name: &str| matches.get_one::<String>(name).map(String::as_str);
                 record::standing_by_hand(

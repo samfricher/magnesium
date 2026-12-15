@@ -153,7 +153,7 @@ fn a_turn_notice_holds_every_fact_of_a_task_with_eighteen_items() {
 
 #[test]
 fn a_turn_notice_that_cannot_hold_every_fact_names_what_it_left_out() {
-    let long = |word: &str| format!(" {}.", vec![word; 60].join(" "));
+    let long = |word: &str| format!(" {}.", vec![word; 90].join(" "));
     let facts = vec![
         ("the open task", long("open")),
         ("the checks due", long("due")),

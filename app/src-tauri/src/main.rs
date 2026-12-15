@@ -15,7 +15,7 @@ use mg_core::install::RuntimeSetup;
 use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
-use mg_core::runtime::Mark;
+use mg_core::runtime::{Mark, StandingChange, Struck};
 use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
 use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
@@ -409,6 +409,33 @@ fn course_map(
 }
 
 #[tauri::command(async)]
+fn strike_line(shell: State<'_, Shell>, folder: Option<String>, asked: Struck) -> Reply<()> {
+    plain(shell.manager.strike_at(named(&folder), &asked))
+}
+
+#[tauri::command(async)]
+fn standing(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    change: Option<StandingChange>,
+) -> Reply<serde_json::Value> {
+    plain(
+        shell
+            .manager
+            .standing_at(named(&folder), &change.unwrap_or_default()),
+    )
+}
+
+#[tauri::command(async)]
+fn logged_message(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    event: String,
+) -> Reply<serde_json::Value> {
+    plain(shell.manager.message_at(named(&folder), &event))
+}
+
+#[tauri::command(async)]
 fn material_list(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Listed> {
     plain(shell.manager.material_list_at(named(&folder)))
 }
@@ -670,6 +697,9 @@ fn main() {
             add_pasted_text,
             marks,
             course_map,
+            strike_line,
+            standing,
+            logged_message,
             answers_only,
             material_list,
             source,

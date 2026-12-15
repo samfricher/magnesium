@@ -652,6 +652,22 @@ impl Manager {
         Ok(runtime::course_map(&self.at(folder)?, target))
     }
 
+    pub fn strike_at(&self, folder: Option<&Path>, asked: &runtime::Struck) -> AgentResult<()> {
+        runtime::strike(&self.at(folder)?, asked).map_err(AgentError)
+    }
+
+    pub fn standing_at(
+        &self,
+        folder: Option<&Path>,
+        change: &runtime::StandingChange,
+    ) -> AgentResult<serde_json::Value> {
+        runtime::standing(&self.at(folder)?, change).map_err(AgentError)
+    }
+
+    pub fn message_at(&self, folder: Option<&Path>, event: &str) -> AgentResult<serde_json::Value> {
+        runtime::message(&self.at(folder)?, event).map_err(AgentError)
+    }
+
     pub fn answers_only_at(&self, folder: Option<&Path>) -> AgentResult<bool> {
         Ok(runtime::lesson(&self.at(folder)?, None)
             .flatten()

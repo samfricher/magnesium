@@ -54,6 +54,17 @@ fn due(e: &TestEnvironment, item: &str) -> Option<String> {
 fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_back() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
+    prompt(
+        &e,
+        "p0",
+        "/magnesium:learn (a, b) and (b, a) are two lists, right?",
+    );
+    turn(
+        &e,
+        json!({"message": "question",
+               "noticed": [{"item": "ordered-lists", "saw": "used", "words": "(a, b) and (b, a) are two lists"}]}),
+    );
+    stop(&e, "p0", "Right.");
     v2::tool(
         &e,
         "claude",
@@ -64,7 +75,7 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
                "items": [{"kind": "idea", "title": "Counting pairs", "ref": "pairs"}],
                "scope": [{"ref": "outline.pairs", "state": "in"}]}),
     );
-    prompt(&e, "p1", "/magnesium:learn why divide by two?");
+    prompt(&e, "p1", "why divide by two?");
     turn(
         &e,
         json!({"message": "question",
@@ -83,10 +94,32 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
     assert_eq!(noticed[1]["words"], "why divide by two?");
     assert_eq!(noticed[1]["struck"], false);
     let asked: String = record(&e)
-        .query_row("SELECT learner_event FROM turns", [], |r| r.get(0))
+        .query_row(
+            "SELECT learner_event FROM turns ORDER BY turn_no DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(noticed[1]["event"], asked.as_str());
     assert!(due(&e, "outline.pairs").is_some());
+    let message = by_hand(&e, &e.workspace, &["message", "--event", &asked]).unwrap();
+    assert_eq!(message["speaker"], "learner");
+    assert!(
+        message["text"].as_str().unwrap().contains("divide by two"),
+        "{message}"
+    );
+    assert!(by_hand(&e, &e.workspace, &["message", "--event", "e-none"]).is_err());
+
+    let output = e
+        .command()
+        .args(["map", "--target", "m", "--json"])
+        .output()
+        .unwrap();
+    let view: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let beside = view["noticed_beside"].as_array().unwrap();
+    assert_eq!(beside.len(), 1, "{beside:?}");
+    assert_eq!(beside[0]["id"], "ordered-lists");
+    assert_eq!(beside[0]["noticed"][0]["saw"], "used");
 
     let line = noticed[1]["line"].to_string();
     let turn_no = noticed[0]["turn"].to_string();
@@ -116,7 +149,7 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
     let kept: i64 = record(&e)
         .query_row("SELECT count(*) FROM observations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(kept, 1);
+    assert_eq!(kept, 2);
 }
 
 #[test]

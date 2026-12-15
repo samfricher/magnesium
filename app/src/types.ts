@@ -315,6 +315,9 @@ export interface Core {
   materialList(folder?: string): Promise<Materials>;
   marks(folder?: string): Promise<Mark[] | null>;
   courseMap(folder?: string, target?: string | null): Promise<CourseMap | null>;
+  strikeLine(folder: string, asked: Struck): Promise<void>;
+  standing(folder: string, change?: StandingChange): Promise<StandingWish[]>;
+  loggedMessage(folder: string, event: string): Promise<LoggedMessage>;
   answersOnly(folder?: string): Promise<boolean>;
   onDrop(handler: (paths: string[]) => void, hover: (over: boolean) => void): Promise<() => void>;
   source(path: string, folder?: string): Promise<Source>;
@@ -355,9 +358,33 @@ export type MapEvidence = {
   last_shown_day?: string | null;
   choice?: string | null;
   note?: string | null;
+  noticed?: NoticedLine[] | null;
   due: boolean;
   earlier?: MapEarlier | null;
 };
+
+export type NoticedLine = {
+  line?: number;
+  turn?: number;
+  item?: string;
+  saw: "gap" | "used" | "explained";
+  words: string;
+  day: string;
+  in_an_answer?: boolean;
+  after?: "right" | "broke" | "again" | "nothing";
+  event: string | null;
+  struck: boolean;
+};
+
+export type NoticedBeside = { id: string; title: string | null; noticed: NoticedLine[] };
+
+export type Struck = { line?: number; turn?: number; item?: string; struck: boolean };
+
+export type StandingWish = { id: string; words: string; every_course: boolean; at_ms: number };
+
+export type StandingChange = { add?: string; end?: string; move?: string; every_course?: boolean };
+
+export type LoggedMessage = { speaker: string; text: string };
 
 export type MapEarlier = { answers: number; right_unaided_cold: number; last_day: string; last_mark: string; by_model: number; worked_on_earlier: boolean };
 
@@ -408,6 +435,7 @@ export type CourseMap = {
   sure_later?: SureLater | null;
   carrying?: Carrying[];
   not_tried?: NotTried | null;
+  noticed_beside?: NoticedBeside[] | null;
   errors?: Errors | null;
   earlier?: Earlier | null;
 };
