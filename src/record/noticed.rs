@@ -44,6 +44,7 @@ pub(crate) struct Row {
     pub(crate) at: i64,
     pub(crate) day: NaiveDate,
     pub(crate) in_an_answer: bool,
+    pub(crate) late: bool,
     pub(crate) barred: Option<String>,
     pub(crate) event: Option<String>,
     pub(crate) thread: String,
@@ -91,7 +92,8 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                      WHEN a.help <> 'none' THEN 'helped'
                      WHEN a.posed IS 'step_supplied' THEN 'supplied'
                      WHEN {SOURCE} IN ('open', 'peeked') THEN 'open'
-                     WHEN {SOURCE} IS NULL THEN 'unsaid' END
+                     WHEN {SOURCE} IS NULL THEN 'unsaid' END,
+                coalesce(a.at_ms < t.at_ms, 0)
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
           WHERE o.at_ms <= ?1
@@ -116,6 +118,7 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 day: NaiveDate::MIN,
                 in_an_answer: r.get(10)?,
                 barred: r.get(11)?,
+                late: r.get(12)?,
                 event: r.get(7)?,
                 thread: r.get(8)?,
                 struck: r.get(9)?,
@@ -130,6 +133,22 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
         }
     }
     out
+}
+
+pub(crate) fn open_own_messages(log: &Connection, rows: &mut BTreeMap<String, Vec<Row>>) {
+    let Ok(mut statement) = log.prepare(
+        "SELECT event_id FROM learning_events
+          WHERE host_kind || ':' || host_thread_id = ?1 AND speaker = 'learner' AND kind = 'message'
+            AND coalesce(occurred_at_ms, captured_at_ms) = ?2
+          ORDER BY event_no DESC LIMIT 1",
+    ) else {
+        return;
+    };
+    for row in rows.values_mut().flatten().filter(|row| row.late) {
+        if let Ok(event) = statement.query_row(params![row.thread, row.at], |r| r.get(0)) {
+            row.event = Some(event);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

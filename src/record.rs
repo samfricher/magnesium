@@ -56,7 +56,14 @@ pub(crate) fn evidence(
     now_ms: i64,
 ) -> Option<RecordEvidence> {
     let conn = store::open_read(workspace).ok()??;
-    Some(evidence::read(&conn, view, target, now_ms))
+    let log = search::open_log(workspace).ok();
+    Some(evidence::read_beside(
+        &conn,
+        log.as_ref(),
+        view,
+        target,
+        now_ms,
+    ))
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {

@@ -185,6 +185,63 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
 }
 
 #[test]
+fn a_step_in_an_answer_marked_late_opens_the_message_that_held_the_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    study(&e, 1, &[("pairs", "right")]);
+    stop(&e, "p2", "Right.");
+    prompt(&e, "p3", "there are six pairs because I divided by two");
+    prompt(&e, "p4", "and what is next?");
+    let sent = |words: &str| -> (String, i64) {
+        rusqlite::Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT event_id, coalesce(occurred_at_ms, captured_at_ms) FROM learning_events WHERE text = ?1",
+                [words],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let (answer, answered) = sent("there are six pairs because I divided by two");
+    let (newest, asked) = sent("and what is next?");
+    assert!(answered < asked);
+    let marked = |item: &str, at: i64| {
+        let conn = record(&e);
+        conn.execute(
+            "INSERT INTO turns(turn_id, thread, learner_event, at_ms, day, message, learner_reported, record_json)
+             SELECT ?1, thread, ?2, ?3, day, 'answer', 0, '{}' FROM turns ORDER BY turn_no DESC LIMIT 1",
+            rusqlite::params![format!("t-{item}"), newest, asked + 1],
+        )
+        .unwrap();
+        let turn = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO answers(answer_id, turn_no, kind, posed, help, source, at_ms, day)
+             SELECT ?1, turn_no, 'practice', 'as_source', 'none', 'closed', ?2, day FROM turns WHERE turn_no = ?3",
+            rusqlite::params![format!("a-{item}"), at, turn],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO observations(turn_no, answer_no, item, kind, text, at_ms) VALUES(?1, ?2, ?3, 'used', 'halved it', ?4)",
+            rusqlite::params![turn, conn.last_insert_rowid(), item, at],
+        )
+        .unwrap();
+    };
+    marked("late", answered);
+    marked("on-time", asked + 1);
+    marked("at-no-message", answered - 3_600_000);
+    let output = e.command().args(["map", "--json"]).output().unwrap();
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let opens = |item: &str| {
+        let rows = found["noticed_beside"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == item).unwrap();
+        row["noticed"][0]["event"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(opens("on-time"), newest);
+    assert_eq!(opens("at-no-message"), newest);
+    assert_eq!(opens("late"), answer);
+}
+
+#[test]
 fn a_standing_request_reaches_every_message_and_one_for_every_course_reaches_another_course() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);

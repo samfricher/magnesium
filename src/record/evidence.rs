@@ -53,8 +53,19 @@ fn widen(slot: &mut Option<i64>, at: i64, later: bool) {
     });
 }
 
+#[cfg(test)]
 pub(crate) fn read(
     conn: &Connection,
+    view: Option<&RecordView>,
+    viewed: Option<&str>,
+    now_ms: i64,
+) -> Evidence {
+    read_beside(conn, None, view, viewed, now_ms)
+}
+
+pub(crate) fn read_beside(
+    conn: &Connection,
+    log: Option<&Connection>,
     view: Option<&RecordView>,
     viewed: Option<&str>,
     now_ms: i64,
@@ -137,7 +148,10 @@ pub(crate) fn read(
         "SELECT at_ms FROM answers WHERE kind = 'practice' ORDER BY at_ms",
         |r| r.get::<_, i64>(0),
     );
-    let noticed = super::noticed::rows(conn, &moves, now_ms);
+    let mut noticed = super::noticed::rows(conn, &moves, now_ms);
+    if let Some(log) = log {
+        super::noticed::open_own_messages(log, &mut noticed);
+    }
     let forms = super::noticed::forms(conn, &moves, &noticed, now_ms);
     let events = super::state::events(conn, now_ms);
     for item in noticed.keys().chain(forms.keys()).collect::<BTreeSet<_>>() {
