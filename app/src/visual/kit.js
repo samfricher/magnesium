@@ -205,7 +205,7 @@
     if (value === 0) return "0";
     const size = Math.abs(value);
     if (Number.isInteger(value) && size < 1e7) return String(value).replace("-", "−");
-    const shown = size >= 1e6 || size < 1e-4 ? value.toExponential(digits - 1).replace(/e([+-]?)(\d+)/, (_all, sign, power) => `×10^${sign === "-" ? "−" : ""}${power}`) : size >= 10 ** digits ? value.toFixed(0) : String(Number(value.toPrecision(digits)));
+    const shown = size >= 1e6 || size < 1e-4 ? value.toExponential(digits - 1).replace(/e([+-]?)(\d+)/, (_all, sign, power) => `×10${sign === "-" ? "⁻" : ""}${Array.from(power, (each) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[each]).join("")}`) : size >= 10 ** digits ? value.toFixed(0) : String(Number(value.toPrecision(digits)));
     return shown.replace("-", "−");
   };
   const range = (from, to, step = 1) => {
