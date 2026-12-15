@@ -4,8 +4,11 @@ use std::fmt::Write as _;
 use chrono::{Datelike, NaiveDate};
 
 use super::facts::{
-    Counts, Evidence, Map, Scoped, Target, TaskState, days_left, planned, task_state,
+    Counts, Evidence, Forms, LeftOut, Map, Scoped, Target, TaskState, days_left, forms, planned,
+    task_state,
 };
+
+const BRIDGES: &str = "bridges";
 
 fn cell(text: &str) -> String {
     text.replace('|', "\\|").replace('\n', " ")
@@ -43,13 +46,22 @@ pub(crate) fn coverage_by_top(
 ) -> Vec<(String, Counts)> {
     let mut order: Vec<String> = Vec::new();
     let mut counts: BTreeMap<String, Counts> = BTreeMap::new();
-    for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
+    for id in &scoped.items {
         let item = map.item(id).expect("scoped items are on the map");
-        let group = item.file.clone().unwrap_or_else(|| map.top(id));
+        let counted = map.counted(id);
+        let group = match &item.file {
+            Some(file) => file.clone(),
+            None if !counted => continue,
+            None if item.kind == "bridge" && item.parent.is_none() => BRIDGES.to_owned(),
+            None => map.top(id),
+        };
         if !counts.contains_key(&group) {
             order.push(group.clone());
         }
-        counts.entry(group).or_default().add(evidence, id);
+        let count = counts.entry(group).or_default();
+        if counted {
+            count.add(map, evidence, id);
+        }
     }
     order
         .into_iter()
@@ -60,10 +72,48 @@ pub(crate) fn coverage_by_top(
         .collect()
 }
 
+pub(crate) fn group_title(map: &Map, group: &str) -> String {
+    if group == BRIDGES {
+        "Problems that join two ideas".to_owned()
+    } else {
+        map.title(group)
+    }
+}
+
 fn group_name(map: &Map, group: &str) -> String {
     match map.file(group) {
         Some(file) => format!("`{}` ({})", file.path, file.code),
+        None if group == BRIDGES => group_title(map, group),
         None => format!("`{group}` {}", map.title(group)),
+    }
+}
+
+fn many(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+fn forms_line(map: &Map, forms: &Forms) -> Option<String> {
+    if forms.all.is_empty() {
+        return None;
+    }
+    let bridges = forms.all.keys().filter(|id| map.kind(id) == "bridge");
+    let bridges = bridges.count();
+    let tried = forms.all.values().filter(|f| f.tried).count();
+    let cut = forms.all.values().filter(|f| f.cut).count();
+    Some(format!(
+        "Ways the ideas are asked: {} and {}. Tried: {tried}. Cut: {cut}. Never tried and in no open block: {}.",
+        many(forms.all.len() - bridges, "form"),
+        many(bridges, "bridge"),
+        forms.missing().len(),
+    ))
+}
+
+fn named(map: &Map, id: &str) -> String {
+    let title = map.title(id);
+    match map.kind(id) {
+        "form" => format!("Form: {title}"),
+        "bridge" => format!("Bridge: {title}"),
+        _ => title,
     }
 }
 
@@ -75,10 +125,11 @@ pub(crate) fn map_page(
 ) -> String {
     let scoped = map.in_scope(&target.slug);
     let mut total = Counts::default();
-    for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
-        total.add(evidence, id);
+    for id in scoped.items.iter().filter(|id| map.counted(id)) {
+        total.add(map, evidence, id);
     }
-    let plan = planned(map, &target.slug);
+    let plan = planned(map, &target.slug, &evidence.marks);
+    let forms = forms(map, &target.slug, &evidence.marks);
     let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
     let mut text = String::new();
     let _ = writeln!(text, "# Course map: {}\n", target.label);
@@ -94,13 +145,16 @@ pub(crate) fn map_page(
         total.never_asked,
         total.no_pass,
         total.due,
-        scoped.cut.iter().filter(|id| map.is_leaf(id)).count(),
+        scoped.cut.iter().filter(|id| map.counted(id)).count(),
         scoped
             .items
             .iter()
-            .filter(|id| map.is_leaf(id) && !plan.asked(id) && !map.is_spare(&in_scope, id))
+            .filter(|id| map.counted(id) && plan.needs_a_task(map, evidence, &in_scope, id))
             .count()
     );
+    if let Some(line) = forms_line(map, &forms) {
+        let _ = writeln!(text, "{line}\n");
+    }
     if let Some(days) = days_left(target.at.as_deref(), today) {
         let _ = writeln!(
             text,
@@ -171,8 +225,11 @@ pub(crate) fn map_page(
                 let _ = write!(line, ", {unit} {start} to {end}");
             }
         }
-        if map.is_leaf(id) {
-            let _ = write!(line, ". {}", evidence.phrase(id));
+        if map.counted(id) || evidence.on_record(id) {
+            let _ = write!(line, ". {}", evidence.words(map, id));
+        }
+        if let Some(form) = forms.all.get(id).filter(|f| f.missing()) {
+            let _ = write!(line, ", {}", form.state());
         }
         if let Some(uses) = map.uses.get(id) {
             let _ = write!(
@@ -189,6 +246,16 @@ pub(crate) fn map_page(
                 line,
                 ". Used by {}",
                 by.iter()
+                    .map(|u| format!("`{u}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        if let Some(with) = map.confusable.get(id) {
+            let _ = write!(
+                line,
+                ". Looks like {}",
+                with.iter()
                     .map(|u| format!("`{u}`"))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -264,10 +331,11 @@ pub(crate) fn plan_page(
 ) -> String {
     let scoped = map.in_scope(&target.slug);
     let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
-    let plan = planned(map, &target.slug);
+    let plan = planned(map, &target.slug, &evidence.marks);
+    let forms = forms(map, &target.slug, &evidence.marks);
     let mut total = Counts::default();
-    for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
-        total.add(evidence, id);
+    for id in scoped.items.iter().filter(|id| map.counted(id)) {
+        total.add(map, evidence, id);
     }
     let mut text = String::new();
     let _ = writeln!(text, "# {}: study plan\n", target.label);
@@ -300,7 +368,7 @@ pub(crate) fn plan_page(
         total.items,
         total.never_asked,
         total.no_pass,
-        scoped.cut.iter().filter(|id| map.is_leaf(id)).count()
+        scoped.cut.iter().filter(|id| map.counted(id)).count()
     );
     let worked = scoped
         .items
@@ -405,14 +473,53 @@ pub(crate) fn plan_page(
                     ". Skipped on evidence: every item it asks has a pass since it was planned",
                 );
             }
+            if let Some(rolled) = map
+                .rolled
+                .get(&target.slug)
+                .into_iter()
+                .flatten()
+                .find(|r| r.task == *task)
+            {
+                let _ = write!(
+                    line,
+                    ". Moved here from \"{}\", which closed on {} without it",
+                    rolled.from, rolled.closed
+                );
+            }
             let _ = writeln!(text, "{line}");
         }
     }
+    let owed = super::facts::owed(map, &target.slug, &evidence.marks, 0);
+    let left = super::facts::left_out(map, &target.slug, &evidence.marks, &owed);
+    if !left.is_empty() {
+        let _ = writeln!(
+            text,
+            "\n## Left out of this plan\n\nAn earlier version of the plan owed these. They were never answered, nobody cut them, and no open block holds them.\n"
+        );
+        for LeftOut {
+            item, what, from, ..
+        } in &left
+        {
+            let _ = writeln!(
+                text,
+                "- `{item}` {} ({what}, from \"{from}\")",
+                map.title(item)
+            );
+        }
+    }
+    let _ = writeln!(text, "\n## Every item in scope\n");
+    if let Some(line) = forms_line(map, &forms) {
+        let _ = writeln!(text, "{line}\n");
+    }
     let _ = writeln!(
         text,
-        "\n## Every item in scope\n\n| Item | What it is | Section | Asked by | Record |\n|---|---|---|---|---|"
+        "| Item | What it is | Section | Asked by | Record |\n|---|---|---|---|---|"
     );
-    for id in scoped.items.iter().filter(|id| map.is_leaf(id)) {
+    for id in scoped
+        .items
+        .iter()
+        .filter(|id| map.counted(id) || map.has_forms(id))
+    {
         let item = map.item(id).expect("scoped items are on the map");
         let section = map.top(id);
         let section = if section == *id {
@@ -420,7 +527,13 @@ pub(crate) fn plan_page(
         } else {
             format!("`{section}` {}", map.title(&section))
         };
+        let ways = forms
+            .ideas
+            .iter()
+            .find(|(idea, _)| idea == id)
+            .map_or(0, |(_, ways)| ways.len());
         let asked = match (plan.asked_by.get(id), plan.carried_by.get(id)) {
+            _ if map.has_forms(id) => format!("in {} below", many(ways, "way")),
             (_, Some((by, reserve))) => {
                 let mut line = format!("carried by `{by}` {}", map.title(by));
                 if let Some(reserve) = reserve {
@@ -430,8 +543,9 @@ pub(crate) fn plan_page(
             }
             (Some(tasks), None) => tasks.join(", "),
             (None, None) if map.is_spare(&in_scope, id) => {
-                "in reserve: other tasks ask what it uses".to_owned()
+                "in reserve: a spare problem for what it uses".to_owned()
             }
+            (None, None) if map.is_form(id) && evidence.tried(map, id) => "tried".to_owned(),
             (None, None) => match plan.in_block.get(id) {
                 Some(n) => format!("in block {n}, by no task"),
                 None => "no task yet".to_owned(),
@@ -441,10 +555,10 @@ pub(crate) fn plan_page(
             text,
             "| `{}` | {} | {} | {} | {} |",
             item.id,
-            cell(&map.title(&item.id)),
+            cell(&named(map, &item.id)),
             cell(&section),
             cell(&asked),
-            evidence.phrase(id)
+            evidence.words(map, id)
         );
     }
     if !scoped.cuts.is_empty() {
@@ -502,7 +616,10 @@ pub(crate) fn plan_page(
         text,
         "\n## Coverage\n\n| Section | Items | Never asked | No blank-page pass | Due |\n|---|---|---|---|---|"
     );
-    for (group, counts) in coverage_by_top(map, evidence, &scoped) {
+    for (group, counts) in coverage_by_top(map, evidence, &scoped)
+        .into_iter()
+        .filter(|(_, counts)| counts.items > 0)
+    {
         let _ = writeln!(
             text,
             "| {} | {} | {} | {} | {} |",

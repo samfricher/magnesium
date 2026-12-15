@@ -218,7 +218,7 @@ fn a_listed_exercise_no_block_sets_is_not_a_gap_and_the_planner_may_write_its_ow
     );
     let plan = std::fs::read_to_string(e.workspace.join("Study/m/plan.md")).unwrap();
     assert!(
-        plan.contains("| in reserve: other tasks ask what it uses | never asked |"),
+        plan.contains("| in reserve: a spare problem for what it uses | never asked |"),
         "{plan}"
     );
 }
@@ -330,30 +330,6 @@ fn a_past_papers_marks_move_a_sections_share_and_never_take_one_to_zero() {
 }
 
 #[test]
-fn a_block_whose_first_task_does_not_have_the_most_reach_is_named() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    estimators(&e, 40, &["task.d2", "task.d1", "task.d3", "task.d4"]);
-    let read = map(&e, json!({"action": "read", "target": "m"}));
-    let named = &read["first_task_not_top"]["blocks"][0];
-    assert_eq!(named["n"], 1, "{read}");
-    assert_eq!(named["first"], "task.d2", "{read}");
-    assert_eq!(named["top"], "task.d1", "{read}");
-    assert_eq!(named["top_uses"], 3, "{read}");
-    assert_eq!(
-        read["coverage"]["blocks_not_opening_from_the_top"], 1,
-        "{read}"
-    );
-    schedule(&e, 40, &["task.d1", "task.d2", "task.d3", "task.d4"]);
-    let read = map(&e, json!({"action": "read", "target": "m"}));
-    assert!(read.get("first_task_not_top").is_none(), "{read}");
-    assert_eq!(
-        read["coverage"]["blocks_not_opening_from_the_top"], 0,
-        "{read}"
-    );
-}
-
-#[test]
 fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -454,7 +430,7 @@ fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips
 }
 
 #[test]
-fn the_planning_guidance_covers_ideas_and_lets_the_planner_write_the_problem_with_more_reach() {
+fn the_planning_guidance_lists_every_form_before_a_task_and_never_cuts_one_as_the_same_method() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let loaded = v2::tool(
@@ -470,23 +446,28 @@ fn the_planning_guidance_covers_ideas_and_lets_the_planner_write_the_problem_wit
         "every exercise the instructor listed is set",
         "listed_not_set must be absent",
         "question (one short concrete question) when the record shows nothing",
+        "fewest highest-reach problems",
+        "redundant low-reach tasks",
+        "in instructor order",
     ] {
         assert!(!text.contains(gone), "still says: {gone}");
     }
     for kept in [
-        "Prefer instructor exercises and past questions",
-        "stay on the map as repair reserves",
-        "Author drills only for higher reach",
-        "highest-reach problem posed whole",
-        "proportionally to section share",
-        "autonomous runtime trigger",
+        "Try every form once before repeating any.",
+        "\"Same method\" is no reason to cut.",
+        "New numbers are never a form.",
+        "the case run backwards",
+        "the wrong picture newcomers usually hold",
+        "`opens_with: \"worked\"`",
+        "Place or cut everything in `left_out`.",
+        "every cut unconfirmed",
     ] {
         assert!(text.contains(kept), "does not say: {kept}\n{text}");
     }
 }
 
 #[test]
-fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
+fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     estimators(&e, 10, &["task.d1", "task.d2", "task.d3", "task.d4"]);
@@ -529,7 +510,23 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
     }
 
     say(&e, "p2", "I am still stuck on the variance");
-    let stuck = turn(&e, json!({"message": "question"}));
+    let stuck = turn(
+        &e,
+        json!({"message": "question", "reply": {"explained": ["outline.variance"]}}),
+    );
+    assert!(
+        stuck.get("planning").is_none(),
+        "a task is open, so the plan waits: {stuck}"
+    );
+    replied(&e, "p2", "Look at the scale factor first.");
+
+    say(&e, "p2b", "the variance scales by the square, so 4 over n");
+    let stuck = turn(
+        &e,
+        json!({"message": "answer",
+               "answers": [{"items": [{"item": "outline.variance", "mark": "right"}], "help": "hint", "source": "closed"}],
+               "reply": {"explained": []}}),
+    );
     let planning = &stuck["planning"];
     assert_eq!(
         planning["target"], "m",
@@ -556,7 +553,7 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
             .contains("Start the magnesium:planner agent with this brief"),
         "{stuck}"
     );
-    replied(&e, "p2", "Look at the scale factor first.");
+    replied(&e, "p2b", "Yes.");
 
     say(&e, "p3", "ok");
     let again = turn(&e, json!({"message": "talk"}));
@@ -572,6 +569,69 @@ fn a_block_that_has_run_to_twice_its_minutes_starts_a_planning_run_by_itself() {
     assert!(
         replanned.get("planning").is_none(),
         "a schedule written again starts its blocks' minutes again: {replanned}"
+    );
+}
+
+#[test]
+fn answers_under_a_name_the_map_never_had_count_for_the_item_they_are_moved_to() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    say(&e, "p1", "/magnesium:learn the midterm");
+    turn(
+        &e,
+        json!({"message": "answer", "target": "m",
+               "answers": [{"items": [{"item": "estimator-bias", "mark": "right"}], "ref": "warm-up", "posed": "as_source", "help": "none", "source": "closed"}]}),
+    );
+    replied(&e, "p1", "Right.");
+    let written = estimators(&e, 40, &["task.d1", "task.d2"]);
+    assert!(written.get("error").is_none(), "{written}");
+    say(&e, "p2", "yes, the shift goes to zero");
+    turn(
+        &e,
+        json!({"message": "answer",
+               "answers": [{"items": [{"item": "outline.consistency", "mark": "right"}], "ref": "shifted-mean", "posed": "as_source", "help": "none", "source": "closed"}]}),
+    );
+    replied(&e, "p2", "Right.");
+    let record = |item: &str| {
+        map(&e, json!({"action": "read", "item": item}))["record"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(record("outline.bias"), "never asked");
+
+    let wrong = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "course_map",
+        json!({"action": "write", "move_items": {"a-name-nobody-used": "outline.bias"}}),
+    );
+    let said = String::from_utf8_lossy(&wrong.stdout).to_string()
+        + &String::from_utf8_lossy(&wrong.stderr);
+    assert!(
+        said.contains("was never on the map and the record has no answers on it"),
+        "{said}"
+    );
+
+    let moved = map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "move_items": {"estimator-bias": "outline.bias", "shifted-mean": "task.d2"}}),
+    );
+    assert!(moved.get("error").is_none(), "{moved}");
+    let item = map(&e, json!({"action": "read", "item": "outline.bias"}));
+    assert_ne!(item["record"], "never asked", "{moved}\n{item}");
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(read["coverage"]["never_asked"], 2, "{read}");
+    let closed = map(
+        &e,
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-12-01"}]}),
+    );
+    assert_eq!(
+        ids(&closed["rolled_forward"]["tasks"], "task"),
+        vec!["task.d1"],
+        "the task answered under another name is answered, the other moves on: {closed}"
     );
 }
 

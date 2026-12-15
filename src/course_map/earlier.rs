@@ -624,8 +624,7 @@ pub(crate) fn worked(map: &Map, evidence: &Evidence, slug: &str) -> Option<Value
                     map.descendants(section, &mut inside);
                     inside.contains(id)
                 }) || block.tasks.iter().any(|task| {
-                    task == *id
-                        || map.uses.get(task).is_some_and(|uses| uses.contains(id))
+                    map.reaches(task).contains(id)
                         || carried.iter().any(|c| c.idea == **id && c.by == *task)
                 })
             })?;

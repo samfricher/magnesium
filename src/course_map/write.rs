@@ -4,6 +4,7 @@ use std::path::Path;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
+use super::facts::{self, LeftOut, Map};
 use super::request::{
     BlockWrite, CarryWrite, CourseMapRequest, ItemKind, ItemWrite, LinkWrite, ScopeState,
     ScopeWrite, TargetFacts, TraceWrite,
@@ -21,6 +22,7 @@ pub(crate) struct Source<'a> {
     pub(crate) root: &'a Path,
     pub(crate) index: &'a Path,
     pub(crate) now_ms: i64,
+    pub(crate) marks: crate::record::PlanEvidence,
 }
 
 #[derive(Default)]
@@ -41,6 +43,8 @@ pub(crate) struct Report {
     pub(crate) targets: BTreeSet<TargetSlug>,
     pub(crate) removed: Vec<(String, String)>,
     pub(crate) moved: Vec<(String, String)>,
+    pub(crate) rolled: Vec<Value>,
+    pub(crate) owed_and_removed: Vec<LeftOut>,
 }
 
 impl Report {
@@ -72,6 +76,12 @@ impl Report {
         if let Some(carried) = self.carried {
             value["carried"] = json!(carried);
         }
+        if !self.rolled.is_empty() {
+            value["rolled_forward"] = json!({
+                "tasks": self.rolled,
+                "note": "These tasks were in a block that is now closed and were never answered, so they moved, with their minutes, to the front of the block named here. Set them there first. If one was answered under another name, say so with move_items: {that name: the task}, and its answers count for the task.",
+            });
+        }
         if !self.warnings.is_empty() {
             value["warnings"] = json!(self.warnings);
         }
@@ -96,7 +106,10 @@ fn valid_code(code: &str) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !code.starts_with('-')
-        && !matches!(code.as_str(), "found" | "outline" | "task" | "lesson"))
+        && !matches!(
+            code.as_str(),
+            "found" | "outline" | "task" | "lesson" | "bridge"
+        ))
     .then_some(code)
 }
 
@@ -441,7 +454,7 @@ fn sync_sections(
     let mut spans: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     let mut position = 0i64;
     let mut next = 0u32;
-    let mut made = 0usize;
+    let mut made = BTreeSet::new();
     let mut kept = Vec::new();
     for (section, parts) in sections.iter().zip(&paths) {
         let shared = open
@@ -486,7 +499,7 @@ fn sync_sections(
                         params![id, code, parent, part, section.start, section.end, position, sha, now_ms],
                     )
                     .map_err(fail)?;
-                    made += 1;
+                    made.insert(id.clone());
                     id
                 }
             };
@@ -515,7 +528,8 @@ fn sync_sections(
         )
         .map_err(fail)?;
     }
-    Ok((made, kept))
+    super::headings::become_items(tx, Some(code), Some(&made))?;
+    Ok((made.len(), kept))
 }
 
 fn extracted_paths(
@@ -753,6 +767,8 @@ fn origin_for(item: &ItemWrite, kind: ItemKind, has_file: bool) -> Result<&'stat
     }
 }
 
+const FORM_NEEDS_ITS_IDEA: &str = "a form needs parent: the idea it is one way of asking";
+
 fn add_item(
     tx: &Transaction<'_>,
     source: &Source<'_>,
@@ -761,7 +777,7 @@ fn add_item(
 ) -> Result<String, String> {
     let kind = item
         .kind
-        .ok_or("a new item needs kind: section, idea, exercise, question, example, reading, foundation or task")?;
+        .ok_or("a new item needs kind: section, idea, form, bridge, exercise, question, example, reading, foundation or task")?;
     let title = item
         .title
         .as_deref()
@@ -773,6 +789,9 @@ fn add_item(
         .as_deref()
         .map(|p| need_item(tx, p))
         .transpose()?;
+    if kind == ItemKind::Form && parent.is_none() {
+        return Err(FORM_NEEDS_ITS_IDEA.into());
+    }
     let mut file = match item.file.as_deref() {
         Some(reference) => Some(match file_code(tx, reference)? {
             Some(code) => code,
@@ -796,6 +815,7 @@ fn add_item(
         (None, None) => match (kind, origin) {
             (ItemKind::Task, _) | (_, "written") => "task".to_owned(),
             (ItemKind::Foundation, _) => "found".to_owned(),
+            (ItemKind::Bridge, _) => "bridge".to_owned(),
             (_, "lesson") => "lesson".to_owned(),
             _ => "outline".to_owned(),
         },
@@ -868,24 +888,35 @@ fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<
     }
 }
 
-fn has_answers(root: &Path, id: &str) -> bool {
+fn on_the_record(root: &Path, sql: &str, id: &str) -> Option<String> {
     let store = root
         .join(crate::workspace::CONTROL_DIR)
         .join(crate::record::store::STORE_FILE);
     if !store.is_file() {
-        return false;
+        return None;
     }
-    let Ok(conn) =
-        rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
-        return false;
-    };
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM answer_items WHERE item = ?1)",
-        [id],
-        |r| r.get::<_, bool>(0),
+    rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .ok()?
+        .query_row(sql, [id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+}
+
+fn has_answers(root: &Path, id: &str) -> bool {
+    on_the_record(root, "SELECT item FROM answer_items WHERE item = ?1", id).is_some()
+}
+
+fn answered_as(root: &Path, id: &str) -> Option<String> {
+    on_the_record(
+        root,
+        "SELECT item FROM answer_items WHERE lower(item) = ?1
+         UNION ALL SELECT ref FROM answers WHERE lower(ref) = ?1
+         UNION ALL SELECT k.ref FROM tasks k JOIN answers a ON a.task_no = k.task_no
+                    WHERE lower(k.ref) = ?1
+         LIMIT 1",
+        id,
     )
-    .unwrap_or(false)
 }
 
 fn change_item(
@@ -986,6 +1017,16 @@ fn change_item(
             params![id, parent],
         )
         .map_err(fail)?;
+    }
+    let alone: bool = tx
+        .query_row(
+            "SELECT kind = 'form' AND parent IS NULL FROM items WHERE id = ?1",
+            [&id],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if alone {
+        return Err(FORM_NEEDS_ITS_IDEA.into());
     }
     Ok(())
 }
@@ -1470,6 +1511,13 @@ fn set_blocks(
         )
         .map_err(fail)?;
     }
+    tx.execute(
+        "DELETE FROM rolled WHERE target = ?1 AND task NOT IN
+           (SELECT t.value FROM blocks b, json_each(b.tasks) t
+             WHERE b.target = ?1 AND b.done IS NULL)",
+        [slug],
+    )
+    .map_err(fail)?;
     for (at, (title, _, done, _)) in earlier.iter().enumerate() {
         if !kept[at] {
             report.warnings.push(format!(
@@ -1478,6 +1526,130 @@ fn set_blocks(
         }
     }
     stamp_schedule(tx, slug, now_ms)
+}
+
+fn roll_forward(
+    tx: &Transaction<'_>,
+    source: &Source<'_>,
+    slug: &TargetSlug,
+    n: i64,
+    never_answered: bool,
+    report: &mut Report,
+) -> Result<(), String> {
+    let map = Map::load(tx)?;
+    let blocks = map.blocks.get(&**slug).map(Vec::as_slice).unwrap_or(&[]);
+    let Some((closed, done)) = blocks
+        .iter()
+        .find(|b| b.n == n)
+        .and_then(|b| Some((b, b.done.clone()?)))
+    else {
+        return Ok(());
+    };
+    let owed = facts::still_owed(&map, slug, closed, &source.marks)
+        .into_iter()
+        .filter(|task| !never_answered || facts::answered_at(&map, &source.marks, task).is_none())
+        .collect::<Vec<_>>();
+    if owed.is_empty() {
+        return Ok(());
+    }
+    let open = blocks.iter().filter(|b| b.done.is_none());
+    let moving = owed
+        .iter()
+        .filter(|task| !open.clone().any(|b| b.tasks.contains(task)))
+        .cloned()
+        .collect::<Vec<_>>();
+    let minutes = closed.minutes.map(|minutes| {
+        (minutes as f64 * moving.len() as f64 / closed.tasks.len() as f64).round() as i64
+    });
+    let kept = closed
+        .tasks
+        .iter()
+        .filter(|task| !owed.contains(task))
+        .collect::<Vec<_>>();
+    tx.execute(
+        "UPDATE blocks SET tasks = ?3, minutes = minutes - ?4 WHERE target = ?1 AND n = ?2",
+        params![slug, n, json!(kept).to_string(), minutes.unwrap_or(0)],
+    )
+    .map_err(fail)?;
+    if moving.is_empty() {
+        return Ok(());
+    }
+    let next = open
+        .clone()
+        .find(|b| b.n > n)
+        .or_else(|| open.clone().next());
+    let (to, title) = match next {
+        Some(next) => {
+            let tasks = moving.iter().chain(&next.tasks).collect::<Vec<_>>();
+            tx.execute(
+                "UPDATE blocks SET tasks = ?3, minutes = minutes + ?4 WHERE target = ?1 AND n = ?2",
+                params![slug, next.n, json!(tasks).to_string(), minutes.unwrap_or(0)],
+            )
+            .map_err(fail)?;
+            (next.n, next.title.clone())
+        }
+        None => {
+            let to = blocks.iter().map(|b| b.n).max().unwrap_or(0) + 1;
+            let title = clean_text(&format!("Not done yet: {}", closed.title), MAX_TITLE);
+            tx.execute(
+                "INSERT INTO blocks(target, n, title, tasks, minutes, opens_with)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    slug,
+                    to,
+                    title,
+                    json!(moving).to_string(),
+                    minutes,
+                    closed.opens_with
+                ],
+            )
+            .map_err(fail)?;
+            (to, title)
+        }
+    };
+    for task in &moving {
+        tx.execute(
+            "INSERT INTO rolled(target, task, from_block, closed, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(target, task) DO UPDATE SET from_block = excluded.from_block,
+               closed = excluded.closed, at_ms = excluded.at_ms",
+            params![slug, task, closed.title, done, source.now_ms],
+        )
+        .map_err(fail)?;
+        report.rolled.push(json!({
+            "task": task,
+            "title": map.title(task),
+            "from": closed.title,
+            "to_block": to,
+            "to": title,
+        }));
+    }
+    Ok(())
+}
+
+fn keep_left_out(
+    tx: &Transaction<'_>,
+    source: &Source<'_>,
+    slug: &TargetSlug,
+    owed: Vec<LeftOut>,
+    report: &mut Report,
+) -> Result<(), String> {
+    let map = Map::load(tx)?;
+    tx.execute("DELETE FROM left_out WHERE target = ?1", [slug])
+        .map_err(fail)?;
+    for row in facts::left_out(&map, slug, &source.marks, &owed) {
+        tx.execute(
+            "INSERT INTO left_out(target, item, what, from_block, at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![slug, row.item, row.what, row.from, row.at_ms],
+        )
+        .map_err(fail)?;
+    }
+    report.owed_and_removed = owed
+        .into_iter()
+        .filter(|row| {
+            map.item(&row.item).is_none() && !report.moved.iter().any(|(from, _)| *from == row.item)
+        })
+        .collect();
+    Ok(())
 }
 
 fn set_carried(
@@ -1566,6 +1738,7 @@ fn drop_missing_from_blocks(tx: &Transaction<'_>) -> Result<(), String> {
 
 fn move_item(
     tx: &Transaction<'_>,
+    source: &Source<'_>,
     removed: &[(String, String)],
     from: &str,
     to: &str,
@@ -1584,9 +1757,13 @@ fn move_item(
             |r| r.get(0),
         )
         .map_err(fail)?;
-    if !retired && !removed.iter().any(|(id, _)| *id == from) {
-        return Err(format!("{from} was never on the map"));
-    }
+    let from = if retired || removed.iter().any(|(id, _)| *id == from) {
+        from
+    } else {
+        answered_as(source.root, &from).ok_or_else(|| {
+            format!("{from} was never on the map and the record has no answers on it")
+        })?
+    };
     if !item_exists(tx, &to)? {
         return Err(format!(
             "{to} is not on the map after this write; move into an item that stays"
@@ -1623,6 +1800,10 @@ pub(crate) fn apply(
     if needs_target && slug.is_none() {
         return Err("facts, scope, blocks and carried need target".into());
     }
+    let owed = match (&slug, &request.blocks) {
+        (Some(slug), Some(_)) => facts::owed(&Map::load(tx)?, slug, &source.marks, source.now_ms),
+        _ => Vec::new(),
+    };
     if let (Some(slug), Some(facts)) = (&slug, &request.facts) {
         set_facts(tx, slug, facts, source.now_ms)?;
     }
@@ -1668,7 +1849,7 @@ pub(crate) fn apply(
         drop_missing_from_blocks(tx)?;
     }
     for (from, to) in &request.move_items {
-        let moved = move_item(tx, &report.removed, from, to)
+        let moved = move_item(tx, source, &report.removed, from, to)
             .map_err(|e| format!("move_items {from}: {e}"))?;
         report.moved.push(moved);
     }
@@ -1686,6 +1867,21 @@ pub(crate) fn apply(
             set_blocks(tx, slug, blocks, source.now_ms, &mut report)
                 .map_err(|e| format!("blocks: {e}"))?;
             report.blocks = Some(blocks.len());
+            let done = {
+                let mut statement = tx
+                    .prepare(
+                        "SELECT n FROM blocks WHERE target = ?1 AND done IS NOT NULL ORDER BY n",
+                    )
+                    .map_err(fail)?;
+                statement
+                    .query_map([slug], |r| r.get::<_, i64>(0))
+                    .map_err(fail)?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(fail)?
+            };
+            for n in done {
+                roll_forward(tx, source, slug, n, true, &mut report)?;
+            }
         }
         for done in &request.blocks_done {
             let day = valid_day(&done.done)?;
@@ -1698,6 +1894,12 @@ pub(crate) fn apply(
             if changed == 0 {
                 return Err(format!("blocks_done: {slug} has no block {}", done.n));
             }
+        }
+        for done in &request.blocks_done {
+            roll_forward(tx, source, slug, i64::from(done.n), false, &mut report)?;
+        }
+        if request.blocks.is_some() {
+            keep_left_out(tx, source, slug, owed, &mut report)?;
         }
         if let Some(carried) = &request.carried {
             set_carried(tx, slug, carried).map_err(|e| format!("carried: {e}"))?;
