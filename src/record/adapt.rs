@@ -382,7 +382,7 @@ pub(crate) fn after_turn(
             "target": slug,
             "brief": brief,
             "note": note,
-            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Tell the learner in a line, and go on teaching." }),
+            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Go on teaching, and say nothing of it unless they ask: the plan shows beside the lesson, and any cut comes to them as a question." }),
         });
         plan.replan_asked(slug, now_ms);
     }
