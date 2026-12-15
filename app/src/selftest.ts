@@ -1626,6 +1626,15 @@ export async function run(api: Core, actions: Actions): Promise<void> {
           if (afterMark.page !== 1 || afterMark.field !== null || afterMark.files !== 0 || (afterMark.box ?? "") !== "") throw new Error(`${design} design: an answer that was marked came back to be sent twice: ${JSON.stringify(afterMark)}`);
 
           await pose();
+          boxOf(boxIn(design))!.put("half of it");
+          await until("how sure he is, to stand on", () => at("sure-sure") !== null, 3000);
+          at("sure-sure")!.focus();
+          void actions.session()!.say("PACED and why is that?");
+          await settled("a question answered while the keyboard is on the row");
+          const stood = { at: document.activeElement?.getAttribute("data-drive") ?? null, words: boxOf(boxIn(design))!.value() };
+          ways[`${design}: the keyboard on the row as a reply ends`] = stood;
+          if (stood.at !== "sure-sure" || stood.words !== "half of it") throw new Error(`${design} design: a reply that ended took the keyboard off the row: ${JSON.stringify(stood)}`);
+
           const carried = `carried ${design}`;
           await fill(carried);
           if (design === "card") boxOf(at("composer"))!.put("a question beside it");
