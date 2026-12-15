@@ -9,7 +9,7 @@ from common import Fixture, table
 
 MARKS = """
 SELECT a.kind, i.mark AS first, m.mark AS now,
-       EXISTS(SELECT 1 FROM corrections c WHERE c.answer_no = i.answer_no AND c.item = i.item) AS corrected,
+       m.mark <> i.mark AS corrected,
        EXISTS(SELECT 1 FROM disputes d WHERE d.answer_no = i.answer_no AND d.item = i.item) AS disputed
   FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
   JOIN marks m ON m.answer_no = i.answer_no AND m.item = i.item
@@ -202,8 +202,7 @@ def run(args, adapter) -> tuple[dict, str]:
         table(["Answers", "Marks", "The learner disputed", "Later corrected", "Share corrected", "Disputed, then corrected", "What changed"], rows),
         "",
         f"All marks: {total}. Later corrected: {corrected} ({share(corrected, total)}).",
-        "A mark is one item of one answer. Corrected means the tutor sent a later mark for it; the first mark stays in the record.",
-        "This share is the measure of whether a second marking is worth building again.",
+        "A mark is one item of one answer. Corrected means the tutor later changed it; the first mark stays in the record.",
         "",
         "Answers on a later day than an item's latest pass day, by how many pass days the item had:",
         "",
