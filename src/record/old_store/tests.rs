@@ -103,8 +103,10 @@ fn seed(workspace: &Workspace, version: i64, messages: usize) -> PathBuf {
     path
 }
 
+type Then = (&'static str, Box<dyn FnOnce()>);
+
 thread_local! {
-    static THEN: RefCell<Option<(&'static str, Box<dyn FnOnce()>)>> = const { RefCell::new(None) };
+    static THEN: RefCell<Option<Then>> = const { RefCell::new(None) };
 }
 const STOP_AT: &str = "MAGNESIUM_TEST_STOP_AT";
 const MOVE_IN: &str = "MAGNESIUM_TEST_MOVE_IN";
@@ -888,8 +890,7 @@ fn one_message_whose_bytes_were_damaged_does_not_hold_back_the_others() {
         let at = bytes
             .windows(row.len())
             .enumerate()
-            .filter(|(_, found)| *found == row.as_bytes())
-            .last()
+            .rfind(|(_, found)| *found == row.as_bytes())
             .unwrap()
             .0;
         bytes[at] = damage;
