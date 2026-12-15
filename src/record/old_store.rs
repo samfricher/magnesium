@@ -342,8 +342,8 @@ fn identity(path: &Path) -> std::io::Result<(u64, u64)> {
 }
 
 #[cfg(not(unix))]
-fn identity(path: &Path) -> std::io::Result<()> {
-    std::fs::symlink_metadata(path).map(|_| ())
+fn identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    std::fs::symlink_metadata(path).map(|_| (0, 0))
 }
 
 #[cfg(unix)]
