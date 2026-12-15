@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import adapter as adapters
+from adapter import Runtime
 import check_calibration
 import check_coverage
 import check_earlier
@@ -43,7 +43,6 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--plugin", type=Path, help="the Claude Code plugin folder for live runs (default: the one init installs)")
     p.add_argument("--out", type=Path, default=default_out(), help="where results are written")
     p.add_argument("--work", type=Path, help="where scratch run folders go (default: a runs folder beside --out)")
-    p.add_argument("--adapter", default="today", choices=sorted(adapters.ADAPTERS), help="how the checks reach the runtime")
     p.add_argument("--model", default="claude-sonnet-5-5", help="history: one model or several, comma-separated")
     p.add_argument("--effort", default="medium")
     p.add_argument("--mode", default=None, help="turn-cost: transcript or scripted; plan-build: score or live")
@@ -58,13 +57,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--turn-timeout", type=float, default=1800, help="seconds to wait for one live reply")
     p.add_argument("--plan", help="plan-build score mode: score this plan folder instead of the fixture's plans")
     p.add_argument("--map-view", help="plan-build score mode with --plan: the course map JSON saved beside that plan, so a block's tasks count by their kind")
-    p.add_argument("--planning", default="lesson", choices=["lesson", "own-run"], help="plan-build: where planning happens")
     p.add_argument("--judge", action="store_true", help="plan-build score mode: also run the judged counts")
     p.add_argument("--keep-plan", action="store_true", help="plan-build live: keep the fixture's own plan folder in the copy")
     p.add_argument("--builds", type=int, default=1, help="plan-build live: how many separate builds, run --parallel at a time")
     p.add_argument("--settle-index", action="store_true", help="plan-build live: let the source index finish before Claude Code starts")
     p.add_argument("--max-turns", type=int, default=8, help="plan-build live: most learner messages before the build is scored as it stands")
-    p.add_argument("--map-from", help="coverage, and evidence with --adapter turn: a study folder whose .magnesium/map.sqlite a planning run built (evidence also takes the map file itself)")
+    p.add_argument("--map-from", help="coverage and evidence: a study folder whose .magnesium/map.sqlite a planning run built (evidence also takes the map file itself)")
     p.add_argument("--arms", nargs="*", choices=list(check_history.ARMS), help="history: only these arms")
     p.add_argument("--question", nargs="*", help="history: only these question ids")
     p.add_argument("--judge-model", help="the judge: a Claude model id, openai:<model>, gemini:<model> or fixed:<path to canned verdicts>; "
@@ -72,8 +70,7 @@ def parser() -> argparse.ArgumentParser:
                    "(default: claude-sonnet-5-5 for history and judge-calibration, --model for scenes and plan-build)")
     p.add_argument("--gold", type=Path, default=check_calibration.GOLD, help="judge-calibration: the gold exchanges to judge")
     p.add_argument("--folder", help="use: count this study folder's record instead of the fixture's; it is copied first and the copy is read")
-    p.add_argument("--refresh-attempts", action="store_true", help="evidence: rewrite the fixture's attempts.json from a replay of its scripted record")
-    p.add_argument("--earlier-store", type=Path, help="plan-build live: a folder holding a copy of an older store (state.sqlite, sittings.sqlite, config.toml), put into each copy first, so the build starts with answers recorded before the record")
+    p.add_argument("--earlier-store", type=Path, help="evidence, and plan-build live: a folder holding a copy of an older store (state.sqlite, sittings.sqlite, config.toml), put into each copy first, so the record starts with the answers it brings in from there")
     p.add_argument("--target", help="earlier: the target to read, when the folder has several and no fixture names one")
     p.add_argument("--sample", type=int, default=check_earlier.SAMPLE, help="earlier: how many placements made by a model go on the sheet for checking by hand")
     p.add_argument("--seed", type=int, default=check_earlier.SEED, help="earlier: the seed that picks them")
@@ -101,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"{args.check} takes one judge model, not several")
     args.out = args.out.resolve()
     args.work = (args.work or args.out.parent / "runs").resolve()
-    runtime = adapters.make(args.adapter, args.binary, args.plugin, args.work) if needs_runtime else None
+    runtime = Runtime(args.binary, args.plugin, args.work) if needs_runtime else None
     result, text = CHECKS[args.check].run(args, runtime)
     if runtime is not None:
         result.setdefault("binary", str(args.binary))

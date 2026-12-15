@@ -12,18 +12,16 @@ from pathlib import Path
 
 import claude_code
 import history_record
-from adapter import HOST, Place, sign_in, sign_out
+from adapter import Place, sign_in, sign_out
 from claude_code import SignedOut
 from common import Fixture, load, table
 from judge import Judge
 
-ARMS = ("memories", "log", "facts", "log+facts")
-STORE_FILES = ("state.sqlite", "sittings.sqlite", "config.toml")
-MAGNESIUM_TOOLS = ("context", "memory", "learning_step", "search_sources", "sources", "course_map")
+ARMS = ("log", "facts", "log+facts")
+SOURCES = ("log", "facts")
+STORE_FILES = ("record.sqlite", "state.sqlite", "sittings.sqlite", "config.toml")
 SCORE = {"right": 1.0, "partly": 0.5, "wrong": 0.0}
 ACCESS = {
-    "memories": "You can read the tutor's written memories of this learner with the memory tool: search, browse and read. "
-                "Use it as much as you need.",
     "log": "You can search and read the verbatim log of every message the learner and the tutor exchanged, with the record "
            "tools: search_record, read_turns and query_record. Use them as much as you need.",
     "facts": "Below are the facts Magnesium computes for each item from the answers the tutor marked. You have no tools.",
@@ -68,10 +66,10 @@ def problems(questions: list[dict]) -> list[str]:
             if not q.get(key):
                 found.append(f"{name}: no {key}")
         sources = q.get("sources") or {}
-        if any(sources.get(s) not in HELD for s in ("memories", "log", "facts")):
-            found.append(f"{name}: sources must say yes, partly or no for memories, log and facts")
-        elif sum(1 for s in ("memories", "log", "facts") if sources[s] != "no") < 2:
-            found.append(f"{name}: only one source holds the answer")
+        if any(sources.get(s) not in HELD for s in SOURCES):
+            found.append(f"{name}: sources must say yes, partly or no for log and facts")
+        elif all(sources[s] == "no" for s in SOURCES):
+            found.append(f"{name}: no source holds the answer")
     return found
 
 
@@ -82,6 +80,9 @@ def slug(text: str) -> str:
 def copy_store(store: Path, folder: Path) -> Path:
     inner = folder / ".magnesium"
     inner.mkdir(parents=True, exist_ok=True)
+    if (store / "config.toml").is_file():
+        for old in inner.glob("record.sqlite*"):
+            old.unlink()
     for name in STORE_FILES:
         if (store / name).is_file():
             shutil.copy2(store / name, inner / name)
@@ -97,35 +98,28 @@ def scratch_place(adapter, root: Path) -> Place:
     return Place(root=root, folder=folder, home=home, tmp=tmp, bin=adapter.bin)
 
 
-def dummy_store(history: History, adapter, base: Path) -> Path:
-    place = scratch_place(adapter, base / "store-build")
-    code, out, err = adapter.cli(place, "init", "--json")
-    if code:
-        raise SystemExit(f"magnesium init failed for the dummy store: {err or out}")
-    state = place.folder / ".magnesium" / "state.sqlite"
-    history_record.fill_store(state, history.record, history.zone)
-    code, out, err = adapter.cli(place, "memory", "reindex")
-    if code:
-        raise SystemExit(f"magnesium memory reindex failed for the dummy store: {err or out}")
-    return place.folder / ".magnesium"
-
-
 def prepare(history: History, adapter, base: Path) -> dict:
     base.mkdir(parents=True, exist_ok=True)
-    store = history.store if (history.store / "state.sqlite").is_file() else None
-    if store is None:
-        if not history.record:
-            raise SystemExit(f"No store at {history.store} and no learner_record to build one")
-        store = dummy_store(history, adapter, base)
-    log = base / "log.sqlite"
-    shape = history_record.build_log(store / "state.sqlite", log, history.zone)
     place = scratch_place(adapter, base / "facts-place")
-    copy_store(store, place.folder)
-    progress = adapter.cli_json(place, "progress", "--json")
-    text = history_record.facts(store / "state.sqlite", history.zone, progress, store / "sittings.sqlite")
+    code, out, err = adapter.cli(place, "init", "--json")
+    if code:
+        raise SystemExit(f"magnesium init failed: {err or out}")
+    inner = place.folder / ".magnesium"
+    if any((history.store / name).is_file() for name in ("record.sqlite", "state.sqlite")):
+        copy_store(history.store, place.folder)
+    elif history.record:
+        history_record.fill_record(inner / "record.sqlite", history.record, history.zone)
+    else:
+        raise SystemExit(f"No store at {history.store} and no learner_record to build one")
+    status = adapter.cli_json(place, "info", "--json")
+    if not status or not (status.get("record") or {}).get("messages"):
+        raise SystemExit(f"The record for {history.fixture.name} holds no messages: {status}")
+    log = base / "log.sqlite"
+    shape = history_record.build_log(inner / "record.sqlite", log, history.zone)
+    text = history_record.facts(inner / "record.sqlite", history.zone, inner / "sittings.sqlite")
     (base / "facts.txt").write_text(text, encoding="utf-8")
     shutil.rmtree(place.root)
-    return {"store": store, "log": log, "log_shape": shape, "facts": text, "progress_read": progress is not None}
+    return {"log": log, "log_shape": shape, "facts": text}
 
 
 def system_prompt(history: History, arm: str, facts_text: str) -> str:
@@ -143,13 +137,8 @@ def system_prompt(history: History, arm: str, facts_text: str) -> str:
     return "\n\n".join(parts)
 
 
-def servers(arm: str, adapter, setup: dict, place: Place) -> dict:
+def servers(arm: str, setup: dict) -> dict:
     found = {}
-    if arm == "memories":
-        found["magnesium"] = {"type": "stdio", "command": str(adapter.binary),
-                              "args": ["_internal", "mcp-server", *HOST],
-                              "env": {"MAGNESIUM_SESSION": "on", "HOME": str(place.home), "TMPDIR": str(place.tmp),
-                                      "PATH": f"{adapter.bin}:/usr/bin:/bin"}}
     if arm in ("log", "log+facts"):
         found["record"] = {"type": "stdio", "command": sys.executable,
                            "args": ["-I", str(Path(history_record.__file__).resolve()), "serve", str(setup["log"])],
@@ -157,13 +146,9 @@ def servers(arm: str, adapter, setup: dict, place: Place) -> dict:
     return {"mcpServers": found}
 
 
-def command(arm: str, model: str, effort: str, system: str, config: Path) -> list[str]:
-    args = ["--model", model, "--effort", effort, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+def command(model: str, effort: str, system: str, config: Path) -> list[str]:
+    return ["--model", model, "--effort", effort, "--tools", "", "--setting-sources", "", "--strict-mcp-config",
             "--mcp-config", str(config), "--system-prompt", system, "--no-session-persistence"]
-    if arm == "memories":
-        args += ["--disallowedTools", ",".join(f"mcp__magnesium__{t}" for t in MAGNESIUM_TOOLS if t != "memory")]
-    return args
-
 
 def final_text(stream: Path, fallback: str) -> str:
     found = None
@@ -179,22 +164,20 @@ def final_text(stream: Path, fallback: str) -> str:
 
 
 def arm_tool(name: str) -> bool:
-    return name.startswith("mcp__magnesium__") or name.startswith("mcp__record__")
+    return name.startswith("mcp__record__")
 
 
 def answer(args, history: History, adapter, setup: dict, question: dict, arm: str, model: str, base: Path) -> dict:
     root = base / slug(model) / slug(arm) / question["id"]
     place = scratch_place(adapter, root)
     sign_in(place.home)
-    if arm == "memories":
-        copy_store(setup["store"], place.folder)
     config = root / "mcp.json"
-    config.write_text(json.dumps(servers(arm, adapter, setup, place)), encoding="utf-8")
+    config.write_text(json.dumps(servers(arm, setup)), encoding="utf-8")
     env = {"HOME": str(place.home), "USER": place.env()["USER"], "LOGNAME": place.env()["LOGNAME"],
            "PATH": f"{adapter.bin}:/usr/bin:/bin", "TMPDIR": str(place.tmp), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
     system = system_prompt(history, arm, setup["facts"])
     started = time.monotonic()
-    conversation = claude_code.Conversation(cwd=place.folder, env=env, args=command(arm, model, args.effort, system, config),
+    conversation = claude_code.Conversation(cwd=place.folder, env=env, args=command(model, args.effort, system, config),
                                             log=root / "stream.jsonl")
     try:
         reply = conversation.say(question["question"], timeout=args.turn_timeout)
@@ -254,20 +237,6 @@ def one(args, history, adapter, setup, question, arm, model, base, judge, lock, 
     return run
 
 
-BELOW_MEMORIES = ("observations", "history", "pending_work")
-
-
-def below_memories(run: dict) -> bool:
-    for tool in run["tools"]:
-        if tool["name"] != "mcp__magnesium__memory":
-            continue
-        if tool["input"].get("action") in BELOW_MEMORIES:
-            return True
-        if any(isinstance(ref, dict) and ref.get("kind") in ("observation", "event") for ref in tool["input"].get("refs") or []):
-            return True
-    return False
-
-
 def mean(values: list[float]) -> float:
     return round(sum(values) / len(values), 1) if values else 0.0
 
@@ -300,13 +269,13 @@ def verdicts(rows: list[dict], models: list[str]) -> list[str]:
     score = {(r["model"], r["arm"]): r["score"] for r in rows}
     lines = []
     for model in models:
-        memories, both = score.get((model, "memories")), score.get((model, "log+facts"))
-        if memories is None or both is None:
-            continue
-        others = ", ".join(f"{arm} {score[(model, arm)]:.2f}" for arm in ("log", "facts") if (model, arm) in score)
-        relation = "better than" if memories > both else ("as good as" if memories == both else "worse than")
-        lines.append(f"{model}: memories {memories:.2f} against log+facts {both:.2f} ({others}); the memories answer {relation} "
-                     f"the log and the facts together.")
+        both = score.get((model, "log+facts"))
+        for arm in SOURCES:
+            alone = score.get((model, arm))
+            if alone is None or both is None:
+                continue
+            relation = "better than" if alone > both else ("as good as" if alone == both else "worse than")
+            lines.append(f"{model}: the {arm} alone {alone:.2f}, {relation} the log and the facts together ({both:.2f}).")
     return lines
 
 
@@ -320,19 +289,15 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
             for arm in arms:
                 found = next((r for r in runs if r["question"] == q["id"] and r["model"] == model and r["arm"] == arm), None)
                 cells.append({"right": "R", "partly": "P", "wrong": "W"}.get(found["verdict"], "?") if found else "-")
-        held = "".join(held_by(q, s)[0].upper() for s in ("memories", "log", "facts"))
+        held = "".join(held_by(q, s)[0].upper() for s in SOURCES)
         grid.append([q["id"], q.get("kind", ""), held, " ".join(cells), q["question"]])
     subsets = []
-    for label, keep in (("memories hold the answer (yes or partly)", lambda q: held_by(q, "memories") in ("yes", "partly")),
-                        ("memories do not hold it", lambda q: held_by(q, "memories") == "no")):
+    for label, keep in (("facts hold the answer (yes or partly)", lambda q: held_by(q, "facts") in ("yes", "partly")),
+                        ("facts do not hold it", lambda q: held_by(q, "facts") == "no")):
         ids = {q["id"] for q in questions if keep(q)}
         if ids:
             subsets.append({"subset": label, "questions": len(ids), "rows": summary([r for r in runs if r["question"] in ids])})
-    calls = Counter(t["input"].get("action", "?") for r in runs if r["arm"] == "memories" for t in r["tools"]
-                    if t["name"] == "mcp__magnesium__memory")
     record_calls = Counter(t["name"].split("__")[-1] for r in runs for t in r["tools"] if t["name"].startswith("mcp__record__"))
-    below = {m: (sum(1 for r in runs if r["model"] == m and r["arm"] == "memories" and below_memories(r)),
-                 sum(1 for r in runs if r["model"] == m and r["arm"] == "memories")) for m in models}
     cost = round(sum(r["cost_usd"] for r in runs), 2)
     header = ["Model", "Arm", "R/P/W", "Score", "Mean s", "Mean calls", "Mean tokens", "Cost"]
     order = " ".join(f"{m.split('-')[1][0].upper()}:{a}" for m in models for a in arms)
@@ -342,7 +307,7 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
         "",
         table(header, summary_rows(rows)),
         "",
-        "Score counts right as 1 and partly as 0.5. Calls are the arm's own tool calls (memory, or the record tools).",
+        "Score counts right as 1 and partly as 0.5. Calls are the arm's own tool calls.",
         "",
         *verdicts(rows, models),
         "",
@@ -350,24 +315,21 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
     for subset in subsets:
         lines += [f"Where {subset['subset']} ({subset['questions']} questions):", table(header, summary_rows(subset["rows"])), ""]
     lines += [
-        f"Per question, verdicts in the order {order}. 'Held' is where the reference says the answer lives: memories, log, facts "
+        f"Per question, verdicts in the order {order}. 'Held' is where the reference says the answer lives: log, facts "
         "(Y yes, P partly, N no).",
         table(["Q", "Kind", "Held", "Verdicts", "Question"], grid, {4: 70}),
         "",
-        f"Memory tool actions: {dict(calls) or 'none'}. Record tool calls: {dict(record_calls) or 'none'}.",
-        "Memories answers that read below the written memories (observations, history, pending work, or an observation or "
-        "event by id): " + ", ".join(f"{m} {n} of {total}" for m, (n, total) in below.items() if total) + ".",
+        f"Record tool calls: {dict(record_calls) or 'none'}.",
         ("Rejudged from saved answers. " if rejudged else "") + f"Minutes: {minutes} wall clock. Answer cost: ${cost}. "
         f"Judge: {judge.model} at {judge.effort}, {judge.calls} calls, {sum(judge.usage.values()):,} tokens, "
         f"${getattr(judge, 'cost_usd', 0.0):.2f}.",
     ]
     if setup:
         lines.append(f"Log: {setup['log_shape']['turns']} turns from {setup['log_shape']['first']} to {setup['log_shape']['last']}; "
-                     f"facts: {len(setup['facts']):,} characters; runtime passes read: {setup['progress_read']}.")
+                     f"facts: {len(setup['facts']):,} characters.")
     result = {"check": "history", "fixture": history.fixture.name, "course": history.course, "as_of": history.as_of,
               "models": models, "arms": arms, "effort": None, "summary": rows, "subsets": subsets, "minutes": minutes,
-              "cost_usd": cost, "judge": judge.cost(), "memory_actions": dict(calls), "record_calls": dict(record_calls),
-              "memories_below": {m: list(v) for m, v in below.items()},
+              "cost_usd": cost, "judge": judge.cost(), "record_calls": dict(record_calls),
               "log_shape": (setup or {}).get("log_shape"), "facts": (setup or {}).get("facts"),
               "questions": questions, "runs": runs}
     return result, "\n".join(lines)

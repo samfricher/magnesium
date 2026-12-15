@@ -5,11 +5,10 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 
 import check_history
 import history_record
-from adapter import Place
+from adapter import record_schema
 from common import HERE, Fixture, load
 
 DUMMY = HERE / "dummy" / "history"
@@ -21,8 +20,10 @@ class Built(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name)
         self.record = load(DUMMY / "learner-record.json")
-        self.store = self.root / "state.sqlite"
-        history_record.write_store(self.store, self.record, ZONE)
+        self.store = self.root / "record.sqlite"
+        with closing(sqlite3.connect(self.store)) as db:
+            db.executescript(record_schema())
+        history_record.fill_record(self.store, self.record, ZONE)
         self.log = self.root / "log.sqlite"
         self.shape = history_record.build_log(self.store, self.log, ZONE)
 
@@ -31,15 +32,13 @@ class Built(unittest.TestCase):
 
 
 class Log(Built):
-    def test_log_holds_every_turn_and_no_memory_table(self):
+    def test_log_holds_every_turn_and_no_mark(self):
         self.assertEqual(self.shape["turns"], 18)
         self.assertEqual(self.shape["lessons"], 2)
         self.assertEqual((self.shape["first"], self.shape["last"]), ("2026-03-02 19:02:00", "2026-03-05 21:04:00"))
         with closing(sqlite3.connect(self.log)) as db:
             names = history_record.tables(db)
-        self.assertFalse(names & set(history_record.MEMORY_TABLES))
-        self.assertNotIn("attempts", names)
-        self.assertNotIn("observations", names)
+        self.assertNotIn("earlier_answers", names)
 
     def test_turns_keep_the_words_and_local_time(self):
         record = history_record.Record(self.log)
@@ -134,14 +133,6 @@ class Facts(Built):
         self.assertNotIn("40 minutes", text)
         self.assertNotIn("flipping", text)
 
-    def test_runtime_passes_join_by_label(self):
-        progress = {"other": {"skills": [{"skill": "Bayes' rule with a tree", "passes": 1, "last_pass_on": "2026-03-02",
-                                          "next_on": "2026-03-09"}]}, "plans": []}
-        text = history_record.facts(self.store, ZONE, progress)
-        line = next(l for l in text.splitlines() if l.startswith("- Bayes' rule with a tree:"))
-        self.assertIn("runtime passes 1 of 3, last pass 2026-03-02", line)
-        self.assertNotIn("2026-03-09", line)
-
 
 def fake_history():
     history = check_history.History(Fixture(DUMMY))
@@ -153,8 +144,6 @@ class Arms(unittest.TestCase):
         self.history = fake_history()
         self.dir = tempfile.TemporaryDirectory()
         root = Path(self.dir.name)
-        self.place = Place(root=root, folder=root / "folder", home=root / "home", tmp=root / "tmp", bin=root / "bin")
-        self.adapter = SimpleNamespace(binary=root / "bin" / "magnesium", bin=root / "bin")
         self.setup = {"log": root / "log.sqlite", "facts": "FACT LINE"}
 
     def tearDown(self):
@@ -166,35 +155,30 @@ class Arms(unittest.TestCase):
             self.assertIn("Thursday 05 March 2026, 21:30", text)
             self.assertEqual("FACT LINE" in text, "facts" in arm, arm)
             self.assertEqual("record tools" in text, arm in ("log", "log+facts"), arm)
-            self.assertEqual("memory tool" in text, arm == "memories", arm)
 
     def test_each_arm_reaches_only_its_own_server(self):
-        found = {arm: check_history.servers(arm, self.adapter, self.setup, self.place)["mcpServers"] for arm in check_history.ARMS}
+        found = {arm: check_history.servers(arm, self.setup)["mcpServers"] for arm in check_history.ARMS}
         self.assertEqual({arm: sorted(s) for arm, s in found.items()},
-                         {"memories": ["magnesium"], "log": ["record"], "facts": [], "log+facts": ["record"]})
-        self.assertEqual(found["memories"]["magnesium"]["env"]["MAGNESIUM_SESSION"], "on")
+                         {"log": ["record"], "facts": [], "log+facts": ["record"]})
         self.assertEqual(found["log"]["record"]["args"][-2:], ["serve", str(self.setup["log"])])
 
-    def test_memories_arm_keeps_only_the_memory_tool(self):
-        args = check_history.command("memories", "claude-sonnet-5-5", "medium", "S", Path("/x/mcp.json"))
-        blocked = args[args.index("--disallowedTools") + 1].split(",")
-        self.assertEqual(len(blocked), 5)
-        self.assertNotIn("mcp__magnesium__memory", blocked)
+    def test_no_arm_has_a_built_in_tool_or_the_learners_own_settings(self):
+        args = check_history.command("claude-sonnet-5-5", "medium", "S", Path("/x/mcp.json"))
         self.assertEqual(args[args.index("--tools") + 1], "")
+        self.assertEqual(args[args.index("--setting-sources") + 1], "")
         self.assertIn("--strict-mcp-config", args)
-        self.assertNotIn("--disallowedTools", check_history.command("log", "m", "medium", "S", Path("/x")))
 
 
 class Questions(unittest.TestCase):
     def test_the_dummy_set_is_well_formed(self):
         self.assertEqual(check_history.problems(fake_history().questions), [])
 
-    def test_a_question_only_one_source_holds_is_refused(self):
+    def test_a_question_no_source_holds_is_refused(self):
         q = {"id": "x", "question": "q", "reference": "r", "key_points": ["k"], "evidence": ["turn 1"],
-             "sources": {"memories": "no", "log": "yes", "facts": "no"}}
-        self.assertEqual(check_history.problems([q]), ["x: only one source holds the answer"])
-        q2 = dict(q, id="y", sources={"memories": "maybe", "log": "yes", "facts": "no"})
-        self.assertIn("y: sources must say yes, partly or no for memories, log and facts", check_history.problems([q2]))
+             "sources": {"log": "no", "facts": "no"}}
+        self.assertEqual(check_history.problems([q]), ["x: no source holds the answer"])
+        q2 = dict(q, id="y", sources={"log": "maybe", "facts": "no"})
+        self.assertIn("y: sources must say yes, partly or no for log and facts", check_history.problems([q2]))
 
 
 def run_of(question, arm, model, verdict, seconds=10.0, calls=2, cost=0.1):
@@ -222,34 +206,24 @@ class FakeJudge:
 
 class Results(unittest.TestCase):
     def test_summary_scores_and_means(self):
-        runs = [run_of("d1", "memories", "m", "right", 10), run_of("d2", "memories", "m", "partly", 20),
+        runs = [run_of("d1", "log", "m", "right", 10), run_of("d2", "log", "m", "partly", 20),
                 run_of("d1", "log+facts", "m", "wrong", 30, 4), run_of("d2", "log+facts", "m", "right", 50, 6)]
         rows = check_history.summary(runs)
         self.assertEqual([(r["arm"], r["right"], r["partly"], r["wrong"], r["score"]) for r in rows],
-                         [("memories", 1, 1, 0, 0.75), ("log+facts", 1, 0, 1, 0.5)])
+                         [("log", 1, 1, 0, 0.75), ("log+facts", 1, 0, 1, 0.5)])
         self.assertEqual((rows[1]["mean_seconds"], rows[1]["mean_arm_calls"], rows[1]["cost_usd"]), (40.0, 5.0, 0.2))
         self.assertEqual(check_history.verdicts(rows, ["m"]),
-                         ["m: memories 0.75 against log+facts 0.50 (); the memories answer better than the log and the facts together."])
+                         ["m: the log alone 0.75, better than the log and the facts together (0.50)."])
 
     def test_report_grid_and_subsets(self):
         history = fake_history()
         runs = [run_of(q["id"], arm, "claude-sonnet-5-5", "right") for q in history.questions for arm in check_history.ARMS]
         result, text = check_history.report(history, runs, ["claude-sonnet-5-5"], list(check_history.ARMS), history.questions,
                                             FakeJudge(), None, 1.0, False)
-        self.assertIn("R R R R", text)
-        self.assertEqual([s["questions"] for s in result["subsets"]], [3, 1])
-        self.assertEqual(result["record_calls"], {"search_record": 32})
+        self.assertIn("R R R", text)
+        self.assertEqual([s["questions"] for s in result["subsets"]], [2, 2])
+        self.assertEqual(result["record_calls"], {"search_record": 24})
         self.assertEqual(result["summary"][0]["score"], 1.0)
-
-    def test_reading_observations_or_events_counts_as_below_the_memories(self):
-        memory = "mcp__magnesium__memory"
-        run = dict(run_of("d1", "memories", "m", "right", calls=0), tools=[{"name": memory, "input": {"action": "search"}}])
-        self.assertFalse(check_history.below_memories(run))
-        run["tools"].append({"name": memory, "input": {"action": "read", "refs": [{"kind": "current_memory", "id": "x"}]}})
-        self.assertFalse(check_history.below_memories(run))
-        run["tools"].append({"name": memory, "input": {"action": "read", "refs": [{"kind": "event", "id": "e"}]}})
-        self.assertTrue(check_history.below_memories(run))
-        self.assertTrue(check_history.below_memories(dict(run, tools=[{"name": memory, "input": {"action": "observations"}}])))
 
     def test_judge_sees_reference_and_answer(self):
         question = fake_history().questions[0]

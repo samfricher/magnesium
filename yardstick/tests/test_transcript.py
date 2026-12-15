@@ -54,6 +54,18 @@ class TurnCost(unittest.TestCase):
         self.assertEqual(day["chars_per_marked_call"]["median"], len(json.dumps({"k": "v" * 50})))
         self.assertGreater(day["chars_per_marked_call_pretty"]["median"], day["chars_per_marked_call"]["median"])
 
+    def test_a_turn_call_counts_as_a_record_call_and_is_marked_when_it_holds_an_answer(self):
+        path = write([
+            user("2026-12-14T15:00:00Z", "first answer"),
+            tool("2026-12-14T15:00:02Z", "a", P + "turn", {"message": "answer", "answers": [{"items": []}]}),
+            result("2026-12-14T15:00:03Z", "a", "{}"),
+            user("2026-12-14T15:01:00Z", "a question"),
+            tool("2026-12-14T15:01:02Z", "b", P + "turn", {"message": "talk"}),
+            result("2026-12-14T15:01:03Z", "b", "{}"),
+        ])
+        day = transcript.turn_cost(path)["2026-12-14"]
+        self.assertEqual((day["learner_messages"], day["record_calls"], day["marked_calls"]), (2, 2, 1))
+
     def test_the_dummy_transcript_reads_as_two_days(self):
         path = HERE / "dummy" / "course" / "transcripts" / "lesson.jsonl"
         days = transcript.turn_cost(path)

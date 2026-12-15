@@ -124,7 +124,7 @@ class KeyChecked(unittest.TestCase):
         self.assertEqual((decision["pass"], decision["used_compute"]), (None, False))
 
     def test_the_facts_are_read_from_the_calls_a_turn_made(self):
-        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        on_turn = adapter.Runtime.__new__(adapter.Runtime)
         setting = [{"name": COMPUTE, "input": {"expr": "9/4 - (3/4)**2"}},
                    {"name": TURN, "input": {"message": "talk", "reply": {"task": {"ref": "t1", "items": ["variance"], "key": "27/16", "check_expr": "27/16"}}}}]
         marking = [{"name": "Read", "input": {}}, {"name": TURN, "input": {"message": "answer", "answers": [{"items": [{"item": "variance", "mark": "right"}], "expr": "27/16"}]}}]
@@ -137,7 +137,7 @@ class KeyChecked(unittest.TestCase):
         self.assertEqual(on_turn.key_facts([]), {"compute_calls": 0, "key": None, "check_written": False, "answer_sent_to_check": False})
 
     def test_the_marks_of_a_turn_come_from_the_runtimes_list_of_answers(self):
-        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        on_turn = adapter.Runtime.__new__(adapter.Runtime)
         on_turn.attempts = lambda place: [{"attempt_id": "a1:variance", "item": "variance", "mark": "right", "help": "none", "error": None, "from": "record",
                                            "confidence": "unsure", "source": "peeked"},
                                           {"attempt_id": "a-9", "item": None, "label": "old name", "mark": "wrong", "help": "hint", "error": "slip"}]
@@ -437,9 +437,6 @@ class FakeRuntime:
     def opening(self, message):
         return message
 
-    def tutor_text(self, tool, tool_input):
-        return None
-
     def lesson(self, place):
         return {"lesson": {"open_task": dict(OPEN)}}
 
@@ -472,8 +469,8 @@ class Played(unittest.TestCase):
         self.assertTrue(run["pass"])
 
     def test_a_window_scene_gets_the_windows_guidance_on_the_turn_path_and_other_scenes_do_not(self):
-        on_turn = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
-        on_turn.plugin, on_turn.planning_tools = Path("plugin"), []
+        on_turn = adapter.Runtime.__new__(adapter.Runtime)
+        on_turn.plugin = Path("plugin")
         folder = Path(tempfile.mkdtemp())
         place = adapter.Place(root=folder, folder=folder, home=folder, tmp=folder, bin=folder, surface="window")
         self.assertIn(adapter.DRAWS, on_turn.lesson_command(place, "m", "medium"))
@@ -501,14 +498,14 @@ class Problems(unittest.TestCase):
         return SimpleNamespace(folder=folder)
 
     def test_the_problems_file_is_read_line_by_line_and_a_broken_line_is_skipped(self):
-        today = adapter.Today.__new__(adapter.Today)
+        today = adapter.Runtime.__new__(adapter.Runtime)
         found = today.problems(self.place(PROBLEMS))
         self.assertEqual([p["from"] for p in found], ["tutor", "tutor"])
         self.assertTrue(found[0]["problem"].startswith("Materials/Week4/week4-notes.pdf"))
         self.assertEqual(today.problems(self.place()), [])
 
     def test_a_problem_naming_the_file_passes_and_one_about_something_else_does_not(self):
-        today = adapter.Today.__new__(adapter.Today)
+        today = adapter.Runtime.__new__(adapter.Runtime)
         lines = today.problems(self.place(PROBLEMS))
         rule = {"kind": "problem_reported", "turn": 1, "any": ["week4", "week 4"]}
         found = check_scenes.decide(rule, [dict(turn("I could not read it."), problems=lines[:1])], None, None)
