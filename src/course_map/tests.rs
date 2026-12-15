@@ -2538,6 +2538,75 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
 }
 
 #[test]
+fn an_answer_to_a_problem_that_joins_two_forms_tries_both_and_an_answer_on_an_idea_tries_no_other()
+{
+    let (mut store, folder) = ways();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+               "items": [{"kind": "bridge", "title": "a weight, then two steps", "ref": "both"},
+                         {"kind": "task", "title": "both at once", "ref": "d5"}],
+               "links": [{"item": "bridge.both", "uses": ["lec08.2.step.weight", "lec08.2.step.two"]},
+                         {"item": "task.d5", "uses": ["bridge.both"]},
+                         {"item": "lec08.5.gate", "uses": ["lec08.2.step.state"]}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let on_both = marks(&[], &[("task.d5", 60)]);
+    for form in ["bridge.both", "lec08.2.step.weight", "lec08.2.step.two"] {
+        assert_eq!(
+            super::facts::tried_by(&map, &on_both, form),
+            ["task.d5"],
+            "{form}"
+        );
+    }
+    let on_the_gate = marks(&[("lec08.5.gate", false, 60)], &[]);
+    assert!(
+        super::facts::tried_by(&map, &on_the_gate, "lec08.2.step.state").is_empty(),
+        "a form the gate rests on was not asked when the gate was"
+    );
+}
+
+#[test]
+fn a_task_is_dropped_for_another_only_when_everything_it_asks_is_asked() {
+    let (mut store, folder) = ways();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+               "items": [{"kind": "task", "title": "a weight and a gate", "ref": "d6"},
+                         {"kind": "task", "title": "another weight", "ref": "d7"}],
+               "links": [{"item": "task.d6", "uses": ["lec08.2.step.weight", "lec08.5.gate", "lec08.2.step"]},
+                         {"item": "task.d7", "uses": ["lec08.2.step.weight"]}]}),
+    )
+    .unwrap();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d7"], "minutes": 20}]),
+    );
+    let none = marks(&[], &[]);
+    let covered = |store: &MapStore, marks: &crate::record::PlanEvidence| {
+        super::facts::asked_by_others(&Map::load(&store.conn).unwrap(), "m", marks, "task.d6")
+    };
+    assert!(
+        !covered(&store, &none),
+        "the other task asks the weight and never the gate, an idea with no form of its own"
+    );
+    assert!(covered(&store, &marks(&[("lec08.5.gate", false, 60)], &[])));
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d7", "task.d3"], "minutes": 40}]),
+    );
+    assert!(
+        covered(&store, &none),
+        "the gated step asks the gate through its bridge, and the idea a form belongs to needs no task of its own"
+    );
+}
+
+#[test]
 fn a_bridge_is_in_scope_with_the_ideas_it_joins_and_has_their_larger_share() {
     let (mut store, folder) = ways();
     let map = Map::load(&store.conn).unwrap();
@@ -2625,6 +2694,32 @@ fn a_block_that_closes_with_a_task_never_answered_hands_it_to_the_next_open_bloc
     assert_eq!(added.minutes, Some(35));
     assert_eq!(added.opens_with.as_deref(), Some("question"));
     assert!(added.done.is_none());
+}
+
+#[test]
+fn a_block_nobody_timed_is_not_given_the_minutes_of_one_task_as_its_own() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([
+            {"title": "Steps", "tasks": ["task.d1", "task.d2"], "minutes": 40},
+            {"title": "Gates", "tasks": ["task.d3"]}]),
+    );
+    write_knowing(
+        &mut store,
+        &folder,
+        300,
+        &marks(&[("lec08.2.step.state", true, 200)], &[("task.d1", 200)]),
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.blocks["m"][1].tasks, ["task.d2", "task.d3"]);
+    assert_eq!(
+        map.blocks["m"][1].minutes, None,
+        "twenty minutes for both tasks would read as an estimate and start a re-plan at forty"
+    );
 }
 
 #[test]

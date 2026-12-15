@@ -242,6 +242,47 @@ fn an_answer_under_the_problems_own_name_or_by_something_that_uses_it_tries_it_a
 }
 
 #[test]
+fn an_idea_another_rests_on_stays_untried_until_it_is_asked_itself() {
+    let rows = [
+        ("w.mean", "idea", None, 2, "Interval for a mean"),
+        ("w.test", "idea", None, 3, "A test from an interval"),
+        ("w.prod", "foundation", None, 4, "Products over a sample"),
+        (
+            "w.q3",
+            "question",
+            None,
+            8,
+            "2019 Q3: decide from an interval",
+        ),
+    ];
+    let uses = [("w.test", "w.mean"), ("w.test", "w.prod")];
+    let view = course(&rows, &uses, &[]);
+    assert_eq!(
+        names(None, &view, noon()),
+        ["w.mean", "w.test", "w.prod", "w.q3"],
+        "earlier content in scope that no problem asks is listed as an idea is"
+    );
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, answer("w.test", "w.test", "wrong"), noon());
+    assert_eq!(
+        names(Some(&conn), &view, noon() + MINUTE),
+        ["w.mean", "w.prod", "w.q3"],
+        "a miss on the later idea says nothing was asked of the ones it rests on"
+    );
+    let asked_by_a_problem = course(&rows, &[uses[0], uses[1], ("w.q3", "w.mean")], &[]);
+    say(
+        &mut conn,
+        2,
+        answer("w.q3", "w.q3", "wrong"),
+        noon() + 2 * MINUTE,
+    );
+    assert_eq!(
+        names(Some(&conn), &asked_by_a_problem, noon() + 3 * MINUTE),
+        ["w.prod"]
+    );
+}
+
+#[test]
 fn the_plans_next_block_comes_first_then_the_later_ones_then_the_rest_in_course_order() {
     let mut with_task = WEEK.to_vec();
     with_task.push(("task.paper", "task", None, 1, "Sit the 2021 paper"));

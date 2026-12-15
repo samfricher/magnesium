@@ -41,6 +41,7 @@ pub(crate) use adapt::PlanEvidence;
 pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
 pub(crate) use search::RecordRequest;
 pub(crate) use turn::{TurnRequest, thread_key};
+pub(crate) use untried::asks_what_it_uses;
 
 pub(crate) fn evidence(
     workspace: &Workspace,
