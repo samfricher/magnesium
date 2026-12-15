@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 7;
+const VERSION: i64 = 8;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -16,6 +16,9 @@ const SCHEMA_2: &str = include_str!("schema_2.sql");
 
 #[cfg(test)]
 const SCHEMA_6: &str = include_str!("schema_6.sql");
+
+#[cfg(test)]
+const SCHEMA_7: &str = include_str!("schema_7.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -75,6 +78,85 @@ const CORRECTED_SOURCE: &str = "ALTER TABLE corrections ADD COLUMN source TEXT C
 const FROM_6_TO_7: &str = r#"
 DROP VIEW IF EXISTS marks;
 UPDATE meta SET value = '7' WHERE key = 'version';
+"#;
+
+const FROM_7_TO_8: &str = r#"
+DROP VIEW IF EXISTS marks;
+UPDATE meta SET value = '8' WHERE key = 'version';
+"#;
+
+const OPEN_RECORD: &str = r#"
+CREATE TABLE IF NOT EXISTS standing(
+  standing_no INTEGER PRIMARY KEY,
+  turn_no INTEGER REFERENCES turns(turn_no),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS standing_kept BEFORE DELETE ON standing
+BEGIN SELECT RAISE(ABORT, 'the record keeps every standing request'); END;
+CREATE TRIGGER IF NOT EXISTS standing_written_once BEFORE UPDATE ON standing
+BEGIN SELECT RAISE(ABORT, 'a standing request is written once'); END;
+
+CREATE TABLE IF NOT EXISTS standing_ends(
+  standing_no INTEGER PRIMARY KEY REFERENCES standing(standing_no),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS standing_ends_kept BEFORE DELETE ON standing_ends
+BEGIN SELECT RAISE(ABORT, 'the record keeps when a standing request ended'); END;
+CREATE TRIGGER IF NOT EXISTS standing_ends_written_once BEFORE UPDATE ON standing_ends
+BEGIN SELECT RAISE(ABORT, 'the end of a standing request is written once'); END;
+
+CREATE TABLE IF NOT EXISTS observations(
+  observation_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  answer_no INTEGER REFERENCES answers(answer_no),
+  item TEXT NOT NULL CHECK (length(trim(item)) > 0),
+  kind TEXT NOT NULL CHECK (kind IN ('gap','used')),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  at_ms INTEGER NOT NULL,
+  UNIQUE(turn_no, item)
+) STRICT;
+CREATE INDEX IF NOT EXISTS observations_item ON observations(item, observation_no);
+CREATE TRIGGER IF NOT EXISTS observations_kept BEFORE DELETE ON observations
+BEGIN SELECT RAISE(ABORT, 'the record keeps every observation'); END;
+CREATE TRIGGER IF NOT EXISTS observations_written_once BEFORE UPDATE ON observations
+BEGIN SELECT RAISE(ABORT, 'an observation is written once'); END;
+
+CREATE TABLE IF NOT EXISTS observation_strikes(
+  strike_no INTEGER PRIMARY KEY,
+  observation_no INTEGER NOT NULL REFERENCES observations(observation_no),
+  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS observation_strikes_row ON observation_strikes(observation_no, strike_no);
+CREATE TRIGGER IF NOT EXISTS observation_strikes_kept BEFORE DELETE ON observation_strikes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every strike'); END;
+CREATE TRIGGER IF NOT EXISTS observation_strikes_written_once BEFORE UPDATE ON observation_strikes
+BEGIN SELECT RAISE(ABORT, 'a strike is written once'); END;
+
+CREATE TABLE IF NOT EXISTS explained_as(
+  turn_no INTEGER NOT NULL REFERENCES turns(turn_no),
+  item TEXT NOT NULL CHECK (length(trim(item)) > 0),
+  form TEXT NOT NULL CHECK (length(trim(form)) > 0),
+  PRIMARY KEY(turn_no, item)
+) STRICT;
+CREATE INDEX IF NOT EXISTS explained_as_item ON explained_as(item, turn_no);
+CREATE TRIGGER IF NOT EXISTS explained_as_kept BEFORE DELETE ON explained_as
+BEGIN SELECT RAISE(ABORT, 'the record keeps the form of every explanation'); END;
+CREATE TRIGGER IF NOT EXISTS explained_as_written_once BEFORE UPDATE ON explained_as
+BEGIN SELECT RAISE(ABORT, 'the form of an explanation is written once'); END;
+
+CREATE TABLE IF NOT EXISTS answer_strikes(
+  strike_no INTEGER PRIMARY KEY,
+  answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
+  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
+  at_ms INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS answer_strikes_answer ON answer_strikes(answer_no, strike_no);
+CREATE TRIGGER IF NOT EXISTS answer_strikes_kept BEFORE DELETE ON answer_strikes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every strike'); END;
+CREATE TRIGGER IF NOT EXISTS answer_strikes_written_once BEFORE UPDATE ON answer_strikes
+BEGIN SELECT RAISE(ABORT, 'a strike is written once'); END;
 "#;
 
 const ITEM_MOVES: &str = r#"
@@ -141,7 +223,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '7');
+INSERT OR IGNORE INTO meta VALUES('version', '8');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -580,6 +662,11 @@ pub(crate) fn in_memory_as_made_before_a_source_could_be_corrected() -> Result<C
 }
 
 #[cfg(test)]
+pub(crate) fn in_memory_as_made_before_the_open_record() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_7)
+}
+
+#[cfg(test)]
 pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
     prepare(conn)
 }
@@ -599,6 +686,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     tune(&conn)?;
     bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
+    conn.execute_batch(OPEN_RECORD).map_err(fail)?;
     conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
     add_answer_ref(&conn)?;
     conn.execute_batch(CHECK_TABLES).map_err(fail)?;
@@ -646,6 +734,11 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         }
         tx.execute_batch(FROM_6_TO_7).map_err(fail)?;
         tx.execute_batch(SCHEMA).map_err(fail)?;
+    }
+    if version(&tx)? == 7 {
+        tx.execute_batch(FROM_7_TO_8).map_err(fail)?;
+        tx.execute_batch(SCHEMA).map_err(fail)?;
+        tx.execute_batch(OPEN_RECORD).map_err(fail)?;
     }
     tx.commit().map_err(fail)
 }
