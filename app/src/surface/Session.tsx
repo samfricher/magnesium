@@ -2,7 +2,7 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 
 import { DRAWN_AT_MOST, OLDER_PAGE, takeTurns } from "../ahead";
 import { sentMaths } from "../maths";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, isHelp, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
@@ -58,6 +58,7 @@ export type SessionHandle = {
   answerPage: () => AnswerPage;
   busy: () => boolean;
   docs: () => Docs;
+  docCovered: () => boolean;
   probe: () => { phase: string; line: "end" | "raised" | "away"; task: string | null; open: boolean; busy: boolean; page: AnswerPage };
 };
 
@@ -376,6 +377,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     spot.wrote();
     raise();
   }, [raise, spot]);
+  const beganOrCleared = useCallback(() => {
+    spot.wrote();
+    act();
+  }, [act, spot]);
 
   const refreshHome = useCallback(async (): Promise<Home | null> => {
     try {
@@ -486,8 +491,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "turn_ended") void refreshHome();
     if (event.type === "turn_started") setMarkSaid("");
     if (event.type === "marked") {
-      markArrived(event.mark.id);
-      const words = [markWords(event.mark), passDaySpoken(event.mark), passWords(event.mark)].filter(Boolean).join(" ");
+      const { mark } = event;
+      if (loaded.current.marks) loaded.current.marks = withMark(loaded.current.marks, mark);
+      setKnownMarks((known) => known && withMark(known, mark));
+      if (event.quiet) return;
+      markArrived(mark.id);
+      const words = [markWords(mark), passDaySpoken(mark), passWords(mark)].filter(Boolean).join(" ");
       setMarkSaid((said) => (said ? `${said} ${words}` : words));
     }
     if (event.type === "turn_ended" && provisionalTitle.current) void nameByOwnGoal();
@@ -750,30 +759,34 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const docs = docsNow.current;
     const { props } = now.current;
     const besideNow = coveredNow.current && !docs.lessonFront;
+    const focusDoc = () => {
+      if (!coveredNow.current) docView.current?.focus();
+    };
     switch (command) {
       case "expand-panel": {
         if (!props.panel) props.onShowPanel();
-        const filling = !docs.expanded || docs.lessonFront || besideNow;
+        if (checkHolds.current) return true;
+        const filling = !docs.expanded || docs.lessonFront;
         setDocs({ ...docs, expanded: filling, lessonFront: false });
-        window.setTimeout(() => (filling ? docView.current?.focus() : lineRef.current?.focus()), 80);
+        window.setTimeout(() => (filling ? focusDoc() : lineRef.current?.focus()), 80);
         return true;
       }
       case "flip-panel": {
         if (!props.panel) {
           props.onShowPanel();
           setDocs({ ...docs, lessonFront: false });
-          for (const ms of [80, 400, 1200]) window.setTimeout(() => docView.current?.focus(), ms);
+          for (const ms of [80, 400, 1200]) window.setTimeout(focusDoc, ms);
           return true;
         }
         if (docs.expanded && !besideNow) {
           const toLesson = !docs.lessonFront;
           setDocs({ ...docs, lessonFront: toLesson });
-          window.setTimeout(() => (toLesson ? lineRef.current?.focus() : docView.current?.focus()), 60);
+          window.setTimeout(() => (toLesson ? lineRef.current?.focus() : focusDoc()), 60);
           return true;
         }
         const inPanel = box.current?.querySelector(".panel.side")?.contains(document.activeElement);
         if (inPanel) lineRef.current?.focus();
-        else docView.current?.focus();
+        else focusDoc();
         return true;
       }
       case "close-document": {
@@ -781,7 +794,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
         const hadKeys = (document.activeElement as HTMLElement | null)?.closest(".panel.side") !== null;
         const left = withClosed(docs, docs.shown);
         setDocs(left);
-        if (hadKeys) window.setTimeout(() => (left.shown ? docView.current?.focus() : lineRef.current?.focus()), 120);
+        if (hadKeys) window.setTimeout(() => (left.shown ? focusDoc() : lineRef.current?.focus()), 120);
         return true;
       }
       case "share-document":
@@ -795,6 +808,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       case "zoom-in-document":
       case "zoom-out-document":
       case "zoom-fit-document":
+        if (coveredNow.current) return true;
         docView.current?.zoom(command === "zoom-in-document" ? 1 : command === "zoom-out-document" ? -1 : 0);
         return docView.current !== null;
     }
@@ -871,6 +885,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     answerPage: () => now.current.page,
     busy: () => isBusyNow(now.current.session),
     docs: () => docsDrawn.current,
+    docCovered: () => coveredNow.current,
     probe: () => {
       const { phase, raised, atEnd, task, session, page } = now.current;
       return { phase, line: raised ? "raised" : atEnd ? "end" : "away", task: task?.text ?? null, open: session.open, busy: isBusyNow(session), page };
@@ -896,6 +911,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       answerPage: () => handleRef.current.answerPage(),
       busy: () => handleRef.current.busy(),
       docs: () => handleRef.current.docs(),
+      docCovered: () => handleRef.current.docCovered(),
       probe: () => handleRef.current.probe(),
     };
     props.register(tab.key, stable);
@@ -1406,13 +1422,17 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (phase === "lesson" && !ownBusy && !settling && peekedTask !== null && peekedTask !== taskText_) peek(null);
   }, [phase, ownBusy, settling, peekedTask, taskText_]);
   const peeked = task !== null && peekedTask === task.text;
-  const checkCovers = task?.check === true && !peeked && phase === "lesson" && props.panel && docs.shown !== null && !isPaper(docs.shown);
+  const linksBeside = linksOpenBeside(session, peeked);
+  const checkHoldsDoc = sourceOf(task, peeked) === "closed" && phase === "lesson" && docs.shown !== null && !isPaper(docs.shown);
+  const checkHolds = useRef(checkHoldsDoc);
+  checkHolds.current = checkHoldsDoc;
+  const checkCovers = checkHoldsDoc && props.panel;
   const coveredNow = useRef(checkCovers);
   coveredNow.current = checkCovers;
   const docsDrawn = useRef(docs);
   docsDrawn.current = checkCovers && !docs.lessonFront ? { ...docs, expanded: false } : docs;
   const fillsNow = docsDrawn.current.expanded;
-  useEffect(() => props.onDocsChange(), [fillsNow]);
+  useEffect(() => props.onDocsChange(), [fillsNow, checkCovers]);
 
   const onSource = useCallback(
     (source: SourceRef) => {
@@ -1628,7 +1648,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && lineRef.current?.focus()}>
-                    <Rich text={task.text} final linksOpen={false} opensNow={isPaper} onSource={onSource} onNote={note} />
+                    <Rich text={task.text} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} />
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
@@ -1642,7 +1662,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       first={index === shownFrom}
                       last={at === drawn.length - 1}
                       open={index === openAt}
-                      linksOpen={index !== openAt}
+                      linksOpen={linksBeside || index !== openAt}
                       opensNow={isPaper}
                       writing={live && session.live!.status !== "idle"}
                       divider={at > 0 && (turn.said === "opening" || opening(turn.learner) !== null)}
@@ -1711,7 +1731,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       stopWords={session.cards.length > 0 ? "stop the tutor" : "stop the reply"}
                       cardWaits={session.cards.length > 0}
                       onWrite={wrote}
-                      onEdit={act}
+                      onEdit={beganOrCleared}
                       onPutAway={putAway}
                       onLeftEmpty={putAway}
                     />

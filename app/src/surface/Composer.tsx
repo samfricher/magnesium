@@ -2,7 +2,7 @@ import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useM
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
-import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
+import { HELP, bareLine as bare, canSaySure, mayGoUnmarked, sentWords, type SourceState } from "../lesson";
 import type { Intent, Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";
@@ -598,7 +598,7 @@ export const Composer = memo(
       { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(HELP.unknown) },
     ];
     const moreRows: LineRow[] = [
-      ...((props.taskOpen || props.taskUnseen) && typed
+      ...(mayGoUnmarked({ text: said, files, taskOpen: props.taskOpen, taskUnseen: props.taskUnseen === true })
         ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
         : []),
       ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),
