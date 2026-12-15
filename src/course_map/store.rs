@@ -284,7 +284,8 @@ impl MapStore {
     }
 
     fn prepare(conn: Connection) -> Result<Self, String> {
-        conn.busy_timeout(Duration::from_secs(5)).map_err(error)?;
+        conn.busy_timeout(crate::locks::at_most(Duration::from_secs(5)))
+            .map_err(error)?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")
             .map_err(error)?;
         crate::workspace::apply_sync_policy(&conn).map_err(error)?;

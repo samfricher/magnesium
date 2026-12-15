@@ -328,7 +328,7 @@ fn on_its_own(kept: &Path) -> Connection {
     conn
 }
 
-fn brought_in_whole(workspace: &Workspace, before: &[Vec<Value>]) -> Connection {
+fn brought_in_whole(workspace: &Workspace, before: &[Vec<Value>]) -> store::Record {
     let (conn, waiting) = store::open_and_say(workspace).unwrap();
     assert_eq!(waiting, None);
     let path = old_store::path(workspace);

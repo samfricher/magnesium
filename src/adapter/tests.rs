@@ -1,5 +1,4 @@
 use super::*;
-use rusqlite::Connection;
 use serde_json::json;
 pub(super) fn fixture() -> (std::path::PathBuf, Workspace, HostIdentity) {
     let root = std::env::temp_dir().join(crate::ids::new_id("host-test").unwrap());
@@ -16,7 +15,7 @@ pub(super) fn fixture() -> (std::path::PathBuf, Workspace, HostIdentity) {
         HostIdentity::claude("native-host-test").unwrap(),
     )
 }
-pub(super) fn record(workspace: &Workspace) -> Connection {
+pub(super) fn record(workspace: &Workspace) -> crate::record::store::Record {
     crate::record::store::open(workspace).unwrap()
 }
 pub(super) fn messages(workspace: &Workspace) -> i64 {

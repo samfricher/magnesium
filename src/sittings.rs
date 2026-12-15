@@ -58,7 +58,8 @@ pub(crate) fn now_state_read_only(workspace: &Workspace) -> Result<Option<Sittin
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(error)?;
     let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(error)?;
-    conn.busy_timeout(Duration::from_secs(2)).map_err(error)?;
+    conn.busy_timeout(crate::locks::at_most(Duration::from_secs(2)))
+        .map_err(error)?;
     let has = |table: &str| -> Result<bool, String> {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -118,7 +119,8 @@ impl Sittings {
         }
         let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(error)?;
-        conn.busy_timeout(Duration::from_secs(2)).map_err(error)?;
+        conn.busy_timeout(crate::locks::at_most(Duration::from_secs(2)))
+            .map_err(error)?;
         conn.execute_batch("PRAGMA foreign_keys=ON;")
             .map_err(error)?;
         crate::workspace::apply_sync_policy(&conn).map_err(error)?;

@@ -1,6 +1,7 @@
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,6 +32,13 @@ impl HookEvent {
             "stop" => Some(Self::Stop),
             "session-end" => Some(Self::SessionEnd),
             _ => None,
+        }
+    }
+
+    const fn waits_for_locks(self) -> Duration {
+        match self {
+            Self::SessionEnd => Duration::from_secs(1),
+            _ => Duration::from_secs(5),
         }
     }
 
@@ -75,6 +83,7 @@ pub(crate) fn run(
         return ExitCode::SUCCESS;
     }
     let event = HookEvent::from_command(command_event).expect("clap validates hook events");
+    crate::locks::wait_at_most(event.waits_for_locks());
     let current_workspace = std::env::current_dir()
         .ok()
         .and_then(|cwd| Workspace::discover(&cwd).ok().flatten());
@@ -252,6 +261,7 @@ fn handle(
     kind: HostKind,
     workspace: &Workspace,
 ) -> Result<Option<Value>, String> {
+    let _once = crate::record::OpenedOnce::begin();
     adapter::check_workspace_binding(workspace)?;
     let host = &HostIdentity::new(kind, &input.session_id)
         .map_err(|detail| format!("unavailable_capture: {detail}"))?
@@ -349,7 +359,81 @@ fn record_if_active(workspace: Option<&Workspace>, event: HookEvent, failure: Ho
 mod tests {
     use std::io::Cursor;
 
-    use super::{MAX_HOOK_INPUT_BYTES, read_bounded_input, validate_turn_identifier};
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::{
+        HookEvent, HostKind, MAX_HOOK_INPUT_BYTES, handle, read_bounded_input,
+        validate_turn_identifier,
+    };
+    use crate::record::store::OPENINGS;
+    use crate::workspace::Workspace;
+
+    const EVENTS: [(HookEvent, &str); 4] = [
+        (HookEvent::SessionStart, r#"{"source": "startup"}"#),
+        (
+            HookEvent::UserPromptSubmit,
+            r#"{"prompt_id": "p1", "prompt": "/magnesium:learn quadratics"}"#,
+        ),
+        (
+            HookEvent::Stop,
+            r#"{"prompt_id": "p1", "stop_hook_active": false, "last_assistant_message": "Solve it."}"#,
+        ),
+        (HookEvent::SessionEnd, r#"{"reason": "clear"}"#),
+    ];
+
+    #[test]
+    fn a_hook_opens_the_record_once_however_much_it_reads_and_writes() {
+        let root = std::env::temp_dir().join(crate::ids::new_id("hook-once").unwrap());
+        let control = root.join(crate::workspace::CONTROL_DIR);
+        std::fs::create_dir_all(&control).unwrap();
+        std::fs::write(
+            control.join("config.toml"),
+            "schema_version = 1\nworkspace_id = \"hook-once\"\n",
+        )
+        .unwrap();
+        let workspace = Workspace::discover(&root).unwrap().unwrap();
+        drop(crate::record::store::open(&workspace).unwrap());
+        for openings in [[0, 1, 1, 0], [1, 1, 1, 0]] {
+            for ((event, fields), openings) in EVENTS.into_iter().zip(openings) {
+                let mut input: Value = serde_json::from_str(fields).unwrap();
+                input["session_id"] = json!("conversation");
+                input["cwd"] = json!(root);
+                input["hook_event_name"] = json!(event.name());
+                let input = serde_json::from_value(input).unwrap();
+                OPENINGS.set(0);
+                handle(event, &input, HostKind::Claude, &workspace).unwrap();
+                assert_eq!(OPENINGS.get(), openings, "{event:?}");
+            }
+        }
+        let kept: i64 = crate::record::store::open(&workspace)
+            .unwrap()
+            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 2);
+        OPENINGS.set(0);
+        for _ in 0..2 {
+            drop(crate::record::store::open(&workspace).unwrap());
+        }
+        assert_eq!(OPENINGS.get(), 2, "nothing stays open after a hook");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_hook_stops_waiting_for_a_lock_well_before_its_host_stops_it() {
+        let hooks: Value =
+            serde_json::from_str(include_str!("../claude-plugin/hooks/hooks.json")).unwrap();
+        for (event, _) in EVENTS {
+            let limit = hooks["hooks"][event.name()][0]["hooks"][0]["timeout"]
+                .as_u64()
+                .unwrap();
+            assert!(
+                event.waits_for_locks() * 2 <= Duration::from_secs(limit),
+                "{event:?}"
+            );
+        }
+    }
 
     #[test]
     fn hook_input_accepts_exact_limit_and_rejects_one_byte_over() {

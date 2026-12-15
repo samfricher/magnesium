@@ -2524,7 +2524,7 @@ fn commit_turn(
     Shaped::of(&request)?;
     if plan_only(&request) {
         let conn = super::store::open_read(workspace).ok().flatten();
-        return Ok(json!({"planning": planning(conn.as_ref(), &request)}));
+        return Ok(json!({"planning": planning(conn.as_deref(), &request)}));
     }
     let thread = thread_key(host);
     let mut conn = super::store::open(workspace)?;

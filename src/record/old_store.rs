@@ -174,9 +174,12 @@ fn copy_and_set_aside(
     if lasting {
         conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;")?;
     }
-    conn.busy_timeout(patience(&path, WAIT_FOR_ANOTHER_MOVE))?;
+    conn.busy_timeout(crate::locks::at_most(patience(
+        &path,
+        WAIT_FOR_ANOTHER_MOVE,
+    )))?;
     let moved = move_over(workspace, conn, &path, now_ms);
-    conn.busy_timeout(Duration::from_secs(5))?;
+    crate::locks::wait(conn, super::store::WAIT)?;
     if lasting {
         conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA fullfsync=OFF;")?;
     }

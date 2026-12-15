@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -7,6 +9,7 @@ use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
 pub(crate) const VERSION: i64 = 9;
+pub(super) const WAIT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -609,17 +612,98 @@ fn create_private(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
-    open_and_say(workspace).map(|(conn, _)| conn)
+thread_local! {
+    static KEPT_OPEN: RefCell<Option<Vec<Record>>> = const { RefCell::new(None) };
+    #[cfg(test)]
+    pub(crate) static OPENINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn open_and_say(workspace: &Workspace) -> Result<(Connection, Option<String>), String> {
+fn connect(path: &Path, flags: OpenFlags) -> Result<Connection, String> {
+    #[cfg(test)]
+    OPENINGS.set(OPENINGS.get() + 1);
+    Connection::open_with_flags(path, flags).map_err(fail)
+}
+
+pub(crate) struct OpenedOnce(());
+
+impl OpenedOnce {
+    pub(crate) fn begin() -> Self {
+        KEPT_OPEN.with_borrow_mut(|kept| *kept = Some(Vec::new()));
+        Self(())
+    }
+}
+
+impl Drop for OpenedOnce {
+    fn drop(&mut self) {
+        drop(KEPT_OPEN.take());
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Record {
+    conn: Option<Connection>,
+    path: PathBuf,
+    waiting: Option<String>,
+}
+
+impl Record {
+    fn kept_open(path: &Path) -> Option<Self> {
+        KEPT_OPEN.with_borrow_mut(|kept| {
+            let kept = kept.as_mut()?;
+            let at = kept.iter().position(|record| record.path == path)?;
+            Some(kept.swap_remove(at))
+        })
+    }
+
+    fn reading_only(self, only: bool) -> Result<Self, String> {
+        self.pragma_update(None, "query_only", only).map_err(fail)?;
+        Ok(self)
+    }
+}
+
+impl Deref for Record {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().expect("open until it is dropped")
+    }
+}
+
+impl DerefMut for Record {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.conn.as_mut().expect("open until it is dropped")
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        let Some(conn) = self.conn.take() else {
+            return;
+        };
+        let _ = KEPT_OPEN.try_with(|kept| {
+            if let Ok(mut kept) = kept.try_borrow_mut()
+                && let Some(kept) = kept.as_mut()
+                && conn.is_autocommit()
+            {
+                kept.push(Self {
+                    conn: Some(conn),
+                    path: std::mem::take(&mut self.path),
+                    waiting: self.waiting.take(),
+                });
+            }
+        });
+    }
+}
+
+pub(crate) fn open(workspace: &Workspace) -> Result<Record, String> {
     let path = path(workspace);
+    if let Some(record) = Record::kept_open(&path) {
+        return record.reading_only(false);
+    }
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     refuse_links(&path)?;
     create_private(&path)?;
-    let conn =
-        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(fail)?;
+    let conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     let mut conn = prepare(conn, || own_ids(workspace))?;
     if let Some(id) = folder_id(workspace)?
         && !owned(&conn, &id)?
@@ -632,7 +716,17 @@ pub(crate) fn open_and_say(workspace: &Workspace) -> Result<(Connection, Option<
         owned(&conn, &id)?;
     }
     let waiting = super::old_store::bring_in(workspace, &mut conn, crate::study_day::now_ms())?;
-    Ok((conn, waiting))
+    Ok(Record {
+        conn: Some(conn),
+        path,
+        waiting,
+    })
+}
+
+pub(crate) fn open_and_say(workspace: &Workspace) -> Result<(Record, Option<String>), String> {
+    let record = open(workspace)?;
+    let waiting = record.waiting.clone();
+    Ok((record, waiting))
 }
 
 fn own_ids(workspace: &Workspace) -> bool {
@@ -683,35 +777,48 @@ pub(super) fn version(conn: &Connection) -> Result<i64, String> {
     Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
-pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, String> {
+pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String> {
     let path = path(workspace);
+    if let Some(record) = Record::kept_open(&path) {
+        return record.reading_only(true).map(Some);
+    }
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     refuse_links(&path)?;
     let read = || -> Result<Connection, String> {
-        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .or_else(|_| Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
-            .map_err(fail)?;
-        conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+        let conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .or_else(|_| connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))?;
+        crate::locks::wait(&conn, WAIT).map_err(fail)?;
         conn.execute_batch("PRAGMA temp_store=MEMORY;")
             .map_err(fail)?;
         Ok(conn)
     };
     let earlier = super::old_store::waits(workspace);
-    if !path.try_exists().map_err(fail)? {
-        if !earlier {
-            return Ok(None);
-        }
-    } else if !earlier {
+    if !earlier && !path.try_exists().map_err(fail)? {
+        return Ok(None);
+    }
+    if KEPT_OPEN.with_borrow(Option::is_some) {
+        return open(workspace)?.reading_only(true).map(Some);
+    }
+    let only_to_read = |conn| {
+        only_to_read(workspace, conn).map(|conn| {
+            Some(Record {
+                conn: Some(conn),
+                path: path.clone(),
+                waiting: None,
+            })
+        })
+    };
+    if !earlier {
         let conn = read()?;
         if version(&conn)? >= VERSION {
             if let Some(id) = folder_id(workspace)? {
                 owned(&conn, &id)?;
             }
-            return only_to_read(workspace, conn).map(Some);
+            return only_to_read(conn);
         }
     }
     drop(open(workspace)?);
-    only_to_read(workspace, read()?).map(Some)
+    only_to_read(read()?)
 }
 
 fn only_to_read(workspace: &Workspace, conn: Connection) -> Result<Connection, String> {
@@ -787,7 +894,7 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn tune(conn: &Connection) -> Result<(), String> {
-    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+    crate::locks::wait(conn, WAIT).map_err(fail)?;
     keep_a_write_ahead_log(conn).map_err(fail)?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",

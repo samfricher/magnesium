@@ -88,7 +88,7 @@ pub(crate) fn not_tried(
         return Value::Null;
     };
     let conn = store::open_read(workspace).ok().flatten();
-    let found = schedule::untried_now(conn.as_ref(), view, target, now_ms);
+    let found = schedule::untried_now(conn.as_deref(), view, target, now_ms);
     untried::to_json(view, target, &found)
 }
 
@@ -548,7 +548,7 @@ fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool
     })
 }
 
-pub(crate) use store::path;
+pub(crate) use store::{OpenedOnce, path};
 
 pub(crate) const SCHEMA: &str = "magnesium-record/1";
 
@@ -600,7 +600,7 @@ pub(crate) fn keep_prompt(
     now_ms: i64,
 ) -> Result<String, String> {
     log::capture(
-        &store::open(workspace)?,
+        &*store::open(workspace)?,
         host,
         message,
         crate::message::Origin::HostObserved,
@@ -642,7 +642,7 @@ pub(crate) fn keep_reply(
     Ok(())
 }
 
-fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<Connection>, String> {
+fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
     if store::open_read(workspace)?.is_none() {
         return Ok(None);
     }
@@ -680,7 +680,7 @@ pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<b
 }
 
 pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(), String> {
-    log::open_lesson(&store::open(workspace)?, host, crate::study_day::now_ms())
+    log::open_lesson(&*store::open(workspace)?, host, crate::study_day::now_ms())
 }
 
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
@@ -714,7 +714,7 @@ pub(crate) fn print_schedule(
             None => crate::study_day::now_ms(),
         };
         if fit_first && store::open_read(&workspace)?.is_some() {
-            fit::run(&mut store::open(&workspace)?, now_ms)?;
+            fit::run(&mut *store::open(&workspace)?, now_ms)?;
         }
         Ok(schedule_value(&workspace, target, now_ms)?
             .unwrap_or_else(|| serde_json::json!({"record": "none"})))
@@ -804,7 +804,7 @@ pub(crate) fn standing_by_hand(
 ) -> Result<Value, String> {
     if add.is_none() && end.is_none() && moved.is_none() {
         let conn = store::open_read(workspace)?;
-        return Ok(json!({"standing": standing::to_json(conn.as_ref())}));
+        return Ok(json!({"standing": standing::to_json(conn.as_deref())}));
     }
     let mut conn = store::open(workspace)?;
     let tx = conn
@@ -1098,7 +1098,7 @@ pub(crate) fn strike(
 ) -> Result<bool, String> {
     let own_ids = !crate::course_map::names_items(workspace);
     strikes::strike(
-        &mut store::open(workspace)?,
+        &mut *store::open(workspace)?,
         answer,
         struck,
         own_ids,

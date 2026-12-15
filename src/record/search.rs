@@ -1,6 +1,6 @@
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+use rusqlite::params_from_iter;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, params_from_iter};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ pub(crate) struct RecordRequest {
     pub(crate) sql: Option<String>,
 }
 
-fn open_record(workspace: &Workspace) -> Result<Connection, String> {
+fn open_record(workspace: &Workspace) -> Result<super::store::Record, String> {
     super::store::open_read(workspace)?
         .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
 }
