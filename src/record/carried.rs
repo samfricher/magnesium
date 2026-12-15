@@ -382,8 +382,13 @@ pub(super) fn text(
                 } else {
                     ""
                 };
+                let lead = if marked.is_some() {
+                    "No task is open. Your last reply"
+                } else {
+                    "This lesson has no tasks on the record yet, so one your last reply set may still be open. That reply"
+                };
                 lines.push(format!(
-                    "No task is open. Your last reply, {}{ended}, ended:\n{cut}{kept}",
+                    "{lead}, {}{ended}, ended:\n{cut}{kept}",
                     moment(last.at_ms, now_ms)
                 ));
             }

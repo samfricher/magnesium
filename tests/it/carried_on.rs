@@ -346,6 +346,28 @@ fn with_no_task_open_only_the_end_of_the_last_reply_is_handed_over() {
 }
 
 #[test]
+fn a_lesson_from_before_tasks_were_recorded_hands_over_its_last_reply_whole() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    v2::start(&e, "claude", LESSON);
+    let first = Chat { e: &e, id: LESSON };
+    first.says("p1", "next one please");
+    let task = format!(
+        "{}**Task:** Solve $5x = 10$.{}",
+        "Lead-in. ".repeat(60),
+        " More of it.".repeat(80)
+    );
+    first.replied("p1", &task);
+    let handed = Chat { e: &e, id: SECOND }.says("p2", "x = 2");
+    assert!(
+        handed.contains("one your last reply set may still be open"),
+        "{handed}"
+    );
+    assert!(!handed.contains("No task is open"), "{handed}");
+    assert!(handed.contains(&task), "{handed}");
+}
+
+#[test]
 fn a_long_lesson_hands_over_the_newest_exchanges_and_says_where_the_rest_are() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     course(&e);
