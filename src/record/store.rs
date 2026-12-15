@@ -160,6 +160,17 @@ BEGIN SELECT RAISE(ABORT, 'the record keeps every strike'); END;
 CREATE TRIGGER IF NOT EXISTS explained_strikes_written_once BEFORE UPDATE ON explained_strikes
 BEGIN SELECT RAISE(ABORT, 'a strike is written once'); END;
 
+CREATE VIEW IF NOT EXISTS noticed AS
+  SELECT o.turn_no, o.item, o.kind AS saw, o.text AS words, o.at_ms
+    FROM observations o
+   WHERE coalesce((SELECT s.struck FROM observation_strikes s
+                    WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
+  UNION ALL
+  SELECT e.turn_no, e.item, 'explained', e.form, t.at_ms
+    FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no
+   WHERE coalesce((SELECT s.struck FROM explained_strikes s
+                    WHERE s.turn_no = e.turn_no AND s.item = e.item ORDER BY s.strike_no DESC LIMIT 1), 0) = 0;
+
 CREATE TABLE IF NOT EXISTS answer_strikes(
   strike_no INTEGER PRIMARY KEY,
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),
@@ -171,17 +182,6 @@ CREATE TRIGGER IF NOT EXISTS answer_strikes_kept BEFORE DELETE ON answer_strikes
 BEGIN SELECT RAISE(ABORT, 'the record keeps every strike'); END;
 CREATE TRIGGER IF NOT EXISTS answer_strikes_written_once BEFORE UPDATE ON answer_strikes
 BEGIN SELECT RAISE(ABORT, 'a strike is written once'); END;
-
-CREATE VIEW IF NOT EXISTS noticed AS
-  SELECT o.turn_no, o.item, o.kind AS saw, o.text AS words, o.at_ms
-    FROM observations o
-   WHERE coalesce((SELECT s.struck FROM observation_strikes s
-                    WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
-  UNION ALL
-  SELECT e.turn_no, e.item, 'explained', e.form, t.at_ms
-    FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no
-   WHERE coalesce((SELECT s.struck FROM explained_strikes s
-                    WHERE s.turn_no = e.turn_no AND s.item = e.item ORDER BY s.strike_no DESC LIMIT 1), 0) = 0;
 "#;
 
 const ITEM_MOVES: &str = r#"
