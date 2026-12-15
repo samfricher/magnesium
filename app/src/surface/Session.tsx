@@ -12,7 +12,7 @@ import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAn
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
 import { isVisual, sourceAt, visualNews } from "../visual/known";
-import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
+import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Struck, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
 import { AnswerCard } from "./AnswerCard";
@@ -671,21 +671,26 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       }),
     [folder],
   );
+  const striking = useRef(false);
   const strike = useCallback(
     async (marks: Mark[], struck: boolean) => {
+      if (striking.current) return;
       if (isBusyNow(now.current.session)) return note("The mark can be changed when the reply ends.");
       const answers = [...new Set(marks.filter((mark) => mark.record).map((mark) => mark.id.split(":")[0]))];
       const session = now.current.props.tab.session;
+      const after: Struck[] = [];
+      striking.current = true;
       try {
-        for (const answer of answers) {
-          const after = await api.strike(folder, session, answer, struck);
-          tellStruck(folder, after);
-        }
+        for (const answer of answers) after.push(await api.strike(folder, session, answer, struck));
         setMarkSaid(struck ? "Not an answer. The mark no longer counts." : "The mark counts again.");
-        void refreshHome();
       } catch (problem) {
         note(String(problem));
+      } finally {
+        striking.current = false;
       }
+      if (after.length === 0) return;
+      tellStruck(folder, after[after.length - 1]);
+      void refreshHome();
     },
     [api, folder, note, refreshHome],
   );

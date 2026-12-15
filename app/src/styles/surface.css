@@ -1239,7 +1239,8 @@ div.line {
 
 .not-answer { white-space: nowrap; }
 .not-answer .plain { margin-left: 0; }
-.not-answer-said { margin-right: 0.6rem; }
+.not-answer.struck .mark-act { color: var(--text); text-decoration: underline; text-decoration-color: var(--hint); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.not-answer.struck .mark-act:hover { text-decoration-color: currentColor; }
 .you-row > .not-answer,
 .marked-alone > .not-answer {
   position: absolute;
@@ -1248,6 +1249,10 @@ div.line {
   font: 400 0.765rem/1.35 var(--app);
   color: var(--quiet);
 }
+.you-row > .not-answer.struck,
+.marked-alone > .not-answer.struck { left: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 1rem; }
+.you-row > .not-answer.struck > .not-answer-said,
+.marked-alone > .not-answer.struck > .not-answer-said { margin-right: auto; }
 .you-row.tagged > .not-answer { top: calc(100% + 4px); }
 .you-row > .not-answer:not(.struck) { opacity: 0; }
 .turn.last .you-row > .not-answer,
@@ -1259,6 +1264,7 @@ div.line {
 .record.mark .mark-acts .mark-act { margin-left: 0; font-size: inherit; }
 .record.mark.struck > s { color: var(--quiet); }
 .record.mark.struck .mark-act { opacity: 1; }
+.record.mark.struck .not-answer { display: inline-flex; flex-wrap: wrap; gap: 0 0.9rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .memory-track, .memory-track::before { transition: none; }

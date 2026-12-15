@@ -24,13 +24,15 @@ type Strike = (marks: Mark[], struck: boolean) => void;
 
 const allStruck = (marks: Mark[]) => marks.length > 0 && marks.every((mark) => mark.struck);
 
+const NOT_COUNTED = "Not counted as an answer";
+
 export function NotAnswer({ marks, onStrike, says }: { marks: Mark[]; onStrike: Strike; says?: boolean }) {
   const recorded = marks.filter((mark) => mark.record);
   if (recorded.length === 0) return null;
   const struck = allStruck(recorded);
   return (
     <span className={`not-answer${struck ? " struck" : ""}`} data-role="not-answer">
-      {struck && says && <span className="not-answer-said">Not an answer</span>}
+      {struck && says && <span className="not-answer-said">{NOT_COUNTED}</span>}
       <button
         type="button"
         className="plain mark-act"
@@ -199,7 +201,8 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
   const words = attached.text;
   const tag = shown.signals.confidence;
   const marks = turn.marks ?? [];
-  const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says /> : null;
+  const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says={!tag} /> : null;
+  const said = tag && allStruck(marks.filter((mark) => mark.record)) ? `${tag}, ${NOT_COUNTED.toLowerCase()}` : tag;
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
     <>
@@ -218,13 +221,13 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
       )}
       {tag && words.trim() !== "" && (
         <span className="said-sure" data-role="said-how">
-          {tag}
+          {said}
         </span>
       )}
       <Sent files={attached.files} working={attached.working} />
       {tag && words.trim() === "" && (
         <span className="said-sure" data-role="said-how">
-          {tag}
+          {said}
         </span>
       )}
       {marks.length > 0 && words.trim() === "" && (
