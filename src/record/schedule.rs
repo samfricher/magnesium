@@ -182,16 +182,18 @@ fn unsure_under(
 pub(crate) fn unsure_under_now(
     conn: &Connection,
     view: Option<&RecordView>,
-    item: &str,
+    items: &[String],
     now_ms: i64,
 ) -> Vec<Unsure> {
     let moves = super::state::Moves::load(conn);
-    unsure_under(
-        view,
-        &super::state::states(conn, now_ms),
-        &super::noticed::seen(conn, &moves, now_ms),
-        item,
-    )
+    let states = super::state::states(conn, now_ms);
+    let seen = super::noticed::seen(conn, &moves, now_ms);
+    let mut named = BTreeSet::new();
+    items
+        .iter()
+        .flat_map(|item| unsure_under(view, &states, &seen, item))
+        .filter(|one| named.insert(one.item.clone()))
+        .collect()
 }
 
 #[derive(Clone, Debug)]

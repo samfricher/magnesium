@@ -302,6 +302,35 @@ fn a_step_done_right_in_a_larger_answer_clears_the_warning_and_counts_one_day() 
 }
 
 #[test]
+fn an_answer_to_a_task_on_an_unsure_step_comes_with_that_step_named() {
+    let mut conn = store::in_memory().unwrap();
+    let view = map(&[("big", "step")], &["big", "step"]);
+    let watched = |conn: &Connection, at: i64| {
+        super::facts::turn_facts(conn, Some(&view), "claude:lesson", at, false)
+            .into_iter()
+            .find(|(name, _)| *name == "the steps to watch")
+            .map(|(_, line)| line)
+    };
+    say(&mut conn, 1, set("big", "d1"), noon());
+    assert_eq!(watched(&conn, noon() + MINUTE), None, "nothing is unsure");
+    say(&mut conn, 2, wrong("step"), noon() + 2 * MINUTE);
+    say(&mut conn, 3, set("big", "d2"), noon() + 3 * MINUTE);
+    let line = watched(&conn, noon() + 4 * MINUTE).unwrap();
+    assert!(
+        line.starts_with(" It rests on step, still unsure"),
+        "{line}"
+    );
+    say(
+        &mut conn,
+        4,
+        larger("big", "step", "used", "none"),
+        noon() + DAY,
+    );
+    say(&mut conn, 5, set("big", "d3"), noon() + DAY + MINUTE);
+    assert_eq!(watched(&conn, noon() + DAY + 2 * MINUTE), None);
+}
+
+#[test]
 fn steps_alone_never_settle_an_item() {
     let mut conn = store::in_memory().unwrap();
     let view = map(&[("big", "step")], &["big", "step"]);

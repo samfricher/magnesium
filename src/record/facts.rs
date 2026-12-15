@@ -203,6 +203,30 @@ pub(crate) fn open_task(conn: &Connection, thread: &str) -> Option<String> {
     open_task_with(conn, None, Some(thread))
 }
 
+const WATCHED: usize = 3;
+
+fn steps_to_watch(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: &str,
+    now_ms: i64,
+) -> Option<String> {
+    let (task, _, _) = open_task_row(conn, Some(thread))?;
+    let items = task_items(conn, task);
+    let watched = super::schedule::unsure_under_now(conn, view, &items, now_ms)
+        .into_iter()
+        .map(|one| one.item)
+        .filter(|item| !items.contains(item))
+        .take(WATCHED)
+        .collect::<Vec<_>>();
+    (!watched.is_empty()).then(|| {
+        format!(
+            " It rests on {}, still unsure: if the answer does that step, say in noticed how it went, right or not.",
+            watched.join(", ")
+        )
+    })
+}
+
 fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
     match view.and_then(|v| v.knowledge(item)) {
         Some(kind) => format!("{kind}; {text}"),
@@ -210,28 +234,35 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
     }
 }
 
+fn open_task_row(conn: &Connection, thread: Option<&str>) -> Option<(i64, String, String)> {
+    conn.query_row(
+        "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
+            AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+          ORDER BY k.task_no DESC LIMIT 1",
+        [thread],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+fn task_items(conn: &Connection, task: i64) -> Vec<String> {
+    rows(
+        conn,
+        "SELECT item FROM task_items WHERE task_no = ?1 ORDER BY item",
+        [task],
+        |r| r.get(0),
+    )
+}
+
 fn open_task_with(
     conn: &Connection,
     view: Option<&RecordView>,
     thread: Option<&str>,
 ) -> Option<String> {
-    let (task_no, reference, posed): (i64, String, String) = conn
-        .query_row(
-            "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
-                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-              ORDER BY k.task_no DESC LIMIT 1",
-            [thread],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    let items = rows(
-        conn,
-        "SELECT item FROM task_items WHERE task_no = ?1 ORDER BY item",
-        [task_no],
-        |r| r.get::<_, String>(0),
-    );
+    let (task_no, reference, posed) = open_task_row(conn, thread)?;
+    let items = task_items(conn, task_no);
     let posed = match posed.as_str() {
         "step_supplied" => "with a step supplied",
         "new_setting" => "in a new setting",
@@ -483,6 +514,9 @@ pub(crate) fn turn_facts(
         };
         facts.push(("the open task", line));
     }
+    facts.extend(
+        steps_to_watch(conn, view, thread, now_ms).map(|line| ("the steps to watch", line)),
+    );
     if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }
@@ -862,7 +896,12 @@ pub(crate) fn result(
             let plan = schedule.items.get(item);
             let unsure = match plan {
                 Some(plan) => plan.foundation_risk.clone(),
-                None => super::schedule::unsure_under_now(conn, view, item, now_ms),
+                None => super::schedule::unsure_under_now(
+                    conn,
+                    view,
+                    std::slice::from_ref(item),
+                    now_ms,
+                ),
             };
             (!unsure.is_empty())
                 .then(|| format!("{item} {}", super::schedule::rests_on_words(view, &unsure)))
