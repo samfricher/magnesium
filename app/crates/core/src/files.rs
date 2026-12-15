@@ -177,12 +177,30 @@ fn shrink(source: &Path, target: &Path) -> bool {
         && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
 }
 
+fn without_folders_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {
+    if !given
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return None;
+    }
+    let mut rest = given.components();
+    while !rest.as_path().as_os_str().is_empty() {
+        let place = root.join(rest.as_path());
+        if place.exists() {
+            return Some(place);
+        }
+        rest.next();
+    }
+    None
+}
+
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
     let joined = if given.is_absolute() {
         given.to_path_buf()
     } else {
-        root.join(given)
+        without_folders_put_in_front(root, given).unwrap_or_else(|| root.join(given))
     };
     let resolved = joined
         .canonicalize()
@@ -230,7 +248,14 @@ pub fn launch(resolved: &Path) -> Result<(), String> {
     Ok(())
 }
 
-const TEXT_SOURCES: [&str; 8] = ["txt", "md", "tex", "csv", "html", "htm", "json", "rst"];
+const TEXT_SOURCES: [&str; 11] = [
+    "txt", "md", "markdown", "qmd", "rmd", "tex", "csv", "html", "htm", "json", "rst",
+];
+const CODE_SOURCES: [&str; 42] = [
+    "hs", "lhs", "elm", "ml", "mli", "rkt", "scm", "lisp", "clj", "ex", "exs", "erl", "scala",
+    "lean", "v", "agda", "pl", "py", "r", "jl", "m", "java", "kt", "c", "h", "cc", "cpp", "hpp",
+    "cs", "go", "rs", "swift", "js", "jsx", "ts", "tsx", "rb", "php", "sql", "s", "asm", "bib",
+];
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -284,7 +309,7 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
         }
         return Ok(head("pdf"));
     }
-    if TEXT_SOURCES.contains(&ext.as_str()) {
+    if TEXT_SOURCES.contains(&ext.as_str()) || CODE_SOURCES.contains(&ext.as_str()) {
         let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
@@ -310,7 +335,10 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
             ..head("image")
         });
     }
-    Err("The window shows PDFs, text and images beside a lesson. Other files stay closed.".into())
+    Err(
+        "The window shows PDFs, text, code and images beside a lesson. Other files stay closed."
+            .into(),
+    )
 }
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -642,6 +670,54 @@ mod tests {
         assert!(source_pdf(root.path(), "Study/stats/link.pdf").is_err());
         assert!(source(root.path(), "Study/stats/missing.pdf").is_err());
         assert!(source(root.path(), "Study/stats").is_err());
+    }
+
+    #[test]
+    fn a_cited_source_is_found_when_folders_were_put_in_front_of_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Materials/Lecture Slides")).unwrap();
+        fs::write(
+            root.path().join("Materials/Lecture Slides/Lecture 3.pdf"),
+            b"%PDF-1.4",
+        )
+        .unwrap();
+        fs::write(root.path().join("Materials/answer-key.txt"), b"x").unwrap();
+        fs::write(outside.path().join("secret.pdf"), b"%PDF-1.4").unwrap();
+        for cited in [
+            "Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/final/Materials/Lecture Slides/Lecture 3.pdf",
+        ] {
+            assert!(source(root.path(), cited).is_ok(), "{cited}");
+        }
+        assert!(
+            source(root.path(), "Study/Lecture 4.pdf")
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        assert!(
+            source(root.path(), "Study/Materials/answer-key.txt")
+                .unwrap_err()
+                .contains("answer key")
+        );
+        let around = format!(
+            "Study/../../{}/secret.pdf",
+            outside.path().file_name().unwrap().to_string_lossy()
+        );
+        assert!(source(root.path(), &around).is_err());
+    }
+
+    #[test]
+    fn a_code_file_a_lesson_cites_is_shown_as_its_text() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("labs")).unwrap();
+        fs::write(root.path().join("labs/State.hs"), "next = STC step\n").unwrap();
+        let shown = source(root.path(), "labs/State.hs").unwrap();
+        assert_eq!(
+            (shown.kind, shown.text.as_deref()),
+            ("text", Some("next = STC step\n"))
+        );
     }
 
     #[test]
