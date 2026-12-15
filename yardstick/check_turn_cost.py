@@ -35,11 +35,11 @@ def from_transcripts(args, adapter) -> tuple[dict, str]:
             lines.append(f"{source['label']}: no file at {path}")
             results.append({"source": source, "missing": True})
             continue
-        days = transcript.turn_cost(path, adapter.is_runtime_tool, adapter.is_record_tool, adapter.carries_mark, adapter.tutor_text)
+        days = transcript.turn_cost(path)
         shown = {d: v for d, v in days.items() if not source["days"] or d in source["days"]}
         results.append({"source": source, "days": days})
         lines += [f"{source['label']} ({path.name})", "", table(HEAD, [row(d, v) for d, v in shown.items()]), ""]
-    lines.append("Record calls are learning_step calls. 'As sent' is the length of the text the tutor received; "
+    lines.append("Record calls are turn calls, or learning_step calls in a transcript from an earlier version. 'As sent' is the length of the text the tutor received; "
                  "'pretty-printed' is the same JSON with two-space indents, the way FINDINGS.md counted 7,000 to 9,000.")
     name = Path(args.transcript).stem if args.transcript else Fixture(args.fixture).name
     return {"check": "turn-cost", "mode": "transcript", "name": name, "adapter": adapter.name, "sources": results}, "Check 3, turn cost from a transcript.\n\n" + "\n".join(lines)
@@ -74,7 +74,7 @@ def scripted(args, adapter) -> tuple[dict, str]:
     per_turn = [[n, t.text[:38], len(t.calls), ", ".join(f"{c.tool} {c.chars:,}" for c in t.calls)] for n, t in enumerate(turns)]
     lines = [
         f"Check 3, turn cost, scripted: {fixture.name}. {messages} learner messages, {summary['marked_answers']} marked answers, "
-        "driven through the real binary as the window's instructions prescribe (observation and attempt, reply, then a checkpoint when the reply sets a task).",
+        "driven through the real binary with one turn call for each message.",
         "",
         table(["#", "Learner message", "Calls", "Calls and characters back"], per_turn, {3: 120}),
         "",

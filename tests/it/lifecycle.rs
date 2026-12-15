@@ -46,14 +46,13 @@ fn startup_never_scans_subject_sources_and_reports_bounded_refresh_notice() {
         json!({"session_id":"thread","cwd":e.workspace,"hook_event_name":"SessionStart","source":"startup"}),
     );
     let notice = context(&out);
-    assert!(notice.contains("context.prepare"));
-    assert!(notice.len() < 2048);
+    assert!(notice.len() < 2048, "{notice}");
     assert!(!notice.contains("PRIVATE_SOURCE_SENTINEL"));
     assert_eq!(std::fs::read(index).ok(), before);
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
 }
 #[test]
-fn compact_and_session_end_preserve_recorded_work_without_creating_observations() {
+fn compact_and_session_end_preserve_kept_messages_and_record_no_turn() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     init(&e);
     start(&e, "claude", "thread");
@@ -75,8 +74,8 @@ fn compact_and_session_end_preserve_recorded_work_without_creating_observations(
             .extend(extra.as_object().unwrap().clone());
         assert!(run_hook(&e, command, input).status.success());
     }
-    assert_eq!(count(&e, "learning_events"), 1);
-    assert_eq!(count(&e, "observations"), 0);
+    assert_eq!(count(&e, "messages"), 2);
+    assert_eq!(count(&e, "turns"), 0);
     let notice = context(&prompt(
         &e,
         "claude",
@@ -84,8 +83,8 @@ fn compact_and_session_end_preserve_recorded_work_without_creating_observations(
         Some("next"),
         "What is the next step?",
     ));
-    assert!(notice.contains("context.prepare"));
-    assert!(notice.contains("pending 2"));
+    assert!(notice.contains("call turn once"), "{notice}");
+    assert_eq!(count(&e, "messages"), 3);
 }
 #[test]
 fn malformed_hook_fails_open_and_reports_content_free_diagnostic() {
@@ -143,7 +142,7 @@ fn mcp_discards_oversized_frame_then_handles_queued_requests_and_shutdown() {
         ])
     );
     for id in 100..164 {
-        serde_json::to_writer(&mut client.stdin,&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"context","arguments":{"schema":"learner-model/v2","action":"status"}}})).unwrap();
+        serde_json::to_writer(&mut client.stdin,&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"context","arguments":{"action":"instructions","host":"claude","stage":"lesson"}}})).unwrap();
         client.stdin.write_all(b"\n").unwrap();
     }
     client.stdin.flush().unwrap();

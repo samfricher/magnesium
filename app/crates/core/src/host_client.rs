@@ -15,7 +15,6 @@ const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 const HOOK_LIMIT: Duration = Duration::from_secs(5);
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 pub const CALL_LIMIT_ENV: &str = "MAGNESIUM_APP_RUNTIME_CALL_MS";
-const CHECKS_ENV: &str = "MAGNESIUM_SITTING_CHECKS";
 const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
 const UNKNOWN: &str = "unknown outcome: ";
 
@@ -38,7 +37,6 @@ pub struct HostClient {
     lesson: Option<String>,
     version: String,
     server: Mutex<Option<Server>>,
-    sitting_ended: std::sync::atomic::AtomicBool,
     window: bool,
 }
 
@@ -66,7 +64,6 @@ impl HostClient {
             lesson: None,
             version,
             server: Mutex::new(None),
-            sitting_ended: std::sync::atomic::AtomicBool::new(false),
             window: true,
         }
     }
@@ -174,7 +171,6 @@ impl HostClient {
         command
             .current_dir(&self.folder)
             .env(SESSION_ENV, &self.session)
-            .env(CHECKS_ENV, "1")
             .args(["_internal", "mcp-server"])
             .args(self.flags())
             .stdin(Stdio::piped())
@@ -258,16 +254,7 @@ impl HostClient {
                 left.min(call_limit()),
             ) {
                 Ok(result) => {
-                    let answered = answer(tool, &result);
-                    if tool == "learning_step"
-                        && answered
-                            .as_ref()
-                            .is_ok_and(|value| value["sitting_ended"] == true)
-                    {
-                        self.sitting_ended
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    return answered;
+                    return answer(tool, &result);
                 }
                 Err(Failure::Refused(error)) => return Err(error),
                 Err(Failure::NotSent(error)) => {
@@ -281,11 +268,6 @@ impl HostClient {
             }
         }
         Err(last.unwrap_or_else(|| "no time was left for the call".to_owned()))
-    }
-
-    pub fn take_sitting_ended(&self) -> bool {
-        self.sitting_ended
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn close(&self) {
@@ -383,21 +365,9 @@ impl Server {
 }
 
 pub fn ticket(notice: &str) -> Option<String> {
-    let start = notice.find("native_capture.ticket=")? + "native_capture.ticket=".len();
-    let ticket: String = notice[start..]
-        .chars()
-        .take_while(|c| !c.is_whitespace() && *c != ';')
-        .collect();
-    (!ticket.is_empty()).then_some(ticket)
-}
-
-pub fn current_event(notice: &str) -> Option<String> {
-    let start = notice.find("current event e-")? + "current event ".len();
-    let id: String = notice[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    (id.len() > 2).then_some(id)
+    let (_, rest) = notice.split_once("with ticket \"")?;
+    let (ticket, _) = rest.split_once('"')?;
+    (!ticket.is_empty()).then(|| ticket.to_owned())
 }
 
 #[cfg(test)]
@@ -405,16 +375,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prompt_hooks_notices_are_read() {
-        let inactive = "learner-model/v2 native_capture.ticket=f4acccbef9d1724a; start/resume:exact text; compaction:context.prepare; unbound:0.";
-        assert_eq!(ticket(inactive).as_deref(), Some("f4acccbef9d1724a"));
-        assert_eq!(current_event(inactive), None);
-        let active = "Magnesium learner-model/v2; generation 0; pending 1; unbound 0; learning true; current event e-36c4b639. Read context.prepare. Sitting quick checks: due 2, posed 0.";
-        assert_eq!(current_event(active).as_deref(), Some("e-36c4b639"));
-        assert_eq!(ticket(active), None);
-        assert_eq!(
-            current_event("current event unavailable (use labeled reported events)"),
-            None
-        );
+    fn the_ticket_in_a_prompts_notice_is_read() {
+        let closed = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with ticket \"f4acccbef9d1724a\" and learner_text set to the learner's exact words";
+        assert_eq!(ticket(closed).as_deref(), Some("f4acccbef9d1724a"));
+        let open = "Magnesium. A lesson is active: call turn once for this learner message, before you reply";
+        assert_eq!(ticket(open), None);
+        assert_eq!(ticket("with ticket \""), None);
     }
 }

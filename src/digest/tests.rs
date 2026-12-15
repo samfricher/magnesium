@@ -111,22 +111,6 @@ fn sessions_lines_it_cannot_read_are_reported_not_treated_as_no_plan() {
 }
 
 #[test]
-fn goals_match_a_target_by_slug_or_title() {
-    assert!(names_target("Midterm 1 practice papers", "midterm-1", None));
-    assert!(names_target("Study for ch6-7", "ch6-7", None));
-    assert!(names_target(
-        "BIO final review",
-        "final",
-        Some("Final exam")
-    ));
-    assert!(!names_target(
-        "Week 4: enzyme kinetics",
-        "midterm-1",
-        Some("Midterm 1")
-    ));
-}
-
-#[test]
 fn long_text_is_clipped_on_a_character_boundary() {
     let long = "é".repeat(MAX_TEXT_CHARS + 5);
     let clipped = clip(&long);

@@ -610,8 +610,7 @@ pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, St
     if result["ok"] == true
         && let Ok(Some(workspace)) = Workspace::discover(cwd)
     {
-        let _ =
-            crate::record::store::record_compute_call(&workspace, crate::learner::store::now_ms());
+        let _ = crate::record::store::record_compute_call(&workspace, crate::study_day::now_ms());
     }
     Ok(result)
 }

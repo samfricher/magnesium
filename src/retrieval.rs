@@ -1099,8 +1099,7 @@ mod learner_workspace_boundary_tests {
     use super::*;
     #[test]
     fn nested_initialized_workspace_is_not_parent_source_material() {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("source-scope").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("source-scope").unwrap());
         fs::create_dir_all(root.join("course").join(crate::workspace::CONTROL_DIR)).unwrap();
         fs::write(root.join("course/private.md"), "another learner workspace").unwrap();
         fs::write(root.join("shared.md"), "parent material").unwrap();

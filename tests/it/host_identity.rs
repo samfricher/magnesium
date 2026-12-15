@@ -19,16 +19,16 @@ fn ordinary_work_is_neutral_then_each_conversation_captures_its_own_turns() {
                 Some(&format!("{thread}-ordinary")),
                 "private coding work"
             ))
-            .contains("native_capture.ticket=")
+            .contains("with ticket \"")
         );
     }
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
     for thread in ["thread-a", "thread-b"] {
         start(&e, "claude", thread);
         let turn = format!("{thread}-turn");
         let text = format!("{thread} original work");
         let first = context(&prompt(&e, "claude", thread, Some(&turn), &text));
-        assert!(first.contains("current event e-"), "{first}");
+        assert!(first.contains("call turn once"), "{first}");
         assert_eq!(
             context(&prompt(&e, "claude", thread, Some(&turn), &text)),
             first
@@ -37,11 +37,13 @@ fn ordinary_work_is_neutral_then_each_conversation_captures_its_own_turns() {
     let conn = Connection::open(
         e.workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap();
     let mut query = conn
-        .prepare("SELECT host_kind,text,origin FROM learning_events ORDER BY text")
+        .prepare(
+            "SELECT host_kind,text,origin FROM messages WHERE text LIKE 'thread-%' ORDER BY text",
+        )
         .unwrap();
     let events: Vec<(String, String, String)> = query
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -72,9 +74,9 @@ fn a_prompt_without_a_prompt_id_allocates_distinct_events() {
     start(&e, "claude", "thread");
     for _ in 0..2 {
         let out = prompt(&e, "claude", "thread", None, "identical text");
-        assert!(context(&out).contains("current event e-"));
+        assert!(context(&out).contains("call turn once"));
     }
-    assert_eq!(count(&e, "learning_events"), 2);
+    assert_eq!(count(&e, "messages"), 3);
 }
 
 #[test]
@@ -90,7 +92,7 @@ fn a_hook_that_names_no_host_or_another_host_captures_nothing() {
         assert!(out.status.success());
         assert!(out.stdout.is_empty());
     }
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 1);
     let info = e.command().args(["info", "--json"]).output().unwrap();
     assert!(!String::from_utf8_lossy(&info.stdout).contains("PRIVATE_UNACCEPTED"));
 }
@@ -113,13 +115,13 @@ fn finalized_tutor_delivery_is_observed_separately_and_never_learner_work() {
     let conn = Connection::open(
         e.workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap();
-    assert_eq!(count(&e, "learning_events"), 2);
+    assert_eq!(count(&e, "messages"), 3);
     let tutor: (String, String, String) = conn
         .query_row(
-            "SELECT speaker,origin,kind FROM learning_events WHERE speaker='tutor'",
+            "SELECT speaker,origin,kind FROM messages WHERE speaker='tutor'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -128,7 +130,7 @@ fn finalized_tutor_delivery_is_observed_separately_and_never_learner_work() {
         tutor,
         ("tutor".into(), "host_observed".into(), "delivery".into())
     );
-    assert_eq!(count(&e, "observations"), 0);
+    assert_eq!(count(&e, "turns"), 0);
 }
 
 #[test]
@@ -147,9 +149,9 @@ fn explicit_bound_root_cannot_follow_a_different_workspace() {
     );
     let mut mcp = McpClient::spawn_bound(&e, &other, Some(&e.workspace), true);
     mcp.initialize();
-    let refused=mcp.request(2,"tools/call",json!({"name":"learning_step","arguments":{"schema":"learner-model/v2","action":"update","request_id":"wrong","session":{"operation":"start","client_ref":"s","goal":"No cross-workspace write"}}}));
+    let refused=mcp.request(2,"tools/call",json!({"name":"turn","arguments":{"message":"talk","learner_text":"No cross-workspace write"}}));
     assert_eq!(refused["result"]["isError"], true, "{refused}");
-    assert_eq!(count(&e, "learning_sessions"), 0);
+    assert_eq!(count(&e, "turns") + count(&e, "messages"), 0);
     mcp.close_cleanly();
 }
 
@@ -176,7 +178,7 @@ fn claude_code_wire_traffic_binds_the_lesson_and_captures_both_sides_of_a_turn()
     let started = mcp.request(
         2,
         "tools/call",
-        json!({"_meta": meta, "name": "learning_step", "arguments": {"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"Learn coefficient roles"}}}),
+        json!({"_meta": meta, "name": "turn", "arguments": {"message":"talk","learner_text":"Learn coefficient roles"}}),
     );
     assert_ne!(started["result"]["isError"], true, "{started}");
     mcp.close_cleanly();
@@ -192,7 +194,7 @@ fn claude_code_wire_traffic_binds_the_lesson_and_captures_both_sides_of_a_turn()
     prompt["hook_event_name"] = json!("UserPromptSubmit");
     prompt["prompt"] = json!("b is the fixed coefficient");
     let out = run_hook_with_host_flag(&e, &e.workspace, "user-prompt-submit", prompt, "claude");
-    assert!(context(&out).contains("current event e-"), "{out:?}");
+    assert!(context(&out).contains("call turn once"), "{out:?}");
     let mut stop = turn;
     stop["hook_event_name"] = json!("Stop");
     stop["stop_hook_active"] = json!(false);
@@ -203,11 +205,11 @@ fn claude_code_wire_traffic_binds_the_lesson_and_captures_both_sides_of_a_turn()
     let conn = Connection::open(
         e.workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap();
     let events: Vec<(String, String, String)> = conn
-        .prepare("SELECT host_kind,speaker,origin FROM learning_events ORDER BY event_no")
+        .prepare("SELECT host_kind,speaker,origin FROM messages ORDER BY message_no")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .unwrap()
@@ -216,6 +218,7 @@ fn claude_code_wire_traffic_binds_the_lesson_and_captures_both_sides_of_a_turn()
     assert_eq!(
         events,
         [
+            ("claude".into(), "learner".into(), "model_reported".into()),
             ("claude".into(), "learner".into(), "host_observed".into()),
             ("claude".into(), "tutor".into(), "host_observed".into()),
         ]
@@ -233,20 +236,20 @@ fn claude_launched_server_binds_claude_identity_and_refuses_a_cleared_conversati
     });
     let mut mcp = McpClient::spawn_claude(&e, &[("CLAUDE_CODE_SESSION_ID", "conv")]);
     mcp.request(1, "server/discover", json!({"_meta": meta}));
-    let start = json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"Coefficients"}});
+    let start = json!({"message":"talk","learner_text":"Coefficients"});
     let started = mcp.request(
         2,
         "tools/call",
-        json!({"_meta": meta, "name": "learning_step", "arguments": start}),
+        json!({"_meta": meta, "name": "turn", "arguments": start}),
     );
     assert_ne!(started["result"]["isError"], true, "{started}");
     let kind: String = Connection::open(
         e.workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap()
-    .query_row("SELECT host_kind FROM host_bindings", [], |r| r.get(0))
+    .query_row("SELECT host_kind FROM messages", [], |r| r.get(0))
     .unwrap();
     assert_eq!(kind, "claude");
 
@@ -261,11 +264,11 @@ fn claude_launched_server_binds_claude_identity_and_refuses_a_cleared_conversati
     };
     hook("session-end", "SessionEnd", "conv", "reason", "clear");
     hook("session-start", "SessionStart", "conv-2", "source", "clear");
-    let status = json!({"schema":"learner-model/v2","action":"status"});
+    let status = json!({"action":"query","sql":"SELECT 1"});
     let refused = mcp.request(
         3,
         "tools/call",
-        json!({"_meta": meta, "name": "context", "arguments": status}),
+        json!({"_meta": meta, "name": "record", "arguments": status}),
     );
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(
@@ -277,7 +280,7 @@ fn claude_launched_server_binds_claude_identity_and_refuses_a_cleared_conversati
     let allowed = mcp.request(
         4,
         "tools/call",
-        json!({"_meta": meta, "name": "context", "arguments": status}),
+        json!({"_meta": meta, "name": "record", "arguments": status}),
     );
     assert_ne!(allowed["result"]["isError"], true, "{allowed}");
     mcp.close_cleanly();
@@ -309,7 +312,7 @@ fn a_server_launched_for_another_host_says_it_is_not_supported() {
             && message.contains("Magnesium supports only Claude Code"),
         "{message}"
     );
-    assert_eq!(count(&e, "host_bindings"), 0);
+    assert_eq!(count(&e, "threads"), 0);
 }
 
 #[test]
@@ -333,26 +336,20 @@ fn claude_desktop_paste_markup_neither_blocks_native_capture_nor_reaches_storage
     };
     let start = |conv: &str, prompt: &str, echo: &str| {
         let notice = hook(conv, "p-1", prompt);
-        let ticket = notice
-            .split_once("native_capture.ticket=")
-            .expect("inactive conversation offers native proof")
-            .1
-            .split(';')
-            .next()
-            .unwrap();
+        let ticket = ticket(&notice);
         let mut mcp = McpClient::spawn_claude(&e, &[("CLAUDE_CODE_SESSION_ID", conv)]);
         mcp.request(1, "server/discover", json!({"_meta": meta}));
-        let start = json!({"schema":"learner-model/v2","action":"update","request_id":format!("start-{conv}"),"native_capture":{"ticket":ticket,"text":echo},"session":{"operation":"start","client_ref":"s","goal":"Normal equations"}});
+        let start = json!({"message":"talk","ticket":ticket,"learner_text":echo});
         let started = mcp.request(
             2,
             "tools/call",
-            json!({"_meta": meta, "name": "learning_step", "arguments": start}),
+            json!({"_meta": meta, "name": "turn", "arguments": start}),
         );
         mcp.close_cleanly();
         let receipt: serde_json::Value =
             serde_json::from_str(started["result"]["content"][0]["text"].as_str().unwrap())
                 .unwrap_or_else(|_| panic!("{started}"));
-        assert!(receipt.get("error").is_none(), "{receipt}");
+        assert!(receipt["turn"].is_string(), "{receipt}");
     };
     let wrap = |id: &str, inner: &str| {
         format!("\n\n<pasted_content id=\"{id}\">\n{inner}\n</pasted_content id=\"{id}\">\n")
@@ -368,18 +365,16 @@ fn claude_desktop_paste_markup_neither_blocks_native_capture_nor_reaches_storage
             "p-2",
             "Also\n\n<pasted_content id=\"9bc0\">\nX = 1\n</pasted_content id=\"9bc0\">\n\nwhy?"
         )
-        .contains("current event e-")
+        .contains("call turn once")
     );
     let conn = Connection::open(
         e.workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap();
     let events: Vec<(String, String)> = conn
-        .prepare(
-            "SELECT origin,text FROM learning_events WHERE speaker='learner' ORDER BY event_no",
-        )
+        .prepare("SELECT origin,text FROM messages WHERE speaker='learner' ORDER BY message_no")
         .unwrap()
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap()

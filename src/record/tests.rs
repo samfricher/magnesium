@@ -334,6 +334,46 @@ fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Commit
 }
 
 #[test]
+fn a_turn_the_disk_has_no_room_for_leaves_no_part_of_itself_and_can_be_sent_again() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    let rows = |conn: &Connection| -> Vec<i64> {
+        ["turns", "answers", "answer_items", "notes", "tasks"]
+            .iter()
+            .map(|table| {
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let before = rows(&conn);
+    let room = |conn: &Connection, pages: i64| {
+        conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    let items = |n: std::ops::Range<u32>| {
+        n.map(|i| json!({"item": format!("item-{i}"), "mark": "wrong", "note": "x".repeat(150)}))
+            .collect::<Vec<_>>()
+    };
+    let answer = json!({"message": "answer", "answers": [
+        {"items": items(0..12), "help": "none", "source": "closed"}]});
+    room(&conn, pages);
+    let refused = sent(&mut conn, 2, answer.clone(), noon() + 5 * MINUTE)
+        .err()
+        .unwrap();
+    assert!(refused.contains("full"), "{refused}");
+    assert_eq!(rows(&conn), before);
+    room(&conn, pages + 1000);
+    sent(&mut conn, 2, answer, noon() + 5 * MINUTE).unwrap();
+    assert_eq!(rows(&conn)[2], before[2] + 12);
+}
+
+#[test]
 fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
     let mut conn = store::in_memory().unwrap();
     let answered = say(&mut conn, 1, fresh("mean"), noon());
@@ -512,7 +552,7 @@ impl Drop for Folder {
 
 #[test]
 fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("keys-test").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("keys-test").unwrap());
     std::fs::create_dir_all(root.join(".magnesium")).unwrap();
     let _folder = Folder(root.clone());
     let workspace = crate::workspace::Workspace::discover(&root)
@@ -1969,7 +2009,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2482,7 +2522,7 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
         .unwrap();
     assert_eq!(
         (version.as_str(), corrections, opinion.as_str()),
-        ("8", 1, "the sign")
+        ("9", 1, "the sign")
     );
     for item in ["latched", "fixed"] {
         assert_eq!(
@@ -3314,7 +3354,7 @@ fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_on
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), empty), ("8", 0));
+    assert_eq!((version.as_str(), empty), ("9", 0));
     conn.execute_batch(
         "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
          INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",

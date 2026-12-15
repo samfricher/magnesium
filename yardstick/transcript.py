@@ -8,7 +8,8 @@ from pathlib import Path
 from common import local_day, mentions, spread
 
 PREFIX = "mcp__plugin_magnesium_magnesium__"
-RECORD = PREFIX + "learning_step"
+RECORD = PREFIX + "turn"
+EARLIER_RECORD = PREFIX + "learning_step"
 REPLY = PREFIX + "reply"
 
 ASKS_EXPLANATION = re.compile(
@@ -26,11 +27,13 @@ def default_runtime(tool: str) -> bool:
 
 
 def default_record(tool: str) -> bool:
-    return tool == RECORD
+    return tool in (RECORD, EARLIER_RECORD)
 
 
 def default_marked(tool: str, tool_input: dict) -> bool:
-    return tool == RECORD and any(o.get("attempt") or o.get("attempts") for o in tool_input.get("observations") or [])
+    if tool == RECORD:
+        return bool(tool_input.get("answers"))
+    return tool == EARLIER_RECORD and any(o.get("attempt") or o.get("attempts") for o in tool_input.get("observations") or [])
 
 
 def default_tutor(tool: str, tool_input: dict) -> str | None:
@@ -220,7 +223,6 @@ def real_use_counts(path: Path, sections: list[dict] | None = None, tutor=defaul
     }
 
 
-DUE = re.compile(r"Sitting quick checks: due (\d+), posed (\d+)")
 TURN_DUE = re.compile(r"Checks due: ([^.]*)\.")
 LIST_DUE = re.compile(r"Ask-again list: \d+ items, (\d+) due")
 
@@ -233,9 +235,6 @@ def stated_checks(path: Path) -> dict:
             attachment = record.get("attachment") or {}
             if attachment.get("type") == "hook_additional_context":
                 for text in attachment.get("content") or []:
-                    found = DUE.search(str(text))
-                    if found and hook_due is None:
-                        hook_due = int(found.group(1))
                     stated = TURN_DUE.search(str(text))
                     if stated and hook_due is None:
                         hook_due = sum(int(x) for x in re.findall(r"(\d+) (?:to ask|inside|waiting)", stated.group(1)))
@@ -246,6 +245,6 @@ def stated_checks(path: Path) -> dict:
                     if isinstance(block, dict) and block.get("type") == "tool_result":
                         body = result_text(block.get("content"))
                         listed = LIST_DUE.search(body)
-                        if '"sitting_opener"' in body or (listed and int(listed.group(1)) > 0):
+                        if listed and int(listed.group(1)) > 0:
                             opener = True
     return {"hook_due": hook_due, "opener_delivered": opener}

@@ -184,69 +184,6 @@ fn magnesium_closing_changes_nothing_in_a_store_from_before_the_end_table() {
     );
 }
 
-fn older_prompt(e: &TestEnvironment, prompt_id: &str, text: &str) -> String {
-    let input = json!({"session_id":"conv","cwd":e.workspace,"hook_event_name":"UserPromptSubmit","prompt_id":prompt_id,"prompt":text});
-    let notice = v2::context(&run_hook_with_host_flag(
-        e,
-        &e.workspace,
-        "user-prompt-submit",
-        input,
-        "claude",
-    ));
-    notice
-        .split_once("current event ")
-        .map(|(_, rest)| rest.split(['.', ' ']).next().unwrap_or_default().to_owned())
-        .unwrap_or_default()
-}
-
-fn older_stop(e: &TestEnvironment, prompt_id: &str) -> Value {
-    let input = json!({"session_id":"conv","cwd":e.workspace,"hook_event_name":"Stop","prompt_id":prompt_id,"stop_hook_active":false,"last_assistant_message":"Good place to stop."});
-    let output = run_hook_with_host_flag(e, &e.workspace, "stop", input, "claude");
-    assert!(output.status.success(), "{output:?}");
-    serde_json::from_slice(&output.stdout).unwrap()
-}
-
-#[test]
-fn a_conversation_that_records_the_older_way_ends_its_sitting_and_is_shown_only_what_the_record_holds()
- {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    older_prompt(&e, "p-1", "teach me the quadratic formula");
-    v2::start(&e, "claude", "conv");
-    let event = older_prompt(&e, "p-2", "x is 2 or 5");
-    let marked = v2::tool(
-        &e,
-        "claude",
-        "conv",
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":"right",
-            "observations":[{"client_ref":"work","kind":"learner_work","description":"An answer.",
-                "events":[{"event_id":event,"role":"learner_response"}],
-                "attempt":{"label":RIGHT,"question":"Solve x² − 7x + 10 = 0","first_try":"right","help":"none","cold":true}}],
-            "event_dispositions":[{"event_id":event,"outcome":"processed"}]}),
-    );
-    assert_eq!(marked["update_status"], "committed", "{marked}");
-    assert!(
-        closing_json(&e)["closing"].is_null(),
-        "an answer kept the older way is no pass"
-    );
-    older_prompt(&e, "p-3", "that's enough for today");
-    let ended = v2::tool(
-        &e,
-        "claude",
-        "conv",
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"end_sitting"}),
-    );
-    assert_eq!(ended["sitting_ended"], true, "{ended}");
-    assert_eq!(ended["closing_shown"], false, "{ended}");
-    let note = ended["note"].as_str().unwrap();
-    assert!(note.contains("Magnesium shows nothing"), "{note}");
-    assert!(note.contains("Set no task"), "{note}");
-    assert_eq!(older_stop(&e, "p-3"), json!({}));
-    assert!(closing_json(&e)["sitting"]["ended_ms"].is_number());
-}
-
 #[test]
 fn a_cleared_conversation_cannot_end_the_sitting() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
@@ -267,7 +204,7 @@ fn a_cleared_conversation_cannot_end_the_sitting() {
     let refused = mcp.request(
         2,
         "tools/call",
-        json!({"_meta": meta, "name": "learning_step", "arguments": {"schema":"learner-model/v2","action":"end_sitting"}}),
+        json!({"_meta": meta, "name": "turn", "arguments": {"message":"talk","learner_text":"stop here","end_sitting":true}}),
     );
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(

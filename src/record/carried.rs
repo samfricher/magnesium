@@ -1,10 +1,9 @@
 use rusqlite::{Connection, OptionalExtension};
 
 use super::facts::{phrase, rows, when};
-use super::search::{self, Spoken};
+use super::log::{self, Spoken};
 use super::turn::PART_MARKS;
 use crate::course_map::RecordView;
-use crate::workspace::Workspace;
 
 pub(super) const ROOM: usize = 8800;
 const SETTING: usize = 4000;
@@ -278,7 +277,6 @@ fn ended_since(conn: &Connection, thread: &str) -> bool {
 }
 
 pub(super) fn text(
-    workspace: &Workspace,
     conn: &Connection,
     view: Option<&RecordView>,
     thread: &str,
@@ -286,7 +284,7 @@ pub(super) fn text(
 ) -> String {
     let mut lines = vec![GOES_ON.to_owned()];
     let said = |threads: &[&str], from: Option<&str>| {
-        let mut spoken = search::spoken(workspace, threads, from);
+        let mut spoken = log::spoken(conn, threads, from);
         if spoken.last().is_some_and(|last| !last.tutor) {
             spoken.pop();
         }
@@ -325,7 +323,7 @@ pub(super) fn text(
             let setting = task
                 .set_by
                 .as_deref()
-                .and_then(|event| search::event_text(workspace, event))
+                .and_then(|event| log::text(conn, event))
                 .or_else(|| {
                     conn.query_row(
                         "SELECT text FROM task_words WHERE task_no = ?1",

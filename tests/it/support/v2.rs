@@ -77,14 +77,15 @@ pub fn tool(
     }
     value
 }
-pub fn start(environment: &TestEnvironment, host: &str, thread: &str) -> Value {
-    tool(
+pub fn start(environment: &TestEnvironment, host: &str, thread: &str) {
+    let notice = context(&prompt(
         environment,
         host,
         thread,
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":format!("start-{host}-{thread}"),"session":{"operation":"start","client_ref":"session","goal":"Learn coefficient roles"}}),
-    )
+        Some("start"),
+        "/magnesium:learn coefficient roles",
+    ));
+    assert!(notice.contains("call turn once"), "{notice}");
 }
 pub fn prompt(
     environment: &TestEnvironment,
@@ -105,16 +106,51 @@ pub fn prompt(
         host,
     )
 }
-pub fn count(environment: &TestEnvironment, table: &str) -> i64 {
+pub fn record(environment: &TestEnvironment) -> Connection {
     Connection::open(
         environment
             .workspace
             .join(super::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     )
     .unwrap()
-    .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-    .unwrap()
+}
+pub fn count(environment: &TestEnvironment, table: &str) -> i64 {
+    record(environment)
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+pub fn rows(environment: &TestEnvironment, sql: &str) -> Vec<Vec<String>> {
+    let conn = record(environment);
+    let mut statement = conn.prepare(sql).unwrap();
+    let width = statement.column_count();
+    statement
+        .query_map([], |r| {
+            (0..width)
+                .map(|at| {
+                    Ok(match r.get_ref(at)? {
+                        rusqlite::types::ValueRef::Null => "null".to_owned(),
+                        rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                        rusqlite::types::ValueRef::Real(x) => x.to_string(),
+                        rusqlite::types::ValueRef::Text(t) => {
+                            String::from_utf8_lossy(t).into_owned()
+                        }
+                        rusqlite::types::ValueRef::Blob(b) => format!("{b:?}"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+pub fn ticket(notice: &str) -> String {
+    notice
+        .split_once("ticket \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .unwrap_or_else(|| panic!("no ticket in {notice}"))
+        .0
+        .to_owned()
 }
 pub fn context(output: &Output) -> String {
     assert!(output.status.success(), "{output:?}");

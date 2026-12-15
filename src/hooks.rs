@@ -11,7 +11,7 @@ use crate::workspace::Workspace;
 
 const MAX_HOOK_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 
-pub(crate) const RETIRED_EVENTS: [&str; 2] = ["pre-compact", "post-compact"];
+pub(crate) const RETIRED_EVENTS: [&str; 3] = ["pre-compact", "post-compact", "post-tool-use"];
 
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
@@ -21,7 +21,6 @@ enum HookEvent {
     UserPromptSubmit,
     Stop,
     SessionEnd,
-    PostToolUse,
 }
 
 impl HookEvent {
@@ -31,7 +30,6 @@ impl HookEvent {
             "user-prompt-submit" => Some(Self::UserPromptSubmit),
             "stop" => Some(Self::Stop),
             "session-end" => Some(Self::SessionEnd),
-            "post-tool-use" => Some(Self::PostToolUse),
             _ => None,
         }
     }
@@ -42,7 +40,6 @@ impl HookEvent {
             Self::UserPromptSubmit => "UserPromptSubmit",
             Self::Stop => "Stop",
             Self::SessionEnd => "SessionEnd",
-            Self::PostToolUse => "PostToolUse",
         }
     }
 }
@@ -61,8 +58,6 @@ struct HookInput {
     reason: Option<String>,
     stop_hook_active: Option<bool>,
     last_assistant_message: Option<String>,
-    tool_name: Option<String>,
-    tool_response: Option<Value>,
 }
 
 fn host_kind(flag: Option<&str>) -> Result<HostKind, String> {
@@ -209,11 +204,6 @@ fn validate_input(event: HookEvent, input: &HookInput) -> Result<(), String> {
             input.reason.as_deref(),
             &["other", "clear", "resume"],
         ),
-        HookEvent::PostToolUse => input
-            .tool_name
-            .as_deref()
-            .map(|_| ())
-            .ok_or_else(|| "PostToolUse is missing tool_name".to_owned()),
     }
 }
 
@@ -286,13 +276,6 @@ fn handle(
         }
         adapter::host::turn_on(workspace, &host.stored_session_id())?;
     }
-    if let HookEvent::PostToolUse = event {
-        let receipt = (is_learning_step(input.tool_name.as_deref())
-            && committed(input.tool_response.as_ref()))
-        .then(|| crate::pass_receipts::for_hook(workspace, input.tool_response.as_ref()))
-        .flatten();
-        return Ok(receipt.map(|message| json!({"systemMessage": message})));
-    }
     match event {
         HookEvent::SessionStart => {
             let context = adapter::host_session_start(&input.cwd, host)?;
@@ -339,33 +322,8 @@ fn handle(
                 |lines| json!({"systemMessage": lines}),
             )))
         }
-        HookEvent::SessionEnd | HookEvent::PostToolUse => Ok(None),
+        HookEvent::SessionEnd => Ok(None),
     }
-}
-
-fn is_learning_step(tool: Option<&str>) -> bool {
-    tool.is_some_and(|tool| {
-        tool.starts_with("mcp__") && tool.contains("magnesium") && tool.ends_with("__learning_step")
-    })
-}
-
-fn committed(response: Option<&Value>) -> bool {
-    fn walk(value: &Value, depth: u8) -> bool {
-        if depth > 6 {
-            return false;
-        }
-        match value {
-            Value::Object(fields) => {
-                fields.get("update_status").and_then(Value::as_str) == Some("committed")
-                    || fields.values().any(|field| walk(field, depth + 1))
-            }
-            Value::Array(items) => items.iter().any(|item| walk(item, depth + 1)),
-            Value::String(text) => serde_json::from_str::<Value>(text)
-                .is_ok_and(|parsed| !parsed.is_string() && walk(&parsed, depth + 1)),
-            _ => false,
-        }
-    }
-    response.is_some_and(|response| walk(response, 0))
 }
 
 fn additional_context(event: HookEvent, context: String) -> Value {
@@ -391,46 +349,7 @@ fn record_if_active(workspace: Option<&Workspace>, event: HookEvent, failure: Ho
 mod tests {
     use std::io::Cursor;
 
-    use super::{
-        MAX_HOOK_INPUT_BYTES, committed, is_learning_step, read_bounded_input,
-        validate_turn_identifier,
-    };
-
-    #[test]
-    fn only_a_committed_update_counts_as_saved() {
-        let text = |value: serde_json::Value| serde_json::json!([{"type": "text", "text": value.to_string()}]);
-        assert!(committed(Some(&text(
-            serde_json::json!({"update_status": "committed", "references": {}})
-        ))));
-        assert!(committed(Some(
-            &serde_json::json!({"content": text(serde_json::json!({"update_status": "committed"}))})
-        )));
-        let refused = text(
-            serde_json::json!({"error": {"code": "unknown_reference", "message": "obs-1"}, "schema": "learner-model/v2"}),
-        );
-        assert!(!committed(Some(&refused)));
-        assert!(!committed(Some(&serde_json::json!(
-            "Magnesium could not invoke learning_step: invalid_variant"
-        ))));
-        assert!(!committed(None));
-    }
-
-    #[test]
-    fn only_magnesiums_learning_step_gets_a_receipt() {
-        assert!(is_learning_step(Some(
-            "mcp__plugin_magnesium_magnesium__learning_step"
-        )));
-        for other in [
-            "mcp__other__learning_step",
-            "mcp__plugin_magnesium_magnesium__reply",
-            "Write",
-            "learning_step",
-            "mcp__plugin_magnesium_magnesium__context",
-        ] {
-            assert!(!is_learning_step(Some(other)), "{other}");
-        }
-        assert!(!is_learning_step(None));
-    }
+    use super::{MAX_HOOK_INPUT_BYTES, read_bounded_input, validate_turn_identifier};
 
     #[test]
     fn hook_input_accepts_exact_limit_and_rejects_one_byte_over() {

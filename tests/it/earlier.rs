@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, old_store, v2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -6,43 +6,6 @@ const THREAD: &str = "map";
 
 fn map(e: &TestEnvironment, request: Value) -> Value {
     v2::tool(e, "claude", THREAD, "course_map", request)
-}
-
-fn answered_before(
-    e: &TestEnvironment,
-    id: &str,
-    label: &str,
-    question: &str,
-    first_try: &str,
-    cold: bool,
-) {
-    let input = json!({"session_id": "old", "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt_id": id, "prompt": "my answer"});
-    let notice = v2::context(&crate::support::run_hook_with_host_flag(
-        e,
-        &e.workspace,
-        "user-prompt-submit",
-        input,
-        "claude",
-    ));
-    let event = notice
-        .split_once("current event ")
-        .unwrap()
-        .1
-        .split(['.', ' '])
-        .next()
-        .unwrap()
-        .to_owned();
-    let stepped = v2::tool(
-        e,
-        "claude",
-        "old",
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": id,
-               "observations": [{"client_ref": "work", "kind": "learner_work", "description": "Answered.",
-                                 "events": [{"event_id": event, "role": "learner_response"}],
-                                 "attempt": {"label": label, "question": question, "first_try": first_try, "help": "none", "cold": cold}}]}),
-    );
-    assert_eq!(stepped["update_status"], "committed", "{stepped}");
 }
 
 fn said(e: &TestEnvironment, id: &str, text: &str) {
@@ -86,8 +49,7 @@ fn item<'a>(view: &'a Value, id: &str) -> &'a Value {
 fn folder_with_earlier_answers_and_a_map() -> TestEnvironment {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", "old");
-    answered_before(
+    old_store::answer(
         &e,
         "o1",
         "sem",
@@ -95,7 +57,7 @@ fn folder_with_earlier_answers_and_a_map() -> TestEnvironment {
         "right",
         true,
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o2",
         "sem",
@@ -103,7 +65,7 @@ fn folder_with_earlier_answers_and_a_map() -> TestEnvironment {
         "wrong",
         false,
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o3",
         "pval",
@@ -111,7 +73,7 @@ fn folder_with_earlier_answers_and_a_map() -> TestEnvironment {
         "wrong",
         true,
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o4",
         "bayes",
@@ -573,8 +535,7 @@ fn a_planning_run_is_told_of_earlier_answers_before_there_is_a_map_and_at_each_w
  {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", "old");
-    answered_before(
+    old_store::answer(
         &e,
         "o1",
         "pval",
@@ -628,7 +589,6 @@ fn a_planning_run_is_told_of_earlier_answers_before_there_is_a_map_and_at_each_w
 fn folder_with_earlier_answers() -> TestEnvironment {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", "old");
     for (id, label, question, first_try, cold) in [
         (
             "o1",
@@ -659,30 +619,17 @@ fn folder_with_earlier_answers() -> TestEnvironment {
             true,
         ),
     ] {
-        answered_before(&e, id, label, question, first_try, cold);
+        old_store::answer(&e, id, label, question, first_try, cold);
     }
     e
 }
 
-fn older_store(e: &TestEnvironment) -> std::path::PathBuf {
-    e.workspace.join(".magnesium/state.sqlite")
-}
-
-fn older_bytes(e: &TestEnvironment) -> Vec<Option<Vec<u8>>> {
-    ["", "-wal", "-journal"]
-        .iter()
-        .map(|suffix| {
-            let mut name = older_store(e).into_os_string();
-            name.push(suffix);
-            std::fs::read(name).ok()
-        })
-        .collect()
-}
-
 fn older_ids(e: &TestEnvironment) -> Vec<String> {
-    let older =
-        Connection::open_with_flags(older_store(e), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .unwrap();
+    let older = Connection::open_with_flags(
+        old_store::path(e),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
     let mut statement = older
         .prepare("SELECT attempt_id FROM attempts ORDER BY answered_at_ms, attempt_no")
         .unwrap();
@@ -695,20 +642,7 @@ fn older_ids(e: &TestEnvironment) -> Vec<String> {
 
 fn copied(e: &TestEnvironment) -> Vec<(String, String, i64)> {
     let path = e.workspace.join(".magnesium/record.sqlite");
-    if !path.exists() {
-        return Vec::new();
-    }
     let record = Connection::open(path).unwrap();
-    let held: bool = record
-        .query_row(
-            "SELECT count(*) = 1 FROM sqlite_master WHERE name = 'earlier_answers'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    if !held {
-        return Vec::new();
-    }
     let mut statement = record
         .prepare("SELECT answer, mark, imported_ms FROM earlier_answers ORDER BY rowid")
         .unwrap();
@@ -738,16 +672,16 @@ fn schedule(e: &TestEnvironment, as_of: &str, target: Option<&str>) -> Value {
 }
 
 #[test]
-fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is_left_byte_for_byte()
+fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is_set_aside_byte_for_byte()
  {
     let e = folder_with_earlier_answers();
     let ids = older_ids(&e);
     assert_eq!(ids.len(), 4);
     assert!(
         copied(&e).is_empty(),
-        "nothing is copied until something reads"
+        "nothing is copied until something opens the record"
     );
-    let before = older_bytes(&e);
+    let before = std::fs::read(old_store::path(&e)).unwrap();
 
     assert_eq!(attempts(&e).len(), 4);
     let first = copied(&e);
@@ -760,11 +694,10 @@ fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is
         first.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(),
         ["right", "wrong", "wrong", "right"]
     );
-    assert_eq!(
-        older_bytes(&e),
-        before,
-        "copying reads the older store and writes nothing to it"
-    );
+    assert!(!old_store::path(&e).exists());
+    let kept = old_store::kept(&e);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), before);
 
     assert_eq!(attempts(&e).len(), 4);
     map(
@@ -789,11 +722,8 @@ fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is
         "a second read copies nothing and changes no copy"
     );
     assert_eq!(record_count(&e, "earlier_corrections"), 0);
-    assert_eq!(
-        older_ids(&e),
-        ids,
-        "the older store still holds every answer"
-    );
+    assert_eq!(record_count(&e, "earlier_stores"), 1);
+    assert_eq!(old_store::kept(&e), kept);
     let data: Value =
         serde_json::from_slice(&std::fs::read(destination.join("learner.json")).unwrap()).unwrap();
     assert_eq!(
@@ -801,28 +731,29 @@ fn earlier_answers_are_copied_once_under_the_ids_they_had_and_the_older_store_is
         4,
         "an export holds each earlier answer once"
     );
+    let said: Vec<&str> = data["record"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["event_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["e-o1", "e-o2", "e-o3", "e-o4"]);
 }
 
 #[test]
-fn an_answer_kept_the_older_way_afterwards_is_copied_by_the_next_read_and_a_change_to_one_is_added_beside_it()
- {
+fn a_store_an_older_build_made_afterwards_adds_its_answers_and_its_corrections_beside_the_first() {
     let e = folder_with_earlier_answers();
     attempts(&e);
     let first = copied(&e);
     assert_eq!(first.len(), 4);
 
-    answered_before(
+    old_store::answer(
         &e,
         "o5",
         "interval",
         "Give a 95% interval for a mean of 20 with standard error 2.",
         "wrong",
         true,
-    );
-    assert_eq!(
-        copied(&e),
-        first,
-        "the older way writes nothing to the record"
     );
     let rows = attempts(&e);
     assert_eq!(rows.len(), 5, "{rows:?}");
@@ -832,25 +763,27 @@ fn an_answer_kept_the_older_way_afterwards_is_copied_by_the_next_read_and_a_chan
         first[..],
         "the first copies stay as they were written"
     );
-    let late = older_ids(&e)[4].clone();
-    assert_eq!(second[4].0, late);
+    assert_eq!(second[4].0, "o5");
     assert_eq!(second[4].1, "wrong");
 
-    let corrected = v2::tool(
+    let last = v2::rows(
         &e,
-        "claude",
-        "old",
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": "fix",
-               "attempt_corrections": [{"attempt_id": late, "first_try": "right", "reason": "The key was misread; the interval was right."}]}),
+        "SELECT kept_as FROM earlier_stores ORDER BY import_no DESC LIMIT 1",
     );
-    assert_eq!(corrected["update_status"], "committed", "{corrected}");
+    std::fs::copy(
+        e.workspace.join(".magnesium/backups").join(&last[0][0]),
+        old_store::path(&e),
+    )
+    .unwrap();
+    old_store::open(&e)
+        .execute(
+            "UPDATE attempts SET mark = 'right' WHERE attempt_id = 'o5'",
+            [],
+        )
+        .unwrap();
     let rows = attempts(&e);
     assert_eq!(rows.len(), 5, "{rows:?}");
-    let shown = rows
-        .iter()
-        .find(|r| r["attempt_id"] == late.as_str())
-        .unwrap();
+    let shown = rows.iter().find(|r| r["attempt_id"] == "o5").unwrap();
     assert_eq!(
         shown["mark"], "right",
         "the answer is shown as it now stands: {shown}"
@@ -864,38 +797,12 @@ fn an_answer_kept_the_older_way_afterwards_is_copied_by_the_next_read_and_a_chan
         second,
         "the copy first written is never rewritten"
     );
-    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
-    let change: (String, String) = record
-        .query_row("SELECT answer, mark FROM earlier_corrections", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .unwrap();
-    assert_eq!(change, (late, "right".to_owned()));
-    attempts(&e);
     assert_eq!(
-        record_count(&e, "earlier_corrections"),
-        1,
-        "a change is added once"
+        v2::rows(&e, "SELECT answer, mark FROM earlier_corrections"),
+        [["o5", "right"].map(str::to_owned).to_vec()]
     );
-}
-
-#[test]
-fn the_record_refuses_to_change_or_drop_an_earlier_answer() {
-    let e = folder_with_earlier_answers();
-    attempts(&e);
-    let id = older_ids(&e)[0].clone();
-    let corrected = v2::tool(
-        &e,
-        "claude",
-        "old",
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": "fix",
-               "attempt_corrections": [{"attempt_id": id, "first_try": "wrong", "reason": "A sign was dropped."}]}),
-    );
-    assert_eq!(corrected["update_status"], "committed", "{corrected}");
-    attempts(&e);
     let before = copied(&e);
-    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    let record = v2::record(&e);
     for (statement, refusal) in [
         (
             "UPDATE earlier_answers SET mark = 'right'",
@@ -917,7 +824,6 @@ fn the_record_refuses_to_change_or_drop_an_earlier_answer() {
         let refused = record.execute(statement, []).unwrap_err().to_string();
         assert!(refused.contains(refusal), "{statement}: {refused}");
     }
-    drop(record);
     assert_eq!(copied(&e), before);
     assert_eq!(record_count(&e, "earlier_corrections"), 1);
 }
@@ -927,8 +833,6 @@ fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says
     let e = folder_with_earlier_answers();
     let as_of = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
 
-    assert_eq!(schedule(&e, &as_of, None), json!({"record": "none"}));
-    assert!(copied(&e).is_empty());
     attempts(&e);
     assert_eq!(copied(&e).len(), 4);
     let empty = schedule(&e, &as_of, None);
@@ -941,7 +845,7 @@ fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says
             &empty["unchecked"]
         ),
         (&json!([]), &json!([]), &json!([]), &json!([]), &Value::Null),
-        "the copy made the record file, as a first lesson does, and its schedule holds nothing: {empty}"
+        "the schedule holds nothing of the earlier answers: {empty}"
     );
 
     crate::support::lessons::map(
@@ -951,8 +855,10 @@ fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says
         &[("se", "Standard error of a mean"), ("pv", "P-values")],
     );
     crate::support::lessons::study(&e, 1, &[("task.se", "right")]);
-    answered_before(&e, "o5", "task.pv", "P-values", "right", true);
-    answered_before(
+    let before = (schedule(&e, &as_of, None), schedule(&e, &as_of, Some("m")));
+    assert_eq!(copied(&e).len(), 4);
+    old_store::answer(&e, "o5", "task.pv", "P-values", "right", true);
+    old_store::answer(
         &e,
         "o6",
         "task.se",
@@ -960,12 +866,6 @@ fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says
         "wrong",
         true,
     );
-    assert_eq!(
-        copied(&e).len(),
-        4,
-        "the two late answers are not copied yet"
-    );
-    let before = (schedule(&e, &as_of, None), schedule(&e, &as_of, Some("m")));
     let marks = (
         record_count(&e, "answers"),
         record_count(&e, "answer_items"),
@@ -1007,7 +907,6 @@ fn copying_earlier_answers_changes_no_mark_no_pass_and_nothing_the_schedule_says
 fn a_placement_written_before_the_answers_were_copied_still_finds_its_answer() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", "old");
     map(
         &e,
         json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
@@ -1015,7 +914,7 @@ fn a_placement_written_before_the_answers_were_copied_still_finds_its_answer() {
                          {"kind": "idea", "title": "P-values", "ref": "pvalue"}],
                "scope": [{"ref": "outline.se", "state": "in"}, {"ref": "outline.pvalue", "state": "in"}]}),
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o1",
         "sem",
@@ -1023,7 +922,7 @@ fn a_placement_written_before_the_answers_were_copied_still_finds_its_answer() {
         "right",
         true,
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o2",
         "pval",
@@ -1031,7 +930,7 @@ fn a_placement_written_before_the_answers_were_copied_still_finds_its_answer() {
         "wrong",
         true,
     );
-    answered_before(
+    old_store::answer(
         &e,
         "o3",
         "bayes",

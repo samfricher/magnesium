@@ -1549,19 +1549,6 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     ))
 }
 
-pub(crate) fn scoped_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
-    let Ok(Some(workspace)) = Workspace::discover(root) else {
-        return Default::default();
-    };
-    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
-        return Default::default();
-    };
-    let Ok(map) = Map::load(&store.conn) else {
-        return Default::default();
-    };
-    map.in_scope(slug).items.into_iter().collect()
-}
-
 pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
     let Ok(Some(workspace)) = Workspace::discover(root) else {
         return Default::default();
@@ -1579,23 +1566,6 @@ pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTre
         .into_iter()
         .filter(|id| map.counted(id) && !tried(id))
         .collect()
-}
-
-pub(crate) fn item_known(workspace_root: &Path, id: &str) -> bool {
-    let Ok(Some(workspace)) = Workspace::discover(workspace_root) else {
-        return false;
-    };
-    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
-        return false;
-    };
-    store
-        .conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)",
-            [id.trim().to_lowercase()],
-            |r| r.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
 }
 
 fn facts_as_of(store: &MapStore, target: Option<&str>, text: &str) -> Result<Value, String> {

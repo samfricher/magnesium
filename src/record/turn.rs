@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::facts;
 use super::store::fail;
 use crate::ids::{ItemId, TurnId};
-use crate::learner::{HostContext, LearnerStore};
+use crate::message::{self, HostContext, NewMessage, Origin, Speaker};
 use crate::study_day::{PassWait, Rollover, pass_wait};
 use crate::workspace::Workspace;
 
@@ -448,7 +448,7 @@ pub(crate) fn thread_key(host: &HostContext) -> String {
 }
 
 fn new_id(prefix: &str) -> Result<String, String> {
-    crate::learner::store::new_id(prefix).map_err(|e| e.to_string())
+    crate::ids::new_id(prefix)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -910,128 +910,66 @@ fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenT
 }
 
 pub(crate) struct Captured {
-    event: Option<String>,
+    event: String,
     others: Vec<String>,
     reported: bool,
 }
 
-fn learner_store(workspace: &Workspace) -> Result<LearnerStore, String> {
-    LearnerStore::open(
-        &workspace.store_path(),
-        &workspace.id().map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())
-}
-
-fn used_events(conn: &Connection, thread: &str) -> Result<BTreeSet<String>, String> {
-    let mut statement = conn
-        .prepare("SELECT learner_event FROM turns WHERE thread = ?1 AND learner_event IS NOT NULL")
-        .map_err(fail)?;
-    let rows = statement
-        .query_map([thread], |r| r.get::<_, String>(0))
-        .map_err(fail)?;
-    rows.collect::<Result<_, _>>().map_err(fail)
-}
-
-fn pending_events(learner: &LearnerStore, host: &HostContext) -> Result<Vec<String>, String> {
-    let mut statement = learner
-        .conn
-        .prepare(
-            "SELECT event_id FROM learning_events
-             WHERE host_kind = ?1 AND host_thread_id = ?2 AND speaker = 'learner'
-               AND kind = 'message' AND processing = 'pending'
-             ORDER BY event_no DESC LIMIT 16",
-        )
-        .map_err(fail)?;
-    let rows = statement
-        .query_map(params![host.host_kind, host.host_thread_id], |r| {
-            r.get::<_, String>(0)
-        })
-        .map_err(fail)?;
-    rows.collect::<Result<_, _>>().map_err(fail)
-}
-
-pub(crate) fn bind(
-    learner: &LearnerStore,
-    host: &HostContext,
-    request_id: &str,
-) -> Result<(), String> {
-    let (_, active) = learner.binding(host).map_err(|e| e.to_string())?;
-    if active {
-        return Ok(());
-    }
-    learner
-        .update_with_native_capture(
-            host,
-            json!({"schema": crate::learner::SCHEMA, "action": "update", "request_id": request_id,
-                   "session": {"operation": "start", "client_ref": "lesson", "goal": "Lesson"}}),
-            None,
-        )
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
 fn capture(
     workspace: &Workspace,
-    learner: &LearnerStore,
+    conn: &Connection,
     host: &HostContext,
-    used: &BTreeSet<String>,
     request: &TurnRequest,
     turn_id: &str,
+    now_ms: i64,
 ) -> Result<Captured, String> {
     let learner_text = request.learner_text.as_deref();
     if let Some(ticket) = request.ticket.as_deref() {
         let text = learner_text.ok_or(
             "turn: a ticket comes with learner_text, the learner's message exactly as written",
         )?;
-        let ids = crate::adapter::start_with_ticket(
-            workspace,
-            host,
-            learner,
-            &format!("open-{turn_id}"),
-            ticket,
-            text,
-        )?;
-        if let Some(event) = ids.into_iter().find(|e| !used.contains(e)) {
+        let event = crate::adapter::start_with_ticket(workspace, conn, host, ticket, text, now_ms)?;
+        let waiting = super::log::waiting(conn, host)?;
+        if waiting.contains(&event) {
             return Ok(Captured {
-                event: Some(event),
+                event,
                 others: vec![],
                 reported: false,
             });
         }
     }
-    let pending = pending_events(learner, host)?
-        .into_iter()
-        .filter(|e| !used.contains(e))
-        .collect::<Vec<_>>();
-    if let Some((first, rest)) = pending.split_first() {
+    let mut waiting = super::log::waiting(conn, host)?.into_iter();
+    if let Some(event) = waiting.next() {
         return Ok(Captured {
-            event: Some(first.clone()),
-            others: rest.to_vec(),
-            reported: false,
+            reported: super::log::reported(conn, &event)?,
+            others: waiting.collect(),
+            event,
         });
     }
     let Some(text) = learner_text.filter(|t| !t.trim().is_empty()) else {
         return Err("turn: no learner message was captured for this turn. Record one turn per learner message, after they send it; when your host runs no hooks, pass learner_text with their words exactly as written.".into());
     };
-    bind(learner, host, &format!("bind-{turn_id}"))?;
     let words = crate::adapter::native_capture::learner_text(host, text);
     let words = if words.trim().is_empty() {
         text
     } else {
         words.as_ref()
     };
-    let result = learner
-        .update_with_native_capture(
-            host,
-            json!({"schema": crate::learner::SCHEMA, "action": "update", "request_id": format!("said-{turn_id}"),
-                   "reported_events": [{"external_event_key": format!("turn:{turn_id}"), "speaker": "learner",
-                                        "kind": "message", "text": words}]}),
-            None,
-        )
-        .map_err(|e| e.to_string())?;
+    let event = super::log::capture_opening(
+        conn,
+        host,
+        &NewMessage {
+            key: format!("turn:{turn_id}"),
+            speaker: Speaker::Learner,
+            kind: message::MESSAGE.into(),
+            text: words.to_owned(),
+            metadata: Default::default(),
+        },
+        Origin::ModelReported,
+        now_ms,
+    )?;
     Ok(Captured {
-        event: result.captured_event_ids.first().cloned(),
+        event,
         others: vec![],
         reported: true,
     })
@@ -1377,7 +1315,7 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
         }
     }
     if let Some(text) = &request.learner_text
-        && text.len() > crate::learner::limits::EVENT_BYTES
+        && text.len() > message::TEXT_BYTES
     {
         return Err("turn: learner_text is too long for one message".into());
     }
@@ -1994,16 +1932,11 @@ pub(crate) const REPLAYED: &str =
 
 fn replay(
     conn: &Connection,
-    learner: &LearnerStore,
-    host: &HostContext,
     thread: &str,
-    used: &BTreeSet<String>,
+    message_waits: bool,
     request: &TurnRequest,
 ) -> Result<Option<Value>, String> {
-    if pending_events(learner, host)?
-        .iter()
-        .any(|e| !used.contains(e))
-    {
+    if message_waits {
         return Ok(None);
     }
     let latest: Option<(i64, String, String)> = conn
@@ -2403,14 +2336,15 @@ fn marked_before(
     Ok(false)
 }
 
-fn looked_again(workspace: &Workspace, events: &[&str]) -> LookedAgain {
+fn looked_again(conn: &Connection, events: &[&str]) -> LookedAgain {
     if !crate::mcp::catalog::window_surface() {
         return LookedAgain::default();
     }
     let said = events
         .iter()
         .map(|event| {
-            super::search::event_said(workspace, event)
+            super::log::metadata(conn, event)
+                .and_then(|kept| kept.said)
                 .map(|said| said.disputes)
                 .unwrap_or_default()
         })
@@ -2428,17 +2362,17 @@ fn looked_again(workspace: &Workspace, events: &[&str]) -> LookedAgain {
     }
 }
 
-fn answering_event<'a>(workspace: &Workspace, captured: &'a Captured) -> Option<(&'a str, i64)> {
-    use crate::learner::MessageIntent::{Answer, Talk};
-    let newest = captured.event.as_deref()?;
+fn answering_event<'a>(conn: &Connection, captured: &'a Captured) -> Option<(&'a str, i64)> {
+    use message::MessageIntent::{Answer, Talk};
+    let newest = captured.event.as_str();
     let waiting = std::iter::once(newest)
         .chain(captured.others.iter().map(String::as_str))
         .map(|event| {
-            let sent_as = super::search::event_metadata(workspace, event).and_then(|m| m.intent);
+            let sent_as = super::log::metadata(conn, event).and_then(|m| m.intent);
             (event, sent_as)
         })
         .collect::<Vec<_>>();
-    let sent = |wanted: &dyn Fn(Option<crate::learner::MessageIntent>) -> bool| {
+    let sent = |wanted: &dyn Fn(Option<message::MessageIntent>) -> bool| {
         waiting
             .iter()
             .find(|(_, sent_as)| wanted(*sent_as))
@@ -2447,30 +2381,10 @@ fn answering_event<'a>(workspace: &Workspace, captured: &'a Captured) -> Option<
     sent(&|sent_as| sent_as == Some(Answer))
         .or_else(|| sent(&|sent_as| sent_as != Some(Talk)))
         .filter(|event| *event != newest)
-        .and_then(|event| Some((event, super::search::event_at(workspace, event)?)))
+        .and_then(|event| Some((event, super::log::sent_at(conn, event)?)))
 }
 
 pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
-
-fn mark_handled(learner: &LearnerStore, host: &HostContext, turn_id: &str, captured: &Captured) {
-    let Some(event) = captured.event.as_deref() else {
-        return;
-    };
-    let dispositions = std::iter::once(json!({"event_id": event, "outcome": "processed"}))
-        .chain(
-            captured
-                .others
-                .iter()
-                .map(|e| json!({"event_id": e, "outcome": "no_change"})),
-        )
-        .collect::<Vec<_>>();
-    let _ = learner.update_with_native_capture(
-        host,
-        json!({"schema": crate::learner::SCHEMA, "action": "update",
-               "request_id": format!("settle-{turn_id}"), "event_dispositions": dispositions}),
-        None,
-    );
-}
 
 const ASSENT: [&str; 39] = [
     "ok",
@@ -2523,7 +2437,7 @@ pub(crate) fn only_assent(text: &str) -> bool {
     words.peek().is_some() && !text.contains('?') && words.all(|word| ASSENT.contains(&&*word))
 }
 
-fn window_disputes(chosen: Vec<crate::learner::WindowDispute>) -> impl Iterator<Item = Dispute> {
+fn window_disputes(chosen: Vec<message::WindowDispute>) -> impl Iterator<Item = Dispute> {
     chosen.into_iter().map(|dispute| Dispute {
         item: dispute.item,
         answer: Some(dispute.answer),
@@ -2531,7 +2445,7 @@ fn window_disputes(chosen: Vec<crate::learner::WindowDispute>) -> impl Iterator<
 }
 
 fn said_of(
-    workspace: &Workspace,
+    conn: &Connection,
     event: Option<&str>,
     sent: &[&str],
     reported: Option<&str>,
@@ -2541,45 +2455,45 @@ fn said_of(
         (Some(_), Some(text)) => vec![text.to_owned()],
         _ => sent
             .iter()
-            .filter_map(|event| super::search::event_text(workspace, event))
+            .filter_map(|event| super::log::text(conn, event))
             .collect(),
     };
     let message = (!messages.is_empty()).then(|| messages.join("\n"));
     Said {
         assent: message.as_deref().is_some_and(only_assent),
         message,
-        ..chosen_of(workspace, event, reported, by_report)
+        ..chosen_of(conn, event, reported, by_report)
     }
 }
 
 fn chosen_of(
-    workspace: &Workspace,
+    conn: &Connection,
     event: Option<&str>,
     reported: Option<&str>,
     by_report: Option<&HostContext>,
 ) -> Said {
     let chosen = match (by_report, reported) {
         (Some(host), Some(text)) => crate::adapter::native_capture::said(host, text),
-        _ => event.and_then(|event| super::search::event_said(workspace, event)),
+        _ => event.and_then(|event| super::log::metadata(conn, event)?.said),
     };
     if let Some(chosen) = chosen {
         return Said {
             confidence: chosen.confidence.map(|sure| match sure {
-                crate::learner::Confidence::Sure => Sureness::Sure,
-                crate::learner::Confidence::Unsure => Sureness::Unsure,
-                crate::learner::Confidence::Guess => Sureness::Guess,
+                message::Confidence::Sure => Sureness::Sure,
+                message::Confidence::Unsure => Sureness::Unsure,
+                message::Confidence::Guess => Sureness::Guess,
             }),
             source: chosen.source.map(|seen| match seen {
-                crate::learner::SourceSeen::Closed => SourceState::Closed,
-                crate::learner::SourceSeen::Open => SourceState::Open,
-                crate::learner::SourceSeen::Peeked => SourceState::Peeked,
+                message::SourceSeen::Closed => SourceState::Closed,
+                message::SourceSeen::Open => SourceState::Open,
+                message::SourceSeen::Peeked => SourceState::Peeked,
             }),
             disputes: window_disputes(chosen.disputes).collect(),
             ..Said::default()
         };
     }
     event
-        .and_then(|event| super::search::event_text(workspace, event))
+        .and_then(|event| super::log::text(conn, event))
         .or_else(|| reported.map(str::to_owned))
         .map(|text| said_in(&text))
         .unwrap_or_default()
@@ -2647,16 +2561,11 @@ fn commit_turn(
     let only_test_to_come = view
         .as_ref()
         .and_then(|v| super::schedule::only_test_to_come(&v.targets, now_ms));
-    let learner = learner_store(workspace)?;
-    let used = used_events(&conn, &thread)?;
-    if let Some(out) = replay(&conn, &learner, host, &thread, &used, &request)? {
+    let message_waits = !super::log::waiting(&conn, host)?.is_empty();
+    if let Some(out) = replay(&conn, &thread, message_waits, &request)? {
         return Ok(out);
     }
-    let unsent = if adds_to_message(&request)
-        && !pending_events(&learner, host)?
-            .iter()
-            .any(|e| !used.contains(e))
-    {
+    let unsent = if adds_to_message(&request) && !message_waits {
         unsent_turn(&conn, &thread)?
     } else {
         None
@@ -2668,9 +2577,9 @@ fn commit_turn(
                 own_ids,
                 tests,
                 only_test_to_come,
-                looked_again: looked_again(workspace, unsent.learner_event.as_deref().as_slice()),
+                looked_again: looked_again(&conn, unsent.learner_event.as_deref().as_slice()),
                 ..said_of(
-                    workspace,
+                    &conn,
                     unsent.learner_event.as_deref(),
                     unsent.learner_event.as_deref().as_slice(),
                     None,
@@ -2688,35 +2597,28 @@ fn commit_turn(
         }
         None => {
             let turn_id = TurnId::new()?;
-            let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
+            let captured = capture(workspace, &conn, host, &request, &turn_id, now_ms)?;
             let row = Row::New {
                 id: &turn_id,
                 target,
-                learner_event: captured.event.as_deref(),
+                learner_event: Some(&captured.event),
                 reported: captured.reported,
             };
-            let answering = captured
-                .event
-                .iter()
+            let answering = std::iter::once(&captured.event)
                 .chain(&captured.others)
                 .map(String::as_str)
                 .collect::<Vec<_>>();
-            let earlier = answering_event(workspace, &captured)
+            let earlier = answering_event(&conn, &captured)
                 .filter(|_| !request.answers.is_empty() && !captured.reported);
             let said = Said {
                 own_ids,
                 tests,
                 only_test_to_come,
                 sent_ms: earlier.map(|(_, sent_ms)| sent_ms),
-                looked_again: looked_again(
-                    workspace,
-                    if captured.reported { &[] } else { &answering },
-                ),
+                looked_again: looked_again(&conn, if captured.reported { &[] } else { &answering }),
                 ..said_of(
-                    workspace,
-                    earlier
-                        .map(|(event, _)| event)
-                        .or(captured.event.as_deref()),
+                    &conn,
+                    Some(earlier.map_or(captured.event.as_str(), |(event, _)| event)),
                     if captured.reported { &[] } else { &answering },
                     request.learner_text.as_deref(),
                     captured.reported.then_some(host),
@@ -2724,14 +2626,12 @@ fn commit_turn(
             };
             let mut said = said;
             if let Some(chosen) = earlier
-                .and(captured.event.as_deref())
-                .and_then(|event| super::search::event_said(workspace, event))
+                .and_then(|_| super::log::metadata(&conn, &captured.event))
+                .and_then(|kept| kept.said)
             {
                 said.disputes.extend(window_disputes(chosen.disputes));
             }
-            let committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
-            mark_handled(&learner, host, &turn_id, &captured);
-            committed
+            write(&mut conn, &thread, &checked, row, said, now_ms)?
         }
     };
     let carried_on = crate::adapter::host::process_host_identity()
@@ -2788,7 +2688,7 @@ fn commit_turn(
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
         && carried_on.is_none()
-        && let Some(words) = super::open_task_words(workspace, &conn, Some(&thread), now_ms)
+        && let Some(words) = super::open_task_words(&conn, Some(&thread), now_ms)
     {
         lines.push(json!(words));
     }

@@ -687,9 +687,9 @@ fn unchanged_reconciliation_skips_content_and_changes_stale_prior_anchors() {
     let canonical = fixture
         .root
         .join(crate::workspace::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     fixture.write(
-        &format!("{}/state.sqlite", crate::workspace::CONTROL_DIR),
+        &format!("{}/record.sqlite", crate::workspace::CONTROL_DIR),
         b"canonical sentinel",
     );
     let index = fixture.index();
@@ -856,7 +856,7 @@ fn incompatible_source_caches_are_rejected_byte_preserved_with_rebuild_guidance(
         ] {
             assert!(error.to_string().contains("run magnesium init"), "{error}");
             assert!(error.to_string().contains(&format!(
-                "Do not move or delete {}/state.sqlite",
+                "Do not move or delete {}/record.sqlite",
                 crate::workspace::CONTROL_DIR
             )));
         }

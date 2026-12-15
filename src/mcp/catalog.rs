@@ -2,20 +2,8 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use schemars::JsonSchema;
 use serde_json::Value;
 use std::sync::Arc;
-pub(crate) const CANONICAL_OPERATIONS: [&str; 6] = [
+pub(crate) const TOOLS: [&str; 7] = [
     "context",
-    "memory",
-    "learning_step",
-    "search_sources",
-    "sources",
-    "course_map",
-];
-pub(crate) const RECORD_TOOLS: [&str; 3] = ["turn", "record", "compute"];
-pub(crate) const UNLISTED: [&str; 2] = ["memory", "learning_step"];
-pub(crate) const CALLABLE_OPERATIONS: [&str; 9] = [
-    "context",
-    "memory",
-    "learning_step",
     "search_sources",
     "sources",
     "course_map",
@@ -32,13 +20,7 @@ pub(crate) fn guided_by_the_window() -> bool {
     window_surface() && std::env::var(GUIDANCE_ENV).is_ok_and(|place| place == "system")
 }
 pub(crate) fn tool_definitions() -> Vec<Tool> {
-    CANONICAL_OPERATIONS
-        .iter()
-        .copied()
-        .filter(|name| !UNLISTED.contains(name))
-        .chain(RECORD_TOOLS)
-        .filter_map(tool_for)
-        .collect()
+    TOOLS.into_iter().filter_map(tool_for).collect()
 }
 pub(crate) fn get_tool(name: &str) -> Option<Tool> {
     tool_for(name)
@@ -48,14 +30,6 @@ fn tool_for(name: &str) -> Option<Tool> {
         "context" => (
             "Load Magnesium instructions: {\"action\":\"instructions\",\"host\":\"claude\",\"stage\":\"lesson\"|\"window\"|\"window_engine\"|\"planning\"}.".to_owned(),
             generated_schema::<crate::adapter::InstructionRequest>(),
-        ),
-        "memory" => (
-            "Search, browse, read or inspect current learner memories and explicitly historical supporting work. Search is {\"schema\":\"learner-model/v2\",\"action\":\"search\",\"goal\":\"<topic>\",\"original_query\":\"<learner's words>\"}; read is {\"schema\":\"learner-model/v2\",\"action\":\"read\",\"refs\":[{\"kind\":\"current_memory\"|\"observation\"|\"event\",\"id\":\"<id>\"}]}; browse is {\"schema\":\"learner-model/v2\",\"action\":\"browse\"} with an optional topic. The other actions are topics, history, reviews, observations and pending_work. Action reviews pages suggested reviews with current memory and needs_reconsideration notices; accepts memory_id, limit, cursor and max_bytes. A search result can leave state_text out, so read a memory before relying on its description. An empty search does not mean there is no history: rephrase, use the learner's literal words, or browse. Reading never assesses or processes work.".to_owned(),
-            generated_schema::<crate::learner::read::MemoryRequest>(),
-        ),
-        "learning_step" => (
-            "Record observations and descriptive memories atomically. Load context instructions operation tool_recipes for complete write examples. Every update carries request_id, an ID you make up that is new to this study folder. A lesson starts with {\"schema\":\"learner-model/v2\",\"action\":\"update\",\"request_id\":\"start-<last 8 characters of the ticket>\",\"session\":{\"operation\":\"start\",\"client_ref\":\"lesson\",\"goal\":\"<the learner's goal>\"},\"native_capture\":{\"ticket\":\"<the ticket in the notice>\",\"text\":\"<the learner's exact message>\"}}. Observations use description and events:[{event_id,role}]. Memory create/revise nests the complete description in record and supplies change_basis separately. Evidence references are objects, never strings. record.current_basis selects 1–8 observations, not the full history. Explicit preferences use self_report. Event dispositions accept only event_id/outcome; image provenance belongs in metadata.attachments/source_refs. A checkpoint requires session:{operation:use,session_id,expected_revision}, or an explicit session.start/resume. Read context.status for the current session revision; preserve the checkpoint when correcting a rejected request. When the learner says they are stopping for now (for today, they have to go, that is enough), send {\"schema\":\"learner-model/v2\",\"action\":\"end_sitting\"} once, before your reply, and follow its note: that reply sets no task. When the learner asks for just the quick checks that are due and nothing else, send {\"schema\":\"learner-model/v2\",\"action\":\"just_checks\"} once, before your reply, and follow its note.".to_owned(),
-            generated_schema::<crate::adapter::LearningStepRequest>(),
         ),
         "search_sources" => (
             "Search this folder's PDFs and text files, code included, by a question, plain words or a name from code (its definition comes first). Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
@@ -74,7 +48,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
-            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over record.* tables and learning_events).".to_owned(),
+            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over the tables this tool's sql field names).".to_owned(),
             generated_schema::<crate::record::RecordRequest>(),
         ),
         "compute" => (
@@ -83,20 +57,9 @@ fn tool_for(name: &str) -> Option<Tool> {
         ),
         _ => return None,
     };
-    let description = if name == "learning_step" {
-        format!(
-            "{description} Native capture may accompany explicit session.{}. Existing turn_ref is context only; selected_unbound_event_ids explicitly associates prior pending work. Complete-captured can preserve an identical existing pending_task or clear it.",
-            crate::learner::SessionEdit::CAPTURE_OPERATIONS.join(" or session.")
-        )
-    } else {
-        description
-    };
     let tool = Tool::new(name.to_owned(), description, schema).annotate(
         ToolAnnotations::new()
-            .read_only(!matches!(
-                name,
-                "learning_step" | "course_map" | "turn" | "compute"
-            ))
+            .read_only(!matches!(name, "course_map" | "turn" | "compute"))
             .destructive(false),
     );
     Some(match output_schema(name) {

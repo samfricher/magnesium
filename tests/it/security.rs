@@ -57,7 +57,7 @@ fn corrupt_canonical_store_is_not_replaced_and_reports_recovery_guidance() {
     let store = environment
         .workspace
         .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     let sentinel = b"canonical-corruption-sentinel";
     fs::write(&store, sentinel).expect("corrupt canonical store");
     let info = environment
@@ -335,8 +335,8 @@ fn search_marker_once(
         "search response exceeded bound: {text}"
     );
     let payload: Value = serde_json::from_str(text).expect("search result payload");
-    assert_eq!(
-        payload["schema"], "learner-model/v2",
+    assert!(
+        payload["workspace_id"].is_string(),
         "search payload: {payload}"
     );
     assert!(
@@ -467,7 +467,7 @@ fn local_store_and_sidecar_symlinks_preserve_external_bytes() {
         let path = environment
             .workspace
             .join(crate::support::CONTROL_DIR)
-            .join(format!("state.sqlite{suffix}"));
+            .join(format!("record.sqlite{suffix}"));
         if path.exists() {
             fs::remove_file(&path).unwrap();
         }

@@ -1,5 +1,5 @@
 use crate::support::mcp::McpClient;
-use crate::support::{TestEnvironment, run_hook, run_hook_in_window, run_hook_off, v2};
+use crate::support::{TestEnvironment, old_store, run_hook, run_hook_in_window, run_hook_off, v2};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,7 @@ fn off_client(e: &TestEnvironment, session: &str) -> McpClient {
 }
 
 fn learner_events(e: &TestEnvironment) -> i64 {
-    v2::count(e, "learning_events")
+    v2::count(e, "messages")
 }
 
 #[test]
@@ -86,13 +86,9 @@ fn an_off_session_prints_nothing_keeps_nothing_and_answers_tools_in_one_line() {
         (
             2,
             "context",
-            json!({"schema":"learner-model/v2","action":"status"}),
+            json!({"action":"instructions","host":"claude","stage":"lesson"}),
         ),
-        (
-            3,
-            "learning_step",
-            json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"g"}}),
-        ),
+        (3, "record", json!({"action":"query","sql":"SELECT 1"})),
         (4, "search_sources", json!({"query":"intervals"})),
         (
             5,
@@ -116,7 +112,7 @@ fn an_off_session_prints_nothing_keeps_nothing_and_answers_tools_in_one_line() {
         "an off tool call wrote in .magnesium"
     );
     assert_eq!(learner_events(&e), 0);
-    assert_eq!(v2::count(&e, "learning_sessions"), 0);
+    assert_eq!(v2::count(&e, "threads") + v2::count(&e, "turns"), 0);
 }
 
 #[test]
@@ -145,7 +141,7 @@ fn typing_a_study_command_turns_the_session_on_until_it_ends() {
         prompt("study", "p-3", "/magnesium:learn teach me week 3", &e),
     ));
     assert!(on.contains("A lesson is active: call turn"), "{on}");
-    assert!(!on.contains("native_capture.ticket="), "{on}");
+    assert!(!on.contains("with ticket"), "{on}");
     assert_eq!(learner_events(&e), 1);
     let kept = printed(&run_hook_off(
         &e,
@@ -217,9 +213,9 @@ fn an_open_lesson_in_a_session_that_is_off_keeps_nothing() {
             "user-prompt-submit",
             prompt("old-chat", "p-1", "kept while on", &e)
         ))
-        .contains("current event e-")
+        .contains("call turn once")
     );
-    assert_eq!(learner_events(&e), 1);
+    assert_eq!(learner_events(&e), 2);
     assert_eq!(
         printed(&run_hook_off(
             &e,
@@ -231,16 +227,16 @@ fn an_open_lesson_in_a_session_that_is_off_keeps_nothing() {
     let mut delivery = stop("old-chat", "p-2", &e);
     delivery["last_assistant_message"] = json!("PRIVATE_OFF_DELIVERY");
     assert_eq!(printed(&run_hook_off(&e, "stop", delivery)), "");
-    let private: i64 = rusqlite::Connection::open(control(&e).join("state.sqlite"))
+    let private: i64 = rusqlite::Connection::open(control(&e).join("record.sqlite"))
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM learning_events WHERE text LIKE '%PRIVATE_OFF%'",
+            "SELECT count(*) FROM messages WHERE text LIKE '%PRIVATE_OFF%'",
             [],
             |r| r.get(0),
         )
         .unwrap();
     assert_eq!(private, 0);
-    assert_eq!(learner_events(&e), 1);
+    assert_eq!(learner_events(&e), 2);
 }
 
 fn in_the_record(e: &TestEnvironment, session: &str) -> bool {
@@ -260,8 +256,28 @@ fn in_the_record(e: &TestEnvironment, session: &str) -> bool {
 fn a_lesson_begun_before_the_record_moves_to_turn_when_the_window_resumes_it() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", "before");
-    v2::start(&e, "claude", "quiet");
+    old_store::message(&e, "o1", "learner", "what is b?");
+    old_store::open(&e)
+        .execute_batch(
+            "INSERT INTO host_bindings VALUES('claude', 'magnesium-h1:claude:before', 's-old', 1, 1);",
+        )
+        .unwrap();
+    let before = files(&control(&e));
+    for (event, input) in [
+        (
+            "user-prompt-submit",
+            prompt("old", "p-1", "PRIVATE_OFF_PROMPT", &e),
+        ),
+        ("session-start", session_start("old", "resume", &e)),
+        ("stop", stop("old", "p-1", &e)),
+    ] {
+        assert_eq!(printed(&run_hook_off(&e, event, input)), "", "{event}");
+    }
+    assert_eq!(
+        files(&control(&e)),
+        before,
+        "an off session wrote in .magnesium"
+    );
     assert!(!in_the_record(&e, "before"));
 
     let resumed = v2::context(&run_hook_in_window(
@@ -297,30 +313,6 @@ fn a_lesson_begun_before_the_record_moves_to_turn_when_the_window_resumes_it() {
         prompt("fresh", "p-1", "hello", &e),
     );
     assert!(!in_the_record(&e, "fresh"));
-
-    let before = files(&control(&e));
-    assert_eq!(
-        printed(&run_hook_off(
-            &e,
-            "user-prompt-submit",
-            prompt("quiet", "p-1", "PRIVATE_OFF_PROMPT", &e)
-        )),
-        ""
-    );
-    assert_eq!(
-        printed(&run_hook_off(
-            &e,
-            "session-start",
-            session_start("quiet", "resume", &e)
-        )),
-        ""
-    );
-    assert_eq!(
-        files(&control(&e)),
-        before,
-        "an off session wrote in .magnesium"
-    );
-    assert!(!in_the_record(&e, "quiet"));
 }
 
 fn turned_on_by_typing(e: &TestEnvironment, session: &str) -> PathBuf {
@@ -353,7 +345,7 @@ fn not_on(e: &TestEnvironment, session: &str) {
     let response = client.request(
         2,
         "tools/call",
-        json!({"name":"context","arguments":{"schema":"learner-model/v2","action":"status"}}),
+        json!({"name":"context","arguments":{"action":"instructions","host":"claude","stage":"lesson"}}),
     );
     assert_eq!(response["result"]["isError"], true, "{response}");
     assert_eq!(response["result"]["content"][0]["text"], OFF_LINE);
@@ -365,10 +357,10 @@ fn not_on(e: &TestEnvironment, session: &str) {
     assert_eq!(response["result"]["isError"], true, "{response}");
     assert_eq!(response["result"]["content"][0]["text"], OFF_LINE);
     client.close_cleanly();
-    let private: i64 = rusqlite::Connection::open(control(e).join("state.sqlite"))
+    let private: i64 = rusqlite::Connection::open(control(e).join("record.sqlite"))
         .unwrap()
         .query_row(
-            "SELECT count(*) FROM learning_events WHERE text LIKE '%PRIVATE_LINKED%'",
+            "SELECT count(*) FROM messages WHERE text LIKE '%PRIVATE_LINKED%'",
             [],
             |r| r.get(0),
         )

@@ -677,7 +677,7 @@ fn wrong_identity(path: &Path, (application_id, schema_version): (i64, i64)) -> 
 
 fn incompatible(path: &Path, detail: &str) -> ManifestError {
     ManifestError::Invalid(format!(
-        "source index {} {detail}. The file was not rebuilt. To rebuild the derived source cache, stop Magnesium processes, preserve and move this file and any matching -wal/-shm/-journal sidecars out of {control}/index together, then run magnesium init and retry the source query. Do not move or delete {control}/state.sqlite; preserve foreign databases for their owner.",
+        "source index {} {detail}. The file was not rebuilt. To rebuild the derived source cache, stop Magnesium processes, preserve and move this file and any matching -wal/-shm/-journal sidecars out of {control}/index together, then run magnesium init and retry the source query. Do not move or delete {control}/record.sqlite; preserve foreign databases for their owner.",
         path.display(),
         control = crate::workspace::CONTROL_DIR
     ))

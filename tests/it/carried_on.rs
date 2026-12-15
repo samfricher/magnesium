@@ -118,11 +118,10 @@ fn nights_pass(e: &TestEnvironment, days: u64) {
                 .unwrap();
         }
     }
+    clock::move_column(&record, "messages", "captured_ms", days);
     for (_, sql) in &triggers {
         record.execute_batch(sql).unwrap();
     }
-    let log = Connection::open(control.join("state.sqlite")).unwrap();
-    clock::move_column(&log, "learning_events", "captured_at_ms", days);
 }
 
 fn answer_row(

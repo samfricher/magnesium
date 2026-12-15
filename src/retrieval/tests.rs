@@ -24,7 +24,7 @@ fn discovery_is_workspace_bounded_and_applies_authority_boundaries() {
     );
     let canonical_sentinel = b"canonical learner state must not change";
     fixture.write(
-        &format!("{}/state.sqlite", crate::workspace::CONTROL_DIR),
+        &format!("{}/record.sqlite", crate::workspace::CONTROL_DIR),
         canonical_sentinel,
     );
     fixture.write("target/generated.rs", b"generated\n");
@@ -81,7 +81,7 @@ fn discovery_is_workspace_bounded_and_applies_authority_boundaries() {
             fixture
                 .root
                 .join(crate::workspace::CONTROL_DIR)
-                .join("state.sqlite")
+                .join("record.sqlite")
         )
         .unwrap(),
         canonical_sentinel

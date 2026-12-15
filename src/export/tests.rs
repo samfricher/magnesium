@@ -22,6 +22,8 @@ impl Fixture {
         conn.execute_batch(
             "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json)
              VALUES('t1', 'test:monday', 100, '2026-11-02', 'answer', '{}');
+             INSERT INTO messages(event_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text, metadata, captured_ms)
+             VALUES('e1', 'test', 'monday', 'k1', 'learner', 'message', 'host_observed', 'b is the unknown', '{}', 100);
              INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
              VALUES('a1', 1, 'practice', 'as_source', 'none', 100, '2026-11-02');
              INSERT INTO answer_items(answer_no, item, mark, outcome, why)
@@ -60,24 +62,23 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
         serde_json::from_slice(&fs::read(destination.join("learner.json")).unwrap()).unwrap();
     assert_eq!(
         data.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["captured", "map", "record"]
+        ["map", "record"]
     );
     assert_eq!(data["record"]["turns"][0]["turn_id"], "t1");
     assert_eq!(data["record"]["answers"][0]["answer_id"], "a1");
     assert_eq!(data["record"]["answer_items"][0]["outcome"], "pass");
     assert_eq!(data["record"]["earlier_answers"], json!([]));
     assert_eq!(data["map"]["files"][0]["path"], "notes.txt");
-    assert_eq!(data["captured"], json!([]));
     assert_eq!(data["record"]["observations"], json!([]));
     assert_eq!(data["record"]["standing"], json!([]));
-    assert!(data.get("observations").is_none());
+    assert_eq!(data["record"]["messages"][0]["text"], "b is the unknown");
     for older in ["learner_memories", "review_items", "attempts"] {
         assert!(data.get(older).is_none() && data["record"].get(older).is_none());
     }
     assert!(data.get("observations").is_none());
     let manifest: Value =
         serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["schema"], SCHEMA);
+    assert_eq!(manifest["schema"], crate::record::SCHEMA);
     assert_eq!(manifest["serializer"], SERIALIZER);
     assert!(
         manifest["tables"]["record"]
@@ -96,9 +97,13 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
         readme.contains("1 answers marked on the record"),
         "{readme}"
     );
-    assert!(readme.contains("state.sqlite"), "{readme}");
     assert!(
         readme.contains("The ones for every study folder are kept once"),
+        "{readme}"
+    );
+    assert!(readme.contains("1 messages and replies"), "{readme}");
+    assert!(
+        !readme.contains("An earlier version of Magnesium"),
         "{readme}"
     );
     assert!(!destination.join("sittings.json").exists());
@@ -107,18 +112,19 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
 fn an_export_made_by_an_earlier_version_can_be_replaced() {
     let f = Fixture::new();
     f.export("replace", false, false).unwrap();
-    fs::write(
-        f.root.join("replace/manifest.json"),
-        serde_json::to_vec(&json!({"schema": EARLIER_SCHEMA, "serializer": EARLIER_SERIALIZER}))
-            .unwrap(),
-    )
-    .unwrap();
-    f.export("replace", false, true).unwrap();
-    fs::write(
-        f.root.join("replace/manifest.json"),
-        serde_json::to_vec(&json!({"schema": EARLIER_SCHEMA, "serializer": SERIALIZER})).unwrap(),
-    )
-    .unwrap();
+    let manifest = f.root.join("replace/manifest.json");
+    let made_by = |schema: &str, serializer: &str| {
+        fs::write(
+            &manifest,
+            serde_json::to_vec(&json!({"schema": schema, "serializer": serializer})).unwrap(),
+        )
+        .unwrap();
+    };
+    for (schema, serializer) in READABLE {
+        made_by(schema, serializer);
+        f.export("replace", false, true).unwrap();
+    }
+    made_by("learner-model/v2", SERIALIZER);
     assert!(
         f.export("replace", false, true)
             .unwrap_err()

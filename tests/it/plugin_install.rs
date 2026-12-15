@@ -60,19 +60,12 @@ fn claude_plugin_is_exact_and_native() {
     events.sort_unstable();
     assert_eq!(
         events,
-        [
-            "PostToolUse",
-            "SessionEnd",
-            "SessionStart",
-            "Stop",
-            "UserPromptSubmit"
-        ]
+        ["SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"]
     );
     for (event, groups) in hooks["hooks"].as_object().expect("hook events") {
         let expected = match event.as_str() {
             "SessionStart" => Some(json!("startup|resume|clear|compact")),
             "SessionEnd" => Some(json!("other|clear|resume")),
-            "PostToolUse" => Some(json!("mcp__plugin_magnesium_magnesium__learning_step")),
             _ => None,
         };
         assert_eq!(

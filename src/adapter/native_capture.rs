@@ -1,5 +1,8 @@
 use crate::{
-    learner::{HostContext, RawEvent},
+    message::{
+        Confidence, HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, SourceSeen, Speaker,
+        TEXT_BYTES, WindowDispute, WindowSaid,
+    },
     workspace::Workspace,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -191,8 +194,8 @@ pub(crate) const WINDOW_SAYS: &str = "(Study window)";
 
 struct WindowBlock<'a> {
     words: &'a str,
-    said: crate::learner::WindowSaid,
-    intent: Option<crate::learner::MessageIntent>,
+    said: WindowSaid,
+    intent: Option<MessageIntent>,
 }
 
 fn block_of<'a>(host: &HostContext, text: &'a str) -> Option<WindowBlock<'a>> {
@@ -201,11 +204,11 @@ fn block_of<'a>(host: &HostContext, text: &'a str) -> Option<WindowBlock<'a>> {
         .flatten()
 }
 
-pub(crate) fn said(host: &HostContext, text: &str) -> Option<crate::learner::WindowSaid> {
+pub(crate) fn said(host: &HostContext, text: &str) -> Option<WindowSaid> {
     block_of(host, text).map(|block| block.said)
 }
 
-pub(crate) fn intent(host: &HostContext, text: &str) -> Option<crate::learner::MessageIntent> {
+pub(crate) fn intent(host: &HostContext, text: &str) -> Option<MessageIntent> {
     block_of(host, text).and_then(|block| block.intent)
 }
 
@@ -220,31 +223,31 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
     if !lines.next().unwrap_or_default().trim().is_empty() {
         return None;
     }
-    let mut said = crate::learner::WindowSaid::default();
+    let mut said = WindowSaid::default();
     let mut intent = None;
     for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
         if let Some(word) = line.strip_prefix("Confidence: ") {
             said.confidence = Some(match word {
-                "sure" => crate::learner::Confidence::Sure,
-                "unsure" => crate::learner::Confidence::Unsure,
-                "guess" => crate::learner::Confidence::Guess,
+                "sure" => Confidence::Sure,
+                "unsure" => Confidence::Unsure,
+                "guess" => Confidence::Guess,
                 _ => return None,
             });
         } else if let Some(word) = line.strip_prefix("Source: ") {
             said.source = Some(match word {
-                "closed" => crate::learner::SourceSeen::Closed,
-                "open" => crate::learner::SourceSeen::Open,
-                "peeked" => crate::learner::SourceSeen::Peeked,
+                "closed" => SourceSeen::Closed,
+                "open" => SourceSeen::Open,
+                "peeked" => SourceSeen::Peeked,
                 _ => return None,
             });
         } else if line == "Sent as: answer" {
-            intent = Some(crate::learner::MessageIntent::Answer);
+            intent = Some(MessageIntent::Answer);
         } else if let Some((answer, item)) = line
             .strip_prefix("Mark disputed: ")
             .and_then(|mark| mark.split_once(':'))
             .filter(|(answer, item)| !answer.trim().is_empty() && !item.trim().is_empty())
         {
-            said.disputes.push(crate::learner::WindowDispute {
+            said.disputes.push(WindowDispute {
                 answer: answer.trim().to_owned(),
                 item: item.trim().to_owned(),
             });
@@ -349,8 +352,7 @@ pub(crate) fn issue(
 ) -> Result<String, String> {
     let chosen = said(host, text);
     let text = learner_text(host, text);
-    if host.host_kind == "tool_only" || now < 0 || text.len() > crate::learner::limits::EVENT_BYTES
-    {
+    if host.host_kind == "tool_only" || now < 0 || text.len() > TEXT_BYTES {
         return Err(failure());
     }
     initialize(workspace)?;
@@ -385,7 +387,7 @@ fn signature(
     host: &HostContext,
     marker: &[u8],
     text: &str,
-    chosen: Option<&crate::learner::WindowSaid>,
+    chosen: Option<&WindowSaid>,
 ) -> Result<Signature, String> {
     let mut mac = Signature::new_from_slice(&key(workspace)?).map_err(|_| failure())?;
     mac.update(DOMAIN);
@@ -405,11 +407,11 @@ pub(crate) fn verify(
     ticket: &str,
     text: &str,
     now: i64,
-) -> Result<RawEvent, String> {
+) -> Result<NewMessage, String> {
     let raw = text;
     let chosen = said(host, raw);
     let text = learner_text(host, text);
-    if host.host_kind == "tool_only" || text.len() > crate::learner::limits::EVENT_BYTES {
+    if host.host_kind == "tool_only" || text.len() > TEXT_BYTES {
         return Err(failure());
     }
     let tag = unhex(ticket)?;
@@ -426,17 +428,16 @@ pub(crate) fn verify(
     signature(workspace, host, &marker, &text, chosen.as_ref())?
         .verify_truncated_left(&tag)
         .map_err(|_| failure())?;
-    Ok(RawEvent {
-        external_event_key: format!("native:{}", hex(&marker[..32])),
-        speaker: crate::learner::Speaker::Learner,
-        kind: "message".into(),
+    Ok(NewMessage {
+        key: format!("native:{}", hex(&marker[..32])),
+        speaker: Speaker::Learner,
+        kind: MESSAGE.into(),
         text: text.into_owned(),
-        metadata: Some(crate::learner::EventMetadata {
+        metadata: Metadata {
             intent: intent(host, raw),
             said: chosen,
             ..Default::default()
-        }),
-        occurred_at_ms: None,
+        },
     })
 }
 #[cfg(test)]

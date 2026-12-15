@@ -1,5 +1,4 @@
 use super::{CONTROL_DIR, Workspace, config::WorkspaceConfig};
-use crate::learner::store::LearnerStore;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -7,7 +6,6 @@ use std::{fs, io};
 pub(crate) struct ResolvedWorkspace {
     workspace: Workspace,
     workspace_id: String,
-    store_path: PathBuf,
 }
 impl ResolvedWorkspace {
     pub(crate) fn workspace(&self) -> &Workspace {
@@ -15,9 +13,6 @@ impl ResolvedWorkspace {
     }
     pub(crate) fn workspace_id(&self) -> &str {
         &self.workspace_id
-    }
-    pub(crate) fn store_path(&self) -> &Path {
-        &self.store_path
     }
 }
 #[derive(Clone, Debug)]
@@ -33,13 +28,10 @@ pub(crate) fn resolve_initialized(start: &Path) -> io::Result<WorkspaceResolutio
     let config = WorkspaceConfig::load(&workspace.control().join("config.toml"))
         .map_err(io::Error::other)?;
     let workspace_id = config.workspace_id().to_owned();
-    let store_path = workspace.store_path();
-    super::reject_symlink_components(&store_path, workspace.control())?;
-    LearnerStore::open(&store_path, &workspace_id).map_err(io::Error::other)?;
+    crate::record::check_owner(&workspace).map_err(io::Error::other)?;
     Ok(WorkspaceResolution::Active(ResolvedWorkspace {
         workspace,
         workspace_id,
-        store_path,
     }))
 }
 

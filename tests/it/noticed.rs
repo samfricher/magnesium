@@ -123,7 +123,7 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
 
     let line = noticed[1]["line"].to_string();
     let turn_no = noticed[0]["turn"].to_string();
-    let asked_for = json!({"action": "query", "sql": "SELECT saw, words FROM record.noticed WHERE item = 'outline.pairs' ORDER BY saw"});
+    let asked_for = json!({"action": "query", "sql": "SELECT saw, words FROM noticed WHERE item = 'outline.pairs' ORDER BY saw"});
     let before = v2::tool(&e, "claude", "q1", "record", asked_for.clone()).to_string();
     assert!(
         before.contains("why divide by two?") && before.contains("two coins, order against count"),

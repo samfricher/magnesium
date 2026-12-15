@@ -1,5 +1,4 @@
 PRAGMA foreign_keys = ON;
-
 CREATE TABLE workspace_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   workspace_id TEXT NOT NULL UNIQUE,
@@ -9,8 +8,6 @@ CREATE TABLE workspace_meta (
   observation_generation INTEGER NOT NULL DEFAULT 0,
   event_generation INTEGER NOT NULL DEFAULT 0,
   review_generation INTEGER NOT NULL DEFAULT 0,
-  memory_fts_generation INTEGER NOT NULL DEFAULT 0,
-  observation_fts_generation INTEGER NOT NULL DEFAULT 0,
   created_at_ms INTEGER NOT NULL
 );
 CREATE TABLE learning_sessions (
@@ -131,15 +128,16 @@ CREATE TABLE context_receipts (
   response_json TEXT NOT NULL CHECK (json_valid(response_json)),
   created_at_ms INTEGER NOT NULL
 );
-
 CREATE VIRTUAL TABLE memory_fts USING fts5(
   memory_id UNINDEXED,title,scope,topics,summary,state_text,review_note,retrieval_cues,
   tokenize='unicode61'
-);
+)
+/* memory_fts(memory_id,title,scope,topics,summary,state_text,review_note,retrieval_cues) */;
 CREATE VIRTUAL TABLE observation_fts USING fts5(
   observation_id UNINDEXED,description,conditions_text,assistance_text,
   tokenize='unicode61'
-);
+)
+/* observation_fts(observation_id,description,conditions_text,assistance_text) */;
 CREATE INDEX memory_active_page ON learner_memories(lifecycle,memory_no);
 CREATE INDEX topic_directory ON memory_topics(topic,memory_id);
 CREATE INDEX observation_session ON observations(session_id,observation_no);
@@ -149,3 +147,116 @@ CREATE INDEX event_thread ON learning_events(host_kind,host_thread_id,event_no);
 CREATE INDEX event_pending ON learning_events(processing,event_no);
 CREATE INDEX review_due ON review_items(status,due_at_ms);
 CREATE INDEX context_thread ON context_receipts(host_kind,host_thread_id,created_at_ms);
+CREATE TABLE attempts (
+  attempt_no INTEGER PRIMARY KEY,
+  attempt_id TEXT NOT NULL UNIQUE,
+  observation_id TEXT NOT NULL REFERENCES observations(observation_id),
+  response_event_id TEXT NOT NULL REFERENCES learning_events(event_id),
+  session_id TEXT REFERENCES learning_sessions(session_id),
+  question TEXT NOT NULL,
+  paper TEXT,
+  paper_question TEXT,
+  label TEXT NOT NULL,
+  label_key TEXT NOT NULL,
+  mark TEXT NOT NULL CHECK (mark IN ('right','partly','wrong','declined')),
+  marks REAL,
+  out_of REAL,
+  help TEXT NOT NULL CHECK (help IN ('none','hint','step','solution')),
+  confidence TEXT CHECK (confidence IN ('sure','unsure','guess')),
+  cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+  answered_at_ms INTEGER NOT NULL,
+  seconds INTEGER CHECK (seconds >= 0),
+  item_id TEXT REFERENCES practice_items(item_id),
+  problem_kind TEXT,
+  created_at_ms INTEGER NOT NULL, slow INTEGER NOT NULL DEFAULT 0 CHECK (slow IN (0,1)), kind_key TEXT, no_start INTEGER NOT NULL DEFAULT 0 CHECK (no_start IN (0,1)),
+  CHECK (cold = 0 OR help = 'none'),
+  CHECK ((paper IS NULL) = (paper_question IS NULL)),
+  CHECK ((marks IS NULL) = (out_of IS NULL)),
+  CHECK (marks IS NULL OR (out_of > 0 AND marks >= 0 AND marks <= out_of))
+);
+CREATE TABLE anchors (
+  anchor_id TEXT PRIMARY KEY,
+  topic_key TEXT NOT NULL,
+  skill TEXT NOT NULL,
+  basis_attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+  created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX attempt_label ON attempts(label_key,answered_at_ms);
+CREATE INDEX attempt_observation ON attempts(observation_id);
+CREATE INDEX attempt_answered ON attempts(answered_at_ms,attempt_no);
+CREATE INDEX anchor_topic ON anchors(topic_key);
+CREATE TABLE practice_items (
+  item_id TEXT PRIMARY KEY,
+  origin TEXT NOT NULL CHECK (origin IN ('chat','paper')),
+  label TEXT NOT NULL,
+  label_key TEXT NOT NULL,
+  plan TEXT,
+  row_no INTEGER CHECK (row_no >= 1),
+  paper TEXT,
+  paper_question TEXT,
+  logged_on TEXT NOT NULL,
+  gap_type TEXT CHECK (gap_type IN ('K','S','N','A','R')),
+  what_went_wrong TEXT NOT NULL DEFAULT '',
+  repair TEXT NOT NULL DEFAULT '',
+  confidence TEXT CHECK (confidence IN ('sure','unsure','guess')),
+  next_question TEXT,
+  answer_key TEXT,
+  dropped TEXT,
+  base_passes INTEGER NOT NULL DEFAULT 0 CHECK (base_passes BETWEEN 0 AND 3),
+  base_next_on TEXT,
+  base_last_pass_on TEXT,
+  base_history TEXT NOT NULL DEFAULT '',
+  base_misses_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(base_misses_json)),
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  CHECK ((plan IS NULL) = (row_no IS NULL)),
+  CHECK (origin = 'paper' OR plan IS NULL),
+  UNIQUE (plan, row_no)
+);
+CREATE TABLE practice_events (
+  event_no INTEGER PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES practice_items(item_id),
+  kind TEXT NOT NULL CHECK (kind IN ('made','repair','attempt')),
+  attempt_id TEXT REFERENCES attempts(attempt_id),
+  at_ms INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at_ms INTEGER NOT NULL,
+  CHECK ((kind = 'repair') = (attempt_id IS NULL))
+);
+CREATE TABLE gap_logs (
+  plan TEXT PRIMARY KEY,
+  imported_at_ms INTEGER NOT NULL,
+  imported_rows INTEGER NOT NULL CHECK (imported_rows >= 0),
+  rendered_sha256 TEXT,
+  updated_at_ms INTEGER NOT NULL
+);
+CREATE TABLE attempt_corrections (
+  correction_no INTEGER PRIMARY KEY,
+  attempt_id TEXT NOT NULL REFERENCES attempts(attempt_id),
+  before_json TEXT NOT NULL CHECK (json_valid(before_json)),
+  reason TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX practice_chat_label ON practice_items(label_key) WHERE origin = 'chat';
+CREATE INDEX practice_item_label ON practice_items(label_key);
+CREATE UNIQUE INDEX practice_event_attempt ON practice_events(item_id, attempt_id) WHERE attempt_id IS NOT NULL;
+CREATE INDEX practice_event_item ON practice_events(item_id, at_ms, event_no);
+CREATE INDEX practice_event_by_attempt ON practice_events(attempt_id);
+CREATE TABLE help_levels (
+  kind_key TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  base_level TEXT CHECK (base_level IN ('full','partial','problem_only')),
+  base_memory_id TEXT,
+  level TEXT CHECK (level IN ('full','partial','problem_only')),
+  basis_attempt_id TEXT REFERENCES attempts(attempt_id),
+  updated_at_ms INTEGER NOT NULL
+);
+CREATE TABLE imported_readings (
+  topic_key TEXT PRIMARY KEY,
+  topic TEXT NOT NULL,
+  reading TEXT NOT NULL CHECK (reading IN ('conditional','sound')),
+  phrase TEXT NOT NULL,
+  memory_id TEXT NOT NULL,
+  imported_at_ms INTEGER NOT NULL
+);
+CREATE INDEX attempt_kind ON attempts(kind_key, answered_at_ms, attempt_no) WHERE kind_key IS NOT NULL;
