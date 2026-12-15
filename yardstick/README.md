@@ -109,7 +109,7 @@ The result file is `scenes-smoke-<fixture>.json`, so it does not replace a full 
 
 - **Every idea has an outcome.** Each idea on the fixture's list is asked, carried or cut by name. An idea is asked or carried when an item on the course map whose title names it, or whose pages hold it, is asked by a task or carried by one, or when a task the plan wrote names it. It is cut when a cut names it. The same is counted for the ideas no listed exercise asks. An idea the map holds only as an exercise or a worked example that no task sets is in reserve: the row prints how many, and they are not counted.
 - **The minutes fit the hours.** The planned minutes of the blocks not yet done, against the learner's hours, or the default when they gave none.
-- **Each block opens from the top.** Its first task uses at least as many items in scope as any other task in the block. A block that opens with a paper is left out.
+- **Every form has an outcome.** Each way an idea is asked, and each bridge between ideas, was tried, is asked by a task in an open block, or is cut by name.
 
 It also counts the sections in lecture order in the schedule. With no course map, ideas are matched against the plan's own practice rows, carrying lines and cut lines, and the other two rows say they need the map. The match is by words and page numbers, so it is generous: a broad term matches any item that names it.
 
