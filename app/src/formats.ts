@@ -1,8 +1,8 @@
-export type FormatKind = "steps" | "compare" | "predict";
+export type FormatKind = "steps" | "compare" | "predict" | "visual";
 
 export type FormatBlock = { kind: FormatKind; body: string; start: number; end: number; closed: boolean };
 
-const OPEN = /^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict)\s*$/;
+const OPEN = /^ {0,3}(`{3,}|~{3,})\s*(steps|compare|predict|visual)\s*$/;
 
 export function formatBlocks(src: string): FormatBlock[] {
   const out: FormatBlock[] = [];

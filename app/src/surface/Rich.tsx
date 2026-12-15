@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
@@ -9,6 +10,9 @@ import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
 import { whenShown } from "../shown";
 import { sourceRef, type SourceRef } from "../sources";
+import { titleIn } from "../visual/title";
+
+const Visual = lazy(() => import("../visual/Visual"));
 
 let diagrams = 0;
 
@@ -262,6 +266,20 @@ function withCaret(html: string): string {
   return holder.innerHTML;
 }
 
+type Spot = { holder: HTMLElement; source: string };
+
+function visualSpots(root: HTMLElement): Spot[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(".visual[data-source]"), (holder) => ({ holder, source: holder.dataset.source ?? "" }));
+}
+
+function sayPartial(root: HTMLElement, cut: boolean) {
+  root.querySelectorAll<HTMLElement>(".visual[data-partial]").forEach((holder) => {
+    const title = titleIn(holder.dataset.partial ?? "");
+    holder.classList.toggle("cut", cut);
+    holder.textContent = cut ? "The picture here was cut off." : `Drawing${title ? ` ${title}` : ""}…`;
+  });
+}
+
 export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
   const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
   const whole = useMemo(() => renderMarkdown(held.text, final && !stopped), [held.text, final, stopped]);
@@ -285,6 +303,15 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     const justEnded = final && !ended.current;
     ended.current = final;
     drawBlocks(root, html, justEnded && html.includes("<img"));
+  }, [html, final]);
+
+  const [spots, setSpots] = useState<Spot[]>([]);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const next = html.includes('<div class="visual" data-') ? visualSpots(root) : [];
+    setSpots((was) => (was.length === next.length && was.every((spot, n) => spot.holder === next[n].holder) ? was : next));
+    if (html.includes("data-partial=")) sayPartial(root, final);
   }, [html, final]);
 
   useLayoutEffect(() => {
@@ -350,6 +377,15 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     <>
       <div className="prose" ref={ref} onClick={onClick} />
       {held.wait && !final && <div className="math-wait" aria-hidden="true" />}
+      {spots.map((spot, n) =>
+        createPortal(
+          <Suspense fallback={null}>
+            <Visual source={spot.source} onBeside={onSource && ((path) => onSource({ path, page: null, find: null }))} />
+          </Suspense>,
+          spot.holder,
+          `${n}`,
+        ),
+      )}
     </>
   );
 });

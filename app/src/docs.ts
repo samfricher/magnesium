@@ -1,4 +1,5 @@
 import { sourceRef } from "./sources";
+import { isVisual, visualTitle } from "./visual/known";
 import { materialTitle } from "./words";
 
 export type Zoom = "fit" | number;
@@ -30,6 +31,7 @@ export function stepZoom(zoom: Zoom, fitScale: number, by: 1 | -1): number {
 }
 
 export function docTitle(path: string): string {
+  if (isVisual(path)) return visualTitle(path);
   const file = path.split("/").pop() ?? path;
   if (/(^|\/)papers?\//i.test(path)) return file.replace(/\.[a-z0-9]{1,5}$/i, "") || file;
   return materialTitle(file);

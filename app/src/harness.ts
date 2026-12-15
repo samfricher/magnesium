@@ -157,6 +157,13 @@ function find(target: string, driveOnly = false): HTMLElement | null {
   return null;
 }
 
+const pictures = () => Array.from(document.querySelectorAll<HTMLElement>('.session.in-front [data-role="visual"]'));
+
+function wanted(op: Op): HTMLElement | null {
+  if (typeof op.picture === "number") return pictures()[op.picture]?.querySelector<HTMLElement>(`[data-drive="${CSS.escape(String(op.target))}"]`) ?? null;
+  return find(String(op.target ?? ""), op.by === "drive");
+}
+
 function focusName(): string | null {
   const held = document.activeElement as HTMLElement | null;
   return held && held !== document.body ? (held.dataset.drive ?? held.dataset.role ?? held.className) : null;
@@ -751,7 +758,7 @@ async function run(op: Op): Promise<Result> {
       };
     }
     case "click": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
       if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };
       if (!op.timed) {
         click(element);
@@ -784,14 +791,25 @@ async function run(op: Op): Promise<Result> {
       };
     }
     case "focus": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
       if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };
       const target = editable(element) ?? focusable(element);
       target.focus();
       return { ok: document.activeElement === target, focused: describe(document.activeElement) };
     }
     case "slide": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
+      if (element?.getAttribute("role") === "slider") {
+        const now = () => Number(element.getAttribute("aria-valuenow"));
+        const wanted = Number(op.value);
+        element.focus();
+        for (let n = 0, was = NaN; n < 2000 && Math.abs(now() - wanted) > 1e-9 && now() !== was; n++) {
+          was = now();
+          press(was < wanted ? "ArrowRight" : "ArrowLeft", {});
+          await sleep(0);
+        }
+        return { ok: Math.abs(now() - wanted) < 1e-9, value: now() };
+      }
       if (!(element instanceof HTMLInputElement) || element.type !== "range") return { ok: false, error: `no slider is named ${JSON.stringify(op.target)}` };
       setValue(element, String(op.value ?? ""));
       return { ok: true, value: Number(element.value) };
@@ -828,6 +846,33 @@ async function run(op: Op): Promise<Result> {
         return { top: Math.round(box.top), bottom: Math.round(box.bottom), left: Math.round(box.left), right: Math.round(box.right), scrolls: el.scrollHeight > el.clientHeight + 1, text: (el.textContent ?? "").trim().slice(0, 60) };
       });
       return { ok: true, boxes, view: { width: window.innerWidth, height: window.innerHeight } };
+    }
+    case "visuals": {
+      const shown = pictures().map((each) => {
+        const box = each.getBoundingClientRect();
+        return {
+          title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
+          beside: each.classList.contains("tall"),
+          waiting: each.classList.contains("waiting"),
+          hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+          failed: each.dataset.failed ?? null,
+          step: collapse(each.querySelector(".vis-count")?.textContent ?? ""),
+          asked: each.querySelector(".vis-predict") !== null,
+          top: Math.round(box.top),
+          height: Math.round(box.height),
+          wider: each.scrollWidth > each.clientWidth + 1,
+          text: collapse(each.querySelector<HTMLElement>(".vis-body")?.innerText ?? ""),
+          words: collapse(each.innerText).slice(0, 300),
+        };
+      });
+      const strays: string[] = [];
+      for (let x = 5; x < window.innerWidth; x += 45)
+        for (let y = 5; y < window.innerHeight; y += 45) {
+          const at = document.elementFromPoint(x, y);
+          const box = at?.closest('[data-role="visual"]')?.getBoundingClientRect();
+          if (box && (x < box.left - 1 || x > box.right + 1 || y < box.top - 1 || y > box.bottom + 1)) strays.push(`${x},${y} ${describe(at)}`);
+        }
+      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
     }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;
@@ -889,6 +934,7 @@ async function run(op: Op): Promise<Result> {
       const ms = Number(op.ms ?? 5000);
       const by = Number(op.scroll_by ?? 0);
       const every = Number(op.type_every ?? 0);
+      let nudge = Number(op.nudge ?? 0);
       const surface = document.querySelector<HTMLElement>(".session.in-front .surface");
       const line = composer();
       const started = performance.now();
@@ -898,6 +944,36 @@ async function run(op: Op): Promise<Result> {
       let direction = 1;
       const gaps: number[] = [];
       const work: number[] = [];
+      const shifts: { by: number; at: number; changed: string[] }[] = [];
+      type Painted = { block: HTMLElement; top: number; heights: Map<Element, number> };
+      let painted: Painted | null = null;
+      const standing = (): Painted | null => {
+        const box = surface!.getBoundingClientRect();
+        const block = Array.from(surface!.querySelectorAll<HTMLElement>(".prose > p")).find((each) => each.getBoundingClientRect().top > box.top + 80);
+        return block ? { block, top: block.getBoundingClientRect().top, heights: new Map(Array.from(surface!.querySelectorAll("[data-role='visual'], .diagram, .foot"), (each) => [each, each.getBoundingClientRect().height])) } : null;
+      };
+      let went = 0;
+      const beforePaint = new ResizeObserver(() => {
+        if (!surface || by <= 0) return;
+        if (painted?.block.isConnected) {
+          const off = painted.block.getBoundingClientRect().top - (painted.top - went);
+          if (Math.abs(off) > 1)
+            shifts.push({
+              by: Math.round(off * 10) / 10,
+              at: Math.round(surface.scrollTop),
+              changed: Array.from(painted.heights).flatMap(([each, tall]) => {
+                const next = each.getBoundingClientRect().height;
+                return Math.abs(next - tall) > 1 ? [`${describe(each)} ${Math.round(tall)} to ${Math.round(next)}`] : [];
+              }),
+            });
+        }
+        went = 0;
+        painted = standing();
+      });
+      const stirred = document.createElement("div");
+      stirred.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none";
+      document.body.append(stirred);
+      beforePaint.observe(stirred);
       await new Promise<void>((done) => {
         const tick = (now: number) => {
           gaps.push(now - last);
@@ -906,7 +982,14 @@ async function run(op: Op): Promise<Result> {
           if (surface && by > 0) {
             if (surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 2) direction = -1;
             if (surface.scrollTop <= 0) direction = 1;
+            const before = surface.scrollTop;
             surface.scrollTop += by * direction;
+            went += surface.scrollTop - before;
+            if (nudge !== 0 && now - started > ms / 2) {
+              surface.scrollTop += nudge;
+              nudge = 0;
+            }
+            stirred.style.width = stirred.style.width === "1px" ? "2px" : "1px";
           }
           if (line && every > 0 && now >= nextType) {
             insert(line, "a");
@@ -918,6 +1001,8 @@ async function run(op: Op): Promise<Result> {
         };
         requestAnimationFrame(tick);
       });
+      beforePaint.disconnect();
+      stirred.remove();
       const sorted = [...gaps].sort((a, b) => a - b);
       return {
         ok: true,
@@ -927,6 +1012,7 @@ async function run(op: Op): Promise<Result> {
         over50: gaps.filter((gap) => gap > 50).length,
         over100: gaps.filter((gap) => gap > 100).length,
         typed,
+        shifts,
         gaps: gaps.map((gap) => Math.round(gap * 10) / 10),
         work: work.map((ms) => Math.round(ms * 10) / 10),
         startedAt: Math.round(started),
@@ -1265,6 +1351,11 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "scroll": {
+      if (typeof op.picture === "number") {
+        pictures()[op.picture]?.scrollIntoView({ block: "center" });
+        await nextPaint();
+        return { ok: pictures()[op.picture] !== undefined };
+      }
       if (op.target !== undefined) {
         const element = find(String(op.target), op.by === "drive");
         if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };

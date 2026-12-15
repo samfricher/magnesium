@@ -61,6 +61,7 @@ export type Signals = {
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
   expr?: string | null;
+  picture?: string | null;
 };
 
 export type Turn = {

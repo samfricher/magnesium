@@ -18,6 +18,7 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-paper-time.mjs
   node scripts/test-prefs.mjs
   node scripts/test-formats.mjs
+  node scripts/test-visual.mjs
   node scripts/test-earlier.mjs
   node scripts/test-work-lines.mjs
   node scripts/test-not-tried.mjs
@@ -42,6 +43,7 @@ if [ "$PART" != "--pages" ]; then
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo test --locked -p mg-core
+  cargo test --locked -p magnesium-window
 fi
 
 if [ "$PART" = "--window" ]; then

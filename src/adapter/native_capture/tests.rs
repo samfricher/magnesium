@@ -279,6 +279,15 @@ fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
         })
     );
 
+    let pictured = format!(
+        "the area doubles\n\n{WINDOW_SAYS}\nSource: closed\nPicture: Power of a z-test: predicted \"it rises\"; now at n = 40"
+    );
+    assert_eq!(learner_text(&host, &pictured), "the area doubles");
+    assert_eq!(
+        said(&host, &pictured).and_then(|said| said.source),
+        Some(SourceSeen::Closed)
+    );
+
     let twice = format!("{WINDOW_SAYS}\nConfidence: sure\n\n{WINDOW_SAYS}\nSource: open");
     assert_eq!(
         learner_text(&host, &twice),

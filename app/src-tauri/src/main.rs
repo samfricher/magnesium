@@ -33,6 +33,7 @@ mod pacing;
 mod reveal;
 mod share;
 mod still;
+mod visual;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -588,6 +589,10 @@ fn main() {
             first::SCHEME,
             |_context, _request, responder| first::hold(responder),
         )
+        .register_uri_scheme_protocol(visual::SCHEME, |_context, request| visual::serve(&request))
+        .on_web_content_process_terminate(|webview| {
+            let _ = webview.reload();
+        })
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");

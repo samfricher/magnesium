@@ -1,0 +1,122 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { APP, openRun } from "./window.mjs";
+
+for (const key of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC)/.test(key)) delete process.env[key];
+const [binary, outArg, runtimeProgram] = process.argv.slice(2);
+if (!binary || !outArg || !existsSync(binary)) {
+  console.error("usage: node scripts/visuals.mjs <app-binary> <out-dir> [magnesium-binary]");
+  process.exit(64);
+}
+const out = resolve(outArg);
+mkdirSync(out, { recursive: true });
+const { run, problem, scratch, agent, launch, step, shoot, quit, settle, lineLook } = openRun({ binary: resolve(binary), out, runtimeProgram: runtimeProgram && resolve(runtimeProgram), map: true });
+
+const block = (name) => readFileSync(join(APP, "scripts/visuals", `${name}.js`), "utf8").trim();
+const reply = (before, name, after) => `${before}\n\n\`\`\`visual\n${block(name)}\n\`\`\`\n\n${after}`;
+const talk = (item) => ({ message: "talk", reply: { explained: [item], task: null } });
+const script = join(scratch, "script.json");
+const turns = [
+  {
+    starts: "/magnesium",
+    tutor: reply(
+      "Power is the chance that the test rejects $H_0$ when a particular alternative is true. Both curves below are sampling distributions of $\\bar X$, with $\\sigma = 2$.",
+      "power",
+      "The shaded tail under the first curve is always $\\alpha$. The one under the second is the power: it grows when the curves separate or narrow.",
+    ),
+  },
+  {
+    starts: "Next, reductions",
+    tutor: reply("To show INDEPENDENT-SET is NP-hard, turn any formula into a graph whose large independent sets are its satisfying assignments.", "reduction", "Each step of the construction enforces one thing a satisfying assignment must do."),
+  },
+  {
+    starts: "Now closures",
+    tutor: reply("A closure carries the environment it was made in. Here is a program where that decides the answer.", "evaluate", "Under dynamic scope, the call would extend $\\rho_3$ instead, and the answer would be $15$."),
+  },
+].map((each) => ({ ...each, turn: talk("week6-intervals.3") }));
+for (const each of turns) delete each.turn.reply.task;
+writeFileSync(script, JSON.stringify(turns));
+
+const w = await launch("visuals", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
+const seen = async () => (await w.op({ op: "visuals" })).visuals ?? [];
+const say = async (words) => {
+  await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
+  await step(w, words, { op: "type", text: words, replace: true });
+  await step(w, "send", { op: "key", key: "Enter" });
+  await step(w, "taught", { op: "wait_idle", timeout_ms: 60_000, quiet_ms: 2000 });
+  await settle(w, 900);
+};
+const inView = async (n) => {
+  await step(w, "scroll to the picture", { op: "scroll", picture: n });
+  await settle(w, 500);
+};
+
+await step(w, "size", { op: "frame", width: 1180, height: 860 });
+await lineLook(w, "Bare line");
+await step(w, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
+await settle(w, 800);
+await step(w, "a new session", { op: "key", key: "n", meta: true });
+await settle(w, 800);
+await step(w, "focus", { op: "focus", target: "composer", by: "drive" });
+await step(w, "start", { op: "key", key: "Enter" });
+await step(w, "taught", { op: "wait_idle", timeout_ms: 60_000, quiet_ms: 2000 });
+await settle(w, 1200);
+
+const schemes = ["light", "dark"];
+await inView(0);
+let [power] = await seen();
+if (!power || power.failed !== null || !power.asked) problem(`the first picture is not waiting for a prediction: ${JSON.stringify(power)}`);
+await shoot(w, "power-asked", "the question before the sliders", schemes);
+await step(w, "predict", { op: "focus", target: "visual-predict", picture: 0 });
+await step(w, "predict", { op: "type", text: "it rises, but not four times", replace: true });
+await step(w, "try it", { op: "click", target: "visual-try", picture: 0 });
+await step(w, "four times the sample", { op: "slide", target: "visual-n", picture: 0, value: 36 });
+await settle(w, 400);
+[power] = await seen();
+if (!/0\.775/.test(power?.text ?? "")) problem(`the power at n = 36 and a mean of 0.8 is not 0.775: ${power?.text}`);
+await shoot(w, "power-moved", "after moving the sample size", schemes);
+await step(w, "open beside", { op: "click", target: "visual-beside", picture: 0 });
+await settle(w, 900);
+await shoot(w, "power-beside", "in the side pane", schemes);
+const both = await seen();
+if (both.filter((each) => /0\.775/.test(each.text)).length !== 2) problem(`the side pane does not hold the same state: ${JSON.stringify(both.map((each) => [each.beside, each.text]))}`);
+const closePane = () => step(w, "close the pane", { op: "click", target: "plan-toggle", by: "drive" });
+await closePane();
+
+await say("Next, reductions");
+await inView(1);
+for (let n = 0; n < 3; n++) await step(w, "next", { op: "click", target: "visual-next", picture: 1 });
+await settle(w, 500);
+await shoot(w, "reduction-conflicts", "the fourth step", schemes);
+await step(w, "next", { op: "click", target: "visual-next", picture: 1 });
+await settle(w, 400);
+await shoot(w, "reduction-set", "the fifth step", schemes);
+await step(w, "open beside", { op: "click", target: "visual-beside", picture: 1 });
+await settle(w, 900);
+await shoot(w, "reduction-beside", "in the side pane", schemes);
+
+await closePane();
+await say("Now closures");
+await inView(2);
+await step(w, "skip the question", { op: "click", target: "visual-skip", picture: 2 });
+await step(w, "to the seventh step", { op: "slide", target: "visual-step", picture: 2, value: 6 });
+await settle(w, 500);
+await shoot(w, "evaluate-call", "the call", schemes);
+await step(w, "open beside", { op: "click", target: "visual-beside", picture: 2 });
+await settle(w, 900);
+await shoot(w, "evaluate-beside", "in the side pane", schemes);
+
+const all = await seen();
+writeFileSync(join(out, "visuals.json"), JSON.stringify(all, null, 2));
+for (const each of all) {
+  if (each.failed !== null) problem(`${each.title || "a picture"} failed: ${each.failed}`);
+  if (each.wider) problem(`${each.title} is wider than its place`);
+}
+const errors = await w.op({ op: "errors" });
+if (errors.errors?.length > 0) problem(`the page had errors: ${JSON.stringify(errors.errors).slice(0, 600)}`);
+const told = readFileSync(join(scratch, "model.log"), "utf8");
+if (!told.includes('Picture: How likely is this test to notice the difference?: predicted \\"it rises, but not four times\\"; now at n = 36')) problem("the tutor was not told the prediction and where the picture stood");
+await quit(w);
+console.log(run.problems.length === 0 ? `the pictures are in ${out}` : `${run.problems.length} problems`);
+process.exit(run.problems.length === 0 ? 0 : 1);
