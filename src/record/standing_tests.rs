@@ -506,6 +506,17 @@ fn every_request_is_in_the_opening_state_and_a_long_list_ends_it() {
     assert_eq!(state.last().unwrap(), "- s1 \"short answers\"");
 }
 #[test]
+fn of_requests_made_in_one_message_the_last_is_the_newest() {
+    let _shared = Shared::new();
+    let conn = store::in_memory().unwrap();
+    for n in 0..3 {
+        standing::add(&conn, None, &format!("wish {n}"), false, noon()).unwrap();
+    }
+    let line = standing::line(Some(&conn), standing::MESSAGE_BYTES).unwrap();
+    assert!(line.find("wish 2") < line.find("wish 0"), "{line}");
+}
+
+#[test]
 fn a_long_list_still_fits_a_message_and_says_what_it_left_out() {
     let _shared = Shared::new();
     let conn = store::in_memory().unwrap();
