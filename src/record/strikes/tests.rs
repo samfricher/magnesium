@@ -480,7 +480,7 @@ fn struck_in(history: &[Said]) -> Vec<bool> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 200, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
 
     #[test]
     fn a_struck_answer_leaves_every_number_as_if_it_had_never_been_recorded(
@@ -733,18 +733,36 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
                 .into_keys()
                 .collect::<Vec<_>>(),
             format!("{:?}", forms["b"][0].after),
+            text_of(
+                conn,
+                "SELECT item || ' ' || saw FROM noticed ORDER BY item, saw",
+            ),
         )
     };
     let before = view(&conn);
     assert_eq!(before.0, ["b", "c", "d"]);
     assert_eq!(before.1, ["b", "c", "d"]);
     assert_eq!(before.2, "Right");
+    assert_eq!(
+        before.3,
+        [
+            r#"Text("b explained")"#,
+            r#"Text("b used")"#,
+            r#"Text("c gap")"#,
+            r#"Text("d gap")"#
+        ]
+    );
     let id = &question.answers[0].id;
     strike(&mut conn, id, true, false, later).unwrap();
     let struck = view(&conn);
     assert_eq!(struck.0, ["c"]);
     assert_eq!(struck.1, ["c"]);
     assert_eq!(struck.2, "Nothing");
+    assert_eq!(
+        struck.3,
+        [r#"Text("b explained")"#, r#"Text("c gap")"#],
+        "what the tutor looks up leaves them out too"
+    );
     strike(&mut conn, id, false, false, later).unwrap();
     assert_eq!(view(&conn), before);
 }

@@ -165,6 +165,8 @@ CREATE VIEW IF NOT EXISTS noticed AS
     FROM observations o
    WHERE coalesce((SELECT s.struck FROM observation_strikes s
                     WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
+     AND coalesce((SELECT s.struck FROM answer_strikes s
+                    WHERE s.answer_no = o.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
   UNION ALL
   SELECT e.turn_no, e.item, 'explained', e.form, t.at_ms
     FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no
