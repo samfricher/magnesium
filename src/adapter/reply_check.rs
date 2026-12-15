@@ -9,7 +9,7 @@ pub(crate) fn task_reminder() -> String {
 }
 
 pub(crate) const CONFUSION_REMINDER: &str =
-    " If the learner is confused, ask one question to find out why before explaining.";
+    " If the learner is confused, step back to what they had right and go smaller.";
 
 pub(crate) fn feedback(
     conn: &Connection,

@@ -70,7 +70,7 @@ fn claude_stop(e: &TestEnvironment, thread: &str, prompt_id: &str, reply: &str) 
 const CORE_HEADING: &str = "## How to teach, and why";
 const REMINDER: &str = "Teaching reply: one idea, under 200 words, end with one task.";
 const WHEN_CONFUSED: &str =
-    "If the learner is confused, ask one question to find out why before explaining.";
+    "If the learner is confused, step back to what they had right and go smaller.";
 
 #[test]
 fn claude_lesson_turns_carry_the_teaching_reminder_and_name_what_the_last_reply_missed() {
