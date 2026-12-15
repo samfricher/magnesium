@@ -23,7 +23,7 @@ import {
 import { besideName } from "../noticed";
 import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { Line } from "../surface/Line";
-import type { CourseMap, MapItem, NotTried } from "../types";
+import type { CourseMap, MapItem, NotTried, NoticedBeside } from "../types";
 import { materialTitle, shortDay } from "../words";
 import { Part } from "./Margin";
 import { NoticedLines, type NoticedActs } from "./Noticed";
@@ -199,9 +199,38 @@ function Outline({ groups, byId, open, carrierOf, onPick, onRead, acts }: { grou
   );
 }
 
+export function Beside({ items, head, cue, acts }: { items: NoticedBeside[]; head: string; cue: string; acts: NoticedActs }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (items.length === 0) return null;
+  return (
+    <Part head={head} className="map-beside">
+      <p className="mg-cue">{cue}</p>
+      <div role="list">
+        {items.map((item) => {
+          const shown = open === item.id;
+          return (
+            <div key={item.id} role="listitem" className={`map-item${shown ? " open" : ""}`} data-item={item.id}>
+              <button className="mg-row mg-hit map-row" data-drive={`map-beside-${item.id}`} aria-expanded={shown} onClick={() => setOpen(shown ? null : item.id)}>
+                <span className="mg-row-name">
+                  <Line text={besideName(item)} />
+                </span>
+                <span className="mg-row-end">{item.noticed.length}</span>
+              </button>
+              {shown && (
+                <div className="map-detail">
+                  <NoticedLines lines={item.noticed} acts={acts} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Part>
+  );
+}
+
 export function CourseMapParts({ map, onTarget, onRead, onSet, acts }: Props) {
   const [open, setOpen] = useState<string | null>(null);
-  const [besideOpen, setBesideOpen] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState<string | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
   const byId = useMemo(() => new Map(map.items.map((item) => [item.id, item])), [map]);
@@ -239,31 +268,7 @@ export function CourseMapParts({ map, onTarget, onRead, onSet, acts }: Props) {
       </Part>
       {(map.not_tried?.count ?? 0) > 0 && <Untried key={map.target} found={map.not_tried!} onRead={onRead} onSet={onSet} />}
       <Outline groups={groups} byId={byId} open={open} carrierOf={(id) => carriedBy(map, id)?.title ?? null} onPick={pick} onRead={onRead} acts={acts} />
-      {(map.noticed_beside ?? []).length > 0 && (
-        <Part head="Not on this map" className="map-beside">
-          <p className="mg-cue">Your lessons showed something on these too.</p>
-          <div role="list">
-            {(map.noticed_beside ?? []).map((item) => {
-              const shown = besideOpen === item.id;
-              return (
-                <div key={item.id} role="listitem" className={`map-item${shown ? " open" : ""}`} data-item={item.id}>
-                  <button className="mg-row mg-hit map-row" data-drive={`map-beside-${item.id}`} aria-expanded={shown} onClick={() => setBesideOpen(shown ? null : item.id)}>
-                    <span className="mg-row-name">
-                      <Line text={besideName(item)} />
-                    </span>
-                    <span className="mg-row-end">{item.noticed.length}</span>
-                  </button>
-                  {shown && (
-                    <div className="map-detail">
-                      <NoticedLines lines={item.noticed} acts={acts} />
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </Part>
-      )}
+      <Beside items={map.noticed_beside ?? []} head="Not on this map" cue="Your lessons showed something on these too." acts={acts} />
       {tests.length > 0 && (
         <Part head="Tests" className="map-tests">
           <div role="list">

@@ -771,6 +771,7 @@ impl Evidence {
         json!({
             "answers": d.answers,
             "passes": d.passes,
+            "steps": d.steps,
             "practised": d.practised,
             "helped": d.helped,
             "missed": d.missed,

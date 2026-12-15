@@ -12,7 +12,8 @@ pub(crate) const FILE: &str = "standing.jsonl";
 pub(crate) const WORDS_BYTES: usize = 300;
 pub(crate) const AT_MOST: usize = 12;
 pub(crate) const MESSAGE_BYTES: usize = 900;
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
+const ROOM_TO_END: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wish {
@@ -62,7 +63,7 @@ fn open_shared(write: bool) -> Result<Option<File>, String> {
     let mut options = OpenOptions::new();
     options.read(true);
     if write {
-        std::fs::create_dir_all(&folder).map_err(unread)?;
+        crate::workspace::create_private_dir_all(&folder).map_err(unread)?;
         options.append(true).create(true);
     }
     #[cfg(unix)]
@@ -78,15 +79,18 @@ fn open_shared(write: bool) -> Result<Option<File>, String> {
     }
 }
 
-fn lines_of(file: &File) -> Result<Vec<Value>, String> {
-    let mut text = String::new();
-    file.take(MAX_FILE_BYTES + 64 * 1024)
-        .read_to_string(&mut text)
+fn text_of(file: &File) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    file.take(MAX_FILE_BYTES + ROOM_TO_END)
+        .read_to_end(&mut bytes)
         .map_err(unread)?;
-    Ok(text
-        .lines()
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn lines_of(text: &str) -> Vec<Value> {
+    text.lines()
         .filter_map(|line| serde_json::from_str(line).ok())
-        .collect())
+        .collect()
 }
 
 fn live(lines: &[Value]) -> Vec<Wish> {
@@ -110,27 +114,32 @@ fn live(lines: &[Value]) -> Vec<Wish> {
 }
 
 fn shared() -> Vec<Wish> {
-    open_shared(false)
-        .ok()
-        .flatten()
-        .and_then(|file| lines_of(&file).ok())
-        .map(|lines| live(&lines))
+    let Ok(Some(file)) = open_shared(false) else {
+        return Vec::new();
+    };
+    let _ = file.lock_shared();
+    text_of(&file)
+        .map(|text| live(&lines_of(&text)))
         .unwrap_or_default()
 }
 
 fn add_line(
+    largest: u64,
     then: impl FnOnce(&[Value]) -> Result<Option<Value>, String>,
 ) -> Result<Vec<Value>, String> {
     let Some(mut file) = open_shared(true)? else {
         return Err(unread("no file"));
     };
     file.lock().map_err(unread)?;
-    if file.metadata().map_err(unread)?.len() >= MAX_FILE_BYTES {
+    if file.metadata().map_err(unread)?.len() >= largest {
         return Err(unread("it is full"));
     }
-    let mut lines = lines_of(&file)?;
+    let text = text_of(&file)?;
+    let mut lines = lines_of(&text);
     if let Some(line) = then(&lines)? {
-        file.write_all(format!("{line}\n").as_bytes())
+        let cut_short = !text.is_empty() && !text.ends_with('\n');
+        let before = if cut_short { "\n" } else { "" };
+        file.write_all(format!("{before}{line}\n").as_bytes())
             .and_then(|()| crate::workspace::sync_to_disk(&file))
             .map_err(unread)?;
         lines.push(line);
@@ -165,8 +174,41 @@ pub(crate) fn all(conn: Option<&Connection>) -> Vec<Wish> {
     found
 }
 
+const QUOTES: [(char, char); 5] = [
+    ('"', '"'),
+    ('\'', '\''),
+    ('\u{201c}', '\u{201d}'),
+    ('\u{2018}', '\u{2019}'),
+    ('\u{ab}', '\u{bb}'),
+];
+
+fn unquoted(words: &str) -> &str {
+    let words = words.trim();
+    let one_quote = |inside: &str, marks: [char; 2]| {
+        let within_a_word = |at: usize, mark: char| {
+            inside[..at].ends_with(char::is_alphanumeric)
+                && inside[at + mark.len_utf8()..].starts_with(char::is_alphanumeric)
+        };
+        inside
+            .char_indices()
+            .all(|(at, c)| !marks.contains(&c) || within_a_word(at, c))
+    };
+    QUOTES
+        .iter()
+        .find_map(|(open, close)| {
+            words
+                .strip_prefix(*open)?
+                .strip_suffix(*close)
+                .filter(|inside| one_quote(inside, [*open, *close]))
+        })
+        .unwrap_or(words)
+}
+
 fn one_line(words: &str) -> String {
-    words.split_whitespace().collect::<Vec<_>>().join(" ")
+    unquoted(words)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 pub(crate) fn add(
@@ -188,7 +230,7 @@ pub(crate) fn add(
     let same = |wish: &&Wish| wish.words.to_lowercase() == words.to_lowercase();
     let full = || format!("{AT_MOST} standing requests are kept already: remove one first");
     if every_course {
-        let lines = add_line(|lines| {
+        let lines = add_line(MAX_FILE_BYTES, |lines| {
             let kept = live(lines);
             if kept.iter().find(same).is_some() {
                 return Ok(None);
@@ -234,22 +276,38 @@ fn none_called(id: &str) -> String {
     format!("no standing request {id} is kept now")
 }
 
-pub(crate) fn end(conn: &Connection, id: &str, now_ms: i64) -> Result<Wish, String> {
-    let id = id.trim().to_lowercase();
-    if let Some(no) = id.strip_prefix('e').and_then(|no| no.parse::<i64>().ok()) {
-        let mut ended = None;
-        add_line(|lines| {
-            ended = live(lines).into_iter().find(|wish| wish.id == id);
-            Ok(ended
-                .is_some()
-                .then(|| json!({"ends": no, "at_ms": now_ms})))
-        })?;
-        return ended.ok_or_else(|| none_called(&id));
+#[must_use]
+#[derive(Debug, Default)]
+pub(crate) struct Ending(Option<Wish>);
+
+impl Ending {
+    pub(crate) fn finish(self, now_ms: i64) -> Result<(), String> {
+        let Some(wish) = self.0 else {
+            return Ok(());
+        };
+        let no: i64 = wish
+            .id
+            .strip_prefix('e')
+            .and_then(|no| no.parse().ok())
+            .ok_or_else(|| none_called(&wish.id))?;
+        add_line(u64::MAX, |lines| {
+            let kept = live(lines).iter().any(|kept| kept.id == wish.id);
+            Ok(kept.then(|| json!({"ends": no, "at_ms": now_ms})))
+        })
+        .map(|_| ())
+        .map_err(|why| format!("{} is still kept for every course: {why}", quoted(&wish)))
     }
-    let wish = of_course(conn)
+}
+
+pub(crate) fn end(conn: &Connection, id: &str, now_ms: i64) -> Result<(Wish, Ending), String> {
+    let id = id.trim().to_lowercase();
+    let wish = all(Some(conn))
         .into_iter()
         .find(|wish| wish.id == id)
         .ok_or_else(|| none_called(&id))?;
+    if wish.every_course {
+        return Ok((wish.clone(), Ending(Some(wish))));
+    }
     let no: i64 = id
         .strip_prefix('s')
         .and_then(|no| no.parse().ok())
@@ -259,7 +317,7 @@ pub(crate) fn end(conn: &Connection, id: &str, now_ms: i64) -> Result<Wish, Stri
         params![no, now_ms],
     )
     .map_err(fail)?;
-    Ok(wish)
+    Ok((wish, Ending::default()))
 }
 
 pub(crate) fn rescope(
@@ -267,32 +325,85 @@ pub(crate) fn rescope(
     id: &str,
     every_course: bool,
     now_ms: i64,
-) -> Result<Wish, String> {
+) -> Result<(Wish, Ending), String> {
     let wish = all(Some(conn))
         .into_iter()
         .find(|wish| wish.id == id.trim().to_lowercase())
         .ok_or_else(|| none_called(id))?;
     if wish.every_course == every_course {
-        return Ok(wish);
+        return Ok((wish, Ending::default()));
     }
     let moved = add(conn, None, &wish.words, every_course, now_ms)?;
-    end(conn, &wish.id, now_ms)?;
-    Ok(moved)
+    let (_, ending) = end(conn, &wish.id, now_ms)?;
+    Ok((moved, ending))
 }
 
-fn words_in(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .replace('\u{2019}', "'")
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
-        .collect()
+#[derive(Debug, PartialEq)]
+enum Said {
+    Word(String),
+    Stop(char),
+}
+
+fn said_in(text: &str) -> Vec<Said> {
+    let text = text.to_lowercase().replace('\u{2019}', "'");
+    let mut said = Vec::new();
+    let mut word = String::new();
+    for c in text.chars().chain([' ']) {
+        if c.is_alphanumeric() || c == '\'' {
+            word.push(c);
+            continue;
+        }
+        let whole = std::mem::take(&mut word);
+        let whole = whole.trim_matches('\'');
+        if !whole.is_empty() {
+            said.push(Said::Word(whole.to_owned()));
+        }
+        if ",.;:!?\n\u{2014}\u{2013}".contains(c) {
+            said.push(Said::Stop(c));
+        }
+    }
+    said
+}
+
+const AGAINST: [&str; 16] = [
+    "no", "not", "never", "nor", "without", "stop", "quit", "avoid", "cannot", "dont", "hate",
+    "dislike", "less", "fewer", "instead", "rather",
+];
+
+fn against(said: &Said) -> bool {
+    matches!(said, Said::Word(word) if AGAINST.contains(&word.as_str()) || word.ends_with("n't"))
+}
+
+fn turned_against(before: &[Said]) -> bool {
+    let clause = before
+        .iter()
+        .enumerate()
+        .rev()
+        .take_while(|(at, said)| match said {
+            Said::Word(word) => word != "but",
+            Said::Stop(',') => {
+                let last = at.checked_sub(1).map(|last| &before[last]);
+                last.is_some_and(|last| against(last) && *last != Said::Word("no".to_owned()))
+            }
+            Said::Stop(_) => false,
+        });
+    clause.into_iter().any(|(_, said)| against(said))
 }
 
 fn copied_from(words: &str, message: &str) -> bool {
-    let said: BTreeSet<String> = words_in(message).into_iter().collect();
-    let words = words_in(words);
-    !words.is_empty() && words.iter().all(|word| said.contains(word))
+    let wanted: Vec<Said> = said_in(words)
+        .into_iter()
+        .filter(|said| matches!(said, Said::Word(_)))
+        .collect();
+    let message = said_in(super::turn::own_words(message));
+    let places: Vec<usize> = (0..message.len())
+        .filter(|at| matches!(message[*at], Said::Word(_)))
+        .collect();
+    let mut runs = places
+        .windows(wanted.len().max(1))
+        .filter(|run| run.iter().map(|at| &message[*at]).eq(&wanted))
+        .peekable();
+    runs.peek().is_some() && runs.all(|run| !turned_against(&message[..run[0]]))
 }
 
 pub(crate) fn from_turn(
@@ -302,13 +413,14 @@ pub(crate) fn from_turn(
     message: Option<&str>,
     now_ms: i64,
     warnings: &mut Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, Vec<(Wish, Ending)>) {
     let mut told = Vec::new();
+    let mut ended = Vec::new();
     for wish in sent {
         let words = wish.words.as_deref().map(str::trim).unwrap_or_default();
         if !words.is_empty() {
             if !message.is_some_and(|message| copied_from(words, message)) {
-                warnings.push("the standing request was not kept: send the learner's own sentence, copied from this message".to_owned());
+                warnings.push("the standing request was not kept: send the learner's own whole sentence, copied from this message".to_owned());
                 continue;
             }
             match add(tx, Some(turn_no), words, wish.every_course, now_ms) {
@@ -329,42 +441,77 @@ pub(crate) fn from_turn(
         }
         if let Some(id) = wish.ends.as_deref().filter(|id| !id.trim().is_empty()) {
             match end(tx, id, now_ms) {
-                Ok(ended) => told.push(format!("no longer kept: {}", quoted(&ended))),
+                Ok(ending) => ended.push(ending),
                 Err(why) => warnings.push(why),
             }
         }
     }
-    told
+    (told, ended)
+}
+
+pub(crate) fn finish(
+    ended: Vec<(Wish, Ending)>,
+    now_ms: i64,
+    told: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+) {
+    for (wish, ending) in ended {
+        match ending.finish(now_ms) {
+            Ok(()) => told.push(format!("no longer kept: {}", quoted(&wish))),
+            Err(why) => warnings.push(why),
+        }
+    }
 }
 
 fn quoted(wish: &Wish) -> String {
     format!("{} \"{}\"", wish.id, wish.words)
 }
 
-pub(crate) fn line(conn: Option<&Connection>, room: Option<usize>) -> Option<String> {
+fn newest_first(conn: Option<&Connection>) -> Vec<Wish> {
     let mut found = all(conn);
-    if found.is_empty() {
-        return None;
-    }
+    found.reverse();
     found.sort_by_key(|wish| std::cmp::Reverse(wish.at_ms));
-    let total = found.len();
-    let mut used = 0;
-    let shown: Vec<String> = found
-        .iter()
-        .map(quoted)
-        .take_while(|words| {
-            used += words.len() + 2;
-            room.is_none_or(|room| used <= room)
-        })
-        .collect();
-    let more = match total - shown.len() {
-        0 => String::new(),
-        older => format!("; and {older} older, listed when the conversation began"),
+    found
+}
+
+fn named(found: &[Wish]) -> String {
+    found.iter().map(quoted).collect::<Vec<_>>().join("; ")
+}
+
+fn newest_within(found: &[Wish], room: usize, where_older: &str) -> (String, usize) {
+    let told = |shown: usize| {
+        let more = match found.len() - shown {
+            0 => String::new(),
+            older => format!("; and {older} older, {where_older}"),
+        };
+        format!(
+            "Standing requests, in the learner's words, to follow until they end them: {}{more}.",
+            named(&found[..shown])
+        )
     };
-    Some(format!(
-        "Standing requests, in the learner's words, to follow until they end them: {}{more}.",
-        shown.join("; ")
-    ))
+    let shown = (1..=found.len())
+        .rev()
+        .find(|shown| told(*shown).len() <= room)
+        .unwrap_or(1);
+    (told(shown), shown)
+}
+
+pub(crate) fn line(conn: Option<&Connection>, room: usize) -> Option<String> {
+    let found = newest_first(conn);
+    (!found.is_empty()).then(|| newest_within(&found, room, "listed when the conversation began").0)
+}
+
+pub(crate) fn opening(conn: &Connection) -> (Option<String>, Vec<String>) {
+    let found = newest_first(Some(conn));
+    if found.is_empty() {
+        return (None, Vec::new());
+    }
+    let (first, shown) = newest_within(&found, MESSAGE_BYTES, "further down");
+    let older = &found[shown..];
+    let head = (!older.is_empty())
+        .then(|| "Older standing requests, to follow in the same way:".to_owned());
+    let each = older.iter().map(|wish| format!("- {}", quoted(wish)));
+    (Some(first), head.into_iter().chain(each).collect())
 }
 
 pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
@@ -382,6 +529,7 @@ pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
             .flatten()
     };
     let mut found = all(conn);
+    found.reverse();
     found.sort_by_key(|wish| std::cmp::Reverse(wish.at_ms));
     json!(
         found

@@ -1,5 +1,6 @@
 use crate::support::TestEnvironment;
-use crate::support::lessons::{prompt, record, stop, turn};
+use crate::support::lessons::{THREAD, prompt, record, stop, study, turn};
+use crate::support::run_hook_off;
 use crate::support::v2;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -65,6 +66,26 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
                "noticed": [{"item": "ordered-lists", "saw": "used", "words": "(a, b) and (b, a) are two lists"}]}),
     );
     stop(&e, "p0", "Right.");
+    let beside = |e: &TestEnvironment| {
+        let output = e.command().args(["map", "--json"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let unmapped = beside(&e);
+    assert_eq!(unmapped["map"], "none");
+    assert_eq!(unmapped["noticed_beside"][0]["id"], "ordered-lists");
+    assert_eq!(unmapped["noticed_beside"][0]["title"], Value::Null);
+    assert_eq!(unmapped["noticed_beside"][0]["noticed"][0]["saw"], "used");
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "add_files", "files": [{"path": "lesson.md"}]}),
+    );
+    let no_target = beside(&e);
+    assert_eq!(no_target["targets"], json!([]));
+    assert_eq!(no_target["noticed_beside"][0]["id"], "ordered-lists");
     v2::tool(
         &e,
         "claude",
@@ -164,6 +185,63 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
 }
 
 #[test]
+fn a_step_in_an_answer_marked_late_opens_the_message_that_held_the_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    study(&e, 1, &[("pairs", "right")]);
+    stop(&e, "p2", "Right.");
+    prompt(&e, "p3", "there are six pairs because I divided by two");
+    prompt(&e, "p4", "and what is next?");
+    let sent = |words: &str| -> (String, i64) {
+        rusqlite::Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT event_id, coalesce(occurred_at_ms, captured_at_ms) FROM learning_events WHERE text = ?1",
+                [words],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    let (answer, answered) = sent("there are six pairs because I divided by two");
+    let (newest, asked) = sent("and what is next?");
+    assert!(answered < asked);
+    let marked = |item: &str, at: i64| {
+        let conn = record(&e);
+        conn.execute(
+            "INSERT INTO turns(turn_id, thread, learner_event, at_ms, day, message, learner_reported, record_json)
+             SELECT ?1, thread, ?2, ?3, day, 'answer', 0, '{}' FROM turns ORDER BY turn_no DESC LIMIT 1",
+            rusqlite::params![format!("t-{item}"), newest, asked + 1],
+        )
+        .unwrap();
+        let turn = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO answers(answer_id, turn_no, kind, posed, help, source, at_ms, day)
+             SELECT ?1, turn_no, 'practice', 'as_source', 'none', 'closed', ?2, day FROM turns WHERE turn_no = ?3",
+            rusqlite::params![format!("a-{item}"), at, turn],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO observations(turn_no, answer_no, item, kind, text, at_ms) VALUES(?1, ?2, ?3, 'used', 'halved it', ?4)",
+            rusqlite::params![turn, conn.last_insert_rowid(), item, at],
+        )
+        .unwrap();
+    };
+    marked("late", answered);
+    marked("on-time", asked + 1);
+    marked("at-no-message", answered - 3_600_000);
+    let output = e.command().args(["map", "--json"]).output().unwrap();
+    let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let opens = |item: &str| {
+        let rows = found["noticed_beside"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == item).unwrap();
+        row["noticed"][0]["event"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(opens("on-time"), newest);
+    assert_eq!(opens("at-no-message"), newest);
+    assert_eq!(opens("late"), answer);
+}
+
+#[test]
 fn a_standing_request_reaches_every_message_and_one_for_every_course_reaches_another_course() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
@@ -245,4 +323,63 @@ fn a_standing_request_reaches_every_message_and_one_for_every_course_reaches_ano
     by_hand(&e, &e.workspace, &["standing", "--end", "s1"]).unwrap();
     let notice = prompt(&e, "p3", "next");
     assert!(!notice.contains("Standing requests"), "{notice}");
+}
+
+#[test]
+fn a_long_list_of_requests_leaves_the_checks_due_in_every_message_and_in_the_first_notice() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let long = |n: usize| format!("request {n:02} {}", "word ".repeat(56));
+    for n in 0..12 {
+        let words = long(n);
+        let mut added = vec!["standing", "--add", words.trim()];
+        if n % 2 == 0 {
+            added.push("--every-course");
+        }
+        by_hand(&e, &e.workspace, &added).unwrap();
+    }
+    study(&e, 1, &[("pairs", "wrong"), ("triples", "wrong")]);
+    stop(&e, "p3", "Not quite.");
+    turn_after(&e, "p4");
+    let notice = prompt(&e, "p5", "next");
+    for kept in [
+        "request 11",
+        "older, listed when the conversation began",
+        "check is due",
+        "Open task: pairs",
+    ] {
+        assert!(notice.contains(kept), "{kept:?} is not in {notice}");
+    }
+    assert!(!notice.contains("Left out"), "{notice}");
+    assert!(notice.len() <= 1_536, "{}", notice.len());
+
+    let input = json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "SessionStart", "source": "compact"});
+    let output = run_hook_off(&e, "session-start", input);
+    assert!(output.status.success(), "{output:?}");
+    let first = v2::context(&output);
+    for kept in [
+        "request 11",
+        "Worked on this sitting",
+        "- pairs",
+        "- triples",
+        "Ask-again list: 2 items",
+        "- s5 \"request 09",
+        "- e5 \"request 08",
+        "- s2 \"request 03",
+    ] {
+        assert!(first.contains(kept), "{kept:?} is not in {first}");
+    }
+    assert!(first.encode_utf16().count() <= 10_000);
+
+    let told = by_hand(&e, &e.workspace, &["standing"]).unwrap();
+    assert_eq!(told["standing"].as_array().unwrap().len(), 12);
+}
+
+fn turn_after(e: &TestEnvironment, id: &str) {
+    prompt(e, id, "another one please");
+    turn(
+        e,
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "pairs", "items": ["pairs"], "posed": "as_source"}}}),
+    );
+    stop(e, id, "Try this one.");
 }

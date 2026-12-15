@@ -1,6 +1,6 @@
 import type { Carrying, CourseMap, EarlierRow, Errors, MapEvidence, MapItem, SureLater, Sureness } from "./types";
 
-export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "earlier" | "shown" | "new";
+export type ItemState = "cut" | "aside" | "passed" | "practised" | "missed" | "test" | "earlier" | "shown" | "noticed" | "new";
 
 export type Group = { id: string; head: string | null; title: string; items: MapItem[] };
 
@@ -23,19 +23,24 @@ export function dayWords(day: string | null | undefined, today = isoToday()): st
   return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
 }
 
+const passesOf = (e: MapEvidence) => e.passes + (e.steps ?? 0);
+
+const times = (n: number) => ["", "once", "twice"][n] ?? `${n} times`;
+
+const noticedOn = (e: MapEvidence) => (e.noticed ?? []).some((line) => !line.struck);
+
 export function stateOf(e: MapEvidence): ItemState {
   if (e.choice === "cut") return "cut";
   if (e.choice === "set_aside") return "aside";
-  if (e.passes > 0) return "passed";
+  if (passesOf(e) > 0) return "passed";
   if ((e.practised ?? 0) > 0) return "practised";
   if (e.answers > 0) return "missed";
   if ((e.tests ?? []).length > 0) return "test";
   if ((e.earlier?.answers ?? 0) > 0) return "earlier";
   if (e.shown > 0) return "shown";
+  if (noticedOn(e)) return "noticed";
   return "new";
 }
-
-const TIMES = ["", "once", "twice"];
 
 export function shortWords(e: MapEvidence): string {
   switch (stateOf(e)) {
@@ -44,7 +49,7 @@ export function shortWords(e: MapEvidence): string {
     case "aside":
       return "set aside";
     case "passed":
-      return `passed ${TIMES[e.passes] ?? `${e.passes} times`}`;
+      return `passed ${times(passesOf(e))}`;
     case "practised":
       return "practised, not yet passed";
     case "missed":
@@ -55,6 +60,8 @@ export function shortWords(e: MapEvidence): string {
       return e.earlier?.worked_on_earlier ? "worked on earlier" : "answered earlier";
     case "shown":
       return "shown, not yet asked";
+    case "noticed":
+      return "not asked yet";
     case "new":
       return "not started";
   }
@@ -81,8 +88,18 @@ export function earlierLines(e: MapEvidence, today = isoToday()): string[] {
 export function detailLines(e: MapEvidence, today = isoToday(), carrier: string | null = null): string[] {
   const lines: string[] = [];
   const before = earlierLines(e, today);
+  const steps = e.steps ?? 0;
+  const unasked = steps > 0 ? "Not asked on its own yet." : "Not asked yet.";
   if (e.answers === 0) {
-    lines.push(e.shown > 0 ? `Shown ${count(e.shown, "time", "times")}, last ${dayWords(e.last_shown_day, today)}. Not asked yet.` : before.length > 0 ? "Not asked on this record yet." : "Not started.");
+    lines.push(
+      e.shown > 0
+        ? `Shown ${count(e.shown, "time", "times")}, last ${dayWords(e.last_shown_day, today)}. ${unasked}`
+        : before.length > 0
+          ? "Not asked on this record yet."
+          : steps > 0 || noticedOn(e)
+            ? unasked
+            : "Not started.",
+    );
   } else {
     const parts = [
       e.passes > 0 && `${e.passes} passed from a blank page`,
@@ -92,6 +109,7 @@ export function detailLines(e: MapEvidence, today = isoToday(), carrier: string 
     ].filter(Boolean) as string[];
     lines.push(`${count(e.answers, "answer", "answers")}: ${parts.join(", ")}. Last ${dayWords(e.last_day, today)}.`);
   }
+  if (steps > 0) lines.push(`Passed ${times(steps)} inside a larger answer.`);
   for (const test of e.tests ?? []) lines.push(`On ${test.test}${test.day ? `, ${dayWords(test.day, today)}` : ""}: ${test.mark}.`);
   lines.push(...before);
   if (e.choice === "cut") lines.push("You cut it from this test.");
@@ -137,7 +155,7 @@ export function tally(map: CourseMap) {
     items: leaves.length,
     passed: of("passed"),
     practised: of("practised"),
-    started: leaves.filter((item) => !["new", "shown", "earlier"].includes(stateOf(item.evidence))).length,
+    started: leaves.filter((item) => !["new", "noticed", "shown", "earlier"].includes(stateOf(item.evidence))).length,
     due: leaves.filter((item) => item.evidence.due).length,
     untouched: of("new"),
     workedEarlier: leaves.filter((item) => stateOf(item.evidence) === "earlier" && item.evidence.earlier?.worked_on_earlier).length,

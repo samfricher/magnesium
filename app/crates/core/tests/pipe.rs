@@ -1,11 +1,15 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Answer, Decision, NoticeKind};
+use mg_core::agent::{
+    Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
+    Harness, NoticeKind, Payment, StartOptions,
+};
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store};
 use serde_json::Value;
@@ -670,7 +674,6 @@ fn hours_pass(store: &Store, home: &Path, folder: &Path, hours: i64) {
     }
     for lesson in store.folder(folder).sessions.keys() {
         store.note_session(folder, lesson, |note| {
-            note.over_ms = note.over_ms.map(|ms| ms - back);
             for later in &mut note.conversations {
                 later.began_ms -= back;
             }
@@ -1483,4 +1486,360 @@ fn a_new_lesson_that_never_opens_the_record_says_so_at_any_effort() {
     manager.send("a lesson at extra high effort").unwrap();
     events.turn_end();
     assert!(unopened(&events).is_empty());
+}
+
+struct Flaky {
+    inside: ClaudeCode,
+    fails: Arc<AtomicBool>,
+}
+
+impl Harness for Flaky {
+    fn locate(&self) -> AgentResult<PathBuf> {
+        self.inside.locate()
+    }
+
+    fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
+        let started = self.inside.start(options, sink)?;
+        if self.fails.load(Ordering::SeqCst) {
+            return Err(AgentError("The tutor stopped listening.".into()));
+        }
+        Ok(started)
+    }
+
+    fn new_lesson(&self, goal: &str) -> String {
+        self.inside.new_lesson(goal)
+    }
+
+    fn papers(&self, request: &str) -> String {
+        self.inside.papers(request)
+    }
+
+    fn account(&self, payment: Payment) -> Account {
+        self.inside.account(payment)
+    }
+
+    fn sign_in(&self, payment: Payment) -> AgentResult<()> {
+        self.inside.sign_in(payment)
+    }
+}
+
+impl Lesson {
+    fn with_a_flaky_tutor(&mut self) -> Arc<AtomicBool> {
+        self.manager.shut_down();
+        let fails = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = channel();
+        let sender = Mutex::new(sender);
+        self.manager = Manager::new(
+            Arc::new(Store::at(self.bench.home.clone())),
+            Arc::new(Flaky {
+                inside: ClaudeCode::with_program(self.bench.program.clone()),
+                fails: Arc::clone(&fails),
+            }),
+            Arc::new(move |event| {
+                let _ = sender.lock().unwrap().send(event);
+            }),
+        );
+        self.events = Events {
+            receiver,
+            seen: Vec::new(),
+        };
+        self.manager
+            .open_session_at(Some(&self.folder), true, Some(&self.id), None)
+            .unwrap();
+        fails
+    }
+
+    fn program_is_there(&self, there: bool) {
+        let away = self.bench.program.with_extension("away");
+        let (from, to) = if there {
+            (&away, &self.bench.program)
+        } else {
+            (&self.bench.program, &away)
+        };
+        fs::rename(from, to).unwrap();
+    }
+
+    fn left_out_of_the_window(&self) -> bool {
+        !self
+            .events
+            .seen
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Exited { .. } | AgentEvent::Notice { .. }))
+    }
+
+    fn all_seen(&mut self) {
+        while let Ok(event) = self
+            .events
+            .receiver
+            .recv_timeout(Duration::from_millis(700))
+        {
+            self.events.seen.push(event);
+        }
+    }
+}
+
+#[test]
+fn a_clean_conversation_that_cannot_start_leaves_the_lesson_going_in_the_one_it_had() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    lesson.hours_pass(2);
+    lesson.program_is_there(false);
+    for turn in [2, 3] {
+        assert_eq!(
+            lesson.say("HISTORY"),
+            format!("This is turn {turn} of {id}."),
+            "the words go to the tutor who is there"
+        );
+        lesson.hours_pass(2);
+    }
+    lesson.all_seen();
+    assert!(lesson.left_out_of_the_window(), "{:#?}", lesson.events.seen);
+    assert_eq!(lesson.conversation(), id);
+
+    lesson.program_is_there(true);
+    let said = lesson.say("HISTORY");
+    let second = lesson.conversation();
+    assert_ne!(second, id);
+    assert_eq!(said, format!("This is turn 1 of {second}."));
+    assert_eq!(lesson.learner().len(), 4);
+}
+
+#[test]
+fn a_start_that_fails_late_is_not_heard_from_again() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    let fails = lesson.with_a_flaky_tutor();
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 2 of {id}."));
+    lesson.hours_pass(2);
+    fails.store(true, Ordering::SeqCst);
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 3 of {id}."));
+    lesson.hours_pass(2);
+    fails.store(false, Ordering::SeqCst);
+    let said = lesson.say("HISTORY");
+    let second = lesson.conversation();
+    assert_eq!(said, format!("This is turn 1 of {second}."));
+    lesson.all_seen();
+    assert!(lesson.left_out_of_the_window(), "{:#?}", lesson.events.seen);
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}.")
+    );
+}
+
+#[test]
+fn a_lesson_that_could_not_open_opens_with_the_next_message() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    for hours in [0, 2] {
+        lesson.hours_pass(hours);
+        lesson.manager.shut_down();
+        lesson.program_is_there(false);
+        let why = lesson
+            .manager
+            .open_session_at(Some(&lesson.folder), true, Some(&id), None)
+            .expect_err("no program, no lesson");
+        assert!(why.to_string().contains("not installed"), "{why}");
+        let why = lesson.manager.send("HISTORY").expect_err("still none");
+        assert!(
+            why.to_string().contains("not installed"),
+            "the reason is the real one each time: {why}"
+        );
+        lesson.program_is_there(true);
+        let said = lesson.say("HISTORY");
+        let conversation = lesson.conversation();
+        let turn = if hours == 0 { 2 } else { 1 };
+        assert_eq!(said, format!("This is turn {turn} of {conversation}."));
+        assert_eq!(conversation == id, hours == 0);
+    }
+}
+
+#[test]
+fn a_lesson_closed_or_ended_under_the_page_goes_on_with_the_next_message() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    lesson.manager.stop(None).unwrap();
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 2 of {id}."));
+    lesson.manager.shut_down();
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 3 of {id}."));
+
+    let other = lesson.bench.home.join("other");
+    fs::create_dir_all(&other).unwrap();
+    lesson.manager.open_folder(&other).unwrap();
+    let why = lesson
+        .manager
+        .send("HISTORY")
+        .expect_err("no lesson was opened in the other space");
+    assert!(why.to_string().contains("not running"), "{why}");
+    assert_eq!(lesson.bench.logged("start").len(), 3);
+}
+
+#[test]
+fn a_clean_conversation_is_begun_once_whatever_the_clock_does() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    let store = Store::at(lesson.bench.home.clone());
+    lesson.manager.shut_down();
+    store.conversation_over(&lesson.folder, &id, &id);
+    lesson.quit_and_reopen();
+    let said = lesson.say("HISTORY");
+    let second = lesson.conversation();
+    assert_eq!(said, format!("This is turn 1 of {second}."));
+    lesson
+        .manager
+        .store()
+        .note_session(&lesson.folder, &id, |note| {
+            note.conversations.last_mut().unwrap().began_ms -= 1_000;
+        });
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}.")
+    );
+    lesson
+        .manager
+        .store()
+        .conversation_over(&lesson.folder, &id, &id);
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 3 of {second}."),
+        "the end of the one before is not the end of this one"
+    );
+}
+
+#[test]
+fn a_clean_conversation_that_dies_at_once_is_begun_again_with_the_next_message() {
+    let mut lesson = Lesson::begun("Sampling");
+    let id = lesson.id.clone();
+    lesson.hours_pass(2);
+    lesson.program_is_there(false);
+    fs::write(&lesson.bench.program, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&lesson.bench.program, fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = lesson.manager.send("HISTORY");
+    lesson.events.until("exit", |e| {
+        matches!(
+            e,
+            AgentEvent::Exited {
+                expected: false,
+                ..
+            }
+        )
+    });
+    lesson.events.seen.clear();
+    fs::remove_file(&lesson.bench.program).unwrap();
+    lesson.program_is_there(true);
+    let said = lesson.say("HISTORY");
+    let second = lesson.conversation();
+    assert_ne!(second, id);
+    assert_eq!(said, format!("This is turn 1 of {second}."));
+}
+
+struct Quiet;
+
+impl Conversation for Quiet {
+    fn send(&mut self, _text: &str) -> AgentResult<()> {
+        Ok(())
+    }
+
+    fn interrupt(&mut self) -> AgentResult<()> {
+        Ok(())
+    }
+
+    fn decide(&mut self, _id: &str, _decision: Decision) -> AgentResult<()> {
+        Ok(())
+    }
+
+    fn answer(&mut self, _id: &str, _answers: &[Answer]) -> AgentResult<()> {
+        Ok(())
+    }
+
+    fn close(&mut self) {}
+}
+
+#[derive(Default)]
+struct Heard(Mutex<Vec<EventSink>>);
+
+impl Heard {
+    fn says(&self, conversation: usize, event: AgentEvent) {
+        let sink = Arc::clone(&self.0.lock().unwrap()[conversation]);
+        sink(event);
+    }
+
+    fn started(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+}
+
+struct ByHand(Arc<Heard>);
+
+impl Harness for ByHand {
+    fn locate(&self) -> AgentResult<PathBuf> {
+        Ok(PathBuf::new())
+    }
+
+    fn start(&self, _options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
+        self.0.0.lock().unwrap().push(sink);
+        Ok(Box::new(Quiet))
+    }
+
+    fn new_lesson(&self, goal: &str) -> String {
+        goal.to_owned()
+    }
+
+    fn papers(&self, request: &str) -> String {
+        request.to_owned()
+    }
+
+    fn account(&self, _payment: Payment) -> Account {
+        unreachable!()
+    }
+
+    fn sign_in(&self, _payment: Payment) -> AgentResult<()> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn the_end_of_a_sitting_heard_late_is_the_end_of_the_conversation_it_came_from() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("study");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let heard = Arc::new(Heard::default());
+    let manager = Manager::new(
+        Arc::new(Store::at(base.path().join("home"))),
+        Arc::new(ByHand(Arc::clone(&heard))),
+        Arc::new(|_| {}),
+    );
+    let ready = |conversation: usize, id: &str| {
+        heard.says(
+            conversation,
+            AgentEvent::Ready {
+                session_id: id.into(),
+                problems: Vec::new(),
+                plugin_missing: false,
+                model: None,
+            },
+        );
+    };
+    manager.open_folder(&folder).unwrap();
+    manager.open_session(false).unwrap();
+    ready(0, "first");
+    manager.send("done for today").unwrap();
+    heard.says(0, AgentEvent::SittingEnded);
+    manager.send("one more thing").unwrap();
+    assert_eq!(heard.started(), 2, "that sitting was over");
+    ready(1, "second");
+    heard.says(0, AgentEvent::SittingEnded);
+    manager.send("and another").unwrap();
+    manager.send("and one more").unwrap();
+    assert_eq!(heard.started(), 2, "this one is not");
+
+    manager.stop(None).unwrap();
+    manager.open_session(false).unwrap();
+    ready(2, "third");
+    heard.says(1, AgentEvent::SittingEnded);
+    manager.send("hello").unwrap();
+    assert_eq!(heard.started(), 3);
+    let notes = manager.store().folder(&folder).sessions;
+    assert_eq!(notes["first"].over.as_deref(), Some("second"));
+    assert_eq!(notes["third"].over, None);
 }

@@ -12,7 +12,18 @@ export function noticedLabel(line: NoticedLine): string {
 
 const AFTER: Record<string, string> = { right: "next answer right", broke: "next answer not right", again: "explained again since" };
 
-export const noticedAfter = (line: NoticedLine): string | null => (line.saw === "explained" ? (AFTER[line.after ?? ""] ?? null) : null);
+const CREDIT: Record<string, string> = {
+  pass: "counted as a pass",
+  once: "already passed that day",
+  soon: "too soon after it was shown",
+  helped: "with help",
+  open: "notes open",
+  unsaid: "not said if from memory",
+  guess: "a guess",
+  supplied: "the task gave a step",
+};
+
+export const noticedAfter = (line: NoticedLine): string | null => (line.saw === "explained" ? AFTER[line.after ?? ""] : CREDIT[line.credit ?? ""]) ?? null;
 
 export const strikeOf = (line: NoticedLine, struck: boolean): Struck =>
   line.line !== undefined ? { line: line.line, struck } : { turn: line.turn, item: line.item, struck };

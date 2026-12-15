@@ -582,3 +582,368 @@ fn a_tutor_guided_by_the_window_is_not_sent_its_guidance_again_and_keeps_its_who
         "the guidance is still there after a compaction: {compacted}"
     );
 }
+
+#[test]
+fn an_earlier_answer_marked_in_the_second_call_of_a_turn_keeps_its_own_day_and_sureness() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let first = Chat { e: &e, id: LESSON };
+    first.says(
+        "p3",
+        "x = 3, I took 1 off and halved\n\n(Study window)\nConfidence: sure\nSource: closed",
+    );
+    nights_pass(&e, 1);
+    let second = Chat { e: &e, id: SECOND };
+    second.says(
+        "p4",
+        &format!("{TALK}\n\ndid you get my answer?\n\n(Study window)"),
+    );
+    let read = second.turn(json!({"message": "talk"}));
+    assert!(read["reply"].is_string(), "{read}");
+    let marked = second.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+        "noticed": [{"item": "task.d2", "saw": "used", "words": "took the 1 off before halving"}], "reply": {"explained": []}}));
+    assert_eq!(marked["turn"], read["turn"], "one message, one turn");
+    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    let seen: i64 = record
+        .query_row(
+            "SELECT a.at_ms - n.at_ms FROM noticed n JOIN answers a ON a.turn_no = n.turn_no WHERE n.item = 'task.d2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen, 0, "a step is dated by the answer it was seen in");
+    let yesterday = clock::study_day_of(clock::study_days_ago(1));
+    assert_eq!(
+        answer_row(&e)[0].5.as_deref(),
+        Some(format!("closed sure {yesterday} claude:magnesium-h1:claude:{LESSON}").as_str()),
+    );
+    second.replied("p4", "Yes, and it is right.");
+    let next = Chat { e: &e, id: THIRD }.says("p5", "go on\n\n(Study window)");
+    assert!(
+        next.contains(FROM_A_NEW_ONE) && !next.contains("NOT ON THE RECORD"),
+        "the turn covered both messages: {next}"
+    );
+}
+
+#[test]
+fn a_message_one_turn_covered_is_not_taken_up_by_a_later_one() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let chat = Chat { e: &e, id: LESSON };
+    chat.says(
+        "p3",
+        "x = 3?\n\n(Study window)\nConfidence: sure\nSource: open",
+    );
+    chat.says("p4", "wait, let me do it again\n\n(Study window)");
+    let first = chat.turn(json!({"message": "talk"}));
+    let second = chat.turn(json!({"message": "talk", "reply": {"explained": []}}));
+    assert_eq!(first["turn"], second["turn"]);
+    chat.replied("p4", "Take your time.");
+    chat.says("p5", "x = 4\n\n(Study window)\nConfidence: guess");
+    let marked = chat.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "wrong"}], "help": "none"}], "reply": {"explained": []}}));
+    assert_ne!(marked["turn"], first["turn"]);
+    let again = chat.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "wrong"}], "help": "none"}], "reply": {"explained": []}}));
+    assert!(
+        again["replayed"].is_string(),
+        "nothing waits, so the same call again is known: {again}"
+    );
+    let rows = answer_row(&e);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].5.as_deref().unwrap().starts_with("- guess"),
+        "{rows:?}"
+    );
+}
+
+const CLAUDE_CODE_TAKES: usize = 10_000;
+
+fn units(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn filled(unit: &str, bytes: usize) -> String {
+    unit.repeat(bytes / unit.len())
+}
+
+fn longest_ids() -> Vec<String> {
+    (0..40)
+        .map(|n| format!("task.q{n:02}-{}", filled("long-name-", 190)))
+        .collect()
+}
+
+#[test]
+fn the_largest_lesson_there_can_be_is_handed_over_within_what_claude_code_takes() {
+    for unit in [
+        "a",
+        "\u{1D6FC}",
+        "\u{6F22}",
+        "\u{1F469}\u{200D}\u{1F52C}",
+        "$\\frac{\u{1D465}}{2}$ ",
+    ] {
+        let e = TestEnvironment::from_fixture("basic").unwrap();
+        v2::init(&e);
+        let ids = longest_ids();
+        let first = Chat { e: &e, id: LESSON };
+        first.says("p1", "/magnesium:learn the drills");
+        let standing = (0..3)
+            .map(|n| format!("wish {n} {}", filled("be brief ", 285)))
+            .collect::<Vec<_>>();
+        first.turn(json!({"message": "talk", "reply": {"explained": []}}));
+        first.replied("p1", "What would you like?");
+        first.says("p2", &standing.join("\n"));
+        first.turn(json!({"message": "talk",
+            "standing": standing.iter().map(|words| json!({"words": words})).collect::<Vec<_>>(),
+            "opening": (0..12).map(|n| json!({
+                "ref": format!("Paper {n}"), "items": ids[..3],
+                "text": filled(unit, 1900), "key": format!("KEY-{n} {}", filled(unit, 3900)),
+            })).collect::<Vec<_>>(),
+            "reply": {"explained": [], "task": {"ref": "Paper", "items": ids, "posed": "as_source"}}}));
+        first.replied("p2", &format!("{}\n\nWHAT IS ASKED?", filled(unit, 60_000)));
+        for n in 0..6 {
+            first.says(
+                &format!("m{n}"),
+                &format!("marked {n} {}", filled(unit, 3_000)),
+            );
+            first.turn(json!({"message": "question", "reply": {"explained": []}}));
+            first.replied(
+                &format!("m{n}"),
+                &format!("{} HINT {n}?", filled(unit, 9_000)),
+            );
+        }
+        for n in 0..7 {
+            first.says(
+                &format!("u{n}"),
+                &format!("UNMARKED-{n} {}", filled(unit, 40_000)),
+            );
+        }
+        nights_pass(&e, 1);
+
+        let second = Chat { e: &e, id: SECOND };
+        let start = second.started();
+        assert!(units(&start) <= CLAUDE_CODE_TAKES, "{}", units(&start));
+        let handed = second.says("p9", "here is my answer\n\n(Study window)");
+        assert!(
+            units(&handed) <= CLAUDE_CODE_TAKES,
+            "{unit}: {} units",
+            units(&handed)
+        );
+        for part in [
+            "call turn once",
+            "wish 2",
+            FROM_A_NEW_ONE,
+            "The open task is Paper (task.q00",
+            "more, in record (query): SELECT item FROM record.task_items WHERE task_no = 1",
+            "- Paper 0: KEY-0 ",
+            "SELECT ref, key FROM record.openings WHERE opening_no IN (",
+            "WHAT IS ASKED?",
+            "HINT 5?",
+            "UNMARKED-6 ",
+            "UNMARKED-3 ",
+            "(cut here; record read from ",
+            "left out for room, 3 NOT ON THE RECORD YET: record read from ",
+            "this message's turn records both",
+            "It was set yesterday.",
+        ] {
+            assert!(
+                handed.contains(part),
+                "{unit}: {part:?} is missing: {handed}"
+            );
+        }
+        assert!(!handed.contains("marked 5"), "{handed}");
+        let compacted = run_hook_in_window_with(
+            &e,
+            "session-start",
+            json!({"session_id": LESSON, "cwd": e.workspace, "hook_event_name": "SessionStart", "source": "compact"}),
+            &WINDOW,
+        );
+        assert!(units(&v2::context(&compacted)) <= CLAUDE_CODE_TAKES);
+    }
+}
+
+#[test]
+fn what_is_on_the_record_gives_way_first_and_the_task_its_key_and_unmarked_answers_last() {
+    let handed = |key: usize, hints: usize, answer: usize| {
+        let e = TestEnvironment::from_fixture("basic").unwrap();
+        course(&e);
+        let first = Chat { e: &e, id: LESSON };
+        first.says("p1", "/magnesium:learn the drills");
+        first.turn(json!({"message": "talk",
+            "opening": [{"ref": "task.d1", "items": ["task.d1"], "text": "Solve 2x + 1 = 7.", "key": format!("x = 3 {}KEY ENDS", filled("so ", key))}],
+            "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}));
+        first.replied(
+            "p1",
+            &format!("THE START {}Solve $2x + 1 = 7$.", filled("because ", 3_000)),
+        );
+        for n in 0..hints {
+            first.says(
+                &format!("m{n}"),
+                &format!("question {n}. {}", filled("why ", 400)),
+            );
+            first.turn(json!({"message": "question", "reply": {"explained": []}}));
+            first.replied(
+                &format!("m{n}"),
+                &format!("hint {n}. {}", filled("so ", 400)),
+            );
+        }
+        first.says(
+            "u",
+            &format!("MY ANSWER {}ENDS HERE", filled("then ", answer)),
+        );
+        nights_pass(&e, 1);
+        let handed = Chat { e: &e, id: SECOND }.says("p9", "did you see it?\n\n(Study window)");
+        assert!(units(&handed) <= CLAUDE_CODE_TAKES);
+        [
+            "question 0.",
+            "question 6.",
+            "- task.d1 (drill one): ",
+            "THE START",
+            "KEY ENDS",
+            "ENDS HERE",
+            "Solve $2x + 1 = 7$.",
+            "SELECT ref, key FROM record.openings WHERE opening_no IN (1)",
+            "has it whole)",
+        ]
+        .map(|part| handed.contains(part))
+    };
+    let (yes, no) = (true, false);
+    assert_eq!(
+        handed(60, 1, 700),
+        [yes, no, yes, yes, yes, yes, yes, no, no]
+    );
+    assert_eq!(
+        handed(60, 8, 700),
+        [no, yes, yes, yes, yes, yes, yes, no, no]
+    );
+    assert_eq!(
+        handed(3_200, 8, 700),
+        [no, no, yes, yes, yes, yes, yes, no, no]
+    );
+    assert_eq!(
+        handed(3_900, 8, 2_300),
+        [no, no, no, no, yes, yes, yes, no, no]
+    );
+    assert_eq!(
+        handed(3_900, 8, 9_000),
+        [no, no, no, no, no, no, yes, yes, yes]
+    );
+}
+
+#[test]
+fn a_name_used_again_brings_its_own_key_or_none() {
+    let key = |again: Value, pose: Value, nights: u64| {
+        let e = TestEnvironment::from_fixture("basic").unwrap();
+        course(&e);
+        let chat = Chat { e: &e, id: LESSON };
+        chat.says("p1", "/magnesium:learn the drills");
+        chat.turn(json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["task.d1"], "text": "Solve 2x + 1 = 7.", "key": "THE FIRST KEY", "check_expr": "3"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["task.d1"], "posed": "as_source"}}}));
+        chat.replied("p1", "Q1. Solve $2x + 1 = 7$.");
+        if nights > 0 {
+            nights_pass(&e, nights);
+        }
+        chat.says("p2", "x = 3");
+        let mut request = json!({"message": "answer",
+            "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+            "reply": {"explained": [], "task": pose}});
+        if !again.is_null() {
+            request["opening"] = json!([again]);
+        }
+        chat.turn(request);
+        chat.replied("p2", "Right. Q1. Solve $3x = 12$.");
+        nights_pass(&e, 1);
+        let handed = Chat { e: &e, id: SECOND }.says("p3", "x = 4\n\n(Study window)");
+        (
+            handed.contains("THE FIRST KEY") || handed.contains("expects 3"),
+            handed.contains("THE SECOND KEY"),
+        )
+    };
+    let second = json!({"ref": "Q1", "items": ["task.d2"], "text": "Solve 3x = 12.", "key": "THE SECOND KEY"});
+    let mut small = second.clone();
+    small["ref"] = json!("q1");
+    let pose = |reference: &str, item: &str, posed: &str| json!({"ref": reference, "items": [item], "posed": posed});
+    for (nights, what) in [(0, "the same sitting"), (2, "a later sitting")] {
+        assert_eq!(
+            key(second.clone(), pose("Q1", "task.d2", "as_source"), nights),
+            (false, true),
+            "its own key, in {what}"
+        );
+        assert_eq!(
+            key(small.clone(), pose("Q1", "task.d2", "as_source"), nights),
+            (false, true),
+            "its own key under a small q, in {what}"
+        );
+        assert_eq!(
+            key(Value::Null, pose("Q1", "task.d2", "as_source"), nights),
+            (false, false),
+            "no key was written for it, in {what}"
+        );
+    }
+    assert_eq!(
+        key(Value::Null, pose("Q1", "task.d1", "as_source"), 2),
+        (false, false),
+        "a key is for the sitting it was written in"
+    );
+    assert_eq!(
+        key(Value::Null, pose("Q1", "task.d1", "new_setting"), 0),
+        (false, false),
+        "a new form of the question is not the question the key answers"
+    );
+    assert_eq!(
+        key(Value::Null, pose("Q1", "task.d1", "as_source"), 0),
+        (true, false),
+        "the same question set again in the sitting keeps its key"
+    );
+}
+
+#[test]
+fn an_unmarked_answer_comes_with_the_question_it_answers_when_no_task_is_open() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    let first = Chat { e: &e, id: LESSON };
+    first.says("p1", "/magnesium:learn the drills");
+    first.turn(json!({"message": "talk", "reply": {"explained": ["task.d1"]}}));
+    first.replied("p1", "Dividing undoes multiplying. What undoes adding 1?");
+    first.says("p2", "taking 1 away");
+    nights_pass(&e, 1);
+    let handed = Chat { e: &e, id: SECOND }.says("p3", "hello?\n\n(Study window)");
+    let order = |part: &str| {
+        handed
+            .find(part)
+            .unwrap_or_else(|| panic!("{part:?} is missing: {handed}"))
+    };
+    assert!(
+        order("What undoes adding 1?") < order("taking 1 away")
+            && order("taking 1 away") < order("this message's turn records both"),
+        "{handed}"
+    );
+}
+
+#[test]
+fn a_message_sent_again_is_not_called_an_earlier_one_left_off_the_record() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let sent = "x = 3\n\n(Study window)\nConfidence: sure\nSource: closed";
+    nights_pass(&e, 1);
+    Chat { e: &e, id: LESSON }.says("p3", sent);
+    let second = Chat { e: &e, id: SECOND };
+    let handed = second.says("p4", sent);
+    assert!(
+        handed.contains(FROM_A_NEW_ONE) && !handed.contains("NOT ON THE RECORD"),
+        "{handed}"
+    );
+    second.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}], "reply": {"explained": []}}));
+    let rows = answer_row(&e);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].5.as_deref().unwrap().starts_with("closed sure"),
+        "{rows:?}"
+    );
+}
