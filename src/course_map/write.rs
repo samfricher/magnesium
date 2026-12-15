@@ -1545,14 +1545,19 @@ fn roll_forward(
     else {
         return Ok(());
     };
+    let open = blocks.iter().filter(|b| b.done.is_none());
     let owed = facts::still_owed(&map, slug, closed, &source.marks)
         .into_iter()
-        .filter(|task| !never_answered || facts::answered_at(&map, &source.marks, task).is_none())
+        .filter(|task| {
+            !never_answered
+                || (facts::answered_at(&map, &source.marks, task).is_none()
+                    && (open.clone().any(|b| b.tasks.contains(task))
+                        || !facts::asked_by_others(&map, slug, &source.marks, task)))
+        })
         .collect::<Vec<_>>();
     if owed.is_empty() {
         return Ok(());
     }
-    let open = blocks.iter().filter(|b| b.done.is_none());
     let moving = owed
         .iter()
         .filter(|task| !open.clone().any(|b| b.tasks.contains(task)))

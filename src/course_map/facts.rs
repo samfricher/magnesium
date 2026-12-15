@@ -1486,6 +1486,31 @@ pub(crate) fn owed(
     out
 }
 
+pub(crate) fn asked_by_others(
+    map: &Map,
+    slug: &str,
+    marks: &crate::record::PlanEvidence,
+    task: &str,
+) -> bool {
+    let others = map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none())
+        .flat_map(|b| &b.tasks)
+        .filter(|other| *other != task)
+        .flat_map(|other| map.asks(other))
+        .collect::<BTreeSet<_>>();
+    let mut forms = map
+        .asks(task)
+        .into_iter()
+        .filter(|asked| map.is_form(asked))
+        .peekable();
+    forms.peek().is_some()
+        && forms.all(|form| others.contains(&form) || !tried_by(map, marks, &form).is_empty())
+}
+
 pub(crate) fn left_out(
     map: &Map,
     slug: &str,
@@ -1511,24 +1536,13 @@ pub(crate) fn left_out(
         places.insert(id.clone());
         places.extend(map.ancestors(id));
     }
-    let asked_by_others = |task: &str| {
-        let forms = map
-            .asks(task)
-            .into_iter()
-            .filter(|asked| map.is_form(asked))
-            .collect::<Vec<_>>();
-        !forms.is_empty()
-            && forms
-                .iter()
-                .all(|form| asks.contains(form) || !tried_by(map, marks, form).is_empty())
-    };
     rows.iter()
         .filter(|row| map.item(&row.item).is_some() && !map.is_cut(slug, &row.item))
         .filter(|row| match row.what.as_str() {
             "task" => {
                 !tasks.contains(&row.item)
                     && answered_at(map, marks, &row.item).is_none()
-                    && !asked_by_others(&row.item)
+                    && !asked_by_others(map, slug, marks, &row.item)
             }
             "form" => !asks.contains(&row.item) && tried_by(map, marks, &row.item).is_empty(),
             _ => {

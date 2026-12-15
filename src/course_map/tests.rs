@@ -2738,3 +2738,34 @@ fn an_answer_to_a_part_of_a_question_answers_the_question() {
     let known = marks(&[], &[("task.d2-long", 200)]);
     assert_eq!(super::facts::answered_at(&map, &known, "task.d2"), None);
 }
+
+#[test]
+fn a_task_a_new_schedule_replaced_with_another_on_the_same_form_does_not_come_back() {
+    let (mut store, folder) = ways();
+    let closed = json!({"title": "Steps", "tasks": ["task.d1", "task.d2"], "minutes": 40, "done": "2026-11-20"});
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"kind": "task", "title": "another weight", "ref": "d4"}],
+               "links": [{"item": "task.d4", "uses": ["lec08.2.step.weight"]}]}),
+    )
+    .unwrap();
+    let mut replan = |next: &[&str]| {
+        write_knowing(
+            &mut store,
+            &folder,
+            300,
+            &marks(&[], &[("task.d1", 200)]),
+            json!({"action": "write", "target": "m",
+                   "blocks": [closed, {"title": "Gates", "tasks": next, "minutes": 20}]}),
+        )
+        .unwrap()
+    };
+    let replaced = replan(&["task.d3", "task.d4"]);
+    assert!(replaced.get("rolled_forward").is_none(), "{replaced}");
+    let dropped = replan(&["task.d3"]);
+    assert_eq!(
+        dropped["rolled_forward"]["tasks"][0]["task"], "task.d2",
+        "{dropped}"
+    );
+}
