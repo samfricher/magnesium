@@ -720,11 +720,11 @@ const FILLER_WORDS: &[&str] = &[
     "a", "about", "am", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can",
     "could", "did", "do", "does", "doing", "don", "for", "from", "get", "got", "had", "has",
     "have", "he", "her", "here", "his", "how", "i", "if", "in", "into", "is", "isn", "it", "its",
-    "just", "know", "may", "me", "mean", "means", "might", "must", "my", "need", "no", "not", "of",
-    "on", "one", "only", "onto", "or", "our", "shall", "she", "should", "so", "still", "than",
-    "that", "the", "their", "them", "then", "there", "these", "they", "this", "those", "to", "use",
-    "used", "using", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "whose",
-    "why", "will", "with", "without", "won", "would", "you", "your",
+    "just", "know", "may", "me", "might", "must", "my", "need", "no", "not", "of", "on", "one",
+    "only", "onto", "or", "our", "shall", "she", "should", "so", "still", "than", "that", "the",
+    "their", "them", "then", "there", "these", "they", "this", "those", "to", "use", "used",
+    "using", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "whose", "why",
+    "will", "with", "without", "won", "would", "you", "your",
 ];
 const CONTRACTED: &[&str] = &["t", "s", "re", "ll", "ve", "d", "m"];
 
@@ -754,6 +754,14 @@ fn push_new(terms: &mut Vec<String>, term: String) {
     }
 }
 
+fn asks_what_it_means(words: &[String], place: usize) -> bool {
+    place + 1 == words.len()
+        && words[place] == "mean"
+        && words[..place]
+            .iter()
+            .any(|word| matches!(word.as_str(), "do" | "does" | "did"))
+}
+
 fn words_asked(text: &str) -> (Vec<String>, Vec<usize>) {
     let mut all = Vec::new();
     for token in text.split_whitespace() {
@@ -770,6 +778,7 @@ fn words_asked(text: &str) -> (Vec<String>, Vec<usize>) {
     }
     let mut asked = (0..all.len())
         .filter(|place| !FILLER_WORDS.contains(&all[*place].as_str()))
+        .filter(|place| !asks_what_it_means(&all, *place))
         .collect::<Vec<_>>();
     if asked.is_empty() {
         asked = (0..all.len()).collect();

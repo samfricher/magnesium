@@ -1959,3 +1959,17 @@ impl Drop for Fixture {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
+
+#[test]
+fn the_word_mean_is_dropped_only_where_it_asks_for_a_meaning() {
+    assert_eq!(query_words("what does a p-value mean?"), ["p", "value"]);
+    assert_eq!(
+        query_words("what is the mean of a sample"),
+        ["mean", "sample"]
+    );
+    assert_eq!(
+        query_words("how do I get the mean and variance"),
+        ["mean", "variance"]
+    );
+    assert_eq!(query_words("sample mean"), ["sample", "mean"]);
+}
