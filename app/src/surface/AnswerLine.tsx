@@ -232,6 +232,7 @@ const DrawnLine = forwardRef<LineBox, Props>(function DrawnLine(props, ref) {
       "aria-multiline": "true",
       spellcheck: "true",
       autocapitalize: "sentences",
+      writingsuggestions: "false",
       ...(given.row ? { "data-row": "" } : {}),
     });
 

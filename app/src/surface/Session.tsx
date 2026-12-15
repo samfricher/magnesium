@@ -2,7 +2,7 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 
 import { DRAWN_AT_MOST, OLDER_PAGE, takeTurns } from "../ahead";
 import { sentMaths } from "../maths";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, isHelp, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, turnMemory, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, isHelp, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
@@ -200,24 +200,7 @@ function Choices({ choices, focus }: { choices: Rest["choices"]; focus: boolean 
 }
 
 function liveTurn(session: SessionState): LessonTurn | null {
-  const live = session.live;
-  if (!live) return null;
-  return {
-    session: "",
-    ms: live.since,
-    learner: live.learner,
-    tutor: tutorText(live),
-    interrupted: live.interrupted,
-    ...(live.pick ? { pick: true } : {}),
-    ...(live.said ? { said: live.said } : {}),
-    ...(live.marks ? { marks: live.marks } : {}),
-    ...(live.change ? { change: live.change } : {}),
-    ...(live.posed ? { posed: live.posed } : {}),
-    ...(live.question ? { question: live.question } : {}),
-    ...(live.closing ? { closing: live.closing } : {}),
-    ...(live.step ? { step: live.step } : {}),
-    ...(live.held ? { held: live.held } : {}),
-  };
+  return session.live ? turnOf(session.live) : null;
 }
 
 const NO_MATHS: string[] = [];
@@ -692,7 +675,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   );
   const strike = useCallback(
     async (marks: Mark[], struck: boolean) => {
-      if (isBusyNow(now.current.session)) return;
+      if (isBusyNow(now.current.session)) return note("The mark can be changed when the reply ends.");
       const answers = [...new Set(marks.filter((mark) => mark.record).map((mark) => mark.id.split(":")[0]))];
       const session = now.current.props.tab.session;
       try {
@@ -1891,8 +1874,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       active={(atEnd || raised) && (!cardUp || side === "chat")}
                       busy={isBusy}
                       paused={paused}
-                      taskOpen={task !== null}
-                      memory={cards ? null : memory}
+                      taskOpen={task !== null && session.cards.length === 0}
+                      memory={cards || session.cards.length > 0 ? null : memory}
                       source={cards ? null : sourceOf(task, memoryKept)}
                       label={cards ? null : label}
                       placeholder={cardUp ? "Ask or say anything" : undefined}

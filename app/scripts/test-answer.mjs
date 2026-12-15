@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { asShown, emptySession, fromMemory, linksOpenBeside, reduce, saidByTheWindow, sentWords, sourceOf, turnMemory, writtenBefore } = await import("../src/lesson.ts");
+const { asShown, emptySession, fromMemory, linksOpenBeside, reduce, saidByTheWindow, sentWords, sourceOf, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
 const { rebuild } = await import("../src/rebuild.ts");
 const { fixedKeys } = await import("../src/fixedKeys.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -139,5 +139,11 @@ assert.deepEqual(
   "a paper handed in before the fields existed still reads as closed, and the line is not drawn",
 );
 assert.equal(saidByTheWindow(writtenBefore("Mark my Paper B. I used 40 of 50 minutes. My work: a.png\n\nSource: closed").text), true);
+
+const sureTurn = { session: "s", ms: 5, learner: "b is 2", tutor: "Right.", interrupted: false, signals: { answer: true, confidence: "sure" } };
+assert.deepEqual(reduce(emptySession, { type: "shown", turns: [sureTurn] }).live.signals, sureTurn.signals, "the newest answer of a lesson shown again still says how sure he was");
+assert.deepEqual(reduce(emptySession, { type: "opened", turns: [sureTurn] }).live.signals, sureTurn.signals);
+assert.deepEqual(reduce(emptySession, { type: "opened", turns: [sureTurn, { ...sureTurn, ms: 6 }] }).earlier[0].signals, sureTurn.signals);
+assert.deepEqual(turnOf(reduce(emptySession, { type: "sent", shown: "b is 2", now: 5, signals: sureTurn.signals }).live).signals, sureTurn.signals, "the turn being written is drawn with it too");
 
 console.log("answer: ok");

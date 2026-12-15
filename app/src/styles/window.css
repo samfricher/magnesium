@@ -133,7 +133,7 @@
 .session.with-panel .top-edge { right: var(--side-w, var(--panel-w)); }
 .session.with-panel .column,
 .session.with-panel .top-edge .inner {
-  --left: max(calc(var(--hang) + 24px), min(calc((100% + var(--side-w, var(--panel-w)) - var(--measure)) / 2), calc(100% - var(--hang) - 28px - 24em)));
+  --left: max(calc(var(--hang) + 30px), min(calc((100% + var(--side-w, var(--panel-w)) - var(--measure)) / 2), calc(100% - var(--hang) - 28px - 24em)));
   width: min(var(--measure), calc(100% - var(--hang) - 28px - var(--left)));
   margin-left: var(--left);
   margin-right: 0;

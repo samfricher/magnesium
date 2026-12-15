@@ -791,31 +791,33 @@ export const Composer = memo(
       <div className={`answer-row${content ? " said" : ""}`} ref={row} role="group" aria-label="How you are answering" data-role="answer-row" onKeyDown={onRowKey}>
         {card && plus}
         {props.memory && <MemorySwitch {...props.memory} stop />}
-        {content && (
-          <span className="sureness" role="radiogroup" aria-label="How sure are you?" data-role="sureness">
-            <span className="keys" aria-hidden="true">
-              ⇥
+        <span className="answer-end">
+          {content && (
+            <span className="sureness" role="radiogroup" aria-label="How sure are you?" data-role="sureness">
+              <span className="keys" aria-hidden="true">
+                ⇥
+              </span>
+              {CONFIDENCE.map((each, at) => (
+                <button
+                  key={each}
+                  type="button"
+                  role="radio"
+                  aria-checked={confidence === each}
+                  className={`choice${confidence === each ? " chosen" : ""}`}
+                  tabIndex={at === chosenAt ? 0 : -1}
+                  data-stop={at === chosenAt ? "" : undefined}
+                  data-drive={`sure-${each}`}
+                  onMouseDown={keep_}
+                  onClick={() => sure(each)}
+                >
+                  <span className="letter">{SURE_WORDS[each][0]}</span>
+                  {SURE_WORDS[each].slice(1)}
+                </button>
+              ))}
             </span>
-            {CONFIDENCE.map((each, at) => (
-              <button
-                key={each}
-                type="button"
-                role="radio"
-                aria-checked={confidence === each}
-                className={`choice${confidence === each ? " chosen" : ""}`}
-                tabIndex={at === chosenAt ? 0 : -1}
-                data-stop={at === chosenAt ? "" : undefined}
-                data-drive={`sure-${each}`}
-                onMouseDown={keep_}
-                onClick={() => sure(each)}
-              >
-                <span className="letter">{SURE_WORDS[each][0]}</span>
-                {SURE_WORDS[each].slice(1)}
-              </button>
-            ))}
-          </span>
-        )}
-        {card && lineTools}
+          )}
+          {card && lineTools}
+        </span>
       </div>
     );
 

@@ -100,14 +100,12 @@ function blankLive(learner: string, now: number, status: Status): Live {
   return { learner, done: [], streaming: "", status, doing: null, since: now, error: null, interrupted: false };
 }
 
-function asTurn(live: Live): LessonTurn | null {
-  const tutor = tutorText(live);
-  if (tutor === "" && live.learner.trim() === "") return null;
+export function turnOf(live: Live): LessonTurn {
   return {
     session: "",
     ms: live.since,
     learner: live.learner,
-    tutor,
+    tutor: tutorText(live),
     interrupted: live.interrupted,
     ...(live.pick ? { pick: true } : {}),
     ...(live.said ? { said: live.said } : {}),
@@ -120,6 +118,10 @@ function asTurn(live: Live): LessonTurn | null {
     ...(live.step ? { step: live.step } : {}),
     ...(live.held ? { held: live.held } : {}),
   };
+}
+
+function asTurn(live: Live): LessonTurn | null {
+  return tutorText(live) === "" && live.learner.trim() === "" ? null : turnOf(live);
 }
 
 const waitingOut = (text: string) => /waiting to try again/i.test(text);
