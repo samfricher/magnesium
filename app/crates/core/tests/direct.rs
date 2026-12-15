@@ -1351,9 +1351,8 @@ fn a_planner_started_after_a_model_change_runs_on_the_model_and_effort_picked_mi
 }
 
 #[test]
-fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept_beside_the_dispute()
- {
-    let answer = "I multiplied it out and got x^2+2x-1 SECONDRIGHT";
+fn a_disputed_mark_is_kept_and_goes_back_to_the_tutor_alone() {
+    let answer = "I multiplied it out and got x^2+2x-1";
     let (_script, path) = scripted(&json!([
         {"learner": "/magnesium:learn brackets",
          "tutor": "TUTOR-POSES. Expand (x+1)^2.",
@@ -1373,10 +1372,6 @@ fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept
     manager.send_with(answer, Some(Intent::Answer)).unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let first = mark_sent(&mut events);
-    assert!(
-        bench.logged("helper").is_empty(),
-        "an ordinary marked answer starts no second marker"
-    );
     events.drain();
     events.clear();
     manager
@@ -1390,89 +1385,21 @@ fn a_disputed_mark_is_marked_again_from_the_packet_alone_and_the_finding_is_kept
         )
         .unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    let end = done(&manager, &mut events);
-    assert!(ended_well(&end), "{end:?}");
 
-    let helpers = bench.logged("helper");
-    assert_eq!(helpers.len(), 1, "{helpers:#?}");
-    assert_eq!(helpers[0]["role"], "second");
-    let prompt = helpers[0]["prompt"].as_str().unwrap();
-    let packet: Value = serde_json::from_str(prompt).unwrap();
-    let mut keys: Vec<&str> = packet
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["questions", "submission"], "{packet}");
-    assert_eq!(packet["submission"], answer);
-    assert_eq!(packet["questions"][0]["question"], "Expand (x+1)^2.");
-    for absent in ["TUTOR", "mark", "stands", "expanding", "lesson-state"] {
-        assert!(
-            !prompt.contains(absent),
-            "{absent} reached the second marker: {prompt}"
-        );
-    }
-    let args: Vec<String> = serde_json::from_value(helpers[0]["args"].clone()).unwrap();
-    let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
-    assert_eq!(after("--tools"), "");
-    assert_eq!(after("--mcp-config"), r#"{"mcpServers":{}}"#);
-    assert!(
-        !args
-            .iter()
-            .any(|a| a.contains("mcp__magnesium") || a == "--add-dir"),
-        "{args:?}"
-    );
-    let cwd = PathBuf::from(helpers[0]["cwd"].as_str().unwrap());
-    assert!(
-        !cwd.starts_with(&bench.root) && !bench.root.starts_with(&cwd),
-        "the second marker runs outside the study folder: {cwd:?}"
-    );
-
-    let conn = bench.record();
-    let kept: (i64, String, Option<i64>, String) = conn
+    let disputes: i64 = bench
+        .record()
         .query_row(
-            "SELECT count(*), verdict, dispute_no, reason FROM second_opinions",
+            "SELECT count(*) FROM disputes WHERE item = 'expanding'",
             [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(
-        (kept.0, kept.1.as_str(), kept.2.is_some(), kept.3.as_str()),
-        (1, "right", true, "Read from the working alone.")
-    );
-    let marks: Vec<String> = conn
-        .prepare("SELECT mark FROM marks")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(marks, ["wrong"], "the second marker changes no mark");
-
-    let messages = bench.logged("message");
-    let last = messages.last().unwrap();
-    let delivered = last["learner"].as_str().unwrap();
+    assert_eq!(disputes, 1);
     assert!(
-        delivered.starts_with("<agent-message from=\"magnesium:second-marker\">")
-            && delivered.contains("you marked wrong, the second marker finds it right")
-            && delivered.contains("send correct"),
-        "{last:#?}"
+        bench.logged("helper").is_empty(),
+        "nothing marks the answer a second time"
     );
-    assert!(
-        last["state"]
-            .as_str()
-            .unwrap()
-            .contains("This message is from the second marker, not from the learner"),
-        "{last:#?}"
-    );
-    assert!(
-        !last["state"].as_str().unwrap().contains("planning run"),
-        "{last:#?}"
-    );
-    assert_eq!(bench.turns().len(), 3, "the finding is no learner message");
-    assert_eq!(bench.learner_words().len(), 3);
+    assert_eq!(bench.turns().len(), 3);
     manager.shut_down();
 }
 
@@ -1621,12 +1548,15 @@ fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass
         [
             ("chain-rule", Some("open"), "practised"),
             ("exponential-rule", Some("closed"), "pass"),
-            ("log-rule", Some("open"), "practised"),
+            ("log-rule", None, "practised"),
         ],
         "{carried:#?}"
     );
-    assert_eq!(carried[0].3, "the source was open");
-    assert_eq!(carried[2].3, "the window did not say the source was closed");
+    assert!(
+        carried[0].3.starts_with("first named in the reply at"),
+        "{carried:#?}"
+    );
+    assert_eq!(carried[2].3, "nobody said whether it was from memory");
     let explained: Vec<String> = conn
         .prepare("SELECT DISTINCT outcome FROM answer_items WHERE item = 'product-rule'")
         .unwrap()

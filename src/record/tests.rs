@@ -909,16 +909,9 @@ fn an_opening_task_written_this_sitting_gives_its_words_and_key_back_when_it_is_
     let wrote = say(&mut conn, 5, writing.clone(), later);
     let request: TurnRequest = serde_json::from_value(writing).unwrap();
     let result = super::facts::result(&conn, None, &wrote, &request, later);
-    let kept = result["opening"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{result}"));
-    assert!(
-        kept.contains("1 opening task kept") && kept.contains("o1"),
-        "{kept}"
-    );
-    assert!(
-        kept.contains("Due to ask on its own with no task written: y"),
-        "{kept}"
+    assert_eq!(
+        result["opening"], "Due to ask on its own with no task written: y.",
+        "{result}"
     );
     let posing = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "o1", "items": ["x"], "posed": "new_setting"}}});
     let posed = say(&mut conn, 6, posing.clone(), later + MINUTE);
@@ -977,7 +970,7 @@ fn the_evidence_counts_each_item_as_the_record_decided_it() {
     let b = &found.items["b"];
     assert_eq!((b.answers, b.missed, b.passes), (1, 1, 0));
     assert_eq!(b.note.as_deref(), Some("halved the width"));
-    assert!(b.facts.contains("none from a blank page"), "{}", b.facts);
+    assert!(b.facts.contains("1 answer, no pass"), "{}", b.facts);
     let c = &found.items["c"];
     assert_eq!((c.answers, c.shown), (0, 1));
     let d = &found.items["d"];
@@ -1021,7 +1014,16 @@ fn the_learners_own_lines_are_read_as_sureness_and_a_peek() {
     assert_eq!(
         turn::said_in("Source: closed\n\nSource: peeked").source,
         Some(turn::SourceState::Peeked),
-        "the more open of two states is kept"
+        "once the window saw a look, the answer keeps it"
+    );
+    assert_eq!(
+        turn::said_in("Source: peeked\n\nSource: closed").source,
+        Some(turn::SourceState::Peeked)
+    );
+    assert_eq!(
+        turn::said_in("Source: open\n\nSource: closed").source,
+        Some(turn::SourceState::Closed),
+        "otherwise the last line said is the one that holds"
     );
     assert_eq!(turn::said_in("Source: somewhere").source, None);
 }
@@ -1769,26 +1771,45 @@ fn a_slip_leaves_two_earlier_passes_standing_and_earns_none_while_a_gap_clears_t
     assert_eq!(row_of(&after, "x")["last"]["error"], "slip", "{after}");
 }
 
+fn error_of(conn: &Connection, item: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT m.error FROM marks m WHERE m.item = ?1 ORDER BY m.answer_no DESC LIMIT 1",
+        [item],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
 #[test]
-fn a_slip_without_a_standing_pass_is_recorded_as_a_gap() {
+fn a_slip_on_an_item_with_no_pass_stays_a_slip_and_the_next_one_is_a_gap() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     ask_again(&mut conn, &mut n, "x", noon());
     n += 1;
     let first = say(&mut conn, n, slipped("x"), noon() + MINUTE);
+    assert!(why(&first, "x").ends_with("a slip"));
+    assert_eq!(outcome(&first, "x"), "missed");
+    assert_eq!(error_of(&conn, "x").as_deref(), Some("slip"));
+    let row = row_of(&listed(&conn, None, noon() + 2 * MINUTE), "x");
+    assert_eq!(row["last"]["error"], "slip", "{row}");
+    assert_eq!(row["pass_days"].as_array().map(Vec::len), Some(0), "{row}");
+
+    ask_again(&mut conn, &mut n, "x", noon() + DAY);
+    n += 1;
+    let second = say(&mut conn, n, slipped("x"), noon() + DAY + MINUTE);
     assert!(
-        first
-            .warnings
-            .iter()
-            .any(|w| w.contains("recorded as a gap") && w.contains("no standing pass")),
-        "{:?}",
-        first.warnings
+        why(&second, "x").ends_with("a gap, the second slip with no pass in between"),
+        "{}",
+        why(&second, "x")
     );
-    let kept: Option<String> = conn
-        .query_row("SELECT error FROM marks WHERE item = 'x'", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(kept.as_deref(), Some("gap"));
-    assert!(!first.answers[0].marks[0].2.why.contains("a slip"));
+    assert_eq!(error_of(&conn, "x").as_deref(), Some("gap"));
+
+    pass_on(&mut conn, &mut n, "x", noon() + 2 * DAY, "as_source");
+    ask_again(&mut conn, &mut n, "x", noon() + 4 * DAY);
+    n += 1;
+    let after_pass = say(&mut conn, n, slipped("x"), noon() + 4 * DAY + MINUTE);
+    assert!(why(&after_pass, "x").ends_with("a slip"));
+    assert_eq!(error_of(&conn, "x").as_deref(), Some("slip"));
 }
 
 #[test]
@@ -1800,7 +1821,7 @@ fn a_second_slip_without_a_new_pass_is_recorded_as_a_gap_and_clears_passes() {
     ask_again(&mut conn, &mut n, "x", noon() + 3 * DAY);
     n += 1;
     let first_slip = say(&mut conn, n, slipped("x"), noon() + 3 * DAY + MINUTE);
-    assert!(first_slip.warnings.is_empty(), "{:?}", first_slip.warnings);
+    assert!(why(&first_slip, "x").ends_with("a slip"));
     assert_eq!(
         row_of(&listed(&conn, None, noon() + 3 * DAY + 2 * MINUTE), "x")["pass_days"]
             .as_array()
@@ -1811,12 +1832,9 @@ fn a_second_slip_without_a_new_pass_is_recorded_as_a_gap_and_clears_passes() {
     n += 1;
     let second_slip = say(&mut conn, n, slipped("x"), noon() + 4 * DAY + MINUTE);
     assert!(
-        second_slip
-            .warnings
-            .iter()
-            .any(|w| w.contains("repeated slip") && w.contains("recorded as a gap")),
-        "{:?}",
-        second_slip.warnings
+        why(&second_slip, "x").ends_with("a gap, the second slip with no pass in between"),
+        "{}",
+        why(&second_slip, "x")
     );
     let after = row_of(&listed(&conn, None, noon() + 4 * DAY + 2 * MINUTE), "x");
     assert_eq!(
@@ -1908,7 +1926,7 @@ fn slips_are_counted_apart_from_gaps_and_said_to_the_tutor_at_the_first_turn() {
 }
 
 #[test]
-fn an_error_kind_on_a_right_mark_is_not_kept_and_the_tutor_is_told() {
+fn an_error_kind_on_a_right_mark_is_not_kept() {
     let mut conn = store::in_memory().unwrap();
     let said = say(
         &mut conn,
@@ -1916,11 +1934,7 @@ fn an_error_kind_on_a_right_mark_is_not_kept_and_the_tutor_is_told() {
         json!({"message": "answer", "answers": [{"items": [{"item": "x", "mark": "right", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
         noon(),
     );
-    assert!(
-        said.warnings.iter().any(|w| w.contains("error kind on x")),
-        "{:?}",
-        said.warnings
-    );
+    assert_eq!(outcome(&said, "x"), "pass");
     let kept: Option<String> = conn
         .query_row("SELECT error FROM marks WHERE item = 'x'", [], |r| r.get(0))
         .unwrap();
@@ -1973,7 +1987,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2215,135 +2229,378 @@ fn say_as(conn: &mut Connection, n: u32, request: Value, said: turn::Said, at: i
     .unwrap()
 }
 
+fn stored_source(conn: &Connection, item: &str) -> (Option<String>, Option<String>) {
+    conn.query_row(
+        "SELECT a.source, m.source FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+          WHERE m.item = ?1 ORDER BY m.answer_no DESC LIMIT 1",
+        [item],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+
+fn source_said(item: &str, source: Option<&str>) -> Value {
+    let mut answer = json!({"items": [{"item": item, "mark": "right"}], "help": "none"});
+    if let Some(source) = source {
+        answer["source"] = json!(source);
+    }
+    json!({"message": "answer", "answers": [answer]})
+}
+
+fn from_memory(answer: &str, item: &str, source: &str) -> Value {
+    json!({"message": "talk", "correct": [{"answer": answer, "item": item, "mark": "right", "source": source}]})
+}
+
 #[test]
-fn where_the_host_sees_the_source_a_missing_state_is_recorded_open_and_the_more_open_state_wins() {
+fn the_tutors_source_is_taken_but_a_look_the_window_saw_stays_and_nothing_said_is_kept_as_nothing()
+{
+    use turn::SourceState::{Closed, Open, Peeked};
     let mut conn = store::in_memory().unwrap();
-    let seen = |source| turn::Said {
-        source,
-        sees_source: true,
-        ..Default::default()
-    };
-    say(&mut conn, 1, task_only("a", "d1"), noon());
-    let unsaid = say_as(&mut conn, 2, right("a"), seen(None), noon() + MINUTE);
-    assert_eq!(outcome(&unsaid, "a"), "practised");
+    for (i, (window, tutor, kept, outcome_is)) in [
+        (None, None, None, "practised"),
+        (None, Some("closed"), Some("closed"), "pass"),
+        (None, Some("peeked"), Some("peeked"), "practised"),
+        (Some(Closed), None, Some("closed"), "pass"),
+        (Some(Closed), Some("open"), Some("open"), "practised"),
+        (Some(Open), Some("closed"), Some("closed"), "pass"),
+        (Some(Peeked), None, Some("peeked"), "practised"),
+        (Some(Peeked), Some("closed"), Some("peeked"), "practised"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let i = u32::try_from(i).unwrap();
+        let item = format!("i{i}");
+        let at = noon() + i64::from(i) * 10 * MINUTE;
+        say(&mut conn, 2 * i + 1, task_only(&item, &format!("d{i}")), at);
+        let said = turn::Said {
+            source: window,
+            ..Default::default()
+        };
+        let answered = say_as(
+            &mut conn,
+            2 * i + 2,
+            source_said(&item, tutor),
+            said,
+            at + MINUTE,
+        );
+        assert_eq!(
+            outcome(&answered, &item),
+            outcome_is,
+            "{window:?} {tutor:?}"
+        );
+        assert!(answered.warnings.is_empty(), "{:?}", answered.warnings);
+        assert_eq!(
+            stored_source(&conn, &item),
+            (kept.map(str::to_owned), kept.map(str::to_owned)),
+            "{window:?} {tutor:?}"
+        );
+    }
+}
+
+#[test]
+fn a_right_answer_on_a_later_day_becomes_a_pass_when_the_learner_says_it_was_from_memory() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), noon());
+    say(&mut conn, 2, task_only("x", "d2"), noon() + DAY);
+    let answered = say(&mut conn, 3, source_said("x", None), noon() + DAY + MINUTE);
+    assert_eq!(outcome(&answered, "x"), "practised");
     assert_eq!(
-        unsaid.answers[0].marks[0].2.why,
-        "the window did not say the source was closed"
+        why(&answered, "x"),
+        "nobody said whether it was from memory"
     );
-    say(&mut conn, 3, task_only("b", "d2"), noon() + 2 * MINUTE);
-    let closed = say_as(
+    let passes = |conn: &Connection, at: i64| {
+        row_of(&listed(conn, None, at), "x")["pass_days"]
+            .as_array()
+            .map(Vec::len)
+    };
+    assert_eq!(passes(&conn, noon() + DAY + 2 * MINUTE), Some(0));
+
+    let id = answered.answers[0].id.clone();
+    let corrected = say(
         &mut conn,
         4,
-        right("b"),
-        seen(Some(turn::SourceState::Closed)),
-        noon() + 3 * MINUTE,
+        from_memory(&id, "x", "closed"),
+        noon() + DAY + 3 * MINUTE,
     );
-    assert_eq!(outcome(&closed, "b"), "pass");
-    say(&mut conn, 5, task_only("c", "d3"), noon() + 4 * MINUTE);
-    let tutor_saw = say_as(
+    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
+    assert_eq!(passes(&conn, noon() + DAY + 4 * MINUTE), Some(1));
+    assert_eq!(
+        stored_source(&conn, "x"),
+        (None, Some("closed".to_owned())),
+        "the first recording stands and the correction lies over it"
+    );
+
+    let wrong_after_all = say(
+        &mut conn,
+        5,
+        json!({"message": "talk", "correct": [{"answer": id, "item": "x", "mark": "wrong"}]}),
+        noon() + DAY + 5 * MINUTE,
+    );
+    assert_eq!(wrong_after_all.corrected[0].outcome.outcome, "missed");
+    assert_eq!(passes(&conn, noon() + DAY + 6 * MINUTE), Some(0));
+    let right_again = say(
         &mut conn,
         6,
-        json!({"message": "answer", "answers": [{"items": [{"item": "c", "mark": "right"}], "help": "none", "source": "open"}]}),
-        seen(Some(turn::SourceState::Closed)),
-        noon() + 5 * MINUTE,
+        json!({"message": "talk", "correct": [{"answer": id, "item": "x", "mark": "right"}]}),
+        noon() + DAY + 7 * MINUTE,
     );
     assert_eq!(
-        outcome(&tutor_saw, "c"),
-        "practised",
-        "the learner said their notes were open, so the tutor's open outranks the window's closed"
+        right_again.corrected[0].outcome.outcome, "pass",
+        "a later correction that names no source keeps the corrected one"
     );
-    say(&mut conn, 7, task_only("d", "d4"), noon() + 6 * MINUTE);
-    let terminal = say(
+    assert_eq!(passes(&conn, noon() + DAY + 8 * MINUTE), Some(1));
+    assert!(super::state::projections_current(&conn));
+}
+
+#[test]
+fn an_answer_from_memory_on_the_day_it_was_taught_stays_practice_and_says_why() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("x", "d1"), at_clock(10, 12, 0));
+    let answered = say(&mut conn, 2, source_said("x", None), at_clock(10, 12, 5));
+    let same_day =
+        "shown or asked earlier the same day, at 12:00, so it can count from 04:00 tomorrow";
+    assert_eq!(why(&answered, "x"), same_day);
+    let corrected = say(
         &mut conn,
-        8,
-        json!({"message": "answer", "answers": [{"items": [{"item": "d", "mark": "right"}], "help": "none"}]}),
-        noon() + 7 * MINUTE,
+        3,
+        from_memory(&answered.answers[0].id, "x", "closed"),
+        at_clock(10, 12, 6),
     );
-    assert_eq!(
-        outcome(&terminal, "d"),
-        "practised",
-        "a host that cannot see the source says nothing, and an answer that does not say it either earns no pass"
+    assert_eq!(corrected.corrected[0].outcome.outcome, "practised");
+    assert_eq!(corrected.corrected[0].outcome.why, same_day);
+}
+
+#[test]
+fn a_look_the_window_saw_is_put_right_only_by_a_correction() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, task_only("x", "d1"), noon());
+    let peeked = turn::Said {
+        source: Some(turn::SourceState::Peeked),
+        ..Default::default()
+    };
+    let answered = say_as(
+        &mut conn,
+        2,
+        source_said("x", Some("closed")),
+        peeked,
+        noon() + MINUTE,
     );
-    let kept: Vec<Option<String>> = conn
-        .prepare("SELECT source FROM answers ORDER BY answer_no")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .flatten()
-        .collect();
+    assert_eq!(outcome(&answered, "x"), "practised");
+    assert_eq!(why(&answered, "x"), "the source was peeked");
+    let corrected = say(
+        &mut conn,
+        3,
+        from_memory(&answered.answers[0].id, "x", "closed"),
+        noon() + 2 * MINUTE,
+    );
+    assert_eq!(corrected.corrected[0].outcome.outcome, "pass");
     assert_eq!(
-        kept,
-        vec![
-            Some("open".to_owned()),
-            Some("closed".to_owned()),
-            Some("open".to_owned()),
-            None
-        ]
+        stored_source(&conn, "x"),
+        (Some("peeked".to_owned()), Some("closed".to_owned()))
     );
 }
 
 #[test]
-fn where_the_host_sees_the_source_the_tutors_own_closed_does_not_stand_in_for_a_line_the_window_never_sent()
- {
+fn a_corrected_source_holds_for_every_item_of_the_answer() {
     let mut conn = store::in_memory().unwrap();
-    let unsent = || turn::Said {
-        source: None,
-        sees_source: true,
-        ..Default::default()
-    };
-    let claimed = |item: &str, source: &str| json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "right"}], "help": "none", "source": source}]});
-    say(&mut conn, 1, task_only("a", "d1"), noon());
-    let closed = say_as(
+    say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["x", "y", "z"], "posed": "as_source"}}}),
+        noon(),
+    );
+    let answered = say(
         &mut conn,
         2,
-        claimed("a", "closed"),
-        unsent(),
+        json!({"message": "answer", "answers": [{"items": [
+            {"item": "x", "mark": "right"}, {"item": "y", "mark": "right"}, {"item": "z", "mark": "wrong", "error": "slip"}],
+            "help": "none"}]}),
         noon() + MINUTE,
     );
-    assert_eq!(
-        outcome(&closed, "a"),
-        "practised",
-        "the window sees the source and sent no line, so the tutor's closed earns no pass"
+    let id = answered.answers[0].id.clone();
+    let corrected = say(
+        &mut conn,
+        3,
+        from_memory(&id, "x", "closed"),
+        noon() + 2 * MINUTE,
     );
-    assert_eq!(
-        closed.answers[0].marks[0].2.why,
-        "the window did not say the source was closed"
-    );
-    say(&mut conn, 3, task_only("b", "d2"), noon() + 2 * MINUTE);
-    let peeked = say_as(
+    let outcomes: Vec<(&str, &str)> = corrected
+        .corrected
+        .iter()
+        .map(|c| (c.item.as_str(), c.outcome.outcome))
+        .collect();
+    assert_eq!(outcomes, [("x", "pass"), ("y", "pass")]);
+    let after = listed(&conn, None, noon() + 3 * MINUTE);
+    for item in ["x", "y"] {
+        assert_eq!(
+            row_of(&after, item)["pass_days"].as_array().map(Vec::len),
+            Some(1),
+            "{item}: {after}"
+        );
+    }
+    let kept = say(
         &mut conn,
         4,
-        claimed("b", "peeked"),
-        unsent(),
-        noon() + 3 * MINUTE,
+        json!({"message": "talk", "correct": [{"answer": id, "item": "z", "mark": "wrong", "note": "lost a sign"}]}),
+        noon() + 4 * MINUTE,
     );
-    assert_eq!(outcome(&peeked, "b"), "practised");
+    assert_eq!(kept.corrected[0].outcome.outcome, "missed");
     assert_eq!(
-        peeked.answers[0].marks[0].2.why, "the source was peeked",
-        "what the tutor saw of an open source still stands"
+        error_of(&conn, "z").as_deref(),
+        Some("slip"),
+        "a correction that keeps the mark and names no kind keeps the kind"
     );
-    say(&mut conn, 5, task_only("c", "d3"), noon() + 4 * MINUTE);
-    let terminal = say(&mut conn, 6, claimed("c", "closed"), noon() + 5 * MINUTE);
+    assert!(super::state::projections_current(&conn));
+}
+
+#[test]
+fn an_answer_with_no_source_said_is_not_a_look_at_the_notes() {
+    let mut conn = store::in_memory().unwrap();
+    for (n, (item, source)) in [("unsaid", None), ("open", Some("open"))]
+        .into_iter()
+        .enumerate()
+    {
+        let n = u32::try_from(n).unwrap();
+        say(&mut conn, 2 * n + 1, task_only(item, item), noon());
+        let mut missed = source_said(item, source);
+        missed["answers"][0]["items"][0]["mark"] = json!("wrong");
+        say(&mut conn, 2 * n + 2, missed, noon() + MINUTE);
+    }
+    let looked = |item: &str| {
+        super::state::events(&conn, noon() + DAY)[item]
+            .iter()
+            .map(|event| event.looked)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(looked("unsaid"), [false]);
+    assert_eq!(looked("open"), [true]);
+}
+
+#[test]
+fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_can_be_put_right() {
+    let old = store::in_memory_as_made_before_a_source_could_be_corrected().unwrap();
+    old.execute_batch(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}'),
+           (2, 't2', 'claude:lesson', 2000, '2026-12-01', 'talk', '{}');
+         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES (1, 1, 'claude:lesson', 'd1', 'as_source');
+         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, source, at_ms, day) VALUES
+           (1, 'a1', 1, 'practice', 'as_source', 'none', 'open', 1000, '2026-12-01');
+         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
+           (1, 'latched', 'right', 'practised', 'the window did not say the source was closed'),
+           (1, 'fixed', 'wrong', 'missed', 'wrong');
+         INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, note, at_ms) VALUES
+           (1, 'fixed', 2, 'right', 'practised', 'the window did not say the source was closed', 'misread', 2000);
+         INSERT INTO second_opinions(answer_no, verdict, reason, at_ms) VALUES (1, 'wrong', 'the sign', 1500);",
+    )
+    .unwrap();
+    let mut conn = store::brought_up_to_date(old).unwrap();
+    let (version, corrections, opinion): (String, i64, String) = conn
+        .query_row(
+            "SELECT (SELECT value FROM meta WHERE key = 'version'), (SELECT count(*) FROM corrections),
+                    (SELECT reason FROM second_opinions)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
     assert_eq!(
-        outcome(&terminal, "c"),
-        "pass",
-        "a host that cannot see the source leaves it to the tutor"
+        (version.as_str(), corrections, opinion.as_str()),
+        ("7", 1, "the sign")
     );
-    let kept: Vec<Option<String>> = conn
-        .prepare("SELECT source FROM answers ORDER BY answer_no")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .flatten()
-        .collect();
+    for item in ["latched", "fixed"] {
+        assert_eq!(
+            marks_of(&conn, "a1", item),
+            ("right".to_owned(), "practised".to_owned())
+        );
+        assert_eq!(
+            stored_source(&conn, item),
+            (Some("open".to_owned()), Some("open".to_owned()))
+        );
+    }
+    let corrected = sent(&mut conn, 3, from_memory("a1", "latched", "closed"), 3000).unwrap();
+    assert!(
+        corrected
+            .corrected
+            .iter()
+            .all(|c| c.outcome.outcome == "pass"),
+        "both items of the answer are decided again"
+    );
+    for refused in [
+        "UPDATE corrections SET source = 'open'",
+        "DELETE FROM corrections",
+        "DELETE FROM second_opinions",
+        "INSERT INTO corrections(answer_no, item, turn_no, mark, outcome, why, source, at_ms) VALUES (1, 'fixed', 2, 'right', 'pass', 'x', 'glanced', 4000)",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+    let again = store::brought_up_to_date(conn).unwrap();
     assert_eq!(
-        kept,
-        vec![
-            Some("open".to_owned()),
-            Some("peeked".to_owned()),
-            Some("closed".to_owned())
-        ]
+        marks_of(&again, "a1", "latched"),
+        ("right".to_owned(), "pass".to_owned())
     );
+}
+
+#[test]
+fn the_result_carries_a_sentence_for_the_learner_only_when_the_source_alone_kept_a_right_answer_from_a_pass()
+ {
+    let mut conn = store::in_memory().unwrap();
+    let told = |conn: &Connection, request: &Value, committed: &Committed, at: i64| {
+        let request: TurnRequest = serde_json::from_value(request.clone()).unwrap();
+        super::facts::result(conn, None, committed, &request, at)
+            .get("tell_learner")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    let mut n = 0;
+    let mut ask = |conn: &mut Connection, request: Value, at: i64| {
+        n += 1;
+        let committed = say(conn, n, request.clone(), at);
+        let sentence = told(conn, &request, &committed, at);
+        (committed, sentence)
+    };
+    let start = at_clock(10, 12, 0);
+    assert_eq!(ask(&mut conn, set("x", "d1"), start).1, None);
+    assert_eq!(
+        ask(&mut conn, source_said("x", None), start + MINUTE).1,
+        None,
+        "a right step on the day it was taught says nothing about passes"
+    );
+    ask(&mut conn, task_only("x", "d2"), start + DAY);
+    let (unsaid, sentence) = ask(&mut conn, source_said("x", None), start + DAY + MINUTE);
+    assert_eq!(
+        sentence.as_deref(),
+        Some("Right. It counts as a pass if you did it from memory.")
+    );
+    let id = unsaid.answers[0].id.clone();
+    let (_, sentence) = ask(
+        &mut conn,
+        from_memory(&id, "x", "closed"),
+        start + DAY + 2 * MINUTE,
+    );
+    assert_eq!(sentence, None, "a pass needs no explanation");
+    for (request, words) in [
+        (
+            source_said("y", Some("open")),
+            Some("Right. Your notes were open, so it counts as practice, not a pass."),
+        ),
+        (wrong("z"), None),
+        (
+            json!({"message": "answer", "answers": [{"items": [{"item": "w", "mark": "right"}], "help": "hint"}]}),
+            None,
+        ),
+        (
+            json!({"message": "answer", "answers": [
+                {"ref": "Q1", "items": [{"item": "p", "mark": "right"}], "help": "none", "posed": "as_source"},
+                {"ref": "Q2", "items": [{"item": "q", "mark": "right"}], "help": "none", "posed": "as_source"},
+                {"ref": "Q3", "items": [{"item": "r", "mark": "wrong"}], "help": "none", "posed": "as_source"}]}),
+            Some("Q1, Q2: Right. It counts as a pass if you did it from memory."),
+        ),
+    ] {
+        ask(&mut conn, task_only("set", "d3"), start + 2 * DAY);
+        let (_, sentence) = ask(&mut conn, request.clone(), start + 2 * DAY + MINUTE);
+        assert_eq!(sentence.as_deref(), words, "{request}");
+    }
 }
 
 fn missed_with(item: &str, note: &str, error: Option<&str>) -> Value {
@@ -2577,13 +2834,16 @@ fn wrong_as(item: &str, error: Option<&str>) -> Value {
 }
 
 #[test]
-fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to_the_passes() {
+fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip() {
     let mut conn = store::in_memory().unwrap();
     let mut at = noon();
     let mut lines = Vec::new();
     let mut n = 0u32;
-    for error in [Some("gap"), None, Some("slip")] {
-        if error == Some("slip") {
+    for (i, error) in [Some("gap"), None, Some("slip"), Some("slip")]
+        .into_iter()
+        .enumerate()
+    {
+        if i == 2 {
             pass_on(&mut conn, &mut n, "a", at, "as_source");
             at += DAY;
         }
@@ -2595,21 +2855,14 @@ fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to
         lines.push(recorded(&conn, &missed, request, at + MINUTE));
         at += DAY;
     }
-    assert!(
-        lines[0].contains("a gap") && lines[0].contains("no longer counts"),
-        "{}",
-        lines[0]
-    );
-    assert!(!lines[0].contains("slip"), "{}", lines[0]);
-    assert!(
-        lines[1].contains("no kind said") && lines[1].contains("a gap"),
-        "{}",
-        lines[1]
-    );
-    assert!(
-        lines[2].contains("a slip") && !lines[2].contains("gap"),
-        "{}",
-        lines[2]
+    assert_eq!(
+        lines,
+        [
+            "a wrong: a gap",
+            "a wrong: no kind said, so it counts as a gap",
+            "a wrong: a slip",
+            "a wrong: a gap, the second slip with no pass in between",
+        ]
     );
 
     n += 1;
@@ -2622,10 +2875,7 @@ fn the_line_for_a_miss_says_whether_it_was_a_gap_or_a_slip_and_what_that_does_to
     let request: TurnRequest = serde_json::from_value(request).unwrap();
     let result = super::facts::result(&conn, None, &corrected, &request, at + 2 * MINUTE);
     let line = result["corrected"][0].as_str().unwrap();
-    assert!(
-        line.contains("a gap") && line.contains("no longer counts"),
-        "{line}"
-    );
+    assert!(line.ends_with(" now wrong: a gap"), "{line}");
 }
 
 fn timed_checks(conn: &mut Connection, n: &mut u32, from: i64) {
@@ -2658,7 +2908,10 @@ fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_ho
     );
     assert!(!all.contains("4 minutes each"), "{all}");
     let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
-    assert!(notice.contains("about 3 min each"), "{notice}");
+    assert!(
+        notice.contains("5 to ask on their own") && !notice.contains("min"),
+        "{notice}"
+    );
     let only = super::schedule::sitting_lines(&conn, None, None, now, now, true).join("\n");
     assert!(only.contains("About 15 minutes for the 5"), "{only}");
     assert!(!only.contains("4 minutes a check"), "{only}");
@@ -2777,13 +3030,13 @@ fn an_answer_just_after_midnight_to_what_was_shown_just_before_it_is_practice() 
     assert_eq!(outcome(&answered, "a"), "practised");
     assert_eq!(
         why(&answered, "a"),
-        "shown or asked earlier today, at 23:55: it can count from 05:55"
+        "shown or asked earlier the same day, at 23:55, so it can count from 06:05"
     );
     let early = say(&mut conn, 3, cold("a"), at_clock(11, 5, 0));
     assert_eq!(outcome(&early, "a"), "practised");
     assert_eq!(
         why(&early, "a"),
-        "shown or asked at 00:05, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 06:05"
+        "shown or asked at 00:05, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 04:00 tomorrow"
     );
     let same_day = say(&mut conn, 4, cold("a"), at_clock(11, 12, 10));
     assert_eq!(outcome(&same_day, "a"), "practised");
@@ -2803,7 +3056,7 @@ fn an_answer_before_four_in_the_morning_belongs_to_the_night_it_follows() {
     let same_night = say(&mut conn, 2, cold("a"), at_clock(11, 3, 30));
     assert_eq!(outcome(&same_night, "a"), "practised");
     assert!(
-        why(&same_night, "a").starts_with("shown or asked earlier today, at 01:30"),
+        why(&same_night, "a").starts_with("shown or asked earlier the same day, at 01:30"),
         "{}",
         why(&same_night, "a")
     );
@@ -2813,7 +3066,7 @@ fn an_answer_before_four_in_the_morning_belongs_to_the_night_it_follows() {
     assert_eq!(outcome(&new_day_too_soon, "b"), "practised");
     assert_eq!(
         why(&new_day_too_soon, "b"),
-        "shown or asked at 01:30, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 07:30"
+        "shown or asked at 01:30, under 6 hours before: a pass needs a night's sleep and 6 hours between, so it can count from 04:00 tomorrow"
     );
     let mut slept = store::in_memory().unwrap();
     say(&mut slept, 1, set("c", "d1"), at_clock(10, 23, 55));
@@ -2830,10 +3083,6 @@ fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() 
         json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "d1", "items": ["a"], "posed": "as_source"}}}),
         noon(),
     );
-    assert_eq!(
-        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
-        Some("this sitting: 1 turn over 0 min")
-    );
     let amended: TurnRequest =
         serde_json::from_value(json!({"message": "explain", "reply": {"explained": ["a"]}}))
             .unwrap();
@@ -2847,10 +3096,6 @@ fn a_turn_amended_to_another_kind_of_message_is_counted_as_the_kind_it_became() 
         noon() + MINUTE,
     )
     .unwrap();
-    assert_eq!(
-        super::facts::this_sitting(&conn, "a", noon()).as_deref(),
-        Some("this sitting: 1 turn over 0 min, 1 explanation asked for")
-    );
     let kinds: Vec<(String, String)> = conn
         .prepare("SELECT t.message, k.message FROM turns t JOIN turn_kinds k USING (turn_no)")
         .unwrap()

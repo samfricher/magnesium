@@ -95,8 +95,8 @@ impl std::fmt::Display for StudyDay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PassWait {
     Open,
-    SameDay { shown_ms: i64, from_ms: i64 },
-    TooSoon { shown_ms: i64, from_ms: i64 },
+    SameDay { shown_ms: i64 },
+    TooSoon { shown_ms: i64 },
 }
 
 impl PassWait {
@@ -121,11 +121,10 @@ pub(crate) fn pass_wait(
     let Some(shown_ms) = last_exposure_ms else {
         return PassWait::Open;
     };
-    let from_ms = earliest_pass_ms(shown_ms, rollover);
     if StudyDay::of(answer_ms, rollover) <= StudyDay::of(shown_ms, rollover) {
-        PassWait::SameDay { shown_ms, from_ms }
+        PassWait::SameDay { shown_ms }
     } else if answer_ms.saturating_sub(shown_ms) < PASS_GAP_MS {
-        PassWait::TooSoon { shown_ms, from_ms }
+        PassWait::TooSoon { shown_ms }
     } else {
         PassWait::Open
     }
@@ -192,8 +191,7 @@ mod tests {
         assert_eq!(
             pass_wait(Some(at(10, 23, 55)), at(11, 0, 5), four()),
             PassWait::SameDay {
-                shown_ms: at(10, 23, 55),
-                from_ms: at(11, 5, 55)
+                shown_ms: at(10, 23, 55)
             }
         );
         assert!(!pass_eligible(Some(at(11, 1, 30)), at(11, 3, 30), four()));
@@ -204,8 +202,7 @@ mod tests {
         assert_eq!(
             pass_wait(Some(at(11, 1, 30)), at(11, 4, 30), four()),
             PassWait::TooSoon {
-                shown_ms: at(11, 1, 30),
-                from_ms: at(11, 7, 30)
+                shown_ms: at(11, 1, 30)
             }
         );
         assert!(pass_eligible(Some(at(11, 1, 30)), at(11, 7, 30), four()));

@@ -52,12 +52,6 @@ pub(crate) fn sitting_start(conn: &Connection, now_ms: i64) -> i64 {
     start
 }
 
-fn clock(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%H:%M").to_string())
-        .unwrap_or_default()
-}
-
 fn when(ms: i64, now_ms: i64) -> String {
     let day = crate::sittings::local_day(ms);
     let today = crate::sittings::local_day(now_ms);
@@ -151,12 +145,13 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
             format!("{} answers", record.answers)
         };
         let passes = match record.passes {
-            0 => "none from a blank page".to_owned(),
-            n => format!("{n} from a blank page"),
+            0 => "no pass".to_owned(),
+            1 => "1 pass".to_owned(),
+            n => format!("{n} passes"),
         };
         parts.push(format!("{answers}, {passes}"));
         if record.practised > 0 {
-            parts.push(format!("{} practised the same day", record.practised));
+            parts.push(format!("{} counted as practice", record.practised));
         }
         if let Some(last) = record.last_ms {
             parts.push(format!("last {}", when(last, now_ms)));
@@ -186,41 +181,6 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
         parts.push(format!("last note: {}", clip(note, 120)))
     }
     parts.join("; ")
-}
-
-pub(crate) fn this_sitting(conn: &Connection, item: &str, since: i64) -> Option<String> {
-    let turns = rows(
-        conn,
-        "SELECT t.at_ms, t.message FROM turn_kinds t
-          WHERE t.at_ms >= ?2 AND (
-                EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item = ?1)
-             OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
-                        WHERE a.turn_no = t.turn_no AND i.item = ?1)
-             OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
-                        WHERE k.turn_no = t.turn_no AND i.item = ?1))
-          ORDER BY t.at_ms",
-        params![item, since],
-        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-    );
-    let (first, last) = (turns.first()?.0, turns.last()?.0);
-    let explains = turns.iter().filter(|(_, m)| m == "explain").count();
-    let minutes = (last - first) / 60_000;
-    let mut text = format!(
-        "this sitting: {} {} over {minutes} min",
-        turns.len(),
-        if turns.len() == 1 { "turn" } else { "turns" }
-    );
-    if explains > 0 {
-        text.push_str(&format!(
-            ", {explains} {} asked for",
-            if explains == 1 {
-                "explanation"
-            } else {
-                "explanations"
-            }
-        ));
-    }
-    Some(text)
 }
 
 pub(crate) fn open_task(conn: &Connection, thread: &str) -> Option<String> {
@@ -333,21 +293,17 @@ pub(crate) fn answers_only(conn: &Connection, since: i64) -> bool {
     .unwrap_or(false)
 }
 
-fn kind_words(error: Option<super::turn::ErrorKind>) -> &'static str {
-    match error {
-        Some(super::turn::ErrorKind::Slip) => "",
-        Some(super::turn::ErrorKind::Gap) => ", a gap: any pass the item had no longer counts",
-        None => ", no kind said, so it counts as a gap: any pass the item had no longer counts",
-    }
-}
-
-fn outcome_words(outcome: &str) -> &'static str {
-    match outcome {
-        "pass" => "a pass",
-        "practised" => "practised, not a pass",
-        "helped" => "helped, not a pass",
-        "missed" => "not a pass",
-        _ => "a real test's mark",
+fn decided(mark: Mark, outcome: &super::turn::Outcome) -> String {
+    let why = outcome.why.as_str();
+    match outcome.outcome {
+        "pass" => format!("a pass, {why}"),
+        "practised" => format!("practised, not a pass, {why}"),
+        "helped" => format!("helped, not a pass, {why}"),
+        "missed" => why
+            .strip_prefix(&wire(&mark))
+            .map_or(why, |kind| kind.trim_start_matches(", "))
+            .to_owned(),
+        _ => why.to_owned(),
     }
 }
 
@@ -379,14 +335,13 @@ pub(crate) struct Written {
     pub(crate) items: Vec<String>,
     pub(crate) text: String,
     pub(crate) key: String,
-    pub(crate) at_ms: i64,
     pub(crate) posed: bool,
 }
 
 pub(crate) fn written_openings(conn: &Connection, since: i64) -> Vec<Written> {
     rows(
         conn,
-        "SELECT o.ref, o.items_json, o.text, o.key, o.at_ms,
+        "SELECT o.ref, o.items_json, o.text, o.key,
                 EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref AND k.turn_no >= o.turn_no)
            FROM openings o
           WHERE o.at_ms >= ?1
@@ -400,8 +355,7 @@ pub(crate) fn written_openings(conn: &Connection, since: i64) -> Vec<Written> {
                 items: serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default(),
                 text: r.get(2)?,
                 key: r.get(3)?,
-                at_ms: r.get(4)?,
-                posed: r.get(5)?,
+                posed: r.get(4)?,
             })
         },
     )
@@ -442,30 +396,17 @@ fn just_checks_asked(conn: &Connection, since: i64) -> bool {
     .unwrap_or(false)
 }
 
-fn opening_fact(
+fn unwritten_checks(
     conn: &Connection,
     view: Option<&RecordView>,
     target: Option<&str>,
     since: i64,
     now_ms: i64,
-) -> String {
-    let written = written_openings(conn, since);
-    let covered: BTreeSet<&String> = written.iter().flat_map(|task| task.items.iter()).collect();
-    let mut text = format!(
-        "{} opening {} kept with {}, before any is posed: {}.",
-        written.len(),
-        if written.len() == 1 { "task" } else { "tasks" },
-        if written.len() == 1 {
-            "its key"
-        } else {
-            "their keys"
-        },
-        written
-            .iter()
-            .map(|task| format!("{} ({})", task.reference, task.items.join(", ")))
-            .collect::<Vec<_>>()
-            .join("; ")
-    );
+) -> Option<String> {
+    let covered: BTreeSet<String> = written_openings(conn, since)
+        .into_iter()
+        .flat_map(|task| task.items)
+        .collect();
     let bare = super::schedule::checks_alone(
         conn,
         view,
@@ -477,18 +418,17 @@ fn opening_fact(
     .into_iter()
     .filter(|item| !covered.contains(item))
     .collect::<Vec<_>>();
-    if !bare.is_empty() {
-        text.push_str(&format!(
-            " Due to ask on {} with no task written: {}.",
+    (!bare.is_empty()).then(|| {
+        format!(
+            "Due to ask on {} with no task written: {}.",
             if bare.len() == 1 {
                 "its own"
             } else {
                 "their own"
             },
             bare.join(", ")
-        ));
-    }
-    text
+        )
+    })
 }
 
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
@@ -513,8 +453,7 @@ pub(crate) fn turn_facts(
         };
         facts.push(("the open task", line));
     }
-    let only = answers_only(conn, since);
-    if only {
+    if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }
     let target: Option<String> = conn
@@ -531,57 +470,6 @@ pub(crate) fn turn_facts(
         super::schedule::due_fact(conn, view, target.as_deref(), since, now_ms, checks_only)
             .map(|fact| ("the checks due", fact)),
     );
-    if !only {
-        let quiet = rows(
-            conn,
-            "SELECT EXISTS(SELECT 1 FROM tasks k WHERE k.turn_no = t.turn_no)
-               FROM turns t WHERE t.thread = ?1 AND t.at_ms >= ?2 ORDER BY t.turn_no DESC",
-            params![thread, since],
-            |r| r.get::<_, bool>(0),
-        )
-        .into_iter()
-        .take_while(|set| !set)
-        .count();
-        if quiet >= 3 {
-            facts.push((
-                "the replies that set no task",
-                format!(" Your last {quiet} replies set no task."),
-            ));
-        }
-    }
-    let in_hand: Option<(i64, i64)> = conn
-        .query_row(
-            "WITH open AS (SELECT item FROM task_items WHERE task_no =
-                 (SELECT k.task_no FROM tasks k WHERE k.closed_turn IS NULL
-                     AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2))
-                   ORDER BY k.task_no DESC LIMIT 1))
-             SELECT min(t.at_ms), count(*) FROM turns t
-              WHERE t.at_ms >= ?1 AND (
-                    EXISTS(SELECT 1 FROM touches x WHERE x.turn_no = t.turn_no AND x.item IN open)
-                 OR EXISTS(SELECT 1 FROM answers a JOIN answer_items i ON i.answer_no = a.answer_no
-                            WHERE a.turn_no = t.turn_no AND i.item IN open)
-                 OR EXISTS(SELECT 1 FROM tasks k JOIN task_items i ON i.task_no = k.task_no
-                            WHERE k.turn_no = t.turn_no AND i.item IN open))",
-            params![since, thread],
-            |r| {
-                Ok(r.get::<_, Option<i64>>(0)?
-                    .map(|first| (first, r.get::<_, i64>(1).unwrap_or(0))))
-            },
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    if let Some((first, turns)) = in_hand {
-        facts.push((
-            "the minutes on the open task",
-            format!(
-                " On the open task's items this sitting: {} min over {turns} {}.",
-                (now_ms - first).max(0) / 60_000,
-                if turns == 1 { "turn" } else { "turns" }
-            ),
-        ));
-    }
     facts
 }
 
@@ -606,33 +494,22 @@ pub(crate) fn state_lines(
     if answers_only(conn, since) {
         lines.push("Answers only: on, until this sitting ends.".into());
     }
-    let turns: i64 = conn
-        .query_row(
-            "SELECT count(*) FROM turns WHERE at_ms >= ?1",
-            [since],
-            |r| r.get(0),
-        )
-        .unwrap_or(0);
-    if turns > 0 {
-        lines.push(format!(
-            "This sitting: {turns} {} since {}.",
-            if turns == 1 { "turn" } else { "turns" },
-            clock(since)
-        ));
-        let worked = rows(
-            conn,
-            "SELECT item FROM (
-               SELECT x.item AS item, t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no WHERE t.at_ms >= ?1
-               UNION ALL SELECT i.item, t.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no JOIN turns t ON t.turn_no = a.turn_no WHERE t.at_ms >= ?1
-               UNION ALL SELECT i.item, t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1)
-             GROUP BY item ORDER BY max(at) DESC LIMIT ?2",
-            params![since, LISTED as i64],
-            |r| r.get::<_, String>(0),
-        );
-        for item in worked {
-            let facts = known(view, &item, phrase(conn, &item, now_ms));
-            lines.push(format!("- {item}: {facts}"));
-        }
+    let worked = rows(
+        conn,
+        "SELECT item FROM (
+           SELECT x.item AS item, t.at_ms AS at FROM touches x JOIN turns t ON t.turn_no = x.turn_no WHERE t.at_ms >= ?1
+           UNION ALL SELECT i.item, t.at_ms FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no JOIN turns t ON t.turn_no = a.turn_no WHERE t.at_ms >= ?1
+           UNION ALL SELECT i.item, t.at_ms FROM task_items i JOIN tasks k ON k.task_no = i.task_no JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1)
+         GROUP BY item ORDER BY max(at) DESC LIMIT ?2",
+        params![since, LISTED as i64],
+        |r| r.get::<_, String>(0),
+    );
+    if !worked.is_empty() {
+        lines.push("Worked on this sitting, latest first:".into());
+    }
+    for item in worked {
+        let facts = known(view, &item, phrase(conn, &item, now_ms));
+        lines.push(format!("- {item}: {facts}"));
     }
     if let Some(checks_only) = schedule {
         lines.extend(super::schedule::sitting_lines(
@@ -749,6 +626,70 @@ fn exam_wrapper(
     }))
 }
 
+fn told<'a>(
+    marks: impl Iterator<Item = (Mark, &'a super::turn::Outcome)> + Clone,
+) -> Option<&'a str> {
+    if marks
+        .clone()
+        .any(|(mark, outcome)| mark != Mark::Right || outcome.outcome == "pass")
+    {
+        return None;
+    }
+    let mut tells = marks.filter_map(|(_, outcome)| outcome.tell.as_deref());
+    tells
+        .clone()
+        .find(|tell| *tell == super::turn::IF_FROM_MEMORY)
+        .or_else(|| tells.next())
+}
+
+fn tell_learner(committed: &Committed) -> Option<String> {
+    let mut sentences: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut add = |sentence: Option<_>, name: String| {
+        let Some(sentence) = sentence else {
+            return;
+        };
+        match sentences.iter_mut().find(|(known, _)| *known == sentence) {
+            Some((_, names)) => names.push(name),
+            None => sentences.push((sentence, vec![name])),
+        }
+    };
+    for answer in &committed.answers {
+        add(
+            told(
+                answer
+                    .marks
+                    .iter()
+                    .map(|(_, mark, outcome, _)| (*mark, outcome)),
+            ),
+            answer.question.clone().unwrap_or_default(),
+        );
+    }
+    let corrected: BTreeSet<&str> = committed
+        .corrected
+        .iter()
+        .map(|c| c.answer.as_str())
+        .collect();
+    for answer in &corrected {
+        let items = committed.corrected.iter().filter(|c| c.answer == *answer);
+        add(
+            told(items.clone().map(|c| (c.mark, &c.outcome))),
+            items.map(|c| c.item.clone()).collect::<Vec<_>>().join(", "),
+        );
+    }
+    let alone = committed.answers.len() + corrected.len() == 1;
+    let words = sentences
+        .into_iter()
+        .map(|(sentence, names)| {
+            if alone {
+                sentence.to_owned()
+            } else {
+                format!("{}: {sentence}", names.join(", "))
+            }
+        })
+        .collect::<Vec<_>>();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
 pub(crate) fn result(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -758,9 +699,6 @@ pub(crate) fn result(
 ) -> Value {
     let since = sitting_start(conn, now_ms);
     let mut out = json!({"turn": committed.turn_id});
-    if committed.amended {
-        out["amended"] = json!(super::turn::AMENDED);
-    }
     let mut named = Vec::new();
     if !committed.answers.is_empty() {
         let several = committed.answers.len() > 1;
@@ -774,20 +712,20 @@ pub(crate) fn result(
                 .confidence
                 .map(|c| format!(" ({})", wire(&c)))
                 .unwrap_or_default();
-            for (item, mark, outcome, error) in &answer.marks {
-                let kind = if outcome.outcome == "missed" {
-                    kind_words(*error)
-                } else {
-                    ""
-                };
+            for (item, mark, outcome, _) in &answer.marks {
                 recorded.push(format!(
-                    "{head}{item} {}{sure}: {}, {}{kind}",
+                    "{head}{item} {}{sure}: {}",
                     wire::<Mark>(mark),
-                    outcome_words(outcome.outcome),
-                    outcome.why
+                    decided(*mark, outcome)
                 ));
                 named.push(item.clone());
             }
+        }
+        if let Some(line) = recorded
+            .iter_mut()
+            .find(|line| line.ends_with(super::turn::SOURCE_NOT_SAID))
+        {
+            line.push_str("; if the learner says it was, send correct with source closed");
         }
         out["recorded"] = json!(recorded);
         if several {
@@ -821,18 +759,12 @@ pub(crate) fn result(
                 .corrected
                 .iter()
                 .map(|c| {
-                    let kind = if c.outcome.outcome == "missed" {
-                        kind_words(c.error)
-                    } else {
-                        ""
-                    };
                     format!(
-                        "{} in {} now {}: {}, {}{kind}",
+                        "{} in {} now {}: {}",
                         c.item,
                         c.answer,
                         wire::<Mark>(&c.mark),
-                        outcome_words(c.outcome.outcome),
-                        c.outcome.why
+                        decided(c.mark, &c.outcome)
                     )
                 })
                 .collect::<Vec<_>>()
@@ -869,6 +801,9 @@ pub(crate) fn result(
         })
         .map(|(item, _, _, _)| item.as_str())
         .collect();
+    if let Some(words) = tell_learner(committed) {
+        out["tell_learner"] = json!(words);
+    }
     if !sure_and_wrong.is_empty() {
         out["hypercorrection"] = json!(sure_and_wrong);
     }
@@ -938,9 +873,6 @@ pub(crate) fn result(
         {
             text = format!("{text}; {status}");
         }
-        if let Some(sitting) = this_sitting(conn, &item, since) {
-            text = format!("{text}; {sitting}");
-        }
         let text = known(view, &item, text);
         items.insert(item, json!(text));
     }
@@ -968,14 +900,11 @@ pub(crate) fn result(
         }
         out["sitting_ended"] = json!(text);
     }
-    if !request.opening.is_empty() {
-        out["opening"] = json!(opening_fact(
-            conn,
-            view,
-            committed.target.as_deref(),
-            since,
-            now_ms
-        ));
+    if !request.opening.is_empty()
+        && let Some(words) =
+            unwritten_checks(conn, view, committed.target.as_deref(), since, now_ms)
+    {
+        out["opening"] = json!(words);
     }
     if let Some(task) = request.reply.as_ref().and_then(|reply| reply.task.as_ref())
         && let Some(written) = written_openings(conn, since)
@@ -986,14 +915,8 @@ pub(crate) fn result(
             "ref": written.reference,
             "task": written.text,
             "key": written.key,
-            "note": format!(
-                "Written at {}, before it was posed. Pose it in these words and mark the answer against this key.",
-                clock(written.at_ms)
-            ),
+            "note": "Pose it in these words and mark the answer against this key.",
         });
-    }
-    if committed.reported {
-        out["learner"] = json!("no hook captured this message; it is kept as you reported it");
     }
     if !committed.warnings.is_empty() {
         out["warnings"] = json!(committed.warnings);

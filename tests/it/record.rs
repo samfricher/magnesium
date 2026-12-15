@@ -282,10 +282,7 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
         stop(&e, id, "An explanation.");
     }
     let notice = prompt(&e, "p4", "ok, what next");
-    assert!(
-        notice.contains("Your last 3 replies set no task."),
-        "{notice}"
-    );
+    assert!(!notice.contains("replies"), "{notice}");
     assert!(notice.len() <= 512, "{notice}");
     turn(
         &e,
@@ -294,7 +291,6 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
     stop(&e, "p4", "Answers only, then.");
     let notice = prompt(&e, "p5", "and the range?");
     assert!(notice.contains("Answers only: on."), "{notice}");
-    assert!(!notice.contains("set no task"), "{notice}");
     turn(
         &e,
         json!({"message": "talk", "answers_only": false, "reply": {"explained": [], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
@@ -303,7 +299,7 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
     let notice = prompt(&e, "p6", "is it 5?");
     assert!(notice.contains("Open task: mean.q1 (mean)"), "{notice}");
     assert!(
-        notice.contains("On the open task's items this sitting: 0 min over 5 turns."),
+        !notice.contains("this sitting") && !notice.contains(" min "),
         "{notice}"
     );
 
@@ -334,7 +330,6 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
         json!({"message": "talk", "target": "test-1", "learner_text": "I have a test tomorrow", "reply": {"explained": ["mean"], "task": {"ref": "mean.q1", "items": ["mean"], "posed": "as_source"}}}),
     );
     assert_eq!(amended["turn"], first["turn"], "{amended}");
-    assert!(amended["amended"].is_string(), "{amended}");
     assert!(
         amended["open_task"]
             .as_str()
@@ -382,7 +377,6 @@ fn a_task_decided_after_the_first_turn_call_is_added_to_that_message_until_the_r
         &e,
         json!({"reply": {"explained": [], "task": {"ref": "mean.q2", "items": ["mean"], "posed": "new_setting"}}}),
     );
-    assert!(next.get("amended").is_none(), "{next}");
     assert_ne!(next["turn"], first["turn"], "{next}");
 }
 
@@ -404,14 +398,12 @@ fn marks_decided_after_the_first_turn_call_join_that_message_until_the_reply_is_
         ], "reply": {"explained": ["median"], "task": {"ref": "median.q1", "items": ["median"], "posed": "new_setting"}}}),
     );
     assert_eq!(marked["turn"], first["turn"], "{marked}");
-    assert!(marked["amended"].is_string(), "{marked}");
     assert!(marked.get("guidance").is_none(), "{marked}");
     assert!(marked.get("state").is_none(), "{marked}");
-    assert!(marked.get("learner").is_none(), "{marked}");
     let recorded = marked["recorded"].to_string();
     for line in [
         "q1: mean right (sure): a pass, from a blank page",
-        "q2: median wrong (unsure): not a pass, wrong",
+        "q2: median wrong (unsure): no kind said, so it counts as a gap",
     ] {
         assert!(recorded.contains(line), "{line}: {recorded}");
     }
@@ -866,10 +858,10 @@ fn a_paper_returned_whole_is_recorded_question_by_question_with_each_ones_confid
     };
     let recorded = marked["recorded"].to_string();
     for line in [
-        "mocka.q2: variance wrong (sure): not a pass, wrong",
-        "mocka.q3: median wrong (unsure): not a pass, wrong",
+        "mocka.q2: variance wrong (sure): no kind said, so it counts as a gap",
+        "mocka.q3: median wrong (unsure): no kind said, so it counts as a gap",
         "mocka.q1: mean right (sure): a pass, from a blank page",
-        "mocka.q4: mean wrong (guess): not a pass, wrong",
+        "mocka.q4: mean wrong (guess): no kind said, so it counts as a gap",
     ] {
         assert!(recorded.contains(line), "{line}: {recorded}");
     }
@@ -1470,7 +1462,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(
@@ -1491,7 +1483,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
     assert!(
         corrected["corrected"][0]
             .as_str()
-            .is_some_and(|line| line.contains("argued in a1 now partly: not a pass")),
+            .is_some_and(|line| line.starts_with("argued in a1 now partly: ")),
         "{corrected}"
     );
 }
@@ -1561,7 +1553,7 @@ fn last_answer(e: &TestEnvironment, item: &str) -> (Option<String>, String, Stri
 }
 
 #[test]
-fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was_closed() {
+fn in_the_window_an_answer_with_no_source_said_is_kept_as_unsaid_and_put_right_by_the_learner() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     drills(&e, 5);
@@ -1570,34 +1562,49 @@ fn in_the_window_an_answer_earns_a_pass_only_when_the_window_says_the_source_was
     window.said("p1", "/magnesium:learn the drills");
     window.turn(json!({"message": "talk", "reply": {"explained": [], "task": task(1)}}));
     window.replied("p1", "Drill one: solve x + 1 = 3.");
+    let mut unsaid = String::new();
     for (at, (line, source, outcome)) in [
-        ("", "open", "practised"),
-        ("\n\nSource: closed", "closed", "pass"),
-        ("\n\nSource: open", "open", "practised"),
-        ("\n\nSource: peeked", "peeked", "practised"),
+        ("", None, "practised"),
+        ("\n\nSource: closed", Some("closed"), "pass"),
+        ("\n\nSource: open", Some("open"), "practised"),
+        ("\n\nSource: peeked", Some("peeked"), "practised"),
     ]
     .into_iter()
     .enumerate()
     {
         let (drill, id) = (at + 1, format!("p{}", at + 2));
         window.said(&id, &format!("x = 2{line}"));
-        window.turn(json!({"message": "answer",
+        let marked = window.turn(json!({"message": "answer",
             "answers": [{"items": [{"item": format!("task.d{drill}"), "mark": "right"}], "help": "none"}],
             "reply": {"explained": [], "task": task(drill + 1)}}));
         window.replied(&id, "Right. The next drill.");
         let (kept, counted, why) = last_answer(&e, &format!("task.d{drill}"));
         assert_eq!(
             (kept.as_deref(), counted.as_str()),
-            (Some(source), outcome),
+            (source, outcome),
             "an answer sent with {line:?}: {why}"
         );
         if line.is_empty() {
-            assert!(
-                why.contains("did not say the source was closed"),
-                "a missing state says why it earned no pass: {why}"
+            assert_eq!(why, "nobody said whether it was from memory");
+            assert_eq!(
+                marked["tell_learner"],
+                "Right. It counts as a pass if you did it from memory."
             );
+            unsaid = marked["answer"].as_str().unwrap().to_owned();
         }
     }
+    window.said("p6", "I did the first one from memory");
+    let corrected = window.turn(json!({"message": "talk", "correct": [
+        {"answer": unsaid, "item": "task.d1", "mark": "right", "source": "closed"}]}));
+    assert!(corrected.get("tell_learner").is_none(), "{corrected}");
+    let (outcome, source): (String, String) = record(&e)
+        .query_row(
+            "SELECT outcome, source FROM marks WHERE item = 'task.d1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((outcome.as_str(), source.as_str()), ("pass", "closed"));
 }
 
 fn told_to_the_windows_engine(e: &TestEnvironment, id: &str, text: &str) -> String {
@@ -1661,8 +1668,8 @@ fn an_engine_that_replies_before_it_records_is_given_a_sittings_facts_with_its_f
 }
 
 #[test]
-fn a_paper_handed_in_from_the_window_is_closed_and_one_typed_into_the_chat_says_how_it_would_count()
-{
+fn a_papers_source_is_the_windows_where_it_saw_the_sitting_and_the_tutors_for_each_question_otherwise()
+ {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let window = Window { e: &e };
@@ -1693,21 +1700,17 @@ fn a_paper_handed_in_from_the_window_is_closed_and_one_typed_into_the_chat_says_
     window.said("p2", "Mark my Mock B. Q1: 12. Q2: 7");
     let typed = window.turn(json!({"message": "answer", "answers": [
         {"ref": "q1", "items": [{"item": "mode", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"},
-        {"ref": "q2", "items": [{"item": "range", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}
+        {"ref": "q2", "items": [{"item": "range", "mark": "right"}], "help": "none", "posed": "as_source"}
     ]}));
     window.replied("p2", "Both right.");
-    for item in ["mode", "range"] {
-        let (_, counted, why) = last_answer(&e, item);
-        assert_eq!(counted, "practised", "{item}: {why}");
-        assert!(
-            why.contains("handed in from the window's timed sitting"),
-            "the reason says how a paper would count: {why}"
-        );
-    }
-    assert!(
-        typed["recorded"]
-            .to_string()
-            .contains("handed in from the window's timed sitting"),
+    assert_eq!(last_answer(&e, "mode").1, "pass");
+    let (source, counted, why) = last_answer(&e, "range");
+    assert_eq!(
+        (source, counted.as_str(), why.as_str()),
+        (None, "practised", "nobody said whether it was from memory")
+    );
+    assert_eq!(
+        typed["tell_learner"], "q2: Right. It counts as a pass if you did it from memory.",
         "{typed}"
     );
 }
@@ -2058,13 +2061,7 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
         written["turn"], opened["turn"],
         "they are added to the sitting's first message: {written}"
     );
-    let kept = written["opening"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{written}"));
-    assert!(
-        kept.contains("2 opening tasks kept") && !kept.contains("with no task written"),
-        "{kept}"
-    );
+    assert!(written.get("opening").is_none(), "{written}");
 
     let posed = v2::tool(
         &e,

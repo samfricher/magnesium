@@ -463,12 +463,11 @@ fn a_chain_of_moves_carries_answers_to_the_last_item() {
     assert!(plan.items["task.c"].due_on(plan.today));
     let view = crate::course_map::record_view(&workspace).unwrap();
     let kept = turn::Kept::read(&conn, Some(&view));
-    let (request, moved) = turn::moved_ids(
+    let request = turn::moved_ids(
         serde_json::from_value(super::tests::right("task.a")).unwrap(),
         &kept,
         Some(&view.items),
     );
-    assert_eq!(moved, [("task.a".to_owned(), "task.c".to_owned())]);
     assert_eq!(request.answers[0].items[0].item, "task.c");
 }
 
@@ -568,7 +567,7 @@ fn an_item_named_before_the_map_can_still_be_answered_and_cut_and_a_removed_one_
             "{refused}"
         );
     }
-    let (renamed, moved) = turn::moved_ids(
+    let renamed = turn::moved_ids(
         serde_json::from_value(
             json!({"message": "talk", "leave": [{"item": "l4.2", "choice": "set_aside"}]}),
         )
@@ -577,7 +576,6 @@ fn an_item_named_before_the_map_can_still_be_answered_and_cut_and_a_removed_one_
         Some(&view.items),
     );
     assert_eq!(renamed.leave[0].item, "l4.3");
-    assert_eq!(moved, [("l4.2".to_owned(), "l4.3".to_owned())]);
 
     left(
         &mut conn,
@@ -608,5 +606,5 @@ fn a_record_from_version_five_gains_the_moves_table() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), triggers), ("6", 2));
+    assert_eq!((version.as_str(), triggers), ("7", 2));
 }

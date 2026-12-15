@@ -131,14 +131,7 @@ fn a_turn_notice_holds_every_fact_of_a_task_with_eighteen_items() {
             "the checks due",
             " Checks due: 4 to ask on their own, 2 carried by the plan's next tasks, of 31 on the ask-again list.".to_owned(),
         ),
-        (
-            "the replies that set no task",
-            " Your last 3 replies set no task.".to_owned(),
-        ),
-        (
-            "the minutes on the open task",
-            " On the open task's items this sitting: 41 min over 12 turns.".to_owned(),
-        ),
+        ("answers only", " Answers only: on.".to_owned()),
         (
             "the course map's counts",
             " Course map, midterm-2: 214 items in scope, 96 never asked, 31 asked by no planned task, 12 due.".to_owned(),
@@ -164,7 +157,7 @@ fn a_turn_notice_that_cannot_hold_every_fact_names_what_it_left_out() {
     let facts = vec![
         ("the open task", long("open")),
         ("the checks due", long("due")),
-        ("the minutes on the open task", long("minutes")),
+        ("answers only", long("only")),
         ("the course map's counts", long("counts")),
     ];
     let limit = NoticeHook::UserPromptSubmit.turn_notice_limit();
@@ -196,14 +189,8 @@ fn a_turn_notice_with_room_for_every_fact_leaves_nothing_out_and_says_nothing_mo
             "the open task",
             " Open task: mean.q1 (mean), posed as the source poses it.".to_owned(),
         ),
-        (
-            "the replies that set no task",
-            " Your last 3 replies set no task.".to_owned(),
-        ),
-        (
-            "the minutes on the open task",
-            " On the open task's items this sitting: 4 min over 2 turns.".to_owned(),
-        ),
+        ("answers only", " Answers only: on.".to_owned()),
+        ("the checks due", " No check is due.".to_owned()),
     ];
     let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
     assert!(
