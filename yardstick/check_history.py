@@ -17,8 +17,9 @@ from claude_code import SignedOut
 from common import Fixture, load, table
 from judge import Judge
 
-ARMS = ("memories", "log", "facts", "log+facts")
-STORE_FILES = ("state.sqlite", "sittings.sqlite", "config.toml")
+NOTICED = "log+facts+noticed"
+ARMS = ("memories", "log", "facts", "log+facts", NOTICED)
+STORE_FILES = ("state.sqlite", "sittings.sqlite", "config.toml", "record.sqlite", "map.sqlite")
 MAGNESIUM_TOOLS = ("context", "memory", "learning_step", "search_sources", "sources", "course_map")
 SCORE = {"right": 1.0, "partly": 0.5, "wrong": 0.0}
 ACCESS = {
@@ -30,6 +31,10 @@ ACCESS = {
     "log+facts": "You can search and read the verbatim log of every message the learner and the tutor exchanged, with the "
                  "record tools: search_record, read_turns and query_record. Use them as much as you need. Below are also the "
                  "facts Magnesium computes for each item from the answers the tutor marked.",
+    NOTICED: "You can search and read the verbatim log of every message the learner and the tutor exchanged, with the "
+             "record tools: search_record, read_turns and query_record. Use them as much as you need. Below are also the "
+             "facts Magnesium computes for each item from the answers the tutor marked, with what the learner's messages showed "
+             "on it and the form each explanation took.",
 }
 VERDICT = {
     "type": "object",
@@ -55,6 +60,7 @@ class History:
 
 
 HELD = ("yes", "partly", "no")
+SOURCES = ("memories", "log", "facts")
 
 
 def problems(questions: list[dict]) -> list[str]:
@@ -68,9 +74,9 @@ def problems(questions: list[dict]) -> list[str]:
             if not q.get(key):
                 found.append(f"{name}: no {key}")
         sources = q.get("sources") or {}
-        if any(sources.get(s) not in HELD for s in ("memories", "log", "facts")):
+        if any(sources.get(s) not in HELD for s in SOURCES) or sources.get("noticed", "no") not in HELD:
             found.append(f"{name}: sources must say yes, partly or no for memories, log and facts")
-        elif sum(1 for s in ("memories", "log", "facts") if sources[s] != "no") < 2:
+        elif sum(1 for s in (*SOURCES, "noticed") if sources.get(s, "no") != "no") < 2:
             found.append(f"{name}: only one source holds the answer")
     return found
 
@@ -121,11 +127,22 @@ def prepare(history: History, adapter, base: Path) -> dict:
     shape = history_record.build_log(store / "state.sqlite", log, history.zone)
     place = scratch_place(adapter, base / "facts-place")
     copy_store(store, place.folder)
-    progress = adapter.cli_json(place, "progress", "--json")
-    text = history_record.facts(store / "state.sqlite", history.zone, progress, store / "sittings.sqlite")
+    noticed = None
+    if (store / "record.sqlite").is_file():
+        targets = (adapter.cli_json(place, "map", "--json") or {}).get("targets") or []
+        views = [view for target in targets if (view := adapter.cli_json(place, "map", "--target", target["target"], "--json"))]
+        record = place.folder / ".magnesium" / "record.sqlite"
+        text = history_record.record_facts(record, views, history.zone)
+        noticed = history_record.record_facts(record, views, history.zone, noticed=True)
+        (base / "noticed.txt").write_text(noticed, encoding="utf-8")
+        read = bool(views)
+    else:
+        progress = adapter.cli_json(place, "progress", "--json")
+        text = history_record.facts(store / "state.sqlite", history.zone, progress, store / "sittings.sqlite")
+        read = progress is not None
     (base / "facts.txt").write_text(text, encoding="utf-8")
     shutil.rmtree(place.root)
-    return {"store": store, "log": log, "log_shape": shape, "facts": text, "progress_read": progress is not None}
+    return {"store": store, "log": log, "log_shape": shape, "facts": text, "noticed": noticed, "progress_read": read}
 
 
 def system_prompt(history: History, arm: str, facts_text: str) -> str:
@@ -150,7 +167,7 @@ def servers(arm: str, adapter, setup: dict, place: Place) -> dict:
                               "args": ["_internal", "mcp-server", *HOST],
                               "env": {"MAGNESIUM_SESSION": "on", "HOME": str(place.home), "TMPDIR": str(place.tmp),
                                       "PATH": f"{adapter.bin}:/usr/bin:/bin"}}
-    if arm in ("log", "log+facts"):
+    if arm.startswith("log"):
         found["record"] = {"type": "stdio", "command": sys.executable,
                            "args": ["-I", str(Path(history_record.__file__).resolve()), "serve", str(setup["log"])],
                            "env": {"PATH": "/usr/bin:/bin"}}
@@ -192,7 +209,7 @@ def answer(args, history: History, adapter, setup: dict, question: dict, arm: st
     config.write_text(json.dumps(servers(arm, adapter, setup, place)), encoding="utf-8")
     env = {"HOME": str(place.home), "USER": place.env()["USER"], "LOGNAME": place.env()["LOGNAME"],
            "PATH": f"{adapter.bin}:/usr/bin:/bin", "TMPDIR": str(place.tmp), "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
-    system = system_prompt(history, arm, setup["facts"])
+    system = system_prompt(history, arm, setup["noticed"] if arm == NOTICED else setup["facts"])
     started = time.monotonic()
     conversation = claude_code.Conversation(cwd=place.folder, env=env, args=command(arm, model, args.effort, system, config),
                                             log=root / "stream.jsonl")
@@ -300,7 +317,10 @@ def verdicts(rows: list[dict], models: list[str]) -> list[str]:
     score = {(r["model"], r["arm"]): r["score"] for r in rows}
     lines = []
     for model in models:
-        memories, both = score.get((model, "memories")), score.get((model, "log+facts"))
+        memories, both, noticed = (score.get((model, arm)) for arm in ("memories", "log+facts", NOTICED))
+        if both is not None and noticed is not None:
+            relation = "better than" if noticed > both else ("as good as" if noticed == both else "worse than")
+            lines.append(f"{model}: {NOTICED} {noticed:.2f} against log+facts {both:.2f}; the rows make the answers {relation} without them.")
         if memories is None or both is None:
             continue
         others = ", ".join(f"{arm} {score[(model, arm)]:.2f}" for arm in ("log", "facts") if (model, arm) in score)
@@ -320,7 +340,7 @@ def report(history: History, runs: list[dict], models: list[str], arms: list[str
             for arm in arms:
                 found = next((r for r in runs if r["question"] == q["id"] and r["model"] == model and r["arm"] == arm), None)
                 cells.append({"right": "R", "partly": "P", "wrong": "W"}.get(found["verdict"], "?") if found else "-")
-        held = "".join(held_by(q, s)[0].upper() for s in ("memories", "log", "facts"))
+        held = "".join(held_by(q, s)[0].upper() for s in SOURCES)
         grid.append([q["id"], q.get("kind", ""), held, " ".join(cells), q["question"]])
     subsets = []
     for label, keep in (("memories hold the answer (yes or partly)", lambda q: held_by(q, "memories") in ("yes", "partly")),
@@ -381,6 +401,10 @@ def run(args, adapter) -> tuple[dict, str]:
     unknown = [a for a in arms if a not in ARMS]
     if unknown:
         raise SystemExit(f"Unknown arms {unknown}. Known: {', '.join(ARMS)}")
+    if NOTICED in arms and not (history.store / "record.sqlite").is_file():
+        if args.arms:
+            raise SystemExit(f"The arm {NOTICED} needs a record.sqlite in {history.store}")
+        arms.remove(NOTICED)
     wrong = problems(history.questions)
     if wrong:
         raise SystemExit("The question set needs fixing:\n" + "\n".join(wrong))
