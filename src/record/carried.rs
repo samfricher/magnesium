@@ -147,7 +147,7 @@ fn keys(conn: &Connection, task: &Task) -> Vec<String> {
                 kept.push(format!("{}…", start_of(&line, room)));
             }
             kept.push(format!(
-                "The rest of the key is cut here for room. Read it with record (query): SELECT ref, key FROM record.openings WHERE turn_no <= {} ORDER BY opening_no DESC LIMIT 12",
+                "The rest of the key is cut here for room. Read it with record (query): SELECT ref, key FROM openings WHERE turn_no <= {} ORDER BY opening_no DESC LIMIT 12",
                 task.turn_no
             ));
             break;
