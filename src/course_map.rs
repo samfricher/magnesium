@@ -720,6 +720,7 @@ fn folder_facts(workspace: &Workspace, map: &Map, slug: &str) -> Beside {
     let undecided = files
         .iter()
         .filter(|f| (readable(f) || by_eye(f)) && folders.contains(&parent(&f.path)))
+        .filter(|f| !plans_own_page(map, &f.path))
         .filter(|f| !put_in.contains(&f.path))
         .filter(|f| !scoped_paths.iter().any(|s| stem(s) == stem(&f.path)))
         .collect::<Vec<_>>();
@@ -1303,6 +1304,14 @@ fn kind_of(file: &crate::retrieval::IndexedFile) -> &'static str {
         }
         _ => "other",
     }
+}
+
+fn plans_own_page(map: &Map, path: &str) -> bool {
+    path.strip_prefix("Study/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(slug, name)| {
+            ["plan.md", "map.md", "drills-key.md"].contains(&name) && map.target(slug).is_some()
+        })
 }
 
 fn page_code(path: &str) -> bool {

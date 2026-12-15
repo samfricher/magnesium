@@ -1133,6 +1133,26 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
         read.get("beside_scope").is_none() && read.get("cut_unread").is_none(),
         "{read}"
     );
+
+    for name in ["drills.md", "drills-key.md", "notes.md"] {
+        std::fs::write(
+            folder.root.join("Study/m").join(name),
+            "# Drills\n\n## Drill 1\n\nTake one step by hand.\n",
+        )
+        .unwrap();
+    }
+    crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
+        .unwrap();
+    map(
+        json!({"action": "write", "target": "m", "files": [{"path": "Study/m/drills.md"}],
+        "scope": [{"ref": "Study/m/drills.md", "state": "in"}]}),
+    );
+    assert!(folder.root.join("Study/m/plan.md").is_file());
+    assert_eq!(
+        beside(),
+        vec!["Study/m/notes.md"],
+        "the plan's own pages and its key are never files left out of the scope"
+    );
 }
 
 fn shares(store: &MapStore) -> Vec<(String, u32, usize, f64, f64)> {
