@@ -13,7 +13,7 @@ function pieces(root: HTMLElement): { pieces: Piece[]; nodes: (Node | null)[] } 
       return;
     }
     if (!(node instanceof HTMLElement)) return;
-    if (node.classList.contains("earlier")) return;
+    if (node.classList.contains("earlier") || node.classList.contains("visual")) return;
     if (node.classList.contains("formula")) {
       const tex = node.getAttribute("data-tex") ?? node.textContent ?? "";
       out.push({ text: tex, atomic: true });
@@ -49,6 +49,7 @@ function blockRange(root: HTMLElement, task: string): Range | null {
   const blocks = Array.from(root.children);
   let text = "";
   for (let at = blocks.length - 1; at >= 0; at--) {
+    if (blocks[at].classList.contains("visual")) continue;
     text = `${blocks[at].textContent ?? ""} ${text}`;
     if (coverage(text, task) >= 0.8) {
       const range = document.createRange();

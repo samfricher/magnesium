@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Pieces, useHeld, Words } from "./Pieces";
 import { pathOf, visualOf, type Shown, type Visual as Held } from "./store";
@@ -41,7 +41,7 @@ class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
   }
 }
 
-export default function Visual(props: Props) {
+export default memo(function Visual(props: Props) {
   const visual = visualOf(props.source);
   return (
     <Shelter
@@ -56,7 +56,7 @@ export default function Visual(props: Props) {
       <Picture {...props} />
     </Shelter>
   );
-}
+});
 
 const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
