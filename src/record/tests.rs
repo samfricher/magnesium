@@ -2542,7 +2542,8 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
 }
 
 #[test]
-fn the_result_carries_one_sentence_for_the_learner_only_when_a_right_answer_earned_no_pass() {
+fn the_result_carries_a_sentence_for_the_learner_only_when_the_source_alone_kept_a_right_answer_from_a_pass()
+ {
     let mut conn = store::in_memory().unwrap();
     let told = |conn: &Connection, request: &Value, committed: &Committed, at: i64| {
         let request: TurnRequest = serde_json::from_value(request.clone()).unwrap();
@@ -2561,10 +2562,9 @@ fn the_result_carries_one_sentence_for_the_learner_only_when_a_right_answer_earn
     let start = at_clock(10, 12, 0);
     assert_eq!(ask(&mut conn, set("x", "d1"), start).1, None);
     assert_eq!(
-        ask(&mut conn, source_said("x", None), start + MINUTE)
-            .1
-            .as_deref(),
-        Some("Right. You have already seen this today, so it can count from tomorrow.")
+        ask(&mut conn, source_said("x", None), start + MINUTE).1,
+        None,
+        "a right step on the day it was taught says nothing about passes"
     );
     ask(&mut conn, task_only("x", "d2"), start + DAY);
     let (unsaid, sentence) = ask(&mut conn, source_said("x", None), start + DAY + MINUTE);

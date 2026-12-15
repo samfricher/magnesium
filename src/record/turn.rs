@@ -657,44 +657,27 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
     }
     let rollover = Rollover::current();
     let too_soon = match pass_wait(posing.shown, posing.at_ms, rollover) {
-        PassWait::SameDay { shown_ms } => Some((
-            format!(
-                "shown or asked earlier the same day, at {}",
-                clock(shown_ms)
-            ),
-            "You have already seen this today",
+        PassWait::SameDay { shown_ms } => Some(format!(
+            "shown or asked earlier the same day, at {}",
+            clock(shown_ms)
         )),
-        PassWait::TooSoon { shown_ms } => Some((
-            format!(
-                "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
-                clock(shown_ms)
-            ),
-            "You last saw this less than 6 hours before",
+        PassWait::TooSoon { shown_ms } => Some(format!(
+            "shown or asked at {}, under 6 hours before: a pass needs a night's sleep and 6 hours between",
+            clock(shown_ms)
         )),
-        PassWait::Open => posing
-            .beside
-            .clone()
-            .map(|why| (why, "It was set in the same reply as some teaching")),
+        PassWait::Open => posing.beside.clone(),
     };
-    if let Some((why, seen)) = too_soon {
+    if let Some(why) = too_soon {
         let from = crate::study_day::earliest_pass_ms(posing.at_ms, rollover);
-        return if from > posing.now_ms {
-            practised(
-                format!(
-                    "{why}, so it can count from {}",
-                    moment(from, posing.now_ms)
-                ),
-                Some(format!(
-                    "Right. {seen}, so it can count from {}.",
-                    soon(from, posing.now_ms)
-                )),
+        let why = if from > posing.now_ms {
+            format!(
+                "{why}, so it can count from {}",
+                moment(from, posing.now_ms)
             )
         } else {
-            practised(
-                why,
-                Some("Right. You had already seen this shortly before you answered, so it counts as practice.".into()),
-            )
+            why
         };
+        return practised(why, None);
     }
     match answer.source {
         None => practised(SOURCE_NOT_SAID, Some(IF_FROM_MEMORY.into())),
@@ -716,17 +699,6 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
                 None => "from a blank page, never shown or asked before".into(),
             },
         ),
-    }
-}
-
-fn soon(at_ms: i64, now_ms: i64) -> String {
-    let day = |ms: i64| {
-        chrono::DateTime::from_timestamp_millis(ms)
-            .map(|t| t.with_timezone(&chrono::Local).date_naive())
-    };
-    match (day(at_ms), day(now_ms)) {
-        (Some(at), Some(now)) if at.pred_opt() == Some(now) => "tomorrow".into(),
-        _ => moment(at_ms, now_ms),
     }
 }
 
