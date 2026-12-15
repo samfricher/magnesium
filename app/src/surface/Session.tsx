@@ -372,6 +372,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (now.current.phase === "lesson" && !now.current.atEnd && !now.current.raised) setRaised(true);
   }, [setRaised]);
 
+  const wrote = useCallback(() => {
+    spot.wrote();
+    raise();
+  }, [raise, spot]);
+
   const refreshHome = useCallback(async (): Promise<Home | null> => {
     try {
       const fresh = await api.home(folder);
@@ -924,6 +929,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       if (!inFront.current) return;
       spot.settle();
       keepLineInView();
+      setCopy(wantedCopy.current());
     };
     const watch = new ResizeObserver(settle);
     watch.observe(section);
@@ -1074,7 +1080,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const foot = root.querySelector<HTMLElement>(".foot");
     const pinned = foot?.querySelector<HTMLElement>(".parked");
     const view = root.getBoundingClientRect();
-    const lineTop = (foot?.getBoundingClientRect().top ?? view.bottom) + (pinned?.offsetHeight ?? 0);
+    const fade = foot?.classList.contains("raised") ? 24 : 0;
+    const lineTop = (foot?.getBoundingClientRect().top ?? view.bottom) + (pinned?.offsetHeight ?? 0) - fade;
     const was = inView.current;
     return (inView.current = was ? box.top >= view.top + 40 && box.bottom <= lineTop + 4 : box.top >= view.top + 56 && box.bottom <= lineTop - 24);
   };
@@ -1703,7 +1710,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onStop={ownBusy ? stopReply : undefined}
                       stopWords={session.cards.length > 0 ? "stop the tutor" : "stop the reply"}
                       cardWaits={session.cards.length > 0}
-                      onWrite={raise}
+                      onWrite={wrote}
                       onEdit={act}
                       onPutAway={putAway}
                       onLeftEmpty={putAway}

@@ -165,7 +165,7 @@ function Learner({ turn, showQuestion, onMark }: { turn: LessonTurn; showQuestio
   const quoted = splitQuote(shown.text);
   const attached = splitAttached(quoted.text);
   const words = attached.text;
-  const tag = [shown.signals.confidence, shown.signals.source === "peeked" ? "peeked" : null].filter(Boolean).join(", ");
+  const tag = shown.signals.confidence;
   const marks = turn.marks ?? [];
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
