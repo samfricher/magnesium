@@ -943,17 +943,26 @@ div.line {
 }
 .plain.page-turn:hover { color: var(--text); }
 .page-turn .keys { color: var(--hint); margin-right: 0.15em; }
-.page-turn-cost { color: var(--hint); }
 .head { position: relative; }
 .head .page-turn.at-head { position: absolute; top: calc(100% + 0.35rem); left: 0; }
 .now.lesson.turnable > .head.bare { margin-bottom: 1.8rem; }
-.top-edge .inner > .page-turn.at-top { margin-left: auto; flex: none; pointer-events: auto; color: var(--quiet); }
 
 .now.folded > article.turn { content-visibility: hidden; }
 @supports not (content-visibility: hidden) {
   .now.folded > article.turn { display: none; }
 }
 .now.folded > .earlier-note { display: none; }
+.now.folded > .head { position: sticky; top: 0; z-index: 3; }
+.now.folded > .head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: calc(-1 * var(--hang) - 8px);
+  right: calc(-1 * var(--hang) - 8px);
+  height: 2.4rem;
+  background: linear-gradient(to bottom, var(--ground) 70%, transparent);
+  pointer-events: none;
+}
 .answer-task {
   margin: clamp(2.3rem, calc(13vh - 0.3rem), 5.7rem) 0 0 calc(-1 * var(--hang));
   padding: 0.1rem 0 0.25rem calc(var(--hang) - 2px);
@@ -1106,6 +1115,6 @@ div.line {
 .session-record .record.mark.asked { color: var(--ink); }
 .session-record .record.closing,
 .session-record .record.plan { margin: 0.6rem 0 0; }
-.head .page-turn.at-head { opacity: 0; transition: opacity 120ms linear; }
-.head .page-turn.at-head:hover,
-.head .page-turn.at-head:focus-visible { opacity: 1; }
+.now:not(.folded) > .head .page-turn.at-head { opacity: 0; transition: opacity 120ms linear; }
+.now:not(.folded) > .head .page-turn.at-head:hover,
+.now:not(.folded) > .head .page-turn.at-head:focus-visible { opacity: 1; }
