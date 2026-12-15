@@ -15,6 +15,52 @@ pub(crate) struct Closing {
     pub(crate) earned: Vec<String>,
     pub(crate) proved: Vec<String>,
     pub(crate) next: Vec<(NaiveDate, Vec<String>)>,
+    pub(crate) first_tried: FirstTried,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FirstTried {
+    pub(crate) forms: Vec<String>,
+    pub(crate) problems: Vec<String>,
+    pub(crate) left: usize,
+    pub(crate) up_next: Option<String>,
+}
+
+pub(crate) fn forms_and_problems(forms: usize, problems: usize) -> String {
+    let count = forms + problems;
+    let one = count == 1;
+    let word = match (forms, problems) {
+        (0, _) if one => "problem",
+        (0, _) => "problems",
+        (_, 0) if one => "form",
+        (_, 0) => "forms",
+        _ => "forms and problems",
+    };
+    format!("{count} {word}")
+}
+
+impl FirstTried {
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let tried = match (self.forms.len(), self.problems.len()) {
+            (0, 0) if self.left == 0 => return lines,
+            (0, 0) => "Nothing tried for the first time today.".to_owned(),
+            (forms, problems) => {
+                format!(
+                    "First tried today: {}.",
+                    forms_and_problems(forms, problems)
+                )
+            }
+        };
+        lines.push(match self.left {
+            0 => format!("{tried} None is left untried."),
+            left => format!("{tried} {left} not tried yet."),
+        });
+        if let Some(next) = &self.up_next {
+            lines.push(fit("Next: ", std::slice::from_ref(next), "."));
+        }
+        lines
+    }
 }
 
 impl Closing {
@@ -32,6 +78,7 @@ impl Closing {
             )),
         };
         lines.extend(first);
+        lines.extend(self.first_tried.lines());
         if let Some((day, skills)) = self.next.first() {
             lines.push(fit(
                 &format!("Can count from {}: ", self.day_words(*day)),
@@ -60,6 +107,12 @@ impl Closing {
                 .iter()
                 .map(|(day, skills)| json!({"day": day.to_string(), "skills": skills}))
                 .collect::<Vec<_>>(),
+            "first_tried": {
+                "forms": self.first_tried.forms,
+                "problems": self.first_tried.problems,
+                "left": self.first_tried.left,
+                "up_next": self.first_tried.up_next,
+            },
         })
     }
 }
@@ -105,7 +158,7 @@ fn fit(prefix: &str, skills: &[String], suffix: &str) -> String {
     format!("{prefix}{}…{rest}{suffix}", clip_at_word(first, room))
 }
 
-fn clip_at_word(name: &str, room: usize) -> String {
+pub(crate) fn clip_at_word(name: &str, room: usize) -> String {
     let mut kept = String::new();
     for word in name.split_whitespace() {
         let next = if kept.is_empty() {

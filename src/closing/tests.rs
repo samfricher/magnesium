@@ -17,6 +17,7 @@ fn closing(earned: &[&str], proved: &[&str], next: &[(&str, &[&str])]) -> Closin
             .iter()
             .map(|(on, names)| (day(on), named(names)))
             .collect(),
+        first_tried: FirstTried::default(),
     }
 }
 

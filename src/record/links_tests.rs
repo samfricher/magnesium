@@ -224,7 +224,7 @@ fn two_items_easily_confused_are_asked_back_to_back_and_the_tutor_is_told_to_hav
     let lines =
         super::schedule::sitting_lines(&conn, Some(&pairs), None, now, now, true).join("\n");
     assert!(
-        lines.contains("Easily confused, so they sit back to back in that order: after the second of a pair is answered, have the learner say in a sentence what tells the two apart: p and s."),
+        lines.contains("Easily confused, so they sit back to back: after the second of a pair, have the learner say in a sentence what tells the two apart: p and s."),
         "{lines}"
     );
     let plain = on(&conn, &view(&[], &[]), now).sitting(None, None, None, true);

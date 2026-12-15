@@ -993,6 +993,12 @@ fn target_view(
                 .map(|t| json!({"question": t.question, "source": t.source, "changed": t.changed}))
                 .collect::<Vec<_>>()
         );
+        value["not_tried"] = crate::record::not_tried(
+            workspace,
+            &view_now(workspace, map, evidence.earlier.items()),
+            slug,
+            now_ms(),
+        );
         value["sureness"] = crate::record::sureness(workspace);
         value["sure_later"] = crate::record::sure_later(&value["sureness"]);
         value["carrying"] = json!(
@@ -1621,6 +1627,29 @@ pub(crate) struct RecordView {
     pub(crate) confusable: BTreeMap<String, Vec<String>>,
     pub(crate) targets: Vec<RecordTarget>,
     pub(crate) retired: BTreeSet<String>,
+    pub(crate) item_kinds: BTreeMap<String, String>,
+    pub(crate) places: BTreeMap<String, Place>,
+    pub(crate) course: BTreeMap<String, Vec<String>>,
+    pub(crate) ahead: BTreeMap<String, Vec<BlockAhead>>,
+    pub(crate) tried_before: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Place {
+    pub(crate) title: String,
+    pub(crate) reference: Option<String>,
+    pub(crate) parent: Option<String>,
+    pub(crate) file: Option<String>,
+    pub(crate) start: Option<u32>,
+    pub(crate) end: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BlockAhead {
+    pub(crate) n: i64,
+    pub(crate) title: String,
+    pub(crate) tasks: Vec<String>,
+    pub(crate) sections: Vec<String>,
 }
 
 pub(crate) fn found_on_the_map(
@@ -1642,10 +1671,28 @@ pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<V
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
     let store = MapStore::open_existing(workspace).ok()??;
     let map = Map::load(&store.conn).ok()?;
-    let mut view = view_of(&map);
+    let tried_before = earlier::Earlier::read(workspace, &store.conn).items();
+    Some(view_now(workspace, &map, tried_before))
+}
+
+fn view_now(workspace: &Workspace, map: &Map, tried_before: BTreeSet<String>) -> RecordView {
+    let mut view = view_of(map);
+    view.tried_before = tried_before;
     if let Some(marks) = crate::record::plan_evidence(workspace) {
         for target in &mut view.targets {
-            let ahead = facts::ahead(&map, &target.slug, &marks);
+            let ahead = facts::ahead(map, &target.slug, &marks);
+            if let Some(blocks) = view.ahead.get_mut(&target.slug) {
+                for block in blocks.iter_mut() {
+                    let planned = block.tasks.len();
+                    block.tasks.retain(|task| {
+                        facts::task_state(map, &target.slug, task, &marks) == facts::TaskState::Left
+                    });
+                    if planned > 0 && block.tasks.is_empty() {
+                        block.sections.clear();
+                    }
+                }
+                blocks.retain(|block| !block.tasks.is_empty() || !block.sections.is_empty());
+            }
             let block = ahead.next.and_then(|n| {
                 map.blocks
                     .get(&target.slug)?
@@ -1657,11 +1704,11 @@ pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
             target.next_tasks = ahead
                 .left
                 .iter()
-                .map(|task| (task.clone(), covers(&map, task)))
+                .map(|task| (task.clone(), covers(map, task)))
                 .collect();
         }
     }
-    Some(view)
+    view
 }
 
 fn covers(map: &Map, task: &str) -> Vec<String> {
@@ -1879,7 +1926,92 @@ fn view_of(map: &Map) -> RecordView {
         confusable: map.confusable.clone(),
         targets,
         retired: map.retired.clone(),
+        item_kinds: map
+            .items
+            .iter()
+            .map(|item| (item.id.clone(), item.kind.clone()))
+            .collect(),
+        places: map
+            .items
+            .iter()
+            .map(|item| {
+                let place = Place {
+                    title: titled_once(map, item),
+                    reference: item.reference.clone(),
+                    parent: item.parent.clone(),
+                    file: item
+                        .file
+                        .as_deref()
+                        .and_then(|code| map.file(code))
+                        .map(|file| file.path.clone()),
+                    start: item.start,
+                    end: item.end,
+                };
+                (item.id.clone(), place)
+            })
+            .collect(),
+        course: map
+            .targets
+            .iter()
+            .map(|target| (target.slug.clone(), course_order(map, &target.slug)))
+            .collect(),
+        ahead: map
+            .blocks
+            .iter()
+            .map(|(slug, blocks)| {
+                let ahead = blocks
+                    .iter()
+                    .filter(|block| block.done.is_none())
+                    .map(|block| BlockAhead {
+                        n: block.n,
+                        title: block.title.clone(),
+                        tasks: block.tasks.clone(),
+                        sections: block.sections.clone(),
+                    })
+                    .collect();
+                (slug.clone(), ahead)
+            })
+            .collect(),
+        tried_before: BTreeSet::new(),
     }
+}
+
+fn titled_once(map: &Map, item: &facts::Item) -> String {
+    let run_together = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let named = item
+        .reference
+        .as_deref()
+        .is_some_and(|reference| run_together(&item.title).contains(&run_together(reference)));
+    if named {
+        item.title.clone()
+    } else {
+        map.title(&item.id)
+    }
+}
+
+fn course_order(map: &Map, slug: &str) -> Vec<String> {
+    let scoped = map.in_scope(slug);
+    let mut seen: BTreeSet<String> = scoped.items.iter().chain(&scoped.cut).cloned().collect();
+    let mut order = Vec::with_capacity(scoped.items.len());
+    for id in &scoped.items {
+        order.push(id.clone());
+        let mut under = Vec::new();
+        map.descendants(id, &mut under);
+        for child in under {
+            let asked = map
+                .item(&child)
+                .is_some_and(|item| matches!(item.kind.as_str(), "form" | "bridge"));
+            if asked && seen.insert(child.clone()) {
+                order.push(child);
+            }
+        }
+    }
+    order
 }
 
 pub(crate) fn cut_from_lesson(
