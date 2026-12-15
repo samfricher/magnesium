@@ -83,10 +83,10 @@ fn long_lines_keep_overlap_to_a_small_share_of_each_chunk() {
 }
 
 #[test]
-fn code_files_split_as_plain_text() {
+fn a_code_file_keeps_its_text_whole_and_names_what_it_defines() {
     let python =
         "from helpers import normalize\n\ndef clean(value):\n    return normalize(value)\n";
-    for name in ["worker.py", "store.ts", "loader.js", "view.tsx"] {
+    for name in ["worker.py", "worker.rb", "worker.jl"] {
         let chunks = chunk_text(Path::new(name), python);
         assert_eq!(chunks.len(), 1, "{name}");
         let chunk = &chunks[0];
@@ -95,11 +95,136 @@ fn code_files_split_as_plain_text() {
         assert_eq!(chunk.body, python, "{name}");
         assert_eq!(chunk.structural_path, None, "{name}");
         assert_eq!(chunk.language, None, "{name}");
+        assert_eq!(defined(name, python), ["clean"], "{name}");
         assert!(
-            chunk.definitions.is_empty() && chunk.imports.is_empty(),
+            chunk.imports.is_empty() && chunk.references.is_empty(),
             "{name}"
         );
-        assert!(chunk.references.is_empty(), "{name}");
+    }
+}
+
+fn defined(name: &str, text: &str) -> Vec<String> {
+    chunk_text(Path::new(name), text)
+        .into_iter()
+        .flat_map(|chunk| chunk.definitions)
+        .map(|definition| definition.name)
+        .collect()
+}
+
+#[test]
+fn names_are_found_in_the_languages_courses_use() {
+    for (name, text, names) in [
+        (
+            "Shapes.hs",
+            "{-# LANGUAGE LambdaCase #-}\nmodule Shapes (area) where\nimport Data.List\n\n{- old:\nhidden x = x\n-}\ntype Name = String\ndata Figure = Circle Double | Square { side :: Double, label :: Name }\n  deriving (Eq)\ndata Tree a\n  = Leaf\n  | Node (Tree a) a (Tree a)\nnewtype Box a = Box a\nclass Eq a => Drawn a where\n  draw :: a -> String\ninstance Drawn Figure where\n  draw _ = \"\"\n\narea :: Figure -> Double\narea (Circle r) = pi * r * r -- not = this\narea (Square s _)\n  | s > 0 = helper s\n  where\n    helper x = x * x\nx' = 3\n",
+            &[
+                "Name", "Figure", "Circle", "Square", "side", "label", "Tree", "Leaf", "Node",
+                "Box", "Drawn", "draw", "area", "x'",
+            ][..],
+        ),
+        (
+            "list.rkt",
+            "#lang racket\n; (define (old x) x)\n(define limit 10)\n(define (add-one n)\n  (define inner 1)\n  (+ n inner))\n(struct point (x y))\n(define-syntax-rule (swap! a b) (void))\n(displayln limit)\n",
+            &["limit", "add-one", "point", "swap!"][..],
+        ),
+        (
+            "model.py",
+            "import os\nclass Net(Base):\n    def forward(self, x):\n        return x\n\n@cached\nasync def load_all(path):\n    total = 3\n    return path\n",
+            &["Net", "forward", "load_all"][..],
+        ),
+        (
+            "lib.rs",
+            "use std::fs;\npub(crate) struct Store<T> { item: T }\nimpl<T> Store<T> {\n    pub fn read_all(&self) {}\n}\nfn main() {}\n",
+            &["Store", "read_all", "main"][..],
+        ),
+        (
+            "main.go",
+            "package main\nfunc (s *Stack) Push(x int) {\n}\ntype Stack struct {\n}\nfunc main() {}\n",
+            &["Push", "Stack", "main"][..],
+        ),
+        (
+            "list.c",
+            "#include <stdio.h>\n#define SIZE(x) (x)\nstatic struct node *push_front(struct node *list, int value) {\n    if (list) {\n        free(list);\n    }\n    while (value) {\n    }\n    return list;\n}\nint later(int x);\nint main(void)\n{\n}\n",
+            &["push_front", "main"][..],
+        ),
+        (
+            "Account.java",
+            "public class Account {\n    private int total;\n    public static int addTwo(int a, int b) {\n        for (int i = 0; i < 2; i++) {\n        }\n        return new Helper().run();\n    }\n}\n",
+            &["Account", "addTwo"][..],
+        ),
+        (
+            "view.ts",
+            "export default function Page() {}\nexport const limit = 3;\ninterface Shape { area(): number }\nclass Box {\n  grow(by) {\n    if (by) {\n      each(by, () => {\n      });\n    }\n  }\n}\n",
+            &["Page", "limit", "Shape", "Box", "grow"][..],
+        ),
+        (
+            "fit.R",
+            "# a function to fit\nfit_line <- function(x, y) {\n  inner <- function(z) z\n}\ntotal <- 3\n",
+            &["fit_line"][..],
+        ),
+        (
+            "Nat.lean",
+            "theorem add_zero' (n : Nat) : n + 0 = n := rfl\ninductive Even : Nat → Prop\n  | zero : Even 0\n",
+            &["add_zero'", "Even"][..],
+        ),
+        (
+            "eval.ml",
+            "type expr = Num of int\nlet rec eval e = match e with\n  | Num n -> n\nlet limit = 3\n",
+            &["expr", "eval", "limit"][..],
+        ),
+    ] {
+        assert_eq!(defined(name, text), names, "{name}");
+    }
+}
+
+#[test]
+fn a_long_code_file_breaks_between_definitions_and_keeps_each_comment_with_its_own() {
+    let mut text = String::from("module Long where\n\n");
+    for number in 0..40 {
+        text.push_str(&format!("-- About step {number}.\nstep{number} :: Int -> Int\nstep{number} x =\n  let y = x + {number}\n  in y * y\n\n"));
+    }
+    let chunks = chunk_text(Path::new("Long.hs"), &text);
+    assert!(chunks.len() > 1);
+    for number in 0..40 {
+        let chunk = chunks
+            .iter()
+            .find(|chunk| {
+                chunk
+                    .definitions
+                    .iter()
+                    .any(|definition| definition.name == format!("step{number}"))
+            })
+            .unwrap_or_else(|| panic!("step{number} is named"));
+        for part in [
+            format!("-- About step {number}.\n"),
+            format!("let y = x + {number}\n  in y * y\n"),
+        ] {
+            assert!(chunk.body.contains(&part), "{part}: {}", chunk.body);
+        }
+    }
+}
+
+#[test]
+fn web_page_code_and_packed_code_name_nothing() {
+    let script = "export function start() {}\n";
+    assert_eq!(defined("notes/start.js", script), ["start"]);
+    assert!(defined("Lecture 3_files/start.js", script).is_empty());
+    let packed = format!("function start() {{}} {}\n", "var a=1;".repeat(400));
+    assert!(defined("notes/packed.js", &packed).is_empty());
+}
+
+#[test]
+fn a_name_is_split_into_its_words() {
+    for (name, words) in [
+        ("insertSorted", &["insert", "Sorted"][..]),
+        ("ELet", &["Let"][..]),
+        ("HTTPServer2Go", &["HTTP", "Server2", "Go"][..]),
+        ("load_all_rows", &["load", "all", "rows"][..]),
+        ("add-one", &["add", "one"][..]),
+        ("mapTree'", &["map", "Tree"][..]),
+        ("area", &[][..]),
+    ] {
+        assert_eq!(super::code::words_in_name(name), words, "{name}");
     }
 }
 

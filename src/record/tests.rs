@@ -735,7 +735,10 @@ fn with_three_days_left_and_thirty_items_due_the_opener_fits_its_minutes_and_nam
     assert_eq!(sitting.later.len(), 25);
     let lines = super::schedule::sitting_lines(&conn, None, Some("m"), now, now, false);
     assert!(
-        lines.iter().any(|l| l.starts_with("Not this sitting")),
+        lines
+            .iter()
+            .any(|l| l.starts_with("Also due, for a larger task to carry: ")
+                && l.ends_with("and 23 more.")),
         "{lines:?}"
     );
 }
@@ -883,11 +886,11 @@ fn a_sitting_nobody_ended_opens_on_its_due_checks_and_asks_for_each_task_and_key
         .collect();
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these in this order"))
+        .find(|line| line.starts_with("Ask these first"))
         .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
     assert!(ask.contains('x'), "{ask}");
     assert!(
-        ask.contains("write its task and its key") && ask.contains("opening"),
+        ask.contains("First send in `opening` the task and key of each one"),
         "the line asks for each task and key before the first is posed: {ask}"
     );
     assert!(
@@ -1333,14 +1336,8 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
     miss(&mut conn, &mut n, "x", nine);
     let tomorrow = target(1, Some(60), vec![]);
     let view = crate::course_map::RecordView {
-        items: Default::default(),
-        kinds: Default::default(),
-        sections: Default::default(),
-        uses: Default::default(),
-        used_by: Default::default(),
-        confusable: Default::default(),
-        retired: Default::default(),
         targets: vec![tomorrow],
+        ..Default::default()
     };
     let now = nine + MINUTE + 120 * MINUTE;
     let lines =
@@ -1399,7 +1396,8 @@ fn a_check_is_costed_from_answers_to_checks_and_never_above_half_the_minutes_for
 }
 
 #[test]
-fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and_named() {
+fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_for_the_page_and_not_told_to_the_tutor()
+ {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     for i in 0..12 {
@@ -1413,23 +1411,13 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_and
     let now = noon() + DAY;
     let goal = target(2, Some(60), vec![]);
     let view = crate::course_map::RecordView {
-        kinds: Default::default(),
-        items: Default::default(),
-        sections: Default::default(),
-        uses: Default::default(),
-        used_by: Default::default(),
-        confusable: Default::default(),
-        retired: Default::default(),
         targets: vec![goal],
+        ..Default::default()
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
-    let said = lines
-        .iter()
-        .find(|l| l.starts_with("Never passed"))
-        .unwrap_or_else(|| panic!("no line says what cannot be checked: {lines:#?}"));
-    assert!(said.contains("12"), "{said}");
-    assert!(said.contains("10 cannot"), "{said}");
-    assert!(said.contains("i11") && !said.contains("i00"), "{said}");
+    let said = lines.join("\n");
+    assert!(!said.contains("cannot"), "{said}");
+    assert!(!said.contains("minutes"), "{said}");
     let value = super::schedule::to_json(&conn, Some(&view), Some("m"), now);
     assert_eq!(value["unchecked"]["never_passed"], 12, "{value}");
     assert_eq!(
@@ -1593,14 +1581,8 @@ fn only_items_in_the_tests_scope_count_as_never_checked_before_it() {
 
 fn listed(conn: &Connection, goal: Option<crate::course_map::RecordTarget>, now: i64) -> Value {
     let view = goal.map(|goal| crate::course_map::RecordView {
-        kinds: Default::default(),
-        items: Default::default(),
-        sections: Default::default(),
-        uses: Default::default(),
-        used_by: Default::default(),
-        confusable: Default::default(),
-        retired: Default::default(),
         targets: vec![goal],
+        ..Default::default()
     });
     let slug = view.as_ref().map(|_| "m");
     super::schedule::to_json(conn, view.as_ref(), slug, now)
@@ -2160,13 +2142,6 @@ fn the_closing_lines_leave_out_an_answer_corrected_to_blank() {
 
 fn two_tests() -> crate::course_map::RecordView {
     crate::course_map::RecordView {
-        kinds: Default::default(),
-        items: Default::default(),
-        sections: Default::default(),
-        uses: Default::default(),
-        used_by: Default::default(),
-        confusable: Default::default(),
-        retired: Default::default(),
         targets: vec![
             crate::course_map::RecordTarget {
                 slug: "near".into(),
@@ -2175,6 +2150,7 @@ fn two_tests() -> crate::course_map::RecordView {
             },
             target(40, None, vec![]),
         ],
+        ..Default::default()
     }
 }
 
@@ -2887,7 +2863,7 @@ fn timed_checks(conn: &mut Connection, n: &mut u32, from: i64) {
 }
 
 #[test]
-fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_home_says_them() {
+fn the_sittings_lines_name_the_checks_and_say_nothing_about_minutes() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
     timed_checks(&mut conn, &mut n, noon());
@@ -2897,36 +2873,16 @@ fn the_minutes_the_tutor_is_given_for_the_checks_are_the_learners_own_pace_as_ho
     assert_eq!(super::schedule::pace(&conn, now), Some(3.0));
     let checks = super::schedule::checks_alone(&conn, None, None, now, now, false).len();
     assert_eq!(checks, 5);
-    let lines = super::schedule::sitting_lines(&conn, None, None, now, now, false);
-    let all = lines.join("\n");
-    assert!(
-        all.contains("About 15 minutes for the 5 to ask on their own"),
-        "{all}"
-    );
-    assert!(!all.contains("4 minutes each"), "{all}");
     let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
     assert!(
         notice.contains("5 to ask on their own") && !notice.contains("min"),
         "{notice}"
     );
-    let only = super::schedule::sitting_lines(&conn, None, None, now, now, true).join("\n");
-    assert!(only.contains("About 15 minutes for the 5"), "{only}");
-    assert!(!only.contains("4 minutes a check"), "{only}");
-}
-
-#[test]
-fn with_too_few_checks_timed_the_tutor_is_given_no_minutes_for_them() {
-    let mut conn = store::in_memory().unwrap();
-    let mut n = 0;
-    miss(&mut conn, &mut n, "x", noon());
-    miss(&mut conn, &mut n, "y", noon() + 60 * MINUTE);
-    let now = noon() + DAY;
-    assert_eq!(super::schedule::pace(&conn, now), None);
-    let all = super::schedule::sitting_lines(&conn, None, None, now, now, false).join("\n");
-    assert!(all.contains("No time is measured for the 2"), "{all}");
-    assert!(!all.contains("minutes each"), "{all}");
-    let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
-    assert!(!notice.contains("min each"), "{notice}");
+    for checks_only in [false, true] {
+        let said =
+            super::schedule::sitting_lines(&conn, None, None, now, now, checks_only).join("\n");
+        assert!(!said.contains("minute"), "{said}");
+    }
 }
 
 #[test]
@@ -2949,28 +2905,21 @@ fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest
     let sitting = schedule.sitting(Some(&goal), None, None, false);
     assert_eq!(sitting.tasks[0].0, "task.second");
     let view = crate::course_map::RecordView {
-        kinds: Default::default(),
-        items: Default::default(),
-        sections: Default::default(),
-        uses: Default::default(),
-        used_by: Default::default(),
-        confusable: Default::default(),
-        retired: Default::default(),
         targets: vec![goal],
+        ..Default::default()
     };
     let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
     let line = lines
         .iter()
-        .find(|l| l.starts_with("Due, and carried"))
+        .find(|l| l.starts_with("Due, but the plan's next tasks ask them"))
         .unwrap_or_else(|| panic!("{lines:#?}"));
     let (first, second) = (
         line.find("task.first carries").unwrap(),
         line.find("task.second carries").unwrap(),
     );
     assert!(first < second, "{line}");
-    assert!(line.contains("in the plan's order"), "{line}");
     assert!(
-        line.contains("task.second carries what most needs a check"),
+        line.contains("In a short sitting set task.second first."),
         "{line}"
     );
 }

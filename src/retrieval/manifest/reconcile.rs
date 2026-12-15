@@ -7,6 +7,7 @@ use std::time::Instant;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::extract::hash_file;
+use super::ranking::path_words;
 use super::schema::{
     INDEX_INITIALIZATION_BUDGET, begin_write, initialize_index, open_index, open_index_for_write,
 };
@@ -809,7 +810,7 @@ pub(crate) fn reconcile_entry(
                 "UPDATE source_search_ranked SET path = ?2 WHERE rowid IN (
                      SELECT candidate_no FROM source_candidates WHERE manifest_id = ?1
                  )",
-                params![record.manifest_id, display_path.as_ref()],
+                params![record.manifest_id, path_words(display_path.as_ref())],
             )
             .map_err(|source| sqlite(index_path, "move ranked source path", source))?;
         progress.moved_ids.insert(record.manifest_id);

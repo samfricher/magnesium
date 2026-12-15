@@ -118,9 +118,9 @@ fn magnesiumignore_negation_cannot_promote_protected_content() {
 fn sensitive_unsupported_and_huge_files_record_metadata_without_content() {
     let fixture = Fixture::new("metadata-only");
     fixture.write("api-credentials.json", b"do not read\n");
-    fixture.write("api_key.txt", b"do not read\n");
-    fixture.write("api-key.txt", b"do not read\n");
-    fixture.write("archive.bin", b"unsupported\n");
+    fixture.write("api_token.txt", b"do not read\n");
+    fixture.write("api-key.json", b"do not read\n");
+    fixture.write("archive.bin", b"unsupported\0\n");
     fixture.create_sparse("huge.txt", super::MAX_SOURCE_BYTES as u64 + 1);
     fixture.create_sparse("textbook.pdf", super::MAX_SOURCE_BYTES as u64 + 1024 * 1024);
     fixture.create_sparse("oversized.pdf", super::MAX_PDF_SOURCE_BYTES as u64 + 1);
@@ -132,7 +132,7 @@ fn sensitive_unsupported_and_huge_files_record_metadata_without_content() {
         "api-credentials.json",
         ExclusionReason::Sensitive(SensitivityClass::Credential),
     );
-    for path in ["api_key.txt", "api-key.txt"] {
+    for path in ["api_token.txt", "api-key.json"] {
         assert_excluded(
             &report.entries,
             path,
@@ -167,6 +167,247 @@ fn sensitive_unsupported_and_huge_files_record_metadata_without_content() {
         textbook.size,
         Some(super::MAX_SOURCE_BYTES as u64 + 1024 * 1024)
     );
+}
+
+fn left_out_as(entries: &[super::DiscoveryEntry], path: &str) -> Option<ExclusionReason> {
+    match &find(entries, path).disposition {
+        DiscoveryDisposition::Excluded(reason) => Some(reason.clone()),
+        DiscoveryDisposition::Source(_) => None,
+    }
+}
+
+#[test]
+fn any_file_whose_bytes_are_text_is_a_source() {
+    let fixture = Fixture::new("any-text");
+    for path in [
+        "Shapes.hs",
+        "shapes.cabal",
+        "grammar.y",
+        "notes.org",
+        "data.tsv",
+        "Makefile",
+        "HACKING",
+        "odd.name.zzz",
+    ] {
+        fixture.write(path, "area r = π * r * r\n".as_bytes());
+    }
+    fixture.write("empty.zzz", b"");
+    fixture.write(
+        "two-byte.zzz",
+        &[0xfeff_u16]
+            .into_iter()
+            .chain("area".encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    fixture.write("program", b"\x7fELF\x02\x01\x01\0\0\0");
+    fixture.write("old-encoding.zzz", b"caf\xe9\n");
+    fixture.write("slides.pptx", b"text");
+    fixture.write("drawing.svg", b"<svg></svg>");
+    fixture.create_sparse("log.zzz", super::MAX_SOURCE_BYTES as u64 + 1);
+
+    let entries = discover_root(&fixture.root).unwrap().entries;
+
+    for path in [
+        "Shapes.hs",
+        "shapes.cabal",
+        "grammar.y",
+        "notes.org",
+        "data.tsv",
+        "Makefile",
+        "HACKING",
+        "odd.name.zzz",
+        "empty.zzz",
+        "two-byte.zzz",
+    ] {
+        assert_eq!(
+            find(&entries, path).disposition,
+            DiscoveryDisposition::Source(SourceKind::Text),
+            "{path}"
+        );
+    }
+    for path in ["program", "old-encoding.zzz", "slides.pptx", "drawing.svg"] {
+        assert_excluded(&entries, path, ExclusionReason::Unsupported);
+    }
+    assert!(matches!(
+        left_out_as(&entries, "log.zzz"),
+        Some(ExclusionReason::TooLarge { .. })
+    ));
+}
+
+#[test]
+fn folders_of_build_output_stay_out() {
+    let fixture = Fixture::new("build-output");
+    let folders = [
+        "target",
+        "node_modules",
+        "dist-newstyle",
+        ".stack-work",
+        "_build",
+        ".ipynb_checkpoints",
+        "DerivedData",
+        ".lake",
+    ];
+    for folder in folders {
+        fixture.write(&format!("project/{folder}/plan.json"), b"{}\n");
+    }
+    fixture.write("project/Main.hs", b"main = print 1\n");
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    for folder in folders {
+        assert_excluded(
+            &entries,
+            &format!("project/{folder}"),
+            ExclusionReason::BuiltIn,
+        );
+    }
+    assert_eq!(left_out_as(&entries, "project/Main.hs"), None);
+}
+
+const CREDENTIAL: ExclusionReason = ExclusionReason::Sensitive(SensitivityClass::Credential);
+
+#[test]
+fn name_rule_a_document_is_never_left_out_for_a_word_in_its_name() {
+    let fixture = Fixture::new("name-documents");
+    for path in [
+        "midterm answer key.pdf",
+        "keys.PDF",
+        "secret-token.pdf",
+        "credentials.pdf",
+    ] {
+        fixture.write(path, b"%PDF");
+    }
+    for path in ["answer-key.docx", "key.png", "secrets.pptx"] {
+        fixture.write(path, b"document");
+    }
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    for path in [
+        "midterm answer key.pdf",
+        "keys.PDF",
+        "secret-token.pdf",
+        "credentials.pdf",
+    ] {
+        assert_eq!(left_out_as(&entries, path), None, "{path}");
+    }
+    for path in ["answer-key.docx", "key.png", "secrets.pptx"] {
+        assert_excluded(&entries, path, ExclusionReason::Unsupported);
+    }
+}
+
+#[test]
+fn name_rule_key_does_not_leave_out_a_note_and_the_other_words_still_do() {
+    let fixture = Fixture::new("name-notes");
+    for ending in [
+        "md", "mdx", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
+    ] {
+        for word in ["key", "keys"] {
+            fixture.write(&format!("{word} ideas.{ending}"), b"notes\n");
+        }
+        for word in [
+            "secret",
+            "secrets",
+            "token",
+            "tokens",
+            "credential",
+            "credentials",
+        ] {
+            fixture.write(&format!("my-{word}.{ending}"), b"notes\n");
+            fixture.write(&format!("key {word}.{ending}"), b"notes\n");
+        }
+    }
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    let (mut read, mut left_out) = (0, 0);
+    for entry in &entries {
+        let path = entry.relative_path.to_str().unwrap();
+        if path.contains(" ideas.") {
+            assert_eq!(left_out_as(&entries, path), None, "{path}");
+            read += 1;
+        } else {
+            assert_excluded(&entries, path, CREDENTIAL);
+            left_out += 1;
+        }
+    }
+    assert_eq!((read, left_out), (20, 120));
+}
+
+#[test]
+fn name_rule_every_word_still_leaves_out_code_data_and_files_with_no_ending() {
+    let fixture = Fixture::new("name-code");
+    let mut paths = Vec::new();
+    for word in [
+        "key",
+        "keys",
+        "secret",
+        "secrets",
+        "token",
+        "tokens",
+        "credential",
+        "credentials",
+    ] {
+        for ending in [
+            ".json", ".yaml", ".toml", ".csv", ".py", ".hs", ".cabal", ".zzz", "",
+        ] {
+            paths.push(format!("api_{word}{ending}"));
+        }
+    }
+    for path in &paths {
+        fixture.write(path, b"words\n");
+    }
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    for path in &paths {
+        assert_excluded(&entries, path, CREDENTIAL);
+    }
+}
+
+#[test]
+fn name_rule_private_files_and_folders_stay_out() {
+    let fixture = Fixture::new("name-private");
+    for path in [
+        ".env",
+        ".env.local",
+        ".envrc",
+        "server.env",
+        "server.pem",
+        "server.key",
+        "server.ppk",
+        "backup.asc",
+        "id_ed25519",
+        ".netrc",
+        ".pgpass",
+    ] {
+        fixture.write(path, b"words\n");
+    }
+    for folder in [".ssh", ".aws", crate::workspace::CONTROL_DIR] {
+        fixture.write(&format!("{folder}/plain"), b"words\n");
+    }
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    for entry in &entries {
+        let path = entry.relative_path.to_str().unwrap();
+        assert!(left_out_as(&entries, path).is_some(), "{path}");
+        assert!(!path.ends_with("plain"), "{path}");
+    }
+    assert_eq!(entries.len(), 14);
+}
+
+#[test]
+fn a_line_like_a_key_is_one_unbroken_run_of_24_letters_and_digits() {
+    for line in [
+        "abcdefghijklmnopqrstuvwx",
+        "  AbC123-dEf456_gHi789+jKl012/mNo==  ",
+        "----abcdefghijklmnopqrstuvwx----",
+    ] {
+        let note = format!("# Notes\n\n{line}\nmore words\n");
+        assert!(super::has_a_line_like_a_key(&note), "{line}");
+    }
+    for line in [
+        "abcdefghijklmnopqrstuvw",
+        "--------------------------------",
+        "================================",
+        "the key idea is abcdefghijklmnopqrstuvwx",
+        "supercalifragilistic expialidocious",
+        "https://example.org/a/very/long/address/of/a/page",
+    ] {
+        assert!(!super::has_a_line_like_a_key(line), "{line}");
+    }
 }
 
 #[test]

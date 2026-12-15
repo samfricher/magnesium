@@ -36,6 +36,7 @@ fn rows<T>(
 
 pub(crate) fn read(conn: &Connection, without_turn: Option<i64>) -> PlanEvidence {
     let mut evidence = PlanEvidence::default();
+    let moves = super::state::Moves::load(conn);
     let skip = without_turn.unwrap_or(-1);
     for (item, mark, outcome, at, help, error) in rows(
         conn,
@@ -55,6 +56,7 @@ pub(crate) fn read(conn: &Connection, without_turn: Option<i64>) -> PlanEvidence
             ))
         },
     ) {
+        let item = moves.home(&item);
         evidence.marked.insert(item.clone(), at);
         let slip = mark != "right" && help == "none" && error.as_deref() == Some("slip");
         let pass = match outcome.as_str() {
@@ -78,7 +80,10 @@ pub(crate) fn read(conn: &Connection, without_turn: Option<i64>) -> PlanEvidence
         [skip],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
     ) {
-        let slot = evidence.answered.entry(reference).or_insert(at);
+        let slot = evidence
+            .answered
+            .entry(moves.home(&reference))
+            .or_insert(at);
         *slot = (*slot).max(at);
     }
     evidence
@@ -291,24 +296,30 @@ fn overrun(
             )
         })
         .collect::<Vec<_>>();
+    brief.push("What changed since the plan was last written:".to_owned());
     brief.push(format!(
         "Minutes taken against minutes planned, for each block not done: {}.",
         each.join("; ")
     ));
-    if !facts.broke.is_empty() {
-        brief.push(format!(
-            "No pass since the plan was written on: {}.",
-            named(facts, &facts.broke)
-        ));
-    }
-    if !facts.skipped.is_empty() {
-        brief.push(format!(
-            "Skipped on evidence, so not to be set again: {}.",
-            named(facts, &facts.skipped)
-        ));
+    for (what, ids) in [
+        ("Planned tasks answered", &facts.answered),
+        ("Answered and not passed", &facts.broke),
+        (
+            "Skipped on evidence, so not to be set again",
+            &facts.skipped,
+        ),
+        (
+            "Never answered when their block closed, and moved on to an open one",
+            &facts.moved_on,
+        ),
+        ("Forms and bridges not tried yet", &facts.untried),
+    ] {
+        if !ids.is_empty() {
+            brief.push(format!("{what}: {}.", named(facts, ids)));
+        }
     }
     brief.push(
-        "Read the target, then write the blocks again for what is left, in a new order where one serves better, timed to the hours left. Name every cut by its content, as a question for the learner, and write each one as not yet agreed.".to_owned(),
+        "Read the target, then write the blocks again for what is left, in a new order where one serves better, timed to the hours left. Keep a task for every form not tried yet; where time is short, repeat less. A cut is a topic: name it by its content, as a question for the learner, and write it as not yet agreed.".to_owned(),
     );
     Some((clipped(brief.join("\n")), why))
 }
@@ -359,7 +370,7 @@ pub(crate) fn after_turn(
         }
     }
     if request.plan.is_none()
-        && !committed.amended
+        && (request.end_sitting || super::facts::open_task(conn, &committed.thread).is_none())
         && let Some((brief, why)) = overrun(conn, slug, &facts, now_ms)
     {
         let note = if crate::mcp::catalog::window_surface() {
@@ -371,7 +382,7 @@ pub(crate) fn after_turn(
             "target": slug,
             "brief": brief,
             "note": note,
-            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. Tell the learner in a line, and go on teaching."),
+            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Go on teaching, and say nothing of it unless they ask: the plan shows beside the lesson, and any cut comes to them as a question." }),
         });
         plan.replan_asked(slug, now_ms);
     }

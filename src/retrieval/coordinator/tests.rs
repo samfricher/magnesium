@@ -969,7 +969,7 @@ fn catch_up_finishes_a_recheck_in_progress_and_starts_one_only_when_a_lesson_sta
 #[test]
 fn catch_up_leaves_a_failed_source_and_indexes_the_rest() {
     let fixture = Fixture::new("catch-up-failed");
-    fixture.write("a-not-text.md", b"\xff\xfe\xfd\n");
+    fixture.write("a-not-text.md", b"\xfd\xfe\xfd\n");
     fixture.write("b-lesson.md", b"lesson\n");
     finish_metadata_scan(&fixture, budget(8));
     super::extract_source_with_cancellation(

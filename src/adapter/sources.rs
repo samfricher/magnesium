@@ -810,8 +810,8 @@ fn read_bounded_original(
         );
     }
     cancellation.check().map_err(|error| error.to_string())?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| "source is not valid UTF-8 text; no text original is served".to_owned())?;
+    let text = crate::retrieval::decode_text(bytes)
+        .ok_or("source is not valid UTF-8 text; no text original is served")?;
     let total = text.lines().count() as u32;
     if !action.includes_content() {
         return Ok((Some(total), Value::Null));

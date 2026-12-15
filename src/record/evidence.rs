@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension};
 
@@ -58,22 +58,29 @@ pub(crate) fn read(
     now_ms: i64,
 ) -> Evidence {
     let mut evidence = Evidence::default();
-    for (item, kind, test, mark, outcome, at) in rows(
+    let moves = super::state::Moves::load(conn);
+    let mut counted = BTreeSet::new();
+    for (answer, item, kind, test, mark, outcome, at) in rows(
         conn,
-        "SELECT i.item, a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
+        "SELECT a.answer_no, i.item, a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          ORDER BY a.at_ms, a.answer_no",
+          ORDER BY a.at_ms, a.answer_no, i.outcome = 'pass', i.outcome = 'practised'",
         |r| {
             Ok((
-                r.get::<_, String>(0)?,
+                r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
-                r.get::<_, i64>(5)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, i64>(6)?,
             ))
         },
     ) {
+        let item = moves.home(&item);
+        if !counted.insert((answer, item.clone())) {
+            continue;
+        }
         let entry = evidence.items.entry(item).or_default();
         widen(&mut entry.first_ms, at, false);
         widen(&mut entry.last_ms, at, true);
@@ -101,26 +108,25 @@ pub(crate) fn read(
             ))
         },
     ) {
-        let entry = evidence.items.entry(item).or_default();
-        entry.shown = usize::try_from(count).unwrap_or(0);
-        entry.last_shown_ms = Some(last);
+        let entry = evidence.items.entry(moves.home(&item)).or_default();
+        entry.shown += usize::try_from(count).unwrap_or(0);
+        widen(&mut entry.last_shown_ms, last, true);
         widen(&mut entry.first_ms, last, false);
     }
     for (item, choice) in rows(
         conn,
-        "SELECT c.item, c.choice FROM choices c
-          WHERE c.choice_no = (SELECT max(choice_no) FROM choices d WHERE d.item = c.item)",
+        "SELECT item, choice FROM choices ORDER BY choice_no",
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
     ) {
-        evidence.items.entry(item).or_default().choice = (choice != "back").then_some(choice);
+        evidence.items.entry(moves.home(&item)).or_default().choice =
+            (choice != "back").then_some(choice);
     }
     for (item, note) in rows(
         conn,
-        "SELECT n.item, n.text FROM notes n
-          WHERE n.answer_no = (SELECT max(m.answer_no) FROM notes m WHERE m.item = n.item)",
+        "SELECT item, text FROM notes ORDER BY answer_no",
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
     ) {
-        evidence.items.entry(item).or_default().note = Some(note);
+        evidence.items.entry(moves.home(&item)).or_default().note = Some(note);
     }
     evidence.practice_at = rows(
         conn,

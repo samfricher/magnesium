@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
 import type { Intent, Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
+import { takeWords } from "../lineWords";
 import { keepPlace, type KeyAction, type MathsWay } from "../prefs";
 import { renderPlain } from "../render";
 import { selecting } from "../selection";
@@ -268,6 +269,17 @@ export const Composer = memo(
       }
       box.current?.focus();
     };
+
+    useEffect(() => {
+      if (!props.placeKey) return;
+      return takeWords(props.placeKey, {
+        text: () => held.current.text,
+        write: (next) => {
+          caretAt.current = next.length;
+          change(next);
+        },
+      });
+    }, [props.placeKey]);
 
     useImperativeHandle(ref, () => ({
       focus: () => box.current?.focus(),

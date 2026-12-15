@@ -2,6 +2,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::retrieval::manifest::status::page_code_folder;
+
 const MAX_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_CHUNK_LINES: usize = 120;
 const OVERLAP_LINES: usize = 8;
@@ -80,6 +82,7 @@ const MARKDOWN_READER_VERSION: i64 = 2;
 const NOTEBOOK_READER_VERSION: i64 = 2;
 const LATEX_READER_VERSION: i64 = 2;
 const HTML_READER_VERSION: i64 = 2;
+const CODE_READER_VERSION: i64 = 2;
 const PDF_READER_VERSION: i64 = 2;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -88,6 +91,7 @@ enum Format {
     Html,
     Latex,
     Notebook,
+    Code,
     Plain,
 }
 
@@ -101,6 +105,7 @@ fn format(path: &Path) -> Format {
         Some("html" | "htm") => Format::Html,
         Some("tex") => Format::Latex,
         Some("ipynb") => Format::Notebook,
+        _ if code::is_code(path) => Format::Code,
         _ => Format::Plain,
     }
 }
@@ -112,6 +117,9 @@ pub(crate) fn reader_version(source_kind: &str, path: &Path) -> i64 {
         ("text", Format::Notebook) => NOTEBOOK_READER_VERSION,
         ("text", Format::Latex) => LATEX_READER_VERSION,
         ("text", Format::Html) => HTML_READER_VERSION,
+        ("text", Format::Code) if page_code_folder(&path.to_string_lossy()).is_none() => {
+            CODE_READER_VERSION
+        }
         _ => BASELINE_READER_VERSION,
     }
 }
@@ -134,6 +142,7 @@ pub(super) fn chunk_text(path: &Path, text: &str) -> Vec<ChunkDraft> {
         Format::Latex => chunk_outlined(text, latex::outline),
         Format::Notebook => notebook::chunks(text)
             .unwrap_or_else(|| bounded_chunks(text, 1, ChunkKind::Fallback, None)),
+        Format::Code => code::chunks(path, text),
         Format::Plain => bounded_chunks(text, 1, ChunkKind::Fallback, None),
     }
 }
@@ -648,6 +657,7 @@ fn bounded_text(value: &str, max_bytes: usize) -> String {
     value[..end].to_owned()
 }
 
+pub(crate) mod code;
 mod latex;
 mod markdown;
 mod notebook;

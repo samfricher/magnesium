@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
 use rusqlite::{Connection, params};
@@ -23,10 +23,15 @@ const SITTING_WITH_NOTHING: i64 = 60;
 const HOURS_AT_MOST: i64 = 12;
 const CHECK_SHARE: f64 = 1.0 / 3.0;
 const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
+const A_REPEAT: usize = 2;
+const NEXT_NAMED: usize = 4;
+const LATER_NAMED: usize = 5;
+const NOTE_CHARS: usize = 120;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
 pub(crate) use super::state::Last;
 use super::state::{ItemState, Kind, Memory, Model, Rating};
+use super::untried::{self, Untried};
 
 #[cfg(test)]
 thread_local! {
@@ -185,7 +190,10 @@ pub(crate) struct ItemPlan {
     pub(crate) new_setting_needed: bool,
     pub(crate) sure_wrong: bool,
     pub(crate) unaided_right: Option<bool>,
+    pub(crate) repeat: bool,
     pub(crate) last: Option<Last>,
+    pub(crate) broke: Option<String>,
+    pub(crate) form_of: Option<String>,
     pub(crate) last_at: i64,
     pub(crate) share: f64,
     pub(crate) recheck: bool,
@@ -217,6 +225,12 @@ impl ItemPlan {
             (false, 1, _) => 3,
             _ => 4,
         }
+    }
+
+    fn last_was_a_gap(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|last| !last.slip && (last.mark != "right" || last.help != "none"))
     }
 
     pub(crate) fn why(&self) -> &'static str {
@@ -251,12 +265,14 @@ pub(crate) struct Sitting {
     pub(crate) minutes_from: &'static str,
     pub(crate) check_minutes: i64,
     pub(crate) per_check: f64,
-    pub(crate) pace: Option<f64>,
     pub(crate) checks: Vec<String>,
     pub(crate) pairs: Vec<(String, String)>,
     pub(crate) carried: Vec<(String, String)>,
     pub(crate) tasks: Vec<(String, Vec<String>)>,
     pub(crate) later: Vec<String>,
+    pub(crate) repeats: Vec<String>,
+    pub(crate) next: Vec<String>,
+    pub(crate) forms: BTreeMap<String, String>,
     pub(crate) unchecked: Option<Unchecked>,
 }
 
@@ -265,6 +281,7 @@ pub(crate) struct Schedule {
     pub(crate) today: NaiveDate,
     pub(crate) test_day: Option<NaiveDate>,
     pub(crate) items: BTreeMap<String, ItemPlan>,
+    pub(crate) untried: Vec<Untried>,
 }
 
 fn day_of(text: &str) -> Option<NaiveDate> {
@@ -363,6 +380,74 @@ pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, Stri
         }
     }
     out
+}
+
+fn rights_since_a_gap(conn: &Connection, now_ms: i64) -> BTreeMap<String, usize> {
+    super::state::events(conn, now_ms)
+        .into_iter()
+        .map(|(item, list)| {
+            let rights = list.iter().fold(0, |rights, event| match event.kind {
+                Kind::Reset => 0,
+                _ if event.mark == "right"
+                    && event.help == "none"
+                    && !event.looked
+                    && !event.step_supplied =>
+                {
+                    rights + 1
+                }
+                _ => rights,
+            });
+            (item, rights)
+        })
+        .collect()
+}
+
+fn notes_on_misses(
+    conn: &Connection,
+    moves: &super::state::Moves,
+    now_ms: i64,
+) -> BTreeMap<(String, i64), String> {
+    let Ok(mut statement) = conn.prepare(
+        "SELECT m.item, a.at_ms,
+                coalesce((SELECT c.note FROM corrections c
+                           WHERE c.answer_no = m.answer_no AND c.item = m.item AND c.note IS NOT NULL
+                           ORDER BY c.correction_no DESC LIMIT 1), n.text)
+           FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+           LEFT JOIN notes n ON n.answer_no = m.answer_no AND n.item = m.item
+          WHERE a.at_ms <= ?1 AND coalesce(a.guess, 0) = 0
+            AND (m.mark <> 'right' OR a.help <> 'none')
+          ORDER BY a.answer_no",
+    ) else {
+        return BTreeMap::new();
+    };
+    let rows = statement.query_map([now_ms], |r| {
+        Ok((
+            (moves.home(&r.get::<_, String>(0)?), r.get::<_, i64>(1)?),
+            r.get::<_, Option<String>>(2)?,
+        ))
+    });
+    rows.into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|(at, note)| Some((at, clipped(&note?)?)))
+        .collect()
+}
+
+fn clipped(note: &str) -> Option<String> {
+    let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
+    let note = note.trim_end_matches(['.', ';', ',']);
+    if note.is_empty() {
+        return None;
+    }
+    if note.chars().count() <= NOTE_CHARS {
+        return Some(note.to_owned());
+    }
+    let cut = crate::closing::clip_at_word(note, NOTE_CHARS);
+    let phrase = cut
+        .rfind("; ")
+        .max(cut.rfind(". "))
+        .filter(|at| at * 2 > cut.len());
+    Some(format!("{}…", phrase.map_or(&*cut, |at| &cut[..at])))
 }
 
 fn choices(
@@ -507,6 +592,8 @@ pub(crate) fn compute_in(
     };
     let mut items = BTreeMap::new();
     let states = super::state::states(conn, now_ms);
+    let rights = rights_since_a_gap(conn, now_ms);
+    let notes = notes_on_misses(conn, &moves, now_ms);
     for (item, state) in &states {
         let on_map = view.is_some_and(|v| v.items.contains_key(item));
         if moves.gone(item) || (!on_map && view.is_some_and(|v| v.retired.contains(item))) {
@@ -637,7 +724,6 @@ pub(crate) fn compute_in(
         items.insert(
             item.clone(),
             ItemPlan {
-                item,
                 passes,
                 needed,
                 settled,
@@ -646,6 +732,11 @@ pub(crate) fn compute_in(
                 aside,
                 due: Some(due),
                 new_setting_needed,
+                repeat: !sure_wrong
+                    && !aside
+                    && rights.get(&item).is_some_and(|rights| *rights >= A_REPEAT),
+                broke: notes.get(&(item.clone(), last_at)).cloned(),
+                form_of: view.and_then(|view| untried::idea_of(view, &item)),
                 sure_wrong,
                 unaided_right,
                 last,
@@ -661,15 +752,64 @@ pub(crate) fn compute_in(
                 credit,
                 foundation_risk,
                 confusable,
+                item,
             },
         );
     }
+    let untried = view
+        .zip(target)
+        .map(|(view, target)| {
+            let mut list = untried_now(Some(conn), view, target, now_ms);
+            list.sort_by_key(|untried| {
+                chosen
+                    .get(&untried.item)
+                    .is_some_and(|(choice, at)| choice == "set_aside" && *at >= sitting_start)
+            });
+            list
+        })
+        .unwrap_or_default();
     Schedule {
         personal: model.personal(),
         today,
         test_day: test,
         items,
+        untried,
     }
+}
+
+pub(crate) fn untried_now(
+    conn: Option<&Connection>,
+    view: &RecordView,
+    target: &RecordTarget,
+    now_ms: i64,
+) -> Vec<Untried> {
+    untried::list(
+        view,
+        target,
+        &askable_now(conn, view, target, now_ms),
+        &untried::tried(conn, view, now_ms),
+    )
+}
+
+fn askable_now(
+    conn: Option<&Connection>,
+    view: &RecordView,
+    target: &RecordTarget,
+    now_ms: i64,
+) -> untried::Askable {
+    let cut = conn.map(|conn| {
+        let moves = super::state::Moves::load(conn);
+        cut_by_choice(&choices(conn, &moves, Some(&target.slug), now_ms))
+    });
+    untried::askable(view, target, &cut.unwrap_or_default())
+}
+
+fn cut_by_choice(chosen: &BTreeMap<String, (String, i64)>) -> BTreeSet<String> {
+    chosen
+        .iter()
+        .filter(|(_, (choice, _))| choice == "cut")
+        .map(|(item, _)| item.clone())
+        .collect()
 }
 
 impl Schedule {
@@ -724,6 +864,14 @@ impl Schedule {
         let mut carried = Vec::new();
         let mut tasks: Vec<(u8, String, Vec<String>)> = Vec::new();
         let mut alone = Vec::new();
+        let mut repeats = Vec::new();
+        let hold_repeats = !checks_only && !self.untried.is_empty();
+        let untried_form = |idea: &str| {
+            self.untried
+                .iter()
+                .find(|untried| untried.idea.as_deref() == Some(idea))
+                .map(|untried| untried.item.clone())
+        };
         for plan in due {
             let by = target.filter(|_| !checks_only).and_then(|t| {
                 t.next_tasks
@@ -738,6 +886,10 @@ impl Schedule {
                         None => tasks.push((plan.rank(), task.clone(), vec![plan.item.clone()])),
                     }
                     carried.push((plan.item.clone(), task));
+                }
+                None if self.rides_with_its_idea(plan) => {}
+                None if hold_repeats && plan.repeat && untried_form(&plan.item).is_none() => {
+                    repeats.push(plan.item.clone());
                 }
                 None => alone.push(plan),
             }
@@ -762,6 +914,21 @@ impl Schedule {
             .map(|plan| plan.item.clone())
             .collect();
         let checks = side_by_side(mixed(alone, sections), &partner);
+        let forms: BTreeMap<String, String> = checks
+            .iter()
+            .filter_map(|item| Some((item.clone(), untried_form(item)?)))
+            .collect();
+        let mut next: Vec<String> = Vec::new();
+        for untried in &self.untried {
+            if next.len() == NEXT_NAMED {
+                break;
+            }
+            if !next.iter().any(|item| item == untried.to_set())
+                && !forms.values().any(|form| *form == untried.item)
+            {
+                next.push(untried.to_set().to_owned());
+            }
+        }
         let pairs = checks
             .windows(2)
             .filter(|pair| self.items[&pair[0]].confusable.contains(&pair[1]))
@@ -791,7 +958,6 @@ impl Schedule {
             minutes_from,
             check_minutes,
             per_check: (per_check * 10.0).round() / 10.0,
-            pace: pace_minutes,
             checks,
             pairs,
             carried,
@@ -800,8 +966,23 @@ impl Schedule {
                 .map(|(_, task, items)| (task, items))
                 .collect(),
             later,
+            repeats,
+            next,
+            forms,
             unchecked,
         }
+    }
+
+    fn rides_with_its_idea(&self, form: &ItemPlan) -> bool {
+        form.form_of
+            .as_ref()
+            .and_then(|idea| self.items.get(idea))
+            .is_some_and(|idea| {
+                idea.on_list() && form.unaided_right == Some(true)
+                    || idea.due_on(self.today)
+                        && idea.last_at == form.last_at
+                        && idea.last_was_a_gap()
+            })
     }
 }
 
@@ -866,7 +1047,7 @@ fn short_day(day: NaiveDate, today: NaiveDate) -> String {
         0 => "today".into(),
         1 => "tomorrow".into(),
         -1 => "yesterday".into(),
-        _ => day.format("%m-%d").to_string(),
+        _ => day.format("%b %-d").to_string(),
     }
 }
 
@@ -908,7 +1089,14 @@ fn title(view: Option<&RecordView>, item: &str) -> String {
 
 pub(crate) fn rests_on_words(view: Option<&RecordView>, missed: &[String]) -> String {
     format!(
-        "rests on {}, missed with no pass since: check that first, or open this with a worked example",
+        "{}: check that first, or open this with a worked example",
+        rests_on(view, missed)
+    )
+}
+
+fn rests_on(view: Option<&RecordView>, missed: &[String]) -> String {
+    format!(
+        "rests on {}, missed with no pass since",
         missed
             .iter()
             .map(|item| title(view, item))
@@ -918,14 +1106,14 @@ pub(crate) fn rests_on_words(view: Option<&RecordView>, missed: &[String]) -> St
 }
 
 fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
+    if plan.passes.is_empty() {
+        return "no pass yet".to_owned();
+    }
     let count = if plan.settled {
         format!("settled, passes on {} days", plan.passes.len())
     } else {
         format!("passes on {} of {} days", plan.passes.len(), plan.needed)
     };
-    if plan.passes.is_empty() {
-        return count;
-    }
     let days = plan
         .passes
         .iter()
@@ -936,67 +1124,84 @@ fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
 
 fn last_words(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     let last = plan.last.as_ref()?;
-    let mut text = format!("last answer {} {}", last.mark, short_day(last.day, today));
+    let before = plan.sure_wrong && last.mark == "right";
+    let mut text = format!(
+        "{}last answer {} {}",
+        if before {
+            "earlier said sure and got it wrong, "
+        } else {
+            ""
+        },
+        last.mark,
+        short_day(last.day, today)
+    );
     if last.slip {
         text.push_str(" (a slip)");
     }
     if last.help != "none" {
         text.push_str(&format!(", with help ({})", last.help));
     }
-    if plan.sure_wrong {
+    if plan.sure_wrong && !before {
         text.push_str(", said sure and got it wrong");
+    }
+    if let Some(broke) = &plan.broke {
+        text.push_str(&format!(": {broke}"));
     }
     Some(text)
 }
 
-fn unchecked_line(view: Option<&RecordView>, sitting: &Sitting) -> Option<String> {
-    let unchecked = sitting.unchecked.as_ref()?;
-    Some(format!(
-        "Never passed and still on the list: {}. At about {} minutes of checks a sitting, one sitting a day, {} can be checked before the test, so {} cannot: {}. Tell the learner this as a fact; what to cut and how long to sit are theirs to decide.",
-        unchecked.never_passed,
-        sitting.check_minutes,
-        unchecked.fit,
-        unchecked.cannot.len(),
-        unchecked
-            .cannot
-            .iter()
-            .map(|item| title(view, item))
-            .collect::<Vec<_>>()
-            .join(", ")
-    ))
-}
-
-fn plain(minutes: f64) -> String {
-    let rounded = (minutes * 10.0).round() / 10.0;
-    if rounded.fract() == 0.0 {
-        format!("{rounded:.0}")
+fn counted(count: usize, one: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
     } else {
-        format!("{rounded:.1}")
+        format!("{count} {one}s")
     }
 }
 
-fn minutes_words(minutes: f64) -> String {
-    match plain(minutes).as_str() {
-        "1" => "a minute".to_owned(),
-        other => format!("{other} minutes"),
+fn named(view: Option<&RecordView>, items: &[String], most: usize) -> String {
+    let mut names: Vec<String> = items
+        .iter()
+        .take(most)
+        .map(|item| title(view, item))
+        .collect();
+    if items.len() > most {
+        names.push(format!("and {} more", items.len() - most));
+    }
+    names.join(", ")
+}
+
+fn how_to_ask(
+    view: Option<&RecordView>,
+    plan: &ItemPlan,
+    untried_form: Option<&str>,
+) -> Option<String> {
+    let form = untried_form.map(|form| {
+        let name = view.map_or_else(|| form.to_owned(), |view| untried::title(view, form));
+        format!("in the form never tried, {form} ({name})")
+    });
+    match (plan.last_was_a_gap(), form) {
+        (true, Some(form)) => Some(format!("as it was first taught, then {form}")),
+        (true, None) => Some("as it was first taught".into()),
+        (false, Some(form)) => Some(form),
+        (false, None) => plan
+            .form_of
+            .as_ref()
+            .map(|_| "in this same form, with new values".into()),
     }
 }
 
-fn minutes_line(checks: usize, pace: Option<f64>) -> String {
-    let those = if checks == 1 {
-        "the one to ask on its own".to_owned()
-    } else {
-        format!("the {checks} to ask on their own")
+fn untried_name(view: Option<&RecordView>, item: &str) -> String {
+    let Some(view) = view else {
+        return item.to_owned();
     };
-    match pace {
-        Some(pace) => format!(
-            "About {} for {those}: the median of this learner's timed checks is {} each.",
-            minutes_words((checks as f64 * pace).round().max(1.0)),
-            minutes_words(pace)
+    let idea = untried::idea_of(view, item);
+    match idea {
+        Some(idea) => format!(
+            "{item} ({}; a form of {})",
+            untried::title(view, item),
+            untried::title(view, &idea)
         ),
-        None => format!(
-            "No time is measured for {those}: fewer than {PACE_ANSWERS} of this learner's checks have been timed."
-        ),
+        None => format!("{item} ({})", untried::title(view, item)),
     }
 }
 
@@ -1012,12 +1217,8 @@ pub(crate) fn sitting_lines(
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     let schedule = compute_in(conn, view, found, sitting_start, now_ms);
     let on_list = schedule.items.values().filter(|p| p.on_list()).count();
-    if on_list == 0 {
-        return if checks_only {
-            vec!["Just the checks: nothing is on the ask-again list yet. Say so in a line, set no task and ask no question.".into()]
-        } else {
-            Vec::new()
-        };
+    if on_list == 0 && checks_only {
+        return vec!["Just the checks: nothing is on the ask-again list yet. Say so in a line, set no task and ask no question.".into()];
     }
     let sitting = schedule.sitting(
         found,
@@ -1025,7 +1226,8 @@ pub(crate) fn sitting_lines(
         pace(conn, now_ms),
         checks_only,
     );
-    let due = sitting.checks.len() + sitting.carried.len() + sitting.later.len();
+    let due =
+        sitting.checks.len() + sitting.carried.len() + sitting.later.len() + sitting.repeats.len();
     if checks_only && due == 0 {
         let next = schedule
             .items
@@ -1048,42 +1250,18 @@ pub(crate) fn sitting_lines(
             None => "Just the checks: none is due now. Say so in a line, set no task and ask no question.".into(),
         }];
     }
-    let mut lines = vec![if checks_only {
-        format!(
-            "Just the checks: {due} due of {on_list} on the ask-again list. This sitting has about {} minutes ({}). Teach nothing new and set no other task; after the last is answered or declined, send end_sitting.",
-            sitting.minutes, sitting.minutes_from
-        )
-    } else {
-        format!(
-            "Ask-again list: {on_list} items, {due} due. This sitting has about {} minutes ({}); checks set on their own get at most {} of them.",
-            sitting.minutes, sitting.minutes_from, sitting.check_minutes
-        )
-    }];
-    if !sitting.tasks.is_empty() {
-        let place = |task: &String| {
-            found
-                .and_then(|t| t.next_tasks.iter().position(|(name, _)| name == task))
-                .unwrap_or(usize::MAX)
-        };
-        let mut planned: Vec<&(String, Vec<String>)> = sitting.tasks.iter().collect();
-        planned.sort_by_key(|(task, _)| place(task));
-        let neediest = match (sitting.tasks.first(), planned.first()) {
-            (Some((top, _)), Some((first, _))) if top != first => {
-                format!(" {top} carries what most needs a check, should the sitting run short.")
-            }
-            _ => String::new(),
-        };
+    let mut lines = Vec::new();
+    if checks_only {
         lines.push(format!(
-            "Due, and carried by the plan's next tasks, so ask no separate question; a part done unaided there counts. The tasks, in the plan's order: {}.{neediest}",
-            planned
-                .iter()
-                .map(|(task, items)| format!("{task} carries {}", items.join(", ")))
-                .collect::<Vec<_>>()
-                .join("; ")
+            "Just the checks: {due} due of {on_list} on the ask-again list. Teach nothing new and set no other task; after the last is answered or declined, send end_sitting."
+        ));
+    } else if on_list > 0 {
+        lines.push(format!(
+            "Ask-again list: {}, {due} due.",
+            counted(on_list, "item")
         ));
     }
     if !sitting.checks.is_empty() {
-        lines.push(minutes_line(sitting.checks.len(), sitting.pace));
         let written = super::facts::written_openings(conn, sitting_start);
         let task_for = |item: &String| {
             written
@@ -1102,14 +1280,16 @@ pub(crate) fn sitting_lines(
             .map(|item| {
                 let plan = &schedule.items[item];
                 let mut words = vec![title(view, item)];
+                words.extend(how_to_ask(
+                    view,
+                    plan,
+                    sitting.forms.get(item).map(String::as_str),
+                ));
                 words.extend(view.and_then(|v| v.knowledge(item)).map(str::to_owned));
                 if let Some(task) = task_for(item) {
                     words.push(format!("its task and key are written as {task}"));
                 }
                 words.push(pass_words(plan, schedule.today));
-                if plan.new_setting_needed {
-                    words.push("pose it in a new setting".into());
-                }
                 if plan.aside {
                     words.push("set aside last sitting".into());
                 }
@@ -1117,31 +1297,48 @@ pub(crate) fn sitting_lines(
                     words.push(RECHECK.into());
                 }
                 if !plan.foundation_risk.is_empty() {
-                    words.push(rests_on_words(view, &plan.foundation_risk));
+                    words.push(rests_on(view, &plan.foundation_risk));
                 }
                 if let Some(last) = last_words(plan, schedule.today) {
                     words.push(last);
                 }
                 words.join(", ")
             })
+            .enumerate()
+            .map(|(at, words)| match sitting.checks.len() {
+                1 => words,
+                _ => format!("({}) {words}", at + 1),
+            })
             .collect::<Vec<_>>();
+        let foundation_first = if sitting
+            .checks
+            .iter()
+            .any(|item| !schedule.items[item].foundation_risk.is_empty())
+        {
+            " Where one rests on something missed, check that first, or open it with a worked example."
+        } else {
+            ""
+        };
         let write_first = match unwritten {
             0 => "",
             _ if unwritten == sitting.checks.len() => {
-                " For each one you will ask on its own, write its task and its key and send them in `opening`, in a turn call for this message, before you pose the first."
+                " First send in `opening` the task and key of each one you will ask alone."
             }
-            _ => {
-                " For each one with none written that you will ask on its own, write its task and its key and send them in `opening`, in a turn call for this message, before you pose it."
-            }
+            _ => " Before you pose one with no task written, send its task and key in `opening`.",
+        };
+        let on_both = if sitting.forms.is_empty() {
+            ""
+        } else {
+            " Record an answer in a named form on both the idea and the form, posed new_setting."
         };
         lines.push(format!(
-            "Ask these in this order, each posed whole, and never name the method: {}. Where a larger task you are about to set asks one whole, name it in that task's items and ask no separate question; a question of its own is the last resort.{write_first}",
+            "Ask these first, in this order, each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how: {}.{on_both}{foundation_first} If a larger task you set asks one whole, name it in that task's items and do not ask it alone.{write_first}",
             lines_for.join("; ")
         ));
     }
     if !sitting.pairs.is_empty() {
         lines.push(format!(
-            "Easily confused, so they sit back to back in that order: after the second of a pair is answered, have the learner say in a sentence what tells the two apart: {}.",
+            "Easily confused: after the second of a pair, have the learner say in a sentence what tells the two apart: {}.",
             sitting
                 .pairs
                 .iter()
@@ -1150,20 +1347,91 @@ pub(crate) fn sitting_lines(
                 .join("; ")
         ));
     }
-    if !sitting.later.is_empty() {
+    if !sitting.tasks.is_empty() {
+        let place = |task: &String| {
+            found
+                .and_then(|t| t.next_tasks.iter().position(|(name, _)| name == task))
+                .unwrap_or(usize::MAX)
+        };
+        let mut planned: Vec<&(String, Vec<String>)> = sitting.tasks.iter().collect();
+        planned.sort_by_key(|(task, _)| place(task));
+        let neediest = match (sitting.tasks.first(), planned.first()) {
+            (Some((top, _)), Some((first, _))) if top != first => {
+                format!(" In a short sitting set {top} first.")
+            }
+            _ => String::new(),
+        };
         lines.push(format!(
-            "Not this sitting, no room; still due, so tell the learner what waits: {}.",
-            sitting
-                .later
+            "Due, but the plan's next tasks ask them, so ask none alone: {}.{neediest}",
+            planned
                 .iter()
-                .map(|item| title(view, item))
+                .map(|(task, items)| {
+                    let carried: Vec<&str> = items
+                        .iter()
+                        .filter(|item| *item != task)
+                        .map(String::as_str)
+                        .collect();
+                    if carried.is_empty() {
+                        format!("{task} itself")
+                    } else {
+                        format!("{task} carries {}", carried.join(", "))
+                    }
+                })
                 .collect::<Vec<_>>()
-                .join(", ")
+                .join("; ")
         ));
     }
-    lines.extend(unchecked_line(view, &sitting));
-    lines.extend(super::evidence::errors_line(conn, view));
+    if !checks_only && !sitting.next.is_empty() {
+        lines.push(format!(
+            "Never tried: {} in scope. {} in this order: {}.",
+            untried_count(&schedule.untried),
+            if sitting.checks.is_empty() {
+                "Set these next,"
+            } else {
+                "After what is above, set these,"
+            },
+            sitting
+                .next
+                .iter()
+                .map(|item| untried_name(view, item))
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
+    if !sitting.repeats.is_empty() {
+        lines.push(format!(
+            "Right at least twice with no gap since, so only inside a larger task while anything is untried: {}.",
+            named(view, &sitting.repeats, LATER_NAMED)
+        ));
+    }
+    if !sitting.later.is_empty() {
+        lines.push(format!(
+            "{}: {}.",
+            if checks_only {
+                "Also due, for another sitting"
+            } else {
+                "Also due, for a larger task to carry"
+            },
+            named(view, &sitting.later, LATER_NAMED)
+        ));
+    }
+    if on_list > 0 {
+        lines.extend(super::evidence::errors_line(conn, view));
+    }
     lines
+}
+
+fn untried_count(untried: &[Untried]) -> String {
+    let forms = untried.iter().filter(|u| u.kind == "form").count();
+    match (forms, untried.len() - forms) {
+        (0, problems) => counted(problems, "problem"),
+        (forms, 0) => counted(forms, "form"),
+        (forms, problems) => format!(
+            "{} and {}",
+            counted(forms, "form"),
+            counted(problems, "problem")
+        ),
+    }
 }
 
 pub(crate) fn checks_alone(
@@ -1292,6 +1560,21 @@ pub(crate) fn closing(
         }
     }
     closing.next = next.into_iter().collect();
+    if let Some((view, target)) = view.zip(found) {
+        let askable = askable_now(Some(conn), view, target, now_ms);
+        let tried = untried::tried(Some(conn), view, now_ms);
+        closing.first_tried = crate::closing::FirstTried {
+            problems: untried::first_tried_on(&askable, &tried, &today.to_string())
+                .iter()
+                .map(|item| untried::full_title(view, item))
+                .collect(),
+            left: schedule.untried.len(),
+            up_next: schedule
+                .untried
+                .first()
+                .map(|untried| untried::full_title(view, untried.to_set())),
+        };
+    }
     Some(closing)
 }
 
@@ -1326,7 +1609,8 @@ pub(crate) fn to_json(
             "needed": p.needed,
             "slips": p.slips,
             "order": p.why(),
-            "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure, "error": l.slip.then_some("slip")})),
+            "repeat": p.repeat,
+            "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure, "error": l.slip.then_some("slip"), "note": p.broke})),
             "status": status(p, schedule.today),
             "certainty": p.certainty.as_str(),
             "forecast": {
@@ -1363,6 +1647,19 @@ pub(crate) fn to_json(
             "carried": sitting.carried.iter().map(|(i, t)| json!({"item": i, "by": t})).collect::<Vec<_>>(),
             "tasks": sitting.tasks.iter().map(|(t, items)| json!({"task": t, "carries": items})).collect::<Vec<_>>(),
             "later": sitting.later,
+            "repeats": sitting.repeats,
+            "asked_as": sitting.forms,
+            "next_untried": sitting.next.iter().map(|item| json!({"item": item, "title": view.map(|v| untried::full_title(v, item))})).collect::<Vec<_>>(),
+        },
+        "untried": {
+            "count": schedule.untried.len(),
+            "items": schedule.untried.iter().map(|u| json!({
+                "item": u.item,
+                "title": view.map(|v| untried::full_title(v, &u.item)),
+                "kind": u.kind,
+                "set_by": u.by,
+                "block": u.block.as_ref().map(|(n, _)| n),
+            })).collect::<Vec<_>>(),
         },
         "unchecked": sitting.unchecked.as_ref().map(|u| json!({
             "never_passed": u.never_passed,
@@ -1379,19 +1676,16 @@ pub(crate) fn text(value: &Value) -> String {
         return "No record yet: no lesson has used turn in this folder.".into();
     }
     let mut out = format!(
-        "Today {}. Test day: {}. A check takes about {} minutes.\n",
+        "Today {}. Test day: {}.\n",
         value["today"].as_str().unwrap_or(""),
         value["test_day"].as_str().unwrap_or("none"),
-        value["minutes_a_check"]
     );
     let sitting = &value["sitting"];
-    out.push_str(&format!(
-        "This sitting: about {} minutes ({}), checks at most {}.\n",
-        sitting["minutes"],
-        sitting["from"].as_str().unwrap_or(""),
-        sitting["check_minutes"]
-    ));
-    for (label, key) in [("Ask now", "checks"), ("Not this sitting", "later")] {
+    for (label, key) in [
+        ("Ask now", "checks"),
+        ("Not this sitting", "later"),
+        ("Held back while something is untried", "repeats"),
+    ] {
         let list = sitting[key]
             .as_array()
             .map(|l| {
@@ -1405,6 +1699,19 @@ pub(crate) fn text(value: &Value) -> String {
             out.push_str(&format!("{label}: {list}\n"));
         }
     }
+    if value["untried"]["count"].as_u64().unwrap_or(0) > 0 {
+        let next = sitting["next_untried"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["title"].as_str().or(row["item"].as_str()))
+            .collect::<Vec<_>>();
+        out.push_str(&format!(
+            "Never tried: {}. Next: {}.\n",
+            value["untried"]["count"],
+            next.join("; ")
+        ));
+    }
     if let Some(unchecked) = value["unchecked"].as_object() {
         let cannot = unchecked["cannot"]
             .as_array()
@@ -1415,7 +1722,7 @@ pub(crate) fn text(value: &Value) -> String {
             })
             .unwrap_or_default();
         out.push_str(&format!(
-            "Never passed: {}. Before the test {} can be checked at this sitting's minutes, so {} cannot: {}.\n",
+            "Never passed: {}. Before the test {} can be checked, so {} cannot: {}.\n",
             unchecked["never_passed"],
             unchecked["fit"],
             cannot.len(),

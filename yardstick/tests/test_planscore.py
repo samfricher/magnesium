@@ -298,12 +298,11 @@ class Outcomes(unittest.TestCase):
         self.assertFalse(count(planscore.score(folder, LISTS, view=over), "minutes_within_hours")["value"])
         self.assertIsNone(count(planscore.score(folder, LISTS), "minutes_within_hours")["value"])
 
-    def test_a_block_opens_from_the_top_when_its_first_task_has_the_most_reach(self):
-        row = count(planscore.score(plan("# Plan\n"), LISTS, view=MAP), "blocks_open_from_top")
-        self.assertEqual((row["value"], row["of"]), (1, 2))
-        second = row["items"][1]
-        self.assertEqual((second["block"], second["first"], second["first_uses"], second["top"], second["top_uses"]), (2, "drills.d2", 1, "drills.d1", 3))
-        self.assertIsNone(count(planscore.score(plan("# Plan\n"), LISTS), "blocks_open_from_top")["value"])
+    def test_every_form_has_an_outcome_when_the_map_names_none_without_a_task(self):
+        forms = {"forms": 5, "bridges": 2, "cut": 1, "no_task": ["w1.mean.back"], "ideas_with_one_form": ["w1.var"]}
+        row = count(planscore.score(plan("# Plan\n"), LISTS, view=dict(MAP, forms=forms)), "forms_with_outcome")
+        self.assertEqual((row["value"], row["of"], row["cut"], row["items"]), (6, 7, 1, ["w1.mean.back"]))
+        self.assertIsNone(count(planscore.score(plan("# Plan\n"), LISTS, view=MAP), "forms_with_outcome")["value"])
 
     def test_an_exercise_the_plan_page_names_as_a_spare_is_not_counted_as_set(self):
         page = ("# Plan\n\n## Blocks\n\n| # | Block | Tasks | Minutes |\n|---|---|---|---|\n"

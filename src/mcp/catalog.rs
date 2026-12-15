@@ -54,7 +54,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::adapter::LearningStepRequest>(),
         ),
         "search_sources" => (
-            "Search course files in this study folder by plain words. Returns file paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Ignored files and PDFs without a text layer are skipped.".to_owned(),
+            "Search this folder's PDFs and text files, code included, by a question, plain words or a name from code (its definition comes first). Returns paths and page/line anchors to inspect with sources, and on_the_map: map items whose title or note holds most of the words. Pictures, office files, scans and ignored files are skipped.".to_owned(),
             generated_schema::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
@@ -62,7 +62,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
-            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces), read (coverage/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
+            "Manage the course map and study plan: inventory (list files), add_files (register + auto-section), write (atomic items/links/facts/scope/blocks/carried/traces), read (coverage/forms/item/file), reach (dependency reach counts), earlier (unplaced prior answers), place (map prior answers). Never edit Study/<target>/map.md or plan.md by hand.".to_owned(),
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (

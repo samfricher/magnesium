@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Bound;
 
 use chrono::NaiveDate;
 use rusqlite::Connection;
@@ -86,6 +87,21 @@ pub(crate) struct Trace {
     pub(crate) changed: String,
 }
 
+#[derive(Clone, Debug)]
+pub(crate) struct Rolled {
+    pub(crate) task: String,
+    pub(crate) from: String,
+    pub(crate) closed: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LeftOut {
+    pub(crate) item: String,
+    pub(crate) what: String,
+    pub(crate) from: String,
+    pub(crate) at_ms: i64,
+}
+
 #[derive(Default, Debug)]
 pub(crate) struct Map {
     pub(crate) revision: i64,
@@ -104,6 +120,8 @@ pub(crate) struct Map {
     pub(crate) traces: Vec<Trace>,
     pub(crate) planned: BTreeMap<String, BTreeMap<String, i64>>,
     pub(crate) written: BTreeMap<String, Written>,
+    pub(crate) rolled: BTreeMap<String, Vec<Rolled>>,
+    pub(crate) left_out: BTreeMap<String, Vec<LeftOut>>,
     pub(crate) earlier_values: BTreeMap<String, Vec<serde_json::Value>>,
     pub(crate) retired: BTreeSet<String>,
 }
@@ -366,6 +384,47 @@ impl Map {
             let (target, written) = row.map_err(fail)?;
             map.written.insert(target, written);
         }
+        let mut statement = conn
+            .prepare(
+                "SELECT target, task, from_block, closed FROM rolled ORDER BY target, at_ms, task",
+            )
+            .map_err(fail)?;
+        for row in statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    Rolled {
+                        task: r.get(1)?,
+                        from: r.get(2)?,
+                        closed: r.get(3)?,
+                    },
+                ))
+            })
+            .map_err(fail)?
+        {
+            let (target, rolled) = row.map_err(fail)?;
+            map.rolled.entry(target).or_default().push(rolled);
+        }
+        let mut statement = conn
+            .prepare("SELECT target, item, what, from_block, at_ms FROM left_out ORDER BY target, at_ms, rowid")
+            .map_err(fail)?;
+        for row in statement
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    LeftOut {
+                        item: r.get(1)?,
+                        what: r.get(2)?,
+                        from: r.get(3)?,
+                        at_ms: r.get(4)?,
+                    },
+                ))
+            })
+            .map_err(fail)?
+        {
+            let (target, left) = row.map_err(fail)?;
+            map.left_out.entry(target).or_default().push(left);
+        }
         Ok(map)
     }
 
@@ -399,8 +458,8 @@ impl Map {
             _ => return item.title.clone(),
         };
         let reference = item.reference.as_deref().unwrap_or("");
-        if reference.is_empty()
-            || !reference.chars().any(|c| c.is_ascii_digit())
+        let number = reference.strip_prefix(['q', 'Q']).unwrap_or(reference);
+        if !number.starts_with(|c: char| c.is_ascii_digit())
             || item
                 .title
                 .to_lowercase()
@@ -408,7 +467,7 @@ impl Map {
         {
             return item.title.clone();
         }
-        format!("{word} {reference}: {}", item.title)
+        format!("{word} {number}: {}", item.title)
     }
 
     pub(crate) fn takes_out(&self, reference: &str) -> Vec<String> {
@@ -463,12 +522,54 @@ impl Map {
         titles
     }
 
-    pub(crate) fn is_leaf(&self, id: &str) -> bool {
-        self.children.get(id).is_none_or(|children| {
-            children
-                .iter()
-                .all(|c| self.item(c).is_some_and(|i| i.kind == "task"))
-        })
+    pub(crate) fn kind(&self, id: &str) -> &str {
+        self.item(id).map_or("", |i| i.kind.as_str())
+    }
+
+    pub(crate) fn is_form(&self, id: &str) -> bool {
+        matches!(self.kind(id), "form" | "bridge")
+    }
+
+    pub(crate) fn counted(&self, id: &str) -> bool {
+        let split: &[&str] = match self.kind(id) {
+            "idea" | "foundation" | "form" | "bridge" => &["idea", "form", "foundation"],
+            "exercise" | "question" | "example" => &["exercise", "question", "example"],
+            _ => return false,
+        };
+        self.children
+            .get(id)
+            .is_none_or(|children| children.iter().all(|c| !split.contains(&self.kind(c))))
+    }
+
+    pub(crate) fn has_forms(&self, id: &str) -> bool {
+        self.children
+            .get(id)
+            .is_some_and(|children| children.iter().any(|c| self.kind(c) == "form"))
+    }
+
+    pub(crate) fn idea_of(&self, id: &str) -> Option<String> {
+        self.ancestors(id)
+            .into_iter()
+            .find(|parent| !self.is_form(parent))
+    }
+
+    pub(crate) fn joined(&self, bridge: &str) -> Vec<String> {
+        let mut ideas = Vec::new();
+        let parent = self
+            .item(bridge)
+            .and_then(|i| i.parent.as_ref())
+            .filter(|parent| matches!(self.kind(parent), "idea" | "form" | "foundation"));
+        for used in self.uses.get(bridge).into_iter().flatten().chain(parent) {
+            let idea = if self.kind(used) == "form" {
+                self.idea_of(used).unwrap_or_else(|| used.clone())
+            } else {
+                used.clone()
+            };
+            if self.kind(&idea) != "task" && !ideas.contains(&idea) {
+                ideas.push(idea);
+            }
+        }
+        ideas
     }
 
     fn ancestors(&self, id: &str) -> Vec<String> {
@@ -565,8 +666,38 @@ impl Map {
                 cut.push(item.id.clone());
             }
         }
+        let mut items = items;
+        let placed: BTreeSet<String> = items.iter().cloned().collect();
+        items.extend(
+            self.items
+                .iter()
+                .filter(|i| {
+                    i.kind == "bridge" && !placed.contains(&i.id) && !cut_seen.contains(&i.id)
+                })
+                .filter(|i| {
+                    self.uses
+                        .get(&i.id)
+                        .is_some_and(|used| used.iter().all(|u| placed.contains(u)))
+                })
+                .map(|i| i.id.clone()),
+        );
         let cuts = rows.iter().filter(|r| r.state == "cut").cloned().collect();
         Scoped { items, cut, cuts }
+    }
+
+    pub(crate) fn is_cut(&self, slug: &str, id: &str) -> bool {
+        let rows = self.scope.get(slug).map(Vec::as_slice).unwrap_or(&[]);
+        let by_ref: BTreeMap<&str, &ScopeRow> =
+            rows.iter().map(|r| (r.reference.as_str(), r)).collect();
+        let cut = |id: &str| {
+            self.item(id)
+                .is_some_and(|item| self.state_for(&by_ref, item).as_deref() == Some("cut"))
+        };
+        cut(id)
+            || self
+                .uses
+                .get(id)
+                .is_some_and(|used| !used.is_empty() && used.iter().all(|u| cut(u)))
     }
 }
 
@@ -683,6 +814,35 @@ impl Evidence {
         self.due.contains(id)
     }
 
+    pub(crate) fn on_record(&self, id: &str) -> bool {
+        self.earlier.on(id).is_some()
+            || self.detail.get(id).is_some_and(|detail| {
+                self.of(id).asked > 0 || detail.shown > 0 || detail.choice.is_some()
+            })
+    }
+
+    pub(crate) fn tried(&self, map: &Map, id: &str) -> bool {
+        self.of(id).asked > 0 || (map.is_form(id) && !tried_by(map, &self.marks, id).is_empty())
+    }
+
+    pub(crate) fn words(&self, map: &Map, id: &str) -> String {
+        if self.on_record(id) || !map.is_form(id) {
+            return self.phrase(id);
+        }
+        let through = tried_by(map, &self.marks, id);
+        if through.is_empty() {
+            return self.phrase(id);
+        }
+        format!(
+            "tried through {}",
+            through
+                .iter()
+                .map(|id| format!("`{id}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     pub(crate) fn phrase(&self, id: &str) -> String {
         let earlier = self.earlier.on(id);
         let mut text = match self.detail.get(id) {
@@ -717,10 +877,10 @@ pub(crate) struct Counts {
 }
 
 impl Counts {
-    pub(crate) fn add(&mut self, evidence: &Evidence, id: &str) {
+    pub(crate) fn add(&mut self, map: &Map, evidence: &Evidence, id: &str) {
         let record = evidence.of(id);
         self.items += 1;
-        if record.asked == 0 {
+        if !evidence.tried(map, id) {
             self.never_asked += 1;
         }
         if record.passes == 0 {
@@ -747,7 +907,7 @@ pub(crate) struct Planned {
     pub(crate) in_block: BTreeMap<String, i64>,
 }
 
-pub(crate) fn planned(map: &Map, slug: &str) -> Planned {
+pub(crate) fn planned(map: &Map, slug: &str, marks: &crate::record::PlanEvidence) -> Planned {
     let mut asked_by: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut in_block = BTreeMap::new();
     for block in map.blocks.get(slug).into_iter().flatten() {
@@ -760,10 +920,13 @@ pub(crate) fn planned(map: &Map, slug: &str) -> Planned {
             }
         }
         for task in &block.tasks {
+            if block.done.is_some() && task_state(map, slug, task, marks) == TaskState::Left {
+                continue;
+            }
             let tag = format!("{} (block {})", task, block.n);
             asked_by.entry(task.clone()).or_default().push(tag.clone());
-            for used in map.uses.get(task).into_iter().flatten() {
-                asked_by.entry(used.clone()).or_default().push(tag.clone());
+            for used in map.reaches(task).into_iter().skip(1) {
+                asked_by.entry(used).or_default().push(tag.clone());
             }
         }
     }
@@ -793,6 +956,19 @@ impl Planned {
     pub(crate) fn asked(&self, id: &str) -> bool {
         self.asked_by.contains_key(id) || self.carried_by.contains_key(id)
     }
+
+    pub(crate) fn needs_a_task(
+        &self,
+        map: &Map,
+        evidence: &Evidence,
+        in_scope: &BTreeSet<&String>,
+        id: &str,
+    ) -> bool {
+        if map.is_form(id) {
+            return !self.asked_by.contains_key(id) && !evidence.tried(map, id);
+        }
+        !self.asked(id) && !map.is_spare(in_scope, id)
+    }
 }
 
 pub(crate) fn reach_of(map: &Map, evidence: &Evidence, id: &str) -> Value {
@@ -809,7 +985,7 @@ pub(crate) fn reach_of(map: &Map, evidence: &Evidence, id: &str) -> Value {
     }
     let mut counts = Counts::default();
     for used in &used {
-        counts.add(evidence, used);
+        counts.add(map, evidence, used);
     }
     let item = map.item(id);
     json!({
@@ -870,10 +1046,13 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         .collect::<Vec<_>>();
     let touches = |id: &String, inside: &BTreeSet<String>| {
         inside.contains(id)
-            || map
-                .uses
-                .get(id)
-                .is_some_and(|used| used.iter().any(|u| inside.contains(u)))
+            || map.uses.get(id).is_some_and(|used| {
+                used.iter().any(|u| {
+                    inside.contains(u)
+                        || (map.kind(u) == "bridge"
+                            && map.joined(u).iter().any(|idea| inside.contains(idea)))
+                })
+            })
     };
     let mut paper = vec![0.0; tops.len()];
     for question in map
@@ -966,6 +1145,35 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
     rows
 }
 
+pub(crate) fn shares(map: &Map, slug: &str) -> BTreeMap<String, f64> {
+    let mut shares: BTreeMap<String, f64> = BTreeMap::new();
+    for weight in weights(map, slug) {
+        let mut inside = vec![weight.id.clone()];
+        map.descendants(&weight.id, &mut inside);
+        for id in inside {
+            shares.insert(id, weight.share);
+        }
+    }
+    let mut left = map.in_scope(slug).items;
+    left.sort_by_key(|id| !map.is_form(id));
+    for id in left {
+        if shares.contains_key(&id) {
+            continue;
+        }
+        let most = map
+            .uses
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .filter_map(|used| shares.get(used).copied())
+            .max_by(f64::total_cmp);
+        if let Some(most) = most {
+            shares.insert(id, most);
+        }
+    }
+    shares
+}
+
 pub(crate) fn share_basis(weights: &[Weight]) -> &'static str {
     let listed = weights.iter().any(|w| w.listed > 0);
     let papers = weights.iter().any(|w| w.paper_marks > 0.0);
@@ -987,15 +1195,40 @@ fn spare_kind(kind: &str) -> bool {
 
 impl Map {
     pub(crate) fn is_spare(&self, in_scope: &BTreeSet<&String>, id: &str) -> bool {
-        self.item(id).is_some_and(|i| spare_kind(&i.kind))
+        let kind = self.kind(id);
+        (spare_kind(kind) || kind == "question")
             && self.uses.get(id).is_some_and(|used| {
                 used.iter().any(|u| {
                     in_scope.contains(u)
-                        && self
-                            .item(u)
-                            .is_some_and(|i| !spare_kind(&i.kind) && i.kind != "task")
+                        && (self.is_form(u)
+                            || (spare_kind(kind)
+                                && !spare_kind(self.kind(u))
+                                && !matches!(self.kind(u), "question" | "task")))
                 })
             })
+    }
+
+    pub(crate) fn knowledge_type(&self, id: &str) -> Option<&str> {
+        let own = |id: &str| self.item(id)?.knowledge_type.as_deref();
+        own(id).or_else(|| own(&self.idea_of(id).filter(|_| self.kind(id) == "form")?))
+    }
+
+    pub(crate) fn reaches(&self, task: &str) -> Vec<String> {
+        let mut reached = vec![task.to_owned()];
+        let mut at = 0;
+        while at < reached.len() {
+            let id = reached[at].clone();
+            let through = at == 0 || self.is_form(&id);
+            let used = self.uses.get(&id).into_iter().flatten().filter(|_| through);
+            let idea = self.idea_of(&id).filter(|_| self.kind(&id) == "form");
+            for next in used.cloned().chain(idea) {
+                if !reached.contains(&next) {
+                    reached.push(next);
+                }
+            }
+            at += 1;
+        }
+        reached
     }
 
     pub(crate) fn asks(&self, task: &str) -> Vec<String> {
@@ -1014,10 +1247,10 @@ pub(crate) struct Listed {
     pub(crate) no_use_links: Vec<String>,
 }
 
-pub(crate) fn listed(map: &Map, slug: &str) -> Listed {
+pub(crate) fn listed(map: &Map, slug: &str, marks: &crate::record::PlanEvidence) -> Listed {
     let scoped = map.in_scope(slug);
     let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
-    let plan = planned(map, slug);
+    let plan = planned(map, slug, marks);
     let set: BTreeSet<&String> = map
         .blocks
         .get(slug)
@@ -1051,49 +1284,276 @@ pub(crate) fn listed(map: &Map, slug: &str) -> Listed {
     out
 }
 
-pub(crate) struct NotTop {
-    pub(crate) n: i64,
-    pub(crate) title: String,
-    pub(crate) first: String,
-    pub(crate) first_uses: usize,
-    pub(crate) top: String,
-    pub(crate) top_uses: usize,
+fn is_a_part(reference: &str, whole: &str) -> bool {
+    let Some(rest) = reference.strip_prefix(whole) else {
+        return false;
+    };
+    let part = rest.trim_start_matches(['.', '-', '_', ' ', '(']);
+    let apart = part.len() < rest.len();
+    let part = part.trim_end_matches(')');
+    let letters = part.chars().all(|c| c.is_ascii_alphabetic());
+    let digits = part.chars().all(|c| c.is_ascii_digit());
+    let roman = part.len() <= 4 && part.chars().all(|c| matches!(c, 'i' | 'v' | 'x'));
+    !part.is_empty() && (roman || part.len() <= 2) && (letters || (apart && digits))
 }
 
-pub(crate) fn first_task_not_top(map: &Map, slug: &str) -> Vec<NotTop> {
+pub(crate) fn answered_at(map: &Map, marks: &crate::record::PlanEvidence, id: &str) -> Option<i64> {
+    let own_ref = map
+        .item(id)
+        .filter(|i| i.kind == "task")
+        .and_then(|i| i.reference.as_deref());
+    let parts = marks
+        .answered
+        .range::<str, _>((Bound::Excluded(id), Bound::Unbounded))
+        .take_while(|(reference, _)| reference.starts_with(id))
+        .filter(|(reference, _)| map.item(reference).is_none() && is_a_part(reference, id))
+        .map(|(_, at)| at);
+    [
+        marks.marked.get(id),
+        marks.answered.get(id),
+        own_ref.and_then(|r| marks.answered.get(r)),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(parts)
+    .max()
+    .copied()
+}
+
+pub(crate) fn tried_by(map: &Map, marks: &crate::record::PlanEvidence, id: &str) -> Vec<String> {
+    let using = map.used_by.get(id).into_iter().flatten().cloned();
+    std::iter::once(id.to_owned())
+        .chain(using)
+        .filter(|id| answered_at(map, marks, id).is_some())
+        .collect()
+}
+
+pub(crate) struct Form {
+    pub(crate) id: String,
+    pub(crate) tried: bool,
+    pub(crate) tasks: Vec<String>,
+    pub(crate) cut: bool,
+}
+
+impl Form {
+    pub(crate) fn state(&self) -> String {
+        match (self.cut, self.tried, self.tasks.is_empty()) {
+            (true, ..) => "cut".to_owned(),
+            (_, true, true) => "tried".to_owned(),
+            (_, true, false) => format!("tried; again in {}", self.tasks.join(", ")),
+            (_, false, true) => "no task".to_owned(),
+            (_, false, false) => format!("in {}", self.tasks.join(", ")),
+        }
+    }
+
+    pub(crate) fn missing(&self) -> bool {
+        !self.cut && !self.tried && self.tasks.is_empty()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Forms {
+    pub(crate) all: BTreeMap<String, Form>,
+    pub(crate) ideas: Vec<(String, Vec<String>)>,
+    pub(crate) without: Vec<String>,
+    pub(crate) no_form_link: Vec<String>,
+}
+
+impl Forms {
+    pub(crate) fn missing(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        for id in self.ideas.iter().flat_map(|(_, forms)| forms) {
+            if self.all[id].missing() && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+}
+
+pub(crate) fn forms(map: &Map, slug: &str, marks: &crate::record::PlanEvidence) -> Forms {
     let scoped = map.in_scope(slug);
-    let in_scope: BTreeSet<&String> = scoped.items.iter().collect();
-    let reach = |task: &String| {
-        map.asks(task)
-            .iter()
-            .filter(|a| in_scope.contains(a))
-            .count()
+    let plan = planned(map, slug, marks);
+    let mut out = Forms::default();
+    let mut at: BTreeMap<String, usize> = BTreeMap::new();
+    let mut under = |idea: String, form: &str, ideas: &mut Vec<(String, Vec<String>)>| {
+        let place = *at.entry(idea.clone()).or_insert_with(|| {
+            ideas.push((idea, Vec::new()));
+            ideas.len() - 1
+        });
+        if !ideas[place].1.iter().any(|id| id == form) {
+            ideas[place].1.push(form.to_owned());
+        }
     };
-    map.blocks
+    let cut: BTreeSet<&String> = scoped.cut.iter().collect();
+    for id in scoped.items.iter().chain(&scoped.cut) {
+        match map.kind(id) {
+            "idea" | "foundation" if !cut.contains(id) => {
+                if !map.has_forms(id) && map.counted(id) {
+                    out.without.push(id.clone());
+                }
+                for child in map.children.get(id).into_iter().flatten() {
+                    if map.kind(child) == "form" {
+                        under(id.clone(), child, &mut out.ideas);
+                    }
+                }
+            }
+            "form" => {
+                if let Some(idea) = map.idea_of(id) {
+                    under(idea, id, &mut out.ideas);
+                }
+            }
+            "bridge" => {
+                for idea in map.joined(id) {
+                    under(idea, id, &mut out.ideas);
+                }
+            }
+            "exercise" | "question" | "example" if !cut.contains(id) && map.counted(id) => {
+                let used = map.uses.get(id).map(Vec::as_slice).unwrap_or(&[]);
+                if !used.iter().any(|u| map.is_form(u)) && used.iter().any(|u| map.has_forms(u)) {
+                    out.no_form_link.push(id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    out.ideas.retain(|(idea, _)| !cut.contains(idea));
+    for id in out.ideas.iter().flat_map(|(_, forms)| forms) {
+        out.all.entry(id.clone()).or_insert_with(|| Form {
+            id: id.clone(),
+            tried: !tried_by(map, marks, id).is_empty(),
+            tasks: plan.asked_by.get(id).cloned().unwrap_or_default(),
+            cut: cut.contains(id),
+        });
+    }
+    out.without
+        .retain(|idea| !out.ideas.iter().any(|(id, _)| id == idea));
+    out
+}
+
+pub(crate) fn still_owed(
+    map: &Map,
+    slug: &str,
+    block: &Block,
+    marks: &crate::record::PlanEvidence,
+) -> Vec<String> {
+    block
+        .tasks
+        .iter()
+        .filter(|task| {
+            task_state(map, slug, task, marks) == TaskState::Left && !map.is_cut(slug, task)
+        })
+        .cloned()
+        .collect()
+}
+
+pub(crate) fn owed(
+    map: &Map,
+    slug: &str,
+    marks: &crate::record::PlanEvidence,
+    now_ms: i64,
+) -> Vec<LeftOut> {
+    let mut out: Vec<LeftOut> = map.left_out.get(slug).cloned().unwrap_or_default();
+    let mut add = |item: &str, what: &str, from: &str| {
+        if !out.iter().any(|row| row.item == item) {
+            out.push(LeftOut {
+                item: item.to_owned(),
+                what: what.to_owned(),
+                from: from.to_owned(),
+                at_ms: now_ms,
+            });
+        }
+    };
+    for block in map.blocks.get(slug).into_iter().flatten() {
+        let tasks = still_owed(map, slug, block, marks)
+            .into_iter()
+            .filter(|task| answered_at(map, marks, task).is_none())
+            .collect::<Vec<_>>();
+        for task in &tasks {
+            add(task, "task", &block.title);
+            for asked in map.asks(task) {
+                if map.is_form(&asked) && tried_by(map, marks, &asked).is_empty() {
+                    add(&asked, "form", &block.title);
+                }
+            }
+        }
+        if block.done.is_none() && (block.tasks.is_empty() || !tasks.is_empty()) {
+            for section in &block.sections {
+                add(section, "section", &block.title);
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn asked_by_others(
+    map: &Map,
+    slug: &str,
+    marks: &crate::record::PlanEvidence,
+    task: &str,
+) -> bool {
+    let others = map
+        .blocks
         .get(slug)
         .into_iter()
         .flatten()
-        .filter(|b| b.done.is_none() && b.opens_with.as_deref() != Some("paper"))
-        .filter_map(|b| {
-            let first = b.tasks.first()?;
-            let first_uses = reach(first);
-            let (top, top_uses) =
-                b.tasks
-                    .iter()
-                    .map(|t| (t, reach(t)))
-                    .fold(
-                        (first, first_uses),
-                        |best, (t, r)| if r > best.1 { (t, r) } else { best },
-                    );
-            (top_uses > first_uses).then(|| NotTop {
-                n: b.n,
-                title: b.title.clone(),
-                first: first.clone(),
-                first_uses,
-                top: top.clone(),
-                top_uses,
-            })
+        .filter(|b| b.done.is_none())
+        .flat_map(|b| &b.tasks)
+        .filter(|other| *other != task)
+        .flat_map(|other| map.asks(other))
+        .collect::<BTreeSet<_>>();
+    let mut forms = map
+        .asks(task)
+        .into_iter()
+        .filter(|asked| map.is_form(asked))
+        .peekable();
+    forms.peek().is_some()
+        && forms.all(|form| others.contains(&form) || !tried_by(map, marks, &form).is_empty())
+}
+
+pub(crate) fn left_out(
+    map: &Map,
+    slug: &str,
+    marks: &crate::record::PlanEvidence,
+    rows: &[LeftOut],
+) -> Vec<LeftOut> {
+    let open = map
+        .blocks
+        .get(slug)
+        .into_iter()
+        .flatten()
+        .filter(|b| b.done.is_none())
+        .collect::<Vec<_>>();
+    let tasks: BTreeSet<&String> = open.iter().flat_map(|b| &b.tasks).collect();
+    let asks: BTreeSet<String> = tasks.iter().flat_map(|task| map.asks(task)).collect();
+    let mut places: BTreeSet<String> = BTreeSet::new();
+    for id in open
+        .iter()
+        .flat_map(|b| &b.sections)
+        .chain(tasks.iter().copied())
+        .chain(&asks)
+    {
+        places.insert(id.clone());
+        places.extend(map.ancestors(id));
+    }
+    rows.iter()
+        .filter(|row| map.item(&row.item).is_some() && !map.is_cut(slug, &row.item))
+        .filter(|row| match row.what.as_str() {
+            "task" => {
+                !tasks.contains(&row.item)
+                    && answered_at(map, marks, &row.item).is_none()
+                    && !asked_by_others(map, slug, marks, &row.item)
+            }
+            "form" => !asks.contains(&row.item) && tried_by(map, marks, &row.item).is_empty(),
+            _ => {
+                !places.contains(&row.item)
+                    && !map
+                        .ancestors(&row.item)
+                        .iter()
+                        .any(|up| open.iter().any(|b| b.sections.contains(up)))
+            }
         })
+        .cloned()
         .collect()
 }
 
@@ -1113,15 +1573,7 @@ pub(crate) fn task_state(
     let Some(planned) = map.planned.get(slug).and_then(|p| p.get(task)).copied() else {
         return TaskState::Left;
     };
-    let since = |at: Option<&i64>| at.is_some_and(|at| *at > planned);
-    let own_ref = map
-        .item(task)
-        .filter(|i| i.kind == "task")
-        .and_then(|i| i.reference.as_deref());
-    if since(marks.answered.get(task))
-        || own_ref.is_some_and(|r| since(marks.answered.get(r)))
-        || since(marks.marked.get(task))
-    {
+    if answered_at(map, marks, task).is_some_and(|at| at > planned) {
         return TaskState::Done;
     }
     let passed = map.asks(task).iter().all(|a| {

@@ -18,6 +18,8 @@ pub(crate) const INDEX_SCHEMA_VERSION: i64 = 10;
 pub(crate) const INDEX_INITIALIZATION_BUDGET: Duration = Duration::from_secs(2);
 pub(crate) const INDEX_DIAGNOSTIC_BUDGET: Duration = Duration::from_secs(5);
 
+const RANKED_TABLE_UPGRADE_BUDGET: Duration = Duration::from_secs(60);
+
 const READER_VERSION_UPGRADE: &str = "
 ALTER TABLE source_manifest ADD COLUMN reader_version INTEGER
     CHECK (reader_version IS NULL OR reader_version >= 1);
@@ -134,13 +136,23 @@ CREATE VIRTUAL TABLE source_search USING fts5(
     tokenize = "unicode61 tokenchars '_'"
 );
 
--- Matching preserves original text. Ranking omits repeated navigation only.
 CREATE VIRTUAL TABLE source_search_ranked USING fts5(
     path,
     structural_path,
     body,
     symbols,
-    tokenize = "unicode61 tokenchars '_'"
+    tokenize = "porter unicode61 tokenchars '_'"
+);
+"#;
+
+const RANKED_TABLE_UPGRADE: &str = r#"
+DROP TABLE IF EXISTS source_search_ranked;
+CREATE VIRTUAL TABLE source_search_ranked USING fts5(
+    path,
+    structural_path,
+    body,
+    symbols,
+    tokenize = "porter unicode61 tokenchars '_'"
 );
 "#;
 
@@ -164,7 +176,56 @@ pub(crate) fn open_index_with_budget(
     Ok(connection)
 }
 
+fn ranks_by_word_stem(connection: &Connection, path: &Path) -> Result<bool, ManifestError> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+             WHERE name = 'source_search_ranked' AND sql LIKE '%porter%')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|source| sqlite(path, "inspect the source-index ranking table", source))
+}
+
+fn upgrade_ranked_table(path: &Path) -> Result<(), ManifestError> {
+    let budget = IndexBudget::new(
+        RANKED_TABLE_UPGRADE_BUDGET,
+        &OperationCancellation::none(),
+        "ranking upgrade",
+    );
+    let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, true)?;
+    let due = identity(&checked, path)
+        .map(|found| found == (INDEX_APPLICATION_ID, INDEX_SCHEMA_VERSION))
+        .and_then(|ours| Ok(ours && !ranks_by_word_stem(&checked, path)?));
+    if !budget.finish(&checked, path, due)? {
+        return Ok(());
+    }
+    drop(checked);
+    let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE, &budget, false)?;
+    let result = (|| {
+        let transaction = begin_write(
+            &connection,
+            path,
+            "start source-index ranking upgrade",
+            budget.deadline,
+            &budget.cancellation,
+        )?;
+        if ranks_by_word_stem(&transaction, path)? {
+            return Ok(());
+        }
+        transaction
+            .execute_batch(RANKED_TABLE_UPGRADE)
+            .map_err(|source| sqlite(path, "replace the source-index ranking table", source))?;
+        super::ranking::fill_ranked_table(&transaction, path)?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite(path, "commit source-index ranking upgrade", source))
+    })();
+    budget.finish(&connection, path, result)
+}
+
 pub(crate) fn open_index_for_write(path: &Path) -> Result<Connection, ManifestError> {
+    upgrade_ranked_table(path)?;
     let budget = IndexBudget::new(
         INDEX_INITIALIZATION_BUDGET,
         &OperationCancellation::none(),
@@ -219,13 +280,17 @@ pub(crate) fn initialize_index(
     duration: Duration,
     cancellation: &OperationCancellation,
 ) -> Result<Connection, ManifestError> {
+    cancellation.check()?;
+    validate_path(path)?;
+    let exists = path
+        .try_exists()
+        .map_err(|source| io_error("inspect source index", path, source))?;
+    if exists {
+        upgrade_ranked_table(path)?;
+    }
     let budget = IndexBudget::new(duration, cancellation, "initialization");
     budget.check(path)?;
-    validate_path(path)?;
-    if path
-        .try_exists()
-        .map_err(|source| io_error("inspect source index", path, source))?
-    {
+    if exists {
         let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, true)?;
         let snapshot = checked
             .unchecked_transaction()
@@ -682,9 +747,7 @@ pub(crate) mod sql_trace {
                     | rusqlite::trace::TraceEventCodes::SQLITE_TRACE_ROW,
                 Some(|event| {
                     if let rusqlite::trace::TraceEvent::Row(statement) = &event
-                        && statement
-                            .sql()
-                            .starts_with("WITH ranked_matches AS MATERIALIZED")
+                        && statement.sql().starts_with("SELECT rowid, -bm25(")
                     {
                         HOOK.with(|slot| {
                             if let Some(hook) = slot.borrow_mut().as_mut() {
