@@ -1706,13 +1706,22 @@ fn a_clean_conversation_is_begun_once_whatever_the_clock_does() {
 }
 
 #[test]
-fn a_clean_conversation_that_dies_at_once_is_begun_again_with_the_next_message() {
+fn a_clean_conversation_that_dies_on_its_first_message_is_begun_again_with_the_next() {
     let mut lesson = Lesson::begun("Sampling");
     let id = lesson.id.clone();
     lesson.hours_pass(2);
     lesson.program_is_there(false);
-    fs::write(&lesson.bench.program, "#!/bin/sh\nexit 1\n").unwrap();
-    fs::set_permissions(&lesson.bench.program, fs::Permissions::from_mode(0o755)).unwrap();
+    let written = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s\\n' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+            "sh",
+            "#!/bin/sh\nwhile read -r line; do case $line in *HISTORY*) exit 1 ;; esac; done",
+        ])
+        .arg(&lesson.bench.program)
+        .status()
+        .unwrap();
+    assert!(written.success());
     let _ = lesson.manager.send("HISTORY");
     lesson.events.until("exit", |e| {
         matches!(
