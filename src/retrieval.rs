@@ -14,13 +14,14 @@ mod evaluation;
 mod manifest;
 mod readable;
 mod search;
+mod text;
 mod watch;
 pub(crate) use boundary::{RetrievalRequest, retrieve_workspace_sources};
 pub(crate) use coordinator::CoordinatorBudget;
 pub(crate) use coordinator::OperationCancellation;
 pub(crate) use manifest::ManifestError;
 pub(crate) use manifest::convert::worker_status as conversion_worker_status;
-pub(crate) use manifest::extract::{sensitive_content, text_sensitivity};
+pub(crate) use manifest::extract::{real_key_in_note, sensitive_content, text_sensitivity};
 pub(crate) use manifest::run_pdf_extractor;
 pub(crate) use manifest::schema::{
     INDEX_DIAGNOSTIC_BUDGET, INDEX_INITIALIZATION_BUDGET, initialize_index,
@@ -28,6 +29,7 @@ pub(crate) use manifest::schema::{
 };
 pub(crate) use manifest::source::{OpenSource, open_workspace_source};
 pub(crate) use readable::run as run_searchable;
+pub(crate) use text::decode_text;
 
 pub(crate) const BACKGROUND_INDEX_OFF: &str = "MAGNESIUM_NO_BACKGROUND_INDEX";
 const BACKGROUND_INDEX_LIMIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
@@ -195,6 +197,24 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".nuxt",
     ".gradle",
     "coverage",
+    "dist-newstyle",
+    ".stack-work",
+    ".cabal-sandbox",
+    "_build",
+    "_opam",
+    "elm-stuff",
+    ".lake",
+    ".build",
+    "DerivedData",
+    "CMakeFiles",
+    ".dart_tool",
+    ".terraform",
+    ".eggs",
+    ".ruff_cache",
+    ".ipynb_checkpoints",
+    ".Rproj.user",
+    ".hg",
+    ".svn",
 ];
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
@@ -203,9 +223,6 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "ps1", "py", "qmd", "rb", "rmd", "rs", "rst", "scss", "sh", "sql", "swift", "tex", "toml",
     "ts", "tsx", "txt", "lock", "xml", "yaml", "yml", "zsh", "cjs", "cts",
 ];
-
-const SUPPORTED_EXTENSIONLESS_NAMES: &[&str] =
-    &["Dockerfile", "Gemfile", "LICENSE", "Makefile", "README"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceKind {
@@ -525,7 +542,7 @@ fn walk_directory(
         } else if file_type.is_dir() {
             walk_child_directory(root, &relative, &path, rules, entries);
         } else if file_type.is_file() {
-            classify_file(&relative, metadata.len(), rules, entries);
+            classify_file(root, &relative, metadata.len(), rules, entries);
         } else {
             entries.push(excluded(
                 relative,
@@ -609,6 +626,7 @@ fn walk_child_directory(
 }
 
 fn classify_file(
+    root: &Path,
     relative: &Path,
     size: u64,
     rules: &[IgnoreRule],
@@ -630,37 +648,13 @@ fn classify_file(
         ));
         return;
     }
-    let kind = match source_kind(relative) {
-        Some(kind) => kind,
-        None => {
-            let reason = if size > MAX_SOURCE_BYTES as u64 {
-                ExclusionReason::TooLarge {
-                    size,
-                    maximum: MAX_SOURCE_BYTES as u64,
-                }
-            } else {
-                ExclusionReason::Unsupported
-            };
-            entries.push(excluded(relative.to_path_buf(), Some(size), reason));
-            return;
-        }
-    };
-    let maximum = match kind {
-        SourceKind::Text => MAX_SOURCE_BYTES as u64,
-        SourceKind::Pdf => MAX_PDF_SOURCE_BYTES as u64,
-    };
-    if size > maximum {
-        entries.push(excluded(
-            relative.to_path_buf(),
-            Some(size),
-            ExclusionReason::TooLarge { size, maximum },
-        ));
-        return;
-    }
-    entries.push(DiscoveryEntry {
-        relative_path: relative.to_path_buf(),
-        size: Some(size),
-        disposition: DiscoveryDisposition::Source(kind),
+    entries.push(match kind_to_read(&root.join(relative), size) {
+        Ok(kind) => DiscoveryEntry {
+            relative_path: relative.to_path_buf(),
+            size: Some(size),
+            disposition: DiscoveryDisposition::Source(kind),
+        },
+        Err(reason) => excluded(relative.to_path_buf(), Some(size), reason),
     });
 }
 
@@ -718,34 +712,40 @@ fn is_excluded_directory(name: &OsStr) -> bool {
 
 fn classify_sensitivity(path: &Path) -> Option<SensitivityClass> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if name == ".env" || name.starts_with(".env.") {
+    let extension = extension_of(path);
+    if name == ".env"
+        || name.starts_with(".env.")
+        || name == ".envrc"
+        || extension.as_deref() == Some("env")
+    {
         return Some(SensitivityClass::Environment);
     }
     if matches!(
         name.as_str(),
-        ".netrc" | ".npmrc" | ".pypirc" | ".htpasswd" | "kubeconfig" | "service-account.json"
+        ".netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".htpasswd"
+            | ".pgpass"
+            | ".boto"
+            | ".dockercfg"
+            | "kubeconfig"
+            | "service-account.json"
     ) {
         return Some(SensitivityClass::Credential);
     }
-    let extension = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .map(str::to_ascii_lowercase);
-    if extension
-        .as_deref()
-        .is_some_and(|extension| matches!(extension, "key" | "pem" | "p12" | "pfx"))
-        || matches!(
-            name.as_str(),
-            "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+    if extension.as_deref().is_some_and(|extension| {
+        matches!(
+            extension,
+            "key" | "pem" | "p12" | "pfx" | "ppk" | "asc" | "gpg" | "pgp"
         )
-    {
+    }) || matches!(
+        name.as_str(),
+        "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+    ) {
         return Some(SensitivityClass::PrivateKey);
     }
-    if credential_word_in_name(path).is_some() {
-        Some(SensitivityClass::Credential)
-    } else {
-        None
-    }
+    credential_word_in_name(path).map(|_| SensitivityClass::Credential)
 }
 
 const CREDENTIAL_NAME_WORDS: &[&str] = &[
@@ -759,35 +759,65 @@ const CREDENTIAL_NAME_WORDS: &[&str] = &[
     "tokens",
 ];
 
-const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "odp", "xls", "xlsx", "ods",
-    "numbers", "epub", "mobi", "djvu", "png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff",
-    "bmp",
+const NOTE_EXTENSIONS: &[&str] = &[
+    "md", "mdx", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
 ];
 
-pub(crate) fn credential_word_in_name(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    let stem = path
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or(&name)
-        .to_ascii_lowercase();
-    let document = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| {
-            DOCUMENT_EXTENSIONS
-                .iter()
-                .any(|document| extension.eq_ignore_ascii_case(document))
-        });
-    let applies = |word: &str| !document || matches!(word, "key" | "keys");
+const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "pdf", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "odp", "xls", "xlsx", "ods",
+    "numbers", "epub", "mobi", "djvu", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif",
+    "tiff", "bmp", "svg", "eps",
+];
+
+const SHORTEST_KEY: usize = 24;
+
+fn extension_of(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
+fn extension_is_one_of(path: &Path, extensions: &[&str]) -> bool {
+    extension_of(path).is_some_and(|extension| extensions.contains(&extension.as_str()))
+}
+
+fn word_in_name(path: &Path, applies: impl Fn(&str) -> bool) -> Option<&'static str> {
+    let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
     stem.split(|character: char| !character.is_ascii_alphanumeric())
-        .find_map(|token| {
+        .find_map(|part| {
             CREDENTIAL_NAME_WORDS
                 .iter()
-                .find(|word| **word == token && applies(word))
+                .copied()
+                .find(|word| *word == part && applies(word))
         })
-        .copied()
+}
+
+fn is_key(word: &str) -> bool {
+    matches!(word, "key" | "keys")
+}
+
+fn is_a_note(path: &Path) -> bool {
+    extension_is_one_of(path, NOTE_EXTENSIONS)
+}
+
+pub(crate) fn credential_word_in_name(path: &Path) -> Option<&'static str> {
+    if extension_is_one_of(path, DOCUMENT_EXTENSIONS) {
+        return None;
+    }
+    let note = is_a_note(path);
+    word_in_name(path, |word| !(note && is_key(word)))
+}
+
+pub(crate) fn key_word_in_note_name(path: &Path) -> Option<&'static str> {
+    is_a_note(path)
+        .then(|| word_in_name(path, is_key))
+        .flatten()
+}
+
+pub(crate) fn has_a_line_like_a_key(text: &str) -> bool {
+    text.lines().map(str::trim).any(|line| {
+        line.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+' | b'/' | b'=')
+        }) && line.bytes().filter(u8::is_ascii_alphanumeric).count() >= SHORTEST_KEY
+    })
 }
 
 fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
@@ -798,27 +828,30 @@ fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
     }
 }
 
-pub(crate) fn source_kind(path: &Path) -> Option<SourceKind> {
-    let extension = match path.extension().and_then(OsStr::to_str) {
-        Some(extension) => extension,
-        None => {
-            let name = path.file_name()?.to_str()?;
-            return SUPPORTED_EXTENSIONLESS_NAMES
-                .iter()
-                .any(|supported| name.eq_ignore_ascii_case(supported))
-                .then_some(SourceKind::Text);
-        }
-    };
-    if extension.eq_ignore_ascii_case("pdf") {
-        return Some(SourceKind::Pdf);
+pub(crate) fn kind_to_read(path: &Path, size: u64) -> Result<SourceKind, ExclusionReason> {
+    let pdf = extension_is_one_of(path, &["pdf"]);
+    let maximum = if pdf {
+        MAX_PDF_SOURCE_BYTES
+    } else {
+        MAX_SOURCE_BYTES
+    } as u64;
+    if size > maximum {
+        return Err(ExclusionReason::TooLarge { size, maximum });
     }
-    if SUPPORTED_EXTENSIONS
-        .iter()
-        .any(|supported| extension.eq_ignore_ascii_case(supported))
-    {
-        return Some(SourceKind::Text);
+    if pdf {
+        return Ok(SourceKind::Pdf);
     }
-    None
+    if extension_is_one_of(path, SUPPORTED_EXTENSIONS) {
+        return Ok(SourceKind::Text);
+    }
+    if extension_is_one_of(path, DOCUMENT_EXTENSIONS) {
+        return Err(ExclusionReason::Unsupported);
+    }
+    match text::starts_as_text(path) {
+        Ok(true) => Ok(SourceKind::Text),
+        Ok(false) => Err(ExclusionReason::Unsupported),
+        Err(error) => Err(ExclusionReason::Unreadable(error.kind())),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

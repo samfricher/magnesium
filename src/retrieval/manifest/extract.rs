@@ -17,7 +17,10 @@ use super::{
 use crate::retrieval::chunking::{
     ChunkDraft, ChunkKind, chunk_text, page_chunk, plain_text, read_by_an_older_reader,
 };
-use crate::retrieval::{MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES, SensitivityClass};
+use crate::retrieval::{
+    MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES, SensitivityClass, decode_text, has_a_line_like_a_key,
+    key_word_in_note_name,
+};
 use crate::workspace::native_path_key;
 
 const SENSITIVE_ASSIGNMENT_KEYS: &[&str] = &[
@@ -280,15 +283,15 @@ fn prepare_source_content(
             if observed_hash != source.content_sha256 {
                 return Ok((PdfOutcome::ChangedDuringRead, None));
             }
-            if let Some(sensitivity) = sensitive_content(&bytes) {
-                return Ok((PdfOutcome::Sensitive(sensitivity), None));
-            }
-            let text = String::from_utf8(bytes).map_err(|_| {
+            let text = decode_text(bytes).ok_or_else(|| {
                 ManifestError::Invalid(format!(
                     "{} is not valid UTF-8 text",
                     relative_path.display()
                 ))
             })?;
+            if let Some(sensitivity) = whole_text_sensitivity(relative_path, &text) {
+                return Ok((PdfOutcome::Sensitive(sensitivity), None));
+            }
             let drafts = chunk_text(relative_path, &text);
             Ok((
                 match extracted_sensitivity(relative_path, &text, &drafts) {
@@ -458,10 +461,20 @@ fn extracted_sensitivity(
         .or_else(|| plain_text(path, text).and_then(|plain| sensitive_content(plain.as_bytes())))
 }
 
+fn whole_text_sensitivity(path: &Path, text: &str) -> Option<SensitivityClass> {
+    sensitive_content(text.as_bytes()).or_else(|| real_key_in_note(path, text))
+}
+
+pub(crate) fn real_key_in_note(path: &Path, text: &str) -> Option<SensitivityClass> {
+    (key_word_in_note_name(path).is_some() && has_a_line_like_a_key(text))
+        .then_some(SensitivityClass::Credential)
+}
+
 pub(crate) fn text_sensitivity(path: &Path, bytes: &[u8]) -> Option<SensitivityClass> {
     sensitive_content(bytes).or_else(|| {
-        let text = std::str::from_utf8(bytes).ok()?;
-        extracted_sensitivity(path, text, &chunk_text(path, text))
+        let text = decode_text(bytes.to_vec())?;
+        whole_text_sensitivity(path, &text)
+            .or_else(|| extracted_sensitivity(path, &text, &chunk_text(path, &text)))
     })
 }
 
@@ -605,6 +618,7 @@ pub(crate) fn hash_file(
     let mut total = 0_usize;
     let mut sensitivity = None;
     let mut scan_tail = Vec::new();
+    let mut note = (source_kind == "text" && key_word_in_note_name(path).is_some()).then(Vec::new);
     let mut buffer = [0_u8; 64 * 1024];
     let limit = if source_kind == "pdf" {
         MAX_PDF_SOURCE_BYTES
@@ -635,9 +649,13 @@ pub(crate) fn hash_file(
             let keep = scan_window.len().min(128);
             scan_tail = scan_window[scan_window.len() - keep..].to_vec();
         }
+        if let Some(note) = &mut note {
+            note.extend_from_slice(&buffer[..read]);
+        }
         hasher.update(&buffer[..read]);
     }
     cancellation.check()?;
+    let sensitivity = sensitivity.or_else(|| real_key_in_note(path, &decode_text(note?)?));
     Ok((hex_digest(hasher.finalize()), sensitivity))
 }
 

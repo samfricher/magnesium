@@ -86,8 +86,8 @@ impl Folder {
     fn watch(&self) {
         assert!(start(&self.root), "a watcher starts on an ordinary folder");
         self.scanned(1);
-        self.write("settled.marker", "every earlier event has been delivered\n");
-        self.applied(0, "settled.marker");
+        self.write("settled.png", "every earlier event has been delivered\n");
+        self.applied(0, "settled.png");
         self.scanned(1);
     }
 

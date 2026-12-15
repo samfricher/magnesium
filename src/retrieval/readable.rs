@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use super::manifest::convert::worker_config_from_env;
 use super::manifest::pdf::extract_pdf_from_file;
 use super::{
-    ExclusionReason, MAX_PDF_SOURCE_BYTES, MAX_SOURCE_BYTES, SensitivityClass, SourceKind,
-    credential_word_in_name, sensitive_content, source_exclusion, source_kind, text_sensitivity,
+    ExclusionReason, MAX_SOURCE_BYTES, SensitivityClass, SourceKind, credential_word_in_name,
+    decode_text, is_a_note, key_word_in_note_name, kind_to_read, real_key_in_note,
+    sensitive_content, source_exclusion, text_sensitivity,
 };
 use crate::workspace::Workspace;
 
@@ -91,25 +92,10 @@ pub(crate) fn check(
             );
         }
     };
-    let Some(kind) = source_kind(relative) else {
-        let reason = if metadata.len() > MAX_SOURCE_BYTES as u64 {
-            "too_large"
-        } else {
-            "unsupported_type"
-        };
-        return Verdict::no(
-            &shown,
-            reason,
-            if reason == "too_large" {
-                "It is too large for search."
-            } else {
-                "Search does not read this kind of file. It reads PDFs, text, Markdown, slide sources, LaTeX, notebooks, web pages and code."
-            },
-        );
-    };
-    match kind {
-        SourceKind::Text => check_text(&shown, &full, metadata.len()),
-        SourceKind::Pdf => check_pdf(&shown, &full, metadata.len(), pdf_pages),
+    match kind_to_read(&full, metadata.len()) {
+        Ok(SourceKind::Text) => check_text(&shown, &full),
+        Ok(SourceKind::Pdf) => check_pdf(&shown, &full, pdf_pages),
+        Err(reason) => left_out(&shown, relative, &reason),
     }
 }
 
@@ -119,17 +105,19 @@ fn left_out(shown: &str, relative: &Path, reason: &ExclusionReason) -> Verdict {
             if credential_word_in_name(relative).is_some() =>
         {
             let word = credential_word_in_name(relative).unwrap_or_default();
-            let why = if matches!(word, "key" | "keys") {
-                "in case it is an answer key or holds a password"
-            } else {
-                "in case it holds a password"
-            };
             Verdict {
                 word: Some(word),
                 ..Verdict::no(
                     shown,
                     "name_word",
-                    &format!("Search leaves out a file whose name has the word \"{word}\", {why}."),
+                    &format!(
+                        "Search leaves out {} whose name has the word \"{word}\", in case it holds a password or a key.",
+                        if is_a_note(relative) {
+                            "a written note"
+                        } else {
+                            "a code, data or settings file"
+                        }
+                    ),
                 )
             }
         }
@@ -172,7 +160,7 @@ fn left_out(shown: &str, relative: &Path, reason: &ExclusionReason) -> Verdict {
         ExclusionReason::Unsupported => Verdict::no(
             shown,
             "unsupported_type",
-            "Search does not read this kind of file.",
+            "Search does not read this kind of file. It reads PDFs and every kind of text file, such as notes, LaTeX, web pages, notebooks, data and code.",
         ),
         ExclusionReason::Unreadable(_) => {
             Verdict::no(shown, "unreadable", "The file could not be read.")
@@ -186,30 +174,45 @@ fn read_all(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn check_text(shown: &str, full: &Path, size: u64) -> Verdict {
-    if size > MAX_SOURCE_BYTES as u64 {
-        return Verdict::no(shown, "too_large", "It is too large for search.");
+fn check_text(shown: &str, full: &Path) -> Verdict {
+    let Ok(bytes) = read_all(full, MAX_SOURCE_BYTES as u64) else {
+        return Verdict::no(shown, "unreadable", "The file could not be read.");
+    };
+    let sensitive = text_sensitivity(full, &bytes).is_some();
+    let decoded = decode_text(bytes);
+    if let Some(text) = &decoded
+        && let Some(word) = key_word_in_note_name(full)
+        && real_key_in_note(full, text).is_some()
+    {
+        return Verdict {
+            word: Some(word),
+            ..Verdict::no(
+                shown,
+                "secret_content",
+                &format!(
+                    "Search leaves it out, because its name has the word \"{word}\" and one of its lines looks like a real key."
+                ),
+            )
+        };
     }
-    match read_all(full, MAX_SOURCE_BYTES as u64) {
-        Ok(bytes) if text_sensitivity(full, &bytes).is_some() => Verdict::no(
+    if sensitive {
+        return Verdict::no(
             shown,
             "secret_content",
             "Search leaves it out, because its text looks like it holds a password or key.",
-        ),
-        Ok(_) => Verdict::yes(shown),
-        Err(_) => Verdict::no(shown, "unreadable", "The file could not be read."),
+        );
     }
+    if decoded.is_none() {
+        return Verdict::no(
+            shown,
+            "unreadable",
+            "Its text could not be read, so it cannot be searched.",
+        );
+    }
+    Verdict::yes(shown)
 }
 
-fn check_pdf(
-    shown: &str,
-    full: &Path,
-    size: u64,
-    pdf_pages: impl FnOnce(fs::File) -> PdfPages,
-) -> Verdict {
-    if size > MAX_PDF_SOURCE_BYTES as u64 {
-        return Verdict::no(shown, "too_large", "It is too large for search.");
-    }
+fn check_pdf(shown: &str, full: &Path, pdf_pages: impl FnOnce(fs::File) -> PdfPages) -> Verdict {
     let Ok(file) = fs::File::open(full) else {
         return Verdict::no(shown, "unreadable", "The file could not be read.");
     };
@@ -424,7 +427,9 @@ mod tests {
     fn a_word_in_the_name_is_named() {
         let dir = folder();
         for (name, word) in [
-            ("Study/stats/api-key notes.txt", "key"),
+            ("Study/stats/api-key.json", "key"),
+            ("Study/stats/Keys.hs", "keys"),
+            ("Study/stats/signing-key", "key"),
             ("Study/stats/Week 4 Tokens.md", "tokens"),
             ("Study/stats/secret.txt", "secret"),
             ("Study/stats/my_credentials.md", "credentials"),
@@ -435,6 +440,12 @@ mod tests {
             assert_eq!(verdict.reason, Some("name_word"), "{name}");
             assert_eq!(verdict.word, Some(word), "{name}");
             assert!(verdict.detail.contains(word), "{name}: {}", verdict.detail);
+            assert_eq!(
+                verdict.detail.contains("a written note"),
+                name.ends_with(".txt") || name.ends_with(".md"),
+                "{name}: {}",
+                verdict.detail
+            );
         }
         put(dir.path(), "Study/stats/monkey-turkey.txt", "text");
         assert!(
@@ -454,6 +465,8 @@ mod tests {
             "Study/Token economies.pdf",
             "Study/The secret life of bees.pdf",
             "Study/Teaching credentials.PDF",
+            "Study/Midterm answer key.pdf",
+            "Study/Secret answer key.pdf",
         ] {
             put(dir.path(), name, "%PDF");
             let verdict = check(dir.path(), Path::new(name), pages(&["Bees"]));
@@ -484,18 +497,61 @@ mod tests {
                 "{name}"
             );
         }
-        for name in [
-            "Study/Midterm answer key.pdf",
-            "Study/Secret answer key.pdf",
+    }
+
+    #[test]
+    fn a_note_with_key_in_its_name_is_read_unless_a_line_is_a_real_key() {
+        let dir = folder();
+        for (name, text) in [
+            ("Study/week 3 answer key.md", "1. The area is 12.\n"),
+            ("Study/key ideas.tex", "\\section{Slope}\nRise over run.\n"),
+            ("Study/keys.html", "<h1>Keys on a piano</h1>"),
         ] {
-            put(dir.path(), name, "%PDF");
-            let key = check(dir.path(), Path::new(name), never);
-            assert_eq!(
-                (key.reason, key.word),
-                (Some("name_word"), Some("key")),
-                "{name}"
-            );
+            put(dir.path(), name, text);
+            let verdict = check(dir.path(), Path::new(name), never);
+            assert!(verdict.searchable, "{name}: {verdict:?}");
         }
+        let key = "abcd1234-EFGH5678_ijkl9012+mnop==";
+        put(
+            dir.path(),
+            "Study/service key.txt",
+            &format!("My service\n{key}\n"),
+        );
+        let verdict = check(dir.path(), Path::new("Study/service key.txt"), never);
+        assert_eq!(
+            (verdict.searchable, verdict.reason, verdict.word),
+            (false, Some("secret_content"), Some("key"))
+        );
+        assert!(
+            verdict.detail.contains("looks like a real key"),
+            "{}",
+            verdict.detail
+        );
+        assert!(!verdict.detail.contains("abcd1234"), "{}", verdict.detail);
+        put(
+            dir.path(),
+            "Study/service.txt",
+            &format!("My service\n{key}\n"),
+        );
+        assert!(check(dir.path(), Path::new("Study/service.txt"), never).searchable);
+    }
+
+    #[test]
+    fn a_file_of_any_ending_is_judged_by_its_bytes() {
+        let dir = folder();
+        for name in ["Study/Shapes.hs", "Study/grammar.y", "Study/HACKING"] {
+            put(dir.path(), name, "area r = r * r\n");
+            let verdict = check(dir.path(), Path::new(name), never);
+            assert!(verdict.searchable, "{name}: {verdict:?}");
+        }
+        put(dir.path(), "Study/lecture.zzz", "\0\0video");
+        let verdict = check(dir.path(), Path::new("Study/lecture.zzz"), never);
+        assert_eq!(verdict.reason, Some("unsupported_type"));
+        assert!(
+            verdict.detail.contains("every kind of text file"),
+            "{}",
+            verdict.detail
+        );
     }
 
     #[test]
@@ -613,14 +669,6 @@ mod tests {
 
         let broken = check(dir.path(), relative, |_| Err("not a PDF".to_owned()));
         assert_eq!(broken.reason, Some("unreadable"));
-    }
-
-    #[test]
-    fn a_pdf_whose_name_has_a_word_is_never_given_to_the_reader() {
-        let dir = folder();
-        put(dir.path(), "Study/answer-key.pdf", "%PDF");
-        let verdict = check(dir.path(), Path::new("Study/answer-key.pdf"), never);
-        assert_eq!(verdict.reason, Some("name_word"));
     }
 
     #[test]

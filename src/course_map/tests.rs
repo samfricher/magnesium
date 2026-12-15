@@ -872,12 +872,12 @@ fn a_changed_file_keeps_its_section_ids_and_adds_new_headings() {
 
 #[test]
 fn a_file_left_out_for_privacy_is_not_put_on_the_map_even_by_path() {
-    let folder = workspace_folder(&["Materials/api-key.txt", "Materials/notes.md"]);
+    let folder = workspace_folder(&["Materials/api-token.txt", "Materials/notes.md"]);
     let mut store = MapStore::in_memory().unwrap();
     let refused = write(
         &mut store,
         &folder,
-        json!({"action": "write", "files": [{"path": "Materials/api-key.txt"}]}),
+        json!({"action": "write", "files": [{"path": "Materials/api-token.txt"}]}),
     );
     assert!(refused.unwrap_err().contains("privacy"));
     write(
@@ -1017,6 +1017,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
         "Slides/talk.mp4",
         "Tutorials/week1-list.png",
     ]);
+    std::fs::write(folder.root.join("Slides/talk.mp4"), b"\0\0\0\x20ftypmp42").unwrap();
     std::fs::write(
         folder.root.join("Slides/lecture-08.md"),
         "# Recurrent networks\n\n## Gates\n\nbody\n",
