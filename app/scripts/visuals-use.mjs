@@ -35,6 +35,7 @@ visual({
 const turns = [
   { starts: "/magnesium", tutor: `Start with the curve.\n\n${fenced(curve(100))}\n\nSlide the sample size.`, turn: talk },
   { starts: "Slowly", slow: 0.02, tutor: `Here is the construction.\n\n${fenced(block("reduction"))}\n\nEach step enforces one thing.`, turn: talk },
+  { starts: "In a task", slow: 0.03, tutor: `Here is one to work with.\n\n**Task.** Say what moves before you move it.\n\n${fenced(curve(200).replace("controls:", 'predict: "Which way does it go?",\n  controls:'))}\n\n${filler} ${filler}`, turn: talk },
   { starts: "Stop this", slow: 0.04, tutor: `Here is the evaluator.\n\n${fenced(block("evaluate"))}\n\nThe closure decides it.`, turn: talk },
   ...Array.from({ length: ROUNDS }, (_, n) => ({ starts: `Round ${n} `, tutor: `${filler}\n\n${fenced(curve(n))}\n\n${filler}\n\n${fenced(walk(n))}\n\n${filler}`, turn: talk })),
   { starts: "Check me", tutor: "**Check.** A sample of $25$ has $\\bar x = 8.2$ and $\\sigma = 2$. Give the $95\\%$ interval for $\\mu$.", turn: { message: "talk", reply: { explained: [], task: { ref: "c-int", items: ["week5-sampling.4"], posed: "new_setting" } } } },
@@ -94,6 +95,32 @@ await taught();
 await settle(w, 800);
 expect((await seen()).length === 2 && (await seen())[1].failed === null, "the picture is not drawn once the reply is done");
 
+await send("In a task, with a picture");
+const inTask = { made: new Set(), looks: 0, words: new Set(), typed: null };
+for (let n = 0; n < 160; n++) {
+  const now = await w.op({ op: "visuals" });
+  const each = now.visuals?.find((one) => /Round 200/.test(one.title) && !one.waiting);
+  if (each) {
+    const tail = (await w.op({ op: "boxes", selector: ".session.in-front .task:last-of-type > :last-child" })).boxes?.at(-1)?.bottom ?? 0;
+    inTask.made.add(each.made);
+    inTask.looks += 1;
+    inTask.words.add(tail);
+    if (inTask.looks === 2) {
+      await w.op({ op: "focus", target: "visual-predict", picture: now.visuals.indexOf(each) });
+      await w.op({ op: "type", text: "it narrows" });
+      await shoot(w, "in-a-task", "a picture in a task while the reply streams", ["light", "dark"]);
+    }
+    if (inTask.looks > 2) inTask.typed = each.typed;
+  }
+  if (inTask.looks > 2 && (await w.op({ op: "wait_idle", timeout_ms: 1, quiet_ms: 0 })).ok) break;
+  await pause(80);
+}
+await taught();
+const settled = (await seen()).find((one) => /Round 200/.test(one.title));
+inTask.made.add(settled?.made);
+run.inTask = { looks: inTask.looks, made: inTask.made.size, heights: inTask.words.size, typed: settled?.typed };
+expect(inTask.looks > 10 && inTask.made.size === 1 && settled?.typed === "it narrows", `a picture in a task is made again while the reply streams: ${JSON.stringify(run.inTask)}`);
+
 await send("Stop this one half way");
 for (let n = 0; n < 60 && (await heldPlaces()).length === 0; n++) await pause(150);
 await pause(700);
@@ -126,7 +153,7 @@ await pause(14_000);
 const resting = await state();
 run.running.resting = resting.running;
 expect(resting.running === 0, `${resting.running} pictures still run with nobody moving them`);
-expect(resting.visuals.length === 2 + 2 * ROUNDS, `${resting.visuals.length} pictures stand in the lesson`);
+expect(resting.visuals.length === 3 + 2 * ROUNDS, `${resting.visuals.length} pictures stand in the lesson`);
 const drawn = (each) => !each.waiting;
 run.drawnAtRest = resting.visuals.filter(drawn).length;
 expect(run.drawnAtRest < 10, `${run.drawnAtRest} pictures are drawn at once`);
@@ -162,6 +189,6 @@ await shoot(w, "reopened", "the lesson opened again", ["light"]);
 const errors = await w.op({ op: "errors" });
 if (errors.errors?.length > 0) problem(`the page had errors: ${JSON.stringify(errors.errors).slice(0, 600)}`);
 await quit(w);
-console.log(JSON.stringify({ scrolls: run.scrolls, running: run.running, drawnAtRest: run.drawnAtRest, check: run.check, reopened: run.reopened }, null, 1));
+console.log(JSON.stringify({ inTask: run.inTask, scrolls: run.scrolls, running: run.running, drawnAtRest: run.drawnAtRest, check: run.check, reopened: run.reopened }, null, 1));
 console.log(run.problems.length === 0 ? "pictures hold in use" : `${run.problems.length} problems`);
 process.exit(run.problems.length === 0 ? 0 : 1);
