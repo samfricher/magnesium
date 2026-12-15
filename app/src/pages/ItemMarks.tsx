@@ -15,7 +15,7 @@ function MarkRow({ mark, others, onStrike }: ItemMark & { onStrike: (mark: Mark,
     <div role="listitem" className={`mg-row map-mark${struck ? " struck" : ""}`} data-role="item-mark">
       <span className="mg-row-name">
         <span className="map-mark-words">{markWords(mark)}</span> <span className="map-mark-day">{shortDay(mark.at)}</span>
-        {struck && <span className="map-mark-said"> Not an answer.</span>}
+        {struck && <span className="map-mark-said"> Not an answer</span>}
       </span>
       <span className="mg-row-end">
         <button

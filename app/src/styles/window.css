@@ -794,7 +794,8 @@ dialog.layer::backdrop { background: transparent; }
 .map-mark .mg-row-name { flex: 1 1 0; min-width: 0; font: 400 0.882rem/1.45 var(--read); color: var(--quiet); }
 .map-mark .mg-row-end { flex: none; min-width: 0; }
 .map-mark-words { color: var(--text); }
-.map-mark-day { margin-left: 0.5em; white-space: nowrap; }
+.map-mark-day,
+.map-mark-said { margin-left: 0.5em; white-space: nowrap; }
 .map-mark.struck .map-mark-words { color: var(--quiet); text-decoration: line-through; }
 .map-tests,
 .map-cuts { margin-top: 2.6rem; }
