@@ -30,7 +30,7 @@ mod tests {
             "{core}"
         );
         for invariant in [
-            "worked example",
+            "one small worked case",
             "One idea and one question a reply",
             "Repair the picture",
             "Move up, not sideways",

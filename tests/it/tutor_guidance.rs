@@ -369,7 +369,7 @@ fn every_lesson_stage_serves_the_core_rules() {
     v2::init(&e);
     let core = served_core(&e);
     for rule in [
-        "worked example",
+        "one small worked case",
         "One idea and one question a reply",
         "Repair the picture",
         "Move up, not sideways",
@@ -437,7 +437,7 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
         claude.contains("After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md"),
         "{claude}"
     );
-    assert!(served_core(&e).contains("worked example"));
+    assert!(served_core(&e).contains("unaided retrieval"));
 
     assert!(switch("on").starts_with("Core rules on"));
     let claude = v2::context(&compaction(&e, "claude-lesson"));
@@ -503,10 +503,10 @@ fn the_guidance_teaches_new_content_before_it_asks_for_a_whole_problem() {
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     for required in [
         "teach it before you test it",
-        "Open with one small worked example",
+        "Open on one small worked case, before any definition",
         "the whole problem alone while it is fresh",
         "Never repeat a method that held with new numbers",
-        "Set the harder question instead of offering it",
+        "set the next question, never a menu",
         "repair one miss",
         "wrong-and-sure misses first",
         "give all of it in that reply",
