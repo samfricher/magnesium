@@ -399,8 +399,8 @@ impl Map {
             _ => return item.title.clone(),
         };
         let reference = item.reference.as_deref().unwrap_or("");
-        if reference.is_empty()
-            || !reference.chars().any(|c| c.is_ascii_digit())
+        let number = reference.strip_prefix(['q', 'Q']).unwrap_or(reference);
+        if !number.starts_with(|c: char| c.is_ascii_digit())
             || item
                 .title
                 .to_lowercase()
@@ -408,7 +408,7 @@ impl Map {
         {
             return item.title.clone();
         }
-        format!("{word} {reference}: {}", item.title)
+        format!("{word} {number}: {}", item.title)
     }
 
     pub(crate) fn takes_out(&self, reference: &str) -> Vec<String> {

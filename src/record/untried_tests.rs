@@ -594,3 +594,21 @@ fn a_check_carries_what_broke_last_time() {
     let after = schedule::to_json(&conn, None, None, noon() + 20 * DAY);
     assert!(after["items"][0]["last"]["note"].is_null(), "{after}");
 }
+
+#[test]
+fn the_end_of_a_sitting_names_a_form_with_its_idea() {
+    let view = course(&forms_of_the_mean(), &[], &[]);
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, on_both("w.mean.a", "right"), noon());
+    let closing = schedule::closing(&conn, Some(&view), Some("m"), noon() + MINUTE).unwrap();
+    assert_eq!(
+        closing.first_tried.problems,
+        ["Interval for a mean: from raw data"]
+    );
+    let lines = closing.lines();
+    assert!(
+        lines.contains(&"First tried today: 1 problem. 2 not tried yet.".to_owned())
+            && lines.contains(&"Next: Interval for a mean: from a summary table.".to_owned()),
+        "{lines:?}"
+    );
+}

@@ -1372,7 +1372,18 @@ pub(crate) fn sitting_lines(
             "Due, but the plan's next tasks ask them, so ask none alone: {}.{neediest}",
             planned
                 .iter()
-                .map(|(task, items)| format!("{task} carries {}", items.join(", ")))
+                .map(|(task, items)| {
+                    let carried: Vec<&str> = items
+                        .iter()
+                        .filter(|item| *item != task)
+                        .map(String::as_str)
+                        .collect();
+                    if carried.is_empty() {
+                        format!("{task} itself")
+                    } else {
+                        format!("{task} carries {}", carried.join(", "))
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("; ")
         ));
@@ -1417,11 +1428,17 @@ pub(crate) fn sitting_lines(
     lines
 }
 
-pub(crate) fn untried_count(untried: &[Untried]) -> String {
-    crate::closing::forms_and_problems(
-        untried.iter().filter(|u| u.kind == "form").count(),
-        untried.iter().filter(|u| u.kind != "form").count(),
-    )
+fn untried_count(untried: &[Untried]) -> String {
+    let forms = untried.iter().filter(|u| u.kind == "form").count();
+    match (forms, untried.len() - forms) {
+        (0, problems) => counted(problems, "problem"),
+        (forms, 0) => counted(forms, "form"),
+        (forms, problems) => format!(
+            "{} and {}",
+            counted(forms, "form"),
+            counted(problems, "problem")
+        ),
+    }
 }
 
 pub(crate) fn checks_alone(
@@ -1562,24 +1579,16 @@ pub(crate) fn closing(
     if let Some((view, target)) = view.zip(found) {
         let askable = askable_now(Some(conn), view, target, now_ms);
         let tried = untried::tried(Some(conn), view, now_ms);
-        let (forms, problems): (Vec<String>, Vec<String>) =
-            untried::first_tried_on(&askable, &tried, &today.to_string())
-                .into_iter()
-                .partition(|item| view.item_kinds.get(item).is_some_and(|kind| kind == "form"));
-        let titles = |items: Vec<String>| {
-            items
-                .iter()
-                .map(|item| untried::title(view, item))
-                .collect::<Vec<_>>()
-        };
         closing.first_tried = crate::closing::FirstTried {
-            forms: titles(forms),
-            problems: titles(problems),
+            problems: untried::first_tried_on(&askable, &tried, &today.to_string())
+                .iter()
+                .map(|item| untried::full_title(view, item))
+                .collect(),
             left: schedule.untried.len(),
             up_next: schedule
                 .untried
                 .first()
-                .map(|untried| untried::title(view, untried.to_set())),
+                .map(|untried| untried::full_title(view, untried.to_set())),
         };
     }
     Some(closing)
@@ -1656,13 +1665,13 @@ pub(crate) fn to_json(
             "later": sitting.later,
             "repeats": sitting.repeats,
             "asked_as": sitting.forms,
-            "next_untried": sitting.next.iter().map(|item| json!({"item": item, "title": view.map(|v| untried::title(v, item))})).collect::<Vec<_>>(),
+            "next_untried": sitting.next.iter().map(|item| json!({"item": item, "title": view.map(|v| untried::full_title(v, item))})).collect::<Vec<_>>(),
         },
         "untried": {
             "count": schedule.untried.len(),
             "items": schedule.untried.iter().map(|u| json!({
                 "item": u.item,
-                "title": view.map(|v| untried::title(v, &u.item)),
+                "title": view.map(|v| untried::full_title(v, &u.item)),
                 "kind": u.kind,
                 "set_by": u.by,
                 "block": u.block.as_ref().map(|(n, _)| n),

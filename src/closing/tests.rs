@@ -92,7 +92,12 @@ fn every_line_fits_whatever_the_names_and_their_number() {
             let chosen: Vec<&str> = (0..count)
                 .map(|at| names[(start + at) % names.len()])
                 .collect();
-            let closing = closing(&chosen[1..], &chosen[..1], &[("2026-11-17", &chosen[1..])]);
+            let mut closing = closing(&chosen[1..], &chosen[..1], &[("2026-11-17", &chosen[1..])]);
+            closing.first_tried = FirstTried {
+                problems: named(&chosen),
+                left: 140,
+                up_next: Some(chosen[0].to_owned()),
+            };
             for line in closing.lines() {
                 assert!(
                     line.chars().count() <= LINE_CHARS,

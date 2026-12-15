@@ -490,6 +490,13 @@ pub(crate) fn title(view: &RecordView, item: &str) -> String {
         .unwrap_or_else(|| item.to_owned())
 }
 
+pub(crate) fn full_title(view: &RecordView, item: &str) -> String {
+    match idea_of(view, item) {
+        Some(idea) => format!("{}: {}", title(view, &idea), title(view, item)),
+        None => title(view, item),
+    }
+}
+
 fn section_of(view: &RecordView, item: &str) -> Option<String> {
     let is_section = |id: &str| kind(view, id) == "section";
     let mut seen = BTreeSet::new();

@@ -20,37 +20,19 @@ pub(crate) struct Closing {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FirstTried {
-    pub(crate) forms: Vec<String>,
     pub(crate) problems: Vec<String>,
     pub(crate) left: usize,
     pub(crate) up_next: Option<String>,
 }
 
-pub(crate) fn forms_and_problems(forms: usize, problems: usize) -> String {
-    let count = forms + problems;
-    let one = count == 1;
-    let word = match (forms, problems) {
-        (0, _) if one => "problem",
-        (0, _) => "problems",
-        (_, 0) if one => "form",
-        (_, 0) => "forms",
-        _ => "forms and problems",
-    };
-    format!("{count} {word}")
-}
-
 impl FirstTried {
     fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
-        let tried = match (self.forms.len(), self.problems.len()) {
-            (0, 0) if self.left == 0 => return lines,
-            (0, 0) => "Nothing tried for the first time today.".to_owned(),
-            (forms, problems) => {
-                format!(
-                    "First tried today: {}.",
-                    forms_and_problems(forms, problems)
-                )
-            }
+        let tried = match self.problems.len() {
+            0 if self.left == 0 => return lines,
+            0 => "Nothing tried for the first time today.".to_owned(),
+            1 => "First tried today: 1 problem.".to_owned(),
+            count => format!("First tried today: {count} problems."),
         };
         lines.push(match self.left {
             0 => format!("{tried} None is left untried."),
@@ -108,7 +90,6 @@ impl Closing {
                 .map(|(day, skills)| json!({"day": day.to_string(), "skills": skills}))
                 .collect::<Vec<_>>(),
             "first_tried": {
-                "forms": self.first_tried.forms,
                 "problems": self.first_tried.problems,
                 "left": self.first_tried.left,
                 "up_next": self.first_tried.up_next,
