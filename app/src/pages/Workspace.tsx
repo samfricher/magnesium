@@ -27,6 +27,7 @@ type Props = {
   onOpenSession: (folder: string, session: string, title: string) => void;
   onChecksDue?: (folder: string, due: number) => void;
   onHandedIn: (folder: string, words: { shown: string; sent: string }, title: string) => void;
+  onSetNext: (folder: string, words: string) => void;
   onForget: (folder: string) => void;
   onPaste: (folder: string) => void;
   panelWidth: number;
@@ -267,12 +268,12 @@ export function WorkspacePage(props: Props) {
     },
     [docsKey],
   );
-  const openMaterial = (path: string) => {
+  const openMaterial = (path: string, page: number | null = null) => {
     if (!sourceRef(path)) {
       props.onNote("PDFs, notes and pictures open beside the page; this kind of file stays in the folder.");
       return;
     }
-    setDocs(withOpened(docsNow.current, path, null));
+    setDocs(withOpened(docsNow.current, path, page));
     setGoTo((n) => n + 1);
     props.onShowPanel();
   };
@@ -608,7 +609,7 @@ export function WorkspacePage(props: Props) {
                   <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
                 </Part>
               ) : (
-                <CourseMapParts map={map} onTarget={(slug) => void readMap(api, folder, slug)} onRead={openMaterial} />
+                <CourseMapParts map={map} onTarget={(slug) => void readMap(api, folder, slug)} onRead={openMaterial} onSet={(words) => props.onSetNext(folder, words)} />
               )}
             </div>
           )}

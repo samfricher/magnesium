@@ -63,7 +63,7 @@ fn add(e: &TestEnvironment, name: &str, bytes: &[u8]) {
 }
 
 #[test]
-fn a_pdf_with_text_is_read_a_scan_is_not_and_a_word_in_a_name_is_named() {
+fn a_pdf_with_text_is_read_whatever_its_name_and_a_scan_is_not() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     add(&e, "Study/stats/week4.pdf", &pdf(Some("Bayes rule prior")));
@@ -97,7 +97,7 @@ fn a_pdf_with_text_is_read_a_scan_is_not_and_a_word_in_a_name_is_named() {
         [
             (true, None),
             (false, Some("scanned")),
-            (false, Some("name_word")),
+            (true, None),
             (true, None),
             (false, Some("unsupported_type")),
             (false, Some("missing")),
@@ -106,7 +106,6 @@ fn a_pdf_with_text_is_read_a_scan_is_not_and_a_word_in_a_name_is_named() {
     );
     assert_eq!(files[0]["pages"], 1);
     assert_eq!(files[1]["pages_without_text"], 1);
-    assert_eq!(files[2]["word"], "key");
     assert!(
         files[1]["detail"]
             .as_str()
@@ -188,7 +187,8 @@ fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
     fs::create_dir_all(bare.join("Study/materials")).unwrap();
     fs::write(bare.join("Study/materials/scan.pdf"), pdf(None)).unwrap();
     fs::write(bare.join("Study/materials/notes.md"), "Bayes").unwrap();
-    fs::write(bare.join("Study/materials/api key.md"), "Bayes").unwrap();
+    fs::write(bare.join("Study/materials/key ideas.md"), "Bayes").unwrap();
+    fs::write(bare.join("Study/materials/api token.md"), "Bayes").unwrap();
     let output = e
         .command_in(&bare)
         .args([
@@ -197,7 +197,8 @@ fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
             "--",
             "Study/materials/scan.pdf",
             "Study/materials/notes.md",
-            "Study/materials/api key.md",
+            "Study/materials/key ideas.md",
+            "Study/materials/api token.md",
         ])
         .output()
         .unwrap();
@@ -209,6 +210,6 @@ fn a_folder_not_set_up_yet_is_judged_by_the_rules_it_will_have() {
         .iter()
         .map(|file| file["reason"].as_str())
         .collect();
-    assert_eq!(reasons, [Some("scanned"), None, Some("name_word")]);
+    assert_eq!(reasons, [Some("scanned"), None, None, Some("name_word")]);
     assert!(!bare.join(".magnesium").exists(), "it set nothing up");
 }

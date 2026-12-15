@@ -715,7 +715,7 @@ pub(crate) struct UnreadableGroup {
 }
 
 const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg",
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "svg", "eps",
 ];
 const DOCUMENT_EXTENSIONS: &[&str] = &[
     "doc", "docx", "ppt", "pptx", "key", "pages", "xls", "xlsx", "numbers", "odt", "odp", "ods",
@@ -745,7 +745,7 @@ fn parent(path: &str) -> String {
         .unwrap_or_else(|| ".".to_owned())
 }
 
-fn page_code_folder(path: &str) -> Option<String> {
+pub(crate) fn page_code_folder(path: &str) -> Option<String> {
     let parts = path.split('/').collect::<Vec<_>>();
     parts
         .iter()

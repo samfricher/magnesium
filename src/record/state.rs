@@ -378,7 +378,7 @@ impl Moves {
         self.0.is_empty()
     }
 
-    fn from(&self, home: &str) -> BTreeSet<String> {
+    pub(crate) fn from(&self, home: &str) -> BTreeSet<String> {
         let mut ids: BTreeSet<String> = self
             .0
             .keys()

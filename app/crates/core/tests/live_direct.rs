@@ -437,7 +437,7 @@ fn a_planner_warned_near_its_limit_saves_what_it_has_and_reports_before_it_is_st
         root: folder.clone(),
         payment: mg_core::agent::Payment::Plan,
         pick: mg_core::helpers::picked(Some(model), Some("medium".into())),
-        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        planning: Arc::default(),
         trace,
     };
     let (delivered, reports) = channel();

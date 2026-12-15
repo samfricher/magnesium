@@ -6,10 +6,14 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use super::convert::ConverterProvenance;
 use super::extract::candidate_id;
+use super::ranking::SearchWords;
 use super::schema::{INDEX_INITIALIZATION_BUDGET, begin_write};
 use super::status::stale_candidates;
 use super::{AnchorKind, CurrentSource, ManifestError, PublishedSource, SourceCandidate, sqlite};
-use crate::retrieval::chunking::{ChunkDraft, ChunkKind, reader_version};
+use crate::retrieval::chunking::code::words_in_name;
+use crate::retrieval::chunking::{
+    ChunkDraft, ChunkKind, SourceImport, SymbolDefinition, SymbolReference, reader_version,
+};
 use crate::retrieval::{OperationCancellation, SensitivityClass};
 
 pub(super) enum PreparedOutcome {
@@ -30,7 +34,8 @@ struct PreparedCandidate {
     imports_json: String,
     references_json: String,
     symbols: String,
-    ranking_body: String,
+    search_body: String,
+    words: SearchWords,
 }
 
 #[derive(Default)]
@@ -93,8 +98,15 @@ pub(super) fn prepare_extraction(
                 .map_err(|error| ManifestError::Invalid(error.to_string()))?;
             let references_json = serde_json::to_string(&chunk.references)
                 .map_err(|error| ManifestError::Invalid(error.to_string()))?;
-            let symbols = format!("{definitions_json} {imports_json} {references_json}");
-            let ranking_body = super::ranking::ranking_body(&chunk.body, &navigation);
+            let symbols = symbol_words(&chunk.definitions, &chunk.imports, &chunk.references);
+            let words = super::ranking::search_words(
+                &source.display_path,
+                chunk.structural_path.as_deref(),
+                &chunk.body,
+                &navigation,
+                &symbols,
+            );
+            let search_body = super::ranking::plain_letters(&chunk.body).into_owned();
             Ok(PreparedCandidate {
                 candidate: SourceCandidate {
                     candidate_id,
@@ -115,7 +127,8 @@ pub(super) fn prepare_extraction(
                 imports_json,
                 references_json,
                 symbols,
-                ranking_body,
+                search_body,
+                words,
             })
         })
         .collect::<Result<Vec<_>, ManifestError>>()?;
@@ -139,6 +152,28 @@ pub(super) fn prepare_extraction(
         candidates,
         converter,
     })
+}
+
+pub(super) fn symbol_words(
+    definitions: &[SymbolDefinition],
+    imports: &[SourceImport],
+    references: &[SymbolReference],
+) -> String {
+    let mut words = Vec::new();
+    for name in definitions
+        .iter()
+        .map(|definition| &definition.name)
+        .chain(
+            imports
+                .iter()
+                .flat_map(|import| std::iter::once(&import.module).chain(&import.names)),
+        )
+        .chain(references.iter().map(|reference| &reference.name))
+    {
+        words.push(name.as_str());
+        words.extend(words_in_name(name));
+    }
+    words.join(" ")
 }
 
 pub(super) fn publish_extraction(
@@ -204,17 +239,14 @@ pub(super) fn publish_extraction(
                     &transaction,
                     index_path,
                     candidate_no,
-                    &expected.display_path,
-                    candidate.structural_path.as_deref(),
-                    &item.ranking_body,
-                    &item.symbols,
+                    &item.words,
                 )?;
                 #[cfg(test)]
                 crate::request::test_checkpoint("source_publication_between_fts_writes");
                 cancellation.check()?;
                 transaction.execute(
                     "INSERT INTO source_search(rowid, path, structural_path, body, symbols) VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![candidate_no, expected.display_path, candidate.structural_path, candidate.body, item.symbols],
+                    params![candidate_no, expected.display_path, candidate.structural_path, item.search_body, item.symbols],
                 ).map_err(|error| sqlite(index_path, "index source candidate for search", error))?;
                 #[cfg(test)]
                 crate::request::test_checkpoint("source_publication_after_candidate");

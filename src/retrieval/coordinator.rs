@@ -1370,7 +1370,7 @@ fn classify_path(
     }
     let mut entries = Vec::with_capacity(1);
     if metadata.is_file() {
-        classify_file(relative, metadata.len(), rules, &mut entries);
+        classify_file(root, relative, metadata.len(), rules, &mut entries);
     } else {
         entries.push(excluded(
             relative,

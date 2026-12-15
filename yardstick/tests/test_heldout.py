@@ -85,12 +85,10 @@ class HeldOutFixture(unittest.TestCase):
         added = count(result, "added_ideas_with_outcome")
         self.assertEqual((added["value"], added["of"], added["asked"], added["carried"], added["cut"]), (2, 2, 1, 1, 0))
 
-    def test_the_reference_plan_fits_its_hours_opens_each_block_from_the_top_and_keeps_lecture_order(self):
+    def test_the_reference_plan_fits_its_hours_and_keeps_lecture_order(self):
         result = planscore.score(self.plan, self.lists, view=check_plan_build.map_beside(self.plan))
         minutes = count(result, "minutes_within_hours")
         self.assertEqual((minutes["value"], minutes["planned_minutes"], minutes["hours_minutes"], minutes["hours_from"]), (True, 150, 180, "the learner"))
-        top = count(result, "blocks_open_from_top")
-        self.assertEqual((top["value"], top["of"]), (3, 3))
         order = count(result, "sections_in_lecture_order")
         self.assertEqual((order["value"], order["of"], order["order_seen"]), (3, 3, ["A", "B", "C"]))
         self.assertEqual([unit["block"] for unit in result["units"]], ["1", "2", "3", "4"])

@@ -10,6 +10,7 @@ mod search;
 mod state;
 pub(crate) mod store;
 mod turn;
+mod untried;
 
 #[cfg(test)]
 mod links_tests;
@@ -25,6 +26,8 @@ mod rules_tests;
 mod schedule_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod untried_tests;
 
 use std::path::Path;
 
@@ -38,6 +41,7 @@ pub(crate) use adapt::PlanEvidence;
 pub(crate) use evidence::{Evidence as RecordEvidence, ItemEvidence};
 pub(crate) use search::RecordRequest;
 pub(crate) use turn::{TurnRequest, thread_key};
+pub(crate) use untried::asks_what_it_uses;
 
 pub(crate) fn evidence(
     workspace: &Workspace,
@@ -60,6 +64,20 @@ pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::Rec
 pub(crate) fn plan_evidence(workspace: &Workspace) -> Option<PlanEvidence> {
     let conn = store::open_read(workspace).ok()??;
     Some(adapt::read(&conn, None))
+}
+
+pub(crate) fn not_tried(
+    workspace: &Workspace,
+    view: &crate::course_map::RecordView,
+    slug: &str,
+    now_ms: i64,
+) -> Value {
+    let Some(target) = view.targets.iter().find(|t| t.slug == slug) else {
+        return Value::Null;
+    };
+    let conn = store::open_read(workspace).ok().flatten();
+    let found = schedule::untried_now(conn.as_ref(), view, target, now_ms);
+    untried::to_json(view, target, &found)
 }
 
 pub(crate) struct Removal {

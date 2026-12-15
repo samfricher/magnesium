@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -177,12 +178,44 @@ fn shrink(source: &Path, target: &Path) -> bool {
         && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
 }
 
+fn without_a_folder_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {
+    let parts: Vec<&OsStr> = given
+        .components()
+        .map(|part| match part {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let called = |at: usize, name: Option<&OsStr>| {
+        parts
+            .get(at)
+            .zip(name)
+            .is_some_and(|(part, name)| part.eq_ignore_ascii_case(name))
+    };
+    let own = usize::from(called(0, root.file_name()));
+    let study = if called(own, Some(OsStr::new("Study"))) {
+        2
+    } else {
+        0
+    };
+    (1..=own + study)
+        .filter(|skipped| *skipped < parts.len())
+        .find_map(|skipped| {
+            let rest: PathBuf = parts[skipped..].iter().collect();
+            let named = skipped + usize::from(parts.len() - skipped > 1);
+            let folder: PathBuf = parts[..named].iter().collect();
+            let place = root.join(rest);
+            (!root.join(folder).exists() && place.is_file()).then_some(place)
+        })
+}
+
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
-    let joined = if given.is_absolute() {
-        given.to_path_buf()
+    let joined = root.join(given);
+    let joined = if joined.exists() {
+        joined
     } else {
-        root.join(given)
+        without_a_folder_put_in_front(root, given).unwrap_or(joined)
     };
     let resolved = joined
         .canonicalize()
@@ -230,7 +263,17 @@ pub fn launch(resolved: &Path) -> Result<(), String> {
     Ok(())
 }
 
-const TEXT_SOURCES: [&str; 8] = ["txt", "md", "tex", "csv", "html", "htm", "json", "rst"];
+const TEXT_SOURCES: [&str; 18] = [
+    "txt", "md", "markdown", "mdx", "qmd", "rmd", "tex", "csv", "html", "htm", "json", "rst",
+    "adoc", "ipynb", "toml", "xml", "yaml", "yml",
+];
+const CODE_SOURCES: [&str; 56] = [
+    "hs", "lhs", "elm", "ml", "mli", "rkt", "scm", "lisp", "clj", "ex", "exs", "erl", "scala",
+    "lean", "v", "agda", "pl", "py", "r", "jl", "m", "java", "kt", "c", "h", "cc", "cpp", "hpp",
+    "cs", "go", "rs", "swift", "js", "jsx", "ts", "tsx", "rb", "php", "sql", "s", "asm", "bib",
+    "bash", "cjs", "css", "cts", "fish", "kts", "less", "mjs", "mts", "ps1", "scss", "sh", "zsh",
+    "cabal",
+];
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -284,7 +327,7 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
         }
         return Ok(head("pdf"));
     }
-    if TEXT_SOURCES.contains(&ext.as_str()) {
+    if TEXT_SOURCES.contains(&ext.as_str()) || CODE_SOURCES.contains(&ext.as_str()) {
         let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
@@ -310,7 +353,10 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
             ..head("image")
         });
     }
-    Err("The window shows PDFs, text and images beside a lesson. Other files stay closed.".into())
+    Err(
+        "The window shows PDFs, text, code and images beside a lesson. Other files stay closed."
+            .into(),
+    )
 }
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -645,11 +691,121 @@ mod tests {
     }
 
     #[test]
+    fn a_cited_source_is_found_when_folders_were_put_in_front_of_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Materials/Lecture Slides")).unwrap();
+        fs::write(
+            root.path().join("Materials/Lecture Slides/Lecture 3.pdf"),
+            b"%PDF-1.4",
+        )
+        .unwrap();
+        fs::write(root.path().join("Materials/answer-key.txt"), b"x").unwrap();
+        fs::write(outside.path().join("secret.pdf"), b"%PDF-1.4").unwrap();
+        for cited in [
+            "Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/final/Materials/Lecture Slides/Lecture 3.pdf",
+        ] {
+            assert!(source(root.path(), cited).is_ok(), "{cited}");
+        }
+        assert!(
+            source(root.path(), "Study/Lecture 4.pdf")
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        assert!(
+            source(root.path(), "Study/Materials/answer-key.txt")
+                .unwrap_err()
+                .contains("answer key")
+        );
+        let around = format!(
+            "Study/../../{}/secret.pdf",
+            outside.path().file_name().unwrap().to_string_lossy()
+        );
+        assert!(source(root.path(), &around).is_err());
+    }
+
+    #[test]
+    fn a_path_that_names_no_file_opens_no_other_file_of_that_name() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("Statistics");
+        for (path, text) in [
+            ("notes.md", "the root's"),
+            ("papers/A.pdf", "%PDF-1.4"),
+            ("Study/final/papers/B.pdf", "%PDF-1.4"),
+            ("Materials/Week 5/slides.md", "week five"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        for cited in [
+            "Week 5/notes.md",
+            "Materials/notes.md",
+            "Study/notes.md",
+            "Study/final/notes.md",
+            "Study/final/papers/A.pdf",
+            "Study/final/papers/2025/A.pdf",
+            "Other/Materials/Week 5/slides.md",
+            "Study/Materials",
+        ] {
+            let refused = source(&root, cited).unwrap_err();
+            assert!(refused.contains("does not exist"), "{cited}: {refused}");
+        }
+        for (cited, text) in [
+            ("Study/stats/notes.md", "the root's"),
+            ("Statistics/notes.md", "the root's"),
+            ("Study/Materials/Week 5/slides.md", "week five"),
+            ("Study/final/Materials/Week 5/slides.md", "week five"),
+            ("Statistics/Materials/Week 5/slides.md", "week five"),
+            (
+                "statistics/study/final/Materials/Week 5/slides.md",
+                "week five",
+            ),
+        ] {
+            assert_eq!(
+                source(&root, cited).unwrap().text.as_deref(),
+                Some(text),
+                "{cited}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_file_a_lesson_cites_is_shown_as_its_text() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("labs")).unwrap();
+        fs::write(root.path().join("labs/State.hs"), "next = STC step\n").unwrap();
+        let shown = source(root.path(), "labs/State.hs").unwrap();
+        assert_eq!(
+            (shown.kind, shown.text.as_deref()),
+            ("text", Some("next = STC step\n"))
+        );
+    }
+
+    #[test]
+    fn a_web_page_or_a_script_is_shown_as_the_text_it_is_written_in() {
+        let root = tempfile::tempdir().unwrap();
+        let page = "<script src=\"https://example.com/x.js\"></script><p>Bayes</p>";
+        fs::write(root.path().join("week4.html"), page).unwrap();
+        fs::write(root.path().join("run.sh"), "echo hi\n").unwrap();
+        for (name, text) in [("week4.html", page), ("run.sh", "echo hi\n")] {
+            let shown = source(root.path(), name).unwrap();
+            assert_eq!((shown.kind, shown.text.as_deref()), ("text", Some(text)));
+        }
+        assert!(
+            openable(root.path(), "run.sh").is_err(),
+            "reading a script beside a lesson never lets the system open it"
+        );
+    }
+
+    #[test]
     fn a_source_that_is_not_a_pdf_text_or_image_stays_closed() {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("run.sh"), b"echo").unwrap();
+        fs::write(root.path().join("run.command"), b"echo").unwrap();
         fs::write(root.path().join("deck.pptx"), b"x").unwrap();
-        for name in ["run.sh", "deck.pptx"] {
+        for name in ["run.command", "deck.pptx"] {
             assert!(
                 source(root.path(), name)
                     .unwrap_err()

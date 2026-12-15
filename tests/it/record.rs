@@ -1897,14 +1897,16 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
     let state = lines_of(&opened["state"]);
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these in this order"))
+        .find(|line| line.starts_with("Ask these first, in this order"))
         .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
     assert!(
-        ask.contains("(Why a price ceiling causes a shortage), causal model,"),
+        ask.contains(
+            "(Why a price ceiling causes a shortage), as it was first taught, causal model,"
+        ),
         "the due checks say the kind of knowledge: {ask}"
     );
     assert!(
-        ask.contains("(Elasticity by the midpoint method), skill,"),
+        ask.contains("(Elasticity by the midpoint method), as it was first taught, skill,"),
         "{ask}"
     );
     assert!(
@@ -2031,14 +2033,14 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
     let state = lines_of(&opened["state"]);
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these in this order"))
+        .find(|line| line.starts_with("Ask these first, in this order"))
         .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
     assert!(
         ask.find("outline.ceiling") < ask.find("outline.midpoint"),
         "the due checks, in order: {ask}"
     );
     assert!(
-        ask.contains("write its task and its key") && ask.contains("opening"),
+        ask.contains("First send in `opening` the task and key of each one"),
         "each task and its key are asked for before the first is posed: {ask}"
     );
 

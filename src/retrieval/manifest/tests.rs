@@ -409,12 +409,18 @@ fn empty_main_file_never_adopts_an_unowned_rollback_journal() {
     let journal = index.with_file_name("source-search.sqlite-journal");
     fs::write(&journal, b"foreign orphaned rollback journal").unwrap();
     let before = fs::read(&journal).unwrap();
+    let started = std::time::Instant::now();
     let error = initialize_index(
         &index,
         Duration::from_millis(20),
         &crate::retrieval::OperationCancellation::none(),
     )
     .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a file that is not ours is given up on within the caller's wait, not the upgrade's: {:?}",
+        started.elapsed()
+    );
     assert!(
         error
             .to_string()
@@ -597,7 +603,13 @@ fn semantic_chunks_persist_heading_structure_with_exact_provenance() {
     assert_eq!((python[0].anchor_start, python[0].anchor_end), (1, 4));
     assert_eq!(python[0].structural_path, None);
     assert_eq!(python[0].language, None);
-    assert!(python[0].definitions.is_empty() && python[0].imports.is_empty());
+    let names = python[0]
+        .definitions
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["clean"]);
+    assert!(python[0].imports.is_empty());
 
     let long = extract_source(&fixture.root, &index, Path::new("long.txt"))
         .expect("persist bounded pieces of one long line");
@@ -1070,6 +1082,136 @@ fn pdf_page_and_output_bounds_are_explicit() {
     let too_many = vec![String::new(); MAX_PDF_PAGES + 1];
     assert!(validate_pdf_pages(too_many).is_err());
     assert!(validate_pdf_pages(vec!["x".repeat(MAX_PDF_TEXT_BYTES + 1)]).is_err());
+}
+
+fn recorded(index: &Path, path: &str) -> (String, Option<String>, Option<String>) {
+    Connection::open(index)
+        .unwrap()
+        .query_row(
+            "SELECT index_status, exclusion_reason, content_sha256
+             FROM source_manifest WHERE display_path = ?1",
+            [path],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+const KEY_LINE: &[u8] = b"# My service\n\nabcd1234-EFGH5678_ijkl9012+mnop==\n";
+
+#[test]
+fn name_rule_a_note_named_key_is_left_out_when_a_line_of_it_is_a_real_key() {
+    let fixture = Fixture::new("key-note");
+    fixture.write("key ideas.md", b"# Key ideas\n\nSlope is rise over run.\n");
+    fixture.write("service key.md", KEY_LINE);
+    fixture.write("service.md", KEY_LINE);
+    fixture.write(
+        "two-byte key.txt",
+        &std::iter::once(0xfeff)
+            .chain(std::str::from_utf8(KEY_LINE).unwrap().encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+
+    for path in ["key ideas.md", "service.md"] {
+        assert!(
+            !extract_source(&fixture.root, &index, Path::new(path))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(recorded(&index, path).0, "indexed", "{path}");
+    }
+    for path in ["service key.md", "two-byte key.txt"] {
+        assert_eq!(
+            recorded(&index, path),
+            ("excluded".into(), Some("sensitive_content".into()), None),
+            "{path}"
+        );
+        assert!(
+            extract_source(&fixture.root, &index, Path::new(path)).is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn name_rule_a_note_renamed_to_a_key_name_does_not_stay_searchable() {
+    let fixture = Fixture::new("key-note-renamed");
+    fixture.write("service.md", KEY_LINE);
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    extract_source(&fixture.root, &index, Path::new("service.md")).unwrap();
+    fs::rename(
+        fixture.root.join("service.md"),
+        fixture.root.join("service key.md"),
+    )
+    .unwrap();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    assert_eq!(
+        recorded(&index, "service key.md"),
+        ("excluded".into(), Some("sensitive_content".into()), None)
+    );
+    let current: i64 = Connection::open(&index)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM source_candidates candidate
+             JOIN source_manifest manifest USING (manifest_id)
+             WHERE candidate.status = 'current' AND manifest.present = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(current, 0);
+}
+
+#[test]
+fn a_folder_indexed_under_the_earlier_rules_catches_up_without_reading_the_rest_again() {
+    let fixture = Fixture::new("earlier-rules");
+    fixture.write("notes.md", b"# Notes\n");
+    fixture.write("Shapes.hs", b"area r = r * r\n");
+    fixture.write("key ideas.md", b"# Key ideas\n");
+    fixture.write("picture.png", b"\x89PNG");
+    fixture.write("dist-newstyle/plan.json", b"{}\n");
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    extract_source(&fixture.root, &index, Path::new("notes.md")).unwrap();
+    {
+        let connection = Connection::open(&index).unwrap();
+        for (path, reason, class) in [
+            ("Shapes.hs", "unsupported", None),
+            ("key ideas.md", "sensitive", Some("credential")),
+        ] {
+            let changed = connection
+                .execute(
+                    "UPDATE source_manifest SET source_kind = 'excluded', index_status = 'excluded',
+                            exclusion_reason = ?2, sensitivity_class = ?3, content_sha256 = NULL
+                     WHERE display_path = ?1",
+                    rusqlite::params![path, reason, class],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "{path}");
+        }
+    }
+
+    let caught_up = reconcile_manifest(&fixture.root, &index).unwrap();
+    assert_eq!(caught_up.content_reads, 2);
+    for path in ["Shapes.hs", "key ideas.md"] {
+        assert_eq!(recorded(&index, path).1, None, "{path}");
+        assert!(
+            !extract_source(&fixture.root, &index, Path::new(path))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(recorded(&index, path).0, "indexed", "{path}");
+    }
+    assert_eq!(recorded(&index, "notes.md").0, "indexed");
+    assert_eq!(
+        reconcile_manifest(&fixture.root, &index)
+            .unwrap()
+            .content_reads,
+        0
+    );
 }
 
 #[test]

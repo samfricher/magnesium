@@ -553,7 +553,7 @@ fn a_planning_run_the_runtime_starts_is_told_it_writes_the_order_and_holds_every
     let planning = include_str!("../../src/workspace/learning/workflows/planning.md");
     let own = planning
         .lines()
-        .find(|line| line.contains("autonomous runtime trigger"))
+        .find(|line| line.contains("If the runtime started the run"))
         .expect("the line on a run nobody asked for");
     assert!(
         own.contains("write your new order")

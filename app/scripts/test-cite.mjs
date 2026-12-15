@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 const { citedIn } = await import("../src/cite.ts");
-const { sourceRef } = await import("../src/sources.ts");
+const { SHOWN, sourceRef } = await import("../src/sources.ts");
+
+const endings = (file, list) => {
+  const found = new RegExp(`const ${list}: [^=]*=\\s*&?\\[([^\\]]*)\\]`).exec(readFileSync(new URL(file, import.meta.url), "utf8"));
+  assert.ok(found, `${list} is not in ${file}`);
+  return [...found[1].matchAll(/"([a-z0-9]+)"/g)].map((each) => each[1]);
+};
+const opener = "../crates/core/src/files.rs";
+const opened = [...endings(opener, "TEXT_SOURCES"), ...endings(opener, "CODE_SOURCES")];
+assert.deepEqual([...SHOWN].sort(), ["pdf", "png", "jpg", "jpeg", "gif", "webp", ...opened].sort(), "a citation is a link exactly when the window can show its file");
+const searched = endings("../../src/retrieval.rs", "SUPPORTED_EXTENSIONS").filter((each) => each !== "lock");
+assert.deepEqual(searched.filter((each) => !SHOWN.includes(each)), [], "what search reads by its ending can be shown beside the lesson");
 
 const page = ["The standard er", "ror of the ", "mean", " is s/√n.", "A sec-", "ond line about the coe\ufb03cient."];
 
@@ -33,6 +45,12 @@ assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=12"), { path: "Study/stat
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=12&q=standard+error+of+the+mean"), { path: "Study/stats/week4.pdf", page: 12, find: "standard error of the mean" });
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#q=standard%20error&page=3"), { path: "Study/stats/week4.pdf", page: 3, find: "standard error" });
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=2&q="), { path: "Study/stats/week4.pdf", page: 2, find: null });
+assert.deepEqual(sourceRef("labs/State.hs#q=runState"), { path: "labs/State.hs", page: null, find: "runState" });
+assert.equal(sourceRef("labs/build.sh")?.path, "labs/build.sh");
+assert.deepEqual(sourceRef("Materials/week4.html#q=standard+error"), { path: "Materials/week4.html", page: null, find: "standard error" });
+assert.equal(sourceRef("Materials/week4.htm")?.path, "Materials/week4.htm");
+assert.equal(sourceRef("labs/run.command"), null);
+assert.equal(sourceRef("deck.pptx"), null);
 assert.equal(sourceRef("notes.md#q=" + "x".repeat(400))?.find?.length, 300);
 const inside = ["The covariance of X and Y, then the variance of X."];
 assert.deepEqual(citedIn(inside, "variance")?.first, { piece: 0, from: 36, to: 37 });

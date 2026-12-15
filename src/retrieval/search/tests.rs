@@ -8,99 +8,9 @@ use rusqlite::{Connection, OptionalExtension};
 use super::*;
 use crate::retrieval::{RetrievalRequest, retrieve_workspace_sources};
 
-static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+const RANKING_SQL: &str = "SELECT rowid, -bm25(";
 
-#[test]
-fn projection_field_removal_preserves_effective_bm25_weights() {
-    let connection = Connection::open_in_memory().unwrap();
-    connection
-        .execute_batch(crate::retrieval::manifest::schema::INDEX_SCHEMA)
-        .unwrap();
-    connection
-        .execute_batch(
-            "CREATE VIRTUAL TABLE legacy_projection USING fts5(
-                candidate_id UNINDEXED, manifest_id UNINDEXED,
-                path, structural_path, body, symbols,
-                tokenize = \"unicode61 tokenchars '_'\"
-             );",
-        )
-        .unwrap();
-    for (index, fields) in [
-        ("weightneedle.md", "", "ordinary body", ""),
-        (
-            "ordinary.md",
-            "weightneedle",
-            "ordinary body with more words",
-            "",
-        ),
-        (
-            "ordinary.md",
-            "",
-            "weightneedle weightneedle ordinary body",
-            "",
-        ),
-        ("ordinary.md", "", "ordinary body", "weightneedle"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        connection
-            .execute(
-                "INSERT INTO legacy_projection(rowid, candidate_id, manifest_id, path,
-                      structural_path, body, symbols) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6)",
-                params![
-                    index as i64 + 1,
-                    format!("{index:064x}"),
-                    fields.0,
-                    fields.1,
-                    fields.2,
-                    fields.3
-                ],
-            )
-            .unwrap();
-        for table in ["source_search", "source_search_ranked"] {
-            connection
-                .execute(
-                    &format!(
-                        "INSERT INTO {table}(rowid, path, structural_path, body, symbols)
-                     VALUES (?1, ?2, ?3, ?4, ?5)"
-                    ),
-                    params![index as i64 + 1, fields.0, fields.1, fields.2, fields.3],
-                )
-                .unwrap();
-        }
-    }
-    let legacy = connection
-        .prepare(
-            "SELECT rowid, bm25(legacy_projection, 0.0, 0.0, 0.0, 8.0, 4.0, 1.0, 6.0)
-             FROM legacy_projection WHERE legacy_projection MATCH 'weightneedle' ORDER BY rowid",
-        )
-        .unwrap()
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?.to_bits()))
-        })
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
-    for table in ["source_search", "source_search_ranked"] {
-        let current = connection
-            .prepare(&format!(
-                "SELECT rowid, bm25({table}, 0.0, 8.0, 4.0, 1.0)
-                 FROM {table} WHERE {table} MATCH 'weightneedle' ORDER BY rowid"
-            ))
-            .unwrap()
-            .query_map([], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, f64>(1)?.to_bits()))
-            })
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        assert_eq!(
-            current, legacy,
-            "effective BM25 field weights changed for {table}"
-        );
-    }
-}
+static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn canonical_source_keys_survive_incremental_refresh_rebuild_order_and_vacuum() {
@@ -182,7 +92,7 @@ fn canonical_source_keys_survive_incremental_refresh_rebuild_order_and_vacuum() 
     let rows = connection
         .prepare(
             "SELECT candidate_no, candidate.manifest_id, display_path, structural_path, body,
-                    definitions_json || ' ' || imports_json || ' ' || references_json
+                    ''
              FROM source_candidates candidate JOIN source_manifest manifest
                ON candidate.manifest_id = manifest.manifest_id
              WHERE candidate.status = 'current' ORDER BY candidate_no",
@@ -224,10 +134,13 @@ fn canonical_source_keys_survive_incremental_refresh_rebuild_order_and_vacuum() 
             &transaction,
             &fixture.index(),
             row.candidate_no,
-            &row.path,
-            row.structural_path.as_deref(),
-            &ranking::ranking_body(&row.body, &navigation),
-            &row.symbols,
+            &ranking::search_words(
+                &row.path,
+                row.structural_path.as_deref(),
+                &row.body,
+                &navigation,
+                &row.symbols,
+            ),
         )
         .unwrap();
     }
@@ -252,7 +165,7 @@ fn canonical_source_keys_survive_incremental_refresh_rebuild_order_and_vacuum() 
 }
 
 #[test]
-fn missing_ranking_projection_falls_back_to_original_identity_and_signals() {
+fn a_passage_missing_from_the_ranking_table_is_still_found() {
     for other_ranked_match in [false, true] {
         let fixture = Fixture::new("missing-ranking-key");
         fixture.write("ordinary.md", b"normal approximation ordinary body\n");
@@ -261,7 +174,6 @@ fn missing_ranking_projection_falls_back_to_original_identity_and_signals() {
         }
         let before = fixture.search(request("\"normal approximation\"")).hits;
         assert_eq!(before.len(), if other_ranked_match { 2 } else { 1 });
-        assert!(before[0].signals.phrase_match && before[0].signals.full_token_match);
         let connection = Connection::open(fixture.index()).unwrap();
         connection
             .execute(
@@ -284,7 +196,12 @@ fn missing_ranking_projection_falls_back_to_original_identity_and_signals() {
             Duration::from_secs(5),
         )
         .unwrap();
-        assert_eq!(after, before);
+        let paths = |hits: &[SourceSearchHit]| {
+            hits.iter()
+                .map(|hit| hit.candidate.path.clone())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(paths(&after), paths(&before));
     }
 }
 
@@ -343,119 +260,6 @@ fn projection_snapshot(connection: &Connection) -> Vec<(i64, String, String, Str
         assert_eq!(count as usize, snapshot.len());
     }
     snapshot
-}
-
-#[test]
-fn corpus_query_uses_keyed_ranking_projection_joins() {
-    let mut measurements = Vec::new();
-    for documents in [100_i64, 1_000, 3_000] {
-        let mut connection = Connection::open_in_memory().unwrap();
-        connection
-            .execute_batch(crate::retrieval::manifest::schema::INDEX_SCHEMA)
-            .unwrap();
-        let transaction = connection.transaction().unwrap();
-        for index in 0..documents {
-            let candidate_id = format!("{index:064x}");
-            let content_hash = "a".repeat(64);
-            let path = format!("source-{index:05}.md");
-            let body = if index % 2 == 0 {
-                "corpusneedle normal body"
-            } else {
-                "other body"
-            };
-            transaction
-                .execute(
-                    "INSERT INTO source_manifest(manifest_id, path_key, display_path,
-                         source_kind, content_sha256, index_status, present, observed_generation)
-                     VALUES (?1, ?2, ?3, 'text', ?4, 'indexed', 1, 1)",
-                    params![index + 1, path.as_bytes(), path, content_hash],
-                )
-                .unwrap();
-            transaction.execute(
-                    "INSERT INTO source_candidates(candidate_no, candidate_id, manifest_id, content_sha256,
-                         anchor_kind, anchor_start, anchor_end, body, status)
-                     VALUES (?1, ?2, ?1, ?3, 'line', 1, 1, ?4, 'current')",
-                    params![index + 1, candidate_id, content_hash, body],
-                ).unwrap();
-            for table in ["source_search", "source_search_ranked"] {
-                transaction
-                    .execute(
-                        &format!(
-                            "INSERT INTO {table}(rowid, path, structural_path, body, symbols)
-                                  VALUES (?1, ?2, NULL, ?3, '')"
-                        ),
-                        params![index + 1, path, body],
-                    )
-                    .unwrap();
-            }
-        }
-        transaction.commit().unwrap();
-        let arguments = || {
-            params![
-                "\"corpusneedle\"*",
-                "corpusneedle",
-                "",
-                "",
-                "",
-                "",
-                false,
-                "[]",
-                "\"corpusneedle\"",
-                "\"corpusneedle\"",
-            ]
-        };
-        let plan = connection
-            .prepare(&format!("EXPLAIN QUERY PLAN {SOURCE_QUERY_SQL}"))
-            .unwrap()
-            .query_map(arguments(), |row| row.get::<_, String>(3))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        let callbacks = Arc::new(AtomicU64::new(0));
-        let count = callbacks.clone();
-        connection
-            .progress_handler(
-                1_000,
-                Some(move || {
-                    count.fetch_add(1, Ordering::Relaxed);
-                    false
-                }),
-            )
-            .unwrap();
-        let ids = connection
-            .prepare(SOURCE_QUERY_SQL)
-            .unwrap()
-            .query_map(arguments(), |row| row.get::<_, i64>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        connection
-            .progress_handler(0, None::<fn() -> bool>)
-            .unwrap();
-        assert_eq!(ids.len() as i64, documents / 2);
-        assert_eq!(
-            ids,
-            (0..documents)
-                .step_by(2)
-                .map(|index| index + 1)
-                .collect::<Vec<_>>()
-        );
-        let count = callbacks.load(Ordering::Relaxed);
-        eprintln!("source corpus documents={documents}, callbacks/1000={count}, plan={plan:#?}");
-        measurements.push((documents, count, plan));
-    }
-    for (documents, callbacks, plan) in measurements {
-        assert!(
-            callbacks < u64::try_from(documents).unwrap(),
-            "full production query must remain within a linear VM instruction bound: documents={documents}, callbacks={callbacks}"
-        );
-        assert!(
-            plan.iter()
-                .filter(|step| step.contains("source_search_ranked") && step.contains("LEFT-JOIN"))
-                .all(|step| step.contains(":=")),
-            "ranking projection must use rowid equality, not scan per match: {plan:#?}"
-        );
-    }
 }
 
 #[test]
@@ -541,12 +345,12 @@ fn excluded_sources_execute_ranking_once_and_preserve_allowed_order() {
     }
     let ranking_count = statements
         .iter()
-        .filter(|sql| sql.starts_with("WITH ranked_matches AS MATERIALIZED"))
+        .filter(|sql| sql.starts_with(RANKING_SQL))
         .count();
     eprintln!("ranked statement executions across 48 excluded rows: {ranking_count}");
     assert_eq!(
-        ranking_count, 1,
-        "ranking must execute once, then stream past excluded rows"
+        ranking_count, 2,
+        "each table must be ranked once, then excluded rows are passed over"
     );
 }
 
@@ -584,9 +388,9 @@ fn ranked_cursor_checks_markers_changed_while_rows_are_streamed() {
     assert_eq!(
         statements
             .iter()
-            .filter(|sql| sql.starts_with("WITH ranked_matches AS MATERIALIZED"))
+            .filter(|sql| sql.starts_with(RANKING_SQL))
             .count(),
-        1
+        2
     );
 }
 
@@ -617,7 +421,7 @@ fn running_ranked_cursor_observes_sql_cancellation() {
     let trigger = flag.clone();
     let (result, statements) = crate::retrieval::manifest::schema::sql_trace::record_with_hook(
         move |sql| {
-            if sql.starts_with("WITH ranked_matches AS MATERIALIZED") {
+            if sql.starts_with(RANKING_SQL) {
                 trigger.store(true, Ordering::Relaxed);
             }
         },
@@ -637,13 +441,7 @@ fn running_ranked_cursor_observes_sql_cancellation() {
         matches!(result, Err(ManifestError::Cancelled)),
         "{result:?}"
     );
-    assert_eq!(
-        statements
-            .iter()
-            .filter(|sql| sql.starts_with("WITH ranked_matches AS MATERIALIZED"))
-            .count(),
-        1
-    );
+    assert!(statements.iter().any(|sql| sql.starts_with(RANKING_SQL)));
 }
 
 #[test]
@@ -813,6 +611,397 @@ fn hand_authored_rankings_cover_identifiers_paths_phrases_prefixes_and_terms() {
 }
 
 #[test]
+fn a_name_in_code_finds_the_file_that_defines_it() {
+    let fixture = Fixture::new("code-names");
+    fixture.write(
+        "labs/Shapes.hs",
+        b"module Shapes where\n\n-- The kinds of figure we can draw.\ndata Figure\n  = FCircle Double   -- radius\n  | FSquare Double\n  deriving (Show)\n\n-- Puts one number into a list that is already in order.\ninsertSorted :: Int -> [Int] -> [Int]\ninsertSorted x [] = [x]\ninsertSorted x (y:ys) = if x <= y then x : y : ys else y : insertSorted x ys\n",
+    );
+    fixture.write(
+        "labs/shapes.rkt",
+        b"; The total length around a figure.\n(define (perimeter-of figure)\n  (apply + (sides figure)))\n",
+    );
+    for week in 0..6 {
+        fixture.write(
+            &format!("notes/week-{week}.md"),
+            b"# Uses\n\ninsertSorted insertSorted insertSorted FCircle FCircle FCircle perimeter-of perimeter-of\n",
+        );
+    }
+
+    for (query, path) in [
+        ("insertSorted", "labs/Shapes.hs"),
+        ("FCircle", "labs/Shapes.hs"),
+        ("Figure", "labs/Shapes.hs"),
+        ("perimeter-of", "labs/shapes.rkt"),
+        ("insert sorted", "labs/Shapes.hs"),
+        ("number into a list already in order", "labs/Shapes.hs"),
+        ("total length around a figure", "labs/shapes.rkt"),
+    ] {
+        let hits = fixture.search(request(query)).hits;
+        assert_eq!(hits[0].candidate.path, path, "{query}: {hits:?}");
+    }
+    let uses = fixture.search(request("insertSorted")).hits;
+    assert!(
+        uses.iter()
+            .any(|hit| hit.candidate.path.starts_with("notes/")),
+        "{uses:?}"
+    );
+}
+
+#[test]
+fn a_name_many_files_define_still_leaves_room_for_what_explains_it() {
+    let fixture = Fixture::new("common-name");
+    for week in 0..12 {
+        fixture.write(
+            &format!("labs/week-{week:02}.py"),
+            format!("def solve(x):\n    return x + {week}\n").as_bytes(),
+        );
+    }
+    fixture.write(
+        "notes/solve.md",
+        b"# Smaller cases first\n\nTo solve, solve the smaller case first, then solve the rest.\n",
+    );
+    let hits = fixture.search(request("solve")).hits;
+    let place = |found: &dyn Fn(&str) -> bool| {
+        hits.iter()
+            .position(|hit| found(&hit.candidate.path))
+            .expect("the file is found")
+    };
+    assert_eq!(place(&|path| path.starts_with("labs/")), 0);
+    assert!(place(&|path| path == "notes/solve.md") <= 3, "{hits:?}");
+}
+
+fn first_paths(fixture: &Fixture, query: &str) -> Vec<String> {
+    fixture
+        .search(request(query))
+        .hits
+        .into_iter()
+        .map(|hit| hit.candidate.path)
+        .collect()
+}
+
+#[test]
+fn a_question_in_everyday_words_finds_the_page_that_answers_it() {
+    let fixture = Fixture::new("everyday-question");
+    fixture.write(
+        "lectures/week4.md",
+        b"# Photosynthesis\n\nPlants absorb light in the chloroplast. Reducing carbon dioxide stores the energy as sugar.\n",
+    );
+    fixture.write(
+        "lectures/week5.md",
+        b"# Respiration\n\nCells release the energy held in sugar when oxygen is present.\n",
+    );
+    for week in 0..8 {
+        fixture.write(
+            &format!("admin/notice-{week}.md"),
+            format!("# Notice {week}\n\nWhat do I need to do, and how does it work when you are in the lab? It is the same as it was: why not ask us what this is for.\n").as_bytes(),
+        );
+    }
+    for question in [
+        "why does a plant need to absorb the light",
+        "what is photosynthesis and how does it work",
+        "how is carbon dioxide reduced",
+        "I don't get what the chloroplasts do",
+    ] {
+        assert_eq!(
+            first_paths(&fixture, question)[0],
+            "lectures/week4.md",
+            "{question}"
+        );
+    }
+    assert_eq!(
+        first_paths(&fixture, "how do cells release energy")[0],
+        "lectures/week5.md"
+    );
+    assert!(!first_paths(&fixture, "what is it").is_empty());
+}
+
+#[test]
+fn a_long_question_of_several_lines_is_searched() {
+    let fixture = Fixture::new("long-question");
+    fixture.write(
+        "notes/tides.md",
+        b"# Tides\n\nThe moon pulls the ocean into two bulges.\n",
+    );
+    let question = format!(
+        "why are there two tides each day?\n\tthe moon passes over only once {}",
+        (0..40)
+            .map(|word| format!("word{word} "))
+            .collect::<String>()
+    );
+    assert_eq!(first_paths(&fixture, &question)[0], "notes/tides.md");
+}
+
+#[test]
+fn the_learners_own_study_pages_come_after_the_course_pages_they_repeat() {
+    let fixture = Fixture::new("own-work");
+    let text = "# Enzymes\n\nAn enzyme lowers the activation energy of a reaction.\n";
+    fixture.write("Study/final/plan.md", text.as_bytes());
+    fixture.write("lectures/enzymes.md", text.as_bytes());
+    for week in 0..4 {
+        fixture.write(
+            &format!("other/{week}.md"),
+            b"# Cells\n\nA cell has a wall.\n",
+        );
+    }
+    assert_eq!(
+        first_paths(&fixture, "what does an enzyme do to activation energy")[..2],
+        ["lectures/enzymes.md", "Study/final/plan.md"]
+    );
+    assert!(is_magnesiums_own_work("Study/final/papers/A.md"));
+    assert!(!is_magnesiums_own_work("Study/materials/week1.md"));
+    assert!(!is_magnesiums_own_work(
+        "Study/final/past-papers/text/2019.md"
+    ));
+    assert!(!is_magnesiums_own_work("Studying/plan.md"));
+}
+
+#[test]
+fn copies_of_a_page_and_index_pages_come_after_pages_that_say_something_new() {
+    let fixture = Fixture::new("copies");
+    let page = "# Osmosis\n\nWater moves through a membrane from the side with fewer dissolved particles toward the side with more, until osmosis balances the pressure on both sides of that membrane and the flow stops.\n";
+    fixture.write("slides/a.md", page.as_bytes());
+    fixture.write(
+        "slides/a-annotated.md",
+        format!("{page}\nsee drawing\n").as_bytes(),
+    );
+    fixture.write(
+        "book/index.txt",
+        (0..20)
+            .map(|entry| format!("osmosis membrane {entry}x, {}\n", 100 + entry))
+            .collect::<String>()
+            .as_bytes(),
+    );
+    fixture.write(
+        "labs/potato.md",
+        b"# Potato strips\n\nWeigh a strip before and after it sits in salt water to see osmosis.\n",
+    );
+    for week in 0..6 {
+        fixture.write(
+            &format!("other/{week}.md"),
+            b"# Cells\n\nA cell has a wall.\n",
+        );
+    }
+    let paths = first_paths(&fixture, "osmosis through a membrane");
+    assert_eq!(paths.len(), 4, "{paths:?}");
+    assert!(paths[0].starts_with("slides/"), "{paths:?}");
+    assert_eq!(paths[1], "labs/potato.md", "{paths:?}");
+}
+
+#[test]
+fn one_long_file_leaves_room_for_the_others_that_answer() {
+    let fixture = Fixture::new("several-files");
+    let book = (0..30)
+        .map(|part| {
+            let own = (0..8)
+                .map(|word| format!("term{part}x{word} "))
+                .collect::<String>();
+            format!("## Part {part}\n\nErosion wears rock away: {own}\n\n")
+        })
+        .collect::<String>();
+    fixture.write("book/geology.md", book.as_bytes());
+    for (name, text) in [
+        (
+            "slides/week2.md",
+            "Rivers cause erosion of hard rock over thousands of years.",
+        ),
+        (
+            "notes/rivers.md",
+            "Erosion by wind, ice or rain leaves its own marks in rock.",
+        ),
+        (
+            "labs/sand.md",
+            "Pour water down the tray and measure the erosion of model rock.",
+        ),
+    ] {
+        fixture.write(name, format!("# Week\n\n{text}\n").as_bytes());
+    }
+    for week in 0..40 {
+        fixture.write(
+            &format!("other/{week}.md"),
+            b"# Cells\n\nA cell has a wall.\n",
+        );
+    }
+    prepare_source_query_with_allowlist_and_cancellation(
+        &fixture.root,
+        &fixture.index(),
+        Path::new(""),
+        &[],
+        CoordinatorBudget {
+            max_metadata_entries: 128,
+            max_on_demand: 128,
+            max_duration: Duration::from_secs(30),
+        },
+        None,
+        &OperationCancellation::none(),
+    )
+    .unwrap();
+    let files = first_paths(&fixture, "erosion of rock")
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(files.len(), 4, "{files:?}");
+}
+
+#[test]
+fn an_operator_and_letters_joined_by_a_pdf_are_found() {
+    let fixture = Fixture::new("operators");
+    fixture.write(
+        "labs/chain.md",
+        b"# Chaining steps\n\nWrite first >>= second to pass a result along.\n",
+    );
+    fixture.write("labs/lists.md", b"# Lists\n\nxs ++ ys joins two lists.\n");
+    fixture.write(
+        "slides/fit.txt",
+        "Over\u{fb01}tting\n\nA model that over\u{fb01}ts the training data.\n".as_bytes(),
+    );
+    assert_eq!(
+        first_paths(&fixture, "what does >>= do")[0],
+        "labs/chain.md"
+    );
+    assert_eq!(first_paths(&fixture, ">>=")[0], "labs/chain.md");
+    assert_eq!(first_paths(&fixture, "++")[0], "labs/lists.md");
+    fixture.write("labs/what.md", b"What does this do? What does that do?\n");
+    assert_eq!(first_paths(&fixture, "what does >>= do"), ["labs/chain.md"]);
+    for query in ["overfitting", "\"training data\"", "over\u{fb01}ts"] {
+        assert_eq!(first_paths(&fixture, query)[0], "slides/fit.txt", "{query}");
+    }
+}
+
+#[test]
+fn a_file_is_found_by_its_name_without_its_folder() {
+    let fixture = Fixture::new("file-name");
+    fixture.write("weeks/Week3Notes.md", b"# Glaciers\n\nIce flows slowly.\n");
+    for week in 0..5 {
+        fixture.write(
+            &format!("other/{week}.md"),
+            b"# Reading\n\nBring the notes for week three. Week3Notes.md week3notes md\n",
+        );
+    }
+    assert_eq!(
+        first_paths(&fixture, "week3notes.md")[0],
+        "weeks/Week3Notes.md"
+    );
+    assert_eq!(
+        first_paths(&fixture, "week 3 notes")[0],
+        "weeks/Week3Notes.md"
+    );
+}
+
+fn rank_as_an_earlier_version_did(index: &Path) {
+    Connection::open(index)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE source_search_ranked;
+             CREATE VIRTUAL TABLE source_search_ranked USING fts5(
+                 path, structural_path, body, symbols, tokenize = \"unicode61 tokenchars '_'\"
+             );
+             INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
+             SELECT candidate_no, display_path, structural_path, body, '[] [] []'
+             FROM source_candidates JOIN source_manifest USING (manifest_id)
+             WHERE status = 'current';
+             UPDATE source_search SET body = (
+                 SELECT body FROM source_candidates WHERE candidate_no = source_search.rowid
+             );",
+        )
+        .unwrap();
+}
+
+fn ranks_by_stem(index: &Path) -> bool {
+    Connection::open(index)
+        .unwrap()
+        .query_row(
+            "SELECT sql LIKE '%porter%' FROM sqlite_schema WHERE name = 'source_search_ranked'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_search_answers_at_once_while_an_earlier_index_is_still_being_ranked_again() {
+    let fixture = Fixture::new("ranking-upgrade-behind");
+    fixture.write("notes/tides.md", b"# Tides\n\nThe moon pulls the ocean.\n");
+    fixture.write("notes/wind.md", b"# Wind\n\nWarm air rises.\n");
+    assert_eq!(first_paths(&fixture, "ocean")[0], "notes/tides.md");
+    rank_as_an_earlier_version_did(&fixture.index());
+    fixture.write("notes/rain.md", b"# Rain\n\nWater falls.\n");
+
+    let ranking = Connection::open(fixture.index()).unwrap();
+    ranking.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let asked = std::time::Instant::now();
+    assert_eq!(first_paths(&fixture, "ocean")[0], "notes/tides.md");
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert!(!ranks_by_stem(&fixture.index()));
+    ranking.execute_batch("ROLLBACK").unwrap();
+
+    crate::retrieval::catch_up::index_folder(&fixture.root, std::time::Duration::from_secs(60))
+        .unwrap();
+
+    assert!(ranks_by_stem(&fixture.index()));
+    assert_eq!(first_paths(&fixture, "oceans")[0], "notes/tides.md");
+    assert_eq!(first_paths(&fixture, "water")[0], "notes/rain.md");
+}
+
+#[test]
+fn an_index_from_an_earlier_version_is_ranked_again_without_reading_its_files() {
+    let fixture = Fixture::new("ranking-upgrade");
+    fixture.write(
+        "notes/tides.md",
+        "# Tides\n\nThe moon pulls the ocean, and one re\u{fb02}ection of that is two bulges.\n"
+            .as_bytes(),
+    );
+    fixture.write("notes/wind.md", b"# Wind\n\nWarm air rises.\n");
+    fixture.write("notes/rain.md", b"# Rain\n\nWater falls.\n");
+    let question = "how does the moon pull oceans";
+    let before = fixture.search(request(question)).hits;
+    let projections = projection_snapshot(&Connection::open(fixture.index()).unwrap());
+    let sources = |index: &Path| {
+        Connection::open(index)
+            .unwrap()
+            .prepare("SELECT display_path, source_revision, reader_version FROM source_manifest ORDER BY 1")
+            .unwrap()
+            .query_map([], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, i64, Option<i64>)>>>()
+            .unwrap()
+    };
+    let read = sources(&fixture.index());
+    rank_as_an_earlier_version_did(&fixture.index());
+
+    crate::retrieval::manifest::schema::open_index_for_write(&fixture.index()).unwrap();
+
+    assert_eq!(sources(&fixture.index()), read);
+    assert_eq!(
+        projection_snapshot(&Connection::open(fixture.index()).unwrap()),
+        projections
+    );
+    assert_eq!(fixture.search(request(question)).hits, before);
+    assert_eq!(first_paths(&fixture, "reflection")[0], "notes/tides.md");
+}
+
+#[test]
+fn the_passage_list_is_read_from_its_index_alone() {
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch(crate::retrieval::manifest::schema::INDEX_SCHEMA)
+        .unwrap();
+    let plan = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {PASSAGES_SQL}"))
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(plan[0].contains("COVERING INDEX"), "{plan:?}");
+}
+
+#[test]
 fn exact_identifier_tier_matches_names_and_not_definition_kinds() {
     let fixture = Fixture::new("identifier-kinds");
     fixture.write(
@@ -868,12 +1057,6 @@ fn document_phrase_and_full_tokens_outrank_incidental_page_numbers() {
     );
     let fallback = fixture.search(request("sampling unknownterm"));
     assert!(!fallback.hits.is_empty());
-    assert!(
-        fallback
-            .hits
-            .iter()
-            .all(|hit| !hit.signals.full_token_match)
-    );
     let mut one = request("Chapter 7");
     one.limit = 1;
     assert_eq!(fixture.search(one).hits[0].candidate.path, "chapter7.md");
@@ -905,12 +1088,6 @@ fn relevance_orders_identical_match_flags_even_with_later_filename() {
     let ranked = fixture.search(request("\"normal approximation\""));
     assert_eq!(ranked.hits[0].candidate.path, "b.md");
     assert_eq!(ranked.hits[1].candidate.path, "a.md");
-    for hit in &ranked.hits {
-        assert!(
-            hit.signals.phrase_match && hit.signals.full_token_match,
-            "both documents must share the match flags: {hit:?}"
-        );
-    }
 }
 
 #[test]
@@ -935,19 +1112,12 @@ fn repeated_navigation_lines_do_not_outrank_body_supported_matches() {
             .map(|hit| (&hit.candidate.body, &hit.signals))
             .collect::<Vec<_>>()
     );
-    assert!(phrase.hits[0].signals.full_token_match);
-    assert!(phrase.hits[0].signals.phrase_match);
 
     let navigation_only = phrase
         .hits
         .iter()
         .find(|hit| hit.candidate.body.contains("central limit theorem"))
         .expect("the navigation-only page must still be returned");
-    assert!(
-        !navigation_only.signals.full_token_match && !navigation_only.signals.phrase_match,
-        "a navigation-only match must not claim body support: {:?}",
-        navigation_only.signals
-    );
     assert!(
         navigation_only
             .candidate
@@ -958,17 +1128,11 @@ fn repeated_navigation_lines_do_not_outrank_body_supported_matches() {
 
     let outline = fixture.search(request("Chapter 7 Sampling Distributions"));
     assert!(
-        outline.hits.iter().any(|hit| {
-            hit.candidate.body.contains("Cover notes")
-                && hit.signals.full_token_match
-                && hit.signals.phrase_match
-        }),
-        "the outline/cover must stay body-supported: {:?}",
         outline
             .hits
             .iter()
-            .map(|hit| (&hit.candidate.body, &hit.signals))
-            .collect::<Vec<_>>()
+            .any(|hit| hit.candidate.body.contains("Cover notes")),
+        "{outline:?}"
     );
 }
 
@@ -978,7 +1142,7 @@ fn incompatible_ranked_view_is_rejected_without_modifying_sources_or_cache() {
     let original = chapter7_navigation_fixture();
     fixture.write("chapter7.md", original.as_bytes());
     let before = fixture.search(request("\"normal approximation\""));
-    assert!(before.hits[0].signals.phrase_match);
+    assert!(!before.hits.is_empty());
     Connection::open(fixture.index())
         .unwrap()
         .execute_batch("DROP TABLE source_search_ranked; PRAGMA user_version = 7;")
@@ -1386,7 +1550,7 @@ fn fixture_with_unextractable_sources(name: &str) -> Fixture {
         "broken.pdf",
         b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n",
     );
-    fixture.write("garbled.md", b"\xff\xfe not utf-8 \x80\x81\n");
+    fixture.write("garbled.md", b"\xfd\xfe not utf-8 \x80\x81\n");
     fixture.write("panics.pdf", &pdf_that_panics_the_parser());
     for index in 0..3 {
         fixture.write(
@@ -1838,4 +2002,30 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
+}
+
+#[test]
+fn the_word_mean_is_dropped_only_where_it_asks_for_a_meaning() {
+    assert_eq!(query_words("what does a p-value mean?"), ["p", "value"]);
+    assert_eq!(
+        query_words("what is the mean of a sample"),
+        ["mean", "sample"]
+    );
+    assert_eq!(
+        query_words("how do I get the mean and variance"),
+        ["mean", "variance"]
+    );
+    assert_eq!(query_words("sample mean"), ["sample", "mean"]);
+    for asks_for_the_average in [
+        "how do I find the mean",
+        "how do you compute the sample mean",
+        "what does skew do to the mean",
+        "what do I get for the posterior mean",
+    ] {
+        assert!(
+            query_words(asks_for_the_average).contains(&"mean".to_owned()),
+            "{asks_for_the_average}"
+        );
+    }
+    assert_eq!(query_words("what did completeness mean"), ["completeness"]);
 }

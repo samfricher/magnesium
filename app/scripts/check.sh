@@ -20,6 +20,7 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-formats.mjs
   node scripts/test-earlier.mjs
   node scripts/test-work-lines.mjs
+  node scripts/test-not-tried.mjs
   node scripts/test-step-head.mjs
   node scripts/test-words-batch.mjs
   node scripts/test-reveal.mjs

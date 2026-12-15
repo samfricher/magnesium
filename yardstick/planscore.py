@@ -206,35 +206,16 @@ def within_hours(view: dict | None) -> dict:
     return dict(row, value=planned <= hours, of=None, planned_minutes=planned, hours_minutes=hours, hours_from=check.get("hours_from"))
 
 
-def reach_on_map(view: dict) -> dict[str, int]:
-    reach: dict[str, int] = {}
-    for item in view.get("items") or []:
-        for task in item.get("used_by") or []:
-            reach[task] = reach.get(task, 0) + 1
-    for item in view.get("items") or []:
-        reach.setdefault(item["id"], 1)
-    return reach
-
-
-def from_top(view: dict | None) -> dict:
-    row = {"key": "blocks_open_from_top", "label": "Blocks whose first task has the most reach",
-           "method": "mechanical: on the course map, the first task of each block not yet done uses at least as many items in scope as any other task in it; "
-                     "a block that opens with a paper is left out"}
-    schedule = (view or {}).get("schedule") or []
-    if not schedule:
-        return dict(row, value=None, of=None, note="needs a course map with a schedule")
-    reach = reach_on_map(view)
-    items = []
-    for n, block in enumerate(schedule, 1):
-        tasks = block.get("tasks") or []
-        if block.get("done") or not tasks or block.get("opens_with") == "paper":
-            continue
-        first = tasks[0]
-        top = max(tasks, key=lambda task: reach.get(task, 0))
-        top = top if reach.get(top, 0) > reach.get(first, 0) else first
-        items.append({"block": block.get("n", n), "title": block.get("title"), "first": first, "first_uses": reach.get(first, 0),
-                      "top": top, "top_uses": reach.get(top, 0), "from_top": top == first})
-    return dict(row, value=sum(1 for x in items if x["from_top"]), of=len(items), items=items)
+def forms_with_outcome(view: dict | None) -> dict:
+    row = {"key": "forms_with_outcome", "label": "Forms and bridges tried, in a task or cut",
+           "method": "mechanical: on the course map, every way an idea is asked and every joined pair of ideas that was tried, is asked by a task in an open block, or is cut by name"}
+    forms = (view or {}).get("forms")
+    if not forms:
+        return dict(row, value=None, of=None, note="needs a course map that holds forms")
+    of = forms.get("forms", 0) + forms.get("bridges", 0)
+    missing = forms.get("no_task") or []
+    return dict(row, value=of - len(missing), of=of, forms=forms.get("forms", 0), bridges=forms.get("bridges", 0), cut=forms.get("cut", 0),
+                ideas_with_one_form=len(forms.get("ideas_with_one_form") or []), items=missing)
 
 
 def task_bar(tasks: int | None, used: int | None) -> dict | None:
@@ -422,7 +403,7 @@ def score(folder: Path, lists: dict, judge=None, marker=None, view: dict | None 
     added = (lists.get("added-items") or {}).get("items", [])
     counts.append(outcomes_row("added_ideas_with_outcome", "Ideas no listed exercise asks: asked, carried or cut by name", added, lines, rows, view, slides.get("deck")))
     counts.append(within_hours(view))
-    counts.append(from_top(view))
+    counts.append(forms_with_outcome(view))
 
     first = []
     for n, section in enumerate(sections):
