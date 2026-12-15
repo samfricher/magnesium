@@ -2599,6 +2599,22 @@ fn the_result_carries_a_sentence_for_the_learner_only_when_the_source_alone_kept
         let (_, sentence) = ask(&mut conn, request.clone(), start + 2 * DAY + MINUTE);
         assert_eq!(sentence.as_deref(), words, "{request}");
     }
+    let id = {
+        ask(&mut conn, task_only("u", "d4"), start + 3 * DAY);
+        let (kept, _) = ask(&mut conn, wrong("u"), start + 3 * DAY + MINUTE);
+        kept.answers[0].id.clone()
+    };
+    let both = json!({
+        "message": "answer",
+        "answers": [{"items": [{"item": "x", "mark": "right"}], "help": "none", "posed": "as_source"}],
+        "correct": [{"answer": id, "item": "u", "mark": "wrong", "note": "the sign"}],
+    });
+    let (_, sentence) = ask(&mut conn, both, start + 4 * DAY + MINUTE);
+    assert_eq!(
+        sentence.as_deref(),
+        Some("x: Right. It counts as a pass if you did it from memory."),
+        "an answer that names no question is told by its idea"
+    );
 }
 
 fn missed_with(item: &str, note: &str, error: Option<&str>) -> Value {
