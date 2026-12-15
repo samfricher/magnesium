@@ -74,6 +74,8 @@ def put(source: Path, to: Path, at: datetime, now: datetime) -> int:
                 how = "moved" if column.endswith("_ms") else "day" if column == "day" else "words" if column in DATED_TEXT.get(table, ()) else None
                 if how:
                     rows += db.execute(f'UPDATE "{table}" SET "{column}" = {how}("{column}") WHERE "{column}" IS NOT NULL').rowcount
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone():
+            db.execute("DELETE FROM meta WHERE key = 'projection_mark'")
         for _, sql in triggers:
             db.execute(sql)
     to.chmod(0o600)

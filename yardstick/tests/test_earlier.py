@@ -44,6 +44,7 @@ class Put(unittest.TestCase):
         source, to = folder / "kept.sqlite", folder / "study" / ".magnesium" / "record.sqlite"
         with closing(sqlite3.connect(source)) as db, db:
             db.executescript("CREATE TABLE turns(turn_no INTEGER PRIMARY KEY, at_ms INTEGER, day TEXT, message TEXT);"
+                             "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT); INSERT INTO meta VALUES('version', '7'), ('projection_mark', '1:1');"
                              "CREATE TRIGGER turns_stay BEFORE UPDATE ON turns BEGIN SELECT RAISE(ABORT, 'append only'); END;")
             db.execute("INSERT INTO turns VALUES(1, ?, '2026-03-03', 'talk on 2026-03-03')", (ms(AT),))
         kept = source.read_bytes()
@@ -51,6 +52,7 @@ class Put(unittest.TestCase):
         self.assertEqual(source.read_bytes(), kept)
         with closing(sqlite3.connect(to)) as db:
             self.assertEqual(db.execute("SELECT at_ms, day, message FROM turns").fetchone(), (ms(NOW), "2026-03-08", "talk on 2026-03-03"))
+            self.assertEqual(db.execute("SELECT key FROM meta").fetchall(), [("version",)], "what was worked out from the old days is worked out again")
             with self.assertRaises(sqlite3.DatabaseError):
                 db.execute("UPDATE turns SET day = 'x'")
 

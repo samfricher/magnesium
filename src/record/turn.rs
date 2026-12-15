@@ -2417,7 +2417,7 @@ fn commit_turn(
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
-        && let Some(words) = super::open_task_words(workspace, &conn, Some(&thread))
+        && let Some(words) = super::open_task_words(workspace, &conn, Some(&thread), now_ms)
     {
         lines.push(json!(words));
     }
