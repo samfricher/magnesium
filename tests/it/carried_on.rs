@@ -582,3 +582,80 @@ fn a_tutor_guided_by_the_window_is_not_sent_its_guidance_again_and_keeps_its_who
         "the guidance is still there after a compaction: {compacted}"
     );
 }
+
+#[test]
+fn an_earlier_answer_marked_in_the_second_call_of_a_turn_keeps_its_own_day_and_sureness() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let first = Chat { e: &e, id: LESSON };
+    first.says(
+        "p3",
+        "x = 3, I took 1 off and halved\n\n(Study window)\nConfidence: sure\nSource: closed",
+    );
+    nights_pass(&e, 1);
+    let second = Chat { e: &e, id: SECOND };
+    second.says(
+        "p4",
+        &format!("{TALK}\n\ndid you get my answer?\n\n(Study window)"),
+    );
+    let read = second.turn(json!({"message": "talk"}));
+    assert!(read["reply"].is_string(), "{read}");
+    let marked = second.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none"}],
+        "noticed": [{"item": "task.d2", "saw": "used", "words": "took the 1 off before halving"}], "reply": {"explained": []}}));
+    assert_eq!(marked["turn"], read["turn"], "one message, one turn");
+    let record = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+    let seen: i64 = record
+        .query_row(
+            "SELECT a.at_ms - n.at_ms FROM noticed n JOIN answers a ON a.turn_no = n.turn_no WHERE n.item = 'task.d2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen, 0, "a step is dated by the answer it was seen in");
+    let yesterday = clock::study_day_of(clock::study_days_ago(1));
+    assert_eq!(
+        answer_row(&e)[0].5.as_deref(),
+        Some(format!("closed sure {yesterday} claude:magnesium-h1:claude:{LESSON}").as_str()),
+    );
+    second.replied("p4", "Yes, and it is right.");
+    let next = Chat { e: &e, id: THIRD }.says("p5", "go on\n\n(Study window)");
+    assert!(
+        next.contains(FROM_A_NEW_ONE) && !next.contains("NOT ON THE RECORD"),
+        "the turn covered both messages: {next}"
+    );
+}
+
+#[test]
+fn a_message_one_turn_covered_is_not_taken_up_by_a_later_one() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let chat = Chat { e: &e, id: LESSON };
+    chat.says(
+        "p3",
+        "x = 3?\n\n(Study window)\nConfidence: sure\nSource: open",
+    );
+    chat.says("p4", "wait, let me do it again\n\n(Study window)");
+    let first = chat.turn(json!({"message": "talk"}));
+    let second = chat.turn(json!({"message": "talk", "reply": {"explained": []}}));
+    assert_eq!(first["turn"], second["turn"]);
+    chat.replied("p4", "Take your time.");
+    chat.says("p5", "x = 4\n\n(Study window)\nConfidence: guess");
+    let marked = chat.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "wrong"}], "help": "none"}], "reply": {"explained": []}}));
+    assert_ne!(marked["turn"], first["turn"]);
+    let again = chat.turn(json!({"message": "answer",
+        "answers": [{"items": [{"item": "task.d1", "mark": "wrong"}], "help": "none"}], "reply": {"explained": []}}));
+    assert!(
+        again["replayed"].is_string(),
+        "nothing waits, so the same call again is known: {again}"
+    );
+    let rows = answer_row(&e);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].5.as_deref().unwrap().starts_with("- guess"),
+        "{rows:?}"
+    );
+}
