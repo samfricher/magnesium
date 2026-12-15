@@ -192,8 +192,8 @@
 .vis-control { display: grid; grid-template-columns: subgrid; align-items: center; }
 .vis-name { font: 400 0.824rem/1.4 var(--read); overflow-wrap: anywhere; }
 .vis-value { font: 400 0.794rem/1.4 var(--app); font-variant-numeric: tabular-nums; text-align: right; }
-.vis-control.choice > :not(.vis-name) { justify-self: start; }
-.vis-control.choice > :only-child { grid-column: 1 / -1; }
+.vis-control.pick > :not(.vis-name) { justify-self: start; }
+.vis-control.pick > :only-child { grid-column: 1 / -1; }
 .vis-choices { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; }
 .vis-choice { padding: 0 0.1rem; border-bottom: 1.5px solid transparent; font: 400 0.824rem/1.6 var(--app); color: var(--quiet); }
 .vis-choice:hover { color: var(--text); }

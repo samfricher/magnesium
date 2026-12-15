@@ -199,12 +199,14 @@
     },
   };
 
-  const fmt = (value, digits = 3) => {
+  const fmt = (value, wanted) => {
+    const digits = wanted ?? 3;
     if (typeof value !== "number") return String(value);
     if (!Number.isFinite(value)) return Number.isNaN(value) ? "undefined" : value > 0 ? "∞" : "−∞";
     if (value === 0) return "0";
     const size = Math.abs(value);
     if (Number.isInteger(value) && size < 1e7) return String(value).replace("-", "−");
+    if (wanted === undefined && size >= 10 && size < 1000) return String(Number(value.toFixed(2))).replace("-", "−");
     const shown = size >= 1e6 || size < 1e-4 ? value.toExponential(digits - 1).replace(/e([+-]?)(\d+)/, (_all, sign, power) => `×10${sign === "-" ? "⁻" : ""}${Array.from(power, (each) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[each]).join("")}`) : size >= 10 ** digits ? value.toFixed(0) : String(Number(value.toPrecision(digits)));
     return shown.replace("-", "−");
   };
