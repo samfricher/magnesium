@@ -311,6 +311,7 @@ def fill_earlier(course: Path):
     db.executescript((APP.parent / "tests" / "fixtures" / "learner_model" / "schema-5.sql").read_text())
     db.execute("INSERT INTO workspace_meta(singleton, workspace_id, storage_family, schema_version, created_at_ms) VALUES(1, ?, 'learner-model/v2', 5, ?)",
                (folder, local_ms(41, 0)))
+    db.execute("INSERT INTO learning_sessions VALUES('s-earlier', 'Intro Statistics', 'active', '{}', 1, ?, ?)", (local_ms(41, 0), local_ms(37, 30)))
     rows = [
         (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure", 0),
         (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure", 0),
@@ -319,6 +320,14 @@ def fill_earlier(course: Path):
     ]
     for n, (ago, label, question, paper, paper_question, mark, sure, cold) in enumerate(rows, 1):
         at = local_ms(ago, 30)
+        db.execute(
+            "INSERT INTO learning_events(event_id, session_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text,"
+            " metadata_json, occurred_at_ms, captured_at_ms, processing)"
+            " VALUES(?,'s-earlier','claude','claude:earlier',?,'learner','message','host_observed','my answer','{}',?,?,'processed')",
+            (f"e-earlier-{n}", f"earlier-{n}", at, at))
+        db.execute(
+            "INSERT INTO observations(observation_id, session_id, kind, description, source_refs_json, created_at_ms)"
+            " VALUES(?,'s-earlier','learner_work','Answered.','[]',?)", (f"o-earlier-{n}", at))
         db.execute(
             "INSERT INTO attempts(attempt_id, observation_id, response_event_id, question, paper, paper_question, label, label_key,"
             " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?)",
