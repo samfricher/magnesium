@@ -890,7 +890,7 @@ fn a_sitting_nobody_ended_opens_on_its_due_checks_and_asks_for_each_task_and_key
         .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
     assert!(ask.contains('x'), "{ask}");
     assert!(
-        ask.contains("send the task and key of each one") && ask.contains("opening"),
+        ask.contains("First send in `opening` the task and key of each one"),
         "the line asks for each task and key before the first is posed: {ask}"
     );
     assert!(

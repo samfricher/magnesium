@@ -346,7 +346,7 @@ fn a_repeat_waits_while_something_is_untried_and_what_broke_does_not() {
     };
     assert!(at("Ask these first") < at("Never tried: 3 problems in scope."));
     assert!(lines.contains("w.3 (Exercise 6.12); w.e14 (Exercise 6.14: a width from two limits)"));
-    assert!(at("never ask one alone while something is untried") > at("Never tried"));
+    assert!(at("only inside a larger task while anything is untried") > at("Never tried"));
     assert!(!lines.contains("minute"), "{lines}");
     let value = schedule::to_json(&conn, Some(&view), Some("m"), now);
     assert_eq!(value["untried"]["count"], 3, "{value}");
@@ -590,7 +590,18 @@ fn a_check_carries_what_broke_last_time() {
         told.split('…').next().unwrap().chars().count() <= 120,
         "{line}"
     );
-    say(&mut conn, 3, answer("x", "x", "right"), noon() + DAY);
+    say(
+        &mut conn,
+        3,
+        json!({"message": "talk", "correct": [{"answer": kept.answers[0].id, "item": "x", "mark": "partly", "note": "The first integral was set up and then worked out correctly to its end; the upper limit was written as y and not as the end of the support, so the rest could not follow."}]}),
+        noon() + 2 * MINUTE,
+    );
+    let line = last(&conn);
+    assert!(
+        line.contains(": The first integral was set up and then worked out correctly to its end…"),
+        "a long note ends at a phrase where it can: {line}"
+    );
+    say(&mut conn, 4, answer("x", "x", "right"), noon() + DAY);
     let after = schedule::to_json(&conn, None, None, noon() + 20 * DAY);
     assert!(after["items"][0]["last"]["note"].is_null(), "{after}");
 }

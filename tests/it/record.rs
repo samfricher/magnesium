@@ -2037,8 +2037,7 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
         "the due checks, in order: {ask}"
     );
     assert!(
-        ask.contains("Before you pose the first, send the task and key")
-            && ask.contains("`opening`"),
+        ask.contains("First send in `opening` the task and key of each one"),
         "each task and its key are asked for before the first is posed: {ask}"
     );
 

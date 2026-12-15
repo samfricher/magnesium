@@ -440,11 +440,15 @@ fn clipped(note: &str) -> Option<String> {
     if note.is_empty() {
         return None;
     }
-    Some(if note.chars().count() <= NOTE_CHARS {
-        note.to_owned()
-    } else {
-        format!("{}…", crate::closing::clip_at_word(note, NOTE_CHARS))
-    })
+    if note.chars().count() <= NOTE_CHARS {
+        return Some(note.to_owned());
+    }
+    let cut = crate::closing::clip_at_word(note, NOTE_CHARS);
+    let phrase = cut
+        .rfind("; ")
+        .max(cut.rfind(". "))
+        .filter(|at| at * 2 > cut.len());
+    Some(format!("{}…", phrase.map_or(&*cut, |at| &cut[..at])))
 }
 
 fn choices(
@@ -1329,7 +1333,7 @@ pub(crate) fn sitting_lines(
         let write_first = match unwritten {
             0 => "",
             _ if unwritten == sitting.checks.len() => {
-                " Before you pose the first, send the task and key of each one you will ask alone in `opening`."
+                " First send in `opening` the task and key of each one you will ask alone."
             }
             _ => " Before you pose one with no task written, send its task and key in `opening`.",
         };
@@ -1339,13 +1343,13 @@ pub(crate) fn sitting_lines(
             " Record an answer in a named form on both the idea and the form, posed new_setting."
         };
         lines.push(format!(
-            "Ask these first, in this order, each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how: {}.{on_both}{foundation_first} Where a larger task you are about to set asks one whole, name it in that task's items and do not ask it alone.{write_first}",
+            "Ask these first, in this order, each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how: {}.{on_both}{foundation_first} If a larger task you set asks one whole, name it in that task's items and do not ask it alone.{write_first}",
             lines_for.join("; ")
         ));
     }
     if !sitting.pairs.is_empty() {
         lines.push(format!(
-            "Easily confused, so they sit back to back: after the second of a pair, have the learner say in a sentence what tells the two apart: {}.",
+            "Easily confused: after the second of a pair, have the learner say in a sentence what tells the two apart: {}.",
             sitting
                 .pairs
                 .iter()
@@ -1407,7 +1411,7 @@ pub(crate) fn sitting_lines(
     }
     if !sitting.repeats.is_empty() {
         lines.push(format!(
-            "Right at least twice with no gap since, so never ask one alone while something is untried; a larger task may carry it: {}.",
+            "Right at least twice with no gap since, so only inside a larger task while anything is untried: {}.",
             named(view, &sitting.repeats, LATER_NAMED)
         ));
     }
