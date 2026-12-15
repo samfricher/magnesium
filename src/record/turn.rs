@@ -325,7 +325,7 @@ pub(crate) struct TaskRecord {
     #[schemars(description = "Tested item ids.")]
     pub(crate) items: Vec<String>,
     #[schemars(
-        description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (its structure differs from what they have answered: another quantity unknown, another number of samples, one side or two, joined with another idea; new numbers, a new story or the first question on an idea are as_source; required to settle)."
+        description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (its structure differs from what they have answered: another quantity unknown, a condition added or broken, read instead of written, joined with another idea; new numbers, a new story or the first question on an idea are as_source; required to settle)."
     )]
     pub(crate) posed: Posed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
