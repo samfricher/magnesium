@@ -533,7 +533,7 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
     value["asked_by_no_planned_task"] = json!(no_task);
     value["no_knowledge_type"] = json!(untyped);
     value["cut"] = json!(scoped.cut.iter().filter(|id| map.counted(id)).count());
-    value["unconfirmed_cuts"] = json!(scoped.cuts.iter().filter(|c| !c.confirmed).count());
+    value["unconfirmed_cuts"] = json!(unconfirmed(map, &scoped).count());
     value["blocks_short_of_time"] = json!(short_blocks(map, evidence, slug).1.len());
     value
 }
@@ -597,9 +597,21 @@ fn cuts_by_reason(scoped: &facts::Scoped) -> Vec<Value> {
         .collect()
 }
 
+fn unconfirmed<'a>(
+    map: &'a Map,
+    scoped: &'a facts::Scoped,
+) -> impl Iterator<Item = &'a facts::ScopeRow> {
+    scoped.cuts.iter().filter(|cut| {
+        !cut.confirmed
+            && map
+                .file(&cut.reference)
+                .is_none_or(|file| !plans_own_page(map, &file.path))
+    })
+}
+
 fn cuts_not_agreed(map: &Map, scoped: &facts::Scoped) -> Vec<(String, usize, Vec<String>)> {
     let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
-    for row in scoped.cuts.iter().filter(|c| !c.confirmed) {
+    for row in unconfirmed(map, scoped) {
         let reason = row.reason.clone().unwrap_or_default();
         let at = match groups.iter().position(|(r, _, _)| *r == reason) {
             Some(at) => at,
