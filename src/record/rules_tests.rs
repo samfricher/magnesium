@@ -678,7 +678,7 @@ fn a_record_from_before_guesses_gains_the_column_and_keeps_every_answer() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!((answers, guesses, version.as_str()), (1, 0, "7"));
+    assert_eq!((answers, guesses, version.as_str()), (1, 0, "8"));
 }
 
 fn day_of(at: i64) -> String {
