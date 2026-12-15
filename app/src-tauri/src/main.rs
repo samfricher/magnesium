@@ -677,6 +677,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            visual::visual_memory,
             first::first_frame,
             engine,
             set_engine,
