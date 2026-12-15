@@ -37,6 +37,7 @@ const lesson = [
   ["not a script", `Before.\n\n${fence("<div>hello</div>")}\n\nAfter the eighth.`],
   ["malformed", `Before.\n\n${fence(block("malformed"))}\n\nAfter the malformed.`],
   ["too much", `Before.\n\n${fence('visual({ title: "Too much", draw: () => table(range(0, 9000).map((n) => [n, n, n])) });')}\n\nAfter the ninth.`],
+  ["tampered", `Before.\n\n${fence(block("tampered"))}\n\nAfter the tampered.`],
 ];
 const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
@@ -130,18 +131,20 @@ for (let n = 1; n < 14; n++) {
 if (!shapes.some((each) => /TypeError|not iterable|undefined|null/.test(each))) problem(`no malformed drawing was refused: ${shapes.join(" | ")}`);
 await w.op({ op: "slide", target: "visual-n", picture: 5, value: 0 });
 await settle(w, 500);
-if ((await one(5))?.text !== "fine") problem("a picture does not come back after a malformed drawing");
+const back = await one(5);
+if (back?.text !== "fine" || back.failed !== null) problem(`a picture does not come back after a malformed drawing: ${JSON.stringify(back)}`);
 
 const failures = [
   ["throws", /missing/],
   ["nothing", /drew nothing/],
   ["not a script", /SyntaxError|Unexpected/],
   ["too much", /too many marks/],
+  ["tampered", /Error|could not be shown/],
 ];
 for (const [at, [name, wanted]] of failures.entries()) {
   await say(name);
   const failed = await ended(6 + at);
-  if (!wanted.test(failed?.failed ?? "")) problem(`${name}: ${JSON.stringify(failed)}`);
+  if (!wanted.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
 }
 await shoot(w, "failed", "a picture that could not be drawn", ["light", "dark"]);
 

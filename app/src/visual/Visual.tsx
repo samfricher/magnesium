@@ -23,28 +23,42 @@ function useNear(box: RefObject<HTMLElement | null>, margin: string, first: bool
 
 type Props = { source: string; tall?: boolean; onBeside?: (path: string) => void };
 
-class Shelter extends Component<{ source: string; children: ReactNode }, { fallen: number; down: boolean }> {
-  state = { fallen: 0, down: false };
+type Guard = { of: unknown; instead: ReactNode; onFall: (error: string) => void; children: ReactNode };
+
+class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
+  state = { of: this.props.of, down: false };
+  static getDerivedStateFromProps({ of }: Guard, was: { of: unknown }) {
+    return of === was.of ? null : { of, down: false };
+  }
   static getDerivedStateFromError() {
     return { down: true };
   }
   componentDidCatch(error: unknown) {
-    visualOf(this.props.source).refuse(String(error));
-    this.setState(({ fallen }) => ({ fallen: fallen + 1, down: fallen >= 3 }));
+    this.props.onFall(String(error));
   }
   render() {
-    if (this.state.down) return <figure className="vis failed" data-role="visual" data-failed="it could not be shown" />;
-    return this.props.children;
+    return this.state.down ? this.props.instead : this.props.children;
   }
 }
 
 export default function Visual(props: Props) {
+  const visual = visualOf(props.source);
   return (
-    <Shelter key={props.source} source={props.source}>
+    <Shelter
+      of={props.source}
+      onFall={visual.refuse}
+      instead={
+        <figure className="vis failed" data-role="visual" data-failed="it could not be shown">
+          <p>{undrawn(titleIn(props.source))}</p>
+        </figure>
+      }
+    >
       <Picture {...props} />
     </Shelter>
   );
 }
+
+const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
 function Picture({ source, tall = false, onBeside }: Props) {
   const visual = useMemo(() => visualOf(source), [source]);
@@ -86,7 +100,7 @@ function Picture({ source, tall = false, onBeside }: Props) {
             </button>
           </p>
         ) : (
-          <p>{`${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`}</p>
+          <p>{undrawn(title)}</p>
         )}
       </figure>
     );
@@ -109,28 +123,54 @@ function Picture({ source, tall = false, onBeside }: Props) {
         </figcaption>
       )}
       {shown.drawing.steps > 1 && <Steps visual={visual} step={shown.step} steps={shown.drawing.steps} inView={inView} held={gated} />}
-      <Body shown={shown} tall={tall} />
+      <Body visual={visual} shown={shown} tall={tall} />
       {gated ? <Predict question={shown.about!.predict} onSay={visual.predict} /> : <Controls visual={visual} shown={shown} />}
     </figure>
   );
 }
 
-function Body({ shown, tall }: { shown: Shown; tall: boolean }) {
+function Body({ visual, shown, tall }: { visual: Held; shown: Shown; tall: boolean }) {
   const drawn = useRef<HTMLDivElement>(null);
   const [most, setMost] = useState({ width: 0, height: 0 });
   useEffect(() => {
     const el = drawn.current!;
-    const watch = new ResizeObserver(() => {
+    let frame = 0;
+    let wide = -1;
+    const keepTallest = () => {
       const { offsetWidth: width, offsetHeight: height } = el;
-      setMost((was) => (width !== was.width || height > was.height ? { width, height } : was));
+      setMost((was) => (width !== was.width ? { width, height: 0 } : height > was.height ? { width, height } : was));
+    };
+    const afterResize = () => {
+      frame = 0;
+      keepTallest();
+    };
+    const watch = new ResizeObserver(() => {
+      const turned = el.offsetWidth !== wide;
+      wide = el.offsetWidth;
+      if (turned || frame === 0) keepTallest();
+      if (!turned) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(afterResize);
+      });
     });
     watch.observe(el);
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, []);
+  const none = <p className="vis-none">It could not be drawn at this setting. Move it to another.</p>;
   return (
     <div style={{ minHeight: most.height }}>
       <div className="vis-body" ref={drawn}>
-        {shown.error ? <p className="vis-none">It could not be drawn at this setting. Move it to another.</p> : <Pieces pieces={shown.drawing!.pieces} tall={tall} />}
+        {shown.error ? (
+          none
+        ) : (
+          <Shelter of={shown.drawing} onFall={visual.refuse} instead={none}>
+            <Pieces pieces={shown.drawing!.pieces} tall={tall} />
+          </Shelter>
+        )}
       </div>
     </div>
   );

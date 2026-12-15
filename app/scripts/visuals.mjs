@@ -32,7 +32,7 @@ const turns = [
   },
   {
     starts: "Now closures",
-    tutor: reply("A closure carries the environment it was made in. Here is a program where that decides the answer.", "evaluate", "Under dynamic scope, step 6 would extend $\\rho_3$ instead, and the answer would be $15$."),
+    tutor: reply("A closure carries the environment it was made in. Here is a program where that decides the answer.", "evaluate", "Under dynamic scope, the call would extend $\\rho_3$ instead, and the answer would be $15$."),
   },
 ].map((each) => ({ ...each, turn: talk("week6-intervals.3") }));
 for (const each of turns) delete each.turn.reply.task;

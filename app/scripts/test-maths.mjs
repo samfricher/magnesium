@@ -4,6 +4,15 @@ const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbol
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
+const { closeScripts } = await import("../src/spacing.ts");
+
+for (const [given, wanted] of [
+  ["<math><msub><mo>≤</mo><mi>p</mi></msub></math>", '<math><msub><mo lspace="0em" rspace="0em">≤</mo><mi>p</mi></msub></math>'],
+  ["<math><mrow><mi>A</mi><msubsup><mo>≤</mo><mi>m</mi><mi>p</mi></msubsup><mi>B</mi></mrow></math>", '<math><mrow><mi>A</mi><msubsup><mo lspace="0.2778em" rspace="0em">≤</mo><mi>m</mi><mi>p</mi></msubsup><mspace width="0.2778em"></mspace><mi>B</mi></mrow></math>'],
+  ['<math><mrow><mi>a</mi><msup><mo stretchy="false">⇒</mo><mo>∗</mo></msup><mi>b</mi></mrow></math>', '<math><mrow><mi>a</mi><msup><mo stretchy="false" lspace="0.2778em" rspace="0em">⇒</mo><mo>∗</mo></msup><mspace width="0.2778em"></mspace><mi>b</mi></mrow></math>'],
+  ["<math><mi>a</mi><msub><mo>+</mo><msub><mo>→</mo><mi>n</mi></msub></msub><mi>b</mi></math>", '<math><mi>a</mi><msub><mo lspace="0.2222em" rspace="0em">+</mo><msub><mo lspace="0.2778em" rspace="0em">→</mo><mi>n</mi></msub><mspace width="0.2778em"></mspace></msub><mspace width="0.2222em"></mspace><mi>b</mi></math>'],
+  ['<math><msub><mo movablelimits="false">∑</mo><mi>i</mi></msub></math>', '<math><msub><mo movablelimits="false">∑</mo><mi>i</mi></msub></math>'],
+]) assert.equal(closeScripts(given), wanted);
 
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 assert.equal(answers.length, 8);

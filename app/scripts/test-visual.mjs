@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const { wholeTex } = await import("../src/visual/tex.ts");
-const { placeTags, ticksOf } = await import("../src/visual/shape.ts");
+const { placeTags, readDrawing, ticksOf } = await import("../src/visual/shape.ts");
 const kit = readFileSync(new URL("../src/visual/kit.js", import.meta.url), "utf8");
 
 export function open(block) {
@@ -53,6 +53,9 @@ assert.notEqual(power({ n: 4, values: { again: 1 } }).pieces[1].text, first.piec
 const wide = power({ n: 5, values: { n: 60 } }).pieces[0].y[1];
 assert.ok(wide > first.pieces[0].y[1] * 2);
 assert.equal(power({ n: 6, values: { n: 9 } }).pieces[0].y[1], wide);
+
+const long = open("visual({ draw: () => plot({ x: [0, 1] }, path(Array.from({ length: 200000 }, (_, n) => [n / 200000, 1]))) })")({ n: 1 });
+assert.throws(() => readDrawing(long), /too many marks/);
 
 const walk = open(`const trace = ["a", "b", "c"]; visual({ steps: trace, draw: ({ step, steps }) => [trace[step], row(tree(["+", 1, ["*", 2, 3]]), [table({ x: 1 }), stack(["a"])]), graph({ nodes: ["q0", { id: "q1", accept: true }], edges: [["q0", "q1", "0"]] }), tape("0110", { head: step }), "<b>" + steps + "</b>"] })`);
 const at = walk({ n: 1, step: 9 });

@@ -116,6 +116,9 @@ const scrolling = async (label, by) => {
 };
 await scrolling("a first pass over the long lesson", 60);
 await scrolling("a second pass", 60);
+const nudged = await step(w, "a pass with one jump made on purpose", { op: "smooth", ms: 2000, scroll_by: 10, nudge: 30 });
+run.nudged = nudged.shifts;
+expect(nudged.shifts?.length === 1 && Math.abs(nudged.shifts[0].by + 30) < 2, `a jump made on purpose was not seen: ${JSON.stringify(nudged.shifts)}`);
 const passing = await state();
 run.running = { passing: passing.running };
 await step(w, "to the top", { op: "scroll", to: "top" });

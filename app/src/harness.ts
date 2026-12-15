@@ -862,6 +862,7 @@ async function run(op: Op): Promise<Result> {
           height: Math.round(box.height),
           wider: each.scrollWidth > each.clientWidth + 1,
           text: collapse(each.querySelector<HTMLElement>(".vis-body")?.innerText ?? ""),
+          words: collapse(each.innerText).slice(0, 300),
         };
       });
       const strays: string[] = [];
@@ -933,6 +934,7 @@ async function run(op: Op): Promise<Result> {
       const ms = Number(op.ms ?? 5000);
       const by = Number(op.scroll_by ?? 0);
       const every = Number(op.type_every ?? 0);
+      let nudge = Number(op.nudge ?? 0);
       const surface = document.querySelector<HTMLElement>(".session.in-front .surface");
       const line = composer();
       const started = performance.now();
@@ -983,6 +985,10 @@ async function run(op: Op): Promise<Result> {
             const before = surface.scrollTop;
             surface.scrollTop += by * direction;
             went += surface.scrollTop - before;
+            if (nudge !== 0 && now - started > ms / 2) {
+              surface.scrollTop += nudge;
+              nudge = 0;
+            }
             stirred.style.width = stirred.style.width === "1px" ? "2px" : "1px";
           }
           if (line && every > 0 && now >= nextType) {

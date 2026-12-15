@@ -1,7 +1,7 @@
 const trace = [];
 const envs = [];
 const frames = [];
-const show = (v) => (typeof v === "object" ? `⟨λ${v.param}, ρ${v.at}⟩` : String(v));
+const show = (v) => (typeof v === "object" ? `⟨λ${v.param}, ρ${"₀₁₂₃₄₅₆₇₈₉"[v.at]}⟩` : String(v));
 const extend = (parent, name, value) => {
   envs.push({ parent, name, value });
   return envs.length - 1;
@@ -39,7 +39,7 @@ const run = (e, env) => {
   }
   const f = run(e.fn, env);
   const inner = extend(f.at, f.param, run(e.arg, env));
-  frames.push(`back to ρ${env}`);
+  frames.push(`back to $\rho_${env}$`);
   note(e.line, e.src, `Call it. $\rho_${inner}$ extends $\rho_${f.at}$, where the function was **made**, not $\rho_${env}$, where it is called.`, inner);
   const value = run(f.body, inner);
   frames.pop();

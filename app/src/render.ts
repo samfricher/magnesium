@@ -3,6 +3,7 @@ import { marked } from "marked";
 import temml from "temml";
 
 import { casesOf, closeMath, formatBlocks, stepsOf, type FormatBlock } from "./formats";
+import { closeScripts } from "./spacing";
 import { sourceRef } from "./sources";
 
 type Math = { tex: string; display: boolean };
@@ -205,7 +206,7 @@ function renderMath({ tex: source, display }: Math): string {
   if (html === undefined) {
     let formula: string;
     try {
-      const drawn = temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false });
+      const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
       formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn.replace(/^<math><mrow><mo>/, '<math><mrow><mo lspace="0em">'))}</span>`;
     } catch {
       formula = `<span class="formula">${escape(source)}</span>`;

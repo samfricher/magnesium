@@ -273,8 +273,8 @@
     if (!y) {
       const all = drawn.flatMap((each) => (each.points ? each.points.flatMap((p) => [p[1], each.layer === "area" ? p[2] : null]) : [each.y])).filter(finite);
       const kinds = drawn.some((each) => each.layer === "bars" || each.layer === "area");
-      let low = all.length > 0 ? Math.min(...all) : 0;
-      let high = all.length > 0 ? Math.max(...all) : 1;
+      let low = all.length > 0 ? all.reduce((a, b) => Math.min(a, b)) : 0;
+      let high = all.length > 0 ? all.reduce((a, b) => Math.max(a, b)) : 1;
       if (kinds || (low >= 0 && low < (high - low) * 0.5)) low = Math.min(0, low);
       const key = `${at} ${x0} ${x1}`;
       const was = tallest.get(key);
