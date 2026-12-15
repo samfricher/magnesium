@@ -37,6 +37,8 @@ impl KnowledgeType {
 pub(crate) enum ItemKind {
     Section,
     Idea,
+    Form,
+    Bridge,
     Exercise,
     Question,
     Example,
@@ -50,6 +52,8 @@ impl ItemKind {
         match self {
             Self::Section => "section",
             Self::Idea => "idea",
+            Self::Form => "form",
+            Self::Bridge => "bridge",
             Self::Exercise => "exercise",
             Self::Question => "question",
             Self::Example => "example",
@@ -63,7 +67,6 @@ impl ItemKind {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CourseMapRequest {
-    #[schemars(description = "Operation to run.")]
     pub(crate) action: MapAction,
     #[serde(default)]
     #[schemars(description = "Study/<target> slug.")]
@@ -75,7 +78,6 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "inventory: list files under this folder.")]
     pub(crate) path_prefix: Option<String>,
     #[serde(default)]
-    #[schemars(description = "add_files: files to register.")]
     pub(crate) files: Vec<FileAdd>,
     #[serde(default)]
     #[schemars(description = "write: items to add or update (with id).")]
@@ -84,16 +86,15 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "write: item ids to delete.")]
     pub(crate) remove_items: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "write: {removed id: new id}.")]
+    #[schemars(
+        description = "write: {old id: item id}: the old id's answers then count for the item, even if it was never on the map."
+    )]
     pub(crate) move_items: std::collections::BTreeMap<String, String>,
     #[serde(default)]
-    #[schemars(description = "write: dependency links to add.")]
     pub(crate) links: Vec<LinkWrite>,
     #[serde(default)]
-    #[schemars(description = "write: dependency links to remove.")]
     pub(crate) unlink: Vec<LinkWrite>,
     #[serde(default)]
-    #[schemars(description = "write: target facts.")]
     pub(crate) facts: Option<TargetFacts>,
     #[serde(default)]
     #[schemars(description = "write: scope rows in instructor order.")]
@@ -102,13 +103,14 @@ pub(crate) struct CourseMapRequest {
     #[schemars(description = "write: ordered schedule (replaces existing).")]
     pub(crate) blocks: Option<Vec<BlockWrite>>,
     #[serde(default)]
-    #[schemars(description = "write: blocks finished.")]
+    #[schemars(
+        description = "write: blocks finished; tasks never answered move to the next open one."
+    )]
     pub(crate) blocks_done: Vec<BlockDone>,
     #[serde(default)]
     #[schemars(description = "write: carried ideas (replaces existing).")]
     pub(crate) carried: Option<Vec<CarryWrite>>,
     #[serde(default)]
-    #[schemars(description = "write: past-test question traces.")]
     pub(crate) traces: Vec<TraceWrite>,
     #[serde(default)]
     #[schemars(description = "read: file path or code.")]
@@ -135,7 +137,6 @@ pub(crate) struct CourseMapRequest {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlacementWrite {
-    #[schemars(description = "Earlier answer id.")]
     pub(crate) answer: String,
     #[serde(default)]
     #[schemars(description = "Item id, or null if unsorted.")]
@@ -162,9 +163,11 @@ pub(crate) struct ItemWrite {
     #[schemars(description = "File path or code.")]
     pub(crate) file: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Parent item id.")]
     pub(crate) parent: Option<String>,
     #[serde(default)]
+    #[schemars(
+        description = "form: one way an idea is asked (parent: the idea). bridge: ideas joined in one problem. section: a place in a file."
+    )]
     pub(crate) kind: Option<ItemKind>,
     #[serde(default)]
     #[schemars(description = "Item title in the material's words.")]
@@ -176,7 +179,7 @@ pub(crate) struct ItemWrite {
     #[schemars(description = "fact (recall), skill (method), or causal (mechanism/prediction).")]
     pub(crate) knowledge_type: Option<KnowledgeType>,
     #[serde(default)]
-    #[schemars(description = "One-line summary.")]
+    #[schemars(description = "What it is for, in a learner's search words.")]
     pub(crate) note: Option<String>,
     #[serde(default)]
     #[schemars(description = "Marks of a question (this instructor's tests only).")]
@@ -195,10 +198,10 @@ pub(crate) struct ItemWrite {
 pub(crate) struct LinkWrite {
     pub(crate) item: String,
     #[serde(default)]
-    #[schemars(description = "Prerequisite item ids this item uses.")]
+    #[schemars(description = "Item ids it needs; for a problem, the forms and bridges it asks.")]
     pub(crate) uses: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "Item ids easily mistaken for this one.")]
+    #[schemars(description = "Look-alike item ids that need a different method.")]
     pub(crate) confusable_with: Vec<String>,
 }
 
@@ -276,7 +279,6 @@ pub(crate) struct ScopeWrite {
 pub(crate) struct BlockWrite {
     pub(crate) title: String,
     #[serde(default)]
-    #[schemars(description = "Section item ids.")]
     pub(crate) sections: Vec<String>,
     #[serde(default)]
     #[schemars(description = "Ordered task item ids.")]
@@ -284,7 +286,9 @@ pub(crate) struct BlockWrite {
     #[serde(default)]
     pub(crate) minutes: Option<u32>,
     #[serde(default)]
-    #[schemars(description = "test, worked, question, teach, or paper.")]
+    #[schemars(
+        description = "worked (guided steps), test (a problem first), question, teach, or paper."
+    )]
     pub(crate) opens_with: Option<String>,
     #[serde(default)]
     pub(crate) note: Option<String>,
@@ -292,7 +296,6 @@ pub(crate) struct BlockWrite {
     #[schemars(description = "Completion date YYYY-MM-DD.")]
     pub(crate) done: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Minutes spent.")]
     pub(crate) spent: Option<u32>,
 }
 
@@ -320,10 +323,8 @@ pub(crate) struct CarryWrite {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TraceWrite {
-    #[schemars(description = "Past-test question item id.")]
     pub(crate) question: String,
     #[schemars(description = "Source item id.")]
     pub(crate) source: String,
-    #[schemars(description = "What changed from source.")]
     pub(crate) changed: String,
 }

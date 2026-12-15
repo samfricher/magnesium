@@ -8,6 +8,39 @@ use crate::workspace::Workspace;
 pub(crate) const STORE_FILE: &str = "map.sqlite";
 const STORE_VERSION: i64 = 1;
 
+const ITEM_COLUMNS: &str = r#"(
+    id TEXT PRIMARY KEY,
+    file TEXT REFERENCES files(code) ON DELETE CASCADE,
+    parent TEXT REFERENCES items(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('section', 'idea', 'form', 'bridge', 'exercise', 'question', 'example', 'reading', 'foundation', 'task')),
+    origin TEXT NOT NULL CHECK (origin IN ('extracted', 'read', 'outline', 'written', 'lesson')),
+    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    ref TEXT,
+    knowledge_type TEXT CHECK (knowledge_type IS NULL OR knowledge_type IN ('fact', 'skill', 'causal')),
+    note TEXT,
+    anchor_start INTEGER CHECK (anchor_start IS NULL OR anchor_start >= 1),
+    anchor_end INTEGER CHECK (anchor_end IS NULL OR anchor_end >= anchor_start),
+    position INTEGER NOT NULL,
+    content_sha256 TEXT,
+    added_ms INTEGER NOT NULL,
+    marks REAL CHECK (marks IS NULL OR marks >= 0)
+) STRICT;
+"#;
+
+const ITEM_INDEXES: &str = r#"
+CREATE INDEX IF NOT EXISTS items_by_file ON items(file, position);
+CREATE INDEX IF NOT EXISTS items_by_parent ON items(parent, position);
+"#;
+
+const ITEMS_COPIED: &str = r#"
+INSERT INTO items_rebuilt(id, file, parent, kind, origin, title, ref, knowledge_type, note,
+                          anchor_start, anchor_end, position, content_sha256, added_ms, marks)
+SELECT id, file, parent, kind, origin, title, ref, knowledge_type, note,
+       anchor_start, anchor_end, position, content_sha256, added_ms, marks FROM items;
+DROP TABLE items;
+ALTER TABLE items_rebuilt RENAME TO items;
+"#;
+
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -22,25 +55,6 @@ CREATE TABLE IF NOT EXISTS files(
     readable INTEGER NOT NULL CHECK (readable IN (0, 1)),
     added_ms INTEGER NOT NULL
 ) STRICT;
-CREATE TABLE IF NOT EXISTS items(
-    id TEXT PRIMARY KEY,
-    file TEXT REFERENCES files(code) ON DELETE CASCADE,
-    parent TEXT REFERENCES items(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('section', 'idea', 'exercise', 'question', 'example', 'reading', 'foundation', 'task')),
-    origin TEXT NOT NULL CHECK (origin IN ('extracted', 'read', 'outline', 'written', 'lesson')),
-    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
-    ref TEXT,
-    knowledge_type TEXT CHECK (knowledge_type IS NULL OR knowledge_type IN ('fact', 'skill', 'causal')),
-    note TEXT,
-    anchor_start INTEGER CHECK (anchor_start IS NULL OR anchor_start >= 1),
-    anchor_end INTEGER CHECK (anchor_end IS NULL OR anchor_end >= anchor_start),
-    position INTEGER NOT NULL,
-    content_sha256 TEXT,
-    added_ms INTEGER NOT NULL,
-    marks REAL CHECK (marks IS NULL OR marks >= 0)
-) STRICT;
-CREATE INDEX IF NOT EXISTS items_by_file ON items(file, position);
-CREATE INDEX IF NOT EXISTS items_by_parent ON items(parent, position);
 CREATE TABLE IF NOT EXISTS uses(
     item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     uses TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
@@ -130,6 +144,22 @@ CREATE TABLE IF NOT EXISTS schedules(
     written_ms INTEGER NOT NULL,
     replan_asked_ms INTEGER
 ) STRICT;
+CREATE TABLE IF NOT EXISTS rolled(
+    target TEXT NOT NULL REFERENCES targets(slug) ON DELETE CASCADE,
+    task TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    from_block TEXT NOT NULL,
+    closed TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    PRIMARY KEY(target, task)
+) STRICT;
+CREATE TABLE IF NOT EXISTS left_out(
+    target TEXT NOT NULL REFERENCES targets(slug) ON DELETE CASCADE,
+    item TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    what TEXT NOT NULL CHECK (what IN ('task', 'form', 'section')),
+    from_block TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    PRIMARY KEY(target, item)
+) STRICT;
 CREATE TABLE IF NOT EXISTS earlier_placements(
     placement_no INTEGER PRIMARY KEY,
     answer TEXT NOT NULL CHECK (length(trim(answer)) > 0),
@@ -196,6 +226,35 @@ fn create_private(path: &Path) -> Result<(), String> {
     }
 }
 
+fn admits_forms(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT instr(sql, '''bridge''') > 0 FROM sqlite_master WHERE type = 'table' AND name = 'items'",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(error)
+}
+
+fn admit_forms(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch("PRAGMA foreign_keys=OFF;")
+        .map_err(error)?;
+    let rebuilt = (|| {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate).map_err(error)?;
+        if admits_forms(&tx)? {
+            return Ok(());
+        }
+        tx.execute_batch(&format!("CREATE TABLE items_rebuilt{ITEM_COLUMNS}"))
+            .map_err(error)?;
+        tx.execute_batch(ITEMS_COPIED).map_err(error)?;
+        tx.execute_batch(ITEM_INDEXES).map_err(error)?;
+        super::headings::become_items(&tx, None, None)?;
+        tx.commit().map_err(error)
+    })();
+    conn.execute_batch("PRAGMA foreign_keys=ON;")
+        .map_err(error)?;
+    rebuilt
+}
+
 impl MapStore {
     pub(crate) fn open(workspace: &Workspace) -> Result<Self, String> {
         let path = store_path(workspace);
@@ -229,6 +288,9 @@ impl MapStore {
         conn.execute_batch("PRAGMA foreign_keys=ON;")
             .map_err(error)?;
         crate::workspace::apply_sync_policy(&conn).map_err(error)?;
+        conn.execute_batch(&format!("CREATE TABLE IF NOT EXISTS items{ITEM_COLUMNS}"))
+            .map_err(error)?;
+        conn.execute_batch(ITEM_INDEXES).map_err(error)?;
         conn.execute_batch(SCHEMA).map_err(error)?;
         conn.execute_batch(super::history::SCHEMA).map_err(error)?;
         for (column, definition) in [
@@ -263,6 +325,9 @@ impl MapStore {
             return Err(error(format!(
                 "store version {version} is not {STORE_VERSION}"
             )));
+        }
+        if !admits_forms(&conn)? {
+            admit_forms(&conn)?;
         }
         let unstamped: bool = conn
             .query_row(SCHEDULES_UNSTAMPED, [], |r| r.get(0))

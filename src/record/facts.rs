@@ -89,22 +89,30 @@ struct ItemRecord {
 
 fn item_record(conn: &Connection, item: &str) -> ItemRecord {
     let mut record = ItemRecord::default();
-    for (kind, test, mark, outcome, at) in rows(
+    let named = super::state::Moves::load(conn).from(item);
+    let named = serde_json::to_string(&named).unwrap_or_default();
+    let mut counted = None;
+    for (answer, kind, test, mark, outcome, at) in rows(
         conn,
-        "SELECT a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
+        "SELECT a.answer_no, a.kind, coalesce(a.test, ''), i.mark, i.outcome, a.at_ms
            FROM marks i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE i.item = ?1 ORDER BY a.answer_no",
-        [item],
+          WHERE i.item IN (SELECT value FROM json_each(?1))
+          ORDER BY a.answer_no, i.outcome = 'pass', i.outcome = 'practised'",
+        [&named],
         |r| {
             Ok((
-                r.get::<_, String>(0)?,
+                r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, String>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
             ))
         },
     ) {
+        if counted.replace(answer) == Some(answer) {
+            continue;
+        }
         if kind == "test" {
             record.tests.push((test, mark));
             continue;
@@ -120,8 +128,8 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
     record.note = conn
         .query_row(
             "SELECT n.text FROM notes n JOIN answers a ON a.answer_no = n.answer_no
-              WHERE n.item = ?1 ORDER BY a.answer_no DESC LIMIT 1",
-            [item],
+              WHERE n.item IN (SELECT value FROM json_each(?1)) ORDER BY a.answer_no DESC LIMIT 1",
+            [&named],
             |r| r.get(0),
         )
         .optional()
@@ -129,8 +137,9 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
         .flatten();
     record.choice = conn
         .query_row(
-            "SELECT choice, at_ms, holds, target IS NULL FROM choices WHERE item = ?1 ORDER BY choice_no DESC LIMIT 1",
-            [item],
+            "SELECT choice, at_ms, holds, target IS NULL FROM choices
+              WHERE item IN (SELECT value FROM json_each(?1)) ORDER BY choice_no DESC LIMIT 1",
+            [&named],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()

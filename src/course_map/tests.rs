@@ -49,11 +49,22 @@ fn write_at(
     now_ms: i64,
     value: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    write_knowing(store, folder, now_ms, &Default::default(), value)
+}
+
+fn write_knowing(
+    store: &mut MapStore,
+    folder: &Folder,
+    now_ms: i64,
+    marks: &crate::record::PlanEvidence,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     let index = folder.root.join(".magnesium/index/none.sqlite");
     let source = Source {
         root: &folder.root,
         index: &index,
         now_ms,
+        marks: marks.clone(),
     };
     let tx = store.write()?;
     let (report, revision) = apply(&tx, &source, &request(value))?;
@@ -238,22 +249,26 @@ fn an_item_is_asked_by_the_plan_only_through_a_task_or_a_carrier() {
         &mut store,
         &folder,
         json!({"action": "write", "target": "midterm-2",
-               "items": [{"kind": "task", "title": "Write a sampling loop", "ref": "d1"}],
-               "links": [{"item": "task.d1", "uses": ["lec08.6", "lec08.2"]}],
+               "items": [
+                   {"kind": "task", "title": "Write a sampling loop", "ref": "d1"},
+                   {"parent": "lec08.2", "kind": "idea", "title": "the recurrence", "ref": "step"},
+                   {"parent": "lec08.3", "kind": "idea", "title": "forced inputs", "ref": "force"},
+                   {"parent": "lec08.5", "kind": "idea", "title": "the forget gate", "ref": "gate"}],
+               "links": [{"item": "task.d1", "uses": ["lec08.6", "lec08.2.step"]}],
                "scope": [{"ref": "lec08", "state": "in"}],
                "blocks": [{"title": "Language models", "sections": ["lec08.1"], "tasks": ["task.d1"], "minutes": 30, "opens_with": "test"}],
-               "carried": [{"idea": "lec08.3", "by": "task.d1"}]}),
+               "carried": [{"idea": "lec08.3.force", "by": "task.d1"}]}),
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    let plan = super::facts::planned(&map, "midterm-2");
+    let plan = super::facts::planned(&map, "midterm-2", &Default::default());
     let unasked = map
         .in_scope("midterm-2")
         .items
         .into_iter()
-        .filter(|id| map.is_leaf(id) && !plan.asked(id))
+        .filter(|id| map.counted(id) && !plan.asked(id))
         .collect::<Vec<_>>();
-    assert_eq!(unasked, vec!["lec08.5"]);
+    assert_eq!(unasked, vec!["lec08.5.gate"]);
     let bad = write(
         &mut store,
         &folder,
@@ -319,6 +334,7 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
         json!({"action": "write", "target": "midterm-2",
                "facts": {"label": "Midterm 2", "at": "2026-11-20 16:00", "length_minutes": 50, "hours": 6, "hours_said": "six hours this week",
                          "sessions": ["If it is Monday to Friday at 08:00, then I work the next block at my desk.", "If I miss a morning, then I work it after dinner."]},
+               "items": [{"parent": "lec08.5", "kind": "idea", "title": "the forget gate", "ref": "gate"}],
                "scope": [{"ref": "lec08", "state": "in"}],
                "blocks": [{"title": "Language models", "sections": ["lec08.1"], "minutes": 30}]}),
     )
@@ -341,7 +357,10 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
         )
     );
     assert!(
-        page.contains("| `lec08.5` | LSTM Math | `lec08.4` LSTM | no task yet | never asked |")
+        page.contains(
+            "| `lec08.5.gate` | the forget gate | `lec08.4` LSTM | no task yet | never asked |"
+        ),
+        "{page}"
     );
 }
 
@@ -509,23 +528,46 @@ fn removing_an_item_takes_the_cut_rows_of_the_items_inside_it() {
 }
 
 #[test]
-fn a_task_inside_a_section_leaves_the_section_counted() {
+fn only_what_can_be_asked_is_counted_and_a_section_keeps_its_place_and_its_share() {
     let (mut store, folder) = course();
     write(
         &mut store,
         &folder,
         json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}],
-        "items": [{"parent": "lec08.6", "kind": "task", "title": "sample a sequence"}]}),
+        "items": [
+            {"parent": "lec08.6", "kind": "idea", "title": "sampling", "ref": "sample"},
+            {"parent": "lec08.6", "kind": "task", "title": "sample a sequence"},
+            {"parent": "lec08.6.sample", "kind": "exercise", "title": "sample by hand", "ref": "e1"}]}),
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    let leaves = map
+    let counted = map
         .in_scope("m")
         .items
         .into_iter()
-        .filter(|id| map.is_leaf(id))
+        .filter(|id| map.counted(id))
         .collect::<Vec<_>>();
-    assert_eq!(leaves, vec!["lec08.2", "lec08.3", "lec08.5", "lec08.6"]);
+    assert_eq!(
+        counted,
+        vec!["lec08.6.sample", "lec08.6.sample.e1"],
+        "an idea that holds an exercise is still asked itself"
+    );
+    let counts = super::target_counts(&map, &Evidence::default(), "m");
+    assert_eq!(counts["items"], 2, "{counts}");
+    assert_eq!(counts["never_asked"], 2, "{counts}");
+    assert_eq!(
+        shares(&store)
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect::<Vec<_>>(),
+        vec!["lec08.1", "lec08.4", "lec08.6"]
+    );
+    let page =
+        super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    assert!(
+        page.contains("| Coverage | 2 items in scope; 2 never asked;"),
+        "{page}"
+    );
 }
 
 #[test]
@@ -569,7 +611,7 @@ fn an_idea_counts_as_carried_only_when_its_carrier_is_in_the_schedule() {
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    assert!(!super::facts::planned(&map, "m").asked("lec08.2"));
+    assert!(!super::facts::planned(&map, "m", &Default::default()).asked("lec08.2"));
     write(
         &mut store,
         &folder,
@@ -577,7 +619,7 @@ fn an_idea_counts_as_carried_only_when_its_carrier_is_in_the_schedule() {
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    assert!(super::facts::planned(&map, "m").asked("lec08.2"));
+    assert!(super::facts::planned(&map, "m", &Default::default()).asked("lec08.2"));
 }
 
 #[test]
@@ -658,7 +700,10 @@ fn a_whole_file_cut_counts_as_cut() {
         &folder,
         json!({"action": "write", "target": "m", "scope": [
         {"ref": "Materials/week8-list.png", "state": "in"},
-        {"ref": "lec08", "state": "cut", "reason": "lecture 8, after this test"}]}),
+        {"ref": "lec08", "state": "cut", "reason": "lecture 8, after this test"}],
+        "items": [
+            {"parent": "lec08.2", "kind": "idea", "title": "the recurrence"},
+            {"parent": "lec08.5", "kind": "idea", "title": "the forget gate"}]}),
     )
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
@@ -666,9 +711,34 @@ fn a_whole_file_cut_counts_as_cut() {
         .in_scope("m")
         .cut
         .into_iter()
-        .filter(|id| map.is_leaf(id))
+        .filter(|id| map.counted(id))
         .count();
-    assert_eq!(cut, 4);
+    assert_eq!(cut, 2);
+}
+
+#[test]
+fn cuts_made_for_one_reason_are_read_as_one_row() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+        {"ref": "Materials/week8-list.png", "state": "in"},
+        {"ref": "lec08.2", "state": "cut", "reason": "after this test"},
+        {"ref": "lec08.5", "state": "cut", "reason": "after this test"},
+        {"ref": "lec08.6", "state": "cut", "reason": "the learner set it aside", "confirmed": true}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let scoped = map.in_scope("m");
+    assert_eq!(
+        json!(super::cuts_by_reason(&scoped)),
+        json!([
+            {"reason": "after this test", "agreed": false, "cuts": 2, "refs": ["lec08.2", "lec08.5"]},
+            {"reason": "the learner set it aside", "agreed": true, "cuts": 1, "refs": ["lec08.6"]}
+        ])
+    );
+    assert_eq!(super::every_cut(&map, &scoped).len(), 3);
 }
 
 #[test]
@@ -993,6 +1063,7 @@ fn hours_with_no_words_from_the_learner_are_refused() {
         root: std::path::Path::new("/nowhere"),
         index: std::path::Path::new("/nowhere/index.sqlite"),
         now_ms: 0,
+        marks: Default::default(),
     };
     let request: CourseMapRequest = serde_json::from_value(json!({
         "action": "write", "target": "m",
@@ -1087,6 +1158,26 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
     assert!(
         read.get("beside_scope").is_none() && read.get("cut_unread").is_none(),
         "{read}"
+    );
+
+    for name in ["drills.md", "drills-key.md", "notes.md"] {
+        std::fs::write(
+            folder.root.join("Study/m").join(name),
+            "# Drills\n\n## Drill 1\n\nTake one step by hand.\n",
+        )
+        .unwrap();
+    }
+    crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
+        .unwrap();
+    map(
+        json!({"action": "write", "target": "m", "files": [{"path": "Study/m/drills.md"}],
+        "scope": [{"ref": "Study/m/drills.md", "state": "in"}]}),
+    );
+    assert!(folder.root.join("Study/m/plan.md").is_file());
+    assert_eq!(
+        beside(),
+        vec!["Study/m/notes.md"],
+        "the plan's own pages and its key are never files left out of the scope"
     );
 }
 
@@ -1246,7 +1337,7 @@ fn a_listed_exercise_no_block_sets_is_in_reserve_once_it_uses_an_idea_in_scope()
         "carried": [{"idea": "week8-list.3", "by": "task.d1"}]}))
     .unwrap();
     let map = Map::load(&store.conn).unwrap();
-    let listed = super::facts::listed(&map, "m");
+    let listed = super::facts::listed(&map, "m", &Default::default());
     assert_eq!(
         (listed.in_scope, listed.set, listed.carried),
         (5, 1, 1),
@@ -1260,13 +1351,13 @@ fn a_listed_exercise_no_block_sets_is_in_reserve_once_it_uses_an_idea_in_scope()
     );
     let counts = super::target_counts(&map, &Evidence::default(), "m");
     assert_eq!(
-        counts["asked_by_no_planned_task"], 3,
-        "the two unlinked exercises and the one heading no task asks: {counts}"
+        counts["asked_by_no_planned_task"], 2,
+        "the two unlinked exercises: {counts}"
     );
     let page =
         super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
     assert!(
-        page.contains("in reserve: other tasks ask what it uses"),
+        page.contains("in reserve: a spare problem for what it uses"),
         "{page}"
     );
 }
@@ -1460,44 +1551,6 @@ fn a_task_a_new_schedule_keeps_keeps_the_time_it_was_first_planned() {
         (map.planned["m"]["task.d1"], map.planned["m"]["task.d2"]),
         (900, 100),
         "a task that left the schedule and came back is planned afresh"
-    );
-}
-
-#[test]
-fn a_block_is_named_when_its_first_task_has_less_reach_than_another_and_a_paper_is_left_alone() {
-    let (mut store, folder) = course();
-    let mut request = drills();
-    request["action"] = json!("write");
-    request["target"] = json!("m");
-    request["blocks"] = json!([
-        {"title": "Bottom up", "tasks": ["task.d2", "task.d3", "task.d1"], "minutes": 30},
-        {"title": "From the top", "tasks": ["task.d1", "task.d2"], "minutes": 30},
-        {"title": "A tie", "tasks": ["task.d2", "task.d3"], "minutes": 30},
-        {"title": "Timed paper", "tasks": ["task.d4", "task.d1"], "minutes": 50, "opens_with": "paper"}]);
-    write(&mut store, &folder, request).unwrap();
-    let map = Map::load(&store.conn).unwrap();
-    let named = super::facts::first_task_not_top(&map, "m");
-    assert_eq!(named.len(), 1);
-    assert_eq!(
-        (
-            named[0].n,
-            named[0].first.as_str(),
-            named[0].first_uses,
-            named[0].top.as_str(),
-            named[0].top_uses
-        ),
-        (1, "task.d2", 1, "task.d1", 3)
-    );
-    write(
-        &mut store,
-        &folder,
-        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20", "spent": 30}]}),
-    )
-    .unwrap();
-    let map = Map::load(&store.conn).unwrap();
-    assert!(
-        super::facts::first_task_not_top(&map, "m").is_empty(),
-        "a block already done is not judged"
     );
 }
 
@@ -2082,4 +2135,698 @@ fn a_search_of_the_map_gives_nothing_from_a_file_that_is_no_longer_open_to_searc
     }
     assert!(!super::find::kept_private(Some("unsupported")));
     assert!(!super::find::kept_private(None));
+}
+
+#[test]
+fn a_heading_that_names_an_exercise_is_told_from_one_that_names_a_place() {
+    use super::headings::names;
+    for (title, kind, number) in [
+        ("Exercise 4", "exercise", Some("4")),
+        ("Exercise 2.31: the taller urn", "exercise", Some("2.31")),
+        ("Exercise 4b", "exercise", Some("4b")),
+        ("2.3 Problem 7", "exercise", Some("7")),
+        ("Problem 3 (10 points)", "exercise", Some("3")),
+        ("Practice Problem A", "exercise", Some("a")),
+        ("Ex. 5", "exercise", Some("5")),
+        ("**Question 2**", "question", Some("2")),
+        ("Q1. [5 pts]", "question", Some("1")),
+        ("Q3: Sorting a list [4]", "question", Some("3")),
+        ("Question II", "question", Some("ii")),
+        ("Question 2: Short answers", "question", Some("2")),
+        ("Example 1", "example", Some("1")),
+        ("Example: counting paths", "example", None),
+        ("Example 2 — a proof by contradiction", "example", Some("2")),
+        ("Worked example: two stacks", "example", None),
+    ] {
+        let named = names(title).unwrap_or_else(|| panic!("{title} names nothing"));
+        assert_eq!(
+            (named.kind, named.number.as_deref()),
+            (kind, number),
+            "{title}"
+        );
+    }
+    for title in [
+        "Outline",
+        "Recap",
+        "Exercises",
+        "1.2 Exercises",
+        "Exercises 4 to 9",
+        "Example",
+        "Problem",
+        "Toy Problem",
+        "Problem statement",
+        "Problem: gradients vanish",
+        "Problem set 3",
+        "Example usage",
+        "Example-based learning",
+        "Question bank",
+        "Exercise 4 (cont.)",
+        "Exercise 4: solution",
+        "Solution to Exercise 4",
+        "Example 2 continued",
+        "Quality 3",
+    ] {
+        assert_eq!(names(title), None, "{title}");
+    }
+}
+
+#[test]
+fn a_heading_that_names_an_exercise_is_an_item_once_and_not_beside_one_read_by_hand() {
+    let (mut store, folder) = course();
+    {
+        let tx = store.write().unwrap();
+        tx.execute(
+            "INSERT INTO files(code, path, readable, added_ms) VALUES ('s', 'Materials/s.pdf', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let headings = [
+            section("Urns", 1, 2),
+            section("Urns > Exercise 2.31", 3, 3),
+            section("Urns > Example 1", 4, 4),
+            section("Urns > Outline", 5, 5),
+            section("Cards", 6, 7),
+            section("Cards > Exercise 2.31", 8, 8),
+            section("Cards > Example 1", 9, 9),
+        ];
+        insert_sections(&tx, "s", None, &headings, 1).unwrap();
+        tx.commit().unwrap();
+    }
+    let kinds = |store: &MapStore| {
+        Map::load(&store.conn)
+            .unwrap()
+            .items
+            .iter()
+            .filter(|i| i.file.as_deref() == Some("s"))
+            .map(|i| (i.id.clone(), i.kind.clone()))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        ("s.1", "section"),
+        ("s.2", "exercise"),
+        ("s.3", "example"),
+        ("s.4", "section"),
+        ("s.5", "section"),
+        ("s.6", "section"),
+        ("s.7", "example"),
+    ]
+    .map(|(id, kind)| (id.to_owned(), kind.to_owned()));
+    assert_eq!(
+        kinds(&store),
+        expected,
+        "a number used once in the whole file is one exercise; a plain number starts again in each part"
+    );
+    write(&mut store, &folder, json!({"action": "write", "items": [
+        {"file": "Materials/week8-list.png", "kind": "exercise", "title": "the taller urn", "ref": "2.31"}]}))
+    .unwrap();
+    let tx = store.write().unwrap();
+    insert_sections(
+        &tx,
+        "week8-list",
+        None,
+        &[
+            section("Exercise 2.31", 1, 1),
+            section("Exercise 2.32", 2, 2),
+        ],
+        1,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.kind("week8-list.1"), "section");
+    assert_eq!(map.kind("week8-list.2"), "exercise");
+}
+
+const ITEMS_BEFORE_FORMS: &str = r#"
+PRAGMA foreign_keys=OFF;
+CREATE TABLE items_old(
+    id TEXT PRIMARY KEY,
+    file TEXT REFERENCES files(code) ON DELETE CASCADE,
+    parent TEXT REFERENCES items(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('section', 'idea', 'exercise', 'question', 'example', 'reading', 'foundation', 'task')),
+    origin TEXT NOT NULL CHECK (origin IN ('extracted', 'read', 'outline', 'written', 'lesson')),
+    title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+    ref TEXT,
+    knowledge_type TEXT,
+    note TEXT,
+    anchor_start INTEGER,
+    anchor_end INTEGER,
+    position INTEGER NOT NULL,
+    content_sha256 TEXT,
+    added_ms INTEGER NOT NULL,
+    marks REAL
+) STRICT;
+INSERT INTO items_old SELECT id, file, parent, CASE WHEN origin = 'extracted' THEN 'section' ELSE kind END,
+    origin, title, ref, knowledge_type, note, anchor_start, anchor_end, position, content_sha256, added_ms, marks FROM items;
+DROP TABLE items;
+ALTER TABLE items_old RENAME TO items;
+DROP TABLE rolled;
+DROP TABLE left_out;
+"#;
+
+#[test]
+fn a_map_from_before_forms_opens_with_its_ids_and_links_and_its_exercise_headings_as_exercises() {
+    let folder = Folder::new(&["Materials/s.md"]);
+    std::fs::create_dir_all(folder.root.join(".magnesium")).unwrap();
+    let workspace = crate::workspace::Workspace::discover(&folder.root)
+        .unwrap()
+        .unwrap();
+    {
+        let mut store = MapStore::open(&workspace).unwrap();
+        let tx = store.write().unwrap();
+        tx.execute(
+            "INSERT INTO files(code, path, readable, added_ms) VALUES ('s', 'Materials/s.md', 1, 1)",
+            [],
+        )
+        .unwrap();
+        insert_sections(
+            &tx,
+            "s",
+            None,
+            &[
+                section("Urns > Exercise 2.31", 3, 3),
+                section("Urns > Exercise 2.32", 4, 4),
+                section("Cards", 5, 5),
+            ],
+            1,
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        write_at(
+            &mut store,
+            &folder,
+            7,
+            json!({"action": "write", "target": "m", "facts": {"label": "Midterm"},
+                "items": [{"parent": "s.1", "kind": "idea", "title": "drawing twice", "ref": "twice"},
+                          {"kind": "task", "title": "draw twice", "ref": "d1"}],
+                "links": [{"item": "s.2", "uses": ["s.1.twice"]}, {"item": "task.d1", "uses": ["s.1.twice"]}],
+                "scope": [{"ref": "s", "state": "in"}, {"ref": "s.4", "state": "cut", "reason": "cards are not on this test"}],
+                "blocks": [{"title": "Urns", "sections": ["s.1"], "tasks": ["task.d1"], "minutes": 30}]}),
+        )
+        .unwrap();
+        store.conn.execute_batch(ITEMS_BEFORE_FORMS).unwrap();
+        let refused = store.conn.execute(
+            "INSERT INTO items(id, kind, origin, title, position, added_ms) VALUES ('x', 'form', 'read', 'x', 1, 1)",
+            [],
+        );
+        assert!(refused.is_err(), "the old table knows no form");
+    }
+    let mut store = MapStore::open_existing(&workspace).unwrap().unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.items
+            .iter()
+            .map(|i| (i.id.as_str(), i.kind.as_str(), i.parent.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("s.1", "section", None),
+            ("s.2", "exercise", Some("s.1")),
+            ("s.3", "exercise", Some("s.1")),
+            ("s.1.twice", "idea", Some("s.1")),
+            ("s.4", "section", None),
+            ("task.d1", "task", None),
+        ]
+    );
+    assert_eq!(map.uses["s.2"], ["s.1.twice"]);
+    assert_eq!(map.planned["m"]["task.d1"], 7);
+    assert_eq!(map.blocks["m"][0].tasks, ["task.d1"]);
+    assert_eq!(map.in_scope("m").cut, ["s.4"]);
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [
+            {"parent": "s.1.twice", "kind": "form", "title": "the second draw is asked", "ref": "second"},
+            {"id": "s.3", "kind": "section"}]}),
+    )
+    .unwrap();
+    drop(store);
+    let store = MapStore::open_existing(&workspace).unwrap().unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.kind("s.1.twice.second"), "form");
+    assert_eq!(
+        map.kind("s.3"),
+        "section",
+        "a heading the planner put back as a place stays one"
+    );
+    store
+        .conn
+        .execute("DELETE FROM items WHERE id = 's.1'", [])
+        .unwrap();
+    assert!(
+        Map::load(&store.conn).unwrap().item("s.2").is_none(),
+        "the links between rows still hold after the table was made again"
+    );
+}
+
+fn ways() -> (MapStore, Folder) {
+    let (mut store, folder) = course();
+    write_at(
+        &mut store,
+        &folder,
+        100,
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm"},
+            "items": [
+                {"parent": "lec08.2", "kind": "idea", "title": "one recurrence step", "ref": "step"},
+                {"parent": "lec08.2.step", "kind": "form", "title": "the next state is asked", "ref": "state"},
+                {"parent": "lec08.2.step", "kind": "form", "title": "an input weight is asked", "ref": "weight"},
+                {"parent": "lec08.2.step", "kind": "form", "title": "two steps in a row", "ref": "two"},
+                {"parent": "lec08.5", "kind": "idea", "title": "the forget gate", "ref": "gate"},
+                {"kind": "bridge", "title": "a gate inside a recurrence step", "ref": "gated"},
+                {"kind": "task", "title": "find the next state", "ref": "d1"},
+                {"kind": "task", "title": "find the weight", "ref": "d2"},
+                {"kind": "task", "title": "a gated step", "ref": "d3"},
+                {"file": "Materials/week8-list.png", "kind": "exercise", "title": "a step by hand", "ref": "1"},
+                {"file": "Materials/week8-list.png", "kind": "exercise", "title": "a step with no form named", "ref": "2"}],
+            "links": [
+                {"item": "bridge.gated", "uses": ["lec08.2.step", "lec08.5.gate"]},
+                {"item": "task.d1", "uses": ["lec08.2.step.state"]},
+                {"item": "task.d2", "uses": ["lec08.2.step.weight"]},
+                {"item": "task.d3", "uses": ["bridge.gated"]},
+                {"item": "week8-list.1", "uses": ["lec08.2.step.state"]},
+                {"item": "week8-list.2", "uses": ["lec08.2.step"]}],
+            "scope": [{"ref": "lec08", "state": "in"}, {"ref": "week8-list", "state": "in"}]}),
+    )
+    .unwrap();
+    (store, folder)
+}
+
+fn plan_ways(store: &mut MapStore, folder: &Folder, blocks: serde_json::Value) {
+    write_at(
+        store,
+        folder,
+        100,
+        json!({"action": "write", "target": "m", "blocks": blocks}),
+    )
+    .unwrap();
+}
+
+fn knowing(marks: crate::record::PlanEvidence) -> Evidence {
+    Evidence {
+        marks,
+        ..Evidence::default()
+    }
+}
+
+#[test]
+fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task_asks_it() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d3"], "minutes": 20}]),
+    );
+    let map = Map::load(&store.conn).unwrap();
+    let none = knowing(marks(&[], &[]));
+    let read = super::forms_value(&map, &none, "m", true).unwrap();
+    assert_eq!((&read["forms"], &read["bridges"]), (&json!(3), &json!(1)));
+    assert_eq!(
+        read["no_task"],
+        json!([
+            "lec08.2.step.state",
+            "lec08.2.step.weight",
+            "lec08.2.step.two"
+        ])
+    );
+    assert_eq!(read["no_form_link"]["items"], json!(["week8-list.2"]));
+    assert_eq!(read["ideas_with_one_form"], json!([]));
+    let gate = read["ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|idea| idea["id"] == "lec08.5.gate")
+        .unwrap();
+    assert_eq!(
+        gate["asked_as"],
+        json!([{"id": "bridge.gated", "title": "a gate inside a recurrence step", "state": "in task.d3 (block 1)"}]),
+        "a bridge stands under each idea it joins"
+    );
+
+    let short = super::forms_value(&map, &none, "m", false).unwrap();
+    let rows = short["ideas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|idea| idea["asked_as"].as_array().unwrap());
+    for row in rows {
+        let waits = short["no_task"].as_array().unwrap().contains(&row["id"]);
+        assert_eq!(
+            row["title"].is_string(),
+            waits,
+            "the tutor's read names only the forms still without a task: {row}"
+        );
+    }
+
+    let through = knowing(marks(&[("lec08.2", true, 50)], &[("week8-list.1", 60)]));
+    let read = super::forms_value(&map, &through, "m", true).unwrap();
+    assert_eq!(read["tried"], 1, "{read}");
+    assert_eq!(
+        read["no_task"],
+        json!(["lec08.2.step.weight", "lec08.2.step.two"]),
+        "an answer to an exercise that uses a form tries the form, and nothing else"
+    );
+    let counts = super::target_counts(&map, &through, "m");
+    assert_eq!(
+        counts["items"], 7,
+        "three forms, the bridge, the gate and two exercises: {counts}"
+    );
+    assert_eq!(counts["asked_by_no_planned_task"], 2, "{counts}");
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [
+            {"id": "lec08.2.step", "knowledge_type": "skill"},
+            {"id": "lec08.2.step.two", "knowledge_type": "causal"}]}),
+    )
+    .unwrap();
+    let typed = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        ["lec08.2.step.weight", "lec08.2.step.two"].map(|id| typed.knowledge_type(id)),
+        [Some("skill"), Some("causal")],
+        "a form is the kind of knowledge its idea is unless it says otherwise"
+    );
+
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.2.step.two", "state": "cut", "reason": "two steps in a row, said to be off this test"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let read = super::forms_value(&map, &through, "m", true).unwrap();
+    assert_eq!(read["no_task"], json!(["lec08.2.step.weight"]));
+    assert_eq!(read["cut"], 1);
+
+    let target = map.target("m").unwrap();
+    let plan = super::render::plan_page(&map, &through, target, day());
+    for line in [
+        "Ways the ideas are asked: 3 forms and 1 bridge. Tried: 1. Cut: 1. Never tried and in no open block: 1.",
+        "| `lec08.2.step` | one recurrence step | `lec08.1` Language models | in 4 ways below |",
+        "| `lec08.2.step.state` | Form: the next state is asked | `lec08.1` Language models | tried | tried through `week8-list.1` |",
+        "| `lec08.2.step.weight` | Form: an input weight is asked | `lec08.1` Language models | no task yet | never asked |",
+        "| `bridge.gated` | Bridge: a gate inside a recurrence step |",
+    ] {
+        assert!(plan.contains(line), "{line}\n{plan}");
+    }
+    let page = super::render::map_page(&map, &through, target, day());
+    for line in [
+        "    - `lec08.2.step` one recurrence step (idea, skill)",
+        "      - `lec08.2.step.weight` an input weight is asked (form). never asked, no task",
+    ] {
+        assert!(page.contains(line), "{line}\n{page}");
+    }
+}
+
+#[test]
+fn a_bridge_is_in_scope_with_the_ideas_it_joins_and_has_their_larger_share() {
+    let (mut store, folder) = ways();
+    let map = Map::load(&store.conn).unwrap();
+    assert!(map.in_scope("m").items.contains(&"bridge.gated".to_owned()));
+    let shares = super::facts::shares(&map, "m");
+    let larger = shares["lec08.1"].max(shares["lec08.4"]);
+    assert_eq!(shares["bridge.gated"], larger);
+    assert_eq!(shares["week8-list.1"], shares["lec08.1"]);
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.4", "state": "cut", "reason": "the gates are not on this test"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert!(!map.in_scope("m").items.contains(&"bridge.gated".to_owned()));
+    let alone = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"file": "lec08", "kind": "form", "title": "a form of nothing"}]}),
+    );
+    assert!(
+        alone
+            .unwrap_err()
+            .contains("the idea it is one way of asking")
+    );
+}
+
+#[test]
+fn a_block_that_closes_with_a_task_never_answered_hands_it_to_the_next_open_block() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([
+            {"title": "Steps", "tasks": ["task.d1", "task.d2", "week8-list.1"], "minutes": 45},
+            {"title": "Gates", "tasks": ["task.d3"], "minutes": 20, "opens_with": "question"}]),
+    );
+    let known = marks(
+        &[("lec08.2.step.state", true, 200)],
+        &[("task.d1", 200), ("week8-list.1", 210)],
+    );
+    let close = |store: &mut MapStore, n: u32, known: &crate::record::PlanEvidence| {
+        write_knowing(
+            store,
+            &folder,
+            300,
+            known,
+            json!({"action": "write", "target": "m", "blocks_done": [{"n": n, "done": "2026-11-20", "spent": 30}]}),
+        )
+        .unwrap()
+    };
+    let first = close(&mut store, 1, &known);
+    assert_eq!(
+        first["rolled_forward"]["tasks"],
+        json!([{"task": "task.d2", "title": "find the weight", "from": "Steps", "to_block": 2, "to": "Gates"}])
+    );
+    let map = Map::load(&store.conn).unwrap();
+    let blocks = &map.blocks["m"];
+    assert_eq!(blocks[0].tasks, ["task.d1", "week8-list.1"]);
+    assert_eq!(blocks[1].tasks, ["task.d2", "task.d3"]);
+    assert_eq!((blocks[0].minutes, blocks[1].minutes), (Some(30), Some(35)));
+    assert_eq!(
+        map.planned["m"]["task.d2"], 100,
+        "it keeps the time it was planned"
+    );
+    let page = super::render::plan_page(
+        &map,
+        &knowing(known.clone()),
+        map.target("m").unwrap(),
+        day(),
+    );
+    assert!(
+        page.contains("`task.d2` find the weight. Uses `lec08.2.step.weight`. Moved here from \"Steps\", which closed on 2026-11-20 without it"),
+        "{page}"
+    );
+
+    let last = close(&mut store, 2, &known);
+    assert_eq!(last["rolled_forward"]["tasks"][0]["to_block"], 3, "{last}");
+    let map = Map::load(&store.conn).unwrap();
+    let added = &map.blocks["m"][2];
+    assert_eq!(added.title, "Not done yet: Gates");
+    assert_eq!(added.tasks, ["task.d2", "task.d3"]);
+    assert_eq!(added.minutes, Some(35));
+    assert_eq!(added.opens_with.as_deref(), Some("question"));
+    assert!(added.done.is_none());
+}
+
+#[test]
+fn a_task_cut_or_passed_on_evidence_stays_in_the_block_that_closed() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d1", "task.d2"], "minutes": 40}]),
+    );
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.2.step.weight", "state": "cut", "reason": "finding a weight is off this test"}]}),
+    )
+    .unwrap();
+    let closed = write_knowing(
+        &mut store,
+        &folder,
+        300,
+        &marks(&[("lec08.2.step.state", true, 200)], &[]),
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20"}]}),
+    )
+    .unwrap();
+    assert!(closed.get("rolled_forward").is_none(), "{closed}");
+    assert_eq!(Map::load(&store.conn).unwrap().blocks["m"].len(), 1);
+}
+
+#[test]
+fn what_a_new_schedule_leaves_out_is_named_until_it_is_placed_or_cut() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([
+            {"title": "Steps", "sections": ["lec08.1"], "tasks": ["task.d1", "task.d2"], "minutes": 40},
+            {"title": "Generation", "sections": ["lec08.6"], "minutes": 20},
+            {"title": "Gates", "tasks": ["task.d3"], "minutes": 20}]),
+    );
+    let known = marks(&[], &[("task.d1", 200)]);
+    let left = |store: &MapStore, known: &crate::record::PlanEvidence| {
+        let map = Map::load(&store.conn).unwrap();
+        super::left_out(&map, &knowing(known.clone()), "m", Vec::new())
+            .map(|value| {
+                value["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        format!(
+                            "{} {} {}",
+                            row["what"].as_str().unwrap(),
+                            row["id"].as_str().unwrap(),
+                            row["from"].as_str().unwrap()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(left(&store, &known), Vec::<String>::new());
+    let replan = |store: &mut MapStore, value: serde_json::Value| {
+        let mut request = json!({"action": "write", "target": "m"});
+        for (key, part) in value.as_object().unwrap() {
+            request[key] = part.clone();
+        }
+        write_knowing(store, &folder, 300, &known, request).unwrap()
+    };
+    replan(
+        &mut store,
+        json!({"blocks": [{"title": "Gates", "tasks": ["task.d3"], "minutes": 30}]}),
+    );
+    let missing = [
+        "task task.d2 Steps",
+        "form lec08.2.step.weight Steps",
+        "section lec08.1 Steps",
+        "section lec08.6 Generation",
+    ];
+    assert_eq!(left(&store, &known), missing);
+    replan(
+        &mut store,
+        json!({"blocks": [{"title": "Gates again", "tasks": ["task.d3"], "minutes": 30}]}),
+    );
+    assert_eq!(
+        left(&store, &known),
+        missing,
+        "a second schedule forgets nothing"
+    );
+
+    replan(
+        &mut store,
+        json!({"items": [{"kind": "task", "title": "another weight", "ref": "d4"}],
+               "links": [{"item": "task.d4", "uses": ["lec08.2.step.weight"]}],
+               "blocks": [{"title": "Gates", "tasks": ["task.d3", "task.d4"], "minutes": 30}]}),
+    );
+    assert_eq!(
+        left(&store, &known),
+        ["section lec08.6 Generation"],
+        "another task on the same form takes the place of the old one"
+    );
+    let page = super::render::plan_page(
+        &Map::load(&store.conn).unwrap(),
+        &knowing(known.clone()),
+        Map::load(&store.conn).unwrap().target("m").unwrap(),
+        day(),
+    );
+    assert!(
+        page.contains("- `lec08.6` Text generation (section, from \"Generation\")"),
+        "{page}"
+    );
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.6", "state": "cut", "reason": "text generation is not on this test"}]}),
+    )
+    .unwrap();
+    assert_eq!(left(&store, &known), Vec::<String>::new());
+}
+
+#[test]
+fn a_task_on_the_same_idea_does_not_stand_in_for_a_form_the_plan_dropped() {
+    let (mut store, folder) = course();
+    let mut request = drills();
+    request["action"] = json!("write");
+    request["target"] = json!("m");
+    request["blocks"] = json!([{"title": "Steps", "tasks": ["task.d2", "task.d1"], "minutes": 40}]);
+    write_at(&mut store, &folder, 100, request).unwrap();
+    write_at(
+        &mut store,
+        &folder,
+        200,
+        json!({"action": "write", "target": "m",
+               "blocks": [{"title": "Steps", "tasks": ["task.d1"], "minutes": 40}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let left = super::left_out(&map, &Evidence::default(), "m", Vec::new()).unwrap();
+    assert_eq!(left["items"][0]["id"], "task.d2", "{left}");
+}
+
+#[test]
+fn an_answer_to_a_part_of_a_question_answers_the_question() {
+    let (mut store, folder) = ways();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [
+            {"kind": "task", "title": "a longer step", "ref": "d2-long"},
+            {"kind": "task", "title": "a gated step, asked again", "ref": "d30"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    for (reference, answers) in [
+        ("task.d3.a", true),
+        ("task.d3a", true),
+        ("task.d3(ii)", true),
+        ("task.d3.2", true),
+        ("task.d3-redo", false),
+        ("task.d30", false),
+        ("task.d3-again", false),
+        ("task.d", false),
+    ] {
+        let known = marks(&[], &[(reference, 200)]);
+        assert_eq!(
+            super::facts::answered_at(&map, &known, "task.d3").is_some(),
+            answers,
+            "{reference}"
+        );
+    }
+    let known = marks(&[], &[("task.d2-long", 200)]);
+    assert_eq!(super::facts::answered_at(&map, &known, "task.d2"), None);
+}
+
+#[test]
+fn a_task_a_new_schedule_replaced_with_another_on_the_same_form_does_not_come_back() {
+    let (mut store, folder) = ways();
+    let closed = json!({"title": "Steps", "tasks": ["task.d1", "task.d2"], "minutes": 40, "done": "2026-11-20"});
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [{"kind": "task", "title": "another weight", "ref": "d4"}],
+               "links": [{"item": "task.d4", "uses": ["lec08.2.step.weight"]}]}),
+    )
+    .unwrap();
+    let mut replan = |next: &[&str]| {
+        write_knowing(
+            &mut store,
+            &folder,
+            300,
+            &marks(&[], &[("task.d1", 200)]),
+            json!({"action": "write", "target": "m",
+                   "blocks": [closed, {"title": "Gates", "tasks": next, "minutes": 20}]}),
+        )
+        .unwrap()
+    };
+    let replaced = replan(&["task.d3", "task.d4"]);
+    assert!(replaced.get("rolled_forward").is_none(), "{replaced}");
+    let dropped = replan(&["task.d3"]);
+    assert_eq!(
+        dropped["rolled_forward"]["tasks"][0]["task"], "task.d2",
+        "{dropped}"
+    );
 }

@@ -158,7 +158,10 @@ fn a_planning_run_is_asked_for_at_twice_a_blocks_minutes_and_once_a_sitting() {
         brief.contains("block 1 21 of 10; block 2 0 of 10"),
         "{brief}"
     );
-    assert!(brief.contains("Name every cut by its content"), "{brief}");
+    assert!(
+        brief.contains("Keep a task for every form not tried yet"),
+        "{brief}"
+    );
 
     facts.replan_asked_ms = Some(noon() + 20 * MINUTE);
     assert!(
