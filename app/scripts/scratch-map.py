@@ -204,7 +204,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         while True:
             listed = await call(client, "course_map", {"action": "inventory", "path_prefix": "Study/materials"})
             text = json.dumps(listed)
-            if all(f'"{p}"' in text for p in paths) and "10 of 10" in text or time.time() > deadline:
+            if all(f'"{p}"' in text for p in paths) and re.search(r"\b(\d+) of \1\b", text) or time.time() > deadline:
                 break
             await asyncio.sleep(0.5)
         await call(client, "course_map", {"action": "add_files", "files": [{"path": p} for p in paths]})
