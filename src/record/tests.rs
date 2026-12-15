@@ -2581,6 +2581,7 @@ fn the_result_carries_a_sentence_for_the_learner_only_when_the_source_alone_kept
     assert_eq!(sentence, None, "a pass needs no explanation");
     for (request, words) in [
         (source_said("y", Some("open")), None),
+        (source_said("met for the first time", None), None),
         (wrong("z"), None),
         (
             json!({"message": "answer", "answers": [{"items": [{"item": "w", "mark": "right"}], "help": "hint"}]}),

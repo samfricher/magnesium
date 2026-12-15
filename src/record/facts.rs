@@ -627,11 +627,12 @@ fn exam_wrapper(
 }
 
 fn tell_learner(committed: &Committed) -> Option<String> {
+    let paper = committed.answers.len() > 1;
     let only_the_source =
         |mut marks: Box<dyn Iterator<Item = (Mark, &super::turn::Outcome)> + '_>| {
             let mut found = false;
             marks.all(|(mark, outcome)| {
-                found |= outcome.if_from_memory;
+                found |= outcome.if_from_memory && (paper || !outcome.first_met);
                 mark == Mark::Right && outcome.outcome != "pass"
             }) && found
         };
