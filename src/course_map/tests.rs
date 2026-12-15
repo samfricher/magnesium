@@ -2191,6 +2191,156 @@ fn a_heading_that_names_an_exercise_is_told_from_one_that_names_a_place() {
 }
 
 #[test]
+fn a_heading_that_names_one_part_of_a_question_says_which() {
+    use super::headings::names;
+    for (title, number, part) in [
+        ("Q1 (a)", "1", Some("a")),
+        ("Question 1 (b) Find the mean", "1", Some("b")),
+        ("Question 1: (ii) the variance", "1", Some("ii")),
+        ("Exercise 4, part (c)", "4", Some("c")),
+        ("Exercise 4 Part B", "4", Some("b")),
+        ("Problem 3 d) the bound", "3", Some("d")),
+        ("Exercise 2.31 (a)(i)", "2.31", Some("a.i")),
+        ("Q2.b", "2", Some("b")),
+        ("Exercise 4b", "4b", None),
+        ("Problem 3 (10 points)", "3", None),
+        ("Problem 3 (a proof)", "3", None),
+        ("Question 2. A bag of sweets", "2", None),
+        ("Question 2: Partial derivatives", "2", None),
+        ("Question 5 (i.e. the mean)", "5", None),
+    ] {
+        let named = names(title).unwrap_or_else(|| panic!("{title} names nothing"));
+        assert_eq!(
+            (named.number.as_deref(), named.part.as_deref()),
+            (Some(number), part),
+            "{title}"
+        );
+    }
+    assert_eq!(names("Question 1 (a): solution"), None);
+    assert_eq!(names("Exercise 4 (b) (cont.)"), None);
+}
+
+fn kinds_after(headings: &[SectionFact], by_hand: serde_json::Value) -> Vec<(String, String)> {
+    let (mut store, folder) = course();
+    if by_hand != json!([]) {
+        write(
+            &mut store,
+            &folder,
+            json!({"action": "write", "items": by_hand}),
+        )
+        .unwrap();
+    }
+    let tx = store.write().unwrap();
+    tx.execute(
+        "INSERT OR IGNORE INTO files(code, path, readable, added_ms) VALUES ('week8-list', 'Materials/week8-list.png', 1, 1)",
+        [],
+    )
+    .unwrap();
+    insert_sections(&tx, "week8-list", None, headings, 1).unwrap();
+    tx.commit().unwrap();
+    Map::load(&store.conn)
+        .unwrap()
+        .items
+        .iter()
+        .filter(|i| i.file.as_deref() == Some("week8-list") && i.origin == "extracted")
+        .map(|i| (i.title.clone(), i.kind.clone()))
+        .collect()
+}
+
+fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(title, kind)| ((*title).to_owned(), (*kind).to_owned()))
+        .collect()
+}
+
+#[test]
+fn every_part_of_a_question_is_an_item_unless_the_whole_question_has_its_own_heading() {
+    assert_eq!(
+        kinds_after(
+            &[
+                section("Q1 (a)", 1, 1),
+                section("Q1 (b)", 2, 2),
+                section("Q2 (a)", 3, 3),
+                section("Q2", 4, 4),
+                section("Q1 (b)", 5, 5),
+                section("Q3", 6, 8),
+                section("Q3 > Q3 (a)", 7, 7),
+                section("Q3 > Q3 (b)", 8, 8),
+            ],
+            json!([])
+        ),
+        named(&[
+            ("Q1 (a)", "question"),
+            ("Q1 (b)", "question"),
+            ("Q2 (a)", "section"),
+            ("Q2", "question"),
+            ("Q1 (b)", "section"),
+            ("Q3", "question"),
+            ("Q3 (a)", "section"),
+            ("Q3 (b)", "section"),
+        ])
+    );
+}
+
+#[test]
+fn an_exercise_read_by_hand_stands_for_its_own_heading_and_no_other_of_that_number() {
+    let file = "Materials/week8-list.png";
+    let list = [
+        section("Urns", 1, 4),
+        section("Urns > Example 1", 2, 2),
+        section("Urns > Exercise 1", 3, 3),
+        section("Cards", 5, 8),
+        section("Cards > Exercise 1", 6, 6),
+        section("Question 2 (a)", 9, 9),
+        section("Question 2 (b)", 10, 10),
+    ];
+    let kinds = |example, urns, cards, part_a, part_b| {
+        named(&[
+            ("Urns", "section"),
+            ("Example 1", example),
+            ("Exercise 1", urns),
+            ("Cards", "section"),
+            ("Exercise 1", cards),
+            ("Question 2 (a)", part_a),
+            ("Question 2 (b)", part_b),
+        ])
+    };
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "exercise", "title": "the taller urn", "ref": "1", "anchor_start": 3}])
+        ),
+        kinds("example", "section", "exercise", "question", "question"),
+        "the exercise beside it in the file is its heading; the example and the other part's exercise are not"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "exercise", "title": "the taller urn", "ref": "1"},
+                   {"file": file, "kind": "exercise", "title": "Exercise 1: two cards"}])
+        ),
+        kinds("example", "section", "section", "question", "question"),
+        "two read by hand stand for two headings"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "question", "title": "Question 2"}])
+        ),
+        kinds("example", "exercise", "exercise", "section", "section"),
+        "a whole question stands for its parts when no heading names the whole"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "question", "title": "Question 2(b)"}])
+        ),
+        kinds("example", "exercise", "exercise", "question", "section")
+    );
+}
+
+#[test]
 fn a_heading_that_names_an_exercise_is_an_item_once_and_not_beside_one_read_by_hand() {
     let (mut store, folder) = course();
     {
