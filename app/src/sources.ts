@@ -1,6 +1,7 @@
 export type SourceRef = { path: string; page: number | null; find: string | null };
 
-const SHOWN = ["pdf", "txt", "md", "markdown", "tex", "csv", "json", "rst", "png", "jpg", "jpeg", "gif", "webp"];
+const CODE = "hs lhs elm ml mli rkt scm lisp clj ex exs erl scala lean v agda pl py r jl m java kt c h cc cpp hpp cs go rs swift js jsx ts tsx rb php sql s asm bib".split(" ");
+const SHOWN = ["pdf", "txt", "md", "markdown", "qmd", "rmd", "tex", "csv", "json", "rst", "png", "jpg", "jpeg", "gif", "webp", ...CODE];
 
 export function isLocalHref(href: string): boolean {
   if (href === "" || href.startsWith("#")) return false;

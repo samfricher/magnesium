@@ -33,6 +33,8 @@ assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=12"), { path: "Study/stat
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=12&q=standard+error+of+the+mean"), { path: "Study/stats/week4.pdf", page: 12, find: "standard error of the mean" });
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#q=standard%20error&page=3"), { path: "Study/stats/week4.pdf", page: 3, find: "standard error" });
 assert.deepEqual(sourceRef("Study/stats/week4.pdf#page=2&q="), { path: "Study/stats/week4.pdf", page: 2, find: null });
+assert.deepEqual(sourceRef("labs/State.hs#q=runState"), { path: "labs/State.hs", page: null, find: "runState" });
+assert.equal(sourceRef("labs/build.sh"), null);
 assert.equal(sourceRef("notes.md#q=" + "x".repeat(400))?.find?.length, 300);
 const inside = ["The covariance of X and Y, then the variance of X."];
 assert.deepEqual(citedIn(inside, "variance")?.first, { piece: 0, from: 36, to: 37 });

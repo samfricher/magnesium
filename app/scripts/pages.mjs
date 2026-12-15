@@ -390,23 +390,18 @@ async function answerPages() {
   await settle(a, 800);
   await step(a, "the week's notes", { op: "click", target: "Week 6 notes" });
   await settle(a, 1000);
-  await looked(a, "open", "a document opened while the page was the task");
-  await shoot(a, "answer-bare-document-opened", "Answer: a document picked while the page is the task opens, with the lesson");
-  await step(a, "focus before folding", { op: "focus", target: "composer", by: "drive" });
-  await turn(a, "⌘↑ with the notes open");
-  await looked(a, "folded", "⌘↑ with the notes open");
-  await shoot(a, "answer-bare-document", "Answer: the notes beside the task are closed, and say how to have them back");
-  const expand = await step(a, "expand the panel", { op: "click", target: "panel-expand", by: "drive" });
-  if (expand.ok) {
-    await settle(a, 800);
-    await shoot(a, "answer-bare-document-expanded", "Answer: notes that filled the session step aside for the task");
-    await step(a, "focus in the expanded state", { op: "focus", target: "composer", by: "drive" });
-    await turn(a, "⌘↑ with the notes expanded");
-    await settle(a, 600);
-    await shoot(a, "answer-bare-document-expanded-open", "Answer: ⌘↑ brings the expanded notes back");
-    await step(a, "the notes beside again", { op: "click", target: "panel-expand", by: "drive" });
-    await settle(a, 400);
-  }
+  await looked(a, "folded", "a document opened while the page was the task");
+  await shoot(a, "answer-bare-document-covered", "Answer: notes opened during a check are hidden beside the task, with Peek");
+  await step(a, "peek", { op: "click", target: "peek", by: "drive" });
+  await settle(a, 400);
+  await looked(a, "folded", "after the peek");
+  await shoot(a, "answer-bare-document-peeked", "Answer: after Peek, the notes beside the task alone");
+  await step(a, "expand the panel", { op: "click", target: "panel-expand", by: "drive" });
+  await settle(a, 800);
+  await shoot(a, "answer-bare-document-expanded", "Answer: the notes fill the session");
+  await step(a, "the notes beside again", { op: "click", target: "panel-expand", by: "drive" });
+  await settle(a, 400);
+  await looked(a, "folded", "the notes beside again");
   await closeDocument(a, "Week 6 notes");
   await step(a, "open the past paper", { op: "click", target: "open-document", by: "drive" });
   await settle(a, 800);

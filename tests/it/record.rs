@@ -1586,9 +1586,9 @@ fn in_the_window_an_answer_with_no_source_said_is_kept_as_unsaid_and_put_right_b
         );
         if line.is_empty() {
             assert_eq!(why, "nobody said whether it was from memory");
-            assert_eq!(
-                marked["tell_learner"],
-                "Right. It counts as a pass if you did it from memory."
+            assert!(
+                marked.get("tell_learner").is_none(),
+                "one answer on an idea first met in this lesson says nothing about passes: {marked}"
             );
             unsaid = marked["answer"].as_str().unwrap().to_owned();
         }
