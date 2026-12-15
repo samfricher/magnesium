@@ -739,6 +739,7 @@ fn main() {
             harness::harness_menu_replaced,
             harness::harness_menu_native,
             harness::harness_menu_click,
+            harness::harness_press,
             harness::harness_frame,
             camera::harness_camera,
         ])
