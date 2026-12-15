@@ -237,7 +237,9 @@ The window asks Claude Code for the list each time it opens, without starting a 
 
 ## Long lessons
 
-A long conversation can get compacted: Claude Code replaces its older part with a summary. The tutor's detailed instructions are lost with it. During a lesson, Magnesium then puts a short set of core teaching rules in front of the tutor itself: teach what is new before testing it, one idea and one question per reply, repair the wrong picture, move on to a different kind of question once a method holds, and check on a later day. Claude Code gets them before the next reply.
+In the study window, a session goes on in a clean conversation with Claude when you come back to it after more than an hour, or after you stopped for the day. You do nothing, and the page stays as it was: its messages, title, marks, model and permissions. The tutor is handed what your record holds: where the plan stands, the open task with its key and what was said since it was set, and any answer you sent that was never marked. It can search everything said before that. This keeps each reply quick and the tutor close to its instructions, however many days a session runs.
+
+Within one sitting, a long conversation can still get compacted: Claude Code replaces its older part with a summary. The tutor's detailed instructions are lost with it. During a lesson, Magnesium then puts a short set of core teaching rules in front of the tutor itself: teach what is new before testing it, one idea and one question per reply, repair the wrong picture, move on to a different kind of question once a method holds, and check on a later day. Claude Code gets them before the next reply.
 
 To turn this off for a study folder, run `magnesium core-rules off` there. The tutor is then asked to reload its instructions after a compaction instead, as before. `magnesium core-rules on` turns it back on.
 
