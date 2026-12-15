@@ -30,12 +30,13 @@ mod tests {
             "{core}"
         );
         for invariant in [
-            "unaided retrieval",
-            "empty praise",
             "worked example",
+            "One idea and one question a reply",
+            "Repair the picture",
+            "Move up, not sideways",
+            "unaided retrieval",
             "knowledge_type",
-            "plausible-wrong",
-            "Standalone tasks",
+            "empty praise",
         ] {
             assert!(core.contains(invariant), "{invariant}");
         }

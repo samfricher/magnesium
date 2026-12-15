@@ -263,7 +263,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) sat_on: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; needed to settle)."
+        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (its structure differs from what they have answered: another quantity unknown, another number of samples, one side or two, joined with another idea; new numbers or a new story alone are as_source; needed to settle)."
     )]
     pub(crate) posed: Option<Posed>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -325,7 +325,7 @@ pub(crate) struct TaskRecord {
     #[schemars(description = "Tested item ids.")]
     pub(crate) items: Vec<String>,
     #[schemars(
-        description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (different context/representation; required to settle)."
+        description = "step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (its structure differs from what they have answered: another quantity unknown, another number of samples, one side or two, joined with another idea; new numbers or a new story alone are as_source; required to settle)."
     )]
     pub(crate) posed: Posed,
     #[serde(default, skip_serializing_if = "Option::is_none")]
