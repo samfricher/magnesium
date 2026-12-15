@@ -315,6 +315,29 @@ fn the_prompt_notice_states_facts_only_in_a_turn_lesson() {
                 == "The reply that set the open task ended: \"Find the mean of 2, 4, 9.\""),
         "{picked}"
     );
+
+    let set_at = clock::study_days_ago(2);
+    let conn = record(&e);
+    conn.execute_batch("DROP TRIGGER turns_written_once")
+        .unwrap();
+    conn.execute(
+        "UPDATE turns SET at_ms = ?1, day = ?2",
+        rusqlite::params![set_at, clock::study_day_of(set_at).to_string()],
+    )
+    .unwrap();
+    prompt_in(&e, "later", "l1", "/magnesium:learn carry on");
+    let later = v2::tool(&e, "claude", "later", "turn", json!({"message": "talk"}));
+    let line = later["state"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .find(|line| line.starts_with("The reply that set the open task ended"))
+        .unwrap();
+    assert!(
+        line.contains("Ask its question again as it stands, with no recap"),
+        "a question left open on an earlier day is asked cold: {line}"
+    );
 }
 
 #[test]

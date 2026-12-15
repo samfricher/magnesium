@@ -70,7 +70,7 @@ fn claude_stop(e: &TestEnvironment, thread: &str, prompt_id: &str, reply: &str) 
 const CORE_HEADING: &str = "## How to teach, and why";
 const REMINDER: &str = "Teaching reply: one idea, under 200 words, end with one task.";
 const WHEN_CONFUSED: &str =
-    "If the learner is confused, ask one question to find out why before explaining.";
+    "If the learner is confused, step back to what they had right and go smaller.";
 
 #[test]
 fn claude_lesson_turns_carry_the_teaching_reminder_and_name_what_the_last_reply_missed() {
@@ -369,12 +369,13 @@ fn every_lesson_stage_serves_the_core_rules() {
     v2::init(&e);
     let core = served_core(&e);
     for rule in [
+        "one small worked case",
+        "One idea and one question a reply",
+        "Repair the picture",
+        "Move up, not sideways",
         "unaided retrieval",
-        "empty praise",
-        "worked example",
         "knowledge_type",
-        "plausible-wrong",
-        "Standalone tasks",
+        "empty praise",
     ] {
         assert!(core.contains(rule), "{rule}");
     }
@@ -436,7 +437,7 @@ fn one_command_turns_the_core_rules_off_for_a_study_folder() {
         claude.contains("After a new conversation or compaction, Read .magnesium/INSTRUCTIONS.md"),
         "{claude}"
     );
-    assert!(served_core(&e).contains("worked example"));
+    assert!(served_core(&e).contains("unaided retrieval"));
 
     assert!(switch("on").starts_with("Core rules on"));
     let claude = v2::context(&compaction(&e, "claude-lesson"));
@@ -484,9 +485,9 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
         .find(|line| line.contains("`causal`"))
         .expect("the line on causal knowledge type");
     assert!(
-        causal.contains("prediction-error")
+        causal.contains("a prediction")
             && causal.contains("before explaining")
-            && causal.contains("self-explanation"),
+            && causal.contains("their own account of the gap"),
         "{causal}"
     );
     let window = include_str!("../../src/workspace/learning/notes/window.md");
@@ -498,21 +499,28 @@ fn the_guidance_puts_a_prediction_before_the_explanation_that_would_answer_it() 
 }
 
 #[test]
-fn lesson_and_window_guidance_include_deterministic_compute_and_socratic_craft() {
+fn the_guidance_teaches_new_content_before_it_asks_for_a_whole_problem() {
     let lesson = include_str!("../../src/workspace/learning/lesson.md");
     for required in [
-        "`compute`",
-        "devil's advocate",
-        "counterexample",
-        "plausible-wrong",
-        "Skip empty praise",
-        "never credit unstated steps",
-        "hypercorrection",
-        "wrong-and-sure",
-        "discriminative contrast",
+        "teach it before you test it",
+        "Open on one small worked case, before any definition",
+        "the whole problem alone while it is fresh",
+        "Never repeat with new numbers what held",
+        "set the next question, never a menu",
+        "not its answer",
+        "wrong-and-sure misses first",
         "give all of it in that reply",
+        "no credit for unstated steps",
+        "`compute`",
     ] {
         assert!(lesson.contains(required), "lesson.md missing: {required}");
+    }
+    for gone in [
+        "When prerequisites are passed or unrecorded",
+        "metacognitive calibration table",
+        "minutes spent",
+    ] {
+        assert!(!lesson.contains(gone), "lesson.md still says: {gone}");
     }
     let window = include_str!("../../src/workspace/learning/notes/window.md");
     assert!(

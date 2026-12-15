@@ -245,7 +245,7 @@ fn state_of(
     if !checks_only {
         lines.extend(adapt::sitting_lines(workspace, conn, target));
     }
-    lines.extend(open_task_words(workspace, conn, Some(thread)));
+    lines.extend(open_task_words(workspace, conn, Some(thread), now_ms));
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -298,28 +298,36 @@ fn open_task_words(
     workspace: &Workspace,
     conn: &rusqlite::Connection,
     thread: Option<&str>,
+    now_ms: i64,
 ) -> Option<String> {
-    let event: String = conn
+    let (event, set_at): (Option<String>, i64) = conn
         .query_row(
-            "SELECT t.reply_event FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+            "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
               WHERE k.closed_turn IS NULL
                 AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
               ORDER BY k.task_no DESC LIMIT 1",
             [thread],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
-        .flatten()
         .flatten()?;
-    let text = search::event_text(workspace, &event)?;
+    let text = search::event_text(workspace, &event?)?;
     let chars: Vec<char> = text.trim().chars().collect();
     let kept: String = chars[chars.len().saturating_sub(TASK_WORDS)..]
         .iter()
         .collect();
     let cut = if chars.len() > TASK_WORDS { "…" } else { "" };
+    let again = if crate::sittings::local_day(set_at) < crate::sittings::local_day(now_ms) {
+        format!(
+            " It was set {}. Ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
+            facts::when(set_at, now_ms)
+        )
+    } else {
+        String::new()
+    };
     Some(format!(
-        "The reply that set the open task ended: \"{cut}{kept}\""
+        "The reply that set the open task ended: \"{cut}{kept}\"{again}"
     ))
 }
 

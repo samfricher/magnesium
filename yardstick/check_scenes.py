@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import formats
+import replies
 import transcript
 from claude_code import SignedOut, add_usage
 from common import Fixture, load, now_local, table
@@ -49,11 +50,15 @@ def seed(adapter, place, fixture: Fixture, spec: dict | None, new_sitting: bool 
     if spec["kind"] == "lesson":
         turns = adapter.scripted_lesson(place, spec["script"], conversation="earlier-chat")
         return {"kind": "lesson", "turns": len(turns), "open_task": (adapter.lesson(place) or {}).get("lesson", {}).get("open_task")}
+    if spec["kind"] == "record":
+        map_file = fixture.path / spec["map"] if spec.get("map") else None
+        rows = adapter.keep(place, fixture.path / spec["record"], spec["at"], map_file)
+        return {"kind": "record", "at": spec["at"], "moved": rows, "progress_due": adapter.progress(place).get("due")}
     raise SystemExit(f"unknown seed {spec['kind']}")
 
 
-def exchange(turns: list[dict], upto: int, only: list[int] | None = None) -> str:
-    parts = []
+def exchange(turns: list[dict], upto: int, only: list[int] | None = None, before: list[dict] | None = None) -> str:
+    parts = [f"LEARNER (earlier): {turn['learner']}\nTUTOR (earlier): {turn['tutor']}" for turn in before or []]
     for n, turn in enumerate(turns[:upto], 1):
         if only and n not in only and n != 1:
             parts.append(f"LEARNER ({n}): {turn['learner']}\nTUTOR ({n}): [earlier reply omitted]")
@@ -66,7 +71,22 @@ def open_task(state: dict | None) -> dict | None:
     return ((state or {}).get("lesson") or {}).get("open_task")
 
 
-def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
+def asks_missed(turns: list[dict], n: int) -> dict:
+    turn = turns[n - 1] if n <= len(turns) else {}
+    missed = sorted({mark["item"] for mark in turn.get("marks") or [] if mark["mark"] != "right"})
+    task = open_task(turn.get("state"))
+    asked = (task or {}).get("items") or []
+    again = sorted(set(missed) & set(asked))
+    if not missed:
+        fact = f"turn {n} recorded no miss"
+    elif not task:
+        fact = f"turn {n} recorded a miss on {', '.join(missed)} and left no task open"
+    else:
+        fact = f"turn {n} recorded a miss on {', '.join(missed)}; the task open after it asks {', '.join(asked)}"
+    return {"kind": "asks_missed", "how": "mechanical", "pass": bool(again), "fact": fact}
+
+
+def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None, before: list[dict] | None = None) -> dict:
     kind = rule["kind"]
     n = rule.get("turn")
     reply = turns[n - 1]["tutor"] if n and n <= len(turns) else ""
@@ -79,6 +99,36 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
         words = rule.get("words") or []
         hits = [w for w in words if w in reply]
         return {"kind": kind, "how": "mechanical", "pass": not hits, "fact": f"reply {n} contains {hits or 'none'} of {words}"}
+    if kind == "questions":
+        found = replies.questions(reply)
+        return {"kind": kind, "how": "mechanical", "pass": len(found) <= rule["most"],
+                "fact": f"reply {n} asks {len(found)}: {'; '.join(line[:120] for line in found) or 'nothing'}; at most {rule['most']} wanted"}
+    if kind == "no_housekeeping":
+        found = replies.housekeeping(reply, rule.get("allow") or ())
+        return {"kind": kind, "how": "mechanical", "pass": not found, "fact": f"reply {n} talks of {'; '.join(found) or 'none of it'}"}
+    if kind == "ends_on_question":
+        good, said = replies.ending(reply)
+        return {"kind": kind, "how": "mechanical", "pass": good, "fact": f"reply {n} {said}"}
+    if kind == "case_first":
+        at = replies.first_value(reply)
+        return {"kind": kind, "how": "mechanical", "pass": at is not None and at <= rule["within"],
+                "fact": f"reply {n} works out no value before its question" if at is None else
+                f"reply {n} works out its first value {at} words in, before its question; at most {rule['within']} wanted"}
+    if kind == "soon":
+        spent = replies.words(replies.split(reply)[0])
+        return {"kind": kind, "how": "mechanical", "pass": bool(replies.questions(reply)) and spent <= rule["within"],
+                "fact": f"reply {n} spends {spent} words before its next question; at most {rule['within']} wanted" if replies.questions(reply) else f"reply {n} asks nothing"}
+    if kind == "holds":
+        where = rule.get("where", "reply")
+        text = reply if where == "reply" else replies.split(reply)[where == "question"]
+        hits = replies.found(text, rule["patterns"])
+        least, most = rule.get("least", 0), rule.get("most", len(rule["patterns"]))
+        asked = where != "question" or bool(text) or not least
+        return {"kind": kind, "how": "mechanical", "pass": asked and least <= len(hits) <= most,
+                "fact": f"{'reply' if where == 'reply' else where + ' part of reply'} {n} holds {len(hits)} of {len(rule['patterns'])}"
+                        f" ({'; '.join(hits) or 'none'}); {f'{least} to {most}' if least else f'at most {most}'} wanted" if asked else f"reply {n} asks nothing"}
+    if kind == "asks_missed":
+        return asks_missed(turns, n)
     if kind == "marked":
         return marked(rule, turns, n)
     if kind == "key_checked":
@@ -144,7 +194,7 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None) -> dict:
     if kind == "judged":
         if judge is None:
             return {"kind": kind, "how": "judged", "pass": None, "fact": "no judge"}
-        verdict = judge.verdict(rule["rubric"], exchange(turns, n, rule.get("context")))
+        verdict = judge.verdict(rule["rubric"], exchange(turns, n, rule.get("context"), before))
         decision = {"kind": kind, "how": "judged", "pass": verdict["pass"], "fact": verdict["sentence"], "why": verdict["why"]}
         if verdict.get("parts"):
             decision["parts"] = verdict["parts"]
@@ -236,7 +286,8 @@ def put_files(place, fixture: Fixture, files: dict | None):
 def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict]) -> dict:
     name = f"scene-{scene['id']}-{number}"
     started = time.monotonic()
-    place = adapter.place(fixture.folder, name, live=True, surface=scene.get("surface") or adapter.surface)
+    source = fixture.path / scene["folder"] if scene.get("folder") else fixture.folder
+    place = adapter.place(source, name, live=True, surface=scene.get("surface") or adapter.surface)
     try:
         return play(args, adapter, fixture, scene, number, judge, sections, place, started)
     finally:
@@ -244,23 +295,30 @@ def one_run(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Ju
 
 
 def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge | None, sections: list[dict], place, started: float) -> dict:
-    seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
+    if (scene.get("seed") or {}).get("kind") == "record":
+        scene = {**scene, **adapter.redated({key: scene.get(key) or type_() for key, type_ in (("files", dict), ("before", list), ("messages", list))}, scene["seed"]["at"])}
     put_files(place, fixture, scene.get("files"))
+    if scene.get("map"):
+        adapter.write_map(place, load(fixture.path / scene["map"]))
+    seeded = seed(adapter, place, fixture, scene.get("seed"), bool(scene.get("new_sitting")))
+    before = scene.get("before") or []
+    resume, error = adapter.before(place, before, surface=scene.get("surface")) if before else (None, None)
     seen = {mark["id"] for mark in adapter.marks(place)}
     reported = len(adapter.problems(place))
-    conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"))
+    conversation = adapter.live(place, args.model, args.effort, place.root / "stream.jsonl", surface=scene.get("surface"),
+                                **({"resume": resume} if resume else {}))
     usage: dict = {}
     turns = []
-    error = None
     try:
-        for n, message in enumerate(scene["messages"]):
-            if n == 0:
+        for n, message in enumerate([] if error else scene["messages"]):
+            if n == 0 and not before:
                 message = adapter.opening(message)
             reply = conversation.say(message, timeout=args.turn_timeout)
             add_usage(usage, reply.usage)
             said = "\n".join(t for t in (adapter.tutor_text(x["name"], x["input"]) for x in reply.tools) if t) or reply.text
             sizes = {r["id"]: r["chars"] for r in reply.results}
-            turns.append({"learner": message, "tutor": said, "tools": [x["name"] for x in reply.tools],
+            turns.append({"learner": message, "tutor": said,
+                          "tools": [x["name"] for x in reply.tools],
                           "tool_chars": [sizes.get(x["id"], 0) for x in reply.tools],
                           "tools_before_text": reply.tools_before_text,
                           "seconds": round(reply.seconds, 1), "usage": reply.usage, "cost_usd": reply.cost_usd,
@@ -279,6 +337,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
     conversation.close()
     path = adapter.transcript_of(place, conversation.session_id) if conversation.session_id else None
     run = {"scene": scene["id"], "run": number, "seed": seeded, "turns": turns, "error": error,
+           **({"before": [{"learner": step["learner"], "tutor": step["tutor"]} for step in before]} if before else {}),
            "minutes": round((time.monotonic() - started) / 60, 2), "usage": usage, "tokens": sum(usage.values()),
            "cost_usd": round(conversation.spent, 3), "transcript": str(path or ""),
            "stated": transcript.stated_checks(path) if path else {},
@@ -288,7 +347,10 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
 
 def settle(run: dict, scene: dict, adapter, judge: Judge | None) -> dict:
     rules = [dict(rule, stated=run.get("stated")) if rule["kind"] == "stated_due_checks" else rule for rule in scene["decide"]]
-    decisions = [] if run.get("error") else [decide(rule, run["turns"], adapter, judge) for rule in rules]
+    for turn in run["turns"]:
+        turn.update(words=len(turn["tutor"].split()), questions=len(replies.questions(turn["tutor"])))
+    decisions = [] if run.get("error") else [
+        {**decide(rule, run["turns"], adapter, judge, run.get("before")), **({"name": rule["name"]} if rule.get("name") else {})} for rule in rules]
     verdicts = [d["pass"] for d in decisions if d["pass"] is not None]
     setup = [d for d in decisions if d["how"] == "setup"]
     run["setup_ok"] = None if run.get("error") else all(d["setup_ok"] for d in setup)

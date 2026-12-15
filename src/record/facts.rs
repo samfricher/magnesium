@@ -52,7 +52,7 @@ pub(crate) fn sitting_start(conn: &Connection, now_ms: i64) -> i64 {
     start
 }
 
-fn when(ms: i64, now_ms: i64) -> String {
+pub(crate) fn when(ms: i64, now_ms: i64) -> String {
     let day = crate::sittings::local_day(ms);
     let today = crate::sittings::local_day(now_ms);
     match (today - day).num_days() {

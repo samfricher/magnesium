@@ -929,7 +929,18 @@ fn a_search_answers_at_once_while_an_earlier_index_is_still_being_ranked_again()
     let ranking = Connection::open(fixture.index()).unwrap();
     ranking.execute_batch("BEGIN IMMEDIATE").unwrap();
     let asked = std::time::Instant::now();
-    assert_eq!(first_paths(&fixture, "ocean")[0], "notes/tides.md");
+    let found = search_workspace_sources(
+        &fixture.root,
+        &fixture.index(),
+        Path::new(""),
+        &request("ocean"),
+        CoordinatorBudget {
+            max_duration: Duration::from_secs(1),
+            ..budget()
+        },
+    )
+    .unwrap();
+    assert_eq!(found.hits[0].candidate.path, "notes/tides.md");
     assert!(
         asked.elapsed() < std::time::Duration::from_secs(5),
         "{:?}",
@@ -1743,7 +1754,7 @@ fn request(query: &str) -> SourceSearchRequest {
 fn budget() -> CoordinatorBudget {
     CoordinatorBudget {
         max_metadata_entries: 128,
-        max_duration: Duration::from_secs(1),
+        max_duration: Duration::from_secs(30),
         max_on_demand: 16,
     }
 }

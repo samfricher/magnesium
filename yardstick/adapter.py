@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -21,6 +22,7 @@ sys.path.insert(0, str(REPO))
 from ci.native_mcp import NativeMcpClient, TransportLimits
 
 import claude_code
+import earlier
 
 SCHEMA = "learner-model/v2"
 HOST = ["--plugin-version", "0.2.0", "--adapter-protocol-version", "2", "--host-kind", "claude"]
@@ -511,10 +513,17 @@ class Today:
         return args
 
     def live(self, place: Place, model: str, effort: str, log: Path, planning: str = "lesson",
-             surface: str | None = None) -> "claude_code.Conversation":
+             surface: str | None = None, resume: str | None = None) -> "claude_code.Conversation":
         place.surface = surface or self.surface
         env = place.env(ENABLE_CLAUDEAI_MCP_SERVERS="false", PWD=str(place.folder))
-        return claude_code.Conversation(cwd=place.folder, env=env, args=self.lesson_command(place, model, effort, planning), log=log)
+        args = self.lesson_command(place, model, effort, planning) + ([f"--resume={resume}"] if resume else [])
+        return claude_code.Conversation(cwd=place.folder, env=env, args=args, log=log)
+
+    def before(self, place: Place, exchanges: list[dict], surface: str | None = None) -> tuple[str, str | None]:
+        raise SystemExit(f"The {self.name} adapter cannot set up earlier exchanges; run this scene with --adapter turn.")
+
+    def keep(self, place: Place, record: Path, at: str, map_file: Path | None = None) -> int:
+        raise SystemExit(f"The {self.name} adapter cannot start from a kept record; run this scene with --adapter turn.")
 
     def opening(self, message: str) -> str:
         return message
@@ -598,6 +607,7 @@ class Channel:
         self.adapter, self.place, self.conversation = adapter, place, conversation
         self.client = None
         self.calls: list[Call] = []
+        self.said = ""
         self.revisions: dict[str, int] = {}
 
     async def __aenter__(self):
@@ -625,6 +635,7 @@ class Channel:
             value = json.loads(content)
         except json.JSONDecodeError:
             value = {"text": content}
+        self.said = content
         pretty = len(json.dumps(value, indent=2, ensure_ascii=False)) if isinstance(value, dict) else len(content)
         self.calls.append(Call(tool=tool, chars=len(content), pretty_chars=pretty, marked=marked, record=tool in ("learning_step", "turn"), error=error,
                                note=content[:300] if error else ""))
@@ -809,6 +820,43 @@ class TurnAdapter(Today):
     def scripted_lesson(self, place: Place, script: dict, conversation: str = "scripted") -> list[Turn]:
         place.surface = None
         return asyncio.run(self._turns(place, script, conversation))
+
+    def keep(self, place: Place, record: Path, at: str, map_file: Path | None = None) -> int:
+        store = place.folder / ".magnesium"
+        moment = datetime.fromisoformat(at).astimezone()
+        if map_file:
+            earlier.put(map_file, store / "map.sqlite", moment, now_local())
+        return earlier.put(record, self.record_path(place), moment, now_local())
+
+    def redated(self, value, at: str):
+        return earlier.mover(datetime.fromisoformat(at).astimezone(), now_local())[2](value)
+
+    def skill(self, place: Place) -> str:
+        plugin = self.plugin or (place.home / "Library/Application Support/magnesium/claude-plugin")
+        text = (plugin / "skills" / "learn" / "SKILL.md").read_text(encoding="utf-8")
+        return f"Base directory for this skill: {plugin / 'skills' / 'learn'}\n\n{text.split('---', 2)[-1].strip()}"
+
+    def before(self, place: Place, exchanges: list[dict], surface: str | None = None) -> tuple[str, str | None]:
+        place.surface = surface or self.surface
+        conversation = str(uuid.uuid4())
+        return conversation, asyncio.run(self._before(place, exchanges, conversation))
+
+    async def _before(self, place: Place, exchanges: list[dict], conversation: str) -> str | None:
+        chat = earlier.Chat(conversation, place.folder.resolve())
+        chat.context("SessionStart", self.hook(place, "session-start", conversation, source="startup"))
+        async with self.channel(place, conversation) as channel:
+            for n, step in enumerate(exchanges):
+                said = self.opening(step["learner"]) if n == 0 else step["learner"]
+                context = self.hook(place, "user-prompt-submit", conversation, prompt_id=f"p{n}", prompt=said)
+                chat.learner(said, self.skill(place))
+                chat.context("UserPromptSubmit", context)
+                for request in step["turn"] if isinstance(step["turn"], list) else [step["turn"]]:
+                    await channel.call("turn", request, marked=bool(request.get("answers")))
+                    chat.call(TOOL_PREFIX + "turn", request, channel.said)
+                chat.tutor(step["tutor"])
+                self.hook(place, "stop", conversation, prompt_id=f"p{n}", stop_hook_active=False, last_assistant_message=step["tutor"])
+        chat.save(place.home)
+        return next((f"the runtime refused an earlier turn call: {call.note}" for call in channel.calls if call.error), None)
 
     async def _turns(self, place: Place, script: dict, conversation: str) -> list[Turn]:
         turns: list[Turn] = []
