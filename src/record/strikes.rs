@@ -116,6 +116,7 @@ struct Fix {
 struct Turn {
     thread: String,
     at_ms: i64,
+    marked_ms: i64,
     touched: Vec<(String, String)>,
     answers: Vec<i64>,
     tasks: Vec<i64>,
@@ -159,12 +160,20 @@ impl Log {
                     Turn {
                         thread: r.get(1)?,
                         at_ms: r.get(2)?,
+                        marked_ms: r.get(2)?,
                         ..Turn::default()
                     },
                 ))
             })?
             .into_iter()
             .collect();
+        for (turn, at_ms) in rows(
+            conn,
+            "SELECT turn_no, at_ms FROM main.amendments WHERE json_array_length(record_json, '$.answers') > 0",
+            |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)),
+        )? {
+            turns.entry(turn).or_default().marked_ms = at_ms;
+        }
         for (turn, item, how) in rows(
             conn,
             "SELECT turn_no, item, how FROM main.touches ORDER BY turn_no, item, how",
@@ -667,9 +676,9 @@ impl Log {
                     let posing = Posing {
                         posed: given.posed,
                         shown: seen.last_shown(&part.item, *no, on),
-                        beside: self.beside(&seen, own_ids, &part.item, on, turn.at_ms),
-                        at_ms: turn.at_ms,
-                        now_ms: turn.at_ms,
+                        beside: self.beside(&seen, own_ids, &part.item, on, given.at_ms),
+                        at_ms: given.at_ms,
+                        now_ms: turn.marked_ms,
                     };
                     let error = seen.kind(&part.item, at, part.mark, &given.record, part.said);
                     let decided = decided(part.mark, part.said, &given.record, &posing, error);
@@ -919,7 +928,7 @@ fn settle(conn: &Connection, strikes: &[Strike], own_ids: bool) -> Result<(), St
     let mut written: BTreeMap<i64, i64> = BTreeMap::new();
     let mut decided_at: BTreeMap<Marked, i64> = BTreeMap::new();
     for given in log.answers.values() {
-        written.insert(given.no, log.turns[&given.turn].at_ms);
+        written.insert(given.no, log.turns[&given.turn].marked_ms);
     }
     for fix in log.turns.values().flat_map(|turn| &turn.fixes) {
         decided_at.insert((fix.answer, fix.part.item.clone()), fix.at_ms);

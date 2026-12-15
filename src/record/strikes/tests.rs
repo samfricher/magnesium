@@ -21,6 +21,18 @@ fn send(
     own_ids: bool,
     at: i64,
 ) -> Result<Committed, String> {
+    send_late(conn, thread, n, request, own_ids, at, None)
+}
+
+fn send_late(
+    conn: &mut Connection,
+    thread: &str,
+    n: usize,
+    request: Value,
+    own_ids: bool,
+    at: i64,
+    sent_ms: Option<i64>,
+) -> Result<Committed, String> {
     let request: TurnRequest = serde_json::from_value(request).map_err(|e| e.to_string())?;
     let id = crate::ids::TurnId::parse(&format!("t{n}")).unwrap();
     let event = format!("e{n}");
@@ -32,16 +44,25 @@ fn send(
     };
     let said = turn::Said {
         own_ids,
+        sent_ms,
         ..Default::default()
     };
     turn::write(conn, thread, &turn::checked(&request)?, row, said, at)
 }
 
-fn add(conn: &mut Connection, thread: &str, request: Value, own_ids: bool, at: i64) {
+fn add(
+    conn: &mut Connection,
+    thread: &str,
+    request: Value,
+    own_ids: bool,
+    at: i64,
+    sent_ms: Option<i64>,
+) -> Committed {
     let request: TurnRequest = serde_json::from_value(request).unwrap();
     let unsent = turn::unsent_turn(conn, thread).unwrap().unwrap();
     let said = turn::Said {
         own_ids,
+        sent_ms,
         ..Default::default()
     };
     turn::write(
@@ -52,7 +73,7 @@ fn add(conn: &mut Connection, thread: &str, request: Value, own_ids: bool, at: i
         said,
         at,
     )
-    .unwrap();
+    .unwrap()
 }
 
 fn pose(reference: &str, items: &[&str], explained: &[&str]) -> Value {
@@ -169,7 +190,15 @@ struct Said {
     task: Option<(usize, BTreeSet<usize>, &'static str)>,
     explained: BTreeSet<usize>,
     correct: Option<Fixed>,
-    in_two_calls: bool,
+    calls: Calls,
+    sent_before: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Calls {
+    One,
+    ReplyLater,
+    AnswersLater,
 }
 
 #[derive(Clone, Debug)]
@@ -261,17 +290,19 @@ fn said() -> impl Strategy<Value = Said> {
                     source,
                 }),
         ),
-        proptest::bool::weighted(0.3),
+        prop_oneof![5 => Just(Calls::One), 2 => Just(Calls::ReplyLater), 2 => Just(Calls::AnswersLater)],
+        proptest::option::weighted(0.3, 1..8_i64),
     )
         .prop_map(
-            |(thread, wait, answers, task, explained, correct, in_two_calls)| Said {
+            |(thread, wait, answers, task, explained, correct, calls, eighths)| Said {
                 thread,
                 wait,
                 answers,
                 task,
                 explained,
                 correct,
-                in_two_calls,
+                calls,
+                sent_before: eighths.map(|eighths| wait * eighths / 8),
             },
         )
 }
@@ -363,14 +394,30 @@ impl Run {
                 "error": fix.error, "source": fix.source}]);
         }
         let thread = THREADS[said.thread];
-        let committed = if said.in_two_calls {
-            let later = json!({"reply": request["reply"].take()});
-            request.as_object_mut().unwrap().remove("reply");
-            let committed = send(&mut self.conn, thread, n, request, own_ids, at).unwrap();
-            add(&mut self.conn, thread, later, own_ids, at + 1000);
-            committed
-        } else {
-            send(&mut self.conn, thread, n, request, own_ids, at).unwrap()
+        let sent = said.sent_before.map(|before| at - before);
+        let later = |request: &mut Value, parts: &[&str]| -> Value {
+            let whole = request.as_object_mut().unwrap();
+            let taken = parts
+                .iter()
+                .filter_map(|part| whole.remove_entry(*part))
+                .collect();
+            Value::Object(taken)
+        };
+        let committed = match said.calls {
+            Calls::ReplyLater => {
+                let reply = later(&mut request, &["reply"]);
+                let committed =
+                    send_late(&mut self.conn, thread, n, request, own_ids, at, sent).unwrap();
+                add(&mut self.conn, thread, reply, own_ids, at + 1000, sent);
+                committed
+            }
+            Calls::AnswersLater if request["answers"].is_array() => {
+                let answers = later(&mut request, &["answers", "reply"]);
+                request["message"] = json!("talk");
+                send_late(&mut self.conn, thread, n, request, own_ids, at, sent).unwrap();
+                add(&mut self.conn, thread, answers, own_ids, at + 1000, sent)
+            }
+            _ => send_late(&mut self.conn, thread, n, request, own_ids, at, sent).unwrap(),
         };
         let mut made = committed.answers.iter();
         for nth in 0..said.answers.len() {
@@ -537,6 +584,94 @@ fn an_answer_given_after_the_one_struck_is_judged_again_against_the_task_itself(
     assert_eq!(outcome(&conn), [r#"Text("right") Text("pass") Text("d1")"#]);
     strike(&mut conn, id, false, false, noon() + 4 * MINUTE).unwrap();
     assert_eq!(outcome(&conn), before);
+}
+
+#[test]
+fn an_answer_marked_the_day_after_it_was_sent_is_judged_again_by_when_it_was_sent() {
+    const HOUR: i64 = 60 * MINUTE;
+    let mut conn = store::in_memory().unwrap();
+    let lesson = THREADS[0];
+    let three = noon() + 15 * HOUR;
+    let explained = json!({"message": "talk", "reply": {"explained": ["a"]}});
+    send(&mut conn, lesson, 1, explained, false, three).unwrap();
+    let question = send(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [answer("a", "wrong")]}),
+        false,
+        three + 2 * HOUR,
+    )
+    .unwrap();
+    let late = send_late(
+        &mut conn,
+        lesson,
+        3,
+        json!({"message": "answer", "answers": [answer("a", "right")]}),
+        false,
+        three + DAY + 9 * HOUR,
+        Some(three + 2 * HOUR + 30 * MINUTE),
+    )
+    .unwrap();
+    assert_eq!(late.answers[0].marks[0].2.outcome, "practised");
+    let id = &question.answers[0].id;
+    strike(&mut conn, id, true, false, three + DAY + 10 * HOUR).unwrap();
+    assert_eq!(
+        text_of(&conn, "SELECT m.mark, m.outcome, m.why FROM marks m"),
+        [
+            r#"Text("right") Text("practised") Text("shown or asked at 03:00, under 6 hours before: a pass needs a night's sleep and 6 hours between")"#
+        ]
+    );
+}
+
+#[test]
+fn an_answer_marked_while_another_was_struck_is_judged_again_when_that_one_is_put_back() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = THREADS[0];
+    send(&mut conn, lesson, 1, pose("d1", &["a"], &[]), false, noon()).unwrap();
+    let first = send(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [answer("a", "wrong")]}),
+        false,
+        noon() + MINUTE,
+    )
+    .unwrap();
+    send(
+        &mut conn,
+        lesson,
+        3,
+        json!({"message": "talk"}),
+        false,
+        noon() + 2 * MINUTE,
+    )
+    .unwrap();
+    let id = &first.answers[0].id;
+    strike(&mut conn, id, true, false, noon() + 3 * MINUTE).unwrap();
+    let second = add(
+        &mut conn,
+        lesson,
+        json!({"answers": [answer("a", "right")]}),
+        false,
+        noon() + 4 * MINUTE,
+        None,
+    );
+    assert_eq!(second.answers[0].marks[0].2.outcome, "pass");
+    let outcome = |conn: &Connection| {
+        text_of(
+            conn,
+            "SELECT m.mark, m.outcome FROM marks m ORDER BY m.answer_no",
+        )
+    };
+    strike(&mut conn, id, false, false, noon() + 5 * MINUTE).unwrap();
+    assert_eq!(
+        outcome(&conn),
+        [
+            r#"Text("wrong") Text("missed")"#,
+            r#"Text("right") Text("practised")"#
+        ]
+    );
 }
 
 #[test]
