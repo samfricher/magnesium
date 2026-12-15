@@ -199,17 +199,18 @@ pub(crate) fn said(host: &HostContext, text: &str) -> Option<crate::learner::Win
 
 fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
     let body = text.trim_end();
-    let at = body.rfind(WINDOW_SAYS)?;
-    let begins = body[..at].rfind('\n').map_or(0, |newline| newline + 1);
-    if !body[begins..at].trim().is_empty() {
-        return None;
-    }
-    let mut lines = body[at + WINDOW_SAYS.len()..].lines();
-    if !lines.next().unwrap_or_default().trim().is_empty() {
-        return None;
-    }
+    let mut begins = body.len();
+    let after = body.split_inclusive('\n').rev().find_map(|line| {
+        let after = begins;
+        begins -= line.len();
+        (line.trim() == WINDOW_SAYS).then_some(after)
+    })?;
     let mut said = crate::learner::WindowSaid::default();
-    for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
+    for line in body[after..]
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
         if let Some(word) = line.strip_prefix("Confidence: ") {
             said.confidence = Some(match word {
                 "sure" => crate::learner::Confidence::Sure,
