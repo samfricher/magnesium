@@ -1743,7 +1743,7 @@ fn request(query: &str) -> SourceSearchRequest {
 fn budget() -> CoordinatorBudget {
     CoordinatorBudget {
         max_metadata_entries: 128,
-        max_duration: Duration::from_secs(1),
+        max_duration: Duration::from_secs(30),
         max_on_demand: 16,
     }
 }

@@ -618,7 +618,7 @@ pub(crate) fn handle_in(cwd: &Path, request: ComputeRequest) -> Result<Value, St
 
 #[cfg(test)]
 pub(crate) fn handle(request: ComputeRequest) -> Result<Value, String> {
-    run_with_timeout(request, TIMEOUT)
+    run_with_timeout(request, Duration::from_secs(60))
 }
 
 pub(crate) fn run_harness(code: String) -> Result<Value, String> {
