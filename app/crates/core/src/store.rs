@@ -60,6 +60,39 @@ pub struct SessionNote {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conversations: Vec<LaterConversation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over_ms: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterConversation {
+    pub id: String,
+    pub began_ms: i64,
+}
+
+impl SessionNote {
+    pub fn conversation<'a>(&'a self, lesson: &'a str) -> &'a str {
+        self.conversations
+            .last()
+            .map_or(lesson, |later| later.id.as_str())
+    }
+
+    pub fn began(&mut self, lesson: &str, conversation: &str, now_ms: i64) {
+        if self.conversation(lesson) != conversation {
+            self.conversations.push(LaterConversation {
+                id: conversation.to_owned(),
+                began_ms: now_ms,
+            });
+        }
+    }
+
+    pub fn is_over(&self, last_turn_ms: Option<i64>, now_ms: i64, quiet_ms: i64) -> bool {
+        let began = self.conversations.last().map_or(0, |later| later.began_ms);
+        self.over_ms.is_some_and(|over| over >= began)
+            || last_turn_ms.is_some_and(|last| now_ms - last.max(began) > quiet_ms)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -387,6 +420,11 @@ impl Store {
         let state = data.folders.entry(key(folder)).or_default();
         change(state.sessions.entry(session.to_owned()).or_default());
         self.save(&data);
+    }
+
+    pub fn conversation_over(&self, folder: &Path, session: &str) {
+        let now = Local::now().timestamp_millis();
+        self.note_session(folder, session, |note| note.over_ms = Some(now));
     }
 
     pub fn window(&self) -> Option<serde_json::Value> {
@@ -718,6 +756,14 @@ impl Store {
                 learner: head.learner,
             })
             .collect()
+    }
+
+    pub fn last_turn_ms(&self, folder: &Path, session: &str) -> Option<i64> {
+        self.turn_heads(folder)
+            .iter()
+            .filter(|turn| turn.session == session)
+            .map(|turn| turn.ms)
+            .max()
     }
 
     pub fn turns(&self, folder: &Path, session: &str) -> Vec<Turn> {
@@ -1211,6 +1257,27 @@ mod tests {
         assert_eq!(old.recent, vec![folder_key.clone()]);
         assert_eq!(old.folders[&folder_key].session_id.as_deref(), Some("abc"));
         assert_eq!(old.block_minutes, Some(50));
+    }
+
+    #[test]
+    fn a_conversation_is_over_after_the_quiet_or_once_its_sitting_ended_and_the_next_is_not() {
+        let hour = 3_600_000;
+        let mut note = SessionNote::default();
+        assert_eq!(note.conversation("a"), "a");
+        assert!(!note.is_over(None, 90 * hour, hour), "nothing was said yet");
+        assert!(!note.is_over(Some(10 * hour), 11 * hour, hour));
+        assert!(note.is_over(Some(10 * hour), 11 * hour + 1, hour));
+        note.over_ms = Some(10 * hour);
+        assert!(note.is_over(Some(10 * hour), 10 * hour + 1, hour));
+        note.began("a", "a", 10 * hour + 2);
+        assert!(note.conversations.is_empty(), "the first one is the lesson");
+        note.began("a", "b", 10 * hour + 2);
+        note.began("a", "b", 10 * hour + 3);
+        assert_eq!((note.conversation("a"), note.conversations.len()), ("b", 1));
+        assert!(!note.is_over(Some(3 * hour), 10 * hour + 4, hour));
+        let kept: SessionNote =
+            serde_json::from_str(&serde_json::to_string(&note).unwrap()).unwrap();
+        assert_eq!(kept, note);
     }
 
     #[test]

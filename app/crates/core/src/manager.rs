@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,9 @@ use crate::models::{self, ModelOption, Pick};
 use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
-use crate::store::{Engine, FolderState, LessonPage, PaperSitting, StepBegun, Store, Turn};
+use crate::store::{
+    Engine, FolderState, LessonPage, PaperSitting, SessionNote, StepBegun, Store, Turn,
+};
 use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
 
@@ -33,6 +35,7 @@ struct Buffer {
     learner: String,
     tutor: Vec<String>,
     writing: String,
+    clean: bool,
     ready: bool,
     ended: bool,
     typed: bool,
@@ -79,6 +82,8 @@ struct Settling {
 const SAVE_WAIT: Duration = Duration::from_secs(35);
 const MARK_LOOKS_MS: [u64; 6] = [0, 1_000, 2_500, 5_000, 10_000, 20_000];
 const BUSY_LOOKS: usize = 3;
+const QUIET: Duration = Duration::from_secs(60 * 60);
+pub const QUIET_ENV: &str = "MAGNESIUM_APP_QUIET_MS";
 
 pub struct Manager {
     store: Arc<Store>,
@@ -89,6 +94,7 @@ pub struct Manager {
     current: Arc<Mutex<u64>>,
     settling: Settling,
     asking_models: Mutex<()>,
+    quiet: Duration,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -157,7 +163,16 @@ impl Manager {
                 pending: Arc::new(AtomicUsize::new(0)),
             },
             asking_models: Mutex::new(()),
+            quiet: std::env::var(QUIET_ENV)
+                .ok()
+                .and_then(|ms| ms.parse().ok())
+                .map_or(QUIET, Duration::from_millis),
         }
+    }
+
+    pub fn with_quiet(mut self, quiet: Duration) -> Self {
+        self.quiet = quiet;
+        self
     }
 
     pub fn with_direct(mut self, direct: Arc<dyn Harness>) -> Self {
@@ -760,17 +775,22 @@ impl Manager {
         let out = Arc::clone(&self.sink);
         let current = Arc::clone(&self.current);
         let settling = self.settling.clone();
-        Arc::new(move |event: AgentEvent| {
+        Arc::new(move |mut event: AgentEvent| {
             let now = lock(&current);
             let live = *now == generation;
             let mut kept_turn: Option<(String, i64)> = None;
             let mut also: Option<AgentEvent> = None;
-            match &event {
+            match &mut event {
                 AgentEvent::Ready {
                     session_id, model, ..
                 } if !session_id.is_empty() => {
                     let mut buffer = lock(&buffer);
-                    buffer.session = Some(session_id.clone());
+                    let conversation = session_id.clone();
+                    let lesson = buffer
+                        .session
+                        .get_or_insert_with(|| conversation.clone())
+                        .clone();
+                    session_id.clone_from(&lesson);
                     buffer.ready = true;
                     if let Some(model) = model {
                         let list = store.models().models;
@@ -779,16 +799,16 @@ impl Manager {
                                 .map_or(model.clone(), |row| row.id().to_owned()),
                         );
                     }
-                    let id = session_id.clone();
                     if live {
                         store.update(&folder, |state| {
-                            state.session_id = Some(id);
+                            state.session_id = Some(lesson.clone());
                             state.engine = Some(engine);
                         });
                         let title = buffer.title.clone();
                         let (model, effort) = (buffer.model.clone(), buffer.effort.clone());
                         let now = Local::now().timestamp_millis();
-                        store.note_session(&folder, session_id, |note| {
+                        store.note_session(&folder, &lesson, |note| {
+                            note.began(&lesson, &conversation, now);
                             note.engine = Some(engine);
                             note.opened_ms = Some(now);
                             if note.title.is_none() {
@@ -807,8 +827,12 @@ impl Manager {
                     }
                     let mut buffer = lock(&buffer);
                     buffer.ended = true;
-                    if live && !expected && !buffer.ready {
-                        store.update(&folder, |state| state.session_id = None);
+                    if live
+                        && !*expected
+                        && !buffer.ready
+                        && let Some(lesson) = &buffer.session
+                    {
+                        store.conversation_over(&folder, lesson);
                     }
                 }
                 AgentEvent::Models { models } => {
@@ -878,8 +902,13 @@ impl Manager {
                         kept_turn = Some((session, ms));
                     }
                 }
-                AgentEvent::SittingEnded => lock(&settling.watch).sitting_ended = true,
-                AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += count,
+                AgentEvent::SittingEnded => {
+                    lock(&settling.watch).sitting_ended = true;
+                    if let Some(lesson) = &lock(&buffer).session {
+                        store.conversation_over(&folder, lesson);
+                    }
+                }
+                AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += *count,
                 AgentEvent::OpenTask {
                     task, posed, check, ..
                 } if live => {
@@ -1019,12 +1048,10 @@ impl Manager {
                 engine,
             });
         }
-        let generation = self.close_conversation(&mut inner);
-        let saved = self.store.folder(&folder);
-        let remembered = saved
+        let lesson = saved_state
             .session_id
             .clone()
-            .filter(|_| resume && saved.engine.unwrap_or_default() == engine);
+            .filter(|_| resume && saved_state.engine.unwrap_or_default() == engine);
         if !resume {
             self.store.update(&folder, |state| {
                 state.session_id = None;
@@ -1032,33 +1059,78 @@ impl Manager {
                 state.stopped_ms = None;
             });
         }
-        if let (Some(id), Some(name)) = (remembered.as_deref(), title.as_ref()) {
+        if let (Some(id), Some(name)) = (lesson.as_deref(), title.as_ref()) {
             self.store.note_session(&folder, id, |note| {
                 if note.title.is_none() {
                     note.title = Some(name.clone());
                 }
             });
         }
-        let (model, effort) = self.start_on(&saved, remembered.as_deref());
+        self.start_in(
+            &mut inner,
+            &folder,
+            engine,
+            lesson.as_deref(),
+            title,
+            HashSet::new(),
+        )?;
+        let turns = lesson
+            .as_deref()
+            .map(|id| self.store.turns(&folder, id))
+            .unwrap_or_default();
+        Ok(Opened {
+            resumed: lesson.is_some(),
+            turns,
+            engine,
+        })
+    }
+
+    fn is_over(&self, folder: &Path, lesson: &str, note: &SessionNote) -> bool {
+        note.is_over(
+            self.store.last_turn_ms(folder, lesson),
+            Local::now().timestamp_millis(),
+            i64::try_from(self.quiet.as_millis()).unwrap_or(i64::MAX),
+        )
+    }
+
+    fn start_in(
+        &self,
+        inner: &mut Inner,
+        folder: &Path,
+        engine: Engine,
+        lesson: Option<&str>,
+        title: Option<String>,
+        allowed: HashSet<String>,
+    ) -> AgentResult<()> {
+        let generation = self.close_conversation(inner);
+        let saved = self.store.folder(folder);
+        let resume = lesson.and_then(|lesson| {
+            let note = saved.sessions.get(lesson).cloned().unwrap_or_default();
+            (!self.is_over(folder, lesson, &note)).then(|| note.conversation(lesson).to_owned())
+        });
+        let (model, effort) = self.start_on(&saved, lesson);
         let buffer = Arc::new(Mutex::new(Buffer {
-            session: remembered.clone(),
+            session: lesson.map(str::to_owned),
             title,
             model: model.clone(),
             effort: effort.clone(),
+            clean: resume.is_none(),
             ..Buffer::default()
         }));
         let waiter = Arc::new(Mutex::new(None));
         let conversation = self.harness_for(engine).start(
             StartOptions {
-                folder: folder.clone(),
-                resume: remembered.clone(),
+                folder: folder.to_path_buf(),
+                lesson: lesson.map(str::to_owned),
+                resume,
+                allowed,
                 payment: self.store.payment(),
                 model,
                 effort,
                 permissions: self.store.permissions(),
             },
             self.sink_for(
-                folder.clone(),
+                folder.to_path_buf(),
                 Arc::clone(&buffer),
                 generation,
                 engine,
@@ -1069,15 +1141,32 @@ impl Manager {
         inner.conversation = Some(conversation);
         inner.buffer = buffer;
         inner.engine = engine;
-        let turns = remembered
-            .as_deref()
-            .map(|id| self.store.turns(&folder, id))
-            .unwrap_or_default();
-        Ok(Opened {
-            resumed: remembered.is_some(),
-            turns,
-            engine,
-        })
+        Ok(())
+    }
+
+    fn go_on_clean_after_a_break(&self, inner: &mut Inner) -> AgentResult<()> {
+        let Some(folder) = inner.folder.clone() else {
+            return Ok(());
+        };
+        let (lesson, title) = {
+            let buffer = lock(&inner.buffer);
+            match &buffer.session {
+                Some(lesson) if !buffer.ended && (buffer.ready || !buffer.clean) => {
+                    (lesson.clone(), buffer.title.clone())
+                }
+                _ => return Ok(()),
+            }
+        };
+        let note = self.store.folder(&folder).sessions.remove(&lesson);
+        if !self.is_over(&folder, &lesson, &note.unwrap_or_default()) {
+            return Ok(());
+        }
+        let allowed = match &inner.conversation {
+            Some(conversation) if !conversation.at_work() => conversation.allowed(),
+            _ => return Ok(()),
+        };
+        let engine = inner.engine;
+        self.start_in(inner, &folder, engine, Some(&lesson), title, allowed)
     }
 
     fn with_conversation<T>(
@@ -1105,7 +1194,8 @@ impl Manager {
         signals: Option<Signals>,
     ) -> AgentResult<()> {
         let (buffer, folder) = {
-            let inner = lock(&self.inner);
+            let mut inner = lock(&self.inner);
+            self.go_on_clean_after_a_break(&mut inner)?;
             (Arc::clone(&inner.buffer), inner.folder.clone())
         };
         {

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -258,7 +259,9 @@ pub struct Account {
 #[derive(Clone, Debug)]
 pub struct StartOptions {
     pub folder: PathBuf,
+    pub lesson: Option<String>,
     pub resume: Option<String>,
+    pub allowed: HashSet<String>,
     pub payment: Payment,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -323,6 +326,12 @@ pub trait Conversation: Send {
         Err(AgentError(
             "This tutor does not say which model it runs on.".into(),
         ))
+    }
+    fn at_work(&self) -> bool {
+        false
+    }
+    fn allowed(&self) -> HashSet<String> {
+        HashSet::new()
     }
     fn close(&mut self);
     fn wait_saved(&self, _limit: std::time::Duration) -> bool {

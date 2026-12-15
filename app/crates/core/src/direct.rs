@@ -47,23 +47,33 @@ pub fn study_root(folder: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Named<'a> {
+    pub session: &'a str,
+    pub resume: bool,
+    pub lesson: Option<&'a str>,
+}
+
 pub fn direct_args(
     folder: &Path,
     root: &Path,
     runtime: &Path,
     version: &str,
     prompt: &str,
-    session: &str,
-    resume: bool,
+    named: Named<'_>,
 ) -> Vec<String> {
+    let mut env = json!({
+        crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
+        claude::SURFACE_ENV: claude::SURFACE,
+    });
+    if let Some(lesson) = named.lesson {
+        env[claude::LESSON_ENV] = json!(lesson);
+    }
     let server = json!({"mcpServers": {"magnesium": {
         "command": runtime,
         "args": ["_internal", "mcp-server", "--plugin-version", version,
                  "--adapter-protocol-version", "2", "--host-kind", "claude"],
-        "env": {
-            crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
-            claude::SURFACE_ENV: claude::SURFACE,
-        },
+        "env": env,
     }}});
     let mut args: Vec<String> = [
         "-p",
@@ -116,10 +126,10 @@ pub fn direct_args(
         args.push("--add-dir".into());
         args.push(root.display().to_string());
     }
-    args.push(if resume {
-        format!("--resume={session}")
+    args.push(if named.resume {
+        format!("--resume={}", named.session)
     } else {
-        format!("--session-id={session}")
+        format!("--session-id={}", named.session)
     });
     args
 }
@@ -277,7 +287,8 @@ impl Harness for DirectTutor {
             folder.clone(),
             session.clone(),
             version.clone(),
-        );
+        )
+        .within(options.lesson.clone());
         let prompt = instructions(&host)?;
         let mut command = paths::command(&program);
         claude::apply_payment(&mut command, options.payment);
@@ -291,6 +302,7 @@ impl Harness for DirectTutor {
             .current_dir(&folder)
             .env("PWD", &folder)
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove(claude::LESSON_ENV)
             .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
             .envs(ISOLATION)
             .args(pick)
@@ -300,8 +312,11 @@ impl Harness for DirectTutor {
                 &runtime,
                 &version,
                 &prompt,
-                &session,
-                resumed.is_some(),
+                Named {
+                    session: &session,
+                    resume: resumed.is_some(),
+                    lesson: options.lesson.as_deref(),
+                },
             ))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1424,6 +1439,10 @@ impl Conversation for DirectConversation {
         Err(AgentError("That question is no longer waiting.".into()))
     }
 
+    fn at_work(&self) -> bool {
+        self.shared.busy() || self.shared.helpers.planning.going()
+    }
+
     fn wait_saved(&self, limit: Duration) -> bool {
         self.shared.wait_idle(limit)
     }
@@ -1497,8 +1516,11 @@ mod tests {
             Path::new("/bin/magnesium"),
             "0.2.0",
             "You are the tutor.",
-            "0b0e7c3a-1111-4222-8333-444455556666",
-            false,
+            Named {
+                session: "0b0e7c3a-1111-4222-8333-444455556666",
+                resume: false,
+                lesson: None,
+            },
         );
         let after = |flag: &str| {
             args.iter()
@@ -1545,6 +1567,11 @@ mod tests {
             server["mcpServers"]["magnesium"]["env"]["MAGNESIUM_SURFACE"],
             "window"
         );
+        assert!(
+            server["mcpServers"]["magnesium"]["env"]
+                .get("MAGNESIUM_LESSON")
+                .is_none()
+        );
         assert_eq!(
             args.last().unwrap(),
             "--session-id=0b0e7c3a-1111-4222-8333-444455556666"
@@ -1555,11 +1582,20 @@ mod tests {
             Path::new("/bin/magnesium"),
             "0.2.0",
             "p",
-            "abc",
-            true,
+            Named {
+                session: "abc",
+                resume: true,
+                lesson: Some("first"),
+            },
         );
         assert!(!resumed.contains(&"--add-dir".to_owned()));
         assert_eq!(resumed.last().unwrap(), "--resume=abc");
+        assert!(
+            resumed
+                .iter()
+                .any(|arg| arg.contains(r#""MAGNESIUM_LESSON":"first""#)),
+            "the lookups know the lesson the conversation goes on with: {resumed:?}"
+        );
     }
 
     #[test]

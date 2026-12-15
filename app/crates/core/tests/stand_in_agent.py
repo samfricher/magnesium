@@ -58,6 +58,7 @@ log(
         "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
         "surface": os.environ.get("MAGNESIUM_SURFACE"),
         "session": os.environ.get("MAGNESIUM_SESSION"),
+        "lesson": os.environ.get("MAGNESIUM_LESSON"),
         "connectors": os.environ.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
     },
 )
@@ -441,6 +442,12 @@ def turn(text):
             f"More about it, part {n + 1}: a few plain words about the interval, so that the reply runs past one screen."
             for n in range(14))
 
+    if "DONE FOR TODAY" in text:
+        tool_id = use_tool("mcp__plugin_magnesium_magnesium__turn", {"end_sitting": True})
+        emit({"type": "user", "parent_tool_use_id": None, "session_id": session,
+              "message": {"role": "user", "content": [
+                  {"type": "tool_result", "tool_use_id": tool_id, "content": json.dumps({"sitting_ended": "Closed."})}]}})
+
     finished = say(answer, slow=0.01 if "PACED" in text else "SLOW" in text)
     if not finished:
         stopped()
@@ -449,6 +456,13 @@ def turn(text):
         use_tool("mcp__plugin_magnesium_magnesium__learning_step", {})
         time.sleep(1.5)
     result(answer)
+
+
+def turn_after(earlier, text):
+    if earlier is not None:
+        earlier.join()
+        interrupted.clear()
+    turn(text)
 
 
 def main():
@@ -502,10 +516,10 @@ def main():
                 reply_ready.notify_all()
         elif kind == "user":
             content = message["message"]["content"]
-            if worker is not None:
-                worker.join()
-            interrupted.clear()
-            worker = threading.Thread(target=turn, args=(content,), daemon=True)
+            earlier = worker if worker is not None and worker.is_alive() else None
+            if earlier is None:
+                interrupted.clear()
+            worker = threading.Thread(target=turn_after, args=(earlier, content), daemon=True)
             worker.start()
     if worker is not None:
         worker.join(timeout=5)

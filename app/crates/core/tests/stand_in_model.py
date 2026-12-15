@@ -57,7 +57,7 @@ def listed_models():
 args = sys.argv[1:]
 log("start", {"args": args, "cwd": os.getcwd(), "env": {k: os.environ.get(k) for k in (
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "ENABLE_CLAUDEAI_MCP_SERVERS",
-    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "CLAUDE_CODE_SESSION_ID")}})
+    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "CLAUDE_CODE_SESSION_ID")}})
 
 if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))

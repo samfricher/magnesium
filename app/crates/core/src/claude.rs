@@ -28,6 +28,7 @@ const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) const SURFACE: &str = "window";
+pub const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 pub const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
 
 pub const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
@@ -256,6 +257,8 @@ impl Harness for ClaudeCode {
             .env(SURFACE_ENV, SURFACE)
             .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
+            .env_remove(LESSON_ENV)
+            .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
             .args([
                 "-p",
                 "--input-format",
@@ -325,7 +328,9 @@ impl Harness for ClaudeCode {
             child: Mutex::new(Some(child)),
             session_id: Mutex::new(options.resume.clone()),
             pending: Mutex::new(HashMap::new()),
-            allowed: Mutex::new(HashSet::new()),
+            allowed: Mutex::new(options.allowed.clone()),
+            carried: Mutex::new(options.allowed),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
@@ -359,7 +364,7 @@ impl Harness for ClaudeCode {
             failed_code: Mutex::new(None),
             helpers,
             opening: Opening {
-                new: options.resume.is_none(),
+                new: options.resume.is_none() && options.lesson.is_none(),
                 effort: Mutex::new(options.effort.clone().filter(|_| options.resume.is_none())),
                 ..Opening::default()
             },
@@ -533,6 +538,8 @@ struct Shared {
     session_id: Mutex<Option<String>>,
     pending: Mutex<HashMap<String, Pending>>,
     allowed: Mutex<HashSet<String>>,
+    carried: Mutex<HashSet<String>>,
+    granted: Mutex<HashSet<String>>,
     seen_text: Mutex<HashMap<String, Vec<String>>>,
     reply_blocks: Mutex<HashMap<u64, ReplyStream>>,
     replies: Mutex<Vec<String>>,
@@ -1625,9 +1632,18 @@ fn on_control_request(shared: &Arc<Shared>, value: &Value) {
         let _ = shared.respond(id, json!({"behavior": "allow", "updatedInput": input}));
         return;
     }
-    let ask = crate::asks::describe(&tool, &input, request, &shared.folder);
     let grant = crate::asks::grant(request, &shared.folder);
     let suggestions = Value::Array(grant.as_ref().map(|g| g.rules.clone()).unwrap_or_default());
+    let given = suggestions.to_string();
+    if lock(&shared.carried).remove(&given) {
+        lock(&shared.granted).insert(given);
+        let _ = shared.respond(
+            id,
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": suggestions}),
+        );
+        return;
+    }
+    let ask = crate::asks::describe(&tool, &input, request, &shared.folder);
     lock(&shared.pending).insert(
         id.to_owned(),
         Pending::Permission {
@@ -1785,6 +1801,9 @@ impl Conversation for ClaudeConversation {
                     })
                     .unwrap_or_default();
                 if !rules.is_empty() {
+                    if rules.iter().all(|rule| rule["destination"] == "session") {
+                        lock(&self.shared.granted).insert(suggestions.to_string());
+                    }
                     json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
                 } else {
                     lock(&self.shared.allowed).insert(call_key(&tool, &input));
@@ -1847,6 +1866,27 @@ impl Conversation for ClaudeConversation {
     fn applied(&mut self) -> AgentResult<crate::agent::Applied> {
         let shared = &self.shared;
         crate::models::applied(|request| shared.ask(request))
+    }
+
+    fn at_work(&self) -> bool {
+        self.shared.turn_active()
+            || !lock(&self.shared.pending).is_empty()
+            || self
+                .shared
+                .helpers
+                .as_ref()
+                .is_some_and(|helpers| helpers.planning.going())
+    }
+
+    fn allowed(&self) -> HashSet<String> {
+        [
+            &self.shared.allowed,
+            &self.shared.carried,
+            &self.shared.granted,
+        ]
+        .iter()
+        .flat_map(|set| lock(set).clone())
+        .collect()
     }
 
     fn close(&mut self) {
@@ -2094,6 +2134,8 @@ mod tests {
             session_id: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             allowed: Mutex::new(HashSet::new()),
+            carried: Mutex::new(HashSet::new()),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
@@ -2538,6 +2580,8 @@ mod tests {
             session_id: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             allowed: Mutex::new(HashSet::new()),
+            carried: Mutex::new(HashSet::new()),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
