@@ -143,5 +143,6 @@ math .tml-tag { padding-left: 2em; }
 .prose .fmt-case > :last-child { margin-bottom: 0; }
 .prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }
 .prose .visual { margin: 1.1rem 0 1.2rem; }
+.doc-prose .visual::before { content: "An interactive picture. It is drawn in a lesson."; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
 .prose .visual[data-partial] { display: grid; place-items: center; min-height: 12rem; padding: 0 1.5rem; border: 1px solid var(--edge); border-radius: 8px; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); text-align: center; }
 .prose .visual.cut { display: block; min-height: 0; padding: 0; border: 0; text-align: left; }

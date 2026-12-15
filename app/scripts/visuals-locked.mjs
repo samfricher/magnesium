@@ -35,6 +35,7 @@ const lesson = [
   ["throws", `Before.\n\n${fence('visual({ title: "Throws", draw: () => missing.part });')}\n\nAfter the sixth.`],
   ["nothing", `Before.\n\n${fence('visual({ title: "Draws nothing", draw: () => [] });')}\n\nAfter the seventh.`],
   ["not a script", `Before.\n\n${fence("<div>hello</div>")}\n\nAfter the eighth.`],
+  ["malformed", `Before.\n\n${fence(block("malformed"))}\n\nAfter the malformed.`],
   ["too much", `Before.\n\n${fence('visual({ title: "Too much", draw: () => table(range(0, 9000).map((n) => [n, n, n])) });')}\n\nAfter the ninth.`],
 ];
 const script = join(scratch, "script.json");
@@ -116,6 +117,21 @@ await w.op({ op: "slide", target: "visual-n", picture: 4, value: 2 });
 const promised = await ended(4);
 if (!/too long/.test(promised?.failed ?? "")) problem(`an endless chain of promises was not stopped: ${JSON.stringify(promised)}`);
 
+await say("malformed");
+const shapes = [];
+for (let n = 1; n < 14; n++) {
+  await w.op({ op: "slide", target: "visual-n", picture: 5, value: n });
+  await settle(w, 350);
+  const shape = (await all()).visuals?.[5];
+  shapes.push(shape?.failed ?? "drawn");
+  if (!shape) problem(`a malformed drawing (${n}) took the lesson down`);
+  else if (n > 10 && !/too many marks/.test(shape.failed ?? "")) problem(`an oversized drawing (${n}) was let through: ${JSON.stringify(shape).slice(0, 300)}`);
+}
+if (!shapes.some((each) => /TypeError|not iterable|undefined|null/.test(each))) problem(`no malformed drawing was refused: ${shapes.join(" | ")}`);
+await w.op({ op: "slide", target: "visual-n", picture: 5, value: 0 });
+await settle(w, 500);
+if ((await one(5))?.text !== "fine") problem("a picture does not come back after a malformed drawing");
+
 const failures = [
   ["throws", /missing/],
   ["nothing", /drew nothing/],
@@ -124,7 +140,7 @@ const failures = [
 ];
 for (const [at, [name, wanted]] of failures.entries()) {
   await say(name);
-  const failed = await ended(5 + at);
+  const failed = await ended(6 + at);
   if (!wanted.test(failed?.failed ?? "")) problem(`${name}: ${JSON.stringify(failed)}`);
 }
 await shoot(w, "failed", "a picture that could not be drawn", ["light", "dark"]);
@@ -160,7 +176,7 @@ if (left.frames !== 1 || left.broke !== null) problem(`the page changed after th
 await step(f, "the lesson still answers", { op: "focus", target: "composer", by: "drive" });
 if (reached.length > 0) problem(`the network was reached: ${reached.join(", ")}`);
 const framed = await f.op({ op: "errors" });
-writeFileSync(join(out, "locked.json"), JSON.stringify({ tried: words, inside: got, left: left.visuals, framed: framed.errors, reached, smooth, moved, errors: state.errors, all: last }, null, 2));
+writeFileSync(join(out, "locked.json"), JSON.stringify({ tried: words, inside: got, left: left.visuals, framed: framed.errors, reached, smooth, moved, shapes, errors: state.errors, all: last }, null, 2));
 await quit(f);
 server.close();
 console.log(run.problems.length === 0 ? "a picture's script reaches nothing, and cannot hold the page" : `${run.problems.length} problems`);

@@ -854,6 +854,7 @@ async function run(op: Op): Promise<Result> {
           title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
           beside: each.classList.contains("tall"),
           waiting: each.classList.contains("waiting"),
+          hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
           failed: each.dataset.failed ?? null,
           step: collapse(each.querySelector(".vis-count")?.textContent ?? ""),
           asked: each.querySelector(".vis-predict") !== null,
@@ -870,7 +871,7 @@ async function run(op: Op): Promise<Result> {
           const box = at?.closest('[data-role="visual"]')?.getBoundingClientRect();
           if (box && (x < box.left - 1 || x > box.right + 1 || y < box.top - 1 || y > box.bottom + 1)) strays.push(`${x},${y} ${describe(at)}`);
         }
-      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
+      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
     }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;
@@ -941,6 +942,36 @@ async function run(op: Op): Promise<Result> {
       let direction = 1;
       const gaps: number[] = [];
       const work: number[] = [];
+      const shifts: { by: number; at: number; changed: string[] }[] = [];
+      type Painted = { block: HTMLElement; top: number; heights: Map<Element, number> };
+      let painted: Painted | null = null;
+      const standing = (): Painted | null => {
+        const box = surface!.getBoundingClientRect();
+        const block = Array.from(surface!.querySelectorAll<HTMLElement>(".prose > p")).find((each) => each.getBoundingClientRect().top > box.top + 80);
+        return block ? { block, top: block.getBoundingClientRect().top, heights: new Map(Array.from(surface!.querySelectorAll("[data-role='visual'], .diagram, .foot"), (each) => [each, each.getBoundingClientRect().height])) } : null;
+      };
+      let went = 0;
+      const beforePaint = new ResizeObserver(() => {
+        if (!surface || by <= 0) return;
+        if (painted?.block.isConnected) {
+          const off = painted.block.getBoundingClientRect().top - (painted.top - went);
+          if (Math.abs(off) > 1)
+            shifts.push({
+              by: Math.round(off * 10) / 10,
+              at: Math.round(surface.scrollTop),
+              changed: Array.from(painted.heights).flatMap(([each, tall]) => {
+                const next = each.getBoundingClientRect().height;
+                return Math.abs(next - tall) > 1 ? [`${describe(each)} ${Math.round(tall)} to ${Math.round(next)}`] : [];
+              }),
+            });
+        }
+        went = 0;
+        painted = standing();
+      });
+      const stirred = document.createElement("div");
+      stirred.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none";
+      document.body.append(stirred);
+      beforePaint.observe(stirred);
       await new Promise<void>((done) => {
         const tick = (now: number) => {
           gaps.push(now - last);
@@ -949,7 +980,10 @@ async function run(op: Op): Promise<Result> {
           if (surface && by > 0) {
             if (surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 2) direction = -1;
             if (surface.scrollTop <= 0) direction = 1;
+            const before = surface.scrollTop;
             surface.scrollTop += by * direction;
+            went += surface.scrollTop - before;
+            stirred.style.width = stirred.style.width === "1px" ? "2px" : "1px";
           }
           if (line && every > 0 && now >= nextType) {
             insert(line, "a");
@@ -961,6 +995,8 @@ async function run(op: Op): Promise<Result> {
         };
         requestAnimationFrame(tick);
       });
+      beforePaint.disconnect();
+      stirred.remove();
       const sorted = [...gaps].sort((a, b) => a - b);
       return {
         ok: true,
@@ -970,6 +1006,7 @@ async function run(op: Op): Promise<Result> {
         over50: gaps.filter((gap) => gap > 50).length,
         over100: gaps.filter((gap) => gap > 100).length,
         typed,
+        shifts,
         gaps: gaps.map((gap) => Math.round(gap * 10) / 10),
         work: work.map((ms) => Math.round(ms * 10) / 10),
         startedAt: Math.round(started),

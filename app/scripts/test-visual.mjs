@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 const { wholeTex } = await import("../src/visual/tex.ts");
+const { placeTags, ticksOf } = await import("../src/visual/shape.ts");
 const kit = readFileSync(new URL("../src/visual/kit.js", import.meta.url), "utf8");
 
 export function open(block) {
@@ -71,5 +72,25 @@ const hidden = vm.createContext({});
 vm.runInContext(`globalThis.postMessage = () => {}; globalThis.fetch = () => "reached"; globalThis.caches = {}; globalThis.NotInventedYet = 1; Object.setPrototypeOf(globalThis, { WebSocket: 1, indexedDB: 1 });`, hidden);
 vm.runInContext(kit, hidden);
 for (const name of ["fetch", "caches", "WebSocket", "indexedDB", "postMessage", "importScripts", "NotInventedYet", "setTimeout"]) assert.equal(vm.runInContext(`typeof ${name}`, hidden), "undefined", name);
+
+for (const [low, high, most] of [[0.3, 8, 3], [0, 1, 3], [-2, 4, 5], [0, 60, 8], [0.2, 0.9, 2]]) {
+  const ticks = ticksOf(low, high, most);
+  assert.ok(ticks.length >= 2 && ticks.length <= most + 4 && ticks[0] >= low && ticks.at(-1) <= high, `${low} to ${high}: ${ticks}`);
+}
+const crowded = placeTags([{ x: 60, y: 130, wide: 80 }, { x: 90, y: 148, wide: 80 }, { x: 120, y: 150, wide: 80 }], [], { width: 200, top: 20, foot: 150 }, 18);
+for (const a of crowded) for (const b of crowded) assert.ok(a === b || a.left >= b.left + b.wide || b.left >= a.left + a.wide || a.top >= b.top + b.tall || b.top >= a.top + a.tall, "two names of points meet");
+
+const told = readFileSync(new URL("../../src/workspace/learning/notes/window.md", import.meta.url), "utf8");
+const [, example] = /^  ```visual\n([\s\S]*?)^  ```$/m.exec(told);
+const shownExample = open(example.replace(/^  /gm, ""))({ n: 1 });
+assert.deepEqual(shownExample.pieces.map((each) => each.kind), ["plot", "text"]);
+const named = told.slice(told.indexOf("A picture they can move"), told.indexOf("**Planning.**"));
+const offered = new Set([...named.matchAll(/`([a-z]+)\(/g)].map(([, name]) => name).filter((name) => name !== "sample"));
+const laws = /`dist` has ([\s\S]*?), each with/.exec(named)[1].match(/`([a-zA-Z0-9]+)\(/g).map((each) => each.slice(1, -1));
+assert.ok(offered.size > 15 && laws.length === 11);
+const lawful = vm.createContext({ console });
+vm.runInContext(kit, lawful);
+for (const name of offered) assert.equal(vm.runInContext(`typeof (globalThis.${name} ?? dist.${name})`, lawful), "function", `the tutor is told of ${name}`);
+for (const name of laws) for (const part of ["pdf", "cdf", "inv", "sample"]) assert.equal(vm.runInContext(`typeof dist.${name}(3, 4).${part}`, lawful), "function", `${name}.${part}`);
 
 console.log("visual: the kit's values, shapes and refusals hold");

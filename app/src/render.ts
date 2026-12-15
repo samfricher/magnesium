@@ -206,7 +206,7 @@ function renderMath({ tex: source, display }: Math): string {
     let formula: string;
     try {
       const drawn = temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false });
-      formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn)}</span>`;
+      formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn.replace(/^<math><mrow><mo>/, '<math><mrow><mo lspace="0em">'))}</span>`;
     } catch {
       formula = `<span class="formula">${escape(source)}</span>`;
     }

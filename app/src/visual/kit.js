@@ -287,13 +287,17 @@
     return { kind: "plot", ...kept, x: [x0, x1], y, layers: drawn };
   };
 
+  const numbered = (text) => {
+    const found = /^([a-zA-Z])(\d+)$/.exec(String(text));
+    return found ? "$" + found[1] + "_{" + found[2] + "}$" : String(text);
+  };
   const nodeOf = (given) => {
     if (typeof given !== "object" || given === null) return { id: String(given) };
     return { ...given, id: String(given.id ?? given.label ?? "") };
   };
   const graph = (given = {}) => {
     const named = given.nodes ?? [];
-    const nodes = (Array.isArray(named) ? named.map(nodeOf) : Object.entries(named).map(([id, value]) => (Array.isArray(value) ? { id, at: value } : { ...value, id }))).map((each) => ({ ...each, label: String(each.label ?? each.id) }));
+    const nodes = (Array.isArray(named) ? named.map(nodeOf) : Object.entries(named).map(([id, value]) => (Array.isArray(value) ? { id, at: value } : { ...value, id }))).map((each) => ({ ...each, label: numbered(each.label ?? each.id) }));
     const edges = (given.edges ?? []).map((edge) => {
       const read = Array.isArray(edge) ? { from: edge[0], to: edge[1], ...look(edge[2]) } : edge;
       return { ...read, from: String(read.from), to: String(read.to), ...(read.label === undefined ? {} : { label: String(read.label) }) };
@@ -308,7 +312,10 @@
     return { ...given, label: String(given.label ?? ""), children: (given.children ?? []).filter((each) => each !== null && each !== undefined).map(branch) };
   };
   const tree = (given, more) => ({ ...look(more), kind: "tree", root: branch(given) });
-  const tape = (cells, more) => ({ ...look(more), kind: "tape", cells: (Array.isArray(cells) ? cells : Array.from(String(cells))).map((each) => String(each)) });
+  const tape = (cells, more) => {
+    const { state, ...rest } = look(more);
+    return { ...rest, ...(state === undefined ? {} : { state: numbered(state) }), kind: "tape", cells: (Array.isArray(cells) ? cells : Array.from(String(cells))).map((each) => String(each)) };
+  };
   const code = (text, more) => ({ ...(typeof more === "number" ? { at: more } : look(more)), kind: "code", text: Array.isArray(text) ? text.join("\n") : String(text) });
   const table = (rows, more) => ({
     ...look(more),

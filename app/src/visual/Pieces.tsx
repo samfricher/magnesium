@@ -11,6 +11,7 @@ import {
   letters,
   linePath,
   placeNodes,
+  placeTags,
   placeTree,
   scaled,
   tickWords,
@@ -52,6 +53,7 @@ function useWidth(box: RefObject<HTMLElement | null>): number {
 }
 
 const LETTER = 7;
+const TAGS_AT_MOST = 40;
 const plain = (value: number, [low, high]: [number, number]) => {
   const places = Math.min(8, Math.max(0, 2 - Math.floor(Math.log10(high - low || 1))));
   return value.toFixed(places).replace(/^-(?=0(\.0*)?$)/, "").replace("-", "−");
@@ -60,9 +62,19 @@ const plain = (value: number, [low, high]: [number, number]) => {
 type Series = { layer: Layer; tone: string };
 
 function toned(layers: Layer[]): Series[] {
-  let next = 0;
+  const given = new Map<string, string>();
+  const isLine = (layer: Layer) => ["curve", "path", "bars"].includes(layer.layer);
+  const crowd = layers.filter((layer) => isLine(layer) && !layer.tone && !layer.label).length > 3;
+  const rest = layers.some((layer) => isLine(layer) && layer.label) ? "quiet" : "main";
   let last = "main";
-  const lines = layers.map((layer) => (["curve", "path", "bars"].includes(layer.layer) ? toneOf(layer.tone, layer.tone ? -1 : next++) || "main" : ""));
+  const lines = layers.map((layer, n) => {
+    if (!isLine(layer)) return "";
+    if (layer.tone) return toneOf(layer.tone) || "main";
+    if (!layer.label && crowd) return rest;
+    const key = layer.label || String(n);
+    if (!given.has(key)) given.set(key, toneOf(undefined, given.size) || "quiet");
+    return given.get(key)!;
+  });
   const curves = lines.filter((_, n) => layers[n].layer === "curve");
   return layers.map((layer, n) => {
     if (lines[n]) {
@@ -80,7 +92,13 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
   const width = useWidth(box);
   const [over, setOver] = useState<number | null>(null);
   const series = useMemo(() => toned(piece.layers), [piece]);
-  const named = series.filter(({ layer }) => layer.label && ["curve", "path", "bars", "area"].includes(layer.layer));
+  const keyed = ({ layer }: Series) => Boolean(layer.label) && ["curve", "path", "bars", "area"].includes(layer.layer);
+  const shared = ({ layer }: Series) => layer.layer === "point" && Boolean(layer.label) && series.some((other) => other.layer !== layer && other.layer.label === layer.label && (keyed(other) || other.layer.layer === "point"));
+  const named = series.filter((each, n) => {
+    const { layer, tone } = each;
+    if (shared(each)) return !series.some((other, at) => other.layer.label === layer.label && (keyed(other) || (at < n && other.layer.layer === "point" && other.tone === tone)));
+    return keyed(each) && series.findIndex((other) => other.layer.label === layer.label && other.layer.layer === layer.layer && other.tone === tone) === n;
+  });
   const uprights = series.filter(({ layer }) => layer.layer === "vline" && typeof layer.x === "number");
 
   const given = typeof piece.height === "number" ? Math.min(520, Math.max(90, piece.height)) : 0;
@@ -101,8 +119,10 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
       return { layer, line, wide, flipped, at: flipped ? line - wide : line };
     })
     .sort((a, b) => a.at - b.at);
-  const rows = apart(flags.map(({ at, wide }) => ({ at, wide })), 6);
-  const top = 8 + (flags.length > 0 ? (Math.max(...rows) + 1) * 19 : 0);
+  const first = piece.ylabel ? [{ at: 0, wide: letters(piece.ylabel) * LETTER + 8 }] : [];
+  const everyRow = apart([...first, ...flags.map(({ at, wide }) => ({ at, wide }))], 6);
+  const rows = everyRow.slice(first.length);
+  const top = 8 + (everyRow.length > 0 ? (Math.max(...everyRow) + 1) * 19 : 0);
   const y = scaled(piece.y[0], piece.y[1], top + body, top);
   const base = piece.y[0] <= 0 && piece.y[1] >= 0 ? y(0) : top + body;
   const custom = Array.isArray(piece.ticks);
@@ -111,6 +131,15 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
   const xWords = custom ? marks.map(([, words]) => words) : tickWords(xs);
   const foot = top + body;
   const height = foot + 20 + (piece.xlabel ? 19 : 0);
+  const field = { x: left - 3, y: top - 3, width: Math.max(0, width - right - left + 6), height: body + 6, viewBox: `${left - 3} ${top - 3} ${Math.max(1, width - right - left + 6)} ${body + 6}`, overflow: "hidden" };
+
+  const spots = series.filter((each) => each.layer.layer === "point" && each.layer.label && !shared(each) && inside(each.layer, piece)).slice(0, TAGS_AT_MOST);
+  const tags = placeTags(
+    spots.map(({ layer }) => ({ x: x(layer.x!), y: y(layer.y!), wide: letters(layer.label!) * (LETTER - 0.4) + 4 })),
+    flags.map(({ at, wide }, n) => ({ left: at, top: 4 + rows[n] * 19, wide, tall: 18 })),
+    { width, top, foot },
+    18,
+  );
 
   const curves = series.filter(({ layer }) => layer.layer === "curve" || layer.layer === "bars");
   const read = over === null ? [] : curves.flatMap(({ layer, tone }) => {
@@ -119,7 +148,7 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
     let best = points[0];
     for (const point of points) if (Math.abs(point[0] - over) < Math.abs(best[0] - over)) best = point;
     const step = points.length > 1 ? Math.abs(points[1][0] - points[0][0]) : 1;
-    return best[1] === null || Math.abs(best[0] - over) > step ? [] : [{ x: best[0], y: best[1], tone, label: layer.label }];
+    return best[1] === null || Math.abs(best[0] - over) > step || best[1] < piece.y[0] || best[1] > piece.y[1] ? [] : [{ x: best[0], y: best[1], tone, label: layer.label }];
   });
   const lined = read.length > 0 ? read[0].x : null;
 
@@ -135,7 +164,7 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
         <p className="vis-legend">
           {named.map(({ layer, tone }, n) => (
             <span key={n} className="vis-key">
-              <i className={`vis-swatch ${layer.layer === "area" ? "area" : layer.layer === "bars" ? "bar" : "stroke"}${layer.dashed ? " dashed" : ""}`} data-tone={tone} />
+              <i className={`vis-swatch ${layer.layer === "area" ? "area" : layer.layer === "bars" ? "bar" : layer.layer === "point" ? "dot" : "stroke"}${layer.dashed ? " dashed" : ""}`} data-tone={tone} />
               <Words text={layer.label!} />
             </span>
           ))}
@@ -148,13 +177,15 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
               {ys.map((each) => (
                 <line key={each} className="vis-grid" x1={left} x2={width - right} y1={y(each)} y2={y(each)} />
               ))}
-              {series.map(({ layer, tone }, n) =>
-                layer.layer === "area" ? (
-                  <path key={n} className="vis-area" data-tone={tone} d={areaPath(layer.points ?? [], x, y)} />
-                ) : layer.layer === "bars" ? (
-                  <Bars key={n} layer={layer} tone={tone} x={x} y={y} base={base} />
-                ) : null,
-              )}
+              <svg {...field}>
+                {series.map(({ layer, tone }, n) =>
+                  layer.layer === "area" ? (
+                    <path key={n} className="vis-area" data-tone={tone} d={areaPath(layer.points ?? [], x, y)} />
+                  ) : layer.layer === "bars" ? (
+                    <Bars key={n} layer={layer} tone={tone} x={x} y={y} base={base} />
+                  ) : null,
+                )}
+              </svg>
               <line className="vis-axis" x1={left} x2={width - right} y1={base} y2={base} />
               {xs.map((each, n) => (
                 <line key={n} className="vis-axis" x1={x(each)} x2={x(each)} y1={foot} y2={foot + 4} />
@@ -166,11 +197,13 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
               {series.map(({ layer, tone }, n) =>
                 layer.layer === "hline" && typeof layer.y === "number" && layer.y >= piece.y[0] && layer.y <= piece.y[1] ? (
                   <line key={n} className={`vis-upright${layer.dashed === false ? "" : " dashed"}`} data-tone={tone} x1={left} x2={width - right} y1={y(layer.y)} y2={y(layer.y)} />
-                ) : layer.layer === "curve" || layer.layer === "path" ? (
-                  <path key={n} className={`vis-curve${layer.dashed ? " dashed" : ""}`} data-tone={tone} d={linePath(layer.points ?? [], x, y, foot, top)} />
                 ) : null,
               )}
+              <svg {...field}>
+                {series.map(({ layer, tone }, n) => (layer.layer === "curve" || layer.layer === "path" ? <path key={n} className={`vis-curve${layer.dashed ? " dashed" : ""}`} data-tone={tone} d={linePath(layer.points ?? [], x, y, foot, top)} /> : null))}
+              </svg>
               {lined !== null && <line className="vis-cross" x1={x(lined)} x2={x(lined)} y1={top} y2={foot} />}
+              {tags.map((tag, n) => (tag.led ? <line key={n} className="vis-lead" x1={x(spots[n].layer.x!)} x2={x(spots[n].layer.x!)} y1={y(spots[n].layer.y!) - 6} y2={tag.top + 4} /> : null))}
               {series.map(({ layer, tone }, n) => (layer.layer === "point" && inside(layer, piece) ? <circle key={n} className="vis-point" data-tone={tone} cx={x(layer.x!)} cy={y(layer.y!)} r={4.5} /> : null))}
               {read.map((each, n) => (
                 <circle key={n} className="vis-point" data-tone={each.tone} cx={x(each.x)} cy={y(each.y)} r={4} />
@@ -187,7 +220,7 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
               </span>
             ))}
             {piece.xlabel && <Words className="vis-axis-name" text={piece.xlabel} style={{ left: (left + width - right) / 2, top: foot + 22 }} />}
-            {piece.ylabel && <Words className="vis-axis-name y" text={piece.ylabel} style={{ left: left + 4, top: 0 }} />}
+            {piece.ylabel && <Words className="vis-axis-name y" text={piece.ylabel} style={{ left: 0, top: 2 }} />}
             {flags.map(({ layer, line, flipped }, n) => (
               <Words key={n} className={`vis-flag${flipped ? " flipped" : ""}`} text={layer.label!} style={flipped ? { right: width - line + 5, top: 4 + rows[n] * 19 } : { left: line + 5, top: 4 + rows[n] * 19 }} />
             ))}
@@ -195,10 +228,12 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
               if (!layer.label) return null;
               if (layer.layer === "hline" && typeof layer.y === "number" && layer.y >= piece.y[0] && layer.y <= piece.y[1]) return <Words key={n} className="vis-flag flipped" text={layer.label} style={{ right: right + 2, top: y(layer.y) - 19 }} />;
               if (!inside(layer, piece)) return null;
-              const late = x(layer.x!) + letters(layer.label) * LETTER + 10 > width;
-              if (layer.layer === "point") return <Words key={n} className="vis-flag" text={layer.label} style={{ ...(late ? { right: width - x(layer.x!) + 7 } : { left: x(layer.x!) + 7 }), top: y(layer.y!) - 21 }} />;
               if (layer.layer === "note") return <Words key={n} className="vis-note" text={layer.label} style={{ left: x(layer.x!), top: y(layer.y!) }} />;
               return null;
+            })}
+            {tags.map((tag, n) => {
+              const at = x(spots[n].layer.x!);
+              return <Words key={n} className="vis-flag" text={spots[n].layer.label!} style={{ ...(tag.left < at ? { right: width - at + 7 } : { left: at + 7 }), top: tag.top }} />;
             })}
             {read.length > 0 && (
               <div className={`vis-read${x(lined!) > width * 0.6 ? " late" : ""}`} style={x(lined!) > width * 0.6 ? { right: width - x(lined!) + 9, top } : { left: x(lined!) + 9, top }}>
@@ -288,22 +323,22 @@ function Graph({ piece, tall }: { piece: GraphPiece; tall: boolean }) {
   const begun = piece.nodes.some((node) => node.start);
   const pad = { left: widest + (begun ? 30 : 8), right: widest + 8 };
   const room = Math.max(0, width - pad.left - pad.right);
-  const tight = span.x > 0 ? Math.max((widest * 2 + 14) / (Number.isFinite(nearest) ? nearest : 1), room / span.x) : wanted;
+  const least = Math.max(widest * 2 + 14, edgeWords + widest * 2 + 10) / (Number.isFinite(nearest) ? nearest : 1);
+  const smallest = Math.min(480, Math.ceil(span.x * Math.min(least, wanted) + pad.left + pad.right));
+  const tight = span.x > 0 ? Math.max(least, room / span.x) : wanted;
   const unit = { x: Math.min(wanted, tight), y: Math.min(wanted, 96 / (Number.isFinite(nearest) ? nearest : 1)) };
   const drawnWide = Math.max(width, span.x * unit.x + pad.left + pad.right);
   const shift = (drawnWide - span.x * unit.x - pad.left - pad.right) / 2;
-  const looped = new Set(edges.filter((edge) => edge.from === edge.to).map((edge) => edge.from));
   const below = (id: string) => span.y > 0 && places.get(id)!.y - low.y > span.y / 2 + 1e-9;
-  const noted = piece.nodes.some((node) => node.note);
-  const up = [...looped].some((id) => !below(id)) ? 78 : 26;
-  const down = [...looped].some(below) ? 78 : noted ? 42 : 26;
-  const height = span.y * unit.y + up + down;
-  const grown = new Map<string, Grown>(piece.nodes.map((node) => {
-    const spot = places.get(node.id)!;
-    return [node.id, { id: node.id, half: halves.get(node.id)!, tall: 19, place: { x: shift + pad.left + (spot.x - low.x) * unit.x, y: up + (spot.y - low.y) * unit.y } }];
-  }));
   const pairs = new Set(edges.map((edge) => `${edge.from} ${edge.to}`));
-  const lines = edges.map((edge) => {
+  const layOut = (up: number) => {
+    const grown = new Map<string, Grown>(piece.nodes.map((node) => {
+      const spot = places.get(node.id)!;
+      return [node.id, { id: node.id, half: halves.get(node.id)!, tall: 19, place: { x: shift + pad.left + (spot.x - low.x) * unit.x, y: up + (spot.y - low.y) * unit.y } }];
+    }));
+    return { grown, lines: edges.map((edge) => lineOf(edge, grown)) };
+  };
+  const lineOf = (edge: GraphEdge, grown: Map<string, Grown>) => {
     const from = grown.get(edge.from)!;
     const to = grown.get(edge.to)!;
     if (edge.from === edge.to) return drawLoop(from.place, from.tall + (directed ? 2 : 0), below(edge.from) ? -1 : 1);
@@ -318,9 +353,15 @@ function Graph({ piece, tall }: { piece: GraphPiece; tall: boolean }) {
     });
     const bend = directed && pairs.has(`${edge.to} ${edge.from}`) ? 15 : crossed ? 34 : 0;
     return drawEdge(from.place, to.place, reach(from, dx, dy), reach(to, dx, dy) + (directed ? 3 : 0), bend);
-  });
+  };
+  const loose = layOut(0);
+  const tops = [...[...loose.grown.values()].map((node) => node.place.y - node.tall), ...loose.lines.map((line, n) => line.words.y - (edges[n].label ? 11 : 0))];
+  const bottoms = [...piece.nodes.map((node) => loose.grown.get(node.id)!.place.y + (node.note ? 38 : 19)), ...loose.lines.map((line, n) => line.words.y + (edges[n].label ? 11 : 0))];
+  const up = 5 - Math.min(...tops);
+  const height = Math.max(...bottoms) + up + 5;
+  const { grown, lines } = layOut(up);
   return (
-    <div className="vis-graph" ref={box} style={{ height }}>
+    <div className="vis-graph" ref={box} style={{ height, "--wide": `${smallest}px` } as CSSProperties}>
       {width > 0 && (
         <div className="vis-canvas" style={{ width: drawnWide, height }}>
           <svg width={drawnWide} height={height} aria-hidden="true">
@@ -579,7 +620,10 @@ export function useHeld(box: RefObject<HTMLElement | null>, on: boolean, keep: (
   useEffect(() => {
     const el = box.current;
     if (!el || !on) return;
-    const watch = new ResizeObserver(() => el.offsetHeight > 0 && keep(el.offsetHeight));
+    const watch = new ResizeObserver(() => {
+      const { height } = el.getBoundingClientRect();
+      if (height > 0) keep(height);
+    });
     watch.observe(el);
     return () => watch.disconnect();
   }, [on]);

@@ -50,10 +50,30 @@ export function ticksOf(low: number, high: number, most: number): number[] {
   const raw = (high - low) / Math.max(1, most);
   if (!(raw > 0) || !Number.isFinite(raw)) return [];
   const size = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((each) => each * size).find((each) => each >= raw - 1e-12 * size) ?? raw;
-  const first = Math.ceil(low / step - 1e-9);
-  const last = Math.floor(high / step + 1e-9);
-  return Array.from({ length: Math.min(50, last - first + 1) }, (_, n) => Number(((first + n) * step).toPrecision(12)));
+  const steps = [0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10].map((each) => each * size);
+  let at = steps.findIndex((each) => each >= raw - 1e-12 * size);
+  const ends = (step: number) => [Math.ceil(low / step - 1e-9), Math.floor(high / step + 1e-9)];
+  while (at > 0 && ends(steps[at])[1] <= ends(steps[at])[0]) at -= 1;
+  const [first, last] = ends(steps[at]);
+  return Array.from({ length: Math.min(50, last - first + 1) }, (_, n) => Number(((first + n) * steps[at]).toPrecision(12)));
+}
+
+export type Patch = { left: number; top: number; wide: number; tall: number };
+export type Tag = Patch & { led: boolean };
+
+export function placeTags(points: { x: number; y: number; wide: number }[], taken: Patch[], canvas: { width: number; top: number; foot: number }, tall: number): Tag[] {
+  const held = [...taken, ...points.map(({ x, y }) => ({ left: x - 5, top: y - 5, wide: 10, tall: 10 }))];
+  const meets = (a: Patch) => held.some((b) => a.left < b.left + b.wide && b.left < a.left + a.wide && a.top < b.top + b.tall && b.top < a.top + a.tall);
+  return points.map(({ x, y, wide }) => {
+    const sides = x + wide + 7 > canvas.width ? [x - wide - 7, x + 7] : [x + 7, x - wide - 7];
+    const tries: Tag[] = [];
+    for (let row = 0; row < 7; row++) for (const left of sides) tries.push({ left, top: y - tall - 4 - row * tall, wide, tall, led: row > 0 });
+    for (const left of sides) tries.push({ left, top: y + 5, wide, tall, led: false });
+    const fits = tries.filter((each) => each.left >= 0 && each.left + wide <= canvas.width && each.top >= canvas.top - tall && each.top + tall <= canvas.foot + 2);
+    const chosen = fits.find((each) => !meets(each)) ?? fits[0] ?? tries[0];
+    held.push(chosen);
+    return chosen;
+  });
 }
 
 export function tickWords(ticks: number[]): string[] {
@@ -217,9 +237,26 @@ export function cellsShown(count: number, head: number | undefined, room: number
 const list = (given: unknown): unknown[] => (Array.isArray(given) ? given : []);
 const PIECES_AT_MOST = 60;
 const MARKS_AT_MOST = 4000;
+const VALUES_AT_MOST = 150_000;
+const LETTERS_AT_MOST = 200_000;
+const DEEP_AT_MOST = 60;
+
+function weigh(given: unknown): void {
+  let values = 0;
+  let written = 0;
+  const walk = (each: unknown, deep: number) => {
+    values += 1;
+    if (typeof each === "string") written += each.length;
+    if (values > VALUES_AT_MOST || written > LETTERS_AT_MOST || deep > DEEP_AT_MOST) throw new Error("the drawing has too many marks to show");
+    if (Array.isArray(each)) for (const one of each) walk(one, deep + 1);
+    else if (typeof each === "object" && each !== null) for (const one of Object.values(each)) walk(one, deep + 1);
+  };
+  walk(given, 0);
+}
 
 export function readDrawing(given: unknown): Drawing {
   const raw = (given ?? {}) as Record<string, unknown>;
+  weigh(raw.pieces);
   let marks = 0;
   const read = (piece: unknown): Piece | null => {
     if (typeof piece !== "object" || piece === null) return null;

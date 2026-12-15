@@ -136,7 +136,7 @@ export class Visual {
       }
     } finally {
       this.busy = false;
-      if (first) keep(this.key, { running: undefined });
+      if (first) requestAnimationFrame(() => window.setTimeout(() => keep(this.key, { running: undefined })));
     }
   }
 
@@ -162,6 +162,11 @@ export class Visual {
       return String(problem);
     }
   }
+
+  refuse = (error: string): void => {
+    stop(this.key);
+    this.set({ error, ...(this.shown.moved ? {} : { drawing: null }) });
+  };
 
   private putBack(): void {
     const values = Object.fromEntries((this.shown.about?.controls ?? []).map((control) => [control.key, control.value]));
@@ -206,7 +211,7 @@ export class Visual {
 
   height = (): number | undefined => keepings()[this.key]?.h;
   sized = (height: number): void => {
-    if (Math.abs((this.height() ?? 0) - height) > 1) keep(this.key, { h: Math.round(height) });
+    if (Math.abs((this.height() ?? 0) - height) > 1) keep(this.key, { h: Math.round(height * 64) / 64 });
   };
 
   news = (): string | null => {

@@ -18,6 +18,7 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-paper-time.mjs
   node scripts/test-prefs.mjs
   node scripts/test-formats.mjs
+  node scripts/test-visual.mjs
   node scripts/test-earlier.mjs
   node scripts/test-work-lines.mjs
   node scripts/test-not-tried.mjs

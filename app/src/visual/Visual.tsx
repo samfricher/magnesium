@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Pieces, useHeld, Words } from "./Pieces";
 import { pathOf, visualOf, type Shown, type Visual as Held } from "./store";
@@ -21,7 +21,32 @@ function useNear(box: RefObject<HTMLElement | null>, margin: string, first: bool
   return near;
 }
 
-export default function Visual({ source, tall = false, onBeside }: { source: string; tall?: boolean; onBeside?: (path: string) => void }) {
+type Props = { source: string; tall?: boolean; onBeside?: (path: string) => void };
+
+class Shelter extends Component<{ source: string; children: ReactNode }, { fallen: number; down: boolean }> {
+  state = { fallen: 0, down: false };
+  static getDerivedStateFromError() {
+    return { down: true };
+  }
+  componentDidCatch(error: unknown) {
+    visualOf(this.props.source).refuse(String(error));
+    this.setState(({ fallen }) => ({ fallen: fallen + 1, down: fallen >= 3 }));
+  }
+  render() {
+    if (this.state.down) return <figure className="vis failed" data-role="visual" data-failed="it could not be shown" />;
+    return this.props.children;
+  }
+}
+
+export default function Visual(props: Props) {
+  return (
+    <Shelter key={props.source} source={props.source}>
+      <Picture {...props} />
+    </Shelter>
+  );
+}
+
+function Picture({ source, tall = false, onBeside }: Props) {
   const visual = useMemo(() => visualOf(source), [source]);
   const shown = useSyncExternalStore(visual.hear, visual.get);
   const box = useRef<HTMLElement>(null);
