@@ -66,8 +66,44 @@ pub struct Helpers {
     pub root: PathBuf,
     pub payment: Payment,
     pub pick: Arc<Mutex<Picked>>,
-    pub planning: Arc<AtomicBool>,
+    pub planning: Arc<Planning>,
     pub trace: Trace,
+}
+
+#[derive(Clone, Debug, Default)]
+enum Going {
+    #[default]
+    Nothing,
+    Asked,
+    Unasked(Arc<AtomicBool>),
+}
+
+#[derive(Debug, Default)]
+pub struct Planning(Mutex<Going>);
+
+impl Planning {
+    fn begin(&self, asked: bool) -> Option<Arc<AtomicBool>> {
+        let mut going = held(&self.0);
+        match &*going {
+            Going::Asked => return None,
+            Going::Unasked(_) if !asked => return None,
+            Going::Unasked(give_way) => give_way.store(true, Ordering::SeqCst),
+            Going::Nothing => {}
+        }
+        let mine = Arc::new(AtomicBool::new(false));
+        *going = if asked {
+            Going::Asked
+        } else {
+            Going::Unasked(Arc::clone(&mine))
+        };
+        Some(mine)
+    }
+
+    fn end(&self, gave_way: &AtomicBool) {
+        if !gave_way.load(Ordering::SeqCst) {
+            *held(&self.0) = Going::Nothing;
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -192,6 +228,7 @@ fn run(
     prompt: &str,
     limit: Duration,
     warning: Option<Warning>,
+    give_way: &AtomicBool,
 ) -> Result<String, Ended> {
     let streamed = warning.is_some();
     let mut command = paths::command(&helpers.claude);
@@ -275,10 +312,17 @@ fn run(
             let _ = child.wait();
             break None;
         }
-        if result.is_none() && started.elapsed() > limit {
+        let ended = if give_way.load(Ordering::SeqCst) {
+            Some(Ended::GaveWay)
+        } else if result.is_none() && started.elapsed() > limit {
+            Some(Ended::OutOfTime)
+        } else {
+            None
+        };
+        if let Some(ended) = ended {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Ended::OutOfTime);
+            return Err(ended);
         }
         if result.is_none()
             && let Some(due) = warning.take_if(|due| started.elapsed() >= due.at)
@@ -322,6 +366,7 @@ fn run(
 #[derive(Debug)]
 enum Ended {
     OutOfTime,
+    GaveWay,
     Failed(String),
 }
 
@@ -329,6 +374,7 @@ impl std::fmt::Display for Ended {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Ended::OutOfTime => f.write_str("it ran out of time"),
+            Ended::GaveWay => f.write_str("the learner asked for a plan of their own"),
             Ended::Failed(why) => f.write_str(why),
         }
     }
@@ -502,7 +548,7 @@ fn planner_report(
             "The planning run for {target} was stopped at its limit of {} before it sent a report.",
             span(limit)
         ),
-        Err(Ended::Failed(why)) => format!("The planning run for {target} failed: {why}."),
+        Err(why) => format!("The planning run for {target} failed: {why}."),
     };
     let (wrote, written) = what_was_written(target, &before(), &after());
     let stays = if wrote {
@@ -538,12 +584,15 @@ impl Helpers {
         if let (Some(target), Some(brief)) =
             (planning["target"].as_str(), planning["brief"].as_str())
         {
-            self.plan(target, brief.to_owned(), deliver);
+            let asked = (planning["by"] != "runtime").then_some(deliver);
+            self.start(
+                target,
+                brief.to_owned(),
+                PLAN_LIMIT,
+                PLAN_WARN_BEFORE,
+                asked,
+            );
         }
-    }
-
-    fn plan(&self, target: &str, brief: String, deliver: Deliver) {
-        self.plan_for(target, brief, PLAN_LIMIT, PLAN_WARN_BEFORE, deliver);
     }
 
     pub fn plan_for(
@@ -554,17 +603,30 @@ impl Helpers {
         warn_before: Duration,
         deliver: Deliver,
     ) {
+        self.start(target, brief, limit, warn_before, Some(deliver));
+    }
+
+    fn start(
+        &self,
+        target: &str,
+        brief: String,
+        limit: Duration,
+        warn_before: Duration,
+        asked: Option<Deliver>,
+    ) {
         let Some(target) = slug(target).map(str::to_owned) else {
             (self.trace)("a planning run was asked for with a target that is not a slug");
             return;
         };
-        if self.planning.swap(true, Ordering::SeqCst) {
+        let Some(give_way) = self.planning.begin(asked.is_some()) else {
             (self.trace)("a planning run is already going: this one is not started");
-            deliver(from_planner(&format!(
-                "A planning run for another request is still going, so this one for {target} was not started. Send the brief again once its report arrives."
-            )));
+            if let Some(deliver) = asked {
+                deliver(from_planner(&format!(
+                    "A planning run for another request is still going, so this one for {target} was not started. Send the brief again once its report arrives."
+                )));
+            }
             return;
-        }
+        };
         let helpers = self.clone();
         thread::spawn(move || {
             (helpers.trace)(&format!("planning run for {target} started"));
@@ -579,20 +641,26 @@ impl Helpers {
                     at: limit.saturating_sub(warn_before),
                     text: time_is_nearly_up(warn_before),
                 }),
+                &give_way,
             );
             if let Err(why) = &outcome {
                 (helpers.trace)(&format!("planning run for {target} ended early: {why}"));
             }
-            let report = planner_report(
-                &target,
-                outcome,
-                limit,
-                || before,
-                || written_now(&helpers, &target),
-            );
-            helpers.planning.store(false, Ordering::SeqCst);
+            let report = asked.map(|deliver| {
+                let report = planner_report(
+                    &target,
+                    outcome,
+                    limit,
+                    || before,
+                    || written_now(&helpers, &target),
+                );
+                (deliver, from_planner(&report))
+            });
+            helpers.planning.end(&give_way);
             (helpers.trace)(&format!("planning run for {target} ended"));
-            deliver(from_planner(&report));
+            if let Some((deliver, report)) = report {
+                deliver(report);
+            }
         });
     }
 }
@@ -610,7 +678,7 @@ mod tests {
             root: PathBuf::from(root),
             payment: Payment::Plan,
             pick: picked(Some("sonnet".into()), Some("medium".into())),
-            planning: Arc::new(AtomicBool::new(false)),
+            planning: Arc::default(),
             trace: Arc::new(|_| {}),
         }
     }
