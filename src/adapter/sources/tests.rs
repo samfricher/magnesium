@@ -649,7 +649,13 @@ fn sections_of_a_file_not_indexed_yet_say_so_and_how_far_the_folder_is() {
     assert!(note.contains("1 of 2 readable files"), "{waiting}");
     assert!(!note.contains("by eye"), "{waiting}");
 
-    let listed = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+    let asked = std::time::Instant::now();
+    let listed = loop {
+        let listed = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+        if listed["indexed"] == true || asked.elapsed() > std::time::Duration::from_secs(30) {
+            break listed;
+        }
+    };
     assert_eq!(listed["indexed"], true, "{listed}");
     assert_eq!(
         listed["sections"]
