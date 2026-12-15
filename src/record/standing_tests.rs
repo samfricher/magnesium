@@ -503,7 +503,7 @@ fn every_request_is_in_the_opening_state_and_a_long_list_ends_it() {
     {
         assert_eq!(whole.matches(&id).count(), 1, "{id}");
     }
-    assert!(state.last().unwrap().contains("s1 \"short answers\""));
+    assert_eq!(state.last().unwrap(), "- s1 \"short answers\"");
 }
 #[test]
 fn a_long_list_still_fits_a_message_and_says_what_it_left_out() {

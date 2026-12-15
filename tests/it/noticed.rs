@@ -305,6 +305,10 @@ fn a_long_list_of_requests_leaves_the_checks_due_in_every_message_and_in_the_fir
         "Worked on this sitting",
         "- pairs",
         "- triples",
+        "Ask-again list: 2 items",
+        "- s5 \"request 09",
+        "- e5 \"request 08",
+        "- s2 \"request 03",
     ] {
         assert!(first.contains(kept), "{kept:?} is not in {first}");
     }

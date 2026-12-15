@@ -500,20 +500,17 @@ pub(crate) fn line(conn: Option<&Connection>, room: usize) -> Option<String> {
     (!found.is_empty()).then(|| newest_within(&found, room, "listed when the conversation began").0)
 }
 
-pub(crate) fn opening(conn: &Connection) -> (Option<String>, Option<String>) {
+pub(crate) fn opening(conn: &Connection) -> (Option<String>, Vec<String>) {
     let found = newest_first(Some(conn));
     if found.is_empty() {
-        return (None, None);
+        return (None, Vec::new());
     }
     let (first, shown) = newest_within(&found, MESSAGE_BYTES, "further down");
     let older = &found[shown..];
-    let rest = (!older.is_empty()).then(|| {
-        format!(
-            "Older standing requests, to follow in the same way: {}.",
-            named(older)
-        )
-    });
-    (Some(first), rest)
+    let head = (!older.is_empty())
+        .then(|| "Older standing requests, to follow in the same way:".to_owned());
+    let each = older.iter().map(|wish| format!("- {}", quoted(wish)));
+    (Some(first), head.into_iter().chain(each).collect())
 }
 
 pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
