@@ -411,7 +411,8 @@ pub(crate) fn lesson_value(
         )
         .optional()
         .ok()
-        .flatten();
+        .flatten()
+        .or_else(|| log::last_day(&conn, &thread));
     let days_ago = last_day
         .as_deref()
         .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())

@@ -1672,8 +1672,14 @@ pub(crate) fn to_json(
 }
 
 pub(crate) fn text(value: &Value) -> String {
-    if value.get("record").is_some() {
-        return "No record yet: no lesson has used turn in this folder.".into();
+    let anything = value["items"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+        || value["sitting"]["later"]
+            .as_array()
+            .is_some_and(|later| !later.is_empty());
+    if !anything {
+        return "No answers on the record yet, so nothing is due.".into();
     }
     let mut out = format!(
         "Today {}. Test day: {}.\n",

@@ -104,10 +104,10 @@ fn a_lesson_an_earlier_version_opened_keeps_its_goal_and_goes_on_with_turn() {
     v2::init(&e);
     old_store::message(&e, "o1", "learner", "what is b?");
     old_store::message(&e, "o2", "tutor", "b is the coefficient of x.");
-    assert_eq!(
-        lesson(&e, &["--conversation", "old"])["goal"],
-        "Learn coefficient roles"
-    );
+    let shown = lesson(&e, &["--conversation", "old"]);
+    assert_eq!(shown["goal"], "Learn coefficient roles");
+    assert!(shown["last_day"].is_string(), "{shown}");
+    assert!(shown["days_ago"].is_number(), "{shown}");
     let notice = v2::context(&v2::prompt(&e, "claude", "old", Some("n1"), "and c?"));
     assert!(notice.contains("call turn once"), "{notice}");
     v2::tool(&e, "claude", "old", "turn", json!({"message": "question"}));

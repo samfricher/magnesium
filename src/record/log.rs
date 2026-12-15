@@ -46,6 +46,17 @@ pub(crate) fn lesson_open(conn: &Connection, host: &HostContext) -> Result<bool,
     .map_err(fail)
 }
 
+pub(crate) fn last_day(conn: &Connection, thread: &str) -> Option<String> {
+    conn.query_row(
+        "SELECT max(coalesce(occurred_ms, captured_ms)) FROM messages WHERE thread = ?1",
+        [thread],
+        |r| r.get::<_, Option<i64>>(0),
+    )
+    .ok()
+    .flatten()
+    .map(|ms| crate::study_day::local_day(ms).to_string())
+}
+
 pub(crate) fn open_lesson(
     conn: &Connection,
     host: &HostContext,
