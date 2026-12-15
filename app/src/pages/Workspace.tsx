@@ -12,8 +12,9 @@ import { strikeOf } from "../noticed";
 import { sourceRef } from "../sources";
 import type { Core, CourseMap, Home, LessonInfo, Materials, Paper, PaperSitting } from "../types";
 import { displayName, goalName, materialKind, materialTitle, namedByItsWords, shortDay, withoutPaths } from "../words";
-import { CourseMapParts } from "./CourseMap";
+import { Beside, CourseMapParts } from "./CourseMap";
 import { Part, Row as PageRow, useMargin } from "./Margin";
+import type { NoticedActs } from "./Noticed";
 import { usePlacesFocus } from "./places";
 import { Requests } from "./Requests";
 
@@ -73,7 +74,7 @@ const readMap = (api: Core, folder: string, target: string | null = null) =>
   once(`map:${folder}:${target ?? ""}`, () => api.courseMap(folder, target).then((map) => put(folder, { map, mapFailed: false }), () => put(folder, { mapFailed: true })));
 
 let mapReads = 0;
-const readMapAgain = async (api: Core, folder: string, target: string) => {
+const readMapAgain = async (api: Core, folder: string, target: string | null) => {
   const mine = ++mapReads;
   const map = await api.courseMap(folder, target);
   if (mine === mapReads) put(folder, { map, mapFailed: false });
@@ -370,6 +371,17 @@ export function WorkspacePage(props: Props) {
     if (front) read(true);
   }, [front, read, props.refresh]);
 
+  const noticedActs: NoticedActs = {
+    onStrike: async (line, struck) => {
+      await api.strikeLine(folder, strikeOf(line, struck));
+      await readMapAgain(api, folder, map?.target ?? null);
+      void readHome(api, folder, false);
+    },
+    onMessage: (event) => api.loggedMessage(folder, event),
+    onRead: openMaterial,
+    onNote: props.onNote,
+  };
+
   const toggle = (part: Opened) => {
     setParts((old) => {
       const next = new Set(old);
@@ -616,25 +628,19 @@ export function WorkspacePage(props: Props) {
                   <p className="mg-cue">The record could not be read.</p>
                 </Part>
               ) : map === null || map.map === "none" ? (
-                <Part head="Your work" className="mg-work">
-                  <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
-                </Part>
+                <>
+                  <Part head="Your work" className="mg-work">
+                    <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
+                  </Part>
+                  <Beside items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." acts={noticedActs} />
+                </>
               ) : (
                 <CourseMapParts
                   map={map}
                   onTarget={(slug) => void readMap(api, folder, slug)}
                   onRead={openMaterial}
                   onSet={(words) => props.onSetNext(folder, words)}
-                  acts={{
-                    onStrike: async (line, struck) => {
-                      await api.strikeLine(folder, strikeOf(line, struck));
-                      await readMapAgain(api, folder, map.target);
-                      void readHome(api, folder, false);
-                    },
-                    onMessage: (event) => api.loggedMessage(folder, event),
-                    onRead: openMaterial,
-                    onNote: props.onNote,
-                  }}
+                  acts={noticedActs}
                 />
               )}
             </div>
@@ -669,7 +675,7 @@ export function WorkspacePage(props: Props) {
             </Part>
           )}
 
-          {!sitting && requestable && parts.has("requests") && <Requests api={api} folder={folder} onNote={props.onNote} />}
+          {!sitting && requestable && parts.has("requests") && <Requests api={api} folder={folder} front={front} refresh={props.refresh} onNote={props.onNote} />}
 
           {!sitting && parts.has("material") && (
             <Part head="Material" className="mg-material space-part">

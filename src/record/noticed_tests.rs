@@ -196,6 +196,85 @@ fn a_bare_ok_records_nothing_used_and_a_gap_still_counts() {
 }
 
 #[test]
+fn every_step_line_says_what_it_counted_for() {
+    let mut conn = store::in_memory().unwrap();
+    let credits = |conn: &Connection, item: &str, now: i64| {
+        let evidence = super::evidence::read(conn, None, None, now);
+        let found = &evidence.items[item];
+        let lines: Vec<Value> = found.noticed.as_ref().unwrap().as_array().unwrap().clone();
+        let told: Vec<String> = lines
+            .iter()
+            .rev()
+            .map(|line| line["credit"].as_str().unwrap_or("none").to_owned())
+            .collect();
+        (found.steps, told)
+    };
+    say(
+        &mut conn,
+        1,
+        json!({"message": "talk", "reply": {"explained": ["a", "b"]}}),
+        noon(),
+    );
+    say(&mut conn, 2, asked("a", "used"), noon());
+    say(&mut conn, 3, asked("a", "gap"), noon());
+    say(
+        &mut conn,
+        4,
+        inside("a", &[("p", "none", json!("closed"))]),
+        noon() + 5 * MINUTE,
+    );
+    say(
+        &mut conn,
+        5,
+        inside("a", &[("q", "none", json!("closed"))]),
+        noon() + DAY,
+    );
+    say(
+        &mut conn,
+        6,
+        inside("a", &[("r", "none", json!("closed"))]),
+        noon() + DAY + 60 * MINUTE,
+    );
+    say(
+        &mut conn,
+        7,
+        inside("a", &[("s", "hint", json!("closed"))]),
+        noon() + 2 * DAY,
+    );
+    say(
+        &mut conn,
+        8,
+        inside("a", &[("t", "none", json!("open"))]),
+        noon() + 3 * DAY,
+    );
+    say(
+        &mut conn,
+        9,
+        inside("a", &[("u", "none", Value::Null)]),
+        noon() + 4 * DAY,
+    );
+    let now = noon() + 5 * DAY;
+    assert_eq!(
+        credits(&conn, "a", now),
+        (
+            1,
+            [
+                "none", "none", "soon", "pass", "once", "helped", "open", "unsaid"
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        )
+    );
+    noticed::strike(&mut conn, 4, true, now).unwrap();
+    let (steps, told) = credits(&conn, "a", now);
+    assert_eq!(
+        steps, 1,
+        "the other step of that day takes the place of the struck one"
+    );
+    assert_eq!((told[3].as_str(), told[4].as_str()), ("none", "pass"));
+}
+
+#[test]
 fn an_expression_is_never_taken_for_a_bare_ok_and_a_thumbs_up_always_is() {
     for work in [
         "y = k",

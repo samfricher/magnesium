@@ -348,6 +348,7 @@ export type GlassMaterial = "frosted" | "liquid";
 export type MapEvidence = {
   answers: number;
   passes: number;
+  steps?: number;
   practised?: number;
   helped?: number;
   missed?: number;
@@ -372,6 +373,7 @@ export type NoticedLine = {
   day: string;
   in_an_answer?: boolean;
   after?: "right" | "broke" | "again" | "nothing";
+  credit?: "pass" | "once" | "soon" | "helped" | "open" | "unsaid" | "guess" | "supplied" | null;
   event: string | null;
   struck: boolean;
 };

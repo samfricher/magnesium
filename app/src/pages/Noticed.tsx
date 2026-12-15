@@ -57,17 +57,23 @@ function Message({ event, day, acts }: { event: string; day: string; acts: Notic
 
 function NoticedRow({ line, open, onOpen, acts }: { line: NoticedLine; open: boolean; onOpen: () => void; acts: NoticedActs }) {
   const [asked, setAsked] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => setAsked(null), [line.struck]);
   const struck = asked ?? line.struck;
   const key = noticedKey(line);
   const after = noticedAfter(line);
   const strike = () => {
+    if (busy) return;
     const next = !struck;
     setAsked(next);
-    acts.onStrike(line, next).catch((problem) => {
-      setAsked(null);
-      acts.onNote(String(problem).replace(/^Error: /, ""));
-    });
+    setBusy(true);
+    acts
+      .onStrike(line, next)
+      .catch((problem) => acts.onNote(String(problem).replace(/^Error: /, "")))
+      .finally(() => {
+        setAsked(null);
+        setBusy(false);
+      });
   };
   const words = (
     <>
@@ -100,6 +106,7 @@ function NoticedRow({ line, open, onOpen, acts }: { line: NoticedLine; open: boo
             className="mg-act"
             data-drive={`noticed-strike-${key}`}
             title={struck ? "It counts again" : "It is not right: it stops counting"}
+            aria-disabled={busy}
             onClick={strike}
           >
             {struck ? "Put it back" : "Strike"}

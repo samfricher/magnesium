@@ -58,6 +58,19 @@ impl Row {
     fn recalled(&self) -> bool {
         self.in_an_answer && self.barred.is_none()
     }
+
+    fn credit(&self, events: &[Event]) -> Option<&str> {
+        if self.saw == Saw::Gap || self.struck || !self.in_an_answer {
+            return None;
+        }
+        let passes = || events.iter().filter(|event| event.kind == Kind::Pass);
+        Some(match self.barred.as_deref() {
+            Some(why) => why,
+            None if passes().any(|event| event.step && event.turn == self.turn) => "pass",
+            None if passes().any(|event| event.day == self.day) => "once",
+            None => "soon",
+        })
+    }
 }
 
 fn day_of(text: &str) -> Option<NaiveDate> {
@@ -527,7 +540,7 @@ pub(crate) fn forms(
     out
 }
 
-pub(crate) fn to_json(rows: &[Row], forms: &[Form]) -> Value {
+pub(crate) fn to_json(rows: &[Row], forms: &[Form], events: &[Event]) -> Value {
     let mut out: Vec<(i64, u8, Value)> = rows
         .iter()
         .map(|row| {
@@ -541,6 +554,7 @@ pub(crate) fn to_json(rows: &[Row], forms: &[Form]) -> Value {
                     "day": row.day.to_string(),
                     "at_ms": row.at,
                     "in_an_answer": row.in_an_answer,
+                    "credit": row.credit(events),
                     "thread": row.thread,
                     "event": row.event,
                     "struck": row.struck,

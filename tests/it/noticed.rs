@@ -66,6 +66,26 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
                "noticed": [{"item": "ordered-lists", "saw": "used", "words": "(a, b) and (b, a) are two lists"}]}),
     );
     stop(&e, "p0", "Right.");
+    let beside = |e: &TestEnvironment| {
+        let output = e.command().args(["map", "--json"]).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let unmapped = beside(&e);
+    assert_eq!(unmapped["map"], "none");
+    assert_eq!(unmapped["noticed_beside"][0]["id"], "ordered-lists");
+    assert_eq!(unmapped["noticed_beside"][0]["title"], Value::Null);
+    assert_eq!(unmapped["noticed_beside"][0]["noticed"][0]["saw"], "used");
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "add_files", "files": [{"path": "lesson.md"}]}),
+    );
+    let no_target = beside(&e);
+    assert_eq!(no_target["targets"], json!([]));
+    assert_eq!(no_target["noticed_beside"][0]["id"], "ordered-lists");
     v2::tool(
         &e,
         "claude",
