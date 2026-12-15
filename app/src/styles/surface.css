@@ -1186,7 +1186,10 @@ div.line {
 .sureness .keys { color: var(--whisper, var(--hint)); margin-right: -0.3rem; }
 .answer-row:focus-within .sureness .keys { visibility: hidden; }
 .answer-row:focus-within .sureness .letter { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-:root[data-input="key"] .answer-row .choice:focus-visible { outline: none; color: var(--text); border-bottom-color: var(--ink); }
+:root[data-input="key"] .answer-row .choice:focus-visible,
+:root[data-input="key"] .answer-row .memory-switch:focus-visible,
+:root[data-input="key"] .answer-row .quiet-act:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--ink) 60%, transparent); outline-offset: 3px; border-radius: 4px; text-decoration: none; }
+:root[data-input="key"] .answer-row .choice:focus-visible { border-radius: 4px 4px 0 0; outline-offset: 2px; }
 .answer-row .line-tools { position: static; display: inline-flex; gap: 1.1rem; }
 .line.lesson .answer-row .line-tools { padding-bottom: 0; }
 .side-covered .memory-switch { font-size: 0.824rem; }

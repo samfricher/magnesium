@@ -10,6 +10,7 @@ import { whenShown } from "./shown";
 import { rebuild } from "./rebuild";
 import { FIRST_PAGE, pageOf } from "./ahead";
 import type { Core, Mark, PhotosArrived, Turn as SavedTurn } from "./types";
+import { minuteOf } from "./marks";
 import { withoutPaths } from "./words";
 import { boxOf } from "./lineBox";
 
@@ -655,7 +656,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const picked = row()?.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute("data-drive") ?? null;
     const words = boxOf(field)!.value();
     steps.sureness = { onRow, picked, words, back: document.activeElement === field };
-    if (onRow !== "sure-sure" || picked !== "sure-unsure" || words !== "it is 4, I think" || document.activeElement !== field) throw new Error(`⇥ then U did not say unsure and go back to the words: ${JSON.stringify(steps.sureness)}`);
+    if (onRow !== "from-memory" || picked !== "sure-unsure" || words !== "it is 4, I think" || document.activeElement !== field) throw new Error(`⇥ then U did not say unsure and go back to the words: ${JSON.stringify(steps.sureness)}`);
     onField({ key: "Enter" });
     await until("the words sent from the one line", () => session().live?.learner === "it is 4, I think", 3000);
     const signals = session().live?.signals ?? null;
@@ -1476,7 +1477,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const lineAfter = boxOf(at("composer"))!.value();
       steps.card = { asked, landed, guess, crossed, beside, kept, returned, answered, lineAfter };
       const right =
-        asked.once && asked.chat && landed === "sure-sure" && guess.words === "eighteen s" && guess.chosen === "sure-guess" && crossed && beside.said === null && !beside.signals?.answer && beside.card && kept.draft === "eighteen s" && kept.asks && returned && lineAfter === "";
+        asked.once && asked.chat && landed === "from-memory" && guess.words === "eighteen s" && guess.chosen === "sure-guess" && crossed && beside.said === null && !beside.signals?.answer && beside.card && kept.draft === "eighteen s" && kept.asks && returned && lineAfter === "";
       if (!right || answered.said !== "answer" || !answered.signals?.answer || answered.signals.confidence !== "guess" || answered.card) throw new Error(`the task's card did not keep answers and talk apart: ${JSON.stringify(steps.card)}`);
       await actions.session()!.say("One more.\n\n**Task.** What is 7 + 7?");
       await until("the next task's card", () => idle() && (card()?.textContent ?? "").includes("7 + 7"), 15_000);
@@ -1505,8 +1506,271 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const againFromCard = { kept: (await keptTurnsNow()) - keptBeforeDrop, task: actions.session()?.probe().task ?? null, card: card() !== null, onLine: boxOf(at("composer"))!.value(), signals: session().live?.signals ?? null };
       steps.againFromCard = againFromCard;
       if (againFromCard.kept !== 1 || againFromCard.task !== null || againFromCard.card || againFromCard.onLine !== "" || !againFromCard.signals?.answer || againFromCard.signals.confidence !== "unsure") throw new Error(`the answer sent again from the card was not taken as one answer: ${JSON.stringify(againFromCard)}`);
+
+      const { openSession: openIt, send: sendIt, marks: marksIt } = api;
+      const ways: Record<string, unknown> = {};
+      steps.neverLost = ways;
+      let posed = 20;
+      try {
+        for (const design of ["card", "line"] as const) {
+          const other = design === "card" ? "line" : "card";
+          const boxIn = (which: string) => (which === "card" ? at("answer") : at("composer"));
+          const maths = () => document.querySelector<HTMLElement & { getValue: (format: string) => string; setValue: (tex: string) => void }>(".session.in-front .line.lesson math-field");
+          const chosen = () => Array.from(document.querySelectorAll('.session.in-front [role="radio"][aria-checked="true"]')).map((each) => each.getAttribute("data-drive"));
+          const keptTurnsOf = async (words: string) => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.filter((turn) => turn.learner.startsWith(words)).length;
+          const look = async (words: string, which: string = design) => ({
+            box: boxIn(which) ? boxOf(boxIn(which))!.value() : null,
+            chat: which === "card" ? boxOf(at("composer"))!.value() : null,
+            field: maths()?.getValue("latex") ?? null,
+            files: document.querySelectorAll(".session.in-front .attached .file").length,
+            chosen: chosen(),
+            page: Array.from(document.querySelectorAll(".session.in-front .you")).filter((each) => each.textContent?.startsWith(words)).length,
+            kept: await keptTurnsOf(words),
+          });
+          const whole = (words: string, which: string = design) => ({ box: words, chat: which === "card" ? "" : null, field: "\\frac12", files: 1, chosen: ["sure-unsure"], page: 0, kept: 0 });
+          const sent = (n: number, kept = n) => ({ box: design === "card" ? null : "", chat: design === "card" ? "" : null, field: null, files: 0, chosen: [], page: n, kept });
+          const is = async (what: string, words: string, wanted: object, which: string = design) => {
+            const seen = await look(words, which);
+            ways[`${design}: ${what}`] = seen;
+            if (JSON.stringify(seen) !== JSON.stringify(wanted)) throw new Error(`${design} design, ${what}: ${JSON.stringify(seen)} where ${JSON.stringify(wanted)} was due`);
+          };
+          const settled = async (what: string) => {
+            await wait(150);
+            await until(what, () => actions.session()?.probe().busy === false && at("stop") === null, 15_000);
+            await wait(350);
+          };
+          const pose = async () => {
+            posed += 1;
+            await actions.session()!.say(`And now.\n\n**Task.** What is ${posed} + ${posed}?`);
+            await until("the next task to write on", () => idle() && actions.session()?.probe().task?.includes(`${posed} + ${posed}`) === true && boxIn(design) !== null, 15_000);
+            await wait(200);
+          };
+          const fill = async (words: string) => {
+            boxIn(design)!.focus();
+            boxOf(boxIn(design))!.put(words);
+            actions.session()!.drop([`${folder}/Study/materials/Week 1 slides.pdf`]);
+            await until("the file beside the words", () => document.querySelectorAll(".session.in-front .attached .file").length === 1, 10_000);
+            at("sure-unsure")!.click();
+            boxIn(design)!.focus();
+            key({ key: "\\" });
+            await until("the finder", () => at("maths-find") !== null, 3000);
+            at("maths-find")!.focus();
+            key({ key: "Tab" });
+            await until("the maths field", () => maths()?.shadowRoot != null && document.activeElement === maths(), 10_000);
+            maths()!.setValue("\\frac12");
+            maths()!.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+            await wait(150);
+          };
+          const enter = () => key({ key: "Enter" }, maths() ?? boxIn(design));
+
+          actions.prefer({ answer: design, maths: "built" });
+          await wait(300);
+          await pose();
+          const first = `QUITS before${design} it is`;
+          await fill(first);
+          await is("what was written", first, whole(first));
+          enter();
+          await settled("the tutor that quit before its reply");
+          await is("the tutor quit before its reply", first, whole(first));
+          if (document.activeElement !== maths()) throw new Error(`${design} design: words that came back did not bring the keyboard back to the maths: ${document.activeElement?.tagName}`);
+          api.openSession = () => Promise.reject(new Error("the lesson could not be opened"));
+          enter();
+          await settled("the lesson that could not be opened");
+          api.openSession = openIt;
+          await is("the lesson could not be opened", first, whole(first));
+          api.send = () => Promise.reject(new Error("the message was refused"));
+          enter();
+          await settled("the message that was refused");
+          await is("the message was refused", first, whole(first));
+          api.send = async () => {
+            await wait(700);
+            throw new Error("the message was refused late");
+          };
+          enter();
+          await wait(300);
+          boxOf(at("composer"))!.put("written since");
+          at("composer")!.focus();
+          key({ key: "Enter" });
+          await settled("the message that was refused late");
+          api.send = sendIt;
+          const merged = await look(first);
+          ways[`${design}: refused while more was written`] = merged;
+          const both = design === "card" ? { ...whole(first), chat: "written since" } : { ...whole(first), box: `${first} $\\frac12$\nwritten since`, field: null };
+          if (JSON.stringify(merged) !== JSON.stringify(both)) throw new Error(`${design} design, a message refused while more was written: ${JSON.stringify(merged)} where ${JSON.stringify(both)} was due`);
+          if (design === "card") {
+            boxOf(at("composer"))!.put("");
+            maths()!.focus();
+          }
+          enter();
+          await settled("the message sent at last");
+          await is("sent at last", first, sent(1));
+
+          for (const when of ["during", "after"]) {
+            await pose();
+            const words = `QUITS ${when}${design} it is`;
+            await fill(words);
+            enter();
+            await settled(`the tutor that quit ${when} its reply`);
+            await is(`the tutor quit ${when} its reply`, words, sent(1));
+          }
+
+          await pose();
+          const marked = `QUITS beforemark${design} it is`;
+          await fill(marked);
+          api.marks = async (inFolder) => [...((await marksIt.call(api, inFolder)) ?? []), { id: `marked-${design}:task.d1`, at: minuteOf(Date.now()), label: "task D1", mark: "right", help: "none", cold: true, paper: null, record: true }];
+          enter();
+          await settled("the tutor that marked the answer and quit");
+          api.marks = marksIt;
+          const afterMark = await look(marked);
+          ways[`${design}: marked, then quit`] = afterMark;
+          if (afterMark.page !== 1 || afterMark.field !== null || afterMark.files !== 0 || (afterMark.box ?? "") !== "") throw new Error(`${design} design: an answer that was marked came back to be sent twice: ${JSON.stringify(afterMark)}`);
+
+          await pose();
+          const carried = `carried ${design}`;
+          await fill(carried);
+          if (design === "card") boxOf(at("composer"))!.put("a question beside it");
+          actions.prefer({ answer: other });
+          await wait(400);
+          const across = await look(carried, other);
+          ways[`${design}: the design changed`] = across;
+          const there = design === "card" ? { ...whole(carried, other), box: `${carried} $\\frac12$\na question beside it`, field: null } : whole(carried, other);
+          if (JSON.stringify(across) !== JSON.stringify(there)) throw new Error(`words written in the ${design} design did not go whole to the other: ${JSON.stringify(across)} where ${JSON.stringify(there)} was due`);
+          actions.prefer({ answer: design });
+          await wait(400);
+          await is("the design changed back", carried, design === "card" ? { ...whole(carried), chat: "a question beside it" } : whole(carried));
+          if (design === "card") boxOf(at("composer"))!.put("");
+          await wait(500);
+          actions.run("close-session");
+          await until("the session with words in it to close", () => actions.session() === null, 10_000);
+          actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
+          await until("the session with words in it again", () => boxIn(design) !== null && maths()?.shadowRoot != null, 10_000);
+          await wait(600);
+          await is("the session closed and opened", carried, whole(carried));
+
+          maths()!.focus();
+          maths()!.setValue("\\frac{\\frac{\\placeholder{}}{\\placeholder{}}}{\\placeholder{}}");
+          maths()!.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+          (maths() as unknown as { executeCommand: (what: string) => void }).executeCommand("moveToMathfieldStart");
+          const stops: (string | null)[] = [];
+          const places: string[] = [];
+          for (let n = 1; n <= 3; n++) {
+            key({ key: "Tab" }, maths());
+            stops.push(document.activeElement?.getAttribute("data-drive") ?? null);
+            (maths() as unknown as { executeCommand: (what: unknown) => void }).executeCommand(["typedText", String(n)]);
+            places.push(maths()!.getValue("latex"));
+          }
+          key({ key: "Tab" }, maths());
+          stops.push(document.activeElement?.getAttribute("data-drive") ?? null);
+          const before = session().live?.since ?? null;
+          const pressed = key({ key: "Enter" });
+          await wait(150);
+          const toggled = { sent: (session().live?.since ?? null) !== before, leftToTheSwitch: pressed };
+          key({ key: "Tab" });
+          stops.push(document.activeElement?.getAttribute("data-drive") ?? null);
+          key({ key: "ArrowRight" });
+          await wait(100);
+          const arrowed = { at: document.activeElement?.getAttribute("data-drive") ?? null, chosen: chosen() };
+          key({ key: "4" });
+          await wait(150);
+          const typedOnRow = { at: document.activeElement?.getAttribute("data-drive") ?? null, field: maths()!.getValue("latex") };
+          const row = { stops, places, toggled, arrowed, typedOnRow };
+          ways[`${design}: the keyboard`] = row;
+          const asDue =
+            JSON.stringify(stops) === JSON.stringify(["maths-field", "maths-field", "maths-field", "from-memory", "sure-unsure"]) &&
+            !places[2].includes("placeholder") &&
+            !toggled.sent &&
+            toggled.leftToTheSwitch &&
+            arrowed.at === "sure-guess" &&
+            JSON.stringify(arrowed.chosen) === JSON.stringify(["sure-guess"]) &&
+            typedOnRow.at === "maths-field" &&
+            typedOnRow.field.length === places[2].length + 1 &&
+            (session().live?.since ?? null) === before;
+          if (!asDue) throw new Error(`${design} design: the keyboard's way through an answer with maths is not as it was: ${JSON.stringify(row)}`);
+
+          key({ key: "Escape" }, maths());
+          await wait(200);
+          document.querySelector<HTMLButtonElement>(".session.in-front .attached .take-off")?.click();
+          boxOf(boxIn(design))!.put("I don\u2019t know.");
+          boxIn(design)!.focus();
+          await wait(150);
+          key({ key: "Enter" });
+          await until("the typed words that ask for help", () => session().live?.learner === "I don\u2019t know.", 5000);
+          const helped = { said: session().live?.said ?? null, signals: session().live?.signals ?? null };
+          ways[`${design}: help, typed`] = helped;
+          if (helped.said !== "help" || helped.signals?.answer || helped.signals?.confidence) throw new Error(`${design} design: typed words that ask for help were sent as an answer: ${JSON.stringify(helped)}`);
+          await settled("the reply to the typed help");
+        }
+      } finally {
+        Object.assign(api, { openSession: openIt, send: sendIt, marks: marksIt });
+      }
+      actions.prefer({ answer: "card" });
       actions.run("close-session");
       await until("the card's session to close", () => actions.session() === null, 10_000);
+    }
+
+    {
+      const FAR = "selftest-check-far-above";
+      const FAR_TURNS = 40;
+      const at = Date.now() - 2 * 3_600_000;
+      const cited = "It is in [Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1).";
+      const turnsFar: SavedTurn[] = Array.from({ length: FAR_TURNS }, (_, n) => ({
+        session: FAR,
+        ms: at + n * 60_000,
+        learner: n === 0 ? "Ask me one." : n === FAR_TURNS - 1 ? "the answers to all three parts" : `Why, part ${n}?`,
+        tutor: n === 0 ? "**Check.** Say what the standard error is, in words." : `${"Because of what came before, part by part.\n\n".repeat(12)}${cited}`,
+        interrupted: false,
+        noted: n === 0,
+        ...(n === 0 ? { task: "Say what the standard error is, in words.", check: true } : {}),
+        ...(n === FAR_TURNS - 1 ? { signals: { answer: true }, mark_ids: ["f1:task.d1", "f2:task.d2", "f3:task.d3"] } : {}),
+      }));
+      const farMarks = (struck: boolean): Mark[] => ["f1:task.d1", "f2:task.d2", "f3:task.d3"].map((id, n) => ({ id, at: minuteOf(at + (FAR_TURNS - 1) * 60_000), label: `task D${n + 1}`, mark: "right", help: "none", cold: true, paper: null, record: true, ...(struck ? { struck: true } : {}) }));
+      const { lessonPage: pageIt, marks: marksIt, strike: strikeIt } = api;
+      const { onStruck } = await import("./itemMarks");
+      let told = 0;
+      const stopTelling = onStruck(folder, () => (told += 1));
+      const struck: string[] = [];
+      let running = 0;
+      let most = 0;
+      api.lessonPage = (inFolder, session, before, limit) => (session === FAR ? Promise.resolve(pageOf(turnsFar, before, limit)) : pageIt.call(api, inFolder, session, before, limit));
+      api.marks = () => Promise.resolve(farMarks(false));
+      api.strike = async (_, session, answer, on) => {
+        running += 1;
+        most = Math.max(most, running);
+        struck.push(`${answer} ${on}`);
+        await wait(150);
+        running -= 1;
+        return { session, marks: farMarks(on), task: null };
+      };
+      try {
+        actions.openSession(folder, FAR, "A check far above");
+        await until("the lesson whose check is above what is drawn", () => document.querySelectorAll(".session.in-front .now > article.turn").length > 0 && actions.session()?.probe().task?.includes("standard error") === true, 10_000);
+        await wait(400);
+        const far = {
+          drawn: document.querySelectorAll(".session.in-front .now > article.turn").length,
+          open: document.querySelectorAll(".session.in-front .now > article.turn .tutor a.source").length,
+          shut: document.querySelectorAll(".session.in-front .now > article.turn .tutor .source-shut").length,
+        };
+        steps.checkFarAbove = far;
+        if (far.drawn >= FAR_TURNS || far.open !== 0 || far.shut === 0) throw new Error(`with a check from memory open, the lesson's links to its sources could be opened: ${JSON.stringify(far)}`);
+        const act = () => document.querySelector<HTMLButtonElement>('.session.in-front article.turn [data-drive="not-answer"], .session.in-front article.turn .not-answer .mark-act');
+        await until("the button that strikes an answer", () => act() !== null, 5000);
+        const top = act()!.closest<HTMLElement>("article.turn")!.getBoundingClientRect().height;
+        act()!.click();
+        act()!.click();
+        act()!.click();
+        await until("the answer struck", () => struck.length >= 3 && running === 0, 5000);
+        await wait(300);
+        const turnNow = act()!.closest<HTMLElement>("article.turn")!;
+        const strikes = { asked: [...struck], most, told, state: turnNow.querySelector(".not-answer-said")?.textContent ?? null, button: act()!.textContent, grew: Math.round(turnNow.getBoundingClientRect().height - top) };
+        steps.struckOnce = strikes;
+        if (struck.join() !== "f1 true,f2 true,f3 true" || most !== 1 || told !== 1) throw new Error(`striking an answer with three parts ran more than once, or told the window more than once: ${JSON.stringify(strikes)}`);
+        if (strikes.state !== "Not counted as an answer" || strikes.button !== "Put it back" || strikes.grew !== 0) throw new Error(`a struck answer does not say what it is apart from what can be done: ${JSON.stringify(strikes)}`);
+      } finally {
+        stopTelling();
+        Object.assign(api, { lessonPage: pageIt, marks: marksIt, strike: strikeIt });
+      }
+      actions.run("close-session");
+      await until("that lesson to close", () => actions.session() === null, 10_000);
     }
     await wait(600);
     const left = (await api.windowState()) as { v?: number; tabs?: unknown[] } | null;

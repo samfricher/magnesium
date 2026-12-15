@@ -634,7 +634,7 @@ fn main() {
             if let Some(path) = std::env::var_os(SELFTEST_ENV).filter(|p| !p.is_empty()) {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(90));
+                    std::thread::sleep(Duration::from_secs(240));
                     let _ =
                         std::fs::write(&path, r#"{"ok":false,"error":"the page never reported"}"#);
                     handle.exit(1);

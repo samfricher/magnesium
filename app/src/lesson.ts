@@ -80,7 +80,7 @@ export type Action =
   | { type: "note"; notice: Notice }
   | { type: "dismiss"; text: string }
   | { type: "failed"; error: string }
-  | { type: "unsent" }
+  | { type: "unsent"; ms: number }
   | { type: "stopped" }
   | { type: "reset" };
 
@@ -92,8 +92,8 @@ export function tutorText(live: Live): string {
   return [...live.done, live.streaming].filter((part) => part.trim() !== "").join("\n");
 }
 
-export function unanswered(live: Live | null, ended: { ok: boolean; interrupted: boolean }): live is Live {
-  return live !== null && !ended.ok && !ended.interrupted && tutorText(live) === "" && live.learner.trim() !== "";
+export function unanswered(ended: { ok: boolean; interrupted: boolean }, heard: boolean): boolean {
+  return !ended.ok && !ended.interrupted && !heard;
 }
 
 function blankLive(learner: string, now: number, status: Status): Live {
@@ -359,11 +359,16 @@ export function reduce(state: SessionState, action: Action): SessionState {
     case "failed":
       return {
         ...state,
-        live: state.live ? { ...state.live, status: "idle", error: action.error } : blankLive("", Date.now(), "idle"),
+        live: state.live ? { ...state.live, status: "idle", error: action.error } : null,
         notices: addNotice(state.notices, { kind: "turn", text: action.error }),
       };
-    case "unsent":
-      return { ...state, live: null };
+    case "unsent": {
+      if (state.live?.since === action.ms) return { ...state, live: null };
+      const at = state.earlier.findIndex((turn) => turn.ms === action.ms);
+      if (at === -1) return state;
+      if (state.live?.pick) return { ...state, earlier: state.earlier.slice(0, at), live: null };
+      return { ...state, earlier: state.earlier.filter((_, n) => n !== at) };
+    }
     case "stopped":
       return { ...emptySession };
     case "reset":
@@ -449,8 +454,10 @@ export function isHint(text: string): boolean {
   return text.trim() === HELP.hint;
 }
 
+const ASKS_FOR_HELP = new Set(["can i have a hint", "a hint", "hint", "hint please", "i don't know", "i dont know", "don't know", "dont know", "idk", "i'm lost", "im lost", "i am lost"]);
+
 export function isHelp(text: string): boolean {
-  return (Object.values(HELP) as string[]).includes(writtenBefore(text).text);
+  return ASKS_FOR_HELP.has(writtenBefore(text).text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\s.,!?\u2026]+/g, " ").trim());
 }
 
 export function pickedWords(answers: Answer[]): string {
@@ -512,6 +519,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.files.length > 0) parts.push(attachedWords(line.files, onTask && line.quote === null));
   const text = parts.filter((part) => part !== "").join("\n\n");
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
+  if (isHelp(text)) return { text, signals: {} };
   const signals: Signals = {};
   if (line.role === "answer") signals.answer = true;
   if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
