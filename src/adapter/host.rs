@@ -181,6 +181,7 @@ const CARRIED_SESSIONS: &str = "cache/carried-sessions";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Carried {
+    Told,
     Handed,
     Taught,
 }
@@ -188,6 +189,7 @@ pub(crate) enum Carried {
 impl Carried {
     const fn extension(self) -> &'static str {
         match self {
+            Self::Told => "told",
             Self::Handed => "handed",
             Self::Taught => "taught",
         }
@@ -218,6 +220,42 @@ pub(crate) fn mark_carried(
 ) -> Result<(), String> {
     crate::workspace::write_private_atomic(&carried_marker(workspace, host, step)?, b"")
         .map_err(|error| error.to_string())
+}
+
+const TOLD_FOR_MS: i64 = 60 * 60 * 1000;
+
+pub(crate) fn mark_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Result<(), String> {
+    crate::workspace::write_private_atomic(
+        &carried_marker(workspace, host, Carried::Told)?,
+        format!("{now_ms} {}", target.unwrap_or_default()).as_bytes(),
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn still_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> bool {
+    carried_marker(workspace, host, Carried::Told)
+        .ok()
+        .and_then(|marker| std::fs::read_to_string(marker).ok())
+        .and_then(|text| {
+            let (at, about) = text.split_once(' ')?;
+            let at = at.parse::<i64>().ok()?;
+            Some(
+                about == target.unwrap_or_default()
+                    && (0..TOLD_FOR_MS).contains(&(now_ms - at))
+                    && crate::sittings::local_day(at) == crate::sittings::local_day(now_ms),
+            )
+        })
+        .unwrap_or(false)
 }
 
 fn carried_marker(

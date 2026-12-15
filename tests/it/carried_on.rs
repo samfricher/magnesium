@@ -178,8 +178,12 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_since() 
     let start = second.started();
     assert!(start.contains("call turn once"), "{start}");
     assert!(
-        !start.contains("load it with context") && !start.contains("Target:"),
-        "the state comes with the first turn, not twice: {start}"
+        start.contains("Where this lesson stands") && start.contains("Target: Midterm (m)"),
+        "the tutor knows the plan before the first message: {start}"
+    );
+    assert!(
+        !start.contains("load it with context") && !start.contains("Solve $2x"),
+        "the open task's words come next to his message, not twice: {start}"
     );
     let handed = second.says(
         "p3",
@@ -223,7 +227,10 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_since() 
             .is_some_and(|text| text.starts_with("# Lesson")),
         "{marked}"
     );
-    assert!(marked["state"].is_array(), "{marked}");
+    assert!(
+        marked.get("state").is_none(),
+        "what the start said is not sent again: {marked}"
+    );
     second.replied("p3", "Right. Solve $3x = 12$.");
 
     let next = second.says("p4", "x = 4\n\n(Study window)\nSource: closed");
@@ -237,6 +244,39 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_since() 
         again.get("guidance").is_none() && again.get("state").is_none(),
         "{again}"
     );
+}
+
+#[test]
+fn what_the_start_said_comes_again_once_it_is_old_or_was_never_said() {
+    for (hours, said_again) in [(None, true), (Some(0), false), (Some(2), true)] {
+        let e = TestEnvironment::from_fixture("basic").unwrap();
+        course(&e);
+        set_before_the_break(&e);
+        nights_pass(&e, 1);
+        let second = Chat { e: &e, id: SECOND };
+        if let Some(hours) = hours {
+            second.started();
+            let told = std::fs::read_dir(e.workspace.join(".magnesium/cache/carried-sessions"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|x| x == "told"))
+                .unwrap();
+            let text = std::fs::read_to_string(&told).unwrap();
+            let (at, about) = text.split_once(' ').unwrap();
+            let at = at.parse::<i64>().unwrap() - hours * 3_600_000;
+            std::fs::write(&told, format!("{at} {about}")).unwrap();
+        }
+        second.says("p3", "x = 3\n\n(Study window)");
+        let marked = second.turn(json!({"message": "answer",
+            "answers": [{"items": [{"item": "task.d1", "mark": "right"}], "help": "none", "expr": "3"}],
+            "reply": {"explained": []}}));
+        assert_eq!(
+            marked["state"].is_array(),
+            said_again,
+            "{hours:?}: {marked}"
+        );
+        assert!(marked["guidance"].is_string(), "{hours:?}: {marked}");
+    }
 }
 
 #[test]

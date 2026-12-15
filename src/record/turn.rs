@@ -2454,6 +2454,17 @@ fn commit_turn(
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::check::finish(&conn, &committed, &request, prepared, &mut out, now_ms);
+    let told = carried_on.as_ref().is_some_and(|conversation| {
+        crate::adapter::host::still_told(
+            workspace,
+            conversation,
+            committed.target.as_deref(),
+            now_ms,
+        )
+    });
+    if told && let Some(out) = out.as_object_mut() {
+        out.remove("state");
+    }
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()

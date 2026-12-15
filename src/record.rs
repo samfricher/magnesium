@@ -256,6 +256,47 @@ fn lines_of(
     lines
 }
 
+pub(crate) struct Standing {
+    pub(crate) target: Option<String>,
+    pub(crate) lines: Vec<String>,
+}
+
+pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
+    let conn = store::open_read(workspace).ok()??;
+    let thread = turn::thread_key(host);
+    let view = crate::course_map::record_view(workspace);
+    let target = last_target(&conn, view.as_ref(), &thread);
+    let lines = lines_of(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &thread,
+        target.as_deref(),
+        now_ms,
+        false,
+    );
+    (!lines.is_empty()).then_some(Standing { target, lines })
+}
+
+fn last_target(
+    conn: &rusqlite::Connection,
+    view: Option<&crate::course_map::RecordView>,
+    thread: &str,
+) -> Option<String> {
+    conn.query_row(
+        "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+        [thread],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .or_else(|| match view?.targets.as_slice() {
+        [only] => Some(only.slug.clone()),
+        _ => None,
+    })
+}
+
 pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let view = crate::course_map::record_view(workspace);
@@ -287,19 +328,8 @@ pub(crate) fn opening_facts(
     if carried.is_none() && on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
         return None;
     }
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
     let view = crate::course_map::record_view(workspace);
-    let target = last.or_else(|| match view.as_ref()?.targets.as_slice() {
-        [only] => Some(only.slug.clone()),
-        _ => None,
-    });
+    let target = last_target(&conn, view.as_ref(), &thread);
     let mut lines = lines_of(
         workspace,
         &conn,

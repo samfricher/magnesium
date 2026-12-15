@@ -817,9 +817,14 @@ pub(crate) fn host_session_start(
     check_workspace_binding(&workspace)?;
     let store = open_store(&workspace)?;
     let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
+    let conversation = host;
     let host = host_context(host);
     if goes_on && crate::record::thread_uses_turn(&workspace, &host) {
-        return Ok(Some(format!("Magnesium.{TURN_GUIDANCE_AT_START}")));
+        let mut notice = format!("Magnesium.{TURN_GUIDANCE_AT_START}");
+        if !crate::sittings::facts_before_reply() {
+            notice.push_str(&where_the_lesson_stands(&workspace, conversation, &host));
+        }
+        return Ok(Some(notice));
     }
     let mut notice = hook_notice(
         &workspace,
@@ -861,6 +866,33 @@ pub(crate) fn host_session_start(
         }
     }
     Ok(Some(notice))
+}
+const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
+const STANDING_ROOM: usize = 9_500;
+const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
+
+fn where_the_lesson_stands(
+    workspace: &Workspace,
+    conversation: &HostIdentity,
+    host: &crate::learner::HostContext,
+) -> String {
+    let now_ms = crate::learner::store::now_ms();
+    let Some(standing) = crate::record::standing(workspace, host, now_ms) else {
+        return String::new();
+    };
+    let mut text = STANDING.to_owned();
+    let mut used = 0;
+    for line in &standing.lines {
+        used += line.encode_utf16().count() + 1;
+        if used > STANDING_ROOM {
+            text.push_str(REST_OF_STANDING);
+            return text;
+        }
+        text.push('\n');
+        text.push_str(line);
+    }
+    let _ = host::mark_told(workspace, conversation, standing.target.as_deref(), now_ms);
+    text
 }
 pub(crate) fn set_core_rules(on: bool) -> std::process::ExitCode {
     let result = std::env::current_dir()
