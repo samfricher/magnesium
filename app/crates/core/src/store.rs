@@ -63,7 +63,7 @@ pub struct SessionNote {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conversations: Vec<LaterConversation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub over_ms: Option<i64>,
+    pub over: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,9 +88,15 @@ impl SessionNote {
         }
     }
 
-    pub fn is_over(&self, last_turn_ms: Option<i64>, now_ms: i64, quiet_ms: i64) -> bool {
+    pub fn is_over(
+        &self,
+        lesson: &str,
+        last_turn_ms: Option<i64>,
+        now_ms: i64,
+        quiet_ms: i64,
+    ) -> bool {
         let began = self.conversations.last().map_or(0, |later| later.began_ms);
-        self.over_ms.is_some_and(|over| over >= began)
+        self.over.as_deref() == Some(self.conversation(lesson))
             || last_turn_ms.is_some_and(|last| now_ms - last.max(began) > quiet_ms)
     }
 }
@@ -422,9 +428,12 @@ impl Store {
         self.save(&data);
     }
 
-    pub fn conversation_over(&self, folder: &Path, session: &str) {
-        let now = Local::now().timestamp_millis();
-        self.note_session(folder, session, |note| note.over_ms = Some(now));
+    pub fn conversation_over(&self, folder: &Path, session: &str, conversation: &str) {
+        self.note_session(folder, session, |note| {
+            if note.conversation(session) == conversation {
+                note.over = Some(conversation.to_owned());
+            }
+        });
     }
 
     pub fn window(&self) -> Option<serde_json::Value> {
@@ -1264,17 +1273,21 @@ mod tests {
         let hour = 3_600_000;
         let mut note = SessionNote::default();
         assert_eq!(note.conversation("a"), "a");
-        assert!(!note.is_over(None, 90 * hour, hour), "nothing was said yet");
-        assert!(!note.is_over(Some(10 * hour), 11 * hour, hour));
-        assert!(note.is_over(Some(10 * hour), 11 * hour + 1, hour));
-        note.over_ms = Some(10 * hour);
-        assert!(note.is_over(Some(10 * hour), 10 * hour + 1, hour));
+        let over = |note: &SessionNote, last: Option<i64>, now| note.is_over("a", last, now, hour);
+        assert!(!over(&note, None, 90 * hour), "nothing was said yet");
+        assert!(!over(&note, Some(10 * hour), 11 * hour));
+        assert!(over(&note, Some(10 * hour), 11 * hour + 1));
+        note.over = Some("a".into());
+        assert!(over(&note, Some(10 * hour), 10 * hour + 1));
         note.began("a", "a", 10 * hour + 2);
         assert!(note.conversations.is_empty(), "the first one is the lesson");
-        note.began("a", "b", 10 * hour + 2);
+        note.began("a", "b", 9 * hour);
         note.began("a", "b", 10 * hour + 3);
         assert_eq!((note.conversation("a"), note.conversations.len()), ("b", 1));
-        assert!(!note.is_over(Some(3 * hour), 10 * hour + 4, hour));
+        assert!(
+            !over(&note, Some(9 * hour), 9 * hour + 4),
+            "the next one is not over, whatever the clock did since"
+        );
         let kept: SessionNote =
             serde_json::from_str(&serde_json::to_string(&note).unwrap()).unwrap();
         assert_eq!(kept, note);
