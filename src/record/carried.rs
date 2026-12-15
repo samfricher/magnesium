@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension};
 
+use super::check::FOR_A_FORM_POSED_BEFORE;
 use super::facts::{phrase, rows, sitting_start, when};
 use super::search::{self, Spoken};
 use super::turn::PART_MARKS;
@@ -114,21 +115,16 @@ fn keys(conn: &Connection, task: &Task) -> Vec<Key> {
     let whole = reference.to_lowercase();
     let written = rows(
         conn,
-        "SELECT o.opening_no, o.ref, o.key, o.turn_no = ?1,
-                EXISTS(SELECT 1 FROM json_each(o.items_json) i JOIN task_items k ON k.item = i.value
-                        WHERE k.task_no = ?2),
-                (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
-           FROM openings o
-          WHERE o.turn_no <= ?1 AND o.at_ms >= ?3
-            AND NOT (?4 AND EXISTS(SELECT 1 FROM tasks k WHERE k.ref = o.ref COLLATE NOCASE
-                                      AND k.turn_no >= o.turn_no AND k.turn_no < ?1))
-          ORDER BY o.opening_no DESC",
-        rusqlite::params![
-            task.turn_no,
-            task.task_no,
-            sitting_start(conn, task.at_ms),
-            task.posed == "new_setting"
-        ],
+        &format!(
+            "SELECT o.opening_no, o.ref, o.key, o.turn_no = ?2,
+                    EXISTS(SELECT 1 FROM json_each(o.items_json) i JOIN task_items k ON k.item = i.value
+                            WHERE k.task_no = ?1),
+                    (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
+               FROM openings o
+              WHERE o.turn_no <= ?2 AND o.at_ms >= ?3 AND NOT {FOR_A_FORM_POSED_BEFORE}
+              ORDER BY o.opening_no DESC"
+        ),
+        rusqlite::params![task.task_no, task.turn_no, sitting_start(conn, task.at_ms)],
         |r| {
             Ok((
                 r.get::<_, i64>(0)?,

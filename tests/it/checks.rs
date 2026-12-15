@@ -441,3 +441,52 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
         ]
     );
 }
+
+#[test]
+fn a_name_used_again_in_a_sitting_is_not_judged_by_the_check_of_the_question_before_it() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    let pose_as = |item: &str, posed: &str| json!({"explained": [], "task": {"ref": "Q1", "items": [item], "posed": posed}});
+    let pose = |item: &str| pose_as(item, "as_source");
+    let says = |item: &str, expr: &str| json!([{"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed", "expr": expr}]);
+    prompt(&e, "p1", "/magnesium:learn two sheets");
+    turn(
+        &e,
+        json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 6.", "key": "x = 3", "check_expr": "3"}],
+            "reply": pose("halving")}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    prompt(&e, "p2", "x = 4");
+    let own = turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "4"), "reply": pose("adding")}),
+    );
+    assert!(
+        own["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{own}"
+    );
+    stop(&e, "p2", "The next sheet. Q1. Solve x - 4 = 1.");
+    prompt(&e, "p3", "x = 5");
+    let other = turn(
+        &e,
+        json!({"message": "answer", "answers": says("adding", "5"), "reply": pose_as("halving", "new_setting")}),
+    );
+    assert!(
+        other.get("recheck").is_none(),
+        "no check was written for this question: {other}"
+    );
+    stop(&e, "p3", "Q1 again, in a new form. Solve x/2 = 7.");
+    prompt(&e, "p4", "x = 14");
+    let form = turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "14"), "reply": {"explained": []}}),
+    );
+    assert!(form.get("recheck").is_none(), "nor for this form: {form}");
+    assert_eq!(count(&e, "SELECT count(*) FROM answer_checks"), 1);
+}

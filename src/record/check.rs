@@ -311,6 +311,7 @@ struct Asked {
     task_no: Option<i64>,
     task_ref: Option<String>,
     question: Option<String>,
+    items: Vec<String>,
     alone: bool,
     since: i64,
 }
@@ -347,11 +348,27 @@ fn written_since(conn: &Connection, task_no: Option<i64>, now_ms: i64) -> i64 {
     super::facts::sitting_start(conn, set_ms.unwrap_or(now_ms))
 }
 
+pub(super) const FOR_A_FORM_POSED_BEFORE: &str = "EXISTS(SELECT 1 FROM tasks k JOIN tasks b
+       ON b.ref = o.ref COLLATE NOCASE AND b.turn_no >= o.turn_no AND b.turn_no < k.turn_no
+    WHERE k.task_no = ?1 AND k.posed = 'new_setting')";
+
 fn opening_of(conn: &Connection, asked: &Asked) -> Option<i64> {
     let reference = asked.opening_ref()?;
     conn.query_row(
-        "SELECT opening_no FROM openings WHERE ref = ?1 AND at_ms >= ?2 ORDER BY opening_no DESC LIMIT 1",
-        params![reference, asked.since],
+        &format!(
+            "SELECT o.opening_no FROM openings o WHERE o.ref = ?2 COLLATE NOCASE AND o.at_ms >= ?3
+                AND EXISTS(SELECT 1 FROM json_each(o.items_json) i
+                            WHERE i.value IN (SELECT value FROM json_each(?4))
+                               OR i.value IN (SELECT item FROM task_items WHERE task_no = ?1))
+                AND NOT {FOR_A_FORM_POSED_BEFORE}
+              ORDER BY o.opening_no DESC LIMIT 1"
+        ),
+        params![
+            asked.task_no,
+            reference,
+            asked.since,
+            json!(asked.items).to_string()
+        ],
         |r| r.get(0),
     )
     .optional()
@@ -447,6 +464,11 @@ pub(crate) fn prepare(
                                 .filter(|_| alone)
                                 .map(|(_, reference)| reference.clone())
                         }),
+                    items: answer
+                        .items
+                        .iter()
+                        .map(|item| item.item.trim().to_owned())
+                        .collect(),
                     alone,
                     since,
                 },
@@ -581,6 +603,11 @@ fn judge_answers(
                 task_no,
                 task_ref,
                 question: answered.question.clone(),
+                items: answered
+                    .marks
+                    .iter()
+                    .map(|(item, ..)| item.clone())
+                    .collect(),
                 alone,
                 since: written_since(conn, task_no, now_ms),
             },
