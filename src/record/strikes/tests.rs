@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::super::tests::{DAY, MINUTE, noon};
 use super::super::turn::{self, Committed, Row, TurnRequest};
-use super::super::{adapt, evidence, facts, metrics, schedule, state, store};
+use super::super::{adapt, evidence, facts, metrics, noticed, schedule, state, store};
 use super::{leave_out, news, strike};
 
 const THREADS: [&str; 2] = ["claude:one", "claude:two"];
@@ -155,6 +155,30 @@ fn derived(conn: &Connection, now: i64) -> Vec<(String, String)> {
         format!("{:?}", adapt::read(conn, None)),
     );
     say("the pace", format!("{:?}", schedule::pace(conn, now)));
+    let moves = state::Moves::load(conn);
+    let lines = noticed::rows(conn, &moves, now);
+    let unnumbered: Vec<_> = lines
+        .iter()
+        .map(|(item, rows)| {
+            let rows: Vec<_> = rows
+                .iter()
+                .map(|row| noticed::Row {
+                    no: 0,
+                    ..row.clone()
+                })
+                .collect();
+            (item, rows)
+        })
+        .collect();
+    say("what was noticed", format!("{unnumbered:?}"));
+    say(
+        "what was noticed, as the schedule reads it",
+        format!("{:?}", noticed::seen(conn, &moves, now)),
+    );
+    say(
+        "what followed each explanation",
+        format!("{:?}", noticed::forms(conn, &moves, &lines, now)),
+    );
     for thread in THREADS {
         say(
             "the open task",
@@ -190,6 +214,7 @@ struct Said {
     task: Option<(usize, BTreeSet<usize>, &'static str)>,
     explained: BTreeSet<usize>,
     correct: Option<Fixed>,
+    noticed: Option<(usize, &'static str)>,
     calls: Calls,
     sent_before: Option<i64>,
 }
@@ -290,17 +315,19 @@ fn said() -> impl Strategy<Value = Said> {
                     source,
                 }),
         ),
+        proptest::option::weighted(0.4, (0..ITEMS.len(), prop_oneof![Just("gap"), Just("used")])),
         prop_oneof![5 => Just(Calls::One), 2 => Just(Calls::ReplyLater), 2 => Just(Calls::AnswersLater)],
         proptest::option::weighted(0.3, 1..8_i64),
     )
         .prop_map(
-            |(thread, wait, answers, task, explained, correct, calls, eighths)| Said {
+            |(thread, wait, answers, task, explained, correct, noticed, calls, eighths)| Said {
                 thread,
                 wait,
                 answers,
                 task,
                 explained,
                 correct,
+                noticed,
                 calls,
                 sent_before: eighths.map(|eighths| wait * eighths / 8),
             },
@@ -392,6 +419,16 @@ impl Run {
             let (id, item) = id.split_once(' ').unwrap();
             request["correct"] = json!([{"answer": id, "item": item, "mark": fix.mark,
                 "error": fix.error, "source": fix.source}]);
+        }
+        if let Some((item, saw)) = said
+            .noticed
+            .filter(|_| !several && (said.answers.is_empty() || keep(0)))
+        {
+            let with_its_answer = matches!(said.calls, Calls::One | Calls::ReplyLater);
+            let words = json!([{"item": ITEMS[item], "saw": saw, "words": "seen in it"}]);
+            if said.answers.is_empty() || with_its_answer {
+                request["noticed"] = words;
+            }
         }
         let thread = THREADS[said.thread];
         let sent = said.sent_before.map(|before| at - before);
@@ -672,6 +709,44 @@ fn an_answer_marked_while_another_was_struck_is_judged_again_when_that_one_is_pu
             r#"Text("right") Text("practised")"#
         ]
     );
+}
+
+#[test]
+fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = THREADS[0];
+    let explained = json!({"message": "talk", "reply": {"explained": [{"item": "b", "form": "two boxes side by side"}]},
+        "noticed": [{"item": "c", "saw": "gap", "words": "said on its own"}]});
+    send(&mut conn, lesson, 1, explained, false, noon()).unwrap();
+    let carried = json!({"message": "answer", "answers": [answer("a", "right")],
+        "noticed": [{"item": "b", "saw": "used", "words": "used it as a step"},
+                    {"item": "d", "saw": "gap", "words": "divided by n"}]});
+    let question = send(&mut conn, lesson, 2, carried, false, noon() + DAY).unwrap();
+    let later = noon() + DAY + MINUTE;
+    let view = |conn: &Connection| {
+        let moves = state::Moves::load(conn);
+        let rows = noticed::rows(conn, &moves, later);
+        let forms = noticed::forms(conn, &moves, &rows, later);
+        (
+            rows.keys().cloned().collect::<Vec<_>>(),
+            noticed::seen(conn, &moves, later)
+                .into_keys()
+                .collect::<Vec<_>>(),
+            format!("{:?}", forms["b"][0].after),
+        )
+    };
+    let before = view(&conn);
+    assert_eq!(before.0, ["b", "c", "d"]);
+    assert_eq!(before.1, ["b", "c", "d"]);
+    assert_eq!(before.2, "Right");
+    let id = &question.answers[0].id;
+    strike(&mut conn, id, true, false, later).unwrap();
+    let struck = view(&conn);
+    assert_eq!(struck.0, ["c"]);
+    assert_eq!(struck.1, ["c"]);
+    assert_eq!(struck.2, "Nothing");
+    strike(&mut conn, id, false, false, later).unwrap();
+    assert_eq!(view(&conn), before);
 }
 
 #[test]
