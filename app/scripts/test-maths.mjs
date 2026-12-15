@@ -6,13 +6,25 @@ const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
 const { closeScripts } = await import("../src/spacing.ts");
 
-for (const [given, wanted] of [
-  ["<math><msub><mo>≤</mo><mi>p</mi></msub></math>", '<math><msub><mo lspace="0em" rspace="0em">≤</mo><mi>p</mi></msub></math>'],
-  ["<math><mrow><mi>A</mi><msubsup><mo>≤</mo><mi>m</mi><mi>p</mi></msubsup><mi>B</mi></mrow></math>", '<math><mrow><mi>A</mi><msubsup><mo lspace="0.2778em" rspace="0em">≤</mo><mi>m</mi><mi>p</mi></msubsup><mspace width="0.2778em"></mspace><mi>B</mi></mrow></math>'],
-  ['<math><mrow><mi>a</mi><msup><mo stretchy="false">⇒</mo><mo>∗</mo></msup><mi>b</mi></mrow></math>', '<math><mrow><mi>a</mi><msup><mo stretchy="false" lspace="0.2778em" rspace="0em">⇒</mo><mo>∗</mo></msup><mspace width="0.2778em"></mspace><mi>b</mi></mrow></math>'],
-  ["<math><mi>a</mi><msub><mo>+</mo><msub><mo>→</mo><mi>n</mi></msub></msub><mi>b</mi></math>", '<math><mi>a</mi><msub><mo lspace="0.2222em" rspace="0em">+</mo><msub><mo lspace="0.2778em" rspace="0em">→</mo><mi>n</mi></msub><mspace width="0.2778em"></mspace></msub><mspace width="0.2222em"></mspace><mi>b</mi></math>'],
-  ['<math><msub><mo movablelimits="false">∑</mo><mi>i</mi></msub></math>', '<math><msub><mo movablelimits="false">∑</mo><mi>i</mi></msub></math>'],
-]) assert.equal(closeScripts(given), wanted);
+const { default: temml } = await import("temml");
+const draw = (tex, displayMode = false) => temml.renderToString(tex, { displayMode, wrap: displayMode ? "none" : "tex", throwOnError: true, trust: false });
+const unspaced = (drawn) => drawn.replace(/ class="spaced-(?:rel|bin)"/g, "").replace(/spaced-(?:rel|bin) /g, "").replace(/ [lr]space="[^"]*"/g, "");
+for (const [tex, sign, spaced] of [["A \\le_p B", "≤", "rel"], ["A \\le_{x^{y_1}} B", "≤", "rel"], ["a <_2 b", "&lt;", "rel"], ["M \\otimes_R N", "⊗", "bin"], ["a +_{\\to_n} b", "+", "bin"], ["N \\trianglelefteq_c G", "⊴", "rel"], ["a \\mathrel{R}_p b", "R", "rel"], ["a \\mid_p b", "|", "bin"]]) {
+  const drawn = closeScripts(draw(tex));
+  assert.match(drawn, new RegExp(`<msub class="spaced-${spaced}"><mo[^>]* lspace="0em" rspace="0em">${sign.replace(/[+|]/g, "\\$&")}</mo>`), tex);
+}
+for (const tex of ["\\sum_i x_i", "\\lim_{n} a_n", "\\max_x f", "(a)_2", "x_1^2", "\\|x\\|_2"]) assert.equal(closeScripts(draw(tex)), draw(tex), tex);
+let spacings = 0;
+for (const sign of ["\\le", "<", "=", "\\to", "\\vdash", "\\mid", "\\subseteq", "+", "\\times", "\\otimes", "\\nleq", "\\mathrel{R}", "\\sum", "\\lim", "\\overset{p}{\\to}", "|"])
+  for (const script of ["_p", "^*", "_{m}^{p}", "'", "_{x^{y_1}}", "_{\\le_p}", "_{\\frac{1}{2}}"])
+    for (const around of [(o) => o, (o) => `A ${o} B`, (o) => `${o} B`, (o) => `A ${o}`, (o) => `R_{${o}}`, (o) => `A_{${o}}^2`, (o) => `\\frac{${o}}{2}`, (o) => `\\sqrt[${o}]{${o}}`, (o) => `\\hat{${o}}`, (o) => `\\overset{${o}}{x}`, (o) => `\\begin{pmatrix} ${o} & a ${o} b \\end{pmatrix}`, (o) => `\\begin{aligned} A &${o} B \\\\ &${o} C \\end{aligned}`, (o) => `A \\mathrel{${o}} B`])
+      for (const displayMode of [false, true]) {
+        const drawn = draw(around(`${sign}${script}`), displayMode);
+        const closed = closeScripts(drawn);
+        assert.equal(unspaced(closed), unspaced(drawn), around(`${sign}${script}`));
+        if (closed !== drawn) spacings += 1;
+      }
+assert.ok(spacings > 2000, `${spacings} formulas were spaced`);
 
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 assert.equal(answers.length, 8);

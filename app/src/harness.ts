@@ -157,6 +157,12 @@ function find(target: string, driveOnly = false, last = false): HTMLElement | nu
   return null;
 }
 
+const seenAs = new WeakMap<Element, number>();
+let seen = 0;
+const named = (element: Element): number => {
+  if (!seenAs.has(element)) seenAs.set(element, (seen += 1));
+  return seenAs.get(element)!;
+};
 const pictures = () => Array.from(document.querySelectorAll<HTMLElement>('.session.in-front [data-role="visual"]'));
 
 function wanted(op: Op, last = false): HTMLElement | null {
@@ -852,6 +858,12 @@ async function run(op: Op): Promise<Result> {
         const box = each.getBoundingClientRect();
         return {
           title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
+          made: named(each),
+          covered: ["vis-title", "vis-controls", "vis-predict"].filter((name) => {
+            const box = each.querySelector(`.${name}`)?.getBoundingClientRect();
+            return box && document.elementFromPoint(box.left + 4, box.top + 4)?.closest(".vis-body") !== null && document.elementFromPoint(box.left + 4, box.top + 4) !== null;
+          }),
+          typed: each.querySelector<HTMLInputElement>(".vis-field")?.value ?? null,
           beside: each.classList.contains("tall"),
           waiting: each.classList.contains("waiting"),
           hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
@@ -872,7 +884,7 @@ async function run(op: Op): Promise<Result> {
           const box = at?.closest('[data-role="visual"]')?.getBoundingClientRect();
           if (box && (x < box.left - 1 || x > box.right + 1 || y < box.top - 1 || y > box.bottom + 1)) strays.push(`${x},${y} ${describe(at)}`);
         }
-      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
+      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), memory: await (await core()).visualMemory(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
     }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;

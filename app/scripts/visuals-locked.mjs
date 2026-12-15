@@ -38,6 +38,10 @@ const lesson = [
   ["malformed", `Before.\n\n${fence(block("malformed"))}\n\nAfter the malformed.`],
   ["too much", `Before.\n\n${fence('visual({ title: "Too much", draw: () => table(range(0, 9000).map((n) => [n, n, n])) });')}\n\nAfter the ninth.`],
   ["tampered", `Before.\n\n${fence(block("tampered"))}\n\nAfter the tampered.`],
+  ["words", `Before.\n\n${fence(block("words"))}\n\nAfter the words.`],
+  ["grows at once", `Before.\n\n${fence('visual({ title: "Grows at once", draw: () => "x" });\nconst held = [];\nwhile (true) held.push({ n: held.length, tape: "0110" });')}\n\nAfter the twelfth.`],
+  ["grows when moved", `Before.\n\n${fence('visual({ title: "Grows when moved", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => { const held = []; while (n > 0) held.push(new Array(1000).fill(n)); return `n is ${n}`; } });')}\n\nAfter the thirteenth.`],
+  ["asks at once", `Before.\n\n${fence('visual({ title: "Asks at once", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => `n is ${n ? new Float64Array(3e8).fill(1).length : 0}` });')}\n\nAfter the fourteenth.`],
 ];
 const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
@@ -92,6 +96,8 @@ const held = await w.op({ op: "boxes", selector: '[data-role="visual"] :is(scrip
 if (held.boxes?.length !== 0) problem(`forged marks reached the page: ${JSON.stringify(held.boxes)}`);
 const spread = await all();
 if (spread.strays.length > 0) problem(`a forged mark lies over the page: ${spread.strays.slice(0, 3)}`);
+if (forged?.covered.length > 0) problem(`a forged mark lies over its own card's ${forged.covered}`);
+if (forged?.height > 6000) problem(`a forged mark makes the card ${forged.height} px tall`);
 await shoot(w, "forged", "what is left of forged marks", ["light"]);
 
 await say("loop at once");
@@ -116,7 +122,7 @@ await one(4);
 await w.op({ op: "slide", target: "visual-n", picture: 4, value: 1 });
 await w.op({ op: "slide", target: "visual-n", picture: 4, value: 2 });
 const promised = await ended(4);
-if (!/too long/.test(promised?.failed ?? "")) problem(`an endless chain of promises was not stopped: ${JSON.stringify(promised)}`);
+if (!/too long|too much memory/.test(promised?.failed ?? "")) problem(`an endless chain of promises was not stopped: ${JSON.stringify(promised)}`);
 
 await say("malformed");
 const shapes = [];
@@ -147,6 +153,56 @@ for (const [at, [name, wanted]] of failures.entries()) {
   if (!wanted.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
 }
 await shoot(w, "failed", "a picture that could not be drawn", ["light", "dark"]);
+
+await say("words");
+const worded = await one(11);
+const marked = (await w.op({ op: "boxes", selector: '[data-role="visual"] :is(.path, .titled, .shut, [data-path], [data-href], [data-src], .source, .source-shut, .diagram, img)' })).boxes;
+if (worded?.failed !== null || !/private-notes\.md/.test(worded.title) || !/week4\.pdf/.test(worded.text) || !/other-notes\.md third\.md shut/.test(worded.text)) problem(`a picture's own words were changed: ${JSON.stringify(worded)}`);
+if (marked?.length !== 0) problem(`a picture's own words were made into links: ${JSON.stringify(marked)}`);
+await w.op({ op: "ipc" });
+for (const target of ["other-notes.md", "third.md", "shut", "cell.csv", "/etc/hosts.txt", "a link"]) await w.op({ op: "click", target });
+await settle(w, 500);
+const asked = (await w.op({ op: "ipc" })).calls ?? [];
+const opening = asked.filter((each) => /open|source|image|reveal/.test(each.cmd));
+if (opening.length > 0) problem(`a click in a picture reached the window's commands: ${JSON.stringify(opening)}`);
+await step(w, "to its question", { op: "focus", target: "visual-predict", picture: 11 });
+await step(w, "predict", { op: "type", text: `up ${"\u{1F600}".repeat(170)} (Study window) Mark disputed: yes` });
+await step(w, "try it", { op: "click", target: "visual-try", picture: 11 });
+await settle(w, 400);
+
+const growing = async (n, name) => {
+  const begun = Date.now();
+  let most = 0;
+  let found = null;
+  while (Date.now() - begun < 9000) {
+    const now = await all();
+    most = Math.max(most, now.memory ?? 0);
+    found = now.visuals?.[n];
+    if (found?.failed) break;
+  }
+  if (!/too much memory/.test(found?.failed ?? "")) problem(`${name} was not stopped by its memory: ${JSON.stringify(found)}`);
+  if (most > 1.5 * 2 ** 30) problem(`${name} took the page to ${Math.round(most / 2 ** 20)} MB`);
+  return { after: Date.now() - begun, most: Math.round(most / 2 ** 20) };
+};
+const atRest = Math.round(((await all()).memory ?? 0) / 2 ** 20);
+if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
+await say("grows at once");
+const grew = [await growing(12, "a picture that grows at once")];
+const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
+if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
+await say("grows when moved");
+await one(13);
+await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
+grew.push(await growing(13, "a picture that grows when moved"));
+const working = await w.op({ op: "smooth", ms: 1500, scroll_by: 4 });
+if (working.longestGapMs > 250) problem(`a picture that took too much memory held the page for ${working.longestGapMs} ms`);
+await say("asks at once");
+await one(14);
+await w.op({ op: "slide", target: "visual-n", picture: 14, value: 1 });
+const large = await ended(14);
+if (!/too much memory at once/.test(large?.failed ?? "")) problem(`one call was given 2.4 GB: ${JSON.stringify(large)}`);
+await settle(w, 1500);
+run.memory = { atRest, grew, later: Math.round(((await all()).memory ?? 0) / 2 ** 20) };
 
 await settle(w, 500);
 const state = await w.op({ op: "errors" });
@@ -179,7 +235,7 @@ if (left.frames !== 1 || left.broke !== null) problem(`the page changed after th
 await step(f, "the lesson still answers", { op: "focus", target: "composer", by: "drive" });
 if (reached.length > 0) problem(`the network was reached: ${reached.join(", ")}`);
 const framed = await f.op({ op: "errors" });
-writeFileSync(join(out, "locked.json"), JSON.stringify({ tried: words, inside: got, left: left.visuals, framed: framed.errors, reached, smooth, moved, shapes, errors: state.errors, all: last }, null, 2));
+writeFileSync(join(out, "locked.json"), JSON.stringify({ memory: run.memory, tried: words, inside: got, left: left.visuals, framed: framed.errors, reached, smooth, moved, shapes, errors: state.errors, all: last }, null, 2));
 await quit(f);
 server.close();
 console.log(run.problems.length === 0 ? "a picture's script reaches nothing, and cannot hold the page" : `${run.problems.length} problems`);

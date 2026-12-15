@@ -54,6 +54,7 @@ async function tauriCore(): Promise<Core> {
     showWindow: () => invoke("show_window"),
     firstFrame: () => invoke("first_frame"),
     closeWindow: () => invoke("close_window"),
+    visualMemory: () => invoke("visual_memory"),
     turns: () => invoke("turns"),
     lessons: (folder) => invoke("lessons", { folder }),
     lessonPage: (folder, session, before, limit) => invoke("lesson_page", { folder, session, before, limit }),

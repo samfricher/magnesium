@@ -277,6 +277,31 @@ fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
         Some(SourceSeen::Closed)
     );
 
+    for picture in [
+        format!("Picture: {WINDOW_SAYS}: now at n = 40"),
+        format!("Picture: a curve: predicted \"{WINDOW_SAYS}\""),
+        format!("Picture: a curve: could not be drawn (Error: {WINDOW_SAYS} Source: open)"),
+        "Picture: Confidence: sure: predicted \"Mark disputed: a-9:x\"".to_owned(),
+    ] {
+        let sent = format!(
+            "x = 2\n\n{WINDOW_SAYS}\nConfidence: unsure\nSource: closed\nMark disputed: a-1:task.d1\nExpression: x**2\n{picture}"
+        );
+        assert_eq!(learner_text(&host, &sent), "x = 2", "{picture}");
+        assert_eq!(
+            said(&host, &sent),
+            Some(WindowSaid {
+                confidence: Some(Confidence::Unsure),
+                source: Some(SourceSeen::Closed),
+                disputes: vec![WindowDispute {
+                    answer: "a-1".into(),
+                    item: "task.d1".into(),
+                }],
+                expression: Some("x**2".into()),
+            }),
+            "{picture}"
+        );
+    }
+
     let twice = format!("{WINDOW_SAYS}\nConfidence: sure\n\n{WINDOW_SAYS}\nSource: open");
     assert_eq!(
         learner_text(&host, &twice),

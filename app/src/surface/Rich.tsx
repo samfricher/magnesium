@@ -14,6 +14,8 @@ import { titleIn } from "../visual/title";
 
 const Visual = lazy(() => import("../visual/Visual"));
 
+const OWN = ":not(.visual *)";
+
 let diagrams = 0;
 
 const pictures = new Map<string, Promise<string>>();
@@ -66,7 +68,7 @@ function reuseDiagrams(root: HTMLElement): HTMLElement[] {
   stopAwaiting(root, false);
   const stops = awaited.get(root) ?? new Map<HTMLElement, () => void>();
   awaited.set(root, stops);
-  for (const block of Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"))) {
+  for (const block of Array.from(root.querySelectorAll<HTMLElement>(`pre > code.language-mermaid${OWN}`))) {
     const pre = block.parentElement;
     const source = block.textContent ?? "";
     const svg = drawn.get(keyOf(source));
@@ -171,7 +173,7 @@ async function drawDiagrams(root: HTMLElement, blocks: HTMLElement[]) {
 }
 
 async function loadImages(root: HTMLElement, final: boolean) {
-  const images = Array.from(root.querySelectorAll<HTMLImageElement>("img[data-src]"));
+  const images = Array.from(root.querySelectorAll<HTMLImageElement>(`img[data-src]${OWN}`));
   if (images.length === 0) return;
   const api = await core();
   for (const image of images) {
@@ -212,7 +214,7 @@ async function loadImages(root: HTMLElement, final: boolean) {
 const FILE = /^(?:\.{0,2}\/)?[\w .()+#,'-]+(?:\/[\w .()+#,'-]+)*\.(?:pdf|png|jpe?g|gif|webp|md|tex|txt|csv|html)$/i;
 
 function markPaths(root: HTMLElement, titled: boolean, linksOpen: boolean, opensNow?: (path: string) => boolean) {
-  root.querySelectorAll<HTMLElement>("code").forEach((code) => {
+  root.querySelectorAll<HTMLElement>(`code${OWN}`).forEach((code) => {
     if (code.parentElement?.tagName === "PRE") return;
     if (code.dataset.path) {
       if (code.classList.contains("titled")) {
@@ -234,7 +236,7 @@ function markPaths(root: HTMLElement, titled: boolean, linksOpen: boolean, opens
       code.title = docTitle(text);
     }
   });
-  root.querySelectorAll<HTMLElement>("a.source, .source-shut").forEach((link) => {
+  root.querySelectorAll<HTMLElement>(`:is(a.source, .source-shut)${OWN}`).forEach((link) => {
     const href = link.getAttribute("href") ?? link.dataset.href ?? "";
     const path = sourceRef(href)?.path;
     const words = (link.textContent ?? "").trim();
@@ -269,11 +271,11 @@ function withCaret(html: string): string {
 type Spot = { holder: HTMLElement; source: string };
 
 function visualSpots(root: HTMLElement): Spot[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(".visual[data-source]"), (holder) => ({ holder, source: holder.dataset.source ?? "" }));
+  return Array.from(root.querySelectorAll<HTMLElement>(`.visual[data-source]${OWN}`), (holder) => ({ holder, source: holder.dataset.source ?? "" }));
 }
 
 function sayPartial(root: HTMLElement, cut: boolean) {
-  root.querySelectorAll<HTMLElement>(".visual[data-partial]").forEach((holder) => {
+  root.querySelectorAll<HTMLElement>(`.visual[data-partial]${OWN}`).forEach((holder) => {
     const title = titleIn(holder.dataset.partial ?? "");
     holder.classList.toggle("cut", cut);
     holder.textContent = cut ? "The picture here was cut off." : `Drawing${title ? ` ${title}` : ""}…`;
@@ -335,7 +337,10 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     markPaths(root, Boolean(onSource), linksOpen, opensNow);
   }, [html, final, onSource, linksOpen, opensNow]);
 
+  const onBeside = useMemo(() => onSource && ((path: string) => onSource({ path, page: null, find: null })), [onSource]);
+
   const onClick = async (event: React.MouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest(".visual")) return;
     const path = (event.target as HTMLElement).closest("code.path");
     const link = (event.target as HTMLElement).closest("a");
     if (path || link) event.preventDefault();
@@ -380,7 +385,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       {spots.map((spot, n) =>
         createPortal(
           <Suspense fallback={null}>
-            <Visual source={spot.source} onBeside={onSource && ((path) => onSource({ path, page: null, find: null }))} />
+            <Visual source={spot.source} onBeside={onBeside} />
           </Suspense>,
           spot.holder,
           `${n}`,
