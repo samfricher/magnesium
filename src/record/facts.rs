@@ -626,68 +626,43 @@ fn exam_wrapper(
     }))
 }
 
-fn told<'a>(
-    marks: impl Iterator<Item = (Mark, &'a super::turn::Outcome)> + Clone,
-) -> Option<&'a str> {
-    if marks
-        .clone()
-        .any(|(mark, outcome)| mark != Mark::Right || outcome.outcome == "pass")
-    {
-        return None;
-    }
-    let mut tells = marks.filter_map(|(_, outcome)| outcome.tell.as_deref());
-    tells
-        .clone()
-        .find(|tell| *tell == super::turn::IF_FROM_MEMORY)
-        .or_else(|| tells.next())
-}
-
 fn tell_learner(committed: &Committed) -> Option<String> {
-    let mut sentences: Vec<(&str, Vec<String>)> = Vec::new();
-    let mut add = |sentence: Option<_>, name: String| {
-        let Some(sentence) = sentence else {
-            return;
+    let only_the_source =
+        |mut marks: Box<dyn Iterator<Item = (Mark, &super::turn::Outcome)> + '_>| {
+            let mut found = false;
+            marks.all(|(mark, outcome)| {
+                found |= outcome.if_from_memory;
+                mark == Mark::Right && outcome.outcome != "pass"
+            }) && found
         };
-        match sentences.iter_mut().find(|(known, _)| *known == sentence) {
-            Some((_, names)) => names.push(name),
-            None => sentences.push((sentence, vec![name])),
-        }
-    };
-    for answer in &committed.answers {
-        add(
-            told(
-                answer
-                    .marks
-                    .iter()
-                    .map(|(_, mark, outcome, _)| (*mark, outcome)),
-            ),
-            answer.question.clone().unwrap_or_default(),
-        );
-    }
     let corrected: BTreeSet<&str> = committed
         .corrected
         .iter()
         .map(|c| c.answer.as_str())
         .collect();
-    for answer in &corrected {
-        let items = committed.corrected.iter().filter(|c| c.answer == *answer);
-        add(
-            told(items.clone().map(|c| (c.mark, &c.outcome))),
-            items.map(|c| c.item.clone()).collect::<Vec<_>>().join(", "),
-        );
+    let mut names = Vec::new();
+    for answer in &committed.answers {
+        if only_the_source(Box::new(answer.marks.iter().map(|(_, m, o, _)| (*m, o)))) {
+            names.push(answer.question.clone().unwrap_or_default());
+        }
     }
-    let alone = committed.answers.len() + corrected.len() == 1;
-    let words = sentences
-        .into_iter()
-        .map(|(sentence, names)| {
-            if alone {
-                sentence.to_owned()
-            } else {
-                format!("{}: {sentence}", names.join(", "))
-            }
-        })
-        .collect::<Vec<_>>();
-    (!words.is_empty()).then(|| words.join(" "))
+    for id in &corrected {
+        let items = || committed.corrected.iter().filter(|c| c.answer == *id);
+        if only_the_source(Box::new(items().map(|c| (c.mark, &c.outcome)))) {
+            names.push(
+                items()
+                    .map(|c| c.item.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+    }
+    let sentence = super::turn::IF_FROM_MEMORY;
+    match names.len() {
+        0 => None,
+        _ if committed.answers.len() + corrected.len() == 1 => Some(sentence.to_owned()),
+        _ => Some(format!("{}: {sentence}", names.join(", "))),
+    }
 }
 
 pub(crate) fn result(

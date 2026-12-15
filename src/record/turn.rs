@@ -513,7 +513,7 @@ fn as_said(answer: &AnswerRecord, said: &Said, single: bool) -> AnswerRecord {
 pub(crate) struct Outcome {
     pub(crate) outcome: &'static str,
     pub(crate) why: String,
-    pub(crate) tell: Option<String>,
+    pub(crate) if_from_memory: bool,
 }
 
 impl Outcome {
@@ -625,11 +625,11 @@ struct Posing {
     now_ms: i64,
 }
 
-fn practised(why: impl Into<String>, tell: Option<String>) -> Outcome {
+fn practised(why: impl Into<String>) -> Outcome {
     Outcome {
         outcome: "practised",
         why: why.into(),
-        tell,
+        if_from_memory: false,
     }
 }
 
@@ -637,14 +637,14 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
     let silent = |outcome, why| Outcome {
         outcome,
         why,
-        tell: None,
+        if_from_memory: false,
     };
     if answer.kind == AnswerKind::Test {
         let test = answer.test.as_deref().unwrap_or("a real test");
         return silent("test", format!("marked on {test}"));
     }
     if answer.guess {
-        return practised(GUESSED, None);
+        return practised(GUESSED);
     }
     if answer.help != Help::None {
         return silent("helped", format!("help given: {}", wire(&answer.help)));
@@ -653,7 +653,7 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
         return silent("missed", wire(&mark));
     }
     if posing.posed == Posed::StepSupplied {
-        return practised("the task supplied a step it tests", None);
+        return practised("the task supplied a step it tests");
     }
     let rollover = Rollover::current();
     let too_soon = match pass_wait(posing.shown, posing.at_ms, rollover) {
@@ -677,18 +677,15 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
         } else {
             why
         };
-        return practised(why, None);
+        return practised(why);
     }
     match answer.source {
-        None => practised(SOURCE_NOT_SAID, Some(IF_FROM_MEMORY.into())),
-        Some(SourceState::Open) => practised(
-            "the source was open",
-            Some("Right. Your notes were open, so it counts as practice, not a pass.".into()),
-        ),
-        Some(SourceState::Peeked) => practised(
-            "the source was peeked",
-            Some("Right. You looked something up while answering, so it counts as practice, not a pass.".into()),
-        ),
+        None => Outcome {
+            if_from_memory: true,
+            ..practised(SOURCE_NOT_SAID)
+        },
+        Some(SourceState::Open) => practised("the source was open"),
+        Some(SourceState::Peeked) => practised("the source was peeked"),
         Some(SourceState::Closed) => silent(
             "pass",
             match posing.shown {
