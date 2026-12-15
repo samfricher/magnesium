@@ -115,7 +115,8 @@ fn a_file_with_no_headings_is_scoped_by_its_sectioned_copy_and_a_cut_names_what_
     );
     let read = map(&e, json!({"action": "read", "target": "m"}));
     assert_eq!(
-        read["files"][0]["file"], "Materials/lecture-08.md",
+        read["files_with_only_headings"]["files"],
+        json!(["Materials/lecture-08.md"]),
         "{read}"
     );
     assert_eq!(read["hours_default"]["hours"], 12, "{read}");
