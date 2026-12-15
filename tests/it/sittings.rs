@@ -574,8 +574,8 @@ fn served_instructions_ask_for_an_attempt_and_open_each_sitting_with_what_is_due
         let lesson = served("lesson");
         for text in [
             "Honest marking.",
-            "Turn 1 lists due checks",
-            "Learner controls win immediately.",
+            "The first turn lists what is due",
+            "The learner's word wins at once",
             "end_sitting",
             "just_checks",
         ] {

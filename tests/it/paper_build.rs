@@ -202,7 +202,7 @@ fn the_papers_stage_and_skill_send_the_tutor_back_to_a_cut_line() {
     );
     let text = served["text"].as_str().unwrap();
     assert!(
-        text.contains("inspect rendered pages/figures for clipping"),
+        text.contains("inspect rendered pages and figures for clipping"),
         "the lesson guidance lacks clipping inspection: {text}"
     );
     let skill = include_str!("../../claude-plugin/skills/papers/SKILL.md");

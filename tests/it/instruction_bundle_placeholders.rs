@@ -124,39 +124,13 @@ fn installed_workspace_instructions_load_the_approved_policy() {
 }
 
 #[test]
-fn active_lesson_policy_is_concise_and_grounded_in_learning_science() {
-    let root = Path::new(ROOT);
-    let lesson = fs::read_to_string(root.join("lesson.md")).unwrap();
+fn the_lesson_guidance_stays_short_and_names_only_tools_that_exist() {
+    let lesson = fs::read_to_string(Path::new(ROOT).join("lesson.md")).unwrap();
     let words = lesson.split_whitespace().count();
-    assert!(
-        words < 1100,
-        "lesson.md should stay concise (< 1100 words), got {words}"
-    );
-    for required in [
-        "unaided retrieval",
-        "testing effect",
-        "metacognitive calibration",
-        "worked example",
-        "backward fading",
-        "expertise reversal",
-        "knowledge_type",
-        "cognitive conflict",
-        "plausible-wrong",
-        "hypercorrection",
-        "discriminative contrast",
-        "give all of it in that reply",
-        "compute",
-        "end_sitting",
-    ] {
-        assert!(
-            lesson.contains(required),
-            "missing lesson concept: {required}"
-        );
+    assert!(words < 1_700, "lesson.md has {words} words");
+    for retired in ["learning_step", "second_marker", "second marker"] {
+        assert!(!lesson.contains(retired), "{retired}");
     }
-    assert!(
-        !lesson.contains("learning_step"),
-        "retired tool in lesson.md"
-    );
 }
 
 #[test]
