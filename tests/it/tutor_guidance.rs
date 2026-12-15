@@ -505,7 +505,7 @@ fn the_guidance_teaches_new_content_before_it_asks_for_a_whole_problem() {
         "teach it before you test it",
         "Open on one small worked case, before any definition",
         "the whole problem alone while it is fresh",
-        "Never repeat a method that held with new numbers",
+        "Never repeat with new numbers what held",
         "set the next question, never a menu",
         "repair one miss",
         "wrong-and-sure misses first",
