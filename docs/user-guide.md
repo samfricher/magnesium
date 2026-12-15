@@ -225,7 +225,7 @@ Search also checks the text of every file for passwords and keys, and leaves out
 
 From a terminal, `magnesium searchable PATH...` says the same for the files you name, and `--json` prints it as data. It changes nothing, and it works in a folder that is not set up yet.
 
-When the tutor cites a passage, the reply shows a link such as "Week 4 slides, p. 12". The link reads as plain text until you have answered that reply's task. After that it opens that page in a panel beside the lesson. Nothing leaves your Mac. The panel closes when the tutor sets the next task, or when you close it. The window opens PDFs, text and images from the study folder, and never an answer key.
+When the tutor cites a passage, the reply shows a link such as "Week 4 slides, p. 12". The link reads as plain text until you have answered that reply's task. After that it opens that page in a panel beside the lesson. Nothing leaves your Mac. The panel closes when the tutor sets the next task, or when you close it. The window opens PDFs, notes, code, web pages and images from the study folder; a web page is shown as the text it is written in, so nothing in it runs or loads. It never opens an answer key: a file with a word such as key, solutions, answers, rubric or mark scheme in its name, or one in a folder called keys, solutions or answers. A name such as "key concepts" or "public-key cryptography" is not taken for one. When a citation names a file that is not there, the window says so and opens no other file of the same name.
 
 ## Choose the model a lesson runs on
 
