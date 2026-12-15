@@ -2494,6 +2494,28 @@ fn an_answer_with_no_source_said_is_not_a_look_at_the_notes() {
 }
 
 #[test]
+fn a_record_one_version_back_gets_the_view_that_leaves_out_struck_answers() {
+    let conn = store::in_memory().unwrap();
+    let view = |conn: &Connection| -> String {
+        conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'noticed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let now = view(&conn);
+    assert!(now.contains("answer_strikes"), "{now}");
+    conn.execute_batch(
+        "DROP VIEW noticed;
+         CREATE VIEW noticed AS SELECT turn_no, item, kind AS saw, text AS words, at_ms FROM observations;
+         UPDATE meta SET value = '8' WHERE key = 'version';",
+    )
+    .unwrap();
+    assert_eq!(view(&store::brought_up_to_date(conn).unwrap()), now);
+}
+
+#[test]
 fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_can_be_put_right() {
     let old = store::in_memory_as_made_before_a_source_could_be_corrected().unwrap();
     old.execute_batch(

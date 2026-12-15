@@ -92,6 +92,7 @@ UPDATE meta SET value = '8' WHERE key = 'version';
 "#;
 
 const FROM_8_TO_9: &str = r#"
+DROP VIEW IF EXISTS noticed;
 UPDATE meta SET value = '9' WHERE key = 'version';
 "#;
 
