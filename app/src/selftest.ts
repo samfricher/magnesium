@@ -6,7 +6,6 @@ import { hasTask, renderInline, renderMarkdown, renderPlain, setSourcesApart, wi
 import { comboOf, keyName, parseCombo, keepPlace, placeKey, type Place } from "./prefs";
 import { sourceRef } from "./sources";
 import { readingSpot } from "./reading";
-import { inTask } from "./selection";
 import { whenShown } from "./shown";
 import { rebuild } from "./rebuild";
 import { FIRST_PAGE, pageOf } from "./ahead";
@@ -692,7 +691,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     onField({ key: "Enter" });
     await until("the quoted words sent", () => (session().live?.learner ?? "").startsWith("> "), 3000);
     steps.quoted = { said: session().live?.said, drawn: document.querySelector(".session.in-front .said-quote") !== null };
-    if (session().live?.said !== "talk") throw new Error("a message quoting a passage was not sent as talk");
+    if (session().live?.said !== undefined) throw new Error(`the window decided what a message quoting a passage is: it was sent as ${String(session().live?.said)}`);
     await until("the reply to the quoted words", () => idle(), 10_000);
     window.removeEventListener("scroll", hold, true);
     grown.disconnect();
@@ -762,20 +761,26 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
     await until("the session again", () => document.querySelector(".session.in-front .now.lesson article") !== null, 10_000);
     await wait(1500);
-    const folded = {
+    const pageNow = () => ({
       page: actions.session()?.probe().page ?? null,
       words: document.querySelector(".session.in-front .answer-task")?.textContent ?? null,
       lessonHidden: (document.querySelector<HTMLElement>(".session.in-front .now.lesson article")?.offsetHeight ?? -1) === 0,
       line: document.querySelector('.session.in-front [data-drive="look-back"]')?.textContent ?? null,
-    };
-    steps.reopenedFolded = folded;
-    if (folded.page !== "folded" || !folded.words?.includes("3 + 3") || !folded.lessonHidden || !folded.line?.includes("Show the lesson"))
-      throw new Error(`a session opened again with its task open is not the task alone: ${JSON.stringify(folded)}`);
+      lineShown: getComputedStyle(document.querySelector('.session.in-front [data-drive="look-back"]') ?? document.body).opacity === "1",
+    });
+    const asLeft = pageNow();
+    press("ArrowUp", { meta: true });
+    await until("⌘↑ to leave the task alone on the page", () => actions.session()?.probe().page === "folded", 3000);
+    await wait(300);
+    const folded = pageNow();
     press("ArrowUp", { meta: true });
     await until("⌘↑ to open the lesson over the task", () => actions.session()?.probe().page === "open", 3000);
     await wait(300);
-    const openLine = document.querySelector('.session.in-front [data-drive="look-back"]')?.textContent ?? null;
-    if (!openLine?.includes("Hide the lesson")) throw new Error(`the open lesson's line does not say it hides the lesson: ${JSON.stringify(openLine)}`);
+    steps.reopenedPage = { asLeft, folded, back: pageNow() };
+    if (asLeft.page !== "open" || asLeft.words !== null || asLeft.lessonHidden || !asLeft.line?.includes("Hide the lesson"))
+      throw new Error(`a session opened again with its task open does not show its lesson: ${JSON.stringify(asLeft)}`);
+    if (folded.page !== "folded" || !folded.words?.includes("3 + 3") || !folded.lessonHidden || !folded.line?.includes("Show the lesson") || !folded.line.includes("⌘↑") || !folded.lineShown)
+      throw new Error(`⌘↑ did not leave the task alone with the way back in view: ${JSON.stringify(folded)}`);
     const head = document.querySelector(".session.in-front .now.lesson .head")!.getBoundingClientRect().top;
     const first = document.querySelector(".session.in-front .now.lesson article")!.getBoundingClientRect().top;
     const again = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
@@ -990,31 +995,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const steady: Record<string, unknown> = {};
       steps.steadyPage = steady;
 
-      const sample = document.createElement("div");
-      sample.style.cssText = "position: absolute; left: -9999px; top: 0; width: 400px";
-      sample.innerHTML = '<article class="turn open"><div class="tutor"><div class="prose"><p>Read the interval first.</p><p>What is <em>nine</em> plus 9?</p></div></div></article><p>After the reply.</p>';
-      document.body.appendChild(sample);
-      const [lead, question, after] = Array.from(sample.querySelectorAll("p"));
-      const span = (from: Node, at: number, to: Node, end: number) => {
-        const range = document.createRange();
-        range.setStart(from, at);
-        range.setEnd(to, end);
-        return range;
-      };
-      const posed = "What is *nine* plus 9?";
-      const judged = {
-        paragraph: inTask(span(question, 0, question, question.childNodes.length), posed, sample),
-        tripleClick: inTask(span(question, 0, after, 0), posed, sample),
-        words: inTask(span(question.lastChild!, 1, question.lastChild!, 5), posed, sample),
-        lead: inTask(span(lead, 0, lead, lead.childNodes.length), posed, sample),
-        leadAndTask: inTask(span(lead, 0, question, question.childNodes.length), posed, sample),
-        wordInLead: inTask(span(lead.firstChild!, 0, lead.firstChild!, 4), posed, sample),
-        intoNext: inTask(span(question, 0, after, after.childNodes.length), posed, sample),
-      };
-      sample.remove();
-      steady.judged = judged;
-      if (!judged.paragraph || !judged.tripleClick || !judged.words || judged.lead || judged.leadAndTask || judged.wordInLead || judged.intoNext) throw new Error(`a selection was judged the task, or not, by where its ends sit: ${JSON.stringify(judged)}`);
-
       const pane = document.createElement("div");
       pane.style.cssText = "position: absolute; left: -9999px; top: 0; width: 400px; height: 200px; overflow-y: auto; overflow-anchor: none";
       const blocks = Array.from({ length: 8 }, (_, n) => `<p style="height: 60px; margin: 0">Block ${n + 1}</p>`).join("");
@@ -1166,6 +1146,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       if (Math.abs(onFocus.moved) > 1) throw new Error(`scrolled up, the line took focus with the selection left in it and the page moved by ${onFocus.moved} px: ${JSON.stringify(steady.readingBack)}`);
       if (!task.includes("8 + 8")) throw new Error(`the paced reply's task did not become the open one: ${JSON.stringify(steady.readingBack)}`);
       if (Math.max(...kept) - Math.min(...kept) > 1) throw new Error(`scrolled up, the paragraph read moved while the reply set a new task, saved and ended: ${JSON.stringify(steady.readingBack)}`);
+      if (!copied()) throw new Error("with the line raised and the open question out of view, the question was not shown above the line");
       if (!raised || strip?.inside !== true) throw new Error(`with the line raised, "saving your work" was not inside the line's panel: ${JSON.stringify(steady.readingBack)}`);
       await clearLine();
 
@@ -1190,7 +1171,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         lineInView: field.bottom <= view.getBoundingClientRect().bottom + 1,
       };
       steady.overPassage = overPassage;
-      if (overPassage.page !== "open") throw new Error(`typing over a passage that is not the task folded the lesson: ${JSON.stringify(overPassage)}`);
+      if (overPassage.page !== "open") throw new Error(`typing over a passage folded the lesson: ${JSON.stringify(overPassage)}`);
       if (overPassage.tex !== "t^*" || overPassage.doubled) throw new Error(`the quote did not keep the passage's formula as one formula: ${JSON.stringify(overPassage)}`);
       if (!overPassage.lineInView) throw new Error(`the line holding the quote was left below the window: ${JSON.stringify(overPassage)}`);
       await clearLine();
@@ -1202,10 +1183,21 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await frame();
       const overTask = { page: actions.session()?.probe().page ?? null, quoted: document.querySelector(".session.in-front .line.lesson .quote") !== null };
       steady.overTask = overTask;
-      if (overTask.page !== "folded" || !overTask.quoted) throw new Error(`typing over the whole task did not fold the lesson into the task: ${JSON.stringify(overTask)}`);
+      if (overTask.page !== "open" || !overTask.quoted) throw new Error(`typing over the task did not quote it with the lesson still shown: ${JSON.stringify(overTask)}`);
       await clearLine();
-      actions.run("look-back");
-      await until("the lesson open again over the task", () => actions.session()?.probe().page === "open", 3000);
+
+      window.getSelection()!.removeAllRanges();
+      boxOf(line())!.focus();
+      await frame();
+      await frame();
+      const typedAt = view.scrollTop;
+      writeLine("my answer");
+      await frame();
+      await frame();
+      const typing = { page: actions.session()?.probe().page ?? null, moved: Math.round(view.scrollTop - typedAt), question: copied(), raised: document.querySelector(".session.in-front .foot.raised") !== null };
+      steady.typing = typing;
+      if (typing.page !== "open" || Math.abs(typing.moved) > 1 || !typing.question || !typing.raised) throw new Error(`scrolled up with a task open, writing an answer folded or moved the page, or left its question out: ${JSON.stringify(typing)}`);
+      await clearLine();
 
       window.getSelection()!.removeAllRanges();
       line().focus();
@@ -1228,12 +1220,14 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const longTask = Array.from({ length: 40 }, (_, n) => `part ${n + 1} of the long question asks for one more step written out in full`).join(", ");
       await actions.session()!.say(`A long one.\n\n**Task.** ${longTask}.`, "talk");
       await until("the long task open", () => idle() && actions.session()?.probe().task?.includes("part 40") === true, 15_000);
+      actions.run("look-back");
+      await until("the long task alone on the page", () => actions.session()?.probe().page === "folded", 3000);
       line().focus();
       writeLine("x");
       await frame();
       await frame();
       const taskView = document.querySelector<HTMLElement>(".session.in-front .answer-task");
-      const tall = { page: actions.session()?.probe().page ?? null, raised: false, taller: (taskView?.offsetHeight ?? 0) > view.clientHeight, moved: Number.NaN };
+      const tall = { page: actions.session()?.probe().page ?? null, raised: false, taller: (taskView?.offsetHeight ?? 0) > view.clientHeight, moved: Number.NaN, wayBack: false };
       if (taskView) {
         view.scrollTop = view.scrollHeight;
         await frame();
@@ -1247,12 +1241,17 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         await frame();
         await frame();
         tall.moved = Math.round(taskView.getBoundingClientRect().top - was);
+        const way = document.querySelector<HTMLElement>('.session.in-front [data-drive="look-back"]')!.getBoundingClientRect();
+        tall.wayBack = way.top >= view.getBoundingClientRect().top && document.elementFromPoint(way.left + 4, way.top + way.height / 2)?.closest('[data-drive="look-back"]') !== null;
       }
       steady.tallTask = tall;
       if (tall.page !== "folded" || !tall.raised || !tall.taller || tall.moved !== 100) throw new Error(`in task view with the line raised, a 100 px scroll did not move the task by 100 px: ${JSON.stringify(tall)}`);
+      if (!tall.wayBack) throw new Error(`with a task taller than the window alone on the page, the way back to the lesson scrolled away: ${JSON.stringify(tall)}`);
       await clearLine();
-      actions.run("look-back");
-      await until("the lesson open again over the long task", () => actions.session()?.probe().page === "open", 3000);
+      await actions.session()!.say("And one more.\n\n**Task.** What is 9 + 9?");
+      await until("the next task", () => idle() && actions.session()?.probe().task?.includes("9 + 9") === true, 15_000);
+      steady.afterFolded = actions.session()?.probe().page ?? null;
+      if (steady.afterFolded !== "open") throw new Error("after a message was sent from the task alone, the next task came with the lesson still hidden");
     }
     actions.run("close-session");
     await until("the session's tab to close again", () => actions.session() === null, 10_000);
@@ -1319,15 +1318,13 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const page = () => actions.session()?.probe().page ?? null;
       const diagrams = () => document.querySelectorAll(".session.in-front .now > article.turn.last .diagram svg").length;
       try {
-        actions.openSession(folder, LONG, "A long lesson");
-        await until("the long lesson reopened on its task", () => drawn() > 0 && page() === "folded", 20_000);
+        const firstShow = await longestBlock(() => actions.openSession(folder, LONG, "A long lesson"));
+        await until("the long lesson reopened on its task", () => drawn() > 0 && page() === "open", 20_000);
         const lesson = actions.active();
         const planWas = document.querySelector(".session.in-front.with-panel") !== null;
         await wait(300);
         const opened = { drawn: drawn(), asked: pagesAsked };
         if (opened.drawn > FIRST_PAGE || opened.asked !== 1) throw new Error(`a long lesson opened by reading more than its end: ${JSON.stringify(opened)}`);
-        const firstShow = await longestBlock(() => actions.run("look-back"));
-        await until("the long lesson shown", () => page() === "open", 3000);
         await until("the diagram in a lesson reopened on its task", () => diagrams() === 1, 10_000);
         await wait(300);
         const view = document.querySelector<HTMLElement>(".session.in-front main.surface")!;

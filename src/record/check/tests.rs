@@ -194,10 +194,7 @@ fn the_trap_suite_catches_every_wrong_answer_and_never_fails_prose_inside_the_os
 fn a_check_is_run_when_it_is_posed_and_one_that_does_not_run_is_refused_in_words_the_tutor_can_act_on()
  {
     if !has("sympy") {
-        assert!(matches!(
-            pose(&expr("Rational(1, 2)")),
-            Posed::Unavailable(_)
-        ));
+        assert!(matches!(pose(&expr("Rational(1, 2)")), Posed::Unavailable));
         return;
     }
     assert!(matches!(pose(&expr("(x+1)**2")), Posed::Kept(expected) if expected == "(x + 1)**2"));
@@ -223,7 +220,7 @@ fn a_check_is_run_when_it_is_posed_and_one_that_does_not_run_is_refused_in_words
         match pose(&check) {
             Posed::Refused(why) => assert!(why.contains(said), "{}: {why}", check.source),
             Posed::Kept(expected) => panic!("{} was kept as {expected}", check.source),
-            Posed::Unavailable(why) => panic!("{} was unavailable: {why}", check.source),
+            Posed::Unavailable => panic!("{} was unavailable", check.source),
         }
     }
     if has("scipy") {
@@ -235,8 +232,10 @@ fn a_check_is_run_when_it_is_posed_and_one_that_does_not_run_is_refused_in_words
         );
     }
     assert!(matches!(
-        pose(&script("expected = '1'\ndef accept(answer):\n    return True\nwhile True:\n    pass\n")),
-        Posed::Unavailable(why) if why.contains("5 second")
+        pose(&script(
+            "expected = '1'\ndef accept(answer):\n    return True\nwhile True:\n    pass\n"
+        )),
+        Posed::Unavailable
     ));
 }
 
@@ -273,7 +272,8 @@ fn refused_by_the_sandbox(seen: &str) -> bool {
 
 fn told(posed: &Posed) -> String {
     match posed {
-        Posed::Kept(text) | Posed::Refused(text) | Posed::Unavailable(text) => text.clone(),
+        Posed::Kept(text) | Posed::Refused(text) => text.clone(),
+        Posed::Unavailable => panic!("the check did not run"),
     }
 }
 
@@ -521,7 +521,7 @@ fn a_caret_in_a_key_read_as_python_is_refused_and_a_sympy_key_keeps_it_as_a_powe
     match pose(&expr("math.comb(10,3) * 2^7")) {
         Posed::Refused(why) => assert!(why.contains("write ** for a power"), "{why}"),
         Posed::Kept(expected) => panic!("math.comb(10,3) * 2^7 was kept as {expected}"),
-        Posed::Unavailable(why) => panic!("math.comb(10,3) * 2^7 was unavailable: {why}"),
+        Posed::Unavailable => panic!("math.comb(10,3) * 2^7 was unavailable"),
     }
     assert!(
         matches!(pose(&expr("math.comb(10,3) * 2**7")), Posed::Kept(expected) if expected == "15360")

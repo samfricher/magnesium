@@ -104,7 +104,6 @@ fn tool_for(name: &str) -> Option<Tool> {
 const OTHER: &str = "other";
 const TURN_OUTPUT: &[(&str, &str)] = &[
     ("turn", "string"),
-    ("amended", "string"),
     ("replayed", "string"),
     ("guidance", "string"),
     ("state", "array"),
@@ -114,10 +113,8 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("answers", "array"),
     ("corrected", "array"),
     ("disputed", "object"),
-    ("checked", "array"),
     ("recheck", "string"),
-    ("second", "array"),
-    ("second_marker", "object"),
+    ("tell_learner", "string"),
     ("hypercorrection", "array"),
     ("foundation_risk", "array"),
     ("exam_wrapper", "object"),
@@ -129,7 +126,6 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("skipped", "string"),
     ("planning", "object"),
     ("reply", "string"),
-    ("learner", "string"),
     ("warnings", "array"),
     ("sitting_ended", "string"),
     ("closing", "string"),

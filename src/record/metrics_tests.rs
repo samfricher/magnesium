@@ -188,9 +188,9 @@ fn a_slip_recorded_as_a_gap_is_counted_against_the_slips_the_tutor_called() {
     let found = metrics::read(&conn, None, noon() + 3 * DAY);
     let slips = &found["slips"];
     assert_eq!(slips["called_a_slip"], 3);
-    assert_eq!(slips["kept_as_a_slip"], 1);
-    assert_eq!(slips["recorded_as_a_gap"], 2);
-    close(&slips["rate"], 0.6667);
+    assert_eq!(slips["kept_as_a_slip"], 2);
+    assert_eq!(slips["recorded_as_a_gap"], 1);
+    close(&slips["rate"], 0.3333);
 }
 
 #[test]
@@ -212,7 +212,8 @@ fn a_slip_marked_in_a_second_call_for_the_same_message_is_counted() {
 
     let slips = &metrics::read(&conn, None, noon() + DAY)["slips"];
     assert_eq!(slips["called_a_slip"], 1, "{slips}");
-    assert_eq!(slips["recorded_as_a_gap"], 1, "{slips}");
+    assert_eq!(slips["kept_as_a_slip"], 1, "{slips}");
+    assert_eq!(slips["recorded_as_a_gap"], 0, "{slips}");
 }
 
 #[test]

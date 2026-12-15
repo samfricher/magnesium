@@ -265,7 +265,6 @@ pub(crate) struct Sitting {
     pub(crate) minutes_from: &'static str,
     pub(crate) check_minutes: i64,
     pub(crate) per_check: f64,
-    pub(crate) pace: Option<f64>,
     pub(crate) checks: Vec<String>,
     pub(crate) pairs: Vec<(String, String)>,
     pub(crate) carried: Vec<(String, String)>,
@@ -959,7 +958,6 @@ impl Schedule {
             minutes_from,
             check_minutes,
             per_check: (per_check * 10.0).round() / 10.0,
-            pace: pace_minutes,
             checks,
             pairs,
             carried,
@@ -1150,15 +1148,6 @@ fn last_words(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
         text.push_str(&format!(": {broke}"));
     }
     Some(text)
-}
-
-fn plain(minutes: f64) -> String {
-    let rounded = (minutes * 10.0).round() / 10.0;
-    if rounded.fract() == 0.0 {
-        format!("{rounded:.0}")
-    } else {
-        format!("{rounded:.1}")
-    }
 }
 
 fn counted(count: usize, one: &str) -> String {
@@ -1487,14 +1476,7 @@ pub(crate) fn due_fact(
     );
     let mut parts = Vec::new();
     if !sitting.checks.is_empty() {
-        parts.push(match sitting.pace {
-            Some(pace) => format!(
-                "{} to ask on their own (about {} min each)",
-                sitting.checks.len(),
-                plain(pace)
-            ),
-            None => format!("{} to ask on their own", sitting.checks.len()),
-        });
+        parts.push(format!("{} to ask on their own", sitting.checks.len()));
     }
     if !sitting.carried.is_empty() {
         parts.push(format!(
@@ -1505,7 +1487,6 @@ pub(crate) fn due_fact(
     if !sitting.later.is_empty() {
         parts.push(format!("{} waiting for time", sitting.later.len()));
     }
-    let elapsed = (now_ms - sitting_start).max(0) / 60_000;
     let sure_and_wrong: Vec<&str> = schedule
         .items
         .values()
@@ -1513,19 +1494,18 @@ pub(crate) fn due_fact(
         .map(|plan| plan.item.as_str())
         .take(4)
         .collect();
-    let clock = if sure_and_wrong.is_empty() {
-        format!("Sitting: {elapsed} min of about {}.", sitting.minutes)
+    let mut text = if parts.is_empty() {
+        " No check is due.".to_owned()
     } else {
-        format!(
-            "Sitting: {elapsed} min of about {}. Sure and wrong, no pass since: {}.",
-            sitting.minutes,
-            sure_and_wrong.join(", ")
-        )
+        format!(" Checks due: {}.", parts.join(", "))
     };
-    if parts.is_empty() {
-        return Some(format!(" No check is due. {clock}"));
+    if !sure_and_wrong.is_empty() {
+        text.push_str(&format!(
+            " Sure and wrong, no pass since: {}.",
+            sure_and_wrong.join(", ")
+        ));
     }
-    Some(format!(" Checks due: {}. {clock}", parts.join(", ")))
+    Some(text)
 }
 
 pub(crate) fn closing(

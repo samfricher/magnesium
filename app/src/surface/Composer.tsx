@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 import { HELP, bareLine as bare, canSaySure, sentWords, type SourceState } from "../lesson";
-import type { Signals } from "../types";
+import type { Intent, Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";
 import { keepPlace, type KeyAction, type MathsWay } from "../prefs";
@@ -16,7 +16,7 @@ import { MathsField, type MathsFieldHandle } from "./MathsField";
 
 export type Place = "rest" | "lesson";
 
-export type Sending = { text: string; place: Place; talk: boolean; signals?: Signals };
+export type Sending = { text: string; place: Place; intent?: Intent; signals?: Signals };
 
 const CONFIDENCE = ["sure", "unsure", "guess"] as const;
 type Confidence = (typeof CONFIDENCE)[number];
@@ -57,8 +57,6 @@ function inMath(before: string): boolean {
 
 const composing = (event: LineKey) => event.isComposing || event.keyCode === 229;
 
-export type Passage = { text: string; fromTask: boolean };
-
 export const fileName = (path: string) => path.split("/").pop() ?? path;
 
 export type ComposerHandle = {
@@ -66,7 +64,7 @@ export type ComposerHandle = {
   pick: () => void;
   add: (saved: string[]) => void;
   toggleSymbols: () => void;
-  write: (chars: string, passage?: Passage) => void;
+  write: (chars: string, passage?: string) => void;
   holds: () => boolean;
 };
 
@@ -81,7 +79,7 @@ type Props = {
   taskUnseen?: boolean;
   check?: boolean;
   source?: SourceState | null;
-  ask?: { label: string; prefix: string } | null;
+  label?: string | null;
   maths?: MathsWay;
   taskMaths?: string[];
   placeholder?: string;
@@ -106,7 +104,7 @@ type Props = {
   stopWords?: string;
   cardWaits?: boolean;
   onEmptyReturn?: () => void;
-  onWrite?: (answering: boolean) => void;
+  onWrite?: () => void;
   onEdit?: () => void;
   onPutAway?: () => void;
   onLeftEmpty?: () => void;
@@ -115,7 +113,7 @@ type Props = {
 export const Composer = memo(
   forwardRef<ComposerHandle, Props>(function Composer(props, ref) {
     const [text, setText] = useState(props.initial);
-    const [quote, setQuote] = useState<Passage | null>(null);
+    const [quote, setQuote] = useState<string | null>(null);
     const [confidence, setConfidence] = useState<Confidence | null>(null);
     const [files, setFiles] = useState<string[]>([]);
     const [cramped, setCramped] = useState(false);
@@ -145,7 +143,6 @@ export const Composer = memo(
     latest.current = props;
     const held = useRef({ text, quote, files, fieldTex });
     held.current = { text, quote, files, fieldTex };
-    const answering = () => held.current.quote === null || held.current.quote.fromTask;
 
     useLayoutEffect(() => {
       if (caretAt.current === null || !box.current) return;
@@ -183,7 +180,7 @@ export const Composer = memo(
       if (bare(value) && held.current.files.length === 0) setConfidence(null);
       if (value === "") setAsTyped(false);
       if (latest.current.place === "lesson" && bare(value) !== bare(held.current.text)) latest.current.onEdit?.();
-      if (latest.current.place === "lesson" && value !== "") latest.current.onWrite?.(answering());
+      if (latest.current.place === "lesson" && value !== "") latest.current.onWrite?.();
     };
 
     const inField = way === "built" && fieldOpen && fieldTex.trim() !== "";
@@ -207,14 +204,14 @@ export const Composer = memo(
       const { place, busy, taskOpen } = latest.current;
       if (!content) {
         if (latest.current.onEmptyReturn) latest.current.onEmptyReturn();
-        else if (place === "rest") latest.current.onSend({ text: "", place, talk: false });
+        else if (place === "rest") latest.current.onSend({ text: "", place });
         return;
       }
       if (busy && !force) {
         setQueued({ talk });
         return;
       }
-      const { ask, source } = latest.current;
+      const { source } = latest.current;
       let line = text;
       let expr: string | null = null;
       if (reads && !command) {
@@ -227,8 +224,7 @@ export const Composer = memo(
         expr = line.trim() === "" ? drawn.expr : null;
         line = [line.trim(), "$" + drawn.tex + "$"].filter((each) => each !== "").join(" ");
       }
-      const sent = sentWords({ text: line, files, quote: quote?.text ?? null, confidence, source: source ?? null, ask: ask ?? null, expr, place, taskOpen, talk });
-      latest.current.onSend({ text: sent.text, place, talk: sent.talk, ...(sent.signals ? { signals: sent.signals } : {}) });
+      latest.current.onSend({ ...sentWords({ text: line, files, quote, confidence, source: source ?? null, expr, place, taskOpen, talk }), place });
       setText("");
       setQuote(null);
       setConfidence(null);
@@ -258,13 +254,13 @@ export const Composer = memo(
     const add = (saved: string[]) => {
       if (saved.length === 0) return;
       setFiles((old) => [...old, ...saved.filter((path) => !old.includes(path))]);
-      latest.current.onWrite?.(answering());
+      latest.current.onWrite?.();
     };
 
     const working = () => latest.current.place === "lesson" && latest.current.taskOpen && held.current.quote === null;
 
     const pick = async () => {
-      latest.current.onWrite?.(answering());
+      latest.current.onWrite?.();
       try {
         const picked = await latest.current.onPick();
         if (picked.length > 0) add(await latest.current.onAttach(picked, working()));
@@ -290,11 +286,11 @@ export const Composer = memo(
       pick: () => void pick(),
       add,
       toggleSymbols: () => {
-        latest.current.onWrite?.(answering());
+        latest.current.onWrite?.();
         toggleMaths();
       },
       write: (chars, passage) => {
-        if (passage && passage.text !== "") {
+        if (passage) {
           setQuote(passage);
           held.current = { ...held.current, quote: passage };
         }
@@ -302,7 +298,7 @@ export const Composer = memo(
         caretAt.current = next.length;
         if (chars !== "") change(next);
         else box.current?.focus();
-        latest.current.onWrite?.(answering());
+        latest.current.onWrite?.();
       },
       holds: () => !bare(held.current.text) || held.current.fieldTex.trim() !== "" || held.current.files.length > 0 || held.current.quote !== null,
     }));
@@ -414,11 +410,11 @@ export const Composer = memo(
     const onFieldKey = (event: KeyboardEvent, empty: boolean) => {
       if (event.isComposing) return;
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-      const { place, taskOpen, taskUnseen } = latest.current;
+      const { place, taskOpen } = latest.current;
       if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
         event.stopPropagation();
-        send(place === "lesson" && event.altKey && (taskOpen || taskUnseen === true));
+        send(place === "lesson" && event.altKey);
         return;
       }
       if ((event.key === "Escape" && plain) || (event.key === "Backspace" && plain && empty)) {
@@ -431,9 +427,9 @@ export const Composer = memo(
       if (digit && event.altKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
         event.stopPropagation();
-        const { text, files, quote, fieldTex } = held.current;
+        const { text, files, fieldTex } = held.current;
         const words = fieldTex.trim() === "" ? text : `${text.trim()} $${fieldTex}$`.trim();
-        if (!canSaySure({ text: words, files, quote: quote?.text ?? null, place, taskOpen })) return;
+        if (!canSaySure({ text: words, files, place, taskOpen })) return;
         const picked = CONFIDENCE[Number(digit[1]) - 1];
         setConfidence((old) => (old === picked ? null : picked));
       }
@@ -478,11 +474,11 @@ export const Composer = memo(
 
     const onKeyDown = (event: LineKey, el: LineBox) => {
       if (composing(event)) return;
-      const { place, taskOpen, taskUnseen } = latest.current;
+      const { place, taskOpen } = latest.current;
       const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
       if (event.key === "Enter" && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
         event.preventDefault();
-        send(place === "lesson" && event.altKey && (taskOpen || taskUnseen === true));
+        send(place === "lesson" && event.altKey);
         return;
       }
       if (event.key === "Tab" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && el.el.closest(".foot.asking")) {
@@ -513,7 +509,7 @@ export const Composer = memo(
       if (event.key.startsWith("Arrow") || event.key === "Home" || event.key === "End") pairs.current = 0;
       if (reads && !event.metaKey && !event.ctrlKey && !event.altKey && !el.value().trimStart().startsWith("/") && onMathsKey(event, el)) return;
       const digit = /^Digit([123])$/.exec(event.code);
-      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen })) {
+      if (digit && event.altKey && !event.metaKey && !event.ctrlKey && canSaySure({ text: said, files, place, taskOpen })) {
         event.preventDefault();
         const picked = CONFIDENCE[Number(digit[1]) - 1];
         setConfidence((old) => (old === picked ? null : picked));
@@ -594,7 +590,7 @@ export const Composer = memo(
       box.current?.focus();
     };
     const rest = place === "rest";
-    const taps = props.check === true && canSaySure({ text: said, files, quote: quote?.text ?? null, place, taskOpen: props.taskOpen });
+    const taps = props.check === true && canSaySure({ text: said, files, place, taskOpen: props.taskOpen });
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
       { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
@@ -602,7 +598,7 @@ export const Composer = memo(
       { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(HELP.unknown) },
     ];
     const moreRows: LineRow[] = [
-      ...((props.taskOpen || props.taskUnseen) && typed && quote === null
+      ...((props.taskOpen || props.taskUnseen) && typed
         ? [{ id: "send-talk", label: "Send without a mark", keys: "⌥↩", group: "send", run: () => send(true) }]
         : []),
       ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),
@@ -701,7 +697,7 @@ export const Composer = memo(
       <div className={`line lesson${rest ? " first" : ""}${props.active ? " on" : ""}${typed ? " typed" : ""}${cramped && menu === "more" ? " cramped" : ""}`} data-line={place}>
         {menu === "stuck" && <LineMenu label="Stuck" rows={stuckRows} opener={stuckRef} onClose={closeMenu} inline />}
         {quote !== null && (
-          <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote.text)}”` }} />
+          <p className="quote" title="⌫ on an empty line takes it off" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quote)}”` }} />
         )}
         <div className="field-row">
           <span className="attached" role="group" aria-label="Files that go with the next message" aria-live="polite">
@@ -723,7 +719,7 @@ export const Composer = memo(
             drive="composer"
             label={rest ? "Start, or say what to work on" : quote !== null ? "Say something about the passage" : props.taskOpen ? "Your answer, or anything else to say" : "Say something to the tutor"}
             value={text}
-            placeholder={props.ask && !rest ? props.ask.label : (props.placeholder ?? "")}
+            placeholder={(!rest && props.label) || (props.placeholder ?? "")}
             onChange={change}
             onKey={onKeyDown}
             takenKey={props.takenKey}

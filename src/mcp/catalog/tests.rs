@@ -382,10 +382,8 @@ fn turn_and_compute_declare_every_field_of_their_result_and_no_other_tool_declar
         "turn",
         "recorded",
         "open_task",
-        "checked",
         "recheck",
-        "second",
-        "second_marker",
+        "tell_learner",
         "hypercorrection",
         "foundation_risk",
     ] {
@@ -401,7 +399,7 @@ fn turn_and_compute_declare_every_field_of_their_result_and_no_other_tool_declar
 #[test]
 fn a_structured_result_always_fits_its_schema_and_loses_nothing() {
     let whole = serde_json::json!({"turn": "t-1", "recorded": ["mean right"], "answers_only": true,
-        "items": {"mean": "1 answer"}, "checked": [{"answer": "a-1", "symbolic_verdict": "pass"}]});
+        "items": {"mean": "1 answer"}, "recheck": "a-1: marked right"});
     assert_eq!(structured("turn", &whole), Some(whole.clone()));
     let timed_out = serde_json::json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "timed out",
         "timed_out": true, "truncated": false, "libraries": ["sympy"]});

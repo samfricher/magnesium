@@ -654,7 +654,7 @@ pub(crate) fn answer_rows(
     let mut statement = conn
         .prepare(
             "SELECT a.answer_no, a.answer_id, i.item, a.at_ms, a.kind, a.test, a.ref, a.help,
-                    a.confidence, i.mark, i.outcome, t.learner_event, a.source, k.ref, i.error, a.day
+                    a.confidence, i.mark, i.outcome, t.learner_event, i.source, k.ref, i.error, a.day
                FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                JOIN turns t ON t.turn_no = a.turn_no
                LEFT JOIN tasks k ON k.task_no = a.task_no

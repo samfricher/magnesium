@@ -22,7 +22,7 @@ export function pageOf(all: Turn[], before: number | null, limit: number): Lesso
     turns: all.slice(from, upTo),
     ...(from > 0 ? { before_ms: all[from - 1].ms } : {}),
     ...(openTask ? { open_task: openTask } : {}),
-    ...(lastNoted ? { last_noted: { task: lastNoted.task ?? null } } : {}),
+    ...(lastNoted ? { last_noted: { task: lastNoted.task ?? null, ...(lastNoted.check ? { check: true } : {}) } } : {}),
   };
 }
 
