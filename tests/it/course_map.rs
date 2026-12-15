@@ -618,6 +618,30 @@ fn a_terminal_lesson_starts_no_planning_run_of_its_own_before_the_sitting_ends()
 }
 
 #[test]
+fn a_page_magnesium_writes_itself_is_never_a_cut_to_ask_the_learner_about() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 30, &["task.d1", "task.d2"]);
+    let written = map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "files": [{"path": "Study/m/plan.md"}],
+               "scope": [
+                   {"ref": "Study/m/plan.md", "state": "cut", "reason": "the generated plan page"},
+                   {"ref": "outline.consistency", "state": "cut", "reason": "Consistency: no past test has asked it"}]}),
+    );
+    assert_eq!(written["coverage"]["unconfirmed_cuts"], 1, "{written}");
+    say(&e, "p1", "/magnesium:learn the midterm");
+    let first = turn(&e, json!({"message": "talk", "target": "m"}));
+    let state = lines(&first["state"]);
+    assert!(
+        state.contains("has not agreed to it: Consistency: no past test has asked it.")
+            && !state.contains("generated plan page"),
+        "{first}"
+    );
+}
+
+#[test]
 fn a_plan_written_between_turns_reaches_the_next_one_with_the_cuts_to_ask_about() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
