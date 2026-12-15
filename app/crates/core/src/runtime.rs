@@ -343,7 +343,7 @@ pub fn upgrade(root: &Path) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub const WINDOW_FEATURES_NEEDED: u64 = 6;
+pub const WINDOW_FEATURES_NEEDED: u64 = 7;
 
 pub fn window_features(program: &Path) -> Option<u64> {
     let mut command = command(program);

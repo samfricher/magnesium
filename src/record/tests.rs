@@ -3308,7 +3308,8 @@ fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_on
             "SELECT (SELECT value FROM meta WHERE key = 'version'),
                     (SELECT count(*) FROM standing) + (SELECT count(*) FROM standing_ends)
                     + (SELECT count(*) FROM observations) + (SELECT count(*) FROM observation_strikes)
-                    + (SELECT count(*) FROM explained_as) + (SELECT count(*) FROM answer_strikes)",
+                    + (SELECT count(*) FROM explained_as) + (SELECT count(*) FROM answer_strikes)
+                    + (SELECT count(*) FROM explained_strikes)",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )

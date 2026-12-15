@@ -77,7 +77,7 @@ struct ItemRecord {
     practised: usize,
     last_ms: Option<i64>,
     tests: Vec<(String, String)>,
-    note: Option<String>,
+    note: Option<(String, bool)>,
     choice: Option<(String, i64, Option<String>, bool)>,
 }
 
@@ -121,10 +121,12 @@ fn item_record(conn: &Connection, item: &str) -> ItemRecord {
     }
     record.note = conn
         .query_row(
-            "SELECT n.text FROM notes n JOIN answers a ON a.answer_no = n.answer_no
+            "SELECT n.text, coalesce(m.mark = 'right' AND a.help = 'none', 0)
+               FROM notes n JOIN answers a ON a.answer_no = n.answer_no
+               LEFT JOIN marks m ON m.answer_no = n.answer_no AND m.item = n.item
               WHERE n.item IN (SELECT value FROM json_each(?1)) ORDER BY a.answer_no DESC LIMIT 1",
             [&named],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
@@ -186,8 +188,13 @@ pub(crate) fn phrase(conn: &Connection, item: &str, now_ms: i64) -> String {
         }
         _ => {}
     }
-    if let Some(note) = &record.note {
-        parts.push(format!("last note: {}", clip(note, 120)))
+    if let Some((note, right)) = &record.note {
+        let head = if *right {
+            "last note, on a right answer"
+        } else {
+            "last note"
+        };
+        parts.push(format!("{head}: {}", clip(note, 120)))
     }
     parts.join("; ")
 }
@@ -442,6 +449,17 @@ fn unwritten_checks(
 
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
 
+pub(crate) fn standing_line(conn: Option<&Connection>) -> Option<String> {
+    super::standing::line(conn, None)
+}
+
+pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
+    match standing_line(conn) {
+        Some(line) => format!("{brief}\n\n{line}"),
+        None => brief.to_owned(),
+    }
+}
+
 pub(crate) fn turn_facts(
     conn: &Connection,
     view: Option<&RecordView>,
@@ -451,6 +469,9 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
+    if let Some(line) = super::standing::line(Some(conn), Some(super::standing::MESSAGE_BYTES)) {
+        facts.push(("standing requests", format!(" {line}")));
+    }
     if let Some(task) = open_task(conn, thread) {
         let line = if task.chars().count() > OPEN_TASK_CHARS {
             format!(
@@ -492,6 +513,7 @@ pub(crate) fn state_lines(
 ) -> Vec<String> {
     let since = sitting_start(conn, now_ms);
     let mut lines = Vec::new();
+    lines.extend(standing_line(Some(conn)));
     lines.extend(target_line(view, target, now_ms));
     if view.is_none_or(|v| v.items.is_empty()) {
         lines.push(OWN_IDS.into());
@@ -733,12 +755,8 @@ pub(crate) fn result(
         }
     }
     if let Some(reply) = &request.reply {
-        for list in [
-            reply.explained.as_deref().unwrap_or_default(),
-            &reply.hinted,
-            &reply.worked,
-            &reply.read,
-        ] {
+        named.extend(reply.explained_items());
+        for list in [&reply.hinted, &reply.worked, &reply.read] {
             named.extend(list.iter().cloned());
         }
         if let Some(task) = &reply.task {
@@ -842,12 +860,12 @@ pub(crate) fn result(
         .filter(|item| at_risk.insert((*item).clone()))
         .filter_map(|item| {
             let plan = schedule.items.get(item);
-            let missed = match plan {
+            let unsure = match plan {
                 Some(plan) => plan.foundation_risk.clone(),
-                None => super::schedule::missed_under_now(conn, view, item, now_ms),
+                None => super::schedule::unsure_under_now(conn, view, item, now_ms),
             };
-            (!missed.is_empty())
-                .then(|| format!("{item} {}", super::schedule::rests_on_words(view, &missed)))
+            (!unsure.is_empty())
+                .then(|| format!("{item} {}", super::schedule::rests_on_words(view, &unsure)))
         })
         .take(LISTED)
         .collect();
@@ -909,6 +927,9 @@ pub(crate) fn result(
             "key": written.key,
             "note": "Pose it in these words and mark the answer against this key.",
         });
+    }
+    if !committed.standing.is_empty() {
+        out["standing"] = json!(committed.standing);
     }
     if !committed.warnings.is_empty() {
         out["warnings"] = json!(committed.warnings);

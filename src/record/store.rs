@@ -146,6 +146,20 @@ BEGIN SELECT RAISE(ABORT, 'the record keeps the form of every explanation'); END
 CREATE TRIGGER IF NOT EXISTS explained_as_written_once BEFORE UPDATE ON explained_as
 BEGIN SELECT RAISE(ABORT, 'the form of an explanation is written once'); END;
 
+CREATE TABLE IF NOT EXISTS explained_strikes(
+  strike_no INTEGER PRIMARY KEY,
+  turn_no INTEGER NOT NULL,
+  item TEXT NOT NULL,
+  struck INTEGER NOT NULL CHECK (struck IN (0,1)),
+  at_ms INTEGER NOT NULL,
+  FOREIGN KEY(turn_no, item) REFERENCES explained_as(turn_no, item)
+) STRICT;
+CREATE INDEX IF NOT EXISTS explained_strikes_row ON explained_strikes(turn_no, item, strike_no);
+CREATE TRIGGER IF NOT EXISTS explained_strikes_kept BEFORE DELETE ON explained_strikes
+BEGIN SELECT RAISE(ABORT, 'the record keeps every strike'); END;
+CREATE TRIGGER IF NOT EXISTS explained_strikes_written_once BEFORE UPDATE ON explained_strikes
+BEGIN SELECT RAISE(ABORT, 'a strike is written once'); END;
+
 CREATE TABLE IF NOT EXISTS answer_strikes(
   strike_no INTEGER PRIMARY KEY,
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),

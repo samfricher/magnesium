@@ -424,7 +424,7 @@ pub(crate) fn after_turn(
     {
         out["planning"] = json!({
             "target": slug,
-            "brief": brief,
+            "brief": super::facts::with_standing(Some(conn), &brief),
             "by": "runtime",
             "note": if window { REPLAN_BY_WINDOW } else { REPLAN_BY_TUTOR },
             "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Go on teaching, and say nothing of it unless they ask." }),

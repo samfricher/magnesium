@@ -115,7 +115,13 @@ fn a_miss_flags_what_rests_on_it_until_it_is_passed_again() {
     pass_on(&mut conn, &mut n, "c", noon(), "as_source");
     miss(&mut conn, &mut n, "b", noon() + DAY);
     let after = on(&conn, &links, noon() + DAY + 10 * MINUTE);
-    assert_eq!(after.items["a"].foundation_risk, vec!["b".to_owned()]);
+    assert_eq!(
+        after.items["a"].foundation_risk,
+        vec![super::schedule::Unsure {
+            item: "b".to_owned(),
+            missed: true
+        }]
+    );
     assert!(after.items["c"].foundation_risk.is_empty());
     n += 1;
     let request = set("a", "d9");
@@ -352,7 +358,11 @@ proptest! {
                 .filter(|(a, b)| *a == at && missed_last.get(b) == Some(&true))
                 .map(|(_, b)| ITEMS[*b].to_owned())
                 .collect();
-            let found: BTreeSet<String> = plan.foundation_risk.iter().cloned().collect();
+            let found: BTreeSet<String> = plan
+                .foundation_risk
+                .iter()
+                .map(|one| one.item.clone())
+                .collect();
             prop_assert_eq!(found, expected, "{}", item);
         }
     }

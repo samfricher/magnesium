@@ -163,6 +163,29 @@ pub fn run() -> ExitCode {
             ),
             Some(("extract-pdf", _)) => retrieval::run_pdf_extractor(),
             Some(("index", _)) => retrieval::run_index(),
+            Some(("strike", matches)) => record::by_hand(|workspace, now_ms| {
+                record::strike_by_hand(
+                    workspace,
+                    matches.get_one::<i64>("line").copied(),
+                    matches
+                        .get_one::<i64>("explained")
+                        .copied()
+                        .zip(matches.get_one::<String>("item").cloned()),
+                    !matches.get_flag("back"),
+                    now_ms,
+                )
+            }),
+            Some(("standing", matches)) => record::by_hand(|workspace, now_ms| {
+                let named = |name: &str| matches.get_one::<String>(name).map(String::as_str);
+                record::standing_by_hand(
+                    workspace,
+                    named("add"),
+                    named("end"),
+                    named("move"),
+                    matches.get_flag("every-course"),
+                    now_ms,
+                )
+            }),
             Some(("hook", hook_matches)) => {
                 let event = hook_matches
                     .get_one::<String>("event")

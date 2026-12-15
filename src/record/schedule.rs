@@ -29,6 +29,7 @@ const LATER_NAMED: usize = 5;
 const NOTE_CHARS: usize = 120;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
+use super::noticed::Seen;
 pub(crate) use super::state::Last;
 use super::state::{ItemState, Kind, Memory, Model, Rating};
 use super::untried::{self, Untried};
@@ -151,30 +152,46 @@ fn credit_of(
         .max_by(|a, b| a.days.cmp(&b.days).then(b.by.cmp(&a.by)))
 }
 
-fn missed_under(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Unsure {
+    pub(crate) item: String,
+    pub(crate) missed: bool,
+}
+
+fn unsure_under(
     view: Option<&RecordView>,
     states: &BTreeMap<String, ItemState>,
+    seen: &BTreeMap<String, Seen>,
     item: &str,
-) -> Vec<String> {
+) -> Vec<Unsure> {
     view.and_then(|v| v.uses.get(item))
         .into_iter()
         .flatten()
-        .filter(|used| {
-            states
-                .get(*used)
-                .is_some_and(|state| state.last_gap_at.is_some() && state.passes.is_empty())
+        .filter_map(|used| {
+            let state = states.get(used);
+            let seen = seen.get(used).copied().unwrap_or_default();
+            let missed = seen.missed_since(state);
+            (missed || seen.gap_since(state)).then(|| Unsure {
+                item: used.clone(),
+                missed,
+            })
         })
-        .cloned()
         .collect()
 }
 
-pub(crate) fn missed_under_now(
+pub(crate) fn unsure_under_now(
     conn: &Connection,
     view: Option<&RecordView>,
     item: &str,
     now_ms: i64,
-) -> Vec<String> {
-    missed_under(view, &super::state::states(conn, now_ms), item)
+) -> Vec<Unsure> {
+    let moves = super::state::Moves::load(conn);
+    unsure_under(
+        view,
+        &super::state::states(conn, now_ms),
+        &super::noticed::seen(conn, &moves, now_ms),
+        item,
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -204,7 +221,8 @@ pub(crate) struct ItemPlan {
     pub(crate) ready: bool,
     pub(crate) certainty: Certainty,
     pub(crate) credit: Option<Credit>,
-    pub(crate) foundation_risk: Vec<String>,
+    pub(crate) foundation_risk: Vec<Unsure>,
+    pub(crate) gap: Option<NaiveDate>,
     pub(crate) confusable: Vec<String>,
 }
 
@@ -223,6 +241,7 @@ impl ItemPlan {
             (false, 0, Some(true)) => 1,
             (false, 0, _) => 2,
             (false, 1, _) => 3,
+            _ if self.gap.is_some() => 3,
             _ => 4,
         }
     }
@@ -238,6 +257,7 @@ impl ItemPlan {
             0 => "sure and wrong, no pass since",
             1 => "no pass yet, last unaided work right",
             2 => "no pass yet",
+            3 if self.gap.is_some() => "a gap shown since the last pass",
             3 => "one pass",
             _ => "two or more passes",
         }
@@ -380,26 +400,6 @@ pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, Stri
         }
     }
     out
-}
-
-fn rights_since_a_gap(conn: &Connection, now_ms: i64) -> BTreeMap<String, usize> {
-    super::state::events(conn, now_ms)
-        .into_iter()
-        .map(|(item, list)| {
-            let rights = list.iter().fold(0, |rights, event| match event.kind {
-                Kind::Reset => 0,
-                _ if event.mark == "right"
-                    && event.help == "none"
-                    && !event.looked
-                    && !event.step_supplied =>
-                {
-                    rights + 1
-                }
-                _ => rights,
-            });
-            (item, rights)
-        })
-        .collect()
 }
 
 fn notes_on_misses(
@@ -592,10 +592,18 @@ pub(crate) fn compute_in(
     };
     let mut items = BTreeMap::new();
     let states = super::state::states(conn, now_ms);
-    let rights = rights_since_a_gap(conn, now_ms);
+    let seen = super::noticed::seen(conn, &moves, now_ms);
     let notes = notes_on_misses(conn, &moves, now_ms);
-    for (item, state) in &states {
+    let never_answered = ItemState::default();
+    let no_map = view.is_none_or(|v| v.items.is_empty());
+    let named: BTreeSet<&String> = states.keys().chain(seen.keys()).collect();
+    for item in named {
+        let state = states.get(item).unwrap_or(&never_answered);
         let on_map = view.is_some_and(|v| v.items.contains_key(item));
+        let shown_gap = seen.get(item).and_then(|seen| seen.open_gap(state));
+        if state.last.is_none() && (shown_gap.is_none() || !(on_map || no_map)) {
+            continue;
+        }
         if moves.gone(item) || (!on_map && view.is_some_and(|v| v.retired.contains(item))) {
             continue;
         }
@@ -618,7 +626,12 @@ pub(crate) fn compute_in(
         let settled = k >= needed && any_new;
         let new_setting_needed = !any_new && k + 1 >= needed;
         let last_pass = passes.iter().map(|(d, _)| *d).max();
-        let worked = last.as_ref().map_or(today, |l| l.day);
+        let worked = last
+            .as_ref()
+            .map(|l| l.day)
+            .max(last_pass)
+            .or(shown_gap.map(|(_, day)| day))
+            .unwrap_or(today);
         let rest = worked + Duration::days(1);
         let own = target
             .zip(test)
@@ -651,7 +664,7 @@ pub(crate) fn compute_in(
         });
         let memory = held.as_ref();
         let forecast = forecast(&model, memory, today, then);
-        let foundation_risk = missed_under(view, &states, &item);
+        let foundation_risk = unsure_under(view, &states, &seen, &item);
         let confusable = view
             .and_then(|v| v.confusable.get(&item))
             .cloned()
@@ -680,8 +693,12 @@ pub(crate) fn compute_in(
                 }
             }
         }
+        if let Some((_, day)) = shown_gap {
+            due = due.min(day + Duration::days(1)).max(rest);
+        }
         let recheck = last_day
             && k == 0
+            && last.is_some()
             && due > today
             && now_ms - last_at >= LAST_DAY_REST_MS
             && !rested_and_right(state, shown.get(&item), today);
@@ -708,15 +725,22 @@ pub(crate) fn compute_in(
         let minutes = own_minutes.get(&item).copied().unwrap_or(usual_minutes);
         let weight = if shared { share } else { 1.0 };
         let value = forecast.gain * weight / minutes.max(0.5);
-        let ready_ms = if last_at > 0 {
-            crate::study_day::earliest_pass_ms(last_at, rollover)
+        let worked_at = match state.last_pass_at.unwrap_or(0).max(last_at) {
+            0 => shown_gap.map_or(0, |(at, _)| at),
+            at => at,
+        };
+        let ready_ms = if worked_at > 0 {
+            crate::study_day::earliest_pass_ms(worked_at, rollover)
         } else {
             0
         };
         let ready = recheck || aside || now_ms >= ready_ms;
         let certainty = if k == 0 {
             Certainty::Low
-        } else if settled && forecast.today.is_some_and(|recall| recall >= retention) {
+        } else if settled
+            && shown_gap.is_none()
+            && forecast.today.is_some_and(|recall| recall >= retention)
+        {
             Certainty::High
         } else {
             Certainty::Medium
@@ -734,7 +758,8 @@ pub(crate) fn compute_in(
                 new_setting_needed,
                 repeat: !sure_wrong
                     && !aside
-                    && rights.get(&item).is_some_and(|rights| *rights >= A_REPEAT),
+                    && shown_gap.is_none()
+                    && state.rights as usize >= A_REPEAT,
                 broke: notes.get(&(item.clone(), last_at)).cloned(),
                 form_of: view.and_then(|view| untried::idea_of(view, &item)),
                 sure_wrong,
@@ -751,6 +776,7 @@ pub(crate) fn compute_in(
                 certainty,
                 credit,
                 foundation_risk,
+                gap: shown_gap.map(|(_, day)| day),
                 confusable,
                 item,
             },
@@ -924,6 +950,7 @@ impl Schedule {
                 break;
             }
             if !next.iter().any(|item| item == untried.to_set())
+                && !checks.iter().any(|item| item == untried.to_set())
                 && !forms.values().any(|form| *form == untried.item)
             {
                 next.push(untried.to_set().to_owned());
@@ -1087,22 +1114,31 @@ fn title(view: Option<&RecordView>, item: &str) -> String {
     }
 }
 
-pub(crate) fn rests_on_words(view: Option<&RecordView>, missed: &[String]) -> String {
+pub(crate) fn rests_on_words(view: Option<&RecordView>, unsure: &[Unsure]) -> String {
     format!(
         "{}: check that first, or open this with a worked example",
-        rests_on(view, missed)
+        rests_on(view, unsure)
     )
 }
 
-fn rests_on(view: Option<&RecordView>, missed: &[String]) -> String {
-    format!(
-        "rests on {}, missed with no pass since",
-        missed
+fn rests_on(view: Option<&RecordView>, unsure: &[Unsure]) -> String {
+    let names = |missed: bool| {
+        unsure
             .iter()
-            .map(|item| title(view, item))
+            .filter(|one| one.missed == missed)
+            .map(|one| title(view, &one.item))
             .collect::<Vec<_>>()
             .join(" and ")
-    )
+    };
+    let parts: Vec<String> = [
+        (names(true), "missed with no pass since"),
+        (names(false), "a gap shown there with nothing right since"),
+    ]
+    .into_iter()
+    .filter(|(names, _)| !names.is_empty())
+    .map(|(names, why)| format!("{names}, {why}"))
+    .collect();
+    format!("rests on {}", parts.join(", and on "))
 }
 
 fn pass_words(plan: &ItemPlan, today: NaiveDate) -> String {
@@ -1179,7 +1215,7 @@ fn how_to_ask(
         let name = view.map_or_else(|| form.to_owned(), |view| untried::title(view, form));
         format!("in the form never tried, {form} ({name})")
     });
-    match (plan.last_was_a_gap(), form) {
+    match (plan.gap.is_some() || plan.last_was_a_gap(), form) {
         (true, Some(form)) => Some(format!("as it was first taught, then {form}")),
         (true, None) => Some("as it was first taught".into()),
         (false, Some(form)) => Some(form),
@@ -1315,7 +1351,7 @@ pub(crate) fn sitting_lines(
             .iter()
             .any(|item| !schedule.items[item].foundation_risk.is_empty())
         {
-            " Where one rests on something missed, check that first, or open it with a worked example."
+            " Where one rests on something shaky, check that first, or open it with a worked example."
         } else {
             ""
         };
@@ -1621,7 +1657,7 @@ pub(crate) fn to_json(
                 "minutes": thousandths(p.minutes),
             },
             "credit": p.credit.as_ref().map(|c| json!({"from": c.by, "links": c.links, "days": c.days})),
-            "foundation_risk": p.foundation_risk,
+            "foundation_risk": p.foundation_risk.iter().map(|one| &one.item).collect::<Vec<_>>(),
             "confusable_with": p.confusable,
         })
     };

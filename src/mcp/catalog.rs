@@ -66,7 +66,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message, answers, reply, leave, dispute, correct, second, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[\"lec04.s2\"],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
+            "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
@@ -123,6 +123,7 @@ const TURN_OUTPUT: &[(&str, &str)] = &[
     ("written", "object"),
     ("opening", "string"),
     ("answers_only", "boolean"),
+    ("standing", "array"),
     ("skipped", "string"),
     ("plan_written", "string"),
     ("planning", "object"),
@@ -222,12 +223,29 @@ fn compute_description() -> String {
         "Run short {stack} code in an OS-sandboxed scratch dir (5 s limit, no network, no workspace access) to compute answer keys and check learner answers with preloaded equiv(a, b)."
     )
 }
+fn without_empty_defaults(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            if fields.get("default").is_some_and(|default| {
+                default.is_null()
+                    || *default == Value::Bool(false)
+                    || default.as_array().is_some_and(Vec::is_empty)
+            }) {
+                fields.remove("default");
+            }
+            fields.values_mut().for_each(without_empty_defaults);
+        }
+        Value::Array(list) => list.iter_mut().for_each(without_empty_defaults),
+        _ => {}
+    }
+}
 pub(crate) fn generated_schema<T: JsonSchema>() -> Arc<JsonObject> {
     let settings = schemars::generate::SchemaSettings::default().with(|settings| {
         settings.inline_subschemas = true;
     });
-    let value = serde_json::to_value(settings.into_generator().into_root_schema_for::<T>())
+    let mut value = serde_json::to_value(settings.into_generator().into_root_schema_for::<T>())
         .expect("serializing a generated Magnesium MCP schema cannot fail");
+    without_empty_defaults(&mut value);
     let mut schema = value
         .as_object()
         .expect("a generated Magnesium MCP schema is an object")

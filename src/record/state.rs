@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::store::fail;
 
-pub(crate) const PROJECTION_VERSION: &str = "1";
+pub(crate) const PROJECTION_VERSION: &str = "2";
 const WEIGHTS_KEY: &str = "fsrs_weights";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +32,7 @@ pub(crate) struct Event {
     pub(crate) sure: Option<String>,
     pub(crate) slip: bool,
     pub(crate) looked: bool,
+    pub(crate) step: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,9 @@ impl Event {
     pub(crate) fn rating(&self) -> Option<Rating> {
         if self.slip {
             return None;
+        }
+        if self.step {
+            return Some(Rating::Hard);
         }
         if self.help != "none" || self.mark != "right" {
             return Some(Rating::Again);
@@ -94,6 +98,7 @@ impl Memory {
 pub(crate) struct ItemState {
     pub(crate) answers: u32,
     pub(crate) passes: Vec<(NaiveDate, bool)>,
+    pub(crate) rights: u32,
     pub(crate) reset: bool,
     pub(crate) slips: u32,
     pub(crate) sure_wrong: bool,
@@ -311,6 +316,7 @@ fn event(row: Raw) -> Option<(String, Event)> {
             sure,
             slip,
             looked,
+            step: false,
         },
     ))
 }
@@ -444,6 +450,9 @@ pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Eve
     for (item, event) in rows.into_iter().flatten().flatten().filter_map(event) {
         out.entry(moves.home(&item)).or_default().push(event);
     }
+    for (item, event) in super::noticed::steps(conn, now_ms, None).unwrap_or_default() {
+        out.entry(moves.home(&item)).or_default().push(event);
+    }
     for list in out.values_mut() {
         if !moves.is_empty() {
             worst_first(list);
@@ -462,11 +471,15 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
             "{EVENTS} WHERE i.item = ?1 ORDER BY a.turn_no, a.answer_no"
         ))
         .map_err(fail)?;
-    let mut list: Vec<Event> = Vec::new();
-    for id in moves.from(item) {
+    let ids = moves.from(item);
+    let mut list: Vec<Event> = super::noticed::steps(conn, i64::MAX, Some(&ids))?
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect();
+    for id in &ids {
         list.extend(
             statement
-                .query_map([&id], raw)
+                .query_map([id], raw)
                 .map_err(fail)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(fail)?
@@ -508,8 +521,15 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
     let mut state = ItemState::default();
     for event in list {
         let right = event.mark == "right";
-        state.answers += 1;
-        if event.help == "none" {
+        match event.kind {
+            Kind::Reset => state.rights = 0,
+            _ if right && event.help == "none" && !event.looked && !event.step_supplied => {
+                state.rights += 1;
+            }
+            _ => {}
+        }
+        state.answers += u32::from(!event.step);
+        if event.help == "none" && !event.step {
             state.unaided_right = Some(right);
             if !event.looked && !event.step_supplied {
                 state.unaided_checks += 1;
@@ -543,7 +563,8 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             }
         }
     }
-    if let Some((last, earlier)) = list.split_last() {
+    let marked: Vec<&Event> = list.iter().filter(|event| !event.step).collect();
+    if let Some((last, earlier)) = marked.split_last() {
         state.last = Some(Last {
             day: last.day,
             mark: last.mark.clone(),
@@ -616,6 +637,9 @@ fn log_mark(conn: &Connection) -> Result<String, String> {
                 (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
                 (SELECT coalesce(max(correction_no), 0) FROM corrections) || ':' ||
                 (SELECT coalesce(max(move_no), 0) FROM item_moves) || ':' ||
+                (SELECT coalesce(max(observation_no), 0) FROM observations) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM observation_strikes) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM answer_strikes) || ':' ||
                 coalesce((SELECT value FROM meta WHERE key = ?1), '')",
         [WEIGHTS_KEY],
         |r| r.get(0),
