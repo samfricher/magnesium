@@ -1706,6 +1706,9 @@ pub(crate) fn write(
         .filter(|noticed| noticed.saw == Saw::Gap || !said.assent)
         .cloned()
         .collect();
+    if !said.own_ids {
+        super::noticed::mark_mapped(&tx, turn_no)?;
+    }
     let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed)?;
     let standing = super::standing::from_turn(
         &tx,
@@ -2132,11 +2135,16 @@ impl StoredAnswer {
     }
 }
 
-pub(super) fn step_passes(conn: &Connection, answer_no: i64, item: &str) -> Result<bool, String> {
+pub(super) fn step_passes(
+    conn: &Connection,
+    answer_no: i64,
+    item: &str,
+    own_ids: bool,
+) -> Result<bool, String> {
     let Some(stored) = StoredAnswer::found(conn, "a.answer_no = ?1", answer_no)? else {
         return Ok(false);
     };
-    let outcome = stored.decide(conn, item, Mark::Right, None, true, stored.at_ms)?;
+    let outcome = stored.decide(conn, item, Mark::Right, None, own_ids, stored.at_ms)?;
     Ok(matches!(outcome.outcome, "pass" | "test"))
 }
 

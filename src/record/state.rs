@@ -380,10 +380,6 @@ impl Moves {
         (home != id && !self.gone(id)).then_some(home)
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub(crate) fn from(&self, home: &str) -> BTreeSet<String> {
         let mut ids: BTreeSet<String> = self
             .0
@@ -434,8 +430,24 @@ fn worst_first(list: &mut Vec<Event>) {
         Kind::Neutral => 1,
         Kind::Pass => 2,
     };
-    list.sort_by_key(|e| (e.answer, rank(e.kind)));
+    list.sort_by_key(|e| (e.answer, rank(e.kind), e.step));
     list.dedup_by_key(|e| e.answer);
+}
+
+fn one_step_a_day(list: &mut Vec<Event>) {
+    let mut passed: BTreeSet<NaiveDate> = list
+        .iter()
+        .filter(|e| !e.step && e.kind == Kind::Pass)
+        .map(|e| e.day)
+        .collect();
+    list.retain(|e| !e.step || passed.insert(e.day));
+}
+
+fn arranged(mut list: Vec<Event>) -> Vec<Event> {
+    worst_first(&mut list);
+    in_order(&mut list);
+    one_step_a_day(&mut list);
+    list
 }
 
 pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
@@ -450,16 +462,12 @@ pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Eve
     for (item, event) in rows.into_iter().flatten().flatten().filter_map(event) {
         out.entry(moves.home(&item)).or_default().push(event);
     }
-    for (item, event) in super::noticed::steps(conn, now_ms, None).unwrap_or_default() {
+    for (item, event) in super::noticed::steps(conn, &moves, now_ms, None).unwrap_or_default() {
         out.entry(moves.home(&item)).or_default().push(event);
     }
-    for list in out.values_mut() {
-        if !moves.is_empty() {
-            worst_first(list);
-        }
-        in_order(list);
-    }
-    out
+    out.into_iter()
+        .map(|(item, list)| (item, arranged(list)))
+        .collect()
 }
 
 fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>, String> {
@@ -472,7 +480,7 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
         ))
         .map_err(fail)?;
     let ids = moves.from(item);
-    let mut list: Vec<Event> = super::noticed::steps(conn, i64::MAX, Some(&ids))?
+    let mut list: Vec<Event> = super::noticed::steps(conn, moves, i64::MAX, Some(&ids))?
         .into_iter()
         .map(|(_, event)| event)
         .collect();
@@ -488,11 +496,7 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
                 .map(|(_, event)| event),
         );
     }
-    if !moves.is_empty() {
-        worst_first(&mut list);
-    }
-    in_order(&mut list);
-    Ok(list)
+    Ok(arranged(list))
 }
 
 fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
@@ -523,7 +527,12 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
         let right = event.mark == "right";
         match event.kind {
             Kind::Reset => state.rights = 0,
-            _ if right && event.help == "none" && !event.looked && !event.step_supplied => {
+            _ if right
+                && event.help == "none"
+                && !event.looked
+                && !event.step_supplied
+                && !event.step =>
+            {
                 state.rights += 1;
             }
             _ => {}

@@ -12,11 +12,21 @@ const STRUCK: &str = "coalesce((SELECT s.struck FROM observation_strikes s
 const ANSWER_STRUCK: &str = "coalesce((SELECT s.struck FROM answer_strikes s
    WHERE s.answer_no = a.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0)";
 
-fn marked_instead() -> String {
-    format!(
-        "EXISTS (SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-                  WHERE a.turn_no = o.turn_no AND i.item = o.item AND {ANSWER_STRUCK} = 0)"
-    )
+const SOURCE: &str = "(SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1)";
+
+fn marked_instead(conn: &Connection, moves: &Moves) -> Result<BTreeSet<(i64, String)>, String> {
+    let mut statement = conn
+        .prepare(&format!(
+            "SELECT DISTINCT a.turn_no, i.item
+               FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+              WHERE a.turn_no IN (SELECT turn_no FROM observations) AND {ANSWER_STRUCK} = 0"
+        ))
+        .map_err(fail)?;
+    statement
+        .query_map([], |r| Ok((r.get(0)?, moves.home(&r.get::<_, String>(1)?))))
+        .map_err(fail)?
+        .collect::<Result<_, _>>()
+        .map_err(fail)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,11 +43,21 @@ pub(crate) struct Row {
     pub(crate) words: String,
     pub(crate) at: i64,
     pub(crate) day: NaiveDate,
-    pub(crate) unaided: bool,
     pub(crate) in_an_answer: bool,
+    pub(crate) barred: Option<String>,
     pub(crate) event: Option<String>,
     pub(crate) thread: String,
     pub(crate) struck: bool,
+}
+
+impl Row {
+    fn own_work(&self) -> bool {
+        matches!(self.barred.as_deref(), None | Some("unsaid"))
+    }
+
+    fn from_memory(&self) -> bool {
+        self.in_an_answer && self.barred.is_none()
+    }
 }
 
 fn day_of(text: &str) -> Option<NaiveDate> {
@@ -46,17 +66,23 @@ fn day_of(text: &str) -> Option<NaiveDate> {
 
 pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<String, Vec<Row>> {
     let mut out: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+    let Ok(marked) = marked_instead(conn, moves) else {
+        return out;
+    };
     let Ok(mut statement) = conn.prepare(&format!(
         "SELECT o.observation_no, o.turn_no, o.item, o.kind, o.text, coalesce(a.at_ms, o.at_ms),
                 coalesce(a.day, t.day), t.learner_event, t.thread, {STRUCK},
                 a.answer_no IS NOT NULL,
-                a.answer_no IS NOT NULL AND a.help = 'none' AND coalesce(a.guess, 0) = 0
-                  AND coalesce(a.posed, '') <> 'step_supplied'
+                CASE WHEN a.answer_no IS NULL OR a.kind = 'test' THEN NULL
+                     WHEN coalesce(a.guess, 0) = 1 THEN 'guess'
+                     WHEN a.help <> 'none' THEN 'helped'
+                     WHEN a.posed IS 'step_supplied' THEN 'supplied'
+                     WHEN {SOURCE} IN ('open', 'peeked') THEN 'open'
+                     WHEN {SOURCE} IS NULL THEN 'unsaid' END
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
-          WHERE o.at_ms <= ?1 AND NOT {}
-          ORDER BY o.turn_no, o.observation_no",
-        marked_instead()
+          WHERE o.at_ms <= ?1
+          ORDER BY o.turn_no, o.observation_no"
     )) else {
         return out;
     };
@@ -75,8 +101,8 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 words: r.get(4)?,
                 at: r.get(5)?,
                 day: NaiveDate::MIN,
-                unaided: r.get(11)?,
                 in_an_answer: r.get(10)?,
+                barred: r.get(11)?,
                 event: r.get(7)?,
                 thread: r.get(8)?,
                 struck: r.get(9)?,
@@ -85,9 +111,10 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
     });
     for (item, day, row) in found.into_iter().flatten().flatten() {
         let Some(day) = day_of(&day) else { continue };
-        out.entry(moves.home(&item))
-            .or_default()
-            .push(Row { day, ..row });
+        let at_home = (row.turn, moves.home(&item));
+        if !marked.contains(&at_home) {
+            out.entry(at_home.1).or_default().push(Row { day, ..row });
+        }
     }
     out
 }
@@ -104,12 +131,13 @@ pub(crate) fn seen_in(rows: &[Row]) -> Seen {
     for row in rows.iter().filter(|row| !row.struck) {
         match row.saw {
             Saw::Gap => seen.gap = seen.gap.max(Some((row.at, row.day))),
-            Saw::Used => {
+            Saw::Used if row.own_work() => {
                 seen.used = seen.used.max(Some(row.at));
-                if row.unaided {
+                if row.from_memory() {
                     seen.step = seen.step.max(Some((row.at, row.day)));
                 }
             }
+            Saw::Used => {}
         }
     }
     seen
@@ -149,7 +177,7 @@ impl Seen {
             state
                 .last
                 .as_ref()
-                .filter(|last| last.mark == "right" && last.help == "none")
+                .filter(|last| last.mark == "right" && last.help == "none" && !last.looked)
                 .map(|last| last.at)
                 .max(state.last_pass_at)
         });
@@ -158,12 +186,36 @@ impl Seen {
     }
 }
 
+const MAPPED_FROM: &str = "mapped_from_turn";
+
+pub(crate) fn mark_mapped(tx: &Connection, turn_no: i64) -> Result<(), String> {
+    tx.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES(?1, ?2)",
+        params![MAPPED_FROM, turn_no.to_string()],
+    )
+    .map(|_| ())
+    .map_err(fail)
+}
+
+fn mapped_from(conn: &Connection) -> Result<Option<i64>, String> {
+    conn.query_row(
+        "SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?1",
+        [MAPPED_FROM],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(fail)
+}
+
 pub(crate) fn steps(
     conn: &Connection,
+    moves: &Moves,
     now_ms: i64,
     only: Option<&BTreeSet<String>>,
 ) -> Result<Vec<(String, Event)>, String> {
     let only = only.map(serde_json::to_string).transpose().map_err(fail)?;
+    let marked = marked_instead(conn, moves)?;
+    let mapped_from = mapped_from(conn)?;
     let mut statement = conn
         .prepare(&format!(
             "SELECT o.item, a.answer_no, o.turn_no, a.at_ms, a.day, t.at_ms
@@ -171,9 +223,7 @@ pub(crate) fn steps(
                JOIN turns t ON t.turn_no = o.turn_no
               WHERE o.kind = 'used' AND a.at_ms <= ?1 AND {STRUCK} = 0 AND {ANSWER_STRUCK} = 0
                 AND (?2 IS NULL OR o.item IN (SELECT value FROM json_each(?2)))
-                AND NOT {}
-              ORDER BY o.turn_no, o.observation_no",
-            marked_instead()
+              ORDER BY o.turn_no, o.observation_no"
         ))
         .map_err(fail)?;
     let found = statement
@@ -193,7 +243,10 @@ pub(crate) fn steps(
     let mut out = Vec::new();
     for (item, answer, turn, at, day, recorded) in found {
         let Some(day) = day_of(&day) else { continue };
-        if !super::turn::step_passes(conn, answer, &item)? {
+        let own_ids = mapped_from.is_none_or(|from| turn < from);
+        if marked.contains(&(turn, moves.home(&item)))
+            || !super::turn::step_passes(conn, answer, &item, own_ids)?
+        {
             continue;
         }
         out.push((
@@ -234,8 +287,8 @@ pub(crate) fn write(
     let answer: Option<i64> = tx
         .query_row(
             "SELECT answer_no FROM answers WHERE turn_no = ?1
-              ORDER BY help = 'none' AND coalesce(guess, 0) = 0 AND source IS 'closed'
-                       AND coalesce(posed, '') <> 'step_supplied', answer_no LIMIT 1",
+              ORDER BY (help = 'none' AND coalesce(guess, 0) = 0 AND posed IS NOT 'step_supplied') DESC,
+                       (source IS 'closed') DESC, answer_no LIMIT 1",
             [turn_no],
             |r| r.get(0),
         )
@@ -447,7 +500,7 @@ pub(crate) fn forms(
             rows.get(item)
                 .into_iter()
                 .flatten()
-                .filter(|row| !row.struck)
+                .filter(|row| !row.struck && (row.saw == Saw::Gap || row.own_work()))
                 .map(|row| (row.turn, row.saw == Saw::Used)),
         );
         evidence.sort_by_key(|(turn, right)| (*turn, *right));
