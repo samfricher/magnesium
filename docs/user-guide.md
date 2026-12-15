@@ -211,7 +211,15 @@ Add `--json` for every count and score as data.
 
 In the study window, drop files on a space or a lesson, or choose them with the paperclip or the button on the space's page. You can also paste text. The window copies each file into `Study/materials/` in the study folder, under its own name. Pasted text is saved there as a `.txt` file. The tutor's source search reads that folder like any other. Once a plan is built, a search also looks through the course map, so an idea is found by the plan's plain one-line summary of it when the file itself uses other words. A folder you make in the window offers this as its first step.
 
-After it adds, the window says in a few plain lines what it added and what search cannot read. A PDF with no text, such as a scan, is listed as one whose text cannot be searched. A file whose name has the word key or keys is left out of search, in case it is an answer key or holds a password, and the window names the word. So is a file you type as text, such as Markdown, plain text, a web page or a data or config file, whose name has the word token, tokens, secret, secrets, credential or credentials. Those words do not leave out a file that comes from an export or a publisher, such as a PDF, Word file, slide deck, spreadsheet, EPUB or image, so "Token economies.pdf" is searched. Search still checks every file's text for passwords and keys. So is a kind of file search does not read, such as a slide deck. A file that looks like an answer key is added, and the window never names it or opens it.
+After it adds, the window says in a few plain lines what it added and what search cannot read. Search reads PDFs and every kind of text file, whatever its ending: notes, LaTeX, web pages, notebooks, data and source code. You can search for a name from your code, such as a function, and the file that defines it comes first. Search does not read pictures, slide decks, Word files or spreadsheets, so save one as a PDF to have it searched. A PDF with no text, such as a scan, is listed as one whose text cannot be searched.
+
+A few files are left out because they may hold a password or a key, and the window says which word in the name was the reason:
+
+- **PDFs** are never left out because of their name, so "Midterm answer key.pdf" and "Token economies.pdf" are searched.
+- **Notes**, such as Markdown, LaTeX, plain text and web pages, are left out when the name has the word secret, token or credential, or its plural. A note with the word key or keys in its name is searched, unless one of its lines is a single unbroken run of 24 or more letters and digits, as a real key is.
+- **Code, data and settings files** are left out when the name has any of those words, key and keys included.
+
+Search also checks the text of every file for passwords and keys, and leaves out a file that holds one. A file that looks like an answer key is added, and the window never names it or opens it.
 
 From a terminal, `magnesium searchable PATH...` says the same for the files you name, and `--json` prints it as data. It changes nothing, and it works in a folder that is not set up yet.
 

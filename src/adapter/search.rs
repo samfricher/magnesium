@@ -151,22 +151,116 @@ fn files_view(files: &FolderFiles) -> Value {
     })
 }
 
+const SNIPPET_CHARS: usize = 1200;
+const STRETCH_CHARS: usize = 240;
+
+fn same_word(left: &str, right: &str) -> bool {
+    let shared = left
+        .chars()
+        .zip(right.chars())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let longest = left.chars().count().max(right.chars().count());
+    shared == longest || shared >= 4 && shared + 3 >= longest
+}
+
+fn stretches(body: &str) -> Vec<(usize, &str)> {
+    let mut stretches = Vec::new();
+    let mut start = 0;
+    let mut space = None;
+    let mut length = 0;
+    for (place, character) in body.char_indices() {
+        length += 1;
+        let next = place + character.len_utf8();
+        if character.is_whitespace() {
+            space = Some(next);
+        }
+        if character == '\n' || length >= STRETCH_CHARS {
+            let end = if character == '\n' {
+                next
+            } else {
+                space.unwrap_or(next)
+            };
+            stretches.push((start, &body[start..end]));
+            length = body[end..next].chars().count();
+            start = end;
+            space = None;
+        }
+    }
+    if start < body.len() {
+        stretches.push((start, &body[start..]));
+    }
+    stretches
+}
+
 fn source_snippet(body: &str, query: &str) -> String {
-    let terms: Vec<_> = query
-        .split_whitespace()
-        .map(|term| term.trim_matches('"').trim_end_matches('*').to_lowercase())
-        .filter(|term| !term.is_empty())
-        .collect();
-    let line = body
-        .lines()
-        .position(|line| {
-            let lower = line.to_lowercase();
-            terms.iter().any(|term| lower.contains(term))
+    let asked = crate::retrieval::query_words(query);
+    let stretches = stretches(body);
+    let found = stretches
+        .iter()
+        .map(|(_, stretch)| {
+            let stretch = crate::retrieval::plain_letters(stretch).to_lowercase();
+            let words = stretch
+                .split(|character: char| !character.is_alphanumeric() && character != '_')
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>();
+            (0..asked.len())
+                .filter(|ask| words.iter().any(|word| same_word(word, &asked[*ask])))
+                .collect::<Vec<_>>()
         })
-        .unwrap_or(0);
-    body.lines()
-        .skip(line.saturating_sub(1))
-        .flat_map(|line| line.chars().chain(std::iter::once('\n')))
-        .take(1200)
-        .collect()
+        .collect::<Vec<_>>();
+    let mut best = (0, 0, 0);
+    for start in (0..stretches.len()).filter(|start| !found[*start].is_empty()) {
+        let mut seen = vec![false; asked.len()];
+        let (mut length, mut total) = (0, 0);
+        for place in start..stretches.len() {
+            length += stretches[place].1.chars().count();
+            if length > SNIPPET_CHARS {
+                break;
+            }
+            total += found[place].len();
+            found[place].iter().for_each(|ask| seen[*ask] = true);
+        }
+        let different = seen.iter().filter(|seen| **seen).count();
+        if (different, total) > (best.0, best.1) {
+            best = (different, total, start);
+        }
+    }
+    let start = stretches
+        .get(best.2.saturating_sub(1))
+        .map_or(0, |(start, _)| *start);
+    body[start..].chars().take(SNIPPET_CHARS).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SNIPPET_CHARS, source_snippet};
+
+    #[test]
+    fn the_excerpt_starts_where_the_question_is_answered() {
+        let filler = "A line about the course and what you do in it.\n".repeat(40);
+        let body = format!(
+            "{filler}Tides\nThe moon pulls the ocean into two bulges, so high tides come twice.\n{filler}"
+        );
+        let excerpt = source_snippet(&body, "why does the moon cause a high tide twice");
+        assert_eq!(excerpt.lines().position(|line| line == "Tides"), Some(1));
+        assert!(excerpt.chars().count() <= SNIPPET_CHARS);
+    }
+
+    #[test]
+    fn the_excerpt_reaches_the_answer_inside_one_very_long_line() {
+        let filler = "words about other things entirely ".repeat(120);
+        let body = format!("{filler} the glacier carves the valley {filler}");
+        let excerpt = source_snippet(&body, "how do glaciers carve valleys");
+        assert!(excerpt.contains("glacier carves the valley"), "{excerpt}");
+    }
+
+    #[test]
+    fn a_passage_without_the_words_is_shown_from_its_start() {
+        assert_eq!(
+            source_snippet("first\nsecond\n", "absent"),
+            "first\nsecond\n"
+        );
+        assert_eq!(source_snippet("", "absent"), "");
+    }
 }

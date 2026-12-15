@@ -90,7 +90,8 @@ pub(crate) fn start_background_index(root: &Path) -> &'static str {
         Err(_) => "not_started",
     }
 }
-pub(crate) use search::{MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest};
+pub(crate) use manifest::ranking::plain_letters;
+pub(crate) use search::{MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest, query_words};
 
 #[cfg(test)]
 pub(crate) use manifest::status::SpanFact;
