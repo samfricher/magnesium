@@ -769,7 +769,7 @@ export function App() {
         plan: panel ? "Hide Plan" : "Show Plan",
         "expand-panel": docs?.expanded && !docs.lessonFront ? (inSession ? "Put the Panel Beside the Lesson" : "Put the Panel Beside the Page") : "Expand Panel",
         "flip-panel":
-          docs?.expanded && !docs.lessonFront && !(page === "folded" && handles.current[activeTab.key]?.docClosed())
+          docs?.expanded && !docs.lessonFront
             ? inSession
               ? "Switch to the Lesson"
               : "Switch to the Page"
@@ -956,7 +956,7 @@ export function App() {
   const frontDocs = activeTab.kind === "session" ? (panel ? (handles.current[activeTab.key]?.docs() ?? null) : null) : pageFolder ? docsOf(workspaceDocsKey(pageFolder)) : null;
   const flipState: string | null =
     frontDocs && frontDocs.expanded && (activeTab.kind === "session" || frontDocs.open.length > 0)
-      ? frontDocs.lessonFront || (activeTab.kind === "session" && answerPages[activeTab.key] === "folded" && handles.current[activeTab.key]?.docClosed())
+      ? frontDocs.lessonFront
         ? "Document"
         : activeTab.kind === "session"
           ? "Lesson"
