@@ -381,10 +381,14 @@ fn created_edited_renamed_and_deleted_files_reach_search_without_another_scan() 
         "week1/unread.md",
         "# Unread\n\nopened before it is searched\n",
     );
-    let opened = crate::retrieval::prepare_explicit_source(
+    let opened = crate::retrieval::prepare_explicit_source_within(
         &folder.root,
         Path::new("week1/unread.md"),
         crate::retrieval::FactsInterest::IdentityOnly,
+        crate::retrieval::CoordinatorBudget {
+            max_duration: Duration::from_secs(4),
+            ..crate::retrieval::CoordinatorBudget::default()
+        },
         &crate::retrieval::OperationCancellation::none(),
     )
     .expect("open one named source");
