@@ -250,19 +250,26 @@ fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String>
     let mut used = 0;
     let mut turns = Vec::new();
     for (event, speaker, at, text) in rows {
-        let cut = text.chars().count() > TEXT_CHARS;
+        let length = text.chars().count();
         let text = text.chars().take(TEXT_CHARS).collect::<String>();
         used += text.len();
         if used > BYTES_BACK && !turns.is_empty() {
             break;
         }
-        let mut row = json!({"event": event, "speaker": speaker, "at": stamp(at), "text": text});
-        if cut {
-            row["cut"] = json!(true);
+        let mut row = json!({"event": &event, "speaker": speaker, "at": stamp(at), "text": text});
+        if length > TEXT_CHARS {
+            row["cut"] = json!(format!(
+                "the first {TEXT_CHARS} of {length} characters; read on with query: {}",
+                rest_of(&event, TEXT_CHARS + 1)
+            ));
         }
         turns.push(row);
     }
     Ok(json!({"messages": turns}))
+}
+
+fn rest_of(event: &str, start: usize) -> String {
+    format!("SELECT substr(text, {start}, {TEXT_CHARS}) FROM messages WHERE event_id = '{event}'")
 }
 
 pub(super) fn authorize(context: AuthContext<'_>) -> Authorization {
@@ -275,13 +282,14 @@ pub(super) fn authorize(context: AuthContext<'_>) -> Authorization {
     }
 }
 
-fn cell(value: ValueRef<'_>) -> Value {
+fn cell(value: ValueRef<'_>, cut: &mut bool) -> Value {
     match value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(n) => json!(n),
         ValueRef::Real(x) => json!(x),
         ValueRef::Text(bytes) => {
             let text = String::from_utf8_lossy(bytes);
+            *cut |= text.chars().nth(TEXT_CHARS).is_some();
             json!(text.chars().take(TEXT_CHARS).collect::<String>())
         }
         ValueRef::Blob(bytes) => json!(format!("<{} bytes>", bytes.len())),
@@ -313,13 +321,17 @@ fn query(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String
     let mut out = Vec::new();
     let mut used = 0;
     let mut more = false;
+    let mut cut = false;
     while let Some(row) = rows.next().map_err(fail)? {
         if out.len() == limit || used > BYTES_BACK {
             more = true;
             break;
         }
         let values = (0..columns.len())
-            .map(|i| row.get_ref(i).map(cell).unwrap_or(Value::Null))
+            .map(|i| {
+                row.get_ref(i)
+                    .map_or(Value::Null, |value| cell(value, &mut cut))
+            })
             .collect::<Vec<_>>();
         used += serde_json::to_string(&values).map(|s| s.len()).unwrap_or(0);
         out.push(values);
@@ -327,6 +339,12 @@ fn query(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String
     let mut value = json!({"columns": columns, "rows": out});
     if more {
         value["more"] = json!(true);
+    }
+    if cut {
+        value["cut"] = json!(format!(
+            "each text stops at {TEXT_CHARS} characters; substr(text, {}, {TEXT_CHARS}) reads on",
+            TEXT_CHARS + 1
+        ));
     }
     Ok(value)
 }

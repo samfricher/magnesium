@@ -278,3 +278,76 @@ fn a_record_from_before_the_log_gains_it_and_keeps_every_row() {
     };
     assert_eq!(shape(&conn), shape(&fresh));
 }
+
+fn recorded(workspace: &Workspace, request: serde_json::Value) -> serde_json::Value {
+    super::search::handle(workspace, &serde_json::from_value(request).unwrap()).unwrap()
+}
+
+#[test]
+fn a_message_of_eighty_thousand_characters_is_read_whole_by_the_calls_the_tool_names() {
+    let (root, workspace) = folder("log-long");
+    let conn = store::open(&workspace).unwrap();
+    let host = host("lesson");
+    let text: String = "∑ x² ≤ 9, so b is 7. "
+        .chars()
+        .cycle()
+        .take(80_123)
+        .collect();
+    let event =
+        log::capture_opening(&conn, &host, &said("k", &text), Origin::HostObserved, 5).unwrap();
+    drop(conn);
+    let read = recorded(&workspace, json!({"action": "read", "from": event}));
+    let first = &read["messages"][0];
+    let mut whole = first["text"].as_str().unwrap().to_owned();
+    let cut = first["cut"].as_str().unwrap();
+    assert!(cut.contains("of 80123 characters"), "{cut}");
+    let named = cut.split_once("query: ").unwrap().1.to_owned();
+    while whole.chars().count() < 80_123 {
+        let next = format!("substr(text, {}, ", whole.chars().count() + 1);
+        let sql = named.replace("substr(text, 4001, ", &next);
+        assert!(sql.contains(&next), "{sql}");
+        let part = recorded(&workspace, json!({"action": "query", "sql": sql}));
+        assert!(part.get("cut").is_none(), "{part}");
+        whole += part["rows"][0][0].as_str().unwrap();
+    }
+    assert!(whole == text);
+    let all = recorded(
+        &workspace,
+        json!({"action": "query", "sql": "SELECT text FROM messages"}),
+    );
+    assert!(
+        all["cut"]
+            .as_str()
+            .is_some_and(|said| said.contains("4001")),
+        "{}",
+        all["cut"]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_same_turn_from_another_conversation_is_a_turn_of_its_own() {
+    let (root, workspace) = folder("log-replay");
+    let turn = |thread: &str| {
+        let conn = store::open(&workspace).unwrap();
+        log::open_lesson(&conn, &host(thread), 1).unwrap();
+        drop(conn);
+        let request = json!({"message": "talk", "learner_text": "When is the quiz?"});
+        super::turn::commit(
+            &workspace,
+            &host(thread),
+            serde_json::from_value(request).unwrap(),
+            5,
+        )
+        .unwrap()
+    };
+    let first = turn("one");
+    assert_eq!(turn("one")["replayed"], super::turn::REPLAYED);
+    let other = turn("two");
+    assert!(other.get("replayed").is_none(), "{other}");
+    assert_ne!(first["turn"], other["turn"]);
+    let conn = store::open(&workspace).unwrap();
+    assert_eq!(count(&conn), 2);
+    drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}

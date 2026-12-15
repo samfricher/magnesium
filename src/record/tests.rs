@@ -334,6 +334,46 @@ fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Commit
 }
 
 #[test]
+fn a_turn_the_disk_has_no_room_for_leaves_no_part_of_itself_and_can_be_sent_again() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    let rows = |conn: &Connection| -> Vec<i64> {
+        ["turns", "answers", "answer_items", "notes", "tasks"]
+            .iter()
+            .map(|table| {
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let before = rows(&conn);
+    let room = |conn: &Connection, pages: i64| {
+        conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    let items = |n: std::ops::Range<u32>| {
+        n.map(|i| json!({"item": format!("item-{i}"), "mark": "wrong", "note": "x".repeat(150)}))
+            .collect::<Vec<_>>()
+    };
+    let answer = json!({"message": "answer", "answers": [
+        {"items": items(0..12), "help": "none", "source": "closed"}]});
+    room(&conn, pages);
+    let refused = sent(&mut conn, 2, answer.clone(), noon() + 5 * MINUTE)
+        .err()
+        .unwrap();
+    assert!(refused.contains("full"), "{refused}");
+    assert_eq!(rows(&conn), before);
+    room(&conn, pages + 1000);
+    sent(&mut conn, 2, answer, noon() + 5 * MINUTE).unwrap();
+    assert_eq!(rows(&conn)[2], before[2] + 12);
+}
+
+#[test]
 fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
     let mut conn = store::in_memory().unwrap();
     let answered = say(&mut conn, 1, fresh("mean"), noon());

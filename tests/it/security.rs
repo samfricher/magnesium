@@ -335,8 +335,8 @@ fn search_marker_once(
         "search response exceeded bound: {text}"
     );
     let payload: Value = serde_json::from_str(text).expect("search result payload");
-    assert_eq!(
-        payload["schema"], "learner-model/v2",
+    assert!(
+        payload["workspace_id"].is_string(),
         "search payload: {payload}"
     );
     assert!(
