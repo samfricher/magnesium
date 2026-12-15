@@ -1,5 +1,6 @@
 use crate::support::TestEnvironment;
-use crate::support::lessons::{prompt, record, stop, turn};
+use crate::support::lessons::{THREAD, prompt, record, stop, study, turn};
+use crate::support::run_hook_off;
 use crate::support::v2;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -245,4 +246,59 @@ fn a_standing_request_reaches_every_message_and_one_for_every_course_reaches_ano
     by_hand(&e, &e.workspace, &["standing", "--end", "s1"]).unwrap();
     let notice = prompt(&e, "p3", "next");
     assert!(!notice.contains("Standing requests"), "{notice}");
+}
+
+#[test]
+fn a_long_list_of_requests_leaves_the_checks_due_in_every_message_and_in_the_first_notice() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let long = |n: usize| format!("request {n:02} {}", "word ".repeat(56));
+    for n in 0..12 {
+        let words = long(n);
+        let mut added = vec!["standing", "--add", words.trim()];
+        if n % 2 == 0 {
+            added.push("--every-course");
+        }
+        by_hand(&e, &e.workspace, &added).unwrap();
+    }
+    study(&e, 1, &[("pairs", "wrong"), ("triples", "wrong")]);
+    stop(&e, "p3", "Not quite.");
+    turn_after(&e, "p4");
+    let notice = prompt(&e, "p5", "next");
+    for kept in [
+        "request 11",
+        "older, listed when the conversation began",
+        "check is due",
+        "Open task: pairs",
+    ] {
+        assert!(notice.contains(kept), "{kept:?} is not in {notice}");
+    }
+    assert!(!notice.contains("Left out"), "{notice}");
+    assert!(notice.len() <= 1_536, "{}", notice.len());
+
+    let input = json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "SessionStart", "source": "compact"});
+    let output = run_hook_off(&e, "session-start", input);
+    assert!(output.status.success(), "{output:?}");
+    let first = v2::context(&output);
+    for kept in [
+        "request 11",
+        "Worked on this sitting",
+        "- pairs",
+        "- triples",
+    ] {
+        assert!(first.contains(kept), "{kept:?} is not in {first}");
+    }
+    assert!(first.encode_utf16().count() <= 10_000);
+
+    let told = by_hand(&e, &e.workspace, &["standing"]).unwrap();
+    assert_eq!(told["standing"].as_array().unwrap().len(), 12);
+}
+
+fn turn_after(e: &TestEnvironment, id: &str) {
+    prompt(e, id, "another one please");
+    turn(
+        e,
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "pairs", "items": ["pairs"], "posed": "as_source"}}}),
+    );
+    stop(e, id, "Try this one.");
 }

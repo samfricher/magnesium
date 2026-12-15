@@ -196,6 +196,71 @@ fn a_bare_ok_records_nothing_used_and_a_gap_still_counts() {
 }
 
 #[test]
+fn an_expression_is_never_taken_for_a_bare_ok_and_a_thumbs_up_always_is() {
+    for work in [
+        "y = k",
+        "y + k = i",
+        "k_i",
+        "y=k",
+        "y/k",
+        "y^k",
+        "y'",
+        "y·k",
+        "i",
+        "y - k",
+        "i, k",
+        "y k",
+        "(y, k)",
+        "ok, y = k",
+        "k → y",
+        "k ≤ i",
+        "right = good",
+        "y2",
+        "ok 3",
+        "i k",
+        "so y",
+        "k * i",
+        "{y}",
+        "|y|",
+        "y k i",
+    ] {
+        assert!(!turn::only_assent(work), "{work:?} was read as a bare ok");
+    }
+    for assent in [
+        "👍",
+        "👍🏽",
+        "❤️",
+        "ok 👍",
+        "👍 thanks!",
+        "ok :)",
+        "k",
+        "K.",
+        "y",
+        "k thanks",
+        "I see",
+        "i see, thanks",
+        "ok i got it",
+        "Yeah, makes sense!",
+        "great...",
+        "ok — next",
+        "okay (thanks)",
+        "\"got it\"",
+        "yes yes",
+        "alright; go on",
+    ] {
+        assert!(
+            turn::only_assent(assent),
+            "{assent:?} was not read as a bare ok"
+        );
+    }
+    assert!(turn::only_assent("> The mean does not move.\n\nok"));
+    assert!(!turn::only_assent("> The mean does not move."));
+    for other in ["👍?", "...", "?", "!", "ok but why", "the ok", "👎 no"] {
+        assert!(!turn::only_assent(other), "{other:?}");
+    }
+}
+
+#[test]
 fn a_gap_shown_in_talk_brings_a_held_item_back_the_next_day_and_never_later() {
     let mut conn = store::in_memory().unwrap();
     let view = map(&[], &["a"]);

@@ -1710,7 +1710,7 @@ pub(crate) fn write(
         super::noticed::mark_mapped(&tx, turn_no)?;
     }
     let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed)?;
-    let standing = super::standing::from_turn(
+    let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,
         &request.standing,
@@ -1797,6 +1797,7 @@ pub(crate) fn write(
     }
     super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
+    super::standing::finish(ended, now_ms, &mut standing, &mut warnings);
     Ok(Committed {
         thread: thread.to_owned(),
         corrected,
@@ -2433,13 +2434,42 @@ const ASSENT: [&str; 39] = [
     "done",
 ];
 
+pub(super) fn own_words(text: &str) -> &str {
+    text.strip_prefix("> ")
+        .and_then(|quoted| quoted.split_once("\n\n"))
+        .filter(|(quote, _)| !quote.contains('\n'))
+        .map_or(text, |(_, own)| own)
+}
+
+fn pictograph(c: char) -> bool {
+    matches!(c, '\u{2600}'..='\u{27bf}' | '\u{1f000}'..='\u{1faff}' | '\u{fe0f}' | '\u{200d}')
+}
+
+fn between_words(c: char) -> bool {
+    c.is_whitespace()
+        || pictograph(c)
+        || ",.!;:()\"~-\u{2013}\u{2014}\u{2026}\u{201c}\u{201d}".contains(c)
+}
+
 pub(crate) fn only_assent(text: &str) -> bool {
-    let mut words = text
-        .split(|c: char| !c.is_alphanumeric())
+    let text = own_words(text);
+    let words: Vec<String> = text
+        .split(between_words)
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
-        .peekable();
-    words.peek().is_some() && !text.contains('?') && words.all(|word| ASSENT.contains(&&*word))
+        .collect();
+    if words.is_empty() {
+        return text.contains(pictograph);
+    }
+    let spelled = words.len() == 1 || words.iter().any(|word| word.chars().count() > 1);
+    words
+        .iter()
+        .enumerate()
+        .all(|(at, word)| match word.as_str() {
+            "i" => matches!(words.get(at + 1).map(String::as_str), Some("see" | "got")),
+            "y" | "k" => spelled,
+            word => ASSENT.contains(&word),
+        })
 }
 
 fn said_of(

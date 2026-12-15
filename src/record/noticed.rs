@@ -55,7 +55,7 @@ impl Row {
         matches!(self.barred.as_deref(), None | Some("unsaid"))
     }
 
-    fn from_memory(&self) -> bool {
+    fn recalled(&self) -> bool {
         self.in_an_answer && self.barred.is_none()
     }
 }
@@ -133,7 +133,7 @@ pub(crate) fn seen_in(rows: &[Row]) -> Seen {
             Saw::Gap => seen.gap = seen.gap.max(Some((row.at, row.day))),
             Saw::Used if row.own_work() => {
                 seen.used = seen.used.max(Some(row.at));
-                if row.from_memory() {
+                if row.recalled() {
                     seen.step = seen.step.max(Some((row.at, row.day)));
                 }
             }
