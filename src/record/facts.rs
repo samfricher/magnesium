@@ -481,7 +481,19 @@ fn unwritten_checks(
 pub(crate) const OWN_IDS: &str = "No course map yet: name each item by a short id of your own for the idea, such as variance-definition, and use the same id every time. The record cannot tell two ids apart, so an id first named in a reply that explains, works or hints at another counts as practice that day, not a pass.";
 
 pub(crate) fn standing_line(conn: Option<&Connection>) -> Option<String> {
-    super::standing::line(conn, None)
+    super::standing::line(conn, usize::MAX)
+}
+
+const FACTS_BYTES: usize = 1_150;
+
+pub(crate) fn requests_fact(
+    conn: Option<&Connection>,
+    others: &[(&'static str, String)],
+) -> Option<(&'static str, String)> {
+    let taken: usize = others.iter().map(|(_, fact)| fact.len()).sum();
+    let room = FACTS_BYTES.saturating_sub(taken + 1);
+    super::standing::line(conn, room.min(super::standing::MESSAGE_BYTES))
+        .map(|line| ("standing requests", format!(" {line}")))
 }
 
 pub(crate) fn with_standing(conn: Option<&Connection>, brief: &str) -> String {
@@ -500,9 +512,20 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
-    if let Some(line) = super::standing::line(Some(conn), Some(super::standing::MESSAGE_BYTES)) {
-        facts.push(("standing requests", format!(" {line}")));
-    }
+    let target: Option<String> = conn
+        .query_row(
+            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    facts.extend(
+        super::schedule::due_fact(conn, view, target.as_deref(), since, now_ms, checks_only)
+            .map(|fact| ("the checks due", fact)),
+    );
     if let Some(task) = open_task(conn, thread) {
         let line = if task.chars().count() > OPEN_TASK_CHARS {
             format!(
@@ -521,21 +544,8 @@ pub(crate) fn turn_facts(
     if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }
-    let target: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
-    facts.extend(
-        super::schedule::due_fact(conn, view, target.as_deref(), since, now_ms, checks_only)
-            .map(|fact| ("the checks due", fact)),
-    );
-    facts
+    let requests = requests_fact(Some(conn), &facts);
+    requests.into_iter().chain(facts).collect()
 }
 
 pub(crate) fn state_lines(
@@ -547,8 +557,9 @@ pub(crate) fn state_lines(
     schedule: Option<bool>,
 ) -> Vec<String> {
     let since = sitting_start(conn, now_ms);
+    let (requests, older_requests) = super::standing::opening(conn);
     let mut lines = Vec::new();
-    lines.extend(standing_line(Some(conn)));
+    lines.extend(requests);
     lines.extend(target_line(view, target, now_ms));
     if view.is_none_or(|v| v.items.is_empty()) {
         lines.push(OWN_IDS.into());
@@ -603,6 +614,7 @@ pub(crate) fn state_lines(
         lines.push(format!("Set aside, to come back to: {}.", aside.join(", ")));
     }
     lines.extend(cut_with_no_test_named(conn, view, target));
+    lines.extend(older_requests);
     lines
 }
 

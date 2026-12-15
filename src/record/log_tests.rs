@@ -469,6 +469,23 @@ fn a_message_that_arrived_late_waits_only_if_it_was_sent_after_what_was_marked()
 }
 
 #[test]
+fn a_second_call_for_a_turn_covers_what_the_first_one_did_and_nothing_older() {
+    let (conn, host) = in_a_lesson();
+    let old = at(&conn, "lesson", 1, 10);
+    marked(&conn, "lesson", &old);
+    at(&conn, "lesson", 2, 20);
+    at(&conn, "lesson", 3, 30);
+    let newest = at(&conn, "lesson", 4, 40);
+    let first = sent(log::waiting(&conn, &host).unwrap());
+    assert_eq!(first, [40, 30, 20]);
+    marked(&conn, "lesson", &newest);
+    at(&conn, "lesson", 5, 50);
+    let again = sent(log::waiting_before(&conn, &host, &newest).unwrap());
+    assert_eq!(again, first[1..]);
+    assert_eq!(sent(log::waiting(&conn, &host).unwrap()), [50]);
+}
+
+#[test]
 fn a_clock_set_back_does_not_hide_a_message_that_is_still_waiting() {
     let (conn, host) = in_a_lesson();
     at(&conn, "lesson", 1, 900);
@@ -529,9 +546,9 @@ fn the_query_named_for_the_rest_of_a_long_key_runs_and_gives_it() {
     )
     .unwrap();
     drop(conn);
-    let said = super::carried(&workspace, &host("next"), 20).unwrap();
+    let said = super::carried(&workspace, &host("next"), 20, 2_000).unwrap();
     let sql = said
-        .split_once("Read it with record (query): ")
+        .split_once("read it with record (query): ")
         .unwrap()
         .1
         .lines()

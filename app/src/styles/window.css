@@ -792,7 +792,7 @@ dialog.layer::backdrop { background: transparent; }
 .map-noticed-open:hover .map-noticed-words,
 :root[data-input="key"] .map-noticed-open:focus-visible .map-noticed-words { text-decoration-color: color-mix(in srgb, var(--text) 40%, transparent); }
 .map-noticed-open:focus { outline: none; }
-.map-noticed-day { margin-left: 0.7em; white-space: nowrap; }
+.map-noticed-day { margin-left: 0.45em; white-space: nowrap; }
 .map-noticed-item.struck .map-noticed-words { color: var(--quiet); text-decoration: line-through; text-decoration-color: currentColor; }
 .map-noticed-item.struck .map-link-label { color: var(--quiet); }
 .map-message { margin: 0.35rem 0 0.9rem; padding-left: 0.9rem; border-left: 1px solid var(--faint); }

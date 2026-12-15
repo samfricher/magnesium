@@ -417,16 +417,11 @@ impl Harness for DirectTutor {
         }
         let id = shared.next_id();
         *lock(&shared.initialize) = Some(id.clone());
-        if shared
-            .write(&json!({
-                "type": "control_request",
-                "request_id": id,
-                "request": {"subtype": "initialize", "hooks": null},
-            }))
-            .is_err()
-        {
-            *lock(&shared.initialize) = None;
-        }
+        let _ = shared.write(&json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": {"subtype": "initialize", "hooks": null},
+        }));
         let source = if shared.resumed { "resume" } else { "startup" };
         if let Err(why) =
             shared
@@ -596,6 +591,7 @@ const NOT_KNOWN: &str = "Your record did not answer in time, so your last messag
 const FROM_PLANNER: &str = "This message is from the planning run, not from the learner, and nothing of it is recorded as theirs. Tell the learner in your reply what it means for them, and ask the questions it lists. Write no turn block after this reply.";
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
+const RESUME_WAIT: Duration = Duration::from_secs(20);
 
 struct Shared {
     sink: EventSink,
@@ -742,6 +738,41 @@ impl Shared {
         lock(&self.queue).push_back(item);
         self.wake.notify_all();
     }
+
+    fn answered(&self) {
+        let _queue = lock(&self.queue);
+        *lock(&self.initialize) = None;
+        self.wake.notify_all();
+    }
+
+    fn still_there(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut queue = lock(&self.queue);
+        loop {
+            if queue.iter().any(|item| matches!(item, Item::Ended)) {
+                return false;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || lock(&self.initialize).is_none() {
+                return true;
+            }
+            queue = self
+                .wake
+                .wait_timeout(queue, left)
+                .map(|(guard, _)| guard)
+                .unwrap_or_else(|p| p.into_inner().0);
+        }
+    }
+
+    fn stopped(&self, interrupted: bool) {
+        let expected = self.closing.load(Ordering::SeqCst);
+        self.emit(AgentEvent::TurnEnded {
+            ok: expected || interrupted,
+            interrupted,
+            error: (!expected && !interrupted)
+                .then(|| "The tutor stopped before it finished.".into()),
+        });
+    }
 }
 
 fn read_loop(shared: &Arc<Shared>, stdout: impl Read, events: &Sender<Option<Value>>) {
@@ -795,7 +826,7 @@ fn on_control_response(shared: &Arc<Shared>, value: &Value) {
     if asked.is_none() || response["request_id"].as_str() != asked.as_deref() {
         return;
     }
-    *lock(&shared.initialize) = None;
+    shared.answered();
     let models = (response["subtype"] == "success")
         .then(|| crate::models::parse(&response["response"]))
         .flatten();
@@ -1121,6 +1152,11 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
     let sender = helpers::sender(words);
     let planner = sender.is_some();
     let turn_no = shared.turn_no.fetch_add(1, Ordering::SeqCst) + 1;
+    if turn_no == 1 && shared.resumed && !shared.still_there(RESUME_WAIT) {
+        shared.note("the conversation ended before its first message: nothing was kept of it");
+        shared.stopped(false);
+        return true;
+    }
     let prompt_id = format!("{}-{turn_no}-{}", shared.session, shared.next_id());
     let (notice, missed) = if planner {
         (None, false)
@@ -1189,14 +1225,7 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
         .as_ref()
         .is_some_and(|result| result["subtype"].as_str() == Some("success"));
     if said.ended {
-        let interrupted = sent;
-        let expected = shared.closing.load(Ordering::SeqCst);
-        shared.emit(AgentEvent::TurnEnded {
-            ok: expected || interrupted,
-            interrupted,
-            error: (!expected && !interrupted)
-                .then(|| "The tutor stopped before it finished.".into()),
-        });
+        shared.stopped(sent);
         return true;
     }
     if sent && !finished {

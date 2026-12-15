@@ -910,7 +910,7 @@ fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenT
 }
 
 pub(crate) struct Captured {
-    event: String,
+    event: Option<String>,
     others: Vec<String>,
     reported: bool,
 }
@@ -932,7 +932,7 @@ fn capture(
         let waiting = super::log::waiting(conn, host)?;
         if waiting.contains(&event) {
             return Ok(Captured {
-                event,
+                event: Some(event),
                 others: vec![],
                 reported: false,
             });
@@ -943,7 +943,7 @@ fn capture(
         return Ok(Captured {
             reported: super::log::reported(conn, &event)?,
             others: waiting.collect(),
-            event,
+            event: Some(event),
         });
     }
     let Some(text) = learner_text.filter(|t| !t.trim().is_empty()) else {
@@ -969,7 +969,7 @@ fn capture(
         now_ms,
     )?;
     Ok(Captured {
-        event,
+        event: Some(event),
         others: vec![],
         reported: true,
     })
@@ -1665,8 +1665,11 @@ pub(crate) fn write(
         .filter(|noticed| noticed.saw == Saw::Gap || !said.assent)
         .cloned()
         .collect();
-    let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed)?;
-    let standing = super::standing::from_turn(
+    if !said.own_ids {
+        super::noticed::mark_mapped(&tx, turn_no)?;
+    }
+    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed)?;
+    let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,
         &request.standing,
@@ -1754,6 +1757,7 @@ pub(crate) fn write(
     super::strikes::leave_out(&tx, || said.own_ids)?;
     super::state::refresh(&tx, &touched, projected)?;
     tx.commit().map_err(fail)?;
+    super::standing::finish(ended, now_ms, &mut standing, &mut warnings);
     Ok(Committed {
         thread: thread.to_owned(),
         corrected,
@@ -2083,11 +2087,16 @@ impl StoredAnswer {
     }
 }
 
-pub(super) fn step_passes(conn: &Connection, answer_no: i64, item: &str) -> Result<bool, String> {
+pub(super) fn step_passes(
+    conn: &Connection,
+    answer_no: i64,
+    item: &str,
+    own_ids: bool,
+) -> Result<bool, String> {
     let Some(stored) = StoredAnswer::found(conn, "a.answer_no = ?1", answer_no)? else {
         return Ok(false);
     };
-    let outcome = stored.decide(conn, item, Mark::Right, None, true, stored.at_ms)?;
+    let outcome = stored.decide(conn, item, Mark::Right, None, own_ids, stored.at_ms)?;
     Ok(matches!(outcome.outcome, "pass" | "test"))
 }
 
@@ -2364,7 +2373,7 @@ fn looked_again(conn: &Connection, events: &[&str]) -> LookedAgain {
 
 fn answering_event<'a>(conn: &Connection, captured: &'a Captured) -> Option<(&'a str, i64)> {
     use message::MessageIntent::{Answer, Talk};
-    let newest = captured.event.as_str();
+    let newest = captured.event.as_deref()?;
     let waiting = std::iter::once(newest)
         .chain(captured.others.iter().map(String::as_str))
         .map(|event| {
@@ -2428,13 +2437,42 @@ const ASSENT: [&str; 39] = [
     "done",
 ];
 
+pub(super) fn own_words(text: &str) -> &str {
+    text.strip_prefix("> ")
+        .and_then(|quoted| quoted.split_once("\n\n"))
+        .filter(|(quote, _)| !quote.contains('\n'))
+        .map_or(text, |(_, own)| own)
+}
+
+fn pictograph(c: char) -> bool {
+    matches!(c, '\u{2600}'..='\u{27bf}' | '\u{1f000}'..='\u{1faff}' | '\u{fe0f}' | '\u{200d}')
+}
+
+fn between_words(c: char) -> bool {
+    c.is_whitespace()
+        || pictograph(c)
+        || ",.!;:()\"~-\u{2013}\u{2014}\u{2026}\u{201c}\u{201d}".contains(c)
+}
+
 pub(crate) fn only_assent(text: &str) -> bool {
-    let mut words = text
-        .split(|c: char| !c.is_alphanumeric())
+    let text = own_words(text);
+    let words: Vec<String> = text
+        .split(between_words)
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
-        .peekable();
-    words.peek().is_some() && !text.contains('?') && words.all(|word| ASSENT.contains(&&*word))
+        .collect();
+    if words.is_empty() {
+        return text.contains(pictograph);
+    }
+    let spelled = words.len() == 1 || words.iter().any(|word| word.chars().count() > 1);
+    words
+        .iter()
+        .enumerate()
+        .all(|(at, word)| match word.as_str() {
+            "i" => matches!(words.get(at + 1).map(String::as_str), Some("see" | "got")),
+            "y" | "k" => spelled,
+            word => ASSENT.contains(&word),
+        })
 }
 
 fn window_disputes(chosen: Vec<message::WindowDispute>) -> impl Iterator<Item = Dispute> {
@@ -2571,69 +2609,59 @@ fn commit_turn(
         None
     };
     let prepared = super::check::prepare(&conn, &thread, &request, now_ms)?;
-    let mut committed = match unsent {
-        Some(unsent) => {
-            let said = Said {
-                own_ids,
-                tests,
-                only_test_to_come,
-                looked_again: looked_again(&conn, unsent.learner_event.as_deref().as_slice()),
-                ..said_of(
-                    &conn,
-                    unsent.learner_event.as_deref(),
-                    unsent.learner_event.as_deref().as_slice(),
-                    None,
-                    None,
-                )
-            };
-            write(
-                &mut conn,
-                &thread,
-                &checked,
-                Row::Unsent(unsent),
-                said,
-                now_ms,
-            )?
-        }
-        None => {
-            let turn_id = TurnId::new()?;
-            let captured = capture(workspace, &conn, host, &request, &turn_id, now_ms)?;
-            let row = Row::New {
-                id: &turn_id,
-                target,
-                learner_event: Some(&captured.event),
-                reported: captured.reported,
-            };
-            let answering = std::iter::once(&captured.event)
-                .chain(&captured.others)
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            let earlier = answering_event(&conn, &captured)
-                .filter(|_| !request.answers.is_empty() && !captured.reported);
-            let said = Said {
-                own_ids,
-                tests,
-                only_test_to_come,
-                sent_ms: earlier.map(|(_, sent_ms)| sent_ms),
-                looked_again: looked_again(&conn, if captured.reported { &[] } else { &answering }),
-                ..said_of(
-                    &conn,
-                    Some(earlier.map_or(captured.event.as_str(), |(event, _)| event)),
-                    if captured.reported { &[] } else { &answering },
-                    request.learner_text.as_deref(),
-                    captured.reported.then_some(host),
-                )
-            };
-            let mut said = said;
-            if let Some(chosen) = earlier
-                .and_then(|_| super::log::metadata(&conn, &captured.event))
-                .and_then(|kept| kept.said)
-            {
-                said.disputes.extend(window_disputes(chosen.disputes));
-            }
-            write(&mut conn, &thread, &checked, row, said, now_ms)?
-        }
+    let turn_id = TurnId::new()?;
+    let captured = match &unsent {
+        Some(unsent) => Captured {
+            event: unsent.learner_event.clone(),
+            others: match unsent.learner_event.as_deref() {
+                Some(event) => super::log::waiting_before(&conn, host, event)?,
+                None => Vec::new(),
+            },
+            reported: false,
+        },
+        None => capture(workspace, &conn, host, &request, &turn_id, now_ms)?,
     };
+    let row = match unsent {
+        Some(unsent) => Row::Unsent(unsent),
+        None => Row::New {
+            id: &turn_id,
+            target,
+            learner_event: captured.event.as_deref(),
+            reported: captured.reported,
+        },
+    };
+    let answering = captured
+        .event
+        .iter()
+        .chain(&captured.others)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let earlier = answering_event(&conn, &captured)
+        .filter(|_| !request.answers.is_empty() && !captured.reported);
+    let mut said = Said {
+        own_ids,
+        tests,
+        only_test_to_come,
+        sent_ms: earlier.map(|(_, sent_ms)| sent_ms),
+        looked_again: looked_again(&conn, if captured.reported { &[] } else { &answering }),
+        ..said_of(
+            &conn,
+            earlier
+                .map(|(event, _)| event)
+                .or(captured.event.as_deref()),
+            if captured.reported { &[] } else { &answering },
+            request.learner_text.as_deref(),
+            captured.reported.then_some(host),
+        )
+    };
+    if let Some(chosen) = earlier
+        .and(captured.event.as_deref())
+        .and_then(|event| super::log::metadata(&conn, event))
+        .and_then(|kept| kept.said)
+    {
+        said.disputes.extend(window_disputes(chosen.disputes));
+    }
+    let mut committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
     let carried_on = crate::adapter::host::process_host_identity()
         .filter(|found| found.stored_session_id() == host.host_thread_id)
         .filter(|found| {

@@ -218,29 +218,56 @@ fn metadata_of(text: &str) -> Option<Metadata> {
 }
 
 pub(crate) fn waiting(conn: &Connection, host: &HostContext) -> Result<Vec<String>, String> {
+    since_the_turn_before(conn, host, None)
+}
+
+pub(crate) fn waiting_before(
+    conn: &Connection,
+    host: &HostContext,
+    event: &str,
+) -> Result<Vec<String>, String> {
+    match place_of(conn, event).map_err(fail)? {
+        Some(place) => since_the_turn_before(conn, host, Some(place)),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn since_the_turn_before(
+    conn: &Connection,
+    host: &HostContext,
+    before: Option<Place>,
+) -> Result<Vec<String>, String> {
     let thread = super::turn::thread_key(host);
+    let of_a_turn = before.is_some();
+    let end = before.unwrap_or((i64::MAX, i64::MAX, i64::MAX));
     let dealt_with_to: Option<Place> = conn
         .query_row(
             &format!(
                 "SELECT {OLDEST_FIRST} FROM turns t CROSS JOIN {IN_PLACE} u ON u.event_id = t.learner_event
-                  WHERE t.thread = ?1 ORDER BY {NEWEST_FIRST} LIMIT 1"
+                  WHERE t.thread = ?1 AND ({OLDEST_FIRST}) < (?2, ?3, ?4)
+                  ORDER BY {NEWEST_FIRST} LIMIT 1"
             ),
-            [&thread],
+            params![thread, end.0, end.1, end.2],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .map_err(fail)?;
-    let (place, late, number) = dealt_with_to.unwrap_or((i64::MIN, i64::MIN, i64::MIN));
+    let start = dealt_with_to.unwrap_or((i64::MIN, i64::MIN, i64::MIN));
     conn.prepare(&format!(
         "SELECT event_id FROM {IN_PLACE} m
           WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
-            AND ({OLDEST_FIRST}) > (?2, ?3, ?4)
-            AND NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id)
+            AND ({OLDEST_FIRST}) > (?2, ?3, ?4) AND ({OLDEST_FIRST}) < (?5, ?6, ?7)
+            AND (?8 OR NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id))
           ORDER BY {NEWEST_FIRST}"
     ))
     .and_then(|mut statement| {
         statement
-            .query_map(params![thread, place, late, number], |r| r.get(0))?
+            .query_map(
+                params![
+                    thread, start.0, start.1, start.2, end.0, end.1, end.2, of_a_turn
+                ],
+                |r| r.get(0),
+            )?
             .collect()
     })
     .map_err(fail)

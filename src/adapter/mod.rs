@@ -370,6 +370,7 @@ pub(crate) fn host_session_start(
     Ok(Some(notice))
 }
 const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
+const CLAUDE_CODE_TAKES: usize = 10_000;
 const STANDING_ROOM: usize = 9_500;
 const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
 
@@ -450,8 +451,10 @@ pub(crate) fn host_user_prompt_submit(
     let now_ms = crate::study_day::now_ms();
     let context = host_context(host);
     let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
+    let before = notice.as_deref().unwrap_or_default().encode_utf16().count() + 2;
+    let room = CLAUDE_CODE_TAKES.saturating_sub(before);
     let carried = goes_on
-        .then(|| crate::record::carried(&workspace, &context, now_ms))
+        .then(|| crate::record::carried(&workspace, &context, now_ms, room))
         .flatten();
     let facts = if crate::sittings::facts_before_reply() {
         crate::record::opening_facts(
