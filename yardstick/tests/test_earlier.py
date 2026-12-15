@@ -57,6 +57,19 @@ class Put(unittest.TestCase):
                 db.execute("UPDATE turns SET day = 'x'")
 
 
+    def test_a_course_map_whose_meta_table_is_one_row_is_moved_too(self):
+        folder = Path(tempfile.mkdtemp())
+        source, to = folder / "map.sqlite", folder / "study" / ".magnesium" / "map.sqlite"
+        with closing(sqlite3.connect(source)) as db, db:
+            db.executescript("CREATE TABLE meta(version INTEGER, revision INTEGER); INSERT INTO meta VALUES(3, 8);"
+                             "CREATE TABLE blocks(title TEXT, at_ms INTEGER);")
+            db.execute("INSERT INTO blocks VALUES('Before 2026-03-09', ?)", (ms(AT),))
+        earlier.put(source, to, AT, NOW)
+        with closing(sqlite3.connect(to)) as db:
+            self.assertEqual(db.execute("SELECT title, at_ms FROM blocks").fetchone(), ("Before 2026-03-14", ms(NOW)))
+            self.assertEqual(db.execute("SELECT version, revision FROM meta").fetchone(), (3, 8))
+
+
 class FakeChannel:
     said = '{"ok":true}'
 
