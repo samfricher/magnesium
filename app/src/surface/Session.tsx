@@ -1814,7 +1814,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       first={index === shownFrom}
                       last={at === drawn.length - 1}
                       open={index === openAt}
-                      linksOpen={linksBeside || openAt < 0}
+                      linksOpen={linksBeside || task === null}
                       opensNow={isPaper}
                       writing={live && session.live!.status !== "idle"}
                       divider={at > 0 && (turn.said === "opening" || opening(turn.learner) !== null)}
