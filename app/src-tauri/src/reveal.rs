@@ -14,6 +14,7 @@ pub fn hold(app: &tauri::App) {
         see_through(&window, true);
         crate::occlusion::detect(&window, false);
         crate::pacing::full_rate(&window);
+        crate::visual::close_message_channel(&window);
         let _ = window.show();
         let _ = window.set_focus();
         if crate::still::cover(app.handle(), &window) {

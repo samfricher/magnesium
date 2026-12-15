@@ -11,6 +11,7 @@ import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
+import { isVisual, sourceAt, visualNews } from "../visual/known";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
@@ -595,6 +596,8 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const say = async (text: string, said?: Said, question?: string, held?: Held, signals?: Signals): Promise<boolean> => {
     const { session, props } = now.current;
+    const picture = signals ? visualNews(box.current) : null;
+    if (picture) signals = { ...signals, picture };
     if (!held) withdrawHomeAnswer();
     setOtherCheck(null);
     const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
@@ -1423,7 +1426,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   }, [phase, ownBusy, settling, peekedTask, taskText_]);
   const peeked = task !== null && peekedTask === task.text;
   const linksBeside = linksOpenBeside(session, peeked);
-  const checkHoldsDoc = sourceOf(task, peeked) === "closed" && phase === "lesson" && docs.shown !== null && !isPaper(docs.shown);
+  const checkHoldsDoc = sourceOf(task, peeked) === "closed" && phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
   const checkHolds = useRef(checkHoldsDoc);
   checkHolds.current = checkHoldsDoc;
   const checkCovers = checkHoldsDoc && props.panel;
@@ -1436,6 +1439,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
 
   const onSource = useCallback(
     (source: SourceRef) => {
+      if (isVisual(source.path)) {
+        const others = docsNow.current.open.filter((doc) => !isVisual(doc.path));
+        setDocs(withOpened({ ...docsNow.current, open: others }, source.path, null));
+        return now.current.props.onShowPanel();
+      }
       void api.source(source.path, folder).then(
         () => {
           setDocs(withOpened(docsNow.current, source.path, source.page));

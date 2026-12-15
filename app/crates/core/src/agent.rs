@@ -126,9 +126,12 @@ pub struct Signals {
     pub dispute: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
 }
 
 const EXPR_LIMIT: usize = 400;
+const PICTURE_LIMIT: usize = 4000;
 
 pub const WINDOW_SAYS: &str = "(Study window)";
 
@@ -141,6 +144,16 @@ impl Signals {
         {
             return Err(AgentError(
                 "That expression cannot go with the answer: it is not one short line.".into(),
+            ));
+        }
+        if let Some(picture) = &self.picture
+            && (picture.trim().is_empty()
+                || picture.len() > PICTURE_LIMIT
+                || picture.contains(char::is_control))
+        {
+            return Err(AgentError(
+                "What the picture showed cannot go with the message: it is not one short line."
+                    .into(),
             ));
         }
         match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
@@ -182,6 +195,10 @@ impl Signals {
         if let Some(expr) = &self.expr {
             sent.push_str("\nExpression: ");
             sent.push_str(expr.trim());
+        }
+        if let Some(picture) = &self.picture {
+            sent.push_str("\nPicture: ");
+            sent.push_str(picture.trim());
         }
         sent
     }

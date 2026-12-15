@@ -18,6 +18,10 @@ export function selectedWords(range: Range): string {
       return;
     }
     if (!(node instanceof Element)) return;
+    if (node.classList.contains("visual")) {
+      out.push(` ${node.querySelector(".vis-title")?.textContent ?? ""} `);
+      return;
+    }
     const tex = node.classList.contains("formula") ? node.getAttribute("data-tex") : null;
     if (tex) {
       out.push(node.closest(".formula-display") ? ` $$${tex}$$ ` : `$${tex}$`);

@@ -291,6 +291,7 @@ function formatHtml(block: FormatBlock): string {
       .join("");
     return `<div class="fmt fmt-compare" data-format="compare">${intro ? renderPart(intro) : ""}<div class="fmt-cases">${sides}</div></div>`;
   }
+  if (block.kind === "visual") return `<div class="visual" data-${block.closed ? "source" : "partial"}="${escape(block.body)}"></div>`;
   return `<div class="fmt fmt-predict" data-format="predict"><p class="fmt-head">Predict first</p>${renderPart(block.body)}</div>`;
 }
 

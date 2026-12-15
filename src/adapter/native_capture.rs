@@ -239,7 +239,7 @@ fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
             .filter(|expression| !expression.is_empty())
         {
             said.expression = Some(expression.to_owned());
-        } else {
+        } else if !line.starts_with("Picture: ") {
             return None;
         }
     }

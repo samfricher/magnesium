@@ -1,12 +1,14 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { core } from "../bridge";
 import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, type Docs, type OpenDoc } from "../docs";
 import { sourceRef } from "../sources";
+import { isVisual, sourceAt } from "../visual/known";
 import { materialKind, materialTitle } from "../words";
 import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
 
+const Visual = lazy(() => import("../visual/Visual"));
 
 type Props = {
   plan: ReactNode | null;
@@ -122,7 +124,8 @@ export const SidePanel = memo(function SidePanel(props: Props) {
       props.onNote(String(problem));
     }
   };
-  const isPdf = shown !== null && kind.pages !== null;
+  const picture = shown !== null && isVisual(shown.path) ? sourceAt(shown.path) : null;
+  const isPdf = shown !== null && kind.pages !== null && picture === null;
   const covered = shown !== null && props.onPeek !== undefined;
   const docBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -193,7 +196,7 @@ export const SidePanel = memo(function SidePanel(props: Props) {
           </button>
         </div>
         <div className="side-tools">
-          {shown && !kind.refused && !covered && (
+          {shown && !kind.refused && !covered && picture === null && (
             <button type="button" className="bar-act" title="Share the document: AirDrop, Mail and the rest" data-drive="share-document" onClick={(event) => void share(shown.path, event.currentTarget)}>
               Share…
             </button>
@@ -228,7 +231,15 @@ export const SidePanel = memo(function SidePanel(props: Props) {
       <div className="side-body">
         {shown ? (
           <div className="side-doc" ref={docBox}>
+            {picture !== null ? (
+              <div className="side-visual" data-role="side-visual">
+                <Suspense fallback={null}>
+                  <Visual key={shown.path} source={picture} tall />
+                </Suspense>
+              </div>
+            ) : (
             <DocView key={shown.path} ref={view} doc={shown} folder={props.folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={props.onNote} onKind={onKind} />
+            )}
           </div>
         ) : (
           props.plan
