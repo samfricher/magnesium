@@ -369,10 +369,8 @@ pub(crate) fn after_turn(
             out["skipped"] = json!(text);
         }
     }
-    let between_tasks =
-        request.reply.is_some() && super::facts::open_task(conn, &committed.thread).is_none();
     if request.plan.is_none()
-        && (request.end_sitting || between_tasks)
+        && (request.end_sitting || super::facts::open_task(conn, &committed.thread).is_none())
         && let Some((brief, why)) = overrun(conn, slug, &facts, now_ms)
     {
         let note = if crate::mcp::catalog::window_surface() {

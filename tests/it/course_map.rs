@@ -466,8 +466,7 @@ fn the_planning_guidance_lists_every_form_before_a_task_and_never_cuts_one_as_th
     }
 }
 
-#[test]
-fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
+fn a_block_past_twice_its_minutes_with_a_task_open() -> TestEnvironment {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     estimators(&e, 10, &["task.d1", "task.d2", "task.d3", "task.d4"]);
@@ -508,7 +507,12 @@ fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
             .unwrap();
         }
     }
+    e
+}
 
+#[test]
+fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
+    let e = a_block_past_twice_its_minutes_with_a_task_open();
     say(&e, "p2", "I am still stuck on the variance");
     let stuck = turn(
         &e,
@@ -569,6 +573,20 @@ fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
     assert!(
         replanned.get("planning").is_none(),
         "a schedule written again starts its blocks' minutes again: {replanned}"
+    );
+}
+
+#[test]
+fn a_block_at_twice_its_minutes_is_planned_again_when_the_sitting_ends_with_a_task_open() {
+    let e = a_block_past_twice_its_minutes_with_a_task_open();
+    say(&e, "p2", "I have to stop here");
+    let ended = turn(&e, json!({"message": "talk", "end_sitting": true}));
+    assert_eq!(ended["planning"]["target"], "m", "{ended}");
+    let brief = ended["planning"]["brief"].as_str().unwrap();
+    assert!(
+        brief.contains("What changed since the plan was last written:")
+            && brief.contains("block 1 25 of 10"),
+        "{brief}"
     );
 }
 
