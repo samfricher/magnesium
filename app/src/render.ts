@@ -199,6 +199,9 @@ function inPieces(drawn: string): string {
   return Array.from(math.children, (piece) => `<math>${piece.outerHTML}</math>`).join("");
 }
 
+const TEX_AT_MOST = 20_000;
+const SIZE_AT_MOST: [number, number] = [60, 600];
+
 function renderMath({ tex: source, display }: Math): string {
   const tex = uprightWords(source);
   const key = (display ? "D" : "I") + tex;
@@ -206,7 +209,8 @@ function renderMath({ tex: source, display }: Math): string {
   if (html === undefined) {
     let formula: string;
     try {
-      const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false }));
+      if (tex.length > TEX_AT_MOST) throw new Error("too long");
+      const drawn = closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false, maxSize: SIZE_AT_MOST }));
       formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn.replace(/^<math><mrow><mo>/, '<math><mrow><mo lspace="0em">'))}</span>`;
     } catch {
       formula = `<span class="formula">${escape(source)}</span>`;

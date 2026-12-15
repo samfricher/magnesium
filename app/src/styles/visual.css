@@ -156,7 +156,7 @@
 .vis-head svg { fill: var(--ink); }
 .vis-head .vis-words { white-space: nowrap; }
 
-.vis-code pre { margin: 0; padding: 0; overflow-x: auto; background: none; font: 400 0.824rem/1.6 var(--mono); }
+.vis-code pre { margin: 0; padding: 0; max-height: 40rem; overflow: auto; background: none; font: 400 0.824rem/1.6 var(--mono); }
 .prose .vis-code pre { margin: 0; padding: 0; background: none; border-radius: 0; font: 400 0.824rem/1.6 var(--mono); }
 .vis-line { display: block; padding: 0 0.5rem; border-radius: 3px; white-space: pre; width: max-content; min-width: 100%; }
 .vis-line:empty::after { content: " "; }
@@ -165,7 +165,7 @@
 .vis-line.here { background: color-mix(in srgb, var(--ink) 12%, transparent); }
 .vis-line mark { padding: 1px 2px; margin: 0 -2px; border-radius: 3px; background: color-mix(in srgb, var(--ink) 20%, transparent); color: inherit; }
 
-.vis-table { overflow-x: auto; }
+.vis-table { max-height: 40rem; overflow: auto; }
 .vis .vis-table table { border-collapse: collapse; font: 400 0.882rem/1.45 var(--read); font-variant-numeric: tabular-nums lining-nums; }
 .vis .vis-table th,
 .vis .vis-table td { padding: 0.2rem 0.9rem 0.2rem 0.4rem; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: baseline; }
@@ -183,7 +183,7 @@
 
 .vis-box { display: flex; flex-direction: column; gap: 0.6rem; padding-top: 0.4rem; border-top: 1px solid var(--faint); }
 .vis-box > .vis-caption { margin: 0; }
-.vis-markup { min-width: 0; overflow-x: auto; }
+.vis-markup { position: relative; contain: layout paint; min-width: 0; max-height: 40rem; overflow: auto; }
 .vis-markup svg { display: block; max-width: 100%; height: auto; max-height: 28rem; margin-inline: auto; fill: currentColor; }
 .vis-markup svg text { font-family: var(--read); }
 
