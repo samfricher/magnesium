@@ -729,10 +729,31 @@ pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String>
     prepare(conn)
 }
 
+const LOG_MODE_WAIT: Duration = Duration::from_secs(5);
+
+fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
+    let until = std::time::Instant::now() + LOG_MODE_WAIT;
+    loop {
+        match conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(())) {
+            Err(error)
+                if std::time::Instant::now() < until
+                    && matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) =>
+            {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn tune(conn: &Connection) -> Result<(), String> {
     conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
-    conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
-        .map_err(fail)?;
+    keep_a_write_ahead_log(conn).map_err(fail)?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )

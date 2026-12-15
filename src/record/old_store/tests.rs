@@ -350,6 +350,27 @@ fn a_store_another_program_is_writing_waits_and_the_lesson_goes_on() {
 }
 
 #[test]
+fn an_opener_waits_while_another_program_is_first_to_make_the_record() {
+    let (root, workspace) = folder("record-being-made");
+    let path = store::path(&workspace);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    let first = Connection::open(&path).unwrap();
+    first
+        .execute_batch("BEGIN IMMEDIATE; CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT, WITHOUT ROWID;")
+        .unwrap();
+    let opened = std::thread::scope(|scope| {
+        let waits = scope.spawn(|| store::open(&workspace).map(drop));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        first.execute_batch("ROLLBACK").unwrap();
+        waits.join().unwrap()
+    });
+    assert_eq!(opened, Ok(()));
+    drop(first);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn many_opens_at_once_import_one_time_and_all_see_the_result() {
     let (root, workspace) = folder("old-store-at-once");
     let path = seed(&workspace, 5, 400);
