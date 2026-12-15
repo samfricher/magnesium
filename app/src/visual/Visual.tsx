@@ -287,7 +287,7 @@ function OneControl({ control, value, onChange }: { control: Control; value: num
   }
   if (control.kind === "choice")
     return (
-      <div className="vis-control choice" role="radiogroup" aria-label={control.label ?? control.key}>
+      <div className="vis-control pick" role="radiogroup" aria-label={control.label ?? control.key}>
         {control.label && <Words className="vis-name" text={control.label} />}
         <span className="vis-choices">
           {control.options.map((option) => (
@@ -300,7 +300,7 @@ function OneControl({ control, value, onChange }: { control: Control; value: num
     );
   if (control.kind === "switch")
     return (
-      <div className="vis-control choice">
+      <div className="vis-control pick">
         <button type="button" role="switch" aria-checked={value === true} className="vis-switch" data-drive={`visual-${control.key}`} onClick={() => onChange(value !== true)}>
           <i aria-hidden="true" />
           <Words text={control.label ?? control.key} />
@@ -308,7 +308,7 @@ function OneControl({ control, value, onChange }: { control: Control; value: num
       </div>
     );
   return (
-    <div className="vis-control choice">
+    <div className="vis-control pick">
       <button type="button" className="vis-step" data-drive={`visual-${control.key}`} onClick={() => onChange(Number(value) + 1)}>
         {control.label}
       </button>

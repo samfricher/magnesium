@@ -36,7 +36,8 @@ assert.ok(known.length > 100);
 for (const { name, args, what, at, value } of known) near(dist[name](...args)[what](at), value, `dist.${name}(${args}).${what}(${at})`);
 assert.ok(Number.isNaN(dist.normal(0, 1).inv(1.2)));
 assert.throws(() => dist.normal(undefined, "a"));
-assert.deepEqual([0, 12, -3.14159, 0.000012, 1234567.8, 0.05, 12345.6].map((x) => fmt(x)), ["0", "12", "−3.14", "1.20×10⁻⁵", "1.23×10⁶", "0.05", "12346"]);
+assert.deepEqual([0, 12, -3.14159, 0.000012, 1234567.8, 0.05, 12345.6, 106.168, -53.2897, 104.5, 23.999].map((x) => fmt(x)), ["0", "12", "−3.14", "1.20×10⁻⁵", "1.23×10⁶", "0.05", "12346", "106.17", "−53.29", "104.5", "24"]);
+assert.equal(fmt(106.168, 4), "106.2");
 
 const power = open(`visual({ title: "Power", predict: "Which way?", controls: { n: [1, 60, 9], mu: ["$\\mu_1$", 0, 2, 1, 0.1], tail: ["upper", "lower"], shade: true, again: "Draw again" },
   draw: ({ n, mu, tail, shade, again }) => [plot({ x: [-3, 4], xlabel: "$\\bar x$" }, curve(dist.normal(0, 1 / Math.sqrt(n)).pdf, "$H_0$"), shade && area(dist.normal(mu, 1).pdf, 1, 9)), \`$n = \${n}$ \${tail} \${again} \${Math.random()}\`] })`);
