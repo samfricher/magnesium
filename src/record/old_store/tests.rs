@@ -1,11 +1,15 @@
+use std::cell::RefCell;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
-use rusqlite::Connection;
 use rusqlite::types::Value;
+use rusqlite::{Connection, OpenFlags};
 
 use super::super::log_tests::folder;
 use super::super::{log, old_store, store};
-use super::{Trouble, keep, read};
+use super::{IN_USE, Old, TRIAL, beside, read};
 use crate::message::{HostContext, MESSAGE, NewMessage, Origin, Speaker};
 use crate::workspace::Workspace;
 
@@ -99,6 +103,137 @@ fn seed(workspace: &Workspace, version: i64, messages: usize) -> PathBuf {
     path
 }
 
+thread_local! {
+    static THEN: RefCell<Option<(&'static str, Box<dyn FnOnce()>)>> = const { RefCell::new(None) };
+}
+const STOP_AT: &str = "MAGNESIUM_TEST_STOP_AT";
+const MOVE_IN: &str = "MAGNESIUM_TEST_MOVE_IN";
+const RUN_SQL_ON: &str = "MAGNESIUM_TEST_RUN_SQL_ON";
+const SAYS: &str = "another program says: ";
+
+pub(super) fn reached(step: &str) {
+    let due = THEN.with(|then| then.borrow_mut().take_if(|(wanted, _)| *wanted == step));
+    if let Some((_, act)) = due {
+        act();
+    }
+    if std::env::var(STOP_AT).is_ok_and(|wanted| wanted == step) {
+        println!("{SAYS}reached {step}");
+        loop {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+}
+
+#[test]
+fn as_another_program_move_the_store_in_the_folder_it_is_given() {
+    let Ok(folder) = std::env::var(MOVE_IN) else {
+        return;
+    };
+    let workspace = Workspace::discover(Path::new(&folder)).unwrap().unwrap();
+    let (_, waiting) = store::open_and_say(&workspace).unwrap();
+    println!("{SAYS}{}", waiting.unwrap_or_else(|| "moved".into()));
+}
+
+#[test]
+fn as_an_older_program_run_the_sql_it_is_given() {
+    let Ok(path) = std::env::var(RUN_SQL_ON) else {
+        return;
+    };
+    let conn = Connection::open(path).unwrap();
+    conn.busy_timeout(Duration::from_millis(50)).unwrap();
+    println!("{SAYS}ready");
+    for sql in std::io::stdin().lines() {
+        match conn.execute_batch(&sql.unwrap()) {
+            Ok(()) => println!("{SAYS}done"),
+            Err(error) => println!("{SAYS}{error}"),
+        }
+    }
+}
+
+struct Program {
+    child: Child,
+    said: BufReader<ChildStdout>,
+    stdin: Option<ChildStdin>,
+}
+
+impl Program {
+    fn start(test: &str, variables: &[(&str, &std::ffi::OsStr)]) -> Self {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                &format!("record::old_store::tests::{test}"),
+                "--nocapture",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        for (name, value) in variables {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().unwrap();
+        Self {
+            said: BufReader::new(child.stdout.take().unwrap()),
+            stdin: child.stdin.take(),
+            child,
+        }
+    }
+
+    fn older(path: &Path) -> Self {
+        let mut program = Self::start(
+            "as_an_older_program_run_the_sql_it_is_given",
+            &[(RUN_SQL_ON, path.as_os_str())],
+        );
+        assert_eq!(program.next(), "ready");
+        program
+    }
+
+    fn moving(workspace: &Workspace, stop_at: &str) -> Self {
+        let mut program = Self::start(
+            "as_another_program_move_the_store_in_the_folder_it_is_given",
+            &[
+                (MOVE_IN, workspace.root().as_os_str()),
+                (STOP_AT, stop_at.as_ref()),
+            ],
+        );
+        assert_eq!(program.next(), format!("reached {stop_at}"));
+        program
+    }
+
+    fn next(&mut self) -> String {
+        loop {
+            let mut line = String::new();
+            assert!(self.said.read_line(&mut line).unwrap() > 0, "it ended");
+            if let Some((_, said)) = line.split_once(SAYS) {
+                return said.trim().to_owned();
+            }
+        }
+    }
+
+    fn run(&mut self, sql: &str) -> String {
+        writeln!(self.stdin.as_mut().unwrap(), "{}", sql.replace('\n', " ")).unwrap();
+        self.next()
+    }
+
+    fn kill(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+
+    fn quit(mut self) {
+        drop(self.stdin.take());
+        self.child.wait().unwrap();
+    }
+}
+
+fn insert(event: &str, captured_ms: i64) -> String {
+    format!(
+        "INSERT INTO learning_events(event_id, session_id, host_kind, host_thread_id, external_event_key, speaker,
+                                     kind, origin, text, metadata_json, captured_at_ms, processing)
+         VALUES('{event}', 's-1', 'claude', 'conv', 'native:{event}', 'learner', 'message', 'host_observed',
+                'said as {event}', '{{}}', {captured_ms}, 'pending')"
+    )
+}
+
 fn table(conn: &Connection, sql: &str) -> Vec<Vec<Value>> {
     let mut statement = conn.prepare(sql).unwrap();
     let width = statement.column_count();
@@ -167,9 +302,37 @@ fn say(workspace: &Workspace, key: &str, at_ms: i64) -> Result<String, String> {
     )
 }
 
+fn beside_it(path: &Path) -> Vec<PathBuf> {
+    ["-wal", "-shm", "-journal"]
+        .into_iter()
+        .map(|suffix| beside(path, suffix))
+        .filter(|path| path.exists())
+        .collect()
+}
+
+fn on_its_own(kept: &Path) -> Connection {
+    let alone = kept
+        .ancestors()
+        .nth(3)
+        .unwrap()
+        .join(crate::ids::new_id("alone").unwrap());
+    std::fs::copy(kept, &alone).unwrap();
+    let conn = Connection::open_with_flags(&alone, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let whole: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(whole, "ok");
+    assert!(beside_it(&alone).is_empty());
+    conn
+}
+
 fn brought_in_whole(workspace: &Workspace, before: &[Vec<Value>]) -> Connection {
-    let conn = store::open(workspace).unwrap();
-    assert!(!old_store::path(workspace).exists());
+    let (conn, waiting) = store::open_and_say(workspace).unwrap();
+    assert_eq!(waiting, None);
+    let path = old_store::path(workspace);
+    assert!(!path.exists());
+    assert!(beside_it(&path).is_empty());
+    assert!(!workspace.control().join(TRIAL).exists());
     let receipts = receipts(&conn);
     assert_eq!(receipts.len(), 1, "{receipts:?}");
     assert_eq!(receipts[0].0, "whole");
@@ -178,8 +341,34 @@ fn brought_in_whole(workspace: &Workspace, before: &[Vec<Value>]) -> Connection 
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].ends_with(&receipts[0].3));
     assert_eq!(kept_messages(&conn), before);
-    assert_eq!(old_messages(&Connection::open(&kept[0]).unwrap()), before);
+    let alone = on_its_own(&kept[0]);
+    assert_eq!(old_messages(&alone), before);
+    let digest: String = conn
+        .query_row("SELECT digest FROM earlier_stores", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(read(&held(alone)).unwrap().digest(), digest);
     conn
+}
+
+fn held(conn: Connection) -> Old {
+    Old {
+        conn: Some(conn),
+        broken: None,
+    }
+}
+
+fn nothing_changed(workspace: &Workspace, before: &[Vec<Value>]) {
+    let conn = Connection::open(store::path(workspace)).unwrap();
+    for table in ["messages", "earlier_stores", "earlier_lessons", "threads"] {
+        let rows: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    let path = old_store::path(workspace);
+    assert_eq!(old_messages(&Connection::open(&path).unwrap()), before);
+    assert!(backups(workspace).is_empty());
+    assert!(!workspace.control().join(TRIAL).exists());
 }
 
 #[test]
@@ -268,31 +457,257 @@ fn messages_kept_by_a_newer_build_first_keep_their_place_after_the_older_ones() 
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn an_import_stopped_after_the_copy_or_in_the_middle_of_the_move_ends_the_same() {
-    for (step, moved) in [("copied", false), ("moving", true)] {
-        let (root, workspace) = folder("old-store-stopped");
-        let path = seed(&workspace, 5, 60);
-        let before = old_messages(&Connection::open(&path).unwrap());
-        let blocked = workspace.control().join("backups");
-        std::fs::write(&blocked, b"in the way").unwrap();
-        let (conn, waiting) = store::open_and_say(&workspace).unwrap();
-        assert!(waiting.is_some(), "{step}");
-        assert!(path.exists());
-        assert_eq!(kept_messages(&conn), before, "the copy is already there");
-        let kept_as = receipts(&conn)[0].3.clone();
-        drop(conn);
-        std::fs::remove_file(&blocked).unwrap();
-        if moved {
-            std::fs::create_dir(&blocked).unwrap();
-            std::fs::write(blocked.join(format!("{kept_as}-wal")), b"").unwrap();
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shape {
+    Plain,
+    Logged,
+    LogNotFoldedIn,
+    StoppedMidWrite,
+}
+
+const SHAPES: [Shape; 4] = [
+    Shape::Plain,
+    Shape::Logged,
+    Shape::LogNotFoldedIn,
+    Shape::StoppedMidWrite,
+];
+
+fn shaped(workspace: &Workspace, shape: Shape, messages: usize) -> (PathBuf, Vec<Vec<Value>>) {
+    let path = seed(workspace, 5, messages);
+    let log_mode = || {
+        Connection::open(&path)
+            .unwrap()
+            .query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+            .unwrap()
+    };
+    match shape {
+        Shape::Plain => {}
+        Shape::Logged => {
+            log_mode();
+            assert!(beside_it(&path).is_empty());
         }
-        let conn = store::open(&workspace).unwrap();
-        assert_eq!(kept_messages(&conn), before);
-        assert_eq!(receipts(&conn).len(), 1);
-        assert!(!path.exists());
-        assert!(blocked.join(&kept_as).is_file());
+        Shape::LogNotFoldedIn => {
+            log_mode();
+            let mut older = Program::older(&path);
+            assert_eq!(older.run("PRAGMA wal_autocheckpoint=0"), "done");
+            for n in 0..40 {
+                assert_eq!(older.run(&insert(&format!("w-{n}"), 5_000 + n)), "done");
+            }
+            older.kill();
+            assert!(std::fs::metadata(beside(&path, "-wal")).unwrap().len() > 0);
+            let main = std::fs::read(&path).unwrap();
+            assert!(
+                !main.windows(12).any(|found| found == b"said as w-39"),
+                "the newest message is in the log alone"
+            );
+        }
+        Shape::StoppedMidWrite => {
+            let mut older = Program::older(&path);
+            assert_eq!(older.run("PRAGMA cache_size=1; BEGIN IMMEDIATE"), "done");
+            for n in 0..60 {
+                assert_eq!(older.run(&insert(&format!("never-{n}"), 5_000 + n)), "done");
+            }
+            older.kill();
+            assert!(std::fs::metadata(beside(&path, "-journal")).unwrap().len() > 0);
+        }
+    }
+    let copy = workspace.root().join("as-it-was.sqlite");
+    for suffix in ["", "-wal", "-journal"] {
+        let _ = std::fs::copy(beside(&path, suffix), beside(&copy, suffix));
+    }
+    let before = old_messages(&Connection::open(&copy).unwrap());
+    assert_eq!(
+        before.len(),
+        messages
+            + if shape == Shape::LogNotFoldedIn {
+                40
+            } else {
+                0
+            }
+    );
+    (path, before)
+}
+
+#[test]
+fn a_move_killed_at_any_step_ends_with_every_message_kept_once_and_the_file_whole() {
+    for shape in SHAPES {
+        for step in ["held", "read", "copied", "committed", "beside", "moved"] {
+            let told = format!("{shape:?} stopped at {step}");
+            let (root, workspace) = folder("old-store-killed");
+            drop(store::open(&workspace).unwrap());
+            let (path, before) = shaped(&workspace, shape, 60);
+            let moving = Program::moving(&workspace, step);
+            if step != "moved" {
+                let mut older = Program::older(&path);
+                let refused = older.run(&insert("too-late", 9_000));
+                assert!(refused.contains("locked"), "{told}: {refused}");
+                older.quit();
+                assert!(beside_it(&path).is_empty(), "{told}");
+            }
+            moving.kill();
+            match step {
+                "held" | "read" | "copied" => nothing_changed(&workspace, &before),
+                "committed" | "beside" => {
+                    assert_eq!(
+                        old_messages(&Connection::open(&path).unwrap()),
+                        before,
+                        "{told}"
+                    );
+                    assert!(backups(&workspace).is_empty(), "{told}");
+                }
+                _ => {
+                    assert!(!path.exists(), "{told}");
+                    assert_eq!(old_messages(&on_its_own(&backups(&workspace)[0])), before);
+                }
+            }
+            drop(brought_in_whole(&workspace, &before));
+            drop(brought_in_whole(&workspace, &before));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_move_stopped_after_its_copy_takes_what_an_older_program_wrote_before_the_next_try() {
+    let (root, workspace) = folder("old-store-written-between");
+    let (path, before) = shaped(&workspace, Shape::LogNotFoldedIn, 20);
+    Program::moving(&workspace, "committed").kill();
+    let mut older = Program::older(&path);
+    assert_eq!(older.run(&insert("between", 9_000)), "done");
+    older.quit();
+    let conn = store::open(&workspace).unwrap();
+    let kept = kept_messages(&conn);
+    assert_eq!(kept.len(), before.len() + 1);
+    let found = receipts(&conn);
+    assert_eq!(found.last().unwrap().1, before.len() as i64 + 1);
+    assert!(!path.exists());
+    let files = backups(&workspace);
+    assert_eq!(files.len(), 1);
+    assert!(files[0].ends_with(&found.last().unwrap().3));
+    assert_eq!(old_messages(&on_its_own(&files[0])).len(), before.len() + 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_file_an_older_program_has_open_is_left_until_it_quits_and_nothing_it_writes_is_lost() {
+    for (shape, holds, then) in [
+        (
+            Shape::LogNotFoldedIn,
+            "SELECT count(*) FROM learning_events",
+            "",
+        ),
+        (
+            Shape::LogNotFoldedIn,
+            "BEGIN; SELECT count(*) FROM learning_events",
+            "COMMIT",
+        ),
+        (Shape::LogNotFoldedIn, "BEGIN IMMEDIATE", "COMMIT"),
+        (
+            Shape::Plain,
+            "BEGIN; SELECT count(*) FROM learning_events",
+            "COMMIT",
+        ),
+        (Shape::Plain, "BEGIN IMMEDIATE", "COMMIT"),
+    ] {
+        let told = format!("{shape:?}, {holds}");
+        let (root, workspace) = folder("old-store-open-elsewhere");
+        let (path, before) = shaped(&workspace, shape, 20);
+        let mut older = Program::older(&path);
+        assert_eq!(older.run(holds), "done", "{told}");
+        if holds.starts_with("BEGIN;") && shape == Shape::LogNotFoldedIn {
+            let mut another = Program::older(&path);
+            assert_eq!(another.run(&insert("while-read", 8_000)), "done", "{told}");
+            another.quit();
+        }
+        let asked = Instant::now();
+        let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+        assert_eq!(waiting.as_deref(), Some(IN_USE), "{told}");
+        assert!(asked.elapsed() < Duration::from_secs(2), "{told}");
+        assert!(kept_messages(&conn).is_empty(), "{told}");
         drop(conn);
+        assert!(path.exists(), "{told}");
+        assert!(backups(&workspace).is_empty(), "{told}");
+        assert_eq!(older.run(then), "done", "{told}");
+        assert_eq!(older.run(&insert("last-words", 9_000)), "done", "{told}");
+        older.quit();
+        let whole = old_messages(&Connection::open(&path).unwrap());
+        assert!(whole.len() > before.len(), "{told}");
+        assert_eq!(whole.last().unwrap()[0], Value::Text("last-words".into()));
+        drop(brought_in_whole(&workspace, &whole));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_program_that_kept_the_moved_file_open_can_write_nothing_more_to_it() {
+    let (root, workspace) = folder("old-store-idle");
+    let (path, before) = shaped(&workspace, Shape::Plain, 20);
+    let mut older = Program::older(&path);
+    assert_eq!(older.run("SELECT count(*) FROM learning_events"), "done");
+    drop(brought_in_whole(&workspace, &before));
+    for sql in [&insert("too-late", 9_000), "PRAGMA journal_mode=WAL"] {
+        let refused = older.run(sql);
+        assert!(refused.contains("readonly"), "{refused}");
+    }
+    older.quit();
+    drop(brought_in_whole(&workspace, &before));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_put_in_the_olds_place_while_it_was_being_opened_is_read_itself() {
+    let (root, workspace) = folder("old-store-swapped");
+    let path = seed(&workspace, 5, 12);
+    let away = workspace.root().join("away.sqlite");
+    std::fs::rename(&path, &away).unwrap();
+    seed(&workspace, 5, 3);
+    let newer = workspace.root().join("newer.sqlite");
+    std::fs::rename(&path, &newer).unwrap();
+    std::fs::rename(&away, &path).unwrap();
+    let before = old_messages(&Connection::open(&newer).unwrap());
+    THEN.with(|then| {
+        let (path, away, newer) = (path.clone(), away.clone(), newer.clone());
+        *then.borrow_mut() = Some((
+            "opened",
+            Box::new(move || {
+                std::fs::rename(&path, &away).unwrap();
+                std::fs::rename(&newer, &path).unwrap();
+            }),
+        ));
+    });
+    drop(brought_in_whole(&workspace, &before));
+    assert_eq!(old_messages(&Connection::open(&away).unwrap()).len(), 12);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backups_folder_that_is_linked_or_in_the_way_leaves_everything_as_it_was() {
+    for linked in [true, false] {
+        let (root, workspace) = folder("old-store-no-room");
+        let (_, before) = shaped(&workspace, Shape::LogNotFoldedIn, 12);
+        let backups = workspace.control().join("backups");
+        let outside = workspace.root().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        if linked {
+            std::os::unix::fs::symlink(&outside, &backups).unwrap();
+        } else {
+            std::fs::write(&backups, b"in the way").unwrap();
+        }
+        let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+        drop(conn);
+        assert!(
+            waiting
+                .as_deref()
+                .is_some_and(|why| why.contains("cannot take it")),
+            "{waiting:?}"
+        );
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        std::fs::remove_file(&backups).unwrap();
+        nothing_changed(&workspace, &before);
+        drop(brought_in_whole(&workspace, &before));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -331,10 +746,7 @@ fn a_store_another_program_is_writing_waits_and_the_lesson_goes_on() {
     let writing = Connection::open(&path).unwrap();
     writing.execute_batch("BEGIN IMMEDIATE").unwrap();
     let (conn, waiting) = store::open_and_say(&workspace).unwrap();
-    assert!(
-        waiting.as_deref().is_some_and(|why| why.contains("locked")),
-        "{waiting:?}"
-    );
+    assert_eq!(waiting.as_deref(), Some(IN_USE));
     drop(conn);
     let event = say(&workspace, "meanwhile", 9_000_000).unwrap();
     assert!(path.exists());
@@ -395,24 +807,6 @@ fn many_opens_at_once_import_one_time_and_all_see_the_result() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn an_opener_that_read_the_file_before_another_moved_it_writes_nothing() {
-    for messages in [0, 12] {
-        let (root, workspace) = folder("old-store-late");
-        let path = seed(&workspace, 5, messages);
-        let before = old_messages(&Connection::open(&path).unwrap());
-        let late = Connection::open(&path).unwrap();
-        let source = read(&workspace, Some(&late)).unwrap();
-        drop(brought_in_whole(&workspace, &before));
-        let mut conn = store::open(&workspace).unwrap();
-        let written = keep(&mut conn, &workspace, &source, 9);
-        assert!(matches!(written, Err(Trouble::Waiting(_))), "{written:?}");
-        drop((late, conn));
-        drop(brought_in_whole(&workspace, &before));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
 fn break_the_middle(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let pages = bytes.len() / 4096;
@@ -441,6 +835,80 @@ fn a_damaged_store_gives_every_message_that_can_still_be_read_and_never_blocks_a
     assert_eq!(std::fs::read(&backups(&workspace)[0]).unwrap(), broken);
     drop(conn);
     say(&workspace, "after", 9_000_000).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_damaged_file_and_its_log_are_kept_together_wherever_the_move_was_stopped() {
+    let log = [9u8; 5_000];
+    for main in [vec![7u8; 9_000], Vec::new()] {
+        for step in ["read", "committed", "beside", "moved", "never"] {
+            let told = format!("{} bytes, {step}", main.len());
+            let (root, workspace) = folder("old-store-damaged-log");
+            let path = old_store::path(&workspace);
+            std::fs::write(&path, &main).unwrap();
+            std::fs::write(beside(&path, "-wal"), log).unwrap();
+            if step != "never" {
+                Program::moving(&workspace, step).kill();
+            }
+            let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+            assert_eq!(waiting, None, "{told}");
+            let found = receipts(&conn);
+            assert_eq!(found.len(), 1, "{told}");
+            assert_eq!(found[0].0, "nothing", "{told}");
+            let kept = workspace.control().join("backups").join(&found[0].3);
+            assert_eq!(
+                backups(&workspace),
+                [kept.clone(), beside(&kept, "-wal")],
+                "{told}"
+            );
+            assert_eq!(std::fs::read(&kept).unwrap(), main, "{told}");
+            assert_eq!(std::fs::read(beside(&kept, "-wal")).unwrap(), log);
+            assert!(!path.exists(), "{told}");
+            if step != "moved" {
+                assert!(beside_it(&path).is_empty(), "{told}");
+            }
+            drop(conn);
+            seed(&workspace, 5, 3);
+            let conn = store::open(&workspace).unwrap();
+            assert_eq!(kept_messages(&conn).len(), 3, "{told}");
+            drop(conn);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+}
+
+#[test]
+fn one_message_whose_bytes_were_damaged_does_not_hold_back_the_others() {
+    let (root, workspace) = folder("old-store-one-bad-row");
+    let path = seed(&workspace, 5, 30);
+    let before = old_messages(&Connection::open(&path).unwrap());
+    let mut bytes = std::fs::read(&path).unwrap();
+    for (row, damage) in [("message 11:", 0xFF), (r#"{"delivery":"observed"}"#, b'x')] {
+        let at = bytes
+            .windows(row.len())
+            .enumerate()
+            .filter(|(_, found)| *found == row.as_bytes())
+            .last()
+            .unwrap()
+            .0;
+        bytes[at] = damage;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+    assert_eq!(waiting, None);
+    let kept = kept_messages(&conn);
+    assert_eq!(kept.len(), 28);
+    assert!(kept.iter().all(|row| before.contains(row)));
+    let (outcome, why): (String, String) = conn
+        .query_row("SELECT outcome, why FROM earlier_stores", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(outcome, "part");
+    assert!(why.contains('2'), "{why}");
+    assert_eq!(std::fs::read(&backups(&workspace)[0]).unwrap(), bytes);
+    drop(conn);
     std::fs::remove_dir_all(root).unwrap();
 }
 

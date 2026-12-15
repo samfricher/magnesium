@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use rusqlite::config::DbConfig;
 use rusqlite::types::Value;
 use rusqlite::{
     Connection, ErrorCode, OpenFlags, OptionalExtension, Row, TransactionBehavior, params,
@@ -13,11 +14,15 @@ use super::store::fail;
 use crate::workspace::Workspace;
 
 const FILE: &str = "state.sqlite";
-const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const LOGS: [&str; 2] = ["-wal", "-journal"];
+const INDEX: &str = "-shm";
 const KEPT_IN: &str = "backups";
+const TRIAL: &str = "state-move-trial";
 const FAMILY: &str = "learner-model/v2";
-const WAIT: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
-const WAIT_FOR_ANOTHER_IMPORT: Duration = Duration::from_secs(60);
+const WAIT_FOR_AN_OLDER_PROGRAM: Duration = Duration::from_millis(250);
+const WAIT_FOR_ANOTHER_MOVE: Duration = Duration::from_secs(2);
+const ONE_WAIT_LASTS: Duration = Duration::from_secs(10);
+const IN_USE: &str = "another program has it open";
 
 pub(super) const TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS earlier_handled(
@@ -77,8 +82,9 @@ const KEEP_MESSAGE: &str =
     "INSERT INTO messages(event_id, host_kind, host_thread_id, external_event_key, speaker,
        kind, origin, text, metadata, occurred_ms, captured_ms, message_no)
      VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
-const CAPTURED_AT: usize = 10;
 const KEY_AT: usize = 3;
+const METADATA_AT: usize = 8;
+const CAPTURED_AT: usize = 10;
 
 #[derive(Debug)]
 enum Trouble {
@@ -139,7 +145,7 @@ pub(super) fn bring_in(
 fn refuse_links(workspace: &Workspace, path: &Path) -> Result<(), Trouble> {
     crate::workspace::reject_symlink_components(path, workspace.control())
         .map_err(|e| Trouble::Refused(fail(e)))?;
-    for suffix in SIDECARS.into_iter().chain([""]) {
+    for suffix in LOGS.into_iter().chain([INDEX, ""]) {
         match std::fs::symlink_metadata(beside(path, suffix)) {
             Ok(found) if found.file_type().is_symlink() || found.is_dir() => {
                 return Err(Trouble::Refused(fail(
@@ -152,6 +158,11 @@ fn refuse_links(workspace: &Workspace, path: &Path) -> Result<(), Trouble> {
     Ok(())
 }
 
+#[cfg(test)]
+use tests::reached;
+#[cfg(not(test))]
+const fn reached(_: &str) {}
+
 fn copy_and_set_aside(
     workspace: &Workspace,
     conn: &mut Connection,
@@ -159,15 +170,80 @@ fn copy_and_set_aside(
 ) -> Result<(), Trouble> {
     let path = path(workspace);
     refuse_links(workspace, &path)?;
-    let held = hold(&path)?;
-    let source = read(workspace, held.as_ref())?;
-    let kept_as = keep(conn, workspace, &source, now_ms)?;
-    #[cfg(windows)]
-    drop(held);
-    set_aside(workspace, &path, &kept_as)?;
-    #[cfg(not(windows))]
-    drop(held);
-    Ok(())
+    let lasting = crate::workspace::syncs_to_disk();
+    if lasting {
+        conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;")?;
+    }
+    conn.busy_timeout(patience(&path, WAIT_FOR_ANOTHER_MOVE))?;
+    let moved = move_over(workspace, conn, &path, now_ms);
+    conn.busy_timeout(Duration::from_secs(5))?;
+    if lasting {
+        conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA fullfsync=OFF;")?;
+    }
+    moved
+}
+
+fn move_over(
+    workspace: &Workspace,
+    conn: &mut Connection,
+    path: &Path,
+    now_ms: i64,
+) -> Result<(), Trouble> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .inspect_err(|_| waited_for(path))?;
+    if !waits(workspace) {
+        return Ok(());
+    }
+    let folder = room_to_keep(workspace)?;
+    let old = hold(workspace, path)?;
+    reached("held");
+    let source = read(&old)?;
+    reached("read");
+    let kept_as = copy(&tx, &folder, &source, now_ms)?;
+    reached("copied");
+    tx.commit()?;
+    reached("committed");
+    set_aside(workspace, path, &folder.join(kept_as), old)
+}
+
+static WAITED: std::sync::Mutex<Option<(PathBuf, Instant)>> = std::sync::Mutex::new(None);
+
+fn waited_for(path: &Path) {
+    *WAITED.lock().unwrap_or_else(|held| held.into_inner()) =
+        Some((path.to_owned(), Instant::now()));
+}
+
+fn patience(path: &Path, at_most: Duration) -> Duration {
+    let waited = WAITED.lock().unwrap_or_else(|held| held.into_inner());
+    match waited.as_ref() {
+        Some((held, at)) if held == path && at.elapsed() < ONE_WAIT_LASTS => Duration::ZERO,
+        _ => at_most,
+    }
+}
+
+fn room_to_keep(workspace: &Workspace) -> Result<PathBuf, Trouble> {
+    let unusable = |error: std::io::Error| {
+        Trouble::Waiting(format!(
+            "the folder it would be kept in cannot take it: {error}"
+        ))
+    };
+    let folder = workspace
+        .private_dir(Path::new(KEPT_IN))
+        .map_err(unusable)?;
+    let (here, there) = (workspace.control().join(TRIAL), folder.join(TRIAL));
+    let _ = std::fs::remove_file(&here);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&here)
+        .and_then(|file| {
+            drop(file);
+            std::fs::rename(&here, &there)?;
+            std::fs::remove_file(&there)
+        })
+        .map_err(unusable)?;
+    Ok(folder)
 }
 
 fn damaged(error: &rusqlite::Error) -> bool {
@@ -177,51 +253,131 @@ fn damaged(error: &rusqlite::Error) -> bool {
     )
 }
 
-fn hold(path: &Path) -> Result<Option<Connection>, Trouble> {
-    if std::fs::metadata(path)
-        .map_err(|e| Trouble::Waiting(e.to_string()))?
-        .len()
-        == 0
-    {
-        return Ok(None);
-    }
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .or_else(|_| Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY))?;
-    conn.busy_timeout(WAIT)?;
-    let held = conn
-        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
-        .and_then(|()| conn.execute_batch("BEGIN IMMEDIATE"));
-    match held {
-        Ok(()) => Ok(Some(conn)),
-        Err(error) if damaged(&error) => Ok(Some(conn)),
-        Err(error) if error.sqlite_error_code() == Some(ErrorCode::ReadOnly) => {
-            conn.execute_batch("BEGIN")?;
-            Ok(Some(conn))
+fn in_use(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+    )
+}
+
+struct Old {
+    conn: Option<Connection>,
+    broken: Option<String>,
+}
+
+fn hold(workspace: &Workspace, path: &Path) -> Result<Old, Trouble> {
+    let until = Instant::now() + patience(path, WAIT_FOR_AN_OLDER_PROGRAM);
+    loop {
+        if let Some(old) = take_hold(workspace, path)? {
+            return Ok(old);
         }
-        Err(error) => Err(error.into()),
+        if Instant::now() >= until {
+            waited_for(path);
+            return Err(Trouble::Waiting(IN_USE.into()));
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-fn read(workspace: &Workspace, old: Option<&Connection>) -> Result<Source, Trouble> {
-    let mut source = Source::default();
-    let Some(old) = old else {
-        source.why = Some("it was empty".into());
+fn take_hold(workspace: &Workspace, path: &Path) -> Result<Option<Old>, Trouble> {
+    let gone = |error: std::io::Error| Trouble::Waiting(error.to_string());
+    let found = identity(path).map_err(gone)?;
+    make_writable(path).map_err(gone)?;
+    if length(path) == 0 && length(&beside(path, "-wal")) > 0 {
+        return Ok(Some(Old {
+            conn: None,
+            broken: Some("the file is empty and its log is not".into()),
+        }));
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    reached("opened");
+    conn.busy_timeout(Duration::ZERO)?;
+    if crate::workspace::syncs_to_disk() {
+        conn.execute_batch("PRAGMA fullfsync=ON;")?;
+    }
+    match owner(&conn) {
+        Err(error) if in_use(&error) => return Ok(None),
+        Ok(Some((id, _))) if id != workspace.id().map_err(fail)? => {
+            conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            return Err(Trouble::Refused(fail(
+                "workspace_mismatch: the history kept before this version belongs to another study folder",
+            )));
+        }
+        _ => {}
+    }
+    let broken = match alone_with(&conn) {
+        Ok(true) => None,
+        Ok(false) => return Ok(None),
+        Err(error) if in_use(&error) => return Ok(None),
+        Err(error) if damaged(&error) => {
+            conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            Some(format!("the file is damaged: {error}"))
+        }
+        Err(error) => return Err(error.into()),
+    };
+    Ok((identity(path).map_err(gone)? == found).then_some(Old {
+        conn: Some(conn),
+        broken,
+    }))
+}
+
+fn alone_with(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))?;
+    conn.execute_batch("BEGIN EXCLUSIVE")?;
+    let mode: String = conn.query_row("PRAGMA journal_mode", [], |r| r.get(0))?;
+    Ok(mode != "wal")
+}
+
+fn length(path: &Path) -> u64 {
+    std::fs::symlink_metadata(path).map_or(0, |found| found.len())
+}
+
+#[cfg(unix)]
+fn identity(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).map(|found| (found.dev(), found.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(path: &Path) -> std::io::Result<()> {
+    std::fs::symlink_metadata(path).map(|_| ())
+}
+
+#[cfg(unix)]
+fn make_writable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::symlink_metadata(path)?.permissions().mode();
+    if mode & 0o200 != 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+const fn make_writable(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn owner(old: &Connection) -> rusqlite::Result<Option<(String, String)>> {
+    old.query_row(
+        "SELECT workspace_id, storage_family FROM workspace_meta WHERE singleton = 1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+fn read(old: &Old) -> Result<Source, Trouble> {
+    let mut source = Source {
+        unreadable: old.broken.is_some(),
+        why: old.broken.clone(),
+        ..Default::default()
+    };
+    let Some(old) = &old.conn else {
         return Ok(source);
     };
-    let owner = old
-        .query_row(
-            "SELECT workspace_id, storage_family FROM workspace_meta WHERE singleton = 1",
-            [],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional();
-    match owner {
-        Ok(Some((id, family))) => {
-            if id != workspace.id().map_err(fail)? {
-                return Err(Trouble::Refused(fail(
-                    "workspace_mismatch: the history kept before this version belongs to another study folder",
-                )));
-            }
+    match owner(old) {
+        Ok(Some((_, family))) => {
             if family != FAMILY {
                 source.why = Some(format!("it was kept in an unknown form, {family}"));
             }
@@ -229,7 +385,13 @@ fn read(workspace: &Workspace, old: Option<&Connection>) -> Result<Source, Troub
         Ok(None) => source.why = Some("it names no study folder".into()),
         Err(error) if damaged(&error) => source.damaged(&error),
         Err(error) if error.sqlite_error_code() == Some(ErrorCode::Unknown) => {
-            source.why = Some("it was not a store this version knows".into());
+            let empty: bool =
+                old.query_row("SELECT count(*) = 0 FROM sqlite_master", [], |r| r.get(0))?;
+            source.why = Some(if empty {
+                "it was empty".into()
+            } else {
+                "it was not a store this version knows".into()
+            });
         }
         Err(error) => return Err(error.into()),
     }
@@ -243,7 +405,7 @@ fn read(workspace: &Workspace, old: Option<&Connection>) -> Result<Source, Troub
             &format!("SELECT {} FROM learning_events", MESSAGE_COLUMNS.join(", ")),
             "event_no",
             &mut source,
-            |r| (0..MESSAGE_COLUMNS.len()).map(|at| r.get(at)).collect(),
+            message,
             |row: &Vec<Value>| row[0].clone(),
         )?;
         if events.iter().any(|found| found == "processed_request_id") {
@@ -299,10 +461,31 @@ fn read(workspace: &Workspace, old: Option<&Connection>) -> Result<Source, Troub
     Ok(source)
 }
 
+fn message(r: &Row<'_>) -> rusqlite::Result<Vec<Value>> {
+    let row: Vec<Value> = (0..MESSAGE_COLUMNS.len())
+        .map(|at| r.get(at))
+        .collect::<Result<_, _>>()?;
+    let holds = row[..CAPTURED_AT - 1]
+        .iter()
+        .all(|value| matches!(value, Value::Text(_)))
+        && matches!(&row[METADATA_AT], Value::Text(json) if serde_json::from_str::<serde::de::IgnoredAny>(json).is_ok());
+    if holds {
+        Ok(row)
+    } else {
+        Err(rusqlite::Error::InvalidQuery)
+    }
+}
+
 impl Source {
     fn damaged(&mut self, error: &rusqlite::Error) {
         self.unreadable = true;
         self.why = Some(format!("the file is damaged: {error}"));
+    }
+
+    fn left_out(&mut self, rows: usize) {
+        self.unreadable = true;
+        self.why
+            .get_or_insert_with(|| format!("rows whose bytes are damaged were left out: {rows}"));
     }
 
     fn outcome(&self) -> &'static str {
@@ -374,16 +557,26 @@ fn every<T>(
 ) -> Result<Vec<T>, Trouble> {
     let mut run = |direction: &str| -> Result<(Vec<T>, bool), Trouble> {
         let mut found = Vec::new();
+        let mut unreadable = 0;
         let mut step = || -> rusqlite::Result<()> {
             let mut statement = old.prepare(&format!("{sql} ORDER BY {order} {direction}"))?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
-                found.push(read(row)?);
+                match read(row) {
+                    Ok(row) => found.push(row),
+                    Err(error) if error.sqlite_error().is_none() => unreadable += 1,
+                    Err(error) => return Err(error),
+                }
             }
             Ok(())
         };
         match step() {
-            Ok(()) => Ok((found, true)),
+            Ok(()) => {
+                if unreadable > 0 {
+                    source.left_out(unreadable);
+                }
+                Ok((found, true))
+            }
             Err(error) if damaged(&error) => {
                 source.damaged(&error);
                 Ok((found, false))
@@ -401,39 +594,8 @@ fn every<T>(
     Ok(found)
 }
 
-fn keep(
-    conn: &mut Connection,
-    workspace: &Workspace,
-    source: &Source,
-    now_ms: i64,
-) -> Result<String, Trouble> {
-    let lasting = crate::workspace::syncs_to_disk();
-    if lasting {
-        conn.execute_batch(
-            "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;",
-        )?;
-    }
-    conn.busy_timeout(WAIT_FOR_ANOTHER_IMPORT)?;
-    let kept = keep_in_one_go(conn, workspace, source, now_ms);
-    let settled = kept.and_then(|kept_as| {
-        conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-        Ok(kept_as)
-    });
-    conn.busy_timeout(Duration::from_secs(5))?;
-    if lasting {
-        conn.execute_batch("PRAGMA synchronous=NORMAL; PRAGMA fullfsync=OFF;")?;
-    }
-    settled
-}
-
-fn keep_in_one_go(
-    conn: &mut Connection,
-    workspace: &Workspace,
-    source: &Source,
-    now_ms: i64,
-) -> Result<String, Trouble> {
+fn copy(tx: &Connection, folder: &Path, source: &Source, now_ms: i64) -> Result<String, Trouble> {
     let digest = source.digest();
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut sent = Vec::with_capacity(source.messages.len());
     let mut new = Vec::new();
     {
@@ -457,11 +619,7 @@ fn keep_in_one_go(
             sent.push(row);
         }
     }
-    let first = place(
-        &tx,
-        new.first().map(|at| &sent[*at][CAPTURED_AT]),
-        new.len(),
-    )?;
+    let first = place(tx, new.first().map(|at| &sent[*at][CAPTURED_AT]), new.len())?;
     {
         let mut message = tx.prepare(KEEP_MESSAGE)?;
         for (number, at) in (first..).zip(new) {
@@ -488,41 +646,32 @@ fn keep_in_one_go(
             )?;
         }
     }
-    earlier::keep(&tx, &source.answers, now_ms)?;
-    check(&tx, source, &sent)?;
-    let kept_as = match kept_before(&tx, &digest)?
-        .filter(|kept| !workspace.control().join(KEPT_IN).join(kept).exists())
+    earlier::keep(tx, &source.answers, now_ms)?;
+    check(tx, source, &sent)?;
+    if let Some(kept) = kept_before(tx, &digest)?
+        && !folder.join(&kept).exists()
     {
-        Some(kept) => kept,
-        None if !waits(workspace) => {
-            return Err(Trouble::Waiting(
-                "another program set the earlier store aside first".into(),
-            ));
-        }
-        None => {
-            let kept = format!(
-                "state-{}-{}.sqlite",
-                chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
-                crate::workspace::os_random_hex(4).map_err(fail)?
-            );
-            tx.execute(
-                "INSERT INTO earlier_stores(outcome, messages, answers, digest, kept_as, why, at_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    source.outcome(),
-                    source.messages.len() as i64,
-                    source.answers.len() as i64,
-                    digest,
-                    kept,
-                    source.why,
-                    now_ms
-                ],
-            )?;
-            kept
-        }
-    };
-    tx.commit()?;
-    Ok(kept_as)
+        return Ok(kept);
+    }
+    let kept = format!(
+        "state-{}-{}.sqlite",
+        chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
+        crate::workspace::os_random_hex(4).map_err(fail)?
+    );
+    tx.execute(
+        "INSERT INTO earlier_stores(outcome, messages, answers, digest, kept_as, why, at_ms)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            source.outcome(),
+            source.messages.len() as i64,
+            source.answers.len() as i64,
+            digest,
+            kept,
+            source.why,
+            now_ms
+        ],
+    )?;
+    Ok(kept)
 }
 
 fn kept_before(tx: &Connection, digest: &str) -> Result<Option<String>, Trouble> {
@@ -577,21 +726,33 @@ fn check(tx: &Connection, source: &Source, sent: &[Vec<Value>]) -> Result<(), Tr
     Ok(())
 }
 
-fn set_aside(workspace: &Workspace, path: &Path, kept_as: &str) -> Result<(), Trouble> {
-    let folder = workspace.private_dir(Path::new(KEPT_IN)).map_err(fail)?;
-    let kept = folder.join(kept_as);
-    for suffix in SIDECARS.into_iter().chain([""]) {
-        match std::fs::rename(beside(path, suffix), beside(&kept, suffix)) {
-            Ok(()) => {}
+fn set_aside(workspace: &Workspace, path: &Path, kept: &Path, old: Old) -> Result<(), Trouble> {
+    let trouble = |error: std::io::Error| Trouble::Waiting(error.to_string());
+    for log in LOGS.into_iter().filter(|_| old.broken.is_some()) {
+        match std::fs::copy(beside(path, log), beside(kept, log)) {
+            Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(Trouble::Waiting(error.to_string())),
+            Err(error) => return Err(trouble(error)),
         }
     }
+    reached("beside");
+    #[cfg(windows)]
+    drop(old);
+    std::fs::rename(path, kept).map_err(trouble)?;
+    reached("moved");
+    #[cfg(not(windows))]
+    drop(old);
+    for left in LOGS.into_iter().chain([INDEX]) {
+        let _ = std::fs::remove_file(beside(path, left));
+    }
     #[cfg(unix)]
-    for folder in [folder.as_path(), workspace.control()] {
+    for folder in [
+        kept.parent().unwrap_or(workspace.control()),
+        workspace.control(),
+    ] {
         std::fs::File::open(folder)
             .and_then(|folder| crate::workspace::sync_to_disk(&folder))
-            .map_err(fail)?;
+            .map_err(trouble)?;
     }
     Ok(())
 }
