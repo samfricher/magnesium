@@ -469,6 +469,7 @@ fn quoted(wish: &Wish) -> String {
 
 fn newest_first(conn: Option<&Connection>) -> Vec<Wish> {
     let mut found = all(conn);
+    found.reverse();
     found.sort_by_key(|wish| std::cmp::Reverse(wish.at_ms));
     found
 }
@@ -528,6 +529,7 @@ pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
             .flatten()
     };
     let mut found = all(conn);
+    found.reverse();
     found.sort_by_key(|wish| std::cmp::Reverse(wish.at_ms));
     json!(
         found
