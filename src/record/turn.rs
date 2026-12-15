@@ -263,7 +263,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) sat_on: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied (hints/gives a step; cannot earn a pass), as_source (same form as source), or new_setting (its structure differs from what they have answered: another quantity unknown, another number of samples, one side or two, joined with another idea; new numbers, a new story or the first question on an idea are as_source; needed to settle)."
+        description = "Task framing if no task is open, the answer is not to the open task, or framing changed: step_supplied, as_source or new_setting, as in reply.task.posed."
     )]
     pub(crate) posed: Option<Posed>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
