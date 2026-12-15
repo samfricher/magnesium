@@ -336,7 +336,7 @@ impl Harness for DirectTutor {
             root: root.clone(),
             payment: options.payment,
             pick: helpers::picked(options.model.clone(), options.effort.clone()),
-            planning: Arc::new(AtomicBool::new(false)),
+            planning: Arc::default(),
             trace: {
                 let file = trace_file.clone();
                 Arc::new(move |text: &str| {

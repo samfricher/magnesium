@@ -876,7 +876,7 @@ fn words_sent_as_talk_are_never_marked_even_when_the_tutor_marks_them() {
 
 fn mark_sent(events: &mut Events) -> mg_core::runtime::Mark {
     match events.until("a mark", |e| matches!(e, AgentEvent::Marked { .. })) {
-        AgentEvent::Marked { mark } => mark,
+        AgentEvent::Marked { mark, .. } => mark,
         _ => unreachable!(),
     }
 }
@@ -1245,7 +1245,7 @@ fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
         root: bench.root.clone(),
         payment: mg_core::agent::Payment::Plan,
         pick: mg_core::helpers::picked(None, None),
-        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        planning: Arc::default(),
         trace: Arc::new(|_| {}),
     };
     let started = Instant::now();
@@ -1273,6 +1273,82 @@ fn a_planner_stopped_at_its_limit_reports_what_it_wrote_before_then() {
 }
 
 #[test]
+fn a_plan_the_runtime_started_reports_to_nobody_and_gives_way_to_one_the_learner_asked_for() {
+    let bench = Bench::new(None, &[]);
+    let (say, said) = channel();
+    let say = Mutex::new(say);
+    let helpers = mg_core::helpers::Helpers {
+        claude: bench.model.clone(),
+        runtime: bench.runtime.clone(),
+        version: "0.2.0".into(),
+        folder: bench.folder.clone(),
+        root: bench.root.clone(),
+        payment: mg_core::agent::Payment::Plan,
+        pick: mg_core::helpers::picked(None, None),
+        planning: Arc::default(),
+        trace: Arc::new(move |line| {
+            let _ = say.lock().unwrap().send(line.to_owned());
+        }),
+    };
+    let (deliver, reports) = channel();
+    let deliver = Mutex::new(deliver);
+    let deliver: mg_core::helpers::Deliver = Arc::new(move |report| {
+        let _ = deliver.lock().unwrap().send(report);
+    });
+    let wait_for = |wanted: &str| {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            let line = said
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("never said: {wanted}"));
+            if line.contains(wanted) {
+                return;
+            }
+        }
+    };
+    let unasked =
+        |brief: &str| json!({"planning": {"target": "midterm-1", "brief": brief, "by": "runtime"}});
+    let asked = |brief: &str| json!({"planning": {"target": "midterm-1", "brief": brief}});
+
+    helpers.after_turn(&unasked("Re-plan midterm-1"), Arc::clone(&deliver));
+    wait_for("planning run for midterm-1 ended");
+    assert_eq!(bench.logged("helper").len(), 1, "the run was made");
+    assert!(
+        reports.recv_timeout(Duration::from_millis(500)).is_err(),
+        "nobody asked for it, so its report starts no reply"
+    );
+
+    helpers.after_turn(&unasked("STUCKPLAN"), Arc::clone(&deliver));
+    wait_for("planning run for midterm-1 started");
+    helpers.after_turn(&unasked("Re-plan midterm-1 again"), Arc::clone(&deliver));
+    wait_for("already going");
+    helpers.after_turn(&asked("SLOWPLAN, an hour a day"), Arc::clone(&deliver));
+    wait_for("the learner asked for a plan of their own");
+    helpers.after_turn(&unasked("Re-plan midterm-1 again"), Arc::clone(&deliver));
+    wait_for("already going");
+    assert!(
+        reports.try_recv().is_err(),
+        "a run that was not started for the runtime is nothing to tell the tutor"
+    );
+    helpers.after_turn(&asked("and once more"), Arc::clone(&deliver));
+    let refused = reports.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(
+        refused.contains("Send the brief again once its report arrives"),
+        "{refused}"
+    );
+    let prompts: Vec<String> = bench
+        .logged("helper")
+        .iter()
+        .map(|run| run["prompt"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert!(
+        prompts.len() <= 3 && !prompts.iter().any(|p| p.ends_with("again")),
+        "{prompts:?}"
+    );
+}
+
+#[test]
 fn a_planner_is_told_its_limit_and_warned_before_it_so_it_saves_and_reports_in_time() {
     let bench = Bench::new(None, &[]);
     let (delivered, reports) = channel();
@@ -1285,7 +1361,7 @@ fn a_planner_is_told_its_limit_and_warned_before_it_so_it_saves_and_reports_in_t
         root: bench.root.clone(),
         payment: mg_core::agent::Payment::Plan,
         pick: mg_core::helpers::picked(None, None),
-        planning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        planning: Arc::default(),
         trace: Arc::new(|_| {}),
     };
     let started = Instant::now();

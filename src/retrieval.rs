@@ -216,13 +216,26 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".Rproj.user",
     ".hg",
     ".svn",
+    "__MACOSX",
+];
+
+const GENERATED_FILES: &[&str] = &[
+    ".DS_Store",
+    "Thumbs.db",
+    "ehthumbs.db",
+    "desktop.ini",
+    "Icon\r",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "go.sum",
 ];
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "adoc", "bash", "c", "cc", "cpp", "css", "csv", "fish", "go", "h", "hpp", "htm", "html",
     "ipynb", "java", "js", "json", "jsx", "kt", "kts", "less", "md", "mdx", "mjs", "mts", "php",
     "ps1", "py", "qmd", "rb", "rmd", "rs", "rst", "scss", "sh", "sql", "swift", "tex", "toml",
-    "ts", "tsx", "txt", "lock", "xml", "yaml", "yml", "zsh", "cjs", "cts",
+    "ts", "tsx", "txt", "xml", "yaml", "yml", "zsh", "cjs", "cts",
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -761,7 +774,7 @@ const CREDENTIAL_NAME_WORDS: &[&str] = &[
 ];
 
 const NOTE_EXTENSIONS: &[&str] = &[
-    "md", "mdx", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
+    "md", "mdx", "markdown", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
 ];
 
 const DOCUMENT_EXTENSIONS: &[&str] = &[
@@ -814,11 +827,29 @@ pub(crate) fn key_word_in_note_name(path: &Path) -> Option<&'static str> {
 }
 
 pub(crate) fn has_a_line_like_a_key(text: &str) -> bool {
-    text.lines().map(str::trim).any(|line| {
-        line.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'+' | b'/' | b'=')
-        }) && line.bytes().filter(u8::is_ascii_alphanumeric).count() >= SHORTEST_KEY
-    })
+    text.lines()
+        .map(|line| line.trim().trim_matches(['`', '"', '\'']))
+        .any(|line| {
+            let signed = line.starts_with("eyJ") && line.split('.').count() == 3;
+            line.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'-' | b'_' | b'+' | b'/' | b'=')
+                    || (signed && byte == b'.')
+            }) && line.bytes().filter(u8::is_ascii_alphanumeric).count() >= SHORTEST_KEY
+        })
+}
+
+fn is_left_by_a_program(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    ["._", "~$", ".~lock."]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || extension_is_one_of(path, &["lock"])
+        || GENERATED_FILES
+            .iter()
+            .any(|generated| name.eq_ignore_ascii_case(generated))
 }
 
 fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
@@ -830,6 +861,9 @@ fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
 }
 
 pub(crate) fn kind_to_read(path: &Path, size: u64) -> Result<SourceKind, ExclusionReason> {
+    if is_left_by_a_program(path) {
+        return Err(ExclusionReason::BuiltIn);
+    }
     let pdf = extension_is_one_of(path, &["pdf"]);
     let maximum = if pdf {
         MAX_PDF_SOURCE_BYTES

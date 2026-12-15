@@ -653,7 +653,14 @@ fn tell_learner(committed: &Committed) -> Option<String> {
     let mut names = Vec::new();
     for answer in &committed.answers {
         if only_the_source(Box::new(answer.marks.iter().map(|(_, m, o, _)| (*m, o)))) {
-            names.push(answer.question.clone().unwrap_or_default());
+            names.push(answer.question.clone().unwrap_or_else(|| {
+                let items: Vec<&str> = answer
+                    .marks
+                    .iter()
+                    .map(|(item, ..)| item.as_str())
+                    .collect();
+                items.join(", ")
+            }));
         }
     }
     for id in &corrected {

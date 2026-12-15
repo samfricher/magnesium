@@ -134,7 +134,7 @@ fn left_out(shown: &str, relative: &Path, reason: &ExclusionReason) -> Verdict {
         ExclusionReason::BuiltIn => Verdict::no(
             shown,
             "built_in_folder",
-            "It sits in a folder that search never reads, such as node_modules or build.",
+            "A program made it, or the folder it sits in, so search never reads it: .DS_Store, a lock file, node_modules and build are like that.",
         ),
         ExclusionReason::NestedRepository => Verdict::no(
             shown,

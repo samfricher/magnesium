@@ -135,24 +135,165 @@ pub fn root(folder: &Path) -> PathBuf {
         .unwrap_or_else(|_| folder.to_path_buf())
 }
 
-const KEY_WORDS: [&str; 9] = [
-    "key",
+const KEY_WORDS: [&str; 13] = [
     "solution",
+    "solutions",
     "answer",
+    "answers",
     "marking",
     "markscheme",
-    "mark-scheme",
+    "markschemes",
     "memo",
+    "memos",
     "rubric",
+    "rubrics",
     "soln",
+    "solns",
 ];
 
+const PAPER_WORDS: [&str; 32] = [
+    "assignment",
+    "assignments",
+    "diagnostic",
+    "drill",
+    "drills",
+    "exam",
+    "exams",
+    "exercise",
+    "exercises",
+    "final",
+    "finals",
+    "grading",
+    "homework",
+    "hw",
+    "lab",
+    "mark",
+    "marks",
+    "midterm",
+    "midterms",
+    "mock",
+    "mocks",
+    "paper",
+    "papers",
+    "practice",
+    "problem",
+    "problems",
+    "quiz",
+    "scheme",
+    "sheet",
+    "sol",
+    "test",
+    "tutorial",
+];
+
+const AFTER_A_KEY: [&str; 40] = [
+    "annotated",
+    "clean",
+    "copy",
+    "corrected",
+    "csv",
+    "doc",
+    "docx",
+    "draft",
+    "fixed",
+    "for",
+    "full",
+    "handwritten",
+    "htm",
+    "html",
+    "image",
+    "jpeg",
+    "jpg",
+    "marked",
+    "md",
+    "new",
+    "of",
+    "official",
+    "old",
+    "only",
+    "page",
+    "pages",
+    "pdf",
+    "photo",
+    "png",
+    "posted",
+    "revised",
+    "scan",
+    "scanned",
+    "tex",
+    "to",
+    "txt",
+    "typed",
+    "updated",
+    "version",
+    "with",
+];
+
+fn name_words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut before: Option<char> = None;
+    for c in name.chars() {
+        let turns = before.is_some_and(|b| {
+            (b.is_lowercase() && c.is_uppercase()) || b.is_numeric() != c.is_numeric()
+        });
+        if !c.is_alphanumeric() || turns {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(c.to_lowercase());
+        }
+        before = Some(c);
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+fn is_key(word: &str) -> bool {
+    matches!(word, "key" | "keys")
+}
+
+fn made_of_key_words(word: &str, marked: bool) -> bool {
+    if word.is_empty() {
+        return marked;
+    }
+    let rest_after = |parts: &[&str], marked: bool| {
+        parts.iter().any(|part| {
+            word.strip_prefix(part)
+                .is_some_and(|rest| made_of_key_words(rest, marked))
+        })
+    };
+    rest_after(&KEY_WORDS, true)
+        || rest_after(&["key", "keys"], true)
+        || rest_after(&PAPER_WORDS, marked)
+        || rest_after(&["copy", "draft", "version"], marked)
+}
+
+fn follows_a_key(next: &str) -> bool {
+    next.chars().count() == 1
+        || next.starts_with(char::is_numeric)
+        || PAPER_WORDS.contains(&next)
+        || AFTER_A_KEY.contains(&next)
+}
+
+fn named_as_a_key(name: &str) -> bool {
+    let words = name_words(name);
+    words.iter().enumerate().any(|(at, word)| {
+        let next = words.get(at + 1).map(String::as_str);
+        if is_key(word) {
+            next.is_none_or(follows_a_key)
+        } else {
+            made_of_key_words(word, false)
+                || (matches!(word.as_str(), "mark" | "marks")
+                    && next.is_some_and(|next| matches!(next, "scheme" | "schemes")))
+        }
+    })
+}
+
 pub fn looks_like_a_key(path: &Path) -> bool {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
-    KEY_WORDS.iter().any(|word| name.contains(word))
+    path.file_stem()
+        .is_some_and(|stem| named_as_a_key(&stem.to_string_lossy()))
         || path.components().any(|part| {
             let part = part.as_os_str().to_string_lossy().to_ascii_lowercase();
             part == "keys" || part == "solutions" || part == "answers"
@@ -486,5 +627,86 @@ mod tests {
         assert!(looks_like_a_key(Path::new("Study/m/keys/PaperB.pdf")));
         assert!(looks_like_a_key(Path::new("A3 Solutions.pdf")));
         assert!(!looks_like_a_key(Path::new("Study/m/papers/PaperB.pdf")));
+    }
+
+    #[test]
+    fn an_answer_key_stays_closed_however_its_name_is_written() {
+        for name in [
+            "MockA-KEY.pdf",
+            "MockA-KEY copy.pdf",
+            "MockA-KEY (1).pdf",
+            "MockA-KEY.pdf.txt",
+            "Mock-B-KEY.md",
+            "Drills-KEY.md",
+            "drills-key.md",
+            "p2-key.tex",
+            "mock-final-1-key.md",
+            "PaperB-key2.pdf",
+            "PaperB-keyV2.pdf",
+            "AnswerKey.pdf",
+            "answerkey.pdf",
+            "ANSWERKEYS.pdf",
+            "midtermkey.pdf",
+            "key.pdf",
+            "keys.txt",
+            "Key to Test 1.pdf",
+            "key-for-mock-a.pdf",
+            "key_version_b.pdf",
+            "Key - Midterm 1.pdf",
+            "Key A.pdf",
+            "test1_key_final.pdf",
+            "test1_key_draft.pdf",
+            "key-solutions.pdf",
+            "midterm-key-corrected.pdf",
+            "midterm-solutions.pdf",
+            "midtermsolutions.pdf",
+            "practice-midterm-Sp18-SOLUTION.pdf",
+            "Textbook-Answers-Ch8.pdf",
+            "A3-Answers-Q3.md",
+            "hw3soln.pdf",
+            "MarkScheme.pdf",
+            "mark-scheme.pdf",
+            "marking guide.pdf",
+            "A2 rubric.pdf",
+            "memo.pdf",
+        ] {
+            assert!(
+                looks_like_a_key(&Path::new("Materials").join(name)),
+                "{name} was taken for an ordinary file"
+            );
+        }
+        assert!(looks_like_a_key(Path::new("Materials/Solutions/ps1.pdf")));
+        assert!(looks_like_a_key(Path::new("Materials/answers/ps1.pdf")));
+    }
+
+    #[test]
+    fn a_name_that_only_contains_the_letters_of_a_key_word_is_an_ordinary_file() {
+        for name in [
+            "memoization.hs",
+            "Memoize.hs",
+            "memory.pdf",
+            "monkey.hs",
+            "turkey.csv",
+            "keyboard.md",
+            "Keynote.pdf",
+            "keyof.ts",
+            "hockey-stick.pdf",
+            "key-concepts.md",
+            "KeyConcepts.md",
+            "Week 3 key ideas.pdf",
+            "public-key-cryptography.pdf",
+            "key-value-stores.md",
+            "keys_and_values.py",
+            "resolution-proofs.pdf",
+            "dissolution.pdf",
+            "unanswered.md",
+            "benchmarking.py",
+            "remarks.md",
+        ] {
+            assert!(
+                !looks_like_a_key(&Path::new("Materials").join(name)),
+                "{name} was taken for an answer key"
+            );
+        }
     }
 }

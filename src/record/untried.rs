@@ -95,6 +95,10 @@ fn is_form(kind: &str) -> bool {
     matches!(kind, "form" | "bridge")
 }
 
+pub(crate) fn asks_what_it_uses(kind: &str) -> bool {
+    is_problem(kind) || matches!(kind, "task" | "bridge")
+}
+
 pub(crate) fn idea_of(view: &RecordView, form: &str) -> Option<String> {
     if kind(view, form) != "form" {
         return None;
@@ -240,6 +244,7 @@ pub(crate) fn tried(conn: Option<&Connection>, view: &RecordView, now_ms: i64) -
     }
     let mut through: Vec<(String, First)> = tried
         .iter()
+        .filter(|(item, _)| asks_what_it_uses(kind(view, item)))
         .map(|(item, first)| (item.clone(), first.clone()))
         .collect();
     let mut seen: BTreeSet<(String, i64)> = BTreeSet::new();
@@ -249,8 +254,7 @@ pub(crate) fn tried(conn: Option<&Connection>, view: &RecordView, now_ms: i64) -
         }
         for used in view.uses.get(&item).into_iter().flatten() {
             note(&mut tried, used.clone(), &first);
-            let asks = kind(view, used);
-            if is_problem(asks) || matches!(asks, "task" | "bridge") {
+            if asks_what_it_uses(kind(view, used)) {
                 through.push((used.clone(), first.clone()));
             }
         }
@@ -337,7 +341,7 @@ pub(crate) fn askable(view: &RecordView, target: &RecordTarget, cut: &BTreeSet<S
         .filter(|item| !split.contains(item.as_str()))
         .filter(|item| match kind(view, item) {
             "form" | "bridge" => true,
-            "idea" => !with_problems.contains(item.as_str()),
+            own if is_idea(own) => !with_problems.contains(item.as_str()),
             own => is_problem(own) && !stood_for(item),
         })
         .cloned()
