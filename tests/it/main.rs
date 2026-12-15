@@ -44,6 +44,7 @@ mod smoke;
 mod source_catch_up;
 mod source_search_concurrency;
 mod sources_view;
+mod strikes;
 mod support_environment;
 mod talk_and_lesson;
 mod talk_turns;

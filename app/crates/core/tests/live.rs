@@ -659,10 +659,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     };
 
     live.manager
-        .send_with(
-            "Before I try: why do we look for two numbers that multiply to the last term?",
-            Some(mg_core::agent::Intent::Talk),
-        )
+        .send("Before I try: why do we look for two numbers that multiply to the last term?")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 2. talk ==\n{}", report.text);
@@ -676,10 +673,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     );
 
     live.manager
-        .send_with(
-            "The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).",
-            Some(mg_core::agent::Intent::Answer),
-        )
+        .send("The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 3. the answer ==\n{}", report.text);
@@ -799,9 +793,7 @@ fn a_window_lessons_skill_names_stay_in_words() {
         println!("== the lesson starts ==\n{}", report.text);
         let (task, _) = live.settled(Duration::from_secs(120));
         println!("open task: {task:?}");
-        live.manager
-            .send_with(answer, Some(mg_core::agent::Intent::Answer))
-            .unwrap();
+        live.manager.send(answer).unwrap();
         let report = live.turn(Duration::from_secs(600), None);
         println!("== the answer's reply ==\n{}", report.text);
         let (task, marks) = live.settled(Duration::from_secs(120));

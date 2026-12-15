@@ -612,9 +612,10 @@ fn put(conn: &Connection, item: &str, list: &[Event], model: &Model) -> Result<(
 
 fn log_mark(conn: &Connection) -> Result<String, String> {
     conn.query_row(
-        "SELECT (SELECT coalesce(max(answer_no), 0) FROM answers) || ':' ||
-                (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
-                (SELECT coalesce(max(correction_no), 0) FROM corrections) || ':' ||
+        "SELECT (SELECT coalesce(max(answer_no), 0) FROM main.answers) || ':' ||
+                (SELECT coalesce(max(rowid), 0) FROM main.answer_items) || ':' ||
+                (SELECT coalesce(max(correction_no), 0) FROM main.corrections) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM main.answer_strikes) || ':' ||
                 (SELECT coalesce(max(move_no), 0) FROM item_moves) || ':' ||
                 coalesce((SELECT value FROM meta WHERE key = ?1), '')",
         [WEIGHTS_KEY],

@@ -68,14 +68,10 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
     assert_eq!(data["record"]["earlier_answers"], json!([]));
     assert_eq!(data["map"]["files"][0]["path"], "notes.txt");
     assert_eq!(data["captured"], json!([]));
-    for older in [
-        "learner_memories",
-        "observations",
-        "review_items",
-        "attempts",
-    ] {
+    for older in ["learner_memories", "review_items", "attempts"] {
         assert!(data.get(older).is_none() && data["record"].get(older).is_none());
     }
+    assert!(data.get("observations").is_none());
     let manifest: Value =
         serde_json::from_slice(&fs::read(destination.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["schema"], SCHEMA);

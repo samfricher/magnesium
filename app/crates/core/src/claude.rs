@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Choice, Conversation, Decision,
-    EventSink, Harness, Intent, NoticeKind, Payment, Permissions, Question, StartOptions,
+    EventSink, Harness, NoticeKind, Payment, Permissions, Question, StartOptions,
 };
 use crate::paths;
 
@@ -1704,16 +1704,7 @@ struct ClaudeConversation {
     shared: Arc<Shared>,
 }
 
-pub const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
-
 impl Conversation for ClaudeConversation {
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        match intent {
-            Some(Intent::Talk) => self.send(&format!("{TALK_LEAD}\n\n{text}")),
-            Some(Intent::Answer) | None => self.send(text),
-        }
-    }
-
     fn send(&mut self, text: &str) -> AgentResult<()> {
         self.shared.interrupting.store(false, Ordering::SeqCst);
         self.shared.write(&json!({

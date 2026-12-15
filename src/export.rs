@@ -45,7 +45,10 @@ fn workspace(root: &Path) -> Result<Workspace, String> {
 }
 fn rows(conn: &Connection, table: &str) -> Result<Value, String> {
     let mut statement = conn
-        .prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "\"\"")))
+        .prepare(&format!(
+            "SELECT * FROM main.\"{}\"",
+            table.replace('"', "\"\"")
+        ))
         .map_err(|e| e.to_string())?;
     let names: Vec<String> = statement
         .column_names()
@@ -94,13 +97,29 @@ fn names(data: &Value) -> Vec<&String> {
 fn count(data: &Value, table: &str) -> usize {
     data[table].as_array().map_or(0, Vec::len)
 }
+fn struck_out(record: &Value) -> String {
+    let mut standing = std::collections::BTreeMap::new();
+    for strike in record["answer_strikes"].as_array().into_iter().flatten() {
+        standing.insert(
+            strike["answer_no"].as_i64(),
+            strike["struck"].as_i64() == Some(1),
+        );
+    }
+    match standing.values().filter(|struck| **struck).count() {
+        0 => String::new(),
+        n => format!(
+            "{n} of them you struck out as not an answer, and they count for nothing: the last row of `answer_strikes` for an answer says which. "
+        ),
+    }
+}
 fn readable(record: &Value, map: &Value, captured: usize) -> String {
     let mut text = String::from(
         "# Magnesium export\n\nA private copy of this study folder's record and course map, as they stood when it was made. `learner.json` holds every row: `record` is the record of turns, tasks, answers and marks, `map` is the course map, and `captured` is what was typed and replied, word for word.\n\n",
     );
     text.push_str(&format!(
-        "## Answers\n\n{} answers marked on the record, each a row of `answers` with its marks in `answer_items`. {} answers kept from before the record, each a row of `earlier_answers`: none of them counts as a pass. `magnesium attempts` lists both.\n\n",
+        "## Answers\n\n{} answers marked on the record, each a row of `answers` with its marks in `answer_items`. {}{} answers kept from before the record, each a row of `earlier_answers`: none of them counts as a pass. `magnesium attempts` lists both.\n\n",
         count(record, "answers"),
+        struck_out(record),
         count(record, "earlier_answers"),
     ));
     text.push_str(&format!(

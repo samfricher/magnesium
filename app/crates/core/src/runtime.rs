@@ -73,6 +73,8 @@ pub struct Mark {
     pub record: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub corrected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub struck: bool,
 }
 
 impl Mark {
@@ -126,6 +128,7 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     receipt: text("receipt"),
                     record: row["from"] == "record",
                     corrected: row["corrected"] == true,
+                    struck: row["struck"] == true,
                 })
             })
             .collect(),
@@ -135,6 +138,15 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
 pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     let out = run(folder, &["attempts", "--json"], Duration::from_secs(10)).ok()?;
     marks_from(&out)
+}
+
+pub fn strike(folder: &Path, answer: &str, struck: bool) -> Result<(), String> {
+    let mut args = vec!["_internal", "strike"];
+    if !struck {
+        args.push("--back");
+    }
+    args.push(answer);
+    run(folder, &args, Duration::from_secs(15)).map(|_| ())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -343,7 +355,7 @@ pub fn upgrade(root: &Path) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub const WINDOW_FEATURES_NEEDED: u64 = 6;
+pub const WINDOW_FEATURES_NEEDED: u64 = 7;
 
 pub fn window_features(program: &Path) -> Option<u64> {
     let mut command = command(program);
@@ -424,6 +436,7 @@ mod tests {
                 receipt: None,
                 record: false,
                 corrected: false,
+                struck: false,
             }
         );
         assert_eq!(

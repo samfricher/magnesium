@@ -229,7 +229,7 @@ impl Way {
         ended(&manager, &receiver);
         for (learner, _, _) in lesson().into_iter().skip(1) {
             let (words, chosen) = as_the_window_sends(&learner);
-            manager.send_beside(words, None, chosen).unwrap();
+            manager.send_beside(words, chosen).unwrap();
             ended(&manager, &receiver);
         }
         manager.shut_down();

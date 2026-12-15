@@ -5,14 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mg_core::activity::Activity;
-use mg_core::agent::{
-    Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions, Signals,
-};
+use mg_core::agent::{Account, AgentEvent, Answer, Decision, Payment, Permissions, Signals};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::files::Source;
 use mg_core::install::RuntimeSetup;
-use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
+use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup, Struck};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
 use mg_core::runtime::Mark;
@@ -292,13 +290,8 @@ fn open_session(
 }
 
 #[tauri::command(async)]
-fn send(
-    shell: State<'_, Shell>,
-    text: String,
-    intent: Option<Intent>,
-    signals: Option<Signals>,
-) -> Reply<()> {
-    plain(shell.manager.send_beside(&text, intent, signals))
+fn send(shell: State<'_, Shell>, text: String, signals: Option<Signals>) -> Reply<()> {
+    plain(shell.manager.send_beside(&text, signals))
 }
 
 #[tauri::command(async)]
@@ -388,6 +381,21 @@ fn add_material(
 #[tauri::command(async)]
 fn marks(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Option<Vec<Mark>>> {
     plain(shell.manager.marks_at(named(&folder)))
+}
+
+#[tauri::command(async)]
+fn strike(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    session: Option<String>,
+    answer: String,
+    struck: bool,
+) -> Reply<Struck> {
+    plain(
+        shell
+            .manager
+            .strike_at(named(&folder), session.as_deref(), &answer, struck),
+    )
 }
 
 #[tauri::command(async)]
@@ -669,6 +677,7 @@ fn main() {
             add_material,
             add_pasted_text,
             marks,
+            strike,
             course_map,
             answers_only,
             material_list,

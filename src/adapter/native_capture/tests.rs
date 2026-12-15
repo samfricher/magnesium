@@ -191,41 +191,31 @@ fn claude_paste_markup_is_certified_and_stored_as_the_learner_wrote_it() {
 }
 
 #[test]
-fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
+fn an_answer_sent_from_the_windows_card_says_so_in_its_closing_block_and_only_there() {
+    use crate::learner::{MessageIntent, SourceSeen};
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),
     };
-    let talk = format!("{TALK_LEAD}\n\nwhy factorise first?");
-    assert_eq!(learner_text(&host, &talk), "why factorise first?");
+    let sent = format!("x = 2\n\n{WINDOW_SAYS}\nSent as: answer\nSource: closed");
+    assert_eq!(learner_text(&host, &sent), "x = 2");
+    assert_eq!(intent(&host, &sent), Some(MessageIntent::Answer));
     assert_eq!(
-        intent(&host, &talk),
-        Some(crate::learner::MessageIntent::Talk)
+        said(&host, &sent).and_then(|said| said.source),
+        Some(SourceSeen::Closed)
     );
-    assert_eq!(
-        learner_text(&host, &learner_text(&host, &talk)),
-        "why factorise first?"
-    );
-    assert_eq!(
-        intent(&host, TALK_LEAD),
-        Some(crate::learner::MessageIntent::Talk)
-    );
-    let pasted =
-        format!("{TALK_LEAD}\n<pasted_content id=\"a1\">\nx² + 5x\n</pasted_content id=\"a1\">");
-    assert_eq!(learner_text(&host, &pasted), "x² + 5x");
     for text in [
-        format!("{TALK_LEAD} and x = 2"),
-        format!("x = 2\n{TALK_LEAD}"),
-        "x = 2".to_owned(),
+        "x = 2\nSent as: answer".to_owned(),
+        format!("{WINDOW_SAYS}\nSent as: answer\n\n{WINDOW_SAYS}"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nSent as: talk"),
     ] {
         assert_eq!(intent(&host, &text), None, "{text}");
-        assert_eq!(learner_text(&host, &text), text);
     }
     let other = HostContext {
         host_kind: "tool_only".into(),
         host_thread_id: "t".into(),
     };
-    assert_eq!(intent(&other, &talk), None);
+    assert_eq!(intent(&other, &sent), None);
 }
 
 #[test]

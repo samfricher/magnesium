@@ -462,6 +462,7 @@ pub(crate) fn turn_facts(
         };
         facts.push(("the open task", line));
     }
+    facts.extend(super::strikes::news(conn, thread).map(|line| ("the struck marks", line)));
     if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }
