@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 9;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -19,6 +19,9 @@ const SCHEMA_6: &str = include_str!("schema_6.sql");
 
 #[cfg(test)]
 const SCHEMA_7: &str = include_str!("schema_7.sql");
+
+#[cfg(test)]
+const SCHEMA_8: &str = include_str!("schema_8.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -83,6 +86,10 @@ UPDATE meta SET value = '7' WHERE key = 'version';
 const FROM_7_TO_8: &str = r#"
 DROP VIEW IF EXISTS marks;
 UPDATE meta SET value = '8' WHERE key = 'version';
+"#;
+
+const FROM_8_TO_9: &str = r#"
+UPDATE meta SET value = '9' WHERE key = 'version';
 "#;
 
 const OPEN_RECORD: &str = r#"
@@ -223,7 +230,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '8');
+INSERT OR IGNORE INTO meta VALUES('version', '9');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -578,16 +585,56 @@ fn create_private(path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
+    open_and_say(workspace).map(|(conn, _)| conn)
+}
+
+pub(crate) fn open_and_say(workspace: &Workspace) -> Result<(Connection, Option<String>), String> {
     let path = path(workspace);
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     refuse_links(&path)?;
     create_private(&path)?;
     let conn =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(fail)?;
-    prepare(conn)
+    let mut conn = prepare(conn)?;
+    if let Some(id) = folder_id(workspace)?
+        && !owned(&conn, &id)?
+    {
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES('workspace_id', ?1)",
+            [&id],
+        )
+        .map_err(fail)?;
+        owned(&conn, &id)?;
+    }
+    let waiting = super::old_store::bring_in(workspace, &mut conn, crate::study_day::now_ms())?;
+    Ok((conn, waiting))
 }
 
-fn version(conn: &Connection) -> Result<i64, String> {
+fn folder_id(workspace: &Workspace) -> Result<Option<String>, String> {
+    if !workspace.configured() {
+        return Ok(None);
+    }
+    workspace.id().map(Some).map_err(fail)
+}
+
+fn owned(conn: &Connection, id: &str) -> Result<bool, String> {
+    let owner: Option<String> = conn
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'workspace_id'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(fail)?;
+    match owner {
+        Some(owner) if owner != id => Err(fail(
+            "workspace_mismatch: this record belongs to another study folder",
+        )),
+        owner => Ok(owner.is_some()),
+    }
+}
+
+pub(super) fn version(conn: &Connection) -> Result<i64, String> {
     let known: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
@@ -611,9 +658,6 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
     let path = path(workspace);
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     refuse_links(&path)?;
-    if !path.try_exists().map_err(fail)? {
-        return Ok(None);
-    }
     let read = || -> Result<Connection, String> {
         let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .or_else(|_| Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
@@ -623,11 +667,20 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
             .map_err(fail)?;
         Ok(conn)
     };
-    let conn = read()?;
-    if version(&conn)? == VERSION {
-        return Ok(Some(conn));
+    let earlier = super::old_store::waits(workspace);
+    if !path.try_exists().map_err(fail)? {
+        if !earlier {
+            return Ok(None);
+        }
+    } else if !earlier {
+        let conn = read()?;
+        if version(&conn)? >= VERSION {
+            if let Some(id) = folder_id(workspace)? {
+                owned(&conn, &id)?;
+            }
+            return Ok(Some(conn));
+        }
     }
-    drop(conn);
     drop(open(workspace)?);
     read().map(Some)
 }
@@ -667,6 +720,11 @@ pub(crate) fn in_memory_as_made_before_the_open_record() -> Result<Connection, S
 }
 
 #[cfg(test)]
+pub(crate) fn in_memory_as_made_before_the_log() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_8)
+}
+
+#[cfg(test)]
 pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
     prepare(conn)
 }
@@ -676,7 +734,7 @@ fn tune(conn: &Connection) -> Result<(), String> {
     conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
         .map_err(fail)?;
     conn.execute_batch(
-        "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
+        "PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY;",
     )
     .map_err(fail)?;
     crate::workspace::apply_sync_policy(conn).map_err(fail)
@@ -684,13 +742,9 @@ fn tune(conn: &Connection) -> Result<(), String> {
 
 fn prepare(mut conn: Connection) -> Result<Connection, String> {
     tune(&conn)?;
-    bring_up_to_date(&mut conn)?;
-    conn.execute_batch(SCHEMA).map_err(fail)?;
-    conn.execute_batch(OPEN_RECORD).map_err(fail)?;
-    conn.execute_batch(EARLIER_ANSWERS).map_err(fail)?;
-    add_answer_ref(&conn)?;
-    conn.execute_batch(CHECK_TABLES).map_err(fail)?;
-    conn.execute_batch(ITEM_MOVES).map_err(fail)?;
+    if version(&conn)? < VERSION {
+        bring_up_to_date(&mut conn)?;
+    }
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }
@@ -698,12 +752,10 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
 }
 
 fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
-    if !(1..VERSION).contains(&version(conn)?) {
-        return Ok(());
-    }
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(fail)?;
+    refuse_another_programs_file(&tx)?;
     if version(&tx)? == 1 {
         tx.execute_batch(FROM_1_TO_2).map_err(fail)?;
     }
@@ -733,14 +785,42 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
             tx.execute_batch(CORRECTED_SOURCE).map_err(fail)?;
         }
         tx.execute_batch(FROM_6_TO_7).map_err(fail)?;
-        tx.execute_batch(SCHEMA).map_err(fail)?;
     }
     if version(&tx)? == 7 {
         tx.execute_batch(FROM_7_TO_8).map_err(fail)?;
-        tx.execute_batch(SCHEMA).map_err(fail)?;
-        tx.execute_batch(OPEN_RECORD).map_err(fail)?;
     }
+    if version(&tx)? == 8 {
+        tx.execute_batch(FROM_8_TO_9).map_err(fail)?;
+    }
+    for tables in [
+        SCHEMA,
+        OPEN_RECORD,
+        EARLIER_ANSWERS,
+        CHECK_TABLES,
+        ITEM_MOVES,
+        super::log::TABLES,
+        super::old_store::TABLES,
+    ] {
+        tx.execute_batch(tables).map_err(fail)?;
+    }
+    add_answer_ref(&tx)?;
     tx.commit().map_err(fail)
+}
+
+fn refuse_another_programs_file(conn: &Connection) -> Result<(), String> {
+    let foreign: bool = conn
+        .query_row(
+            "SELECT count(*) > 0 AND total(name = 'meta') = 0 FROM sqlite_master WHERE type = 'table'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(fail)?;
+    if foreign {
+        return Err(fail(
+            "record.sqlite is not a Magnesium record, so nothing was changed in it",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn record_compute_call(workspace: &Workspace, at_ms: i64) -> Result<(), String> {

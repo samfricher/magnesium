@@ -1,6 +1,6 @@
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params_from_iter};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -42,53 +42,14 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices."
+        description = "query: one SELECT. messages is the verbatim log (event_id, thread, speaker, kind, text, captured_ms); turns.learner_event and turns.reply_event are its event_ids. The per-item record is turns, touches, tasks, task_items, answers, answer_items, marks (each answer item's mark and outcome after any correction), corrections, disputes (marks the learner disputed), notes, choices. earlier_answers holds the marks from before this record, earlier_corrections their later changes."
     )]
     pub(crate) sql: Option<String>,
 }
 
-fn open_log(workspace: &Workspace) -> Result<Connection, String> {
-    let path = workspace.store_path();
-    crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
-    let conn =
-        Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
-    conn.busy_timeout(std::time::Duration::from_secs(2))
-        .map_err(fail)?;
-    Ok(conn)
-}
-
-pub(super) fn log(workspace: &Workspace) -> Result<Vec<Value>, String> {
-    let found = std::fs::symlink_metadata(workspace.store_path());
-    if !found.is_ok_and(|found| found.is_file() && found.len() > 0) {
-        crate::workspace::reject_symlink_components(&workspace.store_path(), workspace.control())
-            .map_err(fail)?;
-        return Ok(Vec::new());
-    }
-    let conn = open_log(workspace)?;
-    let mut statement = conn
-        .prepare(
-            "SELECT event_id, host_kind, host_thread_id, speaker, kind, origin, text, occurred_at_ms,
-                    captured_at_ms
-               FROM learning_events ORDER BY event_no",
-        )
-        .map_err(fail)?;
-    statement
-        .query_map([], |r| {
-            Ok(json!({
-                "event_id": r.get::<_, String>(0)?,
-                "host_kind": r.get::<_, String>(1)?,
-                "host_thread_id": r.get::<_, String>(2)?,
-                "speaker": r.get::<_, String>(3)?,
-                "kind": r.get::<_, String>(4)?,
-                "origin": r.get::<_, String>(5)?,
-                "text": r.get::<_, String>(6)?,
-                "occurred_at_ms": r.get::<_, Option<i64>>(7)?,
-                "captured_at_ms": r.get::<_, i64>(8)?,
-            }))
-        })
-        .map_err(fail)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(fail)
+fn open_record(workspace: &Workspace) -> Result<Connection, String> {
+    super::store::open_read(workspace)?
+        .ok_or_else(|| "record: nothing is recorded in this study folder yet".to_owned())
 }
 
 fn stamp(ms: i64) -> String {
@@ -159,8 +120,8 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         Some("tutor") => Some("tutor"),
         Some(other) => return Err(format!("record: speaker is learner or tutor, not {other}")),
     };
-    let conn = open_log(workspace)?;
-    let mut sql = "SELECT event_id, speaker, coalesce(occurred_at_ms, captured_at_ms), text FROM learning_events
+    let conn = open_record(workspace)?;
+    let mut sql = "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
                    WHERE kind IN ('message', 'delivery')"
         .to_owned();
     let mut values: Vec<String> = Vec::new();
@@ -172,7 +133,7 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         values.push(speaker.to_owned());
         sql.push_str(&format!(" AND speaker = ?{}", values.len()));
     }
-    sql.push_str(&format!(" ORDER BY event_no DESC LIMIT {count}"));
+    sql.push_str(&format!(" ORDER BY message_no DESC LIMIT {count}"));
     let mut statement = conn.prepare(&sql).map_err(fail)?;
     let hits = statement
         .query_map(params_from_iter(values.iter()), |r| {
@@ -193,32 +154,29 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
             json!({"event": event, "speaker": speaker, "at": stamp(at), "excerpt": excerpt(&text, &words[0])})
         })
         .collect::<Vec<_>>();
-    let mut notes = Vec::new();
-    if let Some(record) = super::store::open_read(workspace)? {
-        let mut sql = "SELECT i.item, n.text, a.answer_id, a.at_ms FROM notes n
-                       JOIN answers a ON a.answer_no = n.answer_no
-                       JOIN answer_items i ON i.answer_no = n.answer_no AND i.item = n.item WHERE 1"
-            .to_owned();
-        let values = words.iter().map(|w| like(w)).collect::<Vec<_>>();
-        for (n, _) in values.iter().enumerate() {
-            sql.push_str(&format!(
-                " AND (n.text LIKE ?{0} ESCAPE '\\' OR i.item LIKE ?{0} ESCAPE '\\')",
-                n + 1
-            ));
-        }
-        sql.push_str(&format!(" ORDER BY a.answer_no DESC LIMIT {count}"));
-        let mut statement = record.prepare(&sql).map_err(fail)?;
-        notes = statement
-            .query_map(params_from_iter(values.iter()), |r| {
-                Ok(
-                    json!({"item": r.get::<_, String>(0)?, "note": r.get::<_, String>(1)?,
-                          "answer": r.get::<_, String>(2)?, "at": stamp(r.get::<_, i64>(3)?)}),
-                )
-            })
-            .map_err(fail)?
-            .flatten()
-            .collect();
+    let mut sql = "SELECT i.item, n.text, a.answer_id, a.at_ms FROM notes n
+                   JOIN answers a ON a.answer_no = n.answer_no
+                   JOIN answer_items i ON i.answer_no = n.answer_no AND i.item = n.item WHERE 1"
+        .to_owned();
+    let values = words.iter().map(|w| like(w)).collect::<Vec<_>>();
+    for (n, _) in values.iter().enumerate() {
+        sql.push_str(&format!(
+            " AND (n.text LIKE ?{0} ESCAPE '\\' OR i.item LIKE ?{0} ESCAPE '\\')",
+            n + 1
+        ));
     }
+    sql.push_str(&format!(" ORDER BY a.answer_no DESC LIMIT {count}"));
+    let mut statement = conn.prepare(&sql).map_err(fail)?;
+    let notes: Vec<Value> = statement
+        .query_map(params_from_iter(values.iter()), |r| {
+            Ok(
+                json!({"item": r.get::<_, String>(0)?, "note": r.get::<_, String>(1)?,
+                      "answer": r.get::<_, String>(2)?, "at": stamp(r.get::<_, i64>(3)?)}),
+            )
+        })
+        .map_err(fail)?
+        .flatten()
+        .collect();
     let mut out = json!({"hits": hits});
     if !notes.is_empty() {
         out["notes"] = json!(notes);
@@ -237,95 +195,54 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
     Ok(out)
 }
 
-pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
-    open_log(workspace)
-        .ok()?
-        .query_row(
-            "SELECT text FROM learning_events WHERE event_id = ?1",
-            [event],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-}
-
-pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {
-    event_metadata(workspace, event)?.said
-}
-
-pub(super) fn event_metadata(
-    workspace: &Workspace,
-    event: &str,
-) -> Option<crate::learner::EventMetadata> {
-    let metadata: String = open_log(workspace)
-        .ok()?
-        .query_row(
-            "SELECT metadata_json FROM learning_events WHERE event_id = ?1",
-            [event],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    serde_json::from_str::<Option<crate::learner::EventMetadata>>(&metadata)
-        .ok()
-        .flatten()
-}
-
 fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String> {
     let count = request.count.unwrap_or(8).clamp(1, 20) as i64;
-    let conn = open_log(workspace)?;
+    let conn = open_record(workspace)?;
+    let row = |r: &rusqlite::Row<'_>| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    };
     let rows = match request.from.as_deref() {
         Some(from) => {
-            let (start, thread): (i64, String) = conn
+            let (number, thread): (i64, String) = conn
                 .query_row(
-                    "SELECT event_no, host_thread_id FROM learning_events WHERE event_id = ?1",
+                    "SELECT message_no, thread FROM messages WHERE event_id = ?1",
                     [from],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()
                 .map_err(fail)?
                 .ok_or_else(|| format!("record: no event {from}"))?;
-            let mut statement = conn
-                .prepare(
-                    "SELECT event_id, speaker, coalesce(occurred_at_ms, captured_at_ms), text FROM learning_events
-                     WHERE host_thread_id = ?1 AND event_no >= ?2 AND kind IN ('message', 'delivery')
-                     ORDER BY event_no LIMIT ?3",
-                )
-                .map_err(fail)?;
-            statement
-                .query_map(rusqlite::params![thread, start, count], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                })
-                .map_err(fail)?
-                .flatten()
-                .collect::<Vec<_>>()
+            conn.prepare(
+                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
+                  WHERE thread = ?1 AND message_no >= ?2
+                    AND kind IN ('message', 'delivery')
+                  ORDER BY message_no LIMIT ?3",
+            )
+            .and_then(|mut statement| {
+                statement
+                    .query_map(rusqlite::params![thread, number, count], row)?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(fail)?
         }
         None => {
-            let mut statement = conn
+            let mut rows = conn
                 .prepare(
-                    "SELECT event_id, speaker, coalesce(occurred_at_ms, captured_at_ms), text FROM learning_events
-                     WHERE kind IN ('message', 'delivery') ORDER BY event_no DESC LIMIT ?1",
+                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
+                      WHERE kind IN ('message', 'delivery')
+                      ORDER BY message_no DESC LIMIT ?1",
                 )
-                .map_err(fail)?;
-            let mut rows = statement
-                .query_map([count], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([count], row)?
+                        .collect::<Result<Vec<_>, _>>()
                 })
-                .map_err(fail)?
-                .flatten()
-                .collect::<Vec<_>>();
+                .map_err(fail)?;
             rows.reverse();
             rows
         }
@@ -379,13 +296,7 @@ fn query(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String
         .filter(|s| !s.is_empty())
         .ok_or("record: query needs sql, one SELECT")?;
     let limit = request.count.unwrap_or(50).clamp(1, 200) as usize;
-    let conn = open_log(workspace)?;
-    let record = super::store::path(workspace);
-    if super::store::open_read(workspace)?.is_some() {
-        conn.execute("ATTACH DATABASE ?1 AS record", [record.to_string_lossy()])
-            .map_err(fail)?;
-    }
-    conn.execute_batch("PRAGMA query_only = 1;").map_err(fail)?;
+    let conn = open_record(workspace)?;
     conn.authorizer(Some(authorize)).map_err(fail)?;
     let mut statement = conn
         .prepare(sql)

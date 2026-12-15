@@ -512,7 +512,7 @@ impl Drop for Folder {
 
 #[test]
 fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("keys-test").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("keys-test").unwrap());
     std::fs::create_dir_all(root.join(".magnesium")).unwrap();
     let _folder = Folder(root.clone());
     let workspace = crate::workspace::Workspace::discover(&root)
@@ -1969,7 +1969,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2482,7 +2482,7 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
         .unwrap();
     assert_eq!(
         (version.as_str(), corrections, opinion.as_str()),
-        ("8", 1, "the sign")
+        ("9", 1, "the sign")
     );
     for item in ["latched", "fixed"] {
         assert_eq!(
@@ -3313,7 +3313,7 @@ fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_on
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), empty), ("8", 0));
+    assert_eq!((version.as_str(), empty), ("9", 0));
     conn.execute_batch(
         "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
          INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",
