@@ -1679,7 +1679,7 @@ pub(crate) fn text(value: &Value) -> String {
             .as_array()
             .is_some_and(|later| !later.is_empty());
     if !anything {
-        return "No answers on the record yet, so nothing is due.".into();
+        return "Nothing is due: no answer has joined this list yet. `magnesium attempts` shows every mark, older ones too.".into();
     }
     let mut out = format!(
         "Today {}. Test day: {}.\n",
