@@ -816,7 +816,11 @@ pub(crate) fn host_session_start(
     };
     check_workspace_binding(&workspace)?;
     let store = open_store(&workspace)?;
+    let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
     let host = host_context(host);
+    if goes_on && crate::record::thread_uses_turn(&workspace, &host) {
+        return Ok(Some(format!("Magnesium.{TURN_GUIDANCE_AT_START}")));
+    }
     let mut notice = hook_notice(
         &workspace,
         &store,
@@ -1048,21 +1052,29 @@ pub(crate) fn host_user_prompt_submit(
     text: &str,
 ) -> Result<Option<String>, String> {
     let notice = prompt_notice(cwd, host, turn, ordinal, text)?;
-    if !crate::sittings::facts_before_reply() {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
         return Ok(notice);
+    };
+    let now_ms = crate::learner::store::now_ms();
+    let context = host_context(host);
+    let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
+    let carried = goes_on
+        .then(|| crate::record::carried(&workspace, &context, now_ms))
+        .flatten();
+    let facts = if crate::sittings::facts_before_reply() {
+        crate::record::opening_facts(
+            &workspace,
+            &context,
+            now_ms,
+            crate::just_checks::asked_in_words(text),
+            carried,
+        )
+    } else {
+        carried.map(|carried| format!("\n{carried}"))
+    };
+    if goes_on {
+        let _ = host::mark_carried(&workspace, host, host::Carried::Handed);
     }
-    let checks_only = crate::just_checks::asked_in_words(text);
-    let facts = Workspace::discover(cwd)
-        .ok()
-        .flatten()
-        .and_then(|workspace| {
-            crate::record::opening_facts(
-                &workspace,
-                &host_context(host),
-                crate::learner::store::now_ms(),
-                checks_only,
-            )
-        });
     Ok(match (notice, facts) {
         (Some(notice), Some(facts)) => Some(format!("{notice}\n{facts}")),
         (notice, _) => notice,

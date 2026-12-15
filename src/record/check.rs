@@ -333,6 +333,20 @@ impl Asked {
     }
 }
 
+fn written_since(conn: &Connection, task_no: Option<i64>, now_ms: i64) -> i64 {
+    let set_ms = task_no.and_then(|task_no| {
+        conn.query_row(
+            "SELECT t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no WHERE k.task_no = ?1",
+            [task_no],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    });
+    super::facts::sitting_start(conn, set_ms.unwrap_or(now_ms))
+}
+
 fn opening_of(conn: &Connection, asked: &Asked) -> Option<i64> {
     let reference = asked.opening_ref()?;
     conn.query_row(
@@ -415,7 +429,7 @@ pub(crate) fn prepare(
     };
     let alone = request.answers.len() == 1;
     let open = open_task(conn, thread);
-    let since = super::facts::sitting_start(conn, now_ms);
+    let since = written_since(conn, open.as_ref().map(|(task_no, _)| *task_no), now_ms);
     let guesses: Vec<Option<Stored>> = request
         .answers
         .iter()
@@ -532,7 +546,6 @@ fn judge_answers(
     now_ms: i64,
 ) -> Vec<String> {
     let alone = committed.answers.len() == 1;
-    let since = super::facts::sitting_start(conn, now_ms);
     let mut clashes = Vec::new();
     for ((answered, sent), guess) in committed
         .answers
@@ -569,7 +582,7 @@ fn judge_answers(
                 task_ref,
                 question: answered.question.clone(),
                 alone,
-                since,
+                since: written_since(conn, task_no, now_ms),
             },
         ) else {
             continue;
