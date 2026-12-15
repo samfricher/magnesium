@@ -194,6 +194,12 @@ pub fn run() -> ExitCode {
                     now_ms,
                 )
             }),
+            Some(("strike-answer", matches)) => record::print_strike(
+                matches
+                    .get_one::<String>("answer")
+                    .expect("clap requires the answer"),
+                !matches.get_flag("back"),
+            ),
             Some(("hook", hook_matches)) => {
                 let event = hook_matches
                     .get_one::<String>("event")

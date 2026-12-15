@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent};
+use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
 use serde_json::{Value, json};
@@ -102,9 +102,7 @@ fn each_turn_keeps_the_marks_shown_for_its_message() {
     manager.open_session(true).unwrap();
     let events = Events(receiver);
 
-    manager
-        .send_with("x = 2", Some(Intent::Answer))
-        .expect("sent");
+    manager.send("x = 2").expect("sent");
     record(&folder, &["a-1"]);
     let ready = events.until("ready", |e| matches!(e, AgentEvent::Ready { .. }));
     let session = ready
@@ -116,20 +114,14 @@ fn each_turn_keeps_the_marks_shown_for_its_message() {
         .unwrap();
     assert_eq!(events.marked(), ["a-1"]);
 
-    manager
-        .send_with("x = 2 and x = 3", Some(Intent::Answer))
-        .expect("sent");
+    manager.send("x = 2 and x = 3").expect("sent");
     record(&folder, &["a-1", "a-2", "a-3"]);
     assert_eq!(events.marked(), ["a-2", "a-3"]);
 
-    manager
-        .send_with("x = 3", Some(Intent::Answer))
-        .expect("sent");
+    manager.send("x = 3").expect("sent");
     events.until("end of turn", |e| matches!(e, AgentEvent::TurnEnded { .. }));
     std::thread::sleep(Duration::from_millis(300));
-    manager
-        .send_with("x = -3", Some(Intent::Answer))
-        .expect("sent");
+    manager.send("x = -3").expect("sent");
     record(&folder, &["a-1", "a-2", "a-3", "a-4"]);
     assert_eq!(events.marked(), ["a-4"]);
 
@@ -146,7 +138,7 @@ fn each_turn_keeps_the_marks_shown_for_its_message() {
     );
 
     let put_right = |words: &str, rows: &[Value]| {
-        manager.send_with(words, Some(Intent::Talk)).expect("sent");
+        manager.send(words).expect("sent");
         record_rows(&folder, rows);
         match events
             .until("the corrected mark", |e| {

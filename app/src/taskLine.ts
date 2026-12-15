@@ -88,16 +88,57 @@ export function taskPlain(markdown: string): string {
   return normal(text.replace(/\u0000(\d+)\u0000/g, (_whole, n: string) => kept[Number(n)]));
 }
 
-const ASK_LABEL = /^[ \t]{0,3}(?:\*\*|__)(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b[^*_\n]{0,40}(?:\*\*|__)/gim;
+export const ASK_LABEL = /^(?:task|check|quick check|question|your (?:turn|task|step|go)|try (?:it|this|one)|redo|paper redo|now you|still open|one more|next (?:one|task|question|problem))\b/i;
+export const asksUnder = (lead: string, paragraph: string) => /^\p{L}{3}/u.test(lead.trim()) && paragraph.includes("?");
+const LABELLED = /^ {0,3}(?:\*\*|__)([^*_\n]{1,60})(?:\*\*|__)/;
+const HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$/;
+const RULED_OFF = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const BLOCK_START = /^[ \t]{0,3}(?:```|~~~|#{1,6}[ \t]|[-*+][ \t]|\d+[.)][ \t]|\||>|\$\$|\\\[)/m;
 const PARKED_AT_MOST = 320;
 
-export function parkedAsk(task: string): string | null {
-  let from = -1;
-  for (const label of task.matchAll(ASK_LABEL)) from = label.index;
-  const ask = (from >= 0 ? task.slice(from) : task).trim();
-  if (ask === "" || /\n[ \t]*\n/.test(ask) || BLOCK_START.test(ask)) return null;
-  return taskPlain(ask).length <= PARKED_AT_MOST ? ask : null;
+export function askOf(reply: string): string {
+  let named = -1;
+  let ruled = -1;
+  let led = -1;
+  let fence: string | null = null;
+  let blank = true;
+  let at = 0;
+  for (const line of reply.split("\n")) {
+    const mark = FENCE.exec(line)?.[1] ?? null;
+    if (fence !== null) {
+      if (mark !== null && mark[0] === fence[0] && mark.length >= fence.length && line.trim() === mark) fence = null;
+    } else if (mark !== null) fence = mark;
+    else {
+      const lead = LABELLED.exec(line)?.[1] ?? "";
+      if (HEADING.test(line) || ASK_LABEL.test(lead)) named = at;
+      else if (blank && RULED_OFF.test(line)) ruled = at + line.length + 1;
+      else if (blank && asksUnder(lead, line)) led = at;
+    }
+    blank = line.trim() === "";
+    at += line.length + 1;
+  }
+  const ask = reply.slice(Math.max(0, named >= 0 ? named : ruled >= 0 ? ruled : led)).trim();
+  return ask === "" ? reply.trim() : ask;
+}
+
+function headed(reply: string): { heading: string | null; body: string } {
+  const ask = askOf(reply);
+  const [first, ...rest] = ask.split("\n");
+  const heading = HEADING.exec(first)?.[1] ?? null;
+  const body = heading === null ? ask : rest.join("\n").trim();
+  return body === "" ? { heading: null, body: heading ?? ask } : { heading, body };
+}
+
+export function parkedAsk(reply: string): string | null {
+  const { body } = headed(reply);
+  if (body === "" || /\n[ \t]*\n/.test(body) || BLOCK_START.test(body)) return null;
+  return taskPlain(body).length <= PARKED_AT_MOST ? body : null;
+}
+
+export function askInShort(reply: string): string {
+  const { heading, body } = headed(reply);
+  return heading !== null && parkedAsk(reply) === null ? heading : body;
 }
 
 export function normal(text: string): string {

@@ -73,6 +73,8 @@ pub struct Mark {
     pub record: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub corrected: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub struck: bool,
 }
 
 impl Mark {
@@ -126,6 +128,7 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
                     receipt: text("receipt"),
                     record: row["from"] == "record",
                     corrected: row["corrected"] == true,
+                    struck: row["struck"] == true,
                 })
             })
             .collect(),
@@ -135,6 +138,17 @@ pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
 pub fn marks(folder: &Path) -> Option<Vec<Mark>> {
     let out = run(folder, &["attempts", "--json"], Duration::from_secs(10)).ok()?;
     marks_from(&out)
+}
+
+pub fn strike(folder: &Path, answer: &str, struck: bool) -> Result<Option<String>, String> {
+    let mut args = vec!["_internal", "strike-answer"];
+    if !struck {
+        args.push("--back");
+    }
+    args.push(answer);
+    let printed = run(folder, &args, Duration::from_secs(15))?;
+    let value: Value = serde_json::from_str(&printed).map_err(|e| e.to_string())?;
+    Ok(value["conversation"].as_str().map(str::to_owned))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -244,14 +258,14 @@ pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct Struck {
+pub struct LineStruck {
     pub line: Option<i64>,
     pub turn: Option<i64>,
     pub item: Option<String>,
     pub struck: bool,
 }
 
-pub fn strike(folder: &Path, asked: &Struck) -> Result<(), String> {
+pub fn strike_line(folder: &Path, asked: &LineStruck) -> Result<(), String> {
     let mut args = vec!["_internal".to_owned(), "strike".to_owned()];
     match (asked.line, asked.turn, &asked.item) {
         (Some(line), _, _) => args.push(format!("--line={line}")),
@@ -493,6 +507,7 @@ mod tests {
                 receipt: None,
                 record: false,
                 corrected: false,
+                struck: false,
             }
         );
         assert_eq!(

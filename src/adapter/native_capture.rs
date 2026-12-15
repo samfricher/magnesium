@@ -181,8 +181,7 @@ pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str
     if host.host_kind != "claude" {
         return Cow::Borrowed(text);
     }
-    let text = window_block(text).map_or(text, |(words, _)| words);
-    let text = without_talk_lead(text).unwrap_or(text);
+    let text = window_block(text).map_or(text, |block| block.words);
     match without_paste_tags(text) {
         Cow::Borrowed(text) => Cow::Borrowed(without_magnesium_command(text)),
         Cow::Owned(text) => Cow::Owned(without_magnesium_command(&text).to_owned()),
@@ -190,14 +189,27 @@ pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str
 }
 pub(crate) const WINDOW_SAYS: &str = "(Study window)";
 
-pub(crate) fn said(host: &HostContext, text: &str) -> Option<crate::learner::WindowSaid> {
+struct WindowBlock<'a> {
+    words: &'a str,
+    said: crate::learner::WindowSaid,
+    intent: Option<crate::learner::MessageIntent>,
+}
+
+fn block_of<'a>(host: &HostContext, text: &'a str) -> Option<WindowBlock<'a>> {
     (host.host_kind == "claude")
         .then(|| window_block(text))
         .flatten()
-        .map(|(_, said)| said)
 }
 
-fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
+pub(crate) fn said(host: &HostContext, text: &str) -> Option<crate::learner::WindowSaid> {
+    block_of(host, text).map(|block| block.said)
+}
+
+pub(crate) fn intent(host: &HostContext, text: &str) -> Option<crate::learner::MessageIntent> {
+    block_of(host, text).and_then(|block| block.intent)
+}
+
+fn window_block(text: &str) -> Option<WindowBlock<'_>> {
     let body = text.trim_end();
     let at = body.rfind(WINDOW_SAYS)?;
     let begins = body[..at].rfind('\n').map_or(0, |newline| newline + 1);
@@ -209,6 +221,7 @@ fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
         return None;
     }
     let mut said = crate::learner::WindowSaid::default();
+    let mut intent = None;
     for line in lines.map(str::trim).filter(|line| !line.is_empty()) {
         if let Some(word) = line.strip_prefix("Confidence: ") {
             said.confidence = Some(match word {
@@ -224,6 +237,8 @@ fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
                 "peeked" => crate::learner::SourceSeen::Peeked,
                 _ => return None,
             });
+        } else if line == "Sent as: answer" {
+            intent = Some(crate::learner::MessageIntent::Answer);
         } else if let Some((answer, item)) = line
             .strip_prefix("Mark disputed: ")
             .and_then(|mark| mark.split_once(':'))
@@ -243,9 +258,12 @@ fn window_block(text: &str) -> Option<(&str, crate::learner::WindowSaid)> {
             return None;
         }
     }
-    Some((body[..begins].trim_end(), said))
+    Some(WindowBlock {
+        words: body[..begins].trim_end(),
+        said,
+        intent,
+    })
 }
-pub(crate) const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
 
 pub(crate) fn from_claude_code(text: &str) -> bool {
     let text = text.trim();
@@ -265,20 +283,6 @@ pub(crate) fn from_claude_code(text: &str) -> bool {
         && text.ends_with(&format!("</{name}>"))
 }
 
-fn without_talk_lead(text: &str) -> Option<&str> {
-    let rest = text.trim_start().strip_prefix(TALK_LEAD)?;
-    let words = rest.trim_start_matches([' ', '\t']);
-    let words = words
-        .strip_prefix("\r\n")
-        .or_else(|| words.strip_prefix('\n'))
-        .or_else(|| words.is_empty().then_some(words))?;
-    Some(trim_blank_lines(words))
-}
-
-pub(crate) fn intent(host: &HostContext, text: &str) -> Option<crate::learner::MessageIntent> {
-    (host.host_kind == "claude" && without_talk_lead(text).is_some())
-        .then_some(crate::learner::MessageIntent::Talk)
-}
 fn without_magnesium_command(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("/magnesium:") else {
         return text;

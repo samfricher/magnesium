@@ -31,6 +31,9 @@ export type KeyAction =
   | "zoom-fit-document"
   | "share-document";
 
+export type Answering = "card" | "line";
+export const ANSWERING: Answering[] = ["card", "line"];
+
 export type Prefs = {
   face: Face;
   voice: Face;
@@ -46,6 +49,7 @@ export type Prefs = {
   hints: boolean;
   line: LineLook;
   maths: MathsWay;
+  answer: Answering;
   glass: number;
   keys: Record<KeyAction, string>;
 };
@@ -101,6 +105,7 @@ export const DEFAULTS: Prefs = {
   hints: true,
   line: "bare",
   maths: "built",
+  answer: "card",
   glass: 0,
   keys: {
     home: "cmd+1",
@@ -240,6 +245,7 @@ export function cleanPrefs(raw: Partial<Prefs>): Prefs {
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULTS.hints,
     line: LINE_LOOKS.includes(raw.line as LineLook) ? (raw.line as LineLook) : DEFAULTS.line,
     maths: MATHS_WAYS.includes(raw.maths as MathsWay) ? (raw.maths as MathsWay) : DEFAULTS.maths,
+    answer: ANSWERING.includes(raw.answer as Answering) ? (raw.answer as Answering) : DEFAULTS.answer,
     glass: num(raw.glass, -10, 10, DEFAULTS.glass),
     keys,
   };
@@ -333,19 +339,20 @@ export function keyName(combo: string): string {
   return `${order.filter((mod) => parsed.mods.has(mod)).map((mod) => marks[mod]).join("")}${key}`;
 }
 
+export type Memory = { task: string; on: boolean; seen: boolean };
+
 export type Place = {
   draft: string;
   answerDraft: string;
-  line: "task" | "talk";
   fromFoot: number;
   inLesson: boolean;
-  peeked: string | null;
+  memory: Memory | null;
   seenMs: number;
 };
 
 type Places = { by: Record<string, Place> };
 
-const blankPlace: Place = { draft: "", answerDraft: "", line: "talk", fromFoot: 0, inLesson: false, peeked: null, seenMs: 0 };
+const blankPlace: Place = { draft: "", answerDraft: "", fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
 
 let places: Places | null = null;
 

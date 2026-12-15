@@ -7,8 +7,6 @@ const SECOND: &str = "second-conversation";
 const THIRD: &str = "third-conversation";
 const WINDOW: [(&str, &str); 2] = [("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")];
 const FROM_A_NEW_ONE: &str = "This lesson goes on from an earlier conversation";
-const TALK: &str = "(This is not an answer to the task, so please don't mark it.)";
-
 struct Chat<'a> {
     e: &'a TestEnvironment,
     id: &'a str,
@@ -323,15 +321,12 @@ fn an_answer_sent_and_never_marked_is_handed_over_and_counts_for_the_day_it_was_
     let first = Chat { e: &e, id: LESSON };
     first.says(
         "p3",
-        "x = 3, I took 1 off and halved\n\n(Study window)\nConfidence: sure\nSource: closed",
+        "x = 3, I took 1 off and halved\n\n(Study window)\nSent as: answer\nConfidence: sure\nSource: closed",
     );
     nights_pass(&e, 1);
 
     let second = Chat { e: &e, id: SECOND };
-    let handed = second.says(
-        "p4",
-        &format!("{TALK}\n\ndid you get my answer?\n\n(Study window)"),
-    );
+    let handed = second.says("p4", "did you get my answer?\n\n(Study window)");
     for part in [
         "confidence sure, source closed, NOT ON THE RECORD YET]\nx = 3, I took 1 off and halved",
         "was sent and never recorded",

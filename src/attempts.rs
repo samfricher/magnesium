@@ -59,6 +59,9 @@ fn render(attempts: &[Value]) -> String {
             }
             .to_owned(),
         ];
+        if a["struck"] == true {
+            facts.insert(0, "struck out, not an answer".to_owned());
+        }
         if let Some(seconds) = a["seconds"].as_i64() {
             facts.push(format!("{seconds} s"));
         }
@@ -147,6 +150,7 @@ fn attempts_here() -> Result<Option<Vec<Value>>, String> {
     rows.extend(
         crate::record::answer_rows(&workspace, crate::sittings::now_ms())?.unwrap_or_default(),
     );
+    rows.extend(crate::record::struck_rows(&workspace)?);
     rows.sort_by(|a, b| {
         a["answered_at"]
             .as_str()

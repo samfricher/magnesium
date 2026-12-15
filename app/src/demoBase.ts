@@ -1,4 +1,4 @@
-import type { AgentEvent, Intent, Mark, Plan, PlanItem, PlanPart } from "./types";
+import type { AgentEvent, Mark, Plan, PlanItem, PlanPart } from "./types";
 
 type Emit = (event: AgentEvent) => void;
 
@@ -90,8 +90,7 @@ const asksForPlanChange = (lower: string) => lower.includes("change the plan") |
 const isOffPlan = (lower: string) => lower.includes("by the way");
 const isReturn = (lower: string) => lower.includes("back to");
 
-export function demoMayMark(text: string, intent?: Intent): boolean {
-  if (intent === "talk") return false;
+export function demoMayMark(text: string): boolean {
   const lower = text.toLowerCase();
   return !(asksForPlanChange(lower) || isOffPlan(lower) || isReturn(lower));
 }

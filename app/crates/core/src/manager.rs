@@ -12,8 +12,8 @@ use crate::activity::{self, Activity};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
-    Harness, Intent, NoticeKind, Payment, Permissions, SavedWaiter, Signals, SourceSeen,
-    StartOptions,
+    Harness, NoticeKind, Payment, Permissions, SavedWaiter, Signals, SourceSeen, StartOptions,
+    WINDOW_SAYS,
 };
 use crate::files;
 use crate::find;
@@ -24,7 +24,7 @@ use crate::paths;
 use crate::plan::{self, Plan, PlanPart};
 use crate::runtime;
 use crate::store::{
-    Engine, FolderState, LessonPage, PaperSitting, SessionNote, StepBegun, Store, Turn,
+    Engine, FolderState, LessonPage, NotedTask, PaperSitting, SessionNote, StepBegun, Store, Turn,
 };
 use crate::study::{self, Card, Home, Paper};
 use crate::workspace::{self, LessonInfo, Workspace};
@@ -40,7 +40,6 @@ struct Buffer {
     ended: bool,
     typed: bool,
     title: Option<String>,
-    intent: Option<Intent>,
     signals: Option<Signals>,
     last_ms: Option<i64>,
     sent: u64,
@@ -60,7 +59,6 @@ struct Inner {
 struct Watch {
     seq: u64,
     marks_before: Option<HashMap<String, runtime::Mark>>,
-    intent: Option<Intent>,
     sent_ms: i64,
     sitting_ended: bool,
 }
@@ -84,6 +82,13 @@ const MARK_LOOKS_MS: [u64; 6] = [0, 1_000, 2_500, 5_000, 10_000, 20_000];
 const BUSY_LOOKS: usize = 3;
 const QUIET: Duration = Duration::from_secs(60 * 60);
 pub const QUIET_ENV: &str = "MAGNESIUM_APP_QUIET_MS";
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Struck {
+    pub session: Option<String>,
+    pub marks: Option<Vec<runtime::Mark>>,
+    pub task: Option<NotedTask>,
+}
 
 pub struct Manager {
     store: Arc<Store>,
@@ -667,8 +672,12 @@ impl Manager {
         Ok(runtime::course_map(&self.at(folder)?, target))
     }
 
-    pub fn strike_at(&self, folder: Option<&Path>, asked: &runtime::Struck) -> AgentResult<()> {
-        runtime::strike(&self.at(folder)?, asked).map_err(AgentError)
+    pub fn strike_line_at(
+        &self,
+        folder: Option<&Path>,
+        asked: &runtime::LineStruck,
+    ) -> AgentResult<()> {
+        runtime::strike_line(&self.at(folder)?, asked).map_err(AgentError)
     }
 
     pub fn standing_at(
@@ -695,6 +704,33 @@ impl Manager {
 
     pub fn marks_at(&self, folder: Option<&Path>) -> AgentResult<Option<Vec<runtime::Mark>>> {
         Ok(runtime::marks(&self.at(folder)?))
+    }
+
+    pub fn strike_at(
+        &self,
+        folder: Option<&Path>,
+        session: Option<&str>,
+        answer: &str,
+        struck: bool,
+    ) -> AgentResult<Struck> {
+        let folder = self.at(folder)?;
+        let answered_in = runtime::strike(&folder, answer, struck).map_err(AgentError)?;
+        let session = session.map(str::to_owned).or(answered_in);
+        let task = session.as_deref().and_then(|session| {
+            let lesson = runtime::lesson(&folder, Some(session))??;
+            let open = lesson.open_task;
+            let task = NotedTask {
+                check: open.as_ref().is_some_and(|task| task.check),
+                task: open.map(|task| task.text),
+            };
+            self.store.note_task_again(&folder, session, &task);
+            Some(task)
+        });
+        Ok(Struck {
+            marks: runtime::marks(&folder),
+            session,
+            task,
+        })
     }
 
     pub fn material_list(&self) -> AgentResult<material::Listed> {
@@ -895,7 +931,6 @@ impl Manager {
                     {
                         store.count_turn(study::today());
                     }
-                    let intent = buffer.intent.take();
                     let signals = buffer.signals.take();
                     if let Some(session) = buffer.session.clone().filter(|_| !unanswered)
                         && (!tutor.trim().is_empty() || !learner.trim().is_empty())
@@ -909,7 +944,6 @@ impl Manager {
                                 learner,
                                 tutor,
                                 interrupted: *interrupted,
-                                intent,
                                 signals,
                                 ..Turn::default()
                             },
@@ -1206,7 +1240,6 @@ impl Manager {
         shown: &str,
         sent: &str,
         typed: bool,
-        intent: Option<Intent>,
         signals: Option<Signals>,
     ) -> AgentResult<()> {
         let (buffer, folder) = {
@@ -1219,7 +1252,6 @@ impl Manager {
             buffer.learner = shown.to_owned();
             buffer.typed = typed;
             buffer.sent += 1;
-            buffer.intent = intent;
             buffer.signals = signals;
         }
         if let Some(folder) = &folder {
@@ -1232,7 +1264,6 @@ impl Manager {
                 let mut watch = lock(&self.settling.watch);
                 watch.seq += 1;
                 watch.marks_before = before;
-                watch.intent = intent;
                 watch.sent_ms = Local::now().timestamp_millis();
                 watch.sitting_ended = false;
             }
@@ -1246,7 +1277,7 @@ impl Manager {
             }
         }
         self.settling.turn_running.store(true, Ordering::SeqCst);
-        let sent = self.with_conversation(|conversation| conversation.send_with(sent, intent));
+        let sent = self.with_conversation(|conversation| conversation.send(sent));
         if sent.is_err() {
             self.settling.turn_running.store(false, Ordering::SeqCst);
         }
@@ -1254,30 +1285,23 @@ impl Manager {
     }
 
     pub fn send(&self, text: &str) -> AgentResult<()> {
-        self.send_with(text, None)
+        self.send_beside(text, None)
     }
 
-    pub fn send_with(&self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        self.send_beside(text, intent, None)
-    }
-
-    pub fn send_beside(
-        &self,
-        text: &str,
-        intent: Option<Intent>,
-        signals: Option<Signals>,
-    ) -> AgentResult<()> {
+    pub fn send_beside(&self, text: &str, signals: Option<Signals>) -> AgentResult<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
         let signals = match signals {
             Some(signals) => signals,
-            None if text.starts_with('/') => return self.send_as(text, text, true, intent, None),
+            None if text.starts_with('/') && !text.contains(WINDOW_SAYS) => {
+                return self.send_as(text, text, true, None);
+            }
             None => Signals::default(),
         };
         signals.check()?;
-        self.send_as(text, &signals.after(text), true, intent, Some(signals))
+        self.send_as(text, &signals.after(text), true, Some(signals))
     }
 
     pub fn send_new_lesson(&self, goal: &str) -> AgentResult<()> {
@@ -1290,7 +1314,6 @@ impl Manager {
             goal,
             &self.harness_for(engine).new_lesson(goal),
             false,
-            None,
             None,
         )
     }
@@ -1504,7 +1527,7 @@ impl Manager {
     }
 
     pub fn send_shown(&self, shown: &str, sent: &str) -> AgentResult<()> {
-        self.send_as(shown, sent, false, None, None)
+        self.send_as(shown, sent, false, None)
     }
 
     pub fn set_block_minutes(&self, minutes: u32) {
@@ -1536,14 +1559,9 @@ fn settle(
     turn: Option<(Arc<Store>, String, i64)>,
     task_of: Option<String>,
 ) {
-    let (seq, before, intent, sent_ms) = {
+    let (seq, before, sent_ms) = {
         let mut watch = lock(&settling.watch);
-        (
-            watch.seq,
-            watch.marks_before.take(),
-            watch.intent,
-            watch.sent_ms,
-        )
+        (watch.seq, watch.marks_before.take(), watch.sent_ms)
     };
     settling.pending.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
@@ -1701,7 +1719,7 @@ fn settle(
         let mut marked_late = false;
         let mut found: Option<Vec<String>> = None;
         if let Some(mut before) = before {
-            let once = kept == Some(true) || (intent == Some(Intent::Talk) && kept.is_some());
+            let once = kept == Some(true);
             let mut waited = 0;
             let mut read = false;
             let mut cut = false;

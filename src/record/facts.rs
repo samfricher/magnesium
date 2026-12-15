@@ -517,6 +517,7 @@ pub(crate) fn turn_facts(
     facts.extend(
         steps_to_watch(conn, view, thread, now_ms).map(|line| ("the steps to watch", line)),
     );
+    facts.extend(super::strikes::news(conn, thread).map(|line| ("the struck marks", line)));
     if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }

@@ -197,6 +197,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const folder = (await api.initialFolder()) ?? "";
     const home = await api.home(folder);
     steps.home = { state: home.state, name: home.name };
+    actions.prefer({ answer: "line" });
 
     const setup = await api.setup();
     steps.setup = { runtime: setup.runtime.state, signed_in: setup.account.signed_in, paid_with: setup.account.paid_with };
@@ -256,9 +257,9 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     {
       const minute = new Date(2026, 10, 13, 13, 15, 0).getTime();
       const row = (id: string, at = "2026-11-13 13:15", paper: string | null = null): Mark => ({ id, at, label: "sign of b", mark: "right", help: "none", cold: false, paper });
-      const kept = (second: number, extra: Partial<SavedTurn> = {}): SavedTurn => ({ session: "s", ms: minute + second * 1000, learner: `answer ${second}`, tutor: "…", interrupted: false, intent: "answer", ...extra });
+      const kept = (second: number, extra: Partial<SavedTurn> = {}): SavedTurn => ({ session: "s", ms: minute + second * 1000, learner: `answer ${second}`, tutor: "…", interrupted: false, signals: { answer: true }, ...extra });
       const drawn = (turns: LessonTurn[]) => turns.map((turn) => (turn.marks ?? []).map((mark) => mark.id).join("+") || "-").join(" ");
-      const posed = kept(0, { learner: "Go on", intent: "talk", noted: true, task: "Task 1", posed: true, mark_ids: [] });
+      const posed = kept(0, { learner: "Go on", signals: {}, noted: true, task: "Task 1", posed: true, mark_ids: [] });
       const triesTurns = rebuild([posed, kept(10, { noted: true, task: "Task 1", mark_ids: [] }), kept(20, { noted: true, task: "Task 1", mark_ids: [] }), kept(30, { noted: true, task: "Task 1", mark_ids: ["a-3"] })], [row("a-3")], "s");
       const reopened = {
         twoTasks: drawn(rebuild([kept(10, { mark_ids: ["a-1"] }), kept(20, { mark_ids: ["a-2"] })], [row("a-1"), row("a-2")], "s")),
@@ -460,12 +461,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       steps.models = { rows: choice.models.length, current: choice.models.filter((row) => row.current).length, pick: choice.pick?.model ?? null, failed: choice.failed };
       if (choice.models.length !== 7 || choice.pick?.model !== "claude-opus-5-5" || choice.failed) throw new Error(`the agent's models did not come: ${JSON.stringify(steps.models)}`);
     }
-    await actions.session()!.say(message, "talk");
+    await actions.session()!.say(message);
     await until("the reply to be on screen", () => session().earlier.length >= 1 && idle());
     const reply = tutorText(session().live!);
     steps.reply = reply.slice(0, 120);
     if (!reply.includes("Self-check")) throw new Error(`the reply was not the stand-in's echo: ${reply.slice(0, 80)}`);
-    if (session().live?.said !== "talk") throw new Error("talk was not sent as talk");
 
     await until("the page to draw the reply", () => document.querySelector(".session.in-front .tutor .prose") !== null, 5000);
     await wait(1500);
@@ -544,7 +544,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       };
       const ranOn = async () => {
         const before = session().earlier.length;
-        await actions.session()!.say("RUNS_ON", "talk");
+        await actions.session()!.say("RUNS_ON");
         await until("the reply naming the model", () => session().earlier.length > before && idle());
         return tutorText(session().live!);
       };
@@ -564,7 +564,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const writing = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     writing.focus();
     await wait(2100);
-    await actions.session()!.say("PERMISSION", "talk");
+    await actions.session()!.say("PERMISSION");
     await until("the permission card", () => session().cards.length > 0);
     await wait(100);
     steps.cardTookKeys = document.activeElement?.getAttribute("data-drive") ?? null;
@@ -588,7 +588,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     };
     writing.focus();
     writeOn("and the second part");
-    await actions.session()!.say("PERMISSION", "talk");
+    await actions.session()!.say("PERMISSION");
     await until("the second permission card", () => session().cards.length > 0);
     await wait(100);
     steps.cardKeys = { stayed: document.activeElement === writing, words: boxOf(writing)!.value() };
@@ -602,7 +602,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await wait(100);
     if (document.querySelector(".session.in-front .to-card")) throw new Error("the way to a card is still under the line after the card was answered");
 
-    await actions.session()!.say(`my answer is $x^2$\n\n${toRead}`, "talk");
+    await actions.session()!.say(`my answer is $x^2$\n\n${toRead}`);
     await until("the reply to the answer", () => idle() && session().live?.learner.includes("my answer") === true);
     steps.saidMath = document.querySelectorAll(".session.in-front .you .formula").length;
     if (steps.saidMath === 0) throw new Error("the mathematics in the learner's own line did not draw");
@@ -621,18 +621,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await until("the words sent with no task in view", () => session().live?.learner === "Here is my working", 3000);
       const plain = session().live?.said ?? null;
       await until("the reply to them", () => idle(), 10_000);
-      line.focus();
-      write("A question, not an answer");
-      press({ key: "Enter", altKey: true });
-      await until("the words sent with ⌥↩ and no task in view", () => session().live?.learner === "A question, not an answer", 3000);
-      const talk = session().live?.said ?? null;
-      await until("the reply to the question", () => idle(), 10_000);
-      steps.unseenTask = { plain, talk };
-      if (plain !== null) throw new Error(`with no task in view, words on the line were sent as ${plain}: the tutor could not mark them`);
-      if (talk !== "talk") throw new Error(`with no task in view, ⌥↩ sent the words as ${String(talk)}, not as talk`);
+      steps.unseenTask = { plain };
+      if (plain !== null) throw new Error(`with no task in view, words on the line were sent as ${plain}`);
     }
 
-    await actions.session()!.say("A task, please.\n\n**Task.** What is 2 + 2?", "talk");
+    await actions.session()!.say("A task, please.\n\n**Task.** What is 2 + 2?");
     await until("the task open", () => idle() && actions.session()?.probe().task !== null, 10_000);
     actions.run("symbols");
     await until("the symbols", () => document.querySelector(".session.in-front .symbols, .session.in-front .maths-words.finding") !== null, 3000);
@@ -654,10 +647,21 @@ export async function run(api: Core, actions: Actions): Promise<void> {
 
     field.focus();
     setField("it is 4, I think");
-    onField({ key: "Enter", altKey: true });
-    await until("the words sent as talk", () => session().live?.learner === "it is 4, I think", 3000);
-    if (session().live?.said !== "talk") throw new Error(`⌥↩ sent the words as ${String(session().live?.said)}, not as talk`);
-    await until("the reply to the talk", () => idle(), 10_000);
+    const row = () => document.querySelector<HTMLElement>('.session.in-front [data-role="answer-row"]');
+    onField({ key: "Tab" });
+    const onRow = document.activeElement?.getAttribute("data-drive") ?? null;
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true, cancelable: true }));
+    await wait(100);
+    const picked = row()?.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute("data-drive") ?? null;
+    const words = boxOf(field)!.value();
+    steps.sureness = { onRow, picked, words, back: document.activeElement === field };
+    if (onRow !== "sure-sure" || picked !== "sure-unsure" || words !== "it is 4, I think" || document.activeElement !== field) throw new Error(`⇥ then U did not say unsure and go back to the words: ${JSON.stringify(steps.sureness)}`);
+    onField({ key: "Enter" });
+    await until("the words sent from the one line", () => session().live?.learner === "it is 4, I think", 3000);
+    const signals = session().live?.signals ?? null;
+    steps.lineSends = signals;
+    if (session().live?.said !== undefined || signals?.answer || signals?.confidence !== "unsure") throw new Error(`the one line labelled what it sent, or lost how sure: ${JSON.stringify(signals)}`);
+    await until("the reply to the words", () => idle(), 10_000);
 
     const passage = [...document.querySelectorAll<HTMLElement>(".session.in-front .tutor .prose p")].find((p) => (p.textContent ?? "").trim().length > 8);
     if (!passage) throw new Error("no passage of the tutor's to select");
@@ -740,7 +744,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const where = lesson ? { fromFoot: Math.round(lesson.scrollHeight - lesson.clientHeight - lesson.scrollTop), footTop: Math.round(document.querySelector(".session.in-front .foot")?.getBoundingClientRect().top ?? -1), bottom: Math.round(lesson.getBoundingClientRect().bottom) } : null;
     if (steps.backFocus !== "composer") throw new Error(`the session's line (${String(backLine)}, ${JSON.stringify(where)}) did not take the focus back: ${String(steps.backFocus)}`);
 
-    await actions.session()!.say("One more.\n\n**Task.** What is 3 + 3?", "talk");
+    await actions.session()!.say("One more.\n\n**Task.** What is 3 + 3?");
     await until("the task the session is left with", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true, 10_000);
 
     actions.run("close-session");
@@ -753,8 +757,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (sessions.length === 0 || sessions[0].turns === 0) throw new Error("the session was not listed on its workspace's page");
     const turns = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
     if (turns.length === 0) throw new Error("the session's turns were not kept to be read again");
-    if (!turns.some((turn) => turn.intent === "talk")) throw new Error("a kept turn does not say it was sent as talk");
-    if (turns.find((turn) => turn.learner === "Here is my working")?.intent != null) throw new Error("words sent with no task in view were kept as sent with an intent");
+    if (turns.some((turn) => turn.signals?.answer)) throw new Error("a kept turn from the one line says it was sent as an answer");
 
     const leftByOlderWindow: Record<string, unknown> = { task: "**Task.** What is 3 + 3?" };
     keepPlace(placeKey(folder, sessions[0].session, ""), leftByOlderWindow as Partial<Place>);
@@ -787,7 +790,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.reopened = { headAbove: head < first, turns: again.length, open: session().open };
     if (!(head < first)) throw new Error("a reopened session drew its turns above its heading");
     if (again.length !== turns.length || session().open) throw new Error("opening a kept session sent something");
-    if (!document.querySelector(".session.in-front .you.talk")) throw new Error("talk in a reopened session is not drawn as talk");
     const probe = actions.session()?.probe();
     steps.reopened = { ...(steps.reopened as object), line: probe?.line, task: probe?.task !== null };
     if (probe?.line === "raised") throw new Error("a reopened session opened with its line raised over the page");
@@ -822,19 +824,19 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const fromFoot = fromEnd() ?? 0;
       write("");
 
-      await actions.session()!.say("Before that.", "talk");
+      await actions.session()!.say("Before that.");
       await until("the reply that opens the session again", () => idle() && session().live?.learner === "Before that.", 15_000);
       lineNow().focus();
       write("the caret stays in these words");
       boxOf(lineNow())!.select(9);
-      void actions.session()!.say("By the way.", "talk");
+      void actions.session()!.say("By the way.");
       await until("the reply that ends while words are on the line", () => idle() && session().live?.learner === "By the way.", 15_000);
       await wait(300);
       const caret = boxOf(lineNow())!.from();
       write("");
 
-      const tall = `SLOW\n${Array.from({ length: 60 }, (_, n) => `row ${n + 1}`).join("\n")}`;
-      void actions.session()!.say(tall, "talk");
+      const tall = `SLOW\n${Array.from({ length: 60 }, (_, n) => `row ${n + 1}`).join("\n")}\nwhich row is last?`;
+      void actions.session()!.say(tall);
       await until("the slow reply to begin", () => session().live?.learner.startsWith("SLOW") === true && !idle(), 10_000);
       let looks = 0;
       let copies = 0;
@@ -866,7 +868,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     await actions.session()!.say("6", "answer");
     await until("the reply to the reopened session's answer", () => idle() && session().live?.learner.includes("6") === true, 15_000);
     const afterAnswer = actions.session()?.probe().task ?? null;
-    await actions.session()!.say("Another.\n\n**Task.** What is 5 + 5?", "talk");
+    await actions.session()!.say("Another.\n\n**Task.** What is 5 + 5?");
     await until("the reply that poses the next task", () => idle() && session().live?.learner.includes("Another") === true, 15_000);
     const nextTask = actions.session()?.probe().task ?? null;
     steps.reopenedTask = { left: probe?.task ?? null, afterAnswer, next: nextTask };
@@ -879,12 +881,17 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const lessonLine = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     lessonLine().focus();
     boxOf(lessonLine())!.put("EXPIRED 10");
+    const sureOnLine = () => document.querySelector('.session.in-front [data-drive="sure-unsure"]')?.getAttribute("aria-checked") === "true";
+    await until("how sure he is, beside the words on the one line", () => document.querySelector('.session.in-front [data-drive="sure-unsure"]') !== null, 3000);
+    document.querySelector<HTMLElement>('.session.in-front [data-drive="sure-unsure"]')!.click();
+    await until("Unsure to be chosen", sureOnLine, 3000);
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the notice that Claude Code is signed out", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.kind === "sign_in"), 15_000);
     await wait(300);
     const signedOut = {
       shownAsReply: document.querySelector(".session.in-front .now.lesson")?.textContent?.includes("Failed to authenticate") ?? true,
       onLine: boxOf(lessonLine())!.value(),
+      unsure: sureOnLine(),
       task: actions.session()?.probe().task ?? null,
       kept: (await keptTurns()) - keptBefore,
       signIn: document.querySelector('.session.in-front [data-drive="sign-in"]') !== null,
@@ -899,6 +906,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.signedOut = signedOut;
     if (signedOut.shownAsReply) throw new Error("Claude Code's line for a sign-in that ran out was drawn in the lesson");
     if (signedOut.onLine !== "EXPIRED 10") throw new Error(`an answer that reached no tutor is not back on the line: ${JSON.stringify(signedOut)}`);
+    if (!signedOut.unsure) throw new Error(`an answer that reached no tutor came back without how sure he was: ${JSON.stringify(signedOut)}`);
     if (!signedOut.task?.includes("5 + 5")) throw new Error(`an answer that reached no tutor closed its task: ${JSON.stringify(signedOut)}`);
     if (signedOut.kept !== 0) throw new Error(`an answer that reached no tutor was kept as a turn: ${JSON.stringify(signedOut)}`);
     if (!signedOut.signIn) throw new Error("the notice that Claude Code is signed out has no Sign in");
@@ -918,7 +926,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
 
     {
-      void actions.session()!.say("[Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1&q=words+on+page+two)", "talk");
+      void actions.session()!.say("[Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1&q=words+on+page+two)");
       const citing = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=words"]');
       await until("the reply that cites words on a page", () => idle() && citing() !== null, 15_000);
       const panel = () => document.querySelector<HTMLElement>('.session.in-front [data-role="side-panel"]');
@@ -943,7 +951,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       panel()!.querySelector<HTMLElement>(".side-tab.here .side-close")?.click();
       await until("the cited document to close", () => (panel()?.querySelector(".doc-page") ?? null) === null, 3000);
 
-      void actions.session()!.say("[Week 1 notes](Study/materials/Week%201%20notes.md#q=the+spread+of+the+sample+mean)", "talk");
+      void actions.session()!.say("[Week 1 notes](Study/materials/Week%201%20notes.md#q=the+spread+of+the+sample+mean)");
       const citingNotes = () => document.querySelector<HTMLElement>('.session.in-front article.turn .tutor a[href*="q=the+spread"]');
       await until("the reply that cites words in a text file", () => idle() && citingNotes() !== null, 15_000);
       citingNotes()!.click();
@@ -1019,11 +1027,11 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       steady.redrawn = { name, moved: Math.round(redrawn - was) };
       if (Math.abs(redrawn - was) > 1) throw new Error(`a paragraph redrawn with a heading added above it was not held: ${JSON.stringify(steady.redrawn)}`);
 
-      await actions.session()!.say(`${paragraphs("Earlier", 10)}\n\n**Task.** What is 7 + 7?`, "talk");
+      await actions.session()!.say(`${paragraphs("Earlier", 10)}\n\n**Task.** What is 7 + 7?`);
       await until("the long reply that poses a task", () => idle() && actions.session()?.probe().task?.includes("7 + 7") === true, 15_000);
 
       const copied = () => document.querySelector(".session.in-front .foot .parked") !== null;
-      const watchCopy = async (words: string, said: "talk" | "help" | "answer") => {
+      const watchCopy = async (words: string, said?: "help" | "answer") => {
         const before = copied();
         void actions.session()!.say(words, said);
         await until(`"${words}" sent`, () => session().live?.learner === words, 10_000);
@@ -1046,7 +1054,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
           changedAfterStreaming: atEnd === null ? 0 : seen.slice(ended + 1).filter((each) => each.copy !== atEnd).length,
         };
       };
-      const sideQuestion = await watchCopy("PACED SAVING LONGER A side question: why does the interval narrow?", "talk");
+      const sideQuestion = await watchCopy("PACED SAVING LONGER A side question: why does the interval narrow?");
       steady.copyForQuestion = sideQuestion;
       if (sideQuestion.before || !sideQuestion.cameWhileStreaming || sideQuestion.changedAfterStreaming > 0)
         throw new Error(`with the task on screen, a question's reply that pushed it away did not bring its copy in while it streamed, or the copy changed after: ${JSON.stringify(sideQuestion)}`);
@@ -1057,7 +1065,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       steady.copyForAnswer = answered;
       if (!answered.before || answered.shownInLooks > 0) throw new Error(`after an answer the task's copy stayed or came back: ${JSON.stringify(answered)}`);
 
-      void actions.session()!.say(`PACED SAVING\n\n${paragraphs("Ending", 4)}\n\n**Task.** What is 7 + 7?`, "talk");
+      void actions.session()!.say(`PACED SAVING\n\n${paragraphs("Ending", 4)}\n\n**Task.** What is 7 + 7?`);
       await until("the paced reply's last words", () => written("Ending paragraph 4 says") && written("What is 7 + 7?"), 15_000);
       await frame();
       const atEnd: number[] = [];
@@ -1090,7 +1098,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await frame();
       await frame();
 
-      void actions.session()!.say(`PACED SAVING\n\n${paragraphs("Reading", 14)}\n\n**Task.** What is 8 + 8?`, "talk");
+      void actions.session()!.say(`PACED SAVING\n\n${paragraphs("Reading", 14)}\n\n**Task.** What is 8 + 8?`);
       await until("the paced reply to run past a screen", () => written("Reading paragraph 8 says"), 15_000);
       await frame();
       const reading = [...document.querySelectorAll<HTMLElement>(".session.in-front .now > article.turn:last-of-type .tutor .prose > p")].find((each) => each.getBoundingClientRect().top > view.getBoundingClientRect().top + 60);
@@ -1218,7 +1226,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await clearLine();
 
       const longTask = Array.from({ length: 40 }, (_, n) => `part ${n + 1} of the long question asks for one more step written out in full`).join(", ");
-      await actions.session()!.say(`A long one.\n\n**Task.** ${longTask}.`, "talk");
+      await actions.session()!.say(`A long one.\n\n**Task.** ${longTask}.`);
       await until("the long task open", () => idle() && actions.session()?.probe().task?.includes("part 40") === true, 15_000);
       actions.run("look-back");
       await until("the long task alone on the page", () => actions.session()?.probe().page === "folded", 3000);
@@ -1410,6 +1418,96 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     if (document.querySelector(".session.in-front .model-list") !== null || document.activeElement?.getAttribute("data-drive") !== "composer") throw new Error(`Esc did not close the list and go back to the line: ${JSON.stringify(steps.startLine)}`);
     actions.run("close-session");
     await until("the new session's tab to close", () => actions.session() === null, 10_000);
+
+    {
+      actions.prefer({ answer: "card" });
+      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
+      await until("the session again, for its answer card", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
+      const at = (drive: string) => document.querySelector<HTMLElement>(`.session.in-front [data-drive="${drive}"]`);
+      const card = () => document.querySelector<HTMLElement>('.session.in-front [data-role="answer-card"]:not([hidden])');
+      const key = (init: KeyboardEventInit, on: EventTarget | null = document.activeElement) => (on ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      await actions.session()!.say("For the copy.\n\nThe half is $\\frac{1}{2}$, so\n\n$$x^2 = 1$$\n\n1. one $a$\n2. two");
+      await until("the reply with maths to copy", () => idle() && document.querySelector(".session.in-front article.turn.last .tutor .formula-display") !== null, 15_000);
+      const prose = document.querySelector<HTMLElement>(".session.in-front article.turn.last .tutor .prose")!;
+      const picked = document.createRange();
+      picked.setStartBefore(prose.querySelectorAll("p")[1].firstChild!);
+      picked.setEndAfter(prose.lastElementChild!.lastElementChild!.lastChild!);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(picked);
+      const board = new DataTransfer();
+      const copying = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData: board });
+      prose.dispatchEvent(copying);
+      const copied = board.getData("text/plain");
+      window.getSelection()!.removeAllRanges();
+      const into = boxOf(at("composer"))!;
+      into.put(copied);
+      await wait(150);
+      steps.copied = { copied, taken: copying.defaultPrevented, drawn: at("composer")!.querySelectorAll(".line-maths").length };
+      if (copied !== "The half is $\\frac{1}{2}$, so\n\n$$x^2 = 1$$\n\n1. one $a$\n2. two" || !copying.defaultPrevented || at("composer")!.querySelectorAll(".line-maths").length !== 3) throw new Error(`maths copied from a lesson is not clean TeX, or the line does not draw it: ${JSON.stringify(steps.copied)}`);
+      into.put("");
+      const asksIt = (root: ParentNode | null | undefined) => (root?.textContent ?? "").includes("9 + 9");
+      await actions.session()!.say("For the card.\n\n**Task.** What is 9 + 9?");
+      await until("the task's card", () => idle() && asksIt(card()), 15_000);
+      await until("the answer to have the keyboard", () => document.activeElement === at("answer"), 3000);
+      const proseShows = [...document.querySelectorAll<HTMLElement>(".session.in-front article.turn.last .tutor .prose > *")].some((block) => asksIt(block) && block.offsetHeight > 0);
+      const asked = { once: !proseShows, chat: at("composer") !== null };
+      boxOf(at("answer"))!.put("eighteen s");
+      key({ key: "Tab" });
+      const landed = document.activeElement?.getAttribute("data-drive") ?? null;
+      key({ key: "g" });
+      await until("Guess to be chosen by its letter", () => at("sure-guess")?.getAttribute("aria-checked") === "true", 3000);
+      const guess = { words: boxOf(at("answer"))!.value(), chosen: card()?.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute("data-drive") ?? null };
+      key({ key: "ArrowDown" });
+      const crossed = document.activeElement === at("composer");
+      boxOf(at("composer"))!.put("PACED SAVING why would it be that?");
+      key({ key: "Enter" });
+      await until("the question asked while the task is open", () => session().live?.learner.startsWith("PACED SAVING why") === true, 5000);
+      const beside = { said: session().live?.said ?? null, signals: session().live?.signals ?? null, card: card() !== null };
+      await until("the reply to the question", () => idle(), 15_000);
+      await wait(300);
+      const kept = { draft: boxOf(at("answer"))?.value() ?? null, asks: asksIt(card()) };
+      key({ key: "ArrowUp" });
+      const returned = document.activeElement === at("answer");
+      key({ key: "Enter" });
+      await until("the answer sent from the card", () => session().live?.learner === "eighteen s", 5000);
+      const answered = { said: session().live?.said ?? null, signals: session().live?.signals ?? null, card: card() !== null };
+      await until("the reply to the answer", () => idle(), 15_000);
+      await wait(300);
+      const lineAfter = boxOf(at("composer"))!.value();
+      steps.card = { asked, landed, guess, crossed, beside, kept, returned, answered, lineAfter };
+      const right =
+        asked.once && asked.chat && landed === "sure-sure" && guess.words === "eighteen s" && guess.chosen === "sure-guess" && crossed && beside.said === null && !beside.signals?.answer && beside.card && kept.draft === "eighteen s" && kept.asks && returned && lineAfter === "";
+      if (!right || answered.said !== "answer" || !answered.signals?.answer || answered.signals.confidence !== "guess" || answered.card) throw new Error(`the task's card did not keep answers and talk apart: ${JSON.stringify(steps.card)}`);
+      await actions.session()!.say("One more.\n\n**Task.** What is 7 + 7?");
+      await until("the next task's card", () => idle() && (card()?.textContent ?? "").includes("7 + 7"), 15_000);
+      const keptTurnsNow = async () => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.length;
+      const keptBeforeDrop = await keptTurnsNow();
+      boxOf(at("answer"))!.put("DROPPED 14");
+      await until("how sure he is, on the card", () => at("sure-unsure") !== null, 3000);
+      at("sure-unsure")!.click();
+      await until("Unsure to be chosen on the card", () => at("sure-unsure")?.getAttribute("aria-checked") === "true", 3000);
+      at("answer")!.focus();
+      key({ key: "Enter" });
+      await until("the answer that reached no tutor", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.text.includes("529")), 15_000);
+      await wait(400);
+      const dropped = {
+        onCard: at("answer") ? boxOf(at("answer"))!.value() : null,
+        onLine: boxOf(at("composer"))!.value(),
+        unsure: at("sure-unsure")?.getAttribute("aria-checked") === "true",
+        keyboard: document.activeElement?.getAttribute("data-drive") ?? null,
+        task: actions.session()?.probe().task ?? null,
+        kept: (await keptTurnsNow()) - keptBeforeDrop,
+      };
+      steps.droppedFromCard = dropped;
+      if (dropped.onCard !== "DROPPED 14" || dropped.onLine !== "" || !dropped.unsure || dropped.keyboard !== "answer" || !dropped.task?.includes("7 + 7") || dropped.kept !== 0) throw new Error(`an answer sent from the card that reached no tutor is not back on the card: ${JSON.stringify(dropped)}`);
+      key({ key: "Enter" });
+      await until("the reply to the answer sent again from the card", () => idle() && session().live?.learner === "DROPPED 14" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+      const againFromCard = { kept: (await keptTurnsNow()) - keptBeforeDrop, task: actions.session()?.probe().task ?? null, card: card() !== null, onLine: boxOf(at("composer"))!.value(), signals: session().live?.signals ?? null };
+      steps.againFromCard = againFromCard;
+      if (againFromCard.kept !== 1 || againFromCard.task !== null || againFromCard.card || againFromCard.onLine !== "" || !againFromCard.signals?.answer || againFromCard.signals.confidence !== "unsure") throw new Error(`the answer sent again from the card was not taken as one answer: ${JSON.stringify(againFromCard)}`);
+      actions.run("close-session");
+      await until("the card's session to close", () => actions.session() === null, 10_000);
+    }
     await wait(600);
     const left = (await api.windowState()) as { v?: number; tabs?: unknown[] } | null;
     steps.windowState = left ? { v: left.v, tabs: left.tabs?.length } : null;

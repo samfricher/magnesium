@@ -96,13 +96,6 @@ pub enum AgentEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Intent {
-    Talk,
-    Answer,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Sureness {
     Sure,
     Unsure,
@@ -119,6 +112,8 @@ pub enum SourceSeen {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signals {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<Sureness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -175,6 +170,9 @@ impl Signals {
 
     pub fn after(&self, words: &str) -> String {
         let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
+        if self.answer {
+            sent.push_str("\nSent as: answer");
+        }
         if let Some(sure) = self.confidence {
             sent.push_str(match sure {
                 Sureness::Sure => "\nConfidence: sure",
@@ -322,10 +320,6 @@ pub trait Harness: Send + Sync {
 
 pub trait Conversation: Send {
     fn send(&mut self, text: &str) -> AgentResult<()>;
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        let _ = intent;
-        self.send(text)
-    }
     fn interrupt(&mut self) -> AgentResult<()>;
     fn decide(&mut self, id: &str, decision: Decision) -> AgentResult<()>;
     fn answer(&mut self, id: &str, answers: &[Answer]) -> AgentResult<()>;

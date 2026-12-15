@@ -4,6 +4,7 @@ import { asShown, isHelp, opening, splitAttached, splitQuote, type Card, type Le
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
+import { askInShort } from "../taskLine";
 import type { Answer, Decision, Mark } from "../types";
 import { firstWords, markWords, passDay, passDaySpoken, passDaysNeeded, passWords, withoutPaths, type PlanDiff } from "../words";
 import { boxOf } from "../lineBox";
@@ -19,13 +20,38 @@ function Said({ text, className, mark }: { text: string; className: string; mark
 
 const MARK_GLYPH: Record<string, string> = { right: "right", partly: "partly", wrong: "wrong", declined: "declined" };
 
+type Strike = (marks: Mark[], struck: boolean) => void;
+
+const allStruck = (marks: Mark[]) => marks.length > 0 && marks.every((mark) => mark.struck);
+
+export function NotAnswer({ marks, onStrike, says }: { marks: Mark[]; onStrike: Strike; says?: boolean }) {
+  const recorded = marks.filter((mark) => mark.record);
+  if (recorded.length === 0) return null;
+  const struck = allStruck(recorded);
+  return (
+    <span className={`not-answer${struck ? " struck" : ""}`} data-role="not-answer">
+      {struck && says && <span className="not-answer-said">Not an answer</span>}
+      <button
+        type="button"
+        className="plain mark-act"
+        data-drive={struck ? "put-back" : "not-answer"}
+        title={struck ? "Count the mark again" : "Take the mark out of your record. You can put it back"}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => onStrike(recorded, !struck)}
+      >
+        {struck ? "Put it back" : "Not an answer"}
+      </button>
+    </span>
+  );
+}
+
 function MarginMark({ marks, onMark }: { marks: Mark[]; onMark?: (mark: Mark) => void }) {
   const mark = marks[marks.length - 1];
-  const words = marks.map((each) => markWords(each)).join(" ");
+  const words = `${allStruck(marks) ? "Not counted: " : ""}${marks.map((each) => markWords(each)).join(" ")}`;
   return (
     <button
       type="button"
-      className="margin-mark"
+      className={`margin-mark${allStruck(marks) ? " struck" : ""}`}
       data-mark={MARK_GLYPH[mark.mark] ?? "other"}
       data-role="margin-mark"
       data-drive="margin-mark"
@@ -68,29 +94,35 @@ function PassDays({ mark, day }: { mark: Mark; day: number }) {
   );
 }
 
-export function Marks({ marks, onDispute, at }: { marks: Mark[]; onDispute?: (mark: Mark) => void; at?: string | null }) {
+export function Marks({ marks, onDispute, onStrike, at }: { marks: Mark[]; onDispute?: (mark: Mark) => void; onStrike?: Strike; at?: string | null }) {
   return (
     <>
       {marks.map((mark) => {
-        const day = passDay(mark);
-        const spoken = passDaySpoken(mark);
-        const pass = passWords(mark);
+        const struck = mark.struck === true;
+        const day = struck ? null : passDay(mark);
+        const spoken = struck ? null : passDaySpoken(mark);
+        const pass = struck ? null : passWords(mark);
         return (
-          <p key={mark.id} className={`record mark${at === mark.id ? " asked" : ""}`} data-mark={mark.mark} data-id={mark.id}>
+          <p key={mark.id} className={`record mark${at === mark.id ? " asked" : ""}${struck ? " struck" : ""}`} data-mark={mark.mark} data-id={mark.id}>
             {day !== null && <PassDays mark={mark} day={day} />}
-            {markWords(mark)}
+            {struck ? <s>{markWords(mark)}</s> : markWords(mark)}
             {mark.corrected && <span className="record-corrected"> Corrected.</span>}
-            {onDispute && mark.record && (
-              <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
-                Disagree
-              </button>
-            )}
             {spoken && <span className="visually-hidden"> {spoken}</span>}
             {pass && <span className="record-pass"> {pass}</span>}
             {pass && mark.receipt && (
               <span className="record-receipt" data-role="receipt">
                 {" "}
                 <Line text={mark.receipt} />
+              </span>
+            )}
+            {mark.record && (onDispute || onStrike) && (
+              <span className="mark-acts">
+                {onDispute && !struck && (
+                  <button type="button" className="plain mark-act" data-drive="dispute" title="Ask the tutor to look at this mark again" onClick={() => onDispute(mark)}>
+                    Disagree
+                  </button>
+                )}
+                {onStrike && <NotAnswer marks={[mark]} onStrike={onStrike} says />}
               </span>
             )}
           </p>
@@ -157,7 +189,7 @@ export function PlanChange({ change, brief, planKey }: { change: PlanDiff; brief
   );
 }
 
-function Learner({ turn, showQuestion, onMark }: { turn: LessonTurn; showQuestion: boolean; onMark?: (mark: Mark) => void }) {
+function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; showQuestion: boolean; onMark?: (mark: Mark) => void; onStrike?: Strike }) {
   const text = turn.learner;
   if (text.trim() === "") return null;
   if (turn.said === "opening" || opening(text)) return null;
@@ -167,19 +199,21 @@ function Learner({ turn, showQuestion, onMark }: { turn: LessonTurn; showQuestio
   const words = attached.text;
   const tag = shown.signals.confidence;
   const marks = turn.marks ?? [];
+  const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says /> : null;
   const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
   return (
     <>
       {showQuestion && marks.length > 0 && turn.question && (
         <p className="question">
-          <Line text={firstWords(turn.question)} />
+          <Line text={firstWords(askInShort(turn.question))} />
         </p>
       )}
       {quoted.quote && <p className="said-quote" dangerouslySetInnerHTML={{ __html: `“${renderPlain(quoted.quote)}”` }} />}
       {words.trim() !== "" && (
-        <div className="you-row">
+        <div className={tag ? "you-row tagged" : "you-row"}>
           {marks.length > 0 && <MarginMark marks={marks} onMark={onMark} />}
-          <Said text={words} className={`you talk${quiet ? (turn.pick ? " pick" : " help") : ""}`} mark={marks[marks.length - 1] ?? null} />
+          <Said text={words} className={`you${quiet ? (turn.pick ? " pick" : " help") : ""}`} mark={marks[marks.length - 1] ?? null} />
+          {notAnswer}
         </div>
       )}
       {tag && words.trim() !== "" && (
@@ -196,6 +230,7 @@ function Learner({ turn, showQuestion, onMark }: { turn: LessonTurn; showQuestio
       {marks.length > 0 && words.trim() === "" && (
         <p className="marked-alone">
           <MarginMark marks={marks} onMark={onMark} />
+          {notAnswer}
         </p>
       )}
     </>
@@ -216,15 +251,16 @@ type TurnProps = {
   onSource: (source: SourceRef, from?: HTMLElement) => void;
   onNote: (text: string) => void;
   onMark?: (mark: Mark) => void;
+  onStrike?: Strike;
   waiting?: boolean;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, waiting }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
       {divider && <hr className="sitting-rule" />}
-      <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} />
+      <Learner turn={turn} showQuestion={showQuestion} onMark={onMark} onStrike={onStrike} />
       {waiting && (
         <p className="record quiet" data-role="held">
           goes when the tutor finishes
@@ -331,7 +367,7 @@ function mayTakeKeys(): boolean {
   if (performance.now() - lastKeyAt < TYPING_MS) return false;
   const at = document.activeElement;
   if (!at || at === document.body) return true;
-  const line = at instanceof HTMLElement && at.dataset.drive === "composer" ? boxOf(at) : null;
+  const line = at instanceof HTMLElement && (at.dataset.drive === "composer" || at.dataset.drive === "answer") ? boxOf(at) : null;
   if (!line) return false;
   return line.value().trim() === "" && !at.closest(".line")?.querySelector(".attached .file");
 }

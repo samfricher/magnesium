@@ -484,14 +484,17 @@ fn a_struck_answer_takes_the_steps_seen_in_it_with_it() {
         )
         .unwrap();
     assert_eq!(noticed::items_on(&conn, answer).unwrap(), ["step"]);
-    conn.execute(
-        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES(?1, 1, ?2)",
-        [answer, noon() + DAY],
-    )
-    .unwrap();
-    assert!(!state::projections_current(&conn));
-    let states = state::states(&conn, i64::MAX);
-    assert!(states["step"].passes.is_empty());
+    let passes = |conn: &Connection| {
+        state::states(conn, noon() + DAY + MINUTE)
+            .get("step")
+            .map_or(0, |state| state.passes.len())
+    };
+    assert_eq!(passes(&conn), 1);
+    let id = &sent.answers[0].id;
+    super::strikes::strike(&mut conn, id, true, true, noon() + DAY + MINUTE).unwrap();
+    assert_eq!(passes(&conn), 0);
+    super::strikes::strike(&mut conn, id, false, true, noon() + DAY + 2 * MINUTE).unwrap();
+    assert_eq!(passes(&conn), 1);
 }
 
 #[test]

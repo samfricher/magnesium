@@ -360,7 +360,6 @@ redos_listed = []
 repairs_listed = []
 
 
-TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
 WINDOW_SAYS = "(Study window)"
 
 
@@ -658,8 +657,6 @@ def reply_for(learner, state):
             task=SECOND, memory={"skill": "sign of b", "text": "Drops the minus sign of b."}), False
     if learner.startswith("/magnesium:"):
         return f"Let's start. {FIRST}" + block(task=FIRST), False
-    if learner.startswith(TALK_LEAD):
-        return "We can talk about that: nothing here is marked." + block(), False
     return "Go on." + block(note="A comment."), False
 
 

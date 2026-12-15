@@ -3,7 +3,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Answer, Decision};
+use mg_core::agent::{AgentEvent, Answer, Decision, Signals, Sureness};
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
 
@@ -659,10 +659,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     };
 
     live.manager
-        .send_with(
-            "Before I try: why do we look for two numbers that multiply to the last term?",
-            Some(mg_core::agent::Intent::Talk),
-        )
+        .send("Before I try: why do we look for two numbers that multiply to the last term?")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 2. talk ==\n{}", report.text);
@@ -676,10 +673,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     );
 
     live.manager
-        .send_with(
-            "The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).",
-            Some(mg_core::agent::Intent::Answer),
-        )
+        .send("The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 3. the answer ==\n{}", report.text);
@@ -799,9 +793,7 @@ fn a_window_lessons_skill_names_stay_in_words() {
         println!("== the lesson starts ==\n{}", report.text);
         let (task, _) = live.settled(Duration::from_secs(120));
         println!("open task: {task:?}");
-        live.manager
-            .send_with(answer, Some(mg_core::agent::Intent::Answer))
-            .unwrap();
+        live.manager.send(answer).unwrap();
         let report = live.turn(Duration::from_secs(600), None);
         println!("== the answer's reply ==\n{}", report.text);
         let (task, marks) = live.settled(Duration::from_secs(120));
@@ -912,4 +904,126 @@ fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
         .into_iter()
         .map(|(_, input, result)| (input, result))
         .collect()
+}
+
+#[test]
+#[ignore = "starts Claude Code on your own subscription; run it yourself"]
+fn questions_work_and_a_dispute_are_judged_with_no_label() {
+    let scratch =
+        std::env::temp_dir().join(format!("magnesium-window-live-card-{}", std::process::id()));
+    let folder = scratch.join("Statistics");
+    let home = scratch.join("window");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    println!("study folder: {}", folder.display());
+    runtime::init(&folder).expect("magnesium sets the folder up");
+    let limit = Duration::from_secs(600);
+    let live = Live::new(&folder, &home);
+    live.manager
+        .set_pick(
+            &std::env::var("MAGNESIUM_LIVE_MODEL").unwrap_or_else(|_| "opus".into()),
+            Some("medium"),
+        )
+        .expect("the model is picked");
+    let marks = || {
+        runtime::marks(&folder)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|mark| mark.record)
+            .collect::<Vec<_>>()
+    };
+    let answers = || {
+        marks()
+            .iter()
+            .map(|mark| mark.id.split(':').next().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let told = |title: &str, words: &str, signals: Option<Signals>| {
+        println!("\n>> learner: {words}\n   beside it: {signals:?}");
+        live.manager.send_beside(words, signals).unwrap();
+        let report = live.turn(limit, None);
+        show(title, &report);
+        let (task, marked) = live.settled(Duration::from_secs(60));
+        println!(
+            "open task: {task:?}\nmarked: {marked:?}\nanswers on the record: {}",
+            answers().len()
+        );
+        assert!(report.ok, "{title}: the turn failed");
+        task
+    };
+
+    live.manager
+        .open_session(false)
+        .expect("Claude Code starts");
+    live.manager
+        .send_new_lesson("the standard error of a mean, from scratch: one short step, then one small task with numbers for me to work out")
+        .unwrap();
+    let opening = live.turn(limit, None);
+    show("1. the lesson opens with a task", &opening);
+    let (task, _) = live.settled(Duration::from_secs(60));
+    println!("open task: {task:?}");
+    let open = task
+        .and_then(|(task, _)| task)
+        .expect("the tutor set a task");
+
+    let task = told(
+        "2. a question on the line while the task is open",
+        "wait, why is it the square root of n and not n?",
+        Some(Signals::default()),
+    );
+    assert_eq!(answers().len(), 0, "a question was marked as an answer");
+    let still = task.and_then(|(task, _)| task);
+    println!(
+        "the same task still open: {}",
+        still.as_deref() == Some(open.as_str())
+    );
+    assert!(still.is_some(), "the question closed the task");
+
+    let _ = told(
+        "3. an answer from the card, the wrong way round",
+        "I divided the standard deviation by n itself, so whatever s over n comes to",
+        Some(Signals {
+            answer: true,
+            confidence: Some(Sureness::Sure),
+            ..Signals::default()
+        }),
+    );
+    assert_eq!(
+        answers().len(),
+        1,
+        "the answer from the card was not recorded once"
+    );
+
+    let mark = marks().pop().unwrap();
+    let _ = told(
+        "4. the mark looked at again",
+        &format!("I think this mark is wrong: {}.", mark.label),
+        Some(Signals {
+            dispute: Some(mark.id.clone()),
+            ..Signals::default()
+        }),
+    );
+    println!(
+        "the mark before: {}, after: {:?}",
+        mark.mark,
+        marks().iter().map(|m| &m.mark).collect::<Vec<_>>()
+    );
+    assert_eq!(answers().len(), 1, "the dispute recorded another answer");
+    live.manager.stop(None).unwrap();
+
+    live.manager
+        .open_session(false)
+        .expect("a second lesson starts");
+    let before = answers().len();
+    let _ = told(
+        "5. work handed in with no task open",
+        "I did this one on paper last night without my notes. A sample of 36 jars has s = 12 grams, find the standard error of the mean. I got 12 / sqrt(36) = 2 grams. Can you check it?",
+        Some(Signals::default()),
+    );
+    println!(
+        "answers recorded for the work handed in: {}",
+        answers().len() - before
+    );
+    live.manager.stop(None).unwrap();
+    println!("\nLook in: {}", folder.display());
 }

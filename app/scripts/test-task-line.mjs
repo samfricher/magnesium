@@ -1,5 +1,27 @@
 import assert from "node:assert/strict";
-import { locate, parkedAsk, taskPlain, texKey } from "../src/taskLine.ts";
+import { askInShort, askOf, locate, parkedAsk, taskPlain, texKey } from "../src/taskLine.ts";
+
+{
+  const problem = "## Problem 2: same shape, new numbers\n\n> Test $H_0: p = 1/2$ against $H_1: p = 3/4$.\n\nGive the region and the power.";
+  const reply = `**(a) is right.** The rest follows.\n\n## Why\n\nBecause the errors cancel.\n\n---\n\n${problem}`;
+  assert.equal(askOf(reply), problem, "the last section that is headed is the question");
+  assert.equal(askOf(`${reply}\n\n---\n\nSend a photo when you are done.`), `${problem}\n\n---\n\nSend a photo when you are done.`, "a closing remark under a rule does not become the question");
+  assert.equal(askOf("It holds.\n\n---\n\nEvaluate `f 3`."), "Evaluate `f 3`.", "with no heading, what stands under the rule");
+  assert.equal(askOf(`## Problem\n\nFirst.\n\n**Your task:** sit the paper.`), "**Your task:** sit the paper.", "a label after the heading");
+  const code = "Run this:\n\n```\n# not a heading\n---\n**Task.** nor this\n```\n\nWhat does it print?";
+  assert.equal(askOf(code), code, "nothing inside code begins a question");
+  assert.equal(askOf("**What broke:** the sign.\n\nTry the second line again."), "**What broke:** the sign.\n\nTry the second line again.", "a bold lead that is not a label");
+  assert.equal(askOf("Right.\n\n## Next"), "## Next");
+  assert.equal(askOf("It stays.\n\n- **The key:** 1.5.\n\n**Still open:** With 36 values, what is it now?"), "**Still open:** With 36 values, what is it now?");
+  assert.equal(askOf("Yes.\n\n**The other way round:** if $n$ is 36, what is it now?"), "**The other way round:** if $n$ is 36, what is it now?", "a lead of its own that asks");
+  const lettered = "Both parts, from the same sample.\n\n**(a)** What is the mean?\n\n**(b)** What is its error?";
+  assert.equal(askOf(lettered), lettered, "a lettered part is never taken for the whole question");
+  assert.equal(askInShort(reply), "Problem 2: same shape, new numbers", "a long question is named by its heading");
+  assert.equal(askInShort("Good.\n\n## Finish it\n\nGive the variance of the mean."), "Give the variance of the mean.", "a short one by its own words");
+  assert.equal(parkedAsk("Good.\n\n## Finish it\n\nGive the variance of the mean."), "Give the variance of the mean.");
+  assert.equal(askInShort("## Next"), "Next");
+  console.log("ask: ok");
+}
 
 {
   const earlier = Array.from({ length: 10 }, (_, n) => `Earlier paragraph ${n + 1} says something about the topic.`).join("\n\n");

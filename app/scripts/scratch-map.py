@@ -267,9 +267,9 @@ def local_ms(days_ago: int, minute: int) -> int:
 
 def fill_past(course: Path, ids: dict):
     text = (APP.parent / "src" / "record" / "store.rs").read_text()
-    schema = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', text, re.S).group(1)
     db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
-    db.executescript(schema)
+    for schema in ("SCHEMA", "OPEN_RECORD"):
+        db.executescript(re.search(rf'const {schema}: &str = r#"(.*?)"#;', text, re.S).group(1))
     serial = [0]
 
     def turn(thread, at, message):

@@ -558,9 +558,7 @@ fn a_sign_in_that_ran_out_is_a_notice_and_never_the_tutors_reply() {
     let folder = bench.folder.canonicalize().unwrap();
     let session = manager.store().folder(&folder).session_id.unwrap();
 
-    manager
-        .send_with("EXPIRED answer", Some(mg_core::agent::Intent::Answer))
-        .unwrap();
+    manager.send("EXPIRED answer").unwrap();
     let end = events.turn_end();
     assert!(
         matches!(

@@ -8,6 +8,7 @@ import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { TabPage } from "./pages/TabPage";
 import { Tabs, tabId, type Crumb, type TabView } from "./pages/Tabs";
+import { MarksHere } from "./pages/ItemMarks";
 import { WorkspacePage } from "./pages/Workspace";
 import { wantGlass } from "./glass";
 import { actionOf, applyPrefs, flushPlaces, keepPanelWidth, keyName, loadPrefs, panelWidthKept, placeKey, savePrefs, SITTING_GAP_MS, type KeyAction, type Prefs } from "./prefs";
@@ -63,6 +64,7 @@ export type Actions = {
   active: () => string;
   workspaces: () => Workspace[];
   reload: () => Promise<void>;
+  prefer: (change: Partial<Prefs>) => void;
 };
 
 export function App() {
@@ -885,6 +887,11 @@ export function App() {
         handle?.drop(paths);
         return Boolean(handle);
       },
+      prefer: (change) => {
+        if (!harnessOn()) return false;
+        changePrefs(change as Partial<Prefs>);
+        return true;
+      },
     });
   }, []);
 
@@ -924,6 +931,7 @@ export function App() {
   }, [api]);
 
   const actions: Actions = {
+    prefer: changePrefs,
     run: (command, arg) => runRef.current(command, arg),
     continueRecent,
     newSession,
@@ -1017,40 +1025,41 @@ export function App() {
             return (
           <TabPage key={tab.key} front={front} labelledBy={tabId(tab.key)}>
             {tab.folder ? (
-              <WorkspacePage
-                key={tab.folder}
-                api={api}
-                folder={tab.folder}
-                front={front}
-                focus={!covered && front}
-                running={sessionRunning(tab.folder)}
-                refresh={readAgain}
-                onBack={() => goWorkspace(null)}
-                open={openSessions(tab.folder)}
-                onNewSession={(folder) => newSession(folder)}
-                onChecksDue={onChecksDue}
-                onOpenSession={(folder, session, title) => openSession(folder, session, title)}
-                onHandedIn={(folder, words, title) => addSession({ folder, session: null, title, pending: { kind: "paper", shown: words.shown, sent: words.sent } })}
-                onSetNext={setNext}
-                onForget={(folder) =>
-                  void api.forgetFolder(folder).then(
-                    async () => {
-                      await loadWorkspaces();
-                      goWorkspace(null);
-                    },
-                    (problem) => note(String(problem)),
-                  )
-                }
-                onPaste={(folder) => setOverlay({ kind: "paste", folder })}
-                panelWidth={panelWidth}
-                onPanelWidth={onPanelWidth}
-                onShowPanel={widenPanel}
-                onSessionRenamed={onSessionRenamed}
-                onDocsChange={onDocsChange}
-                registerPanel={registerWorkspacePanel}
-                onPaper={onPaper}
-                onNote={note}
-              />
+              <MarksHere.Provider key={tab.folder} value={{ api, folder: tab.folder, onNote: note }}>
+                <WorkspacePage
+                  api={api}
+                  folder={tab.folder}
+                  front={front}
+                  focus={!covered && front}
+                  running={sessionRunning(tab.folder)}
+                  refresh={readAgain}
+                  onBack={() => goWorkspace(null)}
+                  open={openSessions(tab.folder)}
+                  onNewSession={(folder) => newSession(folder)}
+                  onChecksDue={onChecksDue}
+                  onOpenSession={(folder, session, title) => openSession(folder, session, title)}
+                  onHandedIn={(folder, words, title) => addSession({ folder, session: null, title, pending: { kind: "paper", shown: words.shown, sent: words.sent } })}
+                  onSetNext={setNext}
+                  onForget={(folder) =>
+                    void api.forgetFolder(folder).then(
+                      async () => {
+                        await loadWorkspaces();
+                        goWorkspace(null);
+                      },
+                      (problem) => note(String(problem)),
+                    )
+                  }
+                  onPaste={(folder) => setOverlay({ kind: "paste", folder })}
+                  panelWidth={panelWidth}
+                  onPanelWidth={onPanelWidth}
+                  onShowPanel={widenPanel}
+                  onSessionRenamed={onSessionRenamed}
+                  onDocsChange={onDocsChange}
+                  registerPanel={registerWorkspacePanel}
+                  onPaper={onPaper}
+                  onNote={note}
+                />
+              </MarksHere.Provider>
             ) : (
               <HomePage
                 api={api}

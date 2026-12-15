@@ -25,6 +25,7 @@ import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type Untrie
 import { Line } from "../surface/Line";
 import type { CourseMap, MapItem, NotTried } from "../types";
 import { materialTitle, shortDay } from "../words";
+import { ItemMarks } from "./ItemMarks";
 import { Part } from "./Margin";
 import { NoticedLines, type NoticedActs } from "./Noticed";
 
@@ -145,6 +146,7 @@ function Detail({ item, byId, carrier, onPick, onRead, acts }: { item: MapItem; 
           <Line text={line} />
         </p>
       ))}
+      <ItemMarks item={item.id} />
       {item.evidence.note && <p className="map-note">What broke last time: {item.evidence.note}</p>}
       <NoticedLines lines={item.evidence.noticed ?? []} acts={acts} />
       <Links label="Uses" ids={item.uses} byId={byId} onPick={onPick} />
