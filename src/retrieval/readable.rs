@@ -381,8 +381,7 @@ mod tests {
 
         impl Dir {
             pub(super) fn new() -> Self {
-                let path =
-                    std::env::temp_dir().join(crate::learner::store::new_id("searchable").unwrap());
+                let path = std::env::temp_dir().join(crate::ids::new_id("searchable").unwrap());
                 std::fs::create_dir_all(&path).unwrap();
                 Self(path)
             }

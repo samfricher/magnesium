@@ -9,8 +9,7 @@ struct TestEnvironment {
 
 impl TestEnvironment {
     fn basic() -> Self {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("source-unit-test").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("source-unit-test").unwrap());
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         fs::write(
@@ -43,14 +42,6 @@ fn initialized_source_environment() -> TestEnvironment {
             .join(crate::workspace::CONTROL_DIR)
             .join("config.toml"),
         "schema_version=1\nworkspace_id='source-fixture'\n",
-    )
-    .unwrap();
-    crate::learner::LearnerStore::initialize(
-        &environment
-            .workspace
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        "source-fixture",
     )
     .unwrap();
     environment
@@ -542,16 +533,9 @@ fn pending_pdf_inspection_keeps_empty_text_and_exact_hashed_physical_page() {
     assert_eq!(inspected["anchor"]["physical_end"], 2);
     assert_eq!(inspected["basis"]["visual_analysis"], false);
 
-    crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        &workspace_id,
-    )
-    .unwrap();
     let writer = Connection::open(&index).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let resolved = resolve_workspace(root).unwrap();
+    let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
     let resolved = resolved.unwrap();
     let reference = SourcesRequest {
         action: SourceAction::Inspect,
@@ -625,7 +609,9 @@ fn sections_of_a_file_not_indexed_yet_say_so_and_how_far_the_folder_is() {
     };
     assert_eq!(status("lesson.md"), "indexed");
     assert_eq!(status("slides/lec08.qmd"), "pending");
-    let resolved = resolve_workspace(root).unwrap().unwrap();
+    let resolved = crate::adapter::helpers::resolve_workspace(root)
+        .unwrap()
+        .unwrap();
     let reference = SourcesRequest {
         action: SourceAction::Sections,
         schema_version: None,
@@ -913,13 +899,6 @@ fn pdf_status_and_outside_ranges_verify_bytes_after_manifest_snapshot() {
                     "schema_version = 1\nworkspace_id = \"source-freshness\"\n",
                 )
                 .unwrap();
-                crate::learner::LearnerStore::initialize(
-                    &root
-                        .join(crate::workspace::CONTROL_DIR)
-                        .join("state.sqlite"),
-                    "source-freshness",
-                )
-                .unwrap();
                 let request = RetrievalRequest {
                     active_workspace_id: "source-freshness".to_owned(),
                     lexical: SourceSearchRequest {
@@ -978,7 +957,7 @@ fn pdf_status_and_outside_ranges_verify_bytes_after_manifest_snapshot() {
                     assert!(report.hits.is_empty());
                 }
                 assert!(prepared, "PDF fixture preparation request cap exhausted");
-                let resolved = resolve_workspace(root).unwrap();
+                let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
                 let resolved = resolved.unwrap();
                 let reference = SourcesRequest {
                     action: SourceAction::Inspect,
@@ -1059,13 +1038,6 @@ fn source_reader_pins_manifest_and_candidate_generation_in_one_snapshot() {
         "schema_version = 1\nworkspace_id = \"source-snapshot\"\n",
     )
     .unwrap();
-    crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        workspace_id,
-    )
-    .unwrap();
     retrieve_workspace_sources(
         root,
         &index,
@@ -1081,7 +1053,7 @@ fn source_reader_pins_manifest_and_candidate_generation_in_one_snapshot() {
         CoordinatorBudget::default(),
     )
     .unwrap();
-    let resolved = resolve_workspace(root).unwrap();
+    let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
     let resolved = resolved.unwrap();
     let published = Arc::new(AtomicBool::new(false));
     let published_hook = published.clone();

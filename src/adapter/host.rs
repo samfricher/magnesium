@@ -331,8 +331,7 @@ mod boundary_tests {
     #[test]
     fn ordinal_files_cannot_follow_foreign_symlinks() {
         use std::os::unix::fs::symlink;
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("ordinal-boundary").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("ordinal-boundary").unwrap());
         std::fs::create_dir_all(
             root.join(crate::workspace::CONTROL_DIR)
                 .join("cache/host-ordinals"),
@@ -357,8 +356,7 @@ mod boundary_tests {
     #[test]
     fn an_ended_marker_that_is_a_link_is_refused() {
         use std::os::unix::fs::symlink;
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("ended-boundary").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("ended-boundary").unwrap());
         let ended = root
             .join(crate::workspace::CONTROL_DIR)
             .join(ENDED_SESSIONS);

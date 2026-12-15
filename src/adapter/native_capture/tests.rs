@@ -10,7 +10,7 @@ fn standard_hmac_sha256_rfc4231_vector() {
 }
 
 fn fixture() -> (PathBuf, Workspace, HostContext) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("native-ticket").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("native-ticket").unwrap());
     fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
     fs::write(
         root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -51,8 +51,7 @@ fn short_ticket_verifies_only_the_exact_current_turn_text_and_conversation() {
 
         let event = verify(&workspace, &host, &ticket, text, 1_500).unwrap();
         assert_eq!(event.text, text);
-        assert_eq!(event.external_event_key, event_key("turn-1"));
-        assert_eq!(event.occurred_at_ms, None);
+        assert_eq!(event.key, event_key("turn-1"));
 
         let other = HostContext {
             host_thread_id: "magnesium-h1:claude:other".into(),
@@ -200,7 +199,7 @@ fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
     assert_eq!(learner_text(&host, &talk), "why factorise first?");
     assert_eq!(
         intent(&host, &talk),
-        Some(crate::learner::MessageIntent::Talk)
+        Some(crate::message::MessageIntent::Talk)
     );
     assert_eq!(
         learner_text(&host, &learner_text(&host, &talk)),
@@ -208,7 +207,7 @@ fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
     );
     assert_eq!(
         intent(&host, TALK_LEAD),
-        Some(crate::learner::MessageIntent::Talk)
+        Some(crate::message::MessageIntent::Talk)
     );
     let pasted =
         format!("{TALK_LEAD}\n<pasted_content id=\"a1\">\nx² + 5x\n</pasted_content id=\"a1\">");
@@ -230,7 +229,7 @@ fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
 
 #[test]
 fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
-    use crate::learner::{Confidence, SourceSeen, WindowDispute, WindowSaid};
+    use crate::message::{Confidence, SourceSeen, WindowDispute, WindowSaid};
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),

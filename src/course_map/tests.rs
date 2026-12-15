@@ -15,7 +15,7 @@ struct Folder {
 
 impl Folder {
     fn new(files: &[&str]) -> Self {
-        let root = std::env::temp_dir().join(crate::learner::store::new_id("map-test").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("map-test").unwrap());
         for file in files {
             let path = root.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -342,13 +342,6 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
     let map = Map::load(&store.conn).unwrap();
     let target = map.target("midterm-2").unwrap();
     let page = super::render::plan_page(&map, &Evidence::default(), target, day());
-    let plan_dir = folder.root.join("Study/midterm-2");
-    std::fs::create_dir_all(&plan_dir).unwrap();
-    std::fs::write(plan_dir.join("plan.md"), &page).unwrap();
-    assert_eq!(
-        crate::digest::plan_test_date(&folder.root, "midterm-2"),
-        NaiveDate::from_ymd_opt(2026, 11, 20)
-    );
     assert!(page.contains("| When | 2026-11-20 (Fri) 16:00 |"));
     assert!(page.contains("| 1 | Language models |"));
     assert!(
@@ -764,7 +757,7 @@ fn reach_counts_what_a_section_and_the_items_inside_it_use_from_elsewhere() {
 #[test]
 fn a_backup_is_never_written_through_a_symlinked_backups_folder() {
     let folder = workspace_folder(&[]);
-    let outside = std::env::temp_dir().join(crate::learner::store::new_id("map-outside").unwrap());
+    let outside = std::env::temp_dir().join(crate::ids::new_id("map-outside").unwrap());
     std::fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, folder.root.join(".magnesium/backups")).unwrap();
     let workspace = crate::workspace::Workspace::discover(&folder.root)

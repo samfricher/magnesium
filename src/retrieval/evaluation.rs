@@ -376,7 +376,7 @@ fn measure_recovery(fixture: &WorkspaceFixture, judgments: &WorkspaceJudgments) 
     let canonical = fixture
         .root
         .join(crate::workspace::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     Connection::open(&canonical)
         .expect("open recovery sentinel store")
         .execute_batch(

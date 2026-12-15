@@ -49,7 +49,7 @@ fn day_of(row: &Value) -> Option<&str> {
 
 pub(crate) fn progress(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
     let today = crate::sittings::local_day(now_ms).to_string();
-    if workspace.upgrade_needed()? {
+    if workspace.upgrade_needed() {
         return Ok(json!({"active": true, "upgrade_needed": true, "today": today}));
     }
     let earlier = crate::record::earlier_answers(workspace)?;

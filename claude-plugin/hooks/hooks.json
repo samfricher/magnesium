@@ -8,7 +8,7 @@
           {
             "type": "command",
             "command": "magnesium _internal hook session-start --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 2
+            "timeout": 30
           }
         ]
       }
@@ -19,7 +19,7 @@
           {
             "type": "command",
             "command": "magnesium _internal hook user-prompt-submit --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 2
+            "timeout": 10
           }
         ]
       }
@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "magnesium _internal hook stop --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }
@@ -42,18 +42,6 @@
           {
             "type": "command",
             "command": "magnesium _internal hook session-end --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
-            "timeout": 3
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "mcp__plugin_magnesium_magnesium__learning_step",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "magnesium _internal hook post-tool-use --plugin-version 0.2.0 --adapter-protocol-version 2 --host-kind claude",
             "timeout": 3
           }
         ]

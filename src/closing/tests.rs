@@ -165,7 +165,7 @@ fn fixture() -> (std::path::PathBuf, Workspace) {
 
 fn ended_sitting(workspace: &Workspace) -> Sittings {
     let mut sittings = Sittings::open(workspace).unwrap();
-    sittings.note_learner_message(workspace, now_ms()).unwrap();
+    sittings.note_learner_message(now_ms()).unwrap();
     sittings.end(Some("a"), now_ms()).unwrap().unwrap();
     sittings
 }
@@ -211,7 +211,7 @@ fn a_store_from_before_the_end_table_is_read_without_changing_it() {
     conn.execute_batch("DROP TABLE sitting_ends;").unwrap();
     drop(conn);
     let mut sittings = Sittings::open(&workspace).unwrap();
-    sittings.note_learner_message(&workspace, now_ms()).unwrap();
+    sittings.note_learner_message(now_ms()).unwrap();
     drop(sittings);
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute_batch("DROP TABLE sitting_ends;").unwrap();

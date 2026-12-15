@@ -33,10 +33,12 @@ impl From<crate::retrieval::DiscoveryError> for CopyFailure {
 }
 
 const EXPORT_MARKER_CONTENT: &[u8] = b"magnesium-export-v2\n";
-const SERIALIZER: &str = "magnesium-export-v3";
-const EARLIER_SERIALIZER: &str = "magnesium-export-v2";
-const SCHEMA: &str = "magnesium-record/1";
-const EARLIER_SCHEMA: &str = "learner-model/v2";
+const SERIALIZER: &str = "magnesium-export-v4";
+const READABLE: [(&str, &str); 3] = [
+    (crate::record::SCHEMA, SERIALIZER),
+    (crate::record::SCHEMA, "magnesium-export-v3"),
+    ("learner-model/v2", "magnesium-export-v2"),
+];
 
 fn workspace(root: &Path) -> Result<Workspace, String> {
     Workspace::discover(root)
@@ -94,9 +96,9 @@ fn names(data: &Value) -> Vec<&String> {
 fn count(data: &Value, table: &str) -> usize {
     data[table].as_array().map_or(0, Vec::len)
 }
-fn readable(record: &Value, map: &Value, captured: usize) -> String {
+fn readable(record: &Value, map: &Value) -> String {
     let mut text = String::from(
-        "# Magnesium export\n\nA private copy of this study folder's record and course map, as they stood when it was made. `learner.json` holds every row: `record` is the record of turns, tasks, answers and marks, `map` is the course map, and `captured` is what was typed and replied, word for word.\n\n",
+        "# Magnesium export\n\nA private copy of this study folder's record and course map, as they stood when it was made. `learner.json` holds every row: `record` is the record of messages, turns, tasks, answers and marks, and `map` is the course map.\n\n",
     );
     text.push_str(&format!(
         "## Answers\n\n{} answers marked on the record, each a row of `answers` with its marks in `answer_items`. {} answers kept from before the record, each a row of `earlier_answers`: none of them counts as a pass. `magnesium attempts` lists both.\n\n",
@@ -110,12 +112,22 @@ fn readable(record: &Value, map: &Value, captured: usize) -> String {
         count(map, "files"),
     ));
     text.push_str(&format!(
-        "## Messages\n\n{captured} messages and replies kept word for word, in `captured`.\n\n"
+        "## Messages\n\n{} messages and replies kept word for word, each a row of `messages` in `record`.\n\n",
+        count(record, "messages"),
     ));
-    text.push_str(&format!(
-        "## Not in this export\n\nAn earlier version of Magnesium kept its notes about the learner, its review list, its practice items and its lesson checkpoints in `{}/state.sqlite`. That file stays in the study folder, unchanged, and is not copied here. Its marked answers are here, as `earlier_answers`.\n",
-        crate::workspace::CONTROL_DIR
-    ));
+    let kept: Vec<String> = record["earlier_stores"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|store| store["kept_as"].as_str())
+        .map(|name| format!("`{}/backups/{name}`", crate::workspace::CONTROL_DIR))
+        .collect();
+    if !kept.is_empty() {
+        text.push_str(&format!(
+            "## Not in this export\n\nAn earlier version of Magnesium kept its notes about the learner, its review list, its practice items and its lesson checkpoints in a file of its own. Its messages and marked answers are here. The file itself stays in the study folder as it was: {}.\n",
+            kept.join(", ")
+        ));
+    }
     text
 }
 fn validate_export_directory(destination: &Path) -> Result<(), String> {
@@ -127,10 +139,9 @@ fn validate_export_directory(destination: &Path) -> Result<(), String> {
     }
     let manifest: Value = serde_json::from_slice(&fs::read(&manifest).map_err(|e| e.to_string())?)
         .map_err(|_| "overwrite requires an existing Magnesium export manifest")?;
-    let this = manifest["schema"] == SCHEMA && manifest["serializer"] == SERIALIZER;
-    let earlier =
-        manifest["schema"] == EARLIER_SCHEMA && manifest["serializer"] == EARLIER_SERIALIZER;
-    if !this && !earlier {
+    if !READABLE.iter().any(|(schema, serializer)| {
+        manifest["schema"] == *schema && manifest["serializer"] == *serializer
+    }) {
         return Err("overwrite requires an existing Magnesium export directory".into());
     }
     Ok(())
@@ -169,12 +180,6 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
     cancellation.check().map_err(|error| error.to_string())?;
     let w = workspace(root)?;
     let id = w.id().map_err(|e| e.to_string())?;
-    if w.upgrade_needed()? {
-        return Err(
-            "this folder's record is from an earlier version: run magnesium init --upgrade-instructions first"
-                .into(),
-        );
-    }
     let parent = options
         .destination
         .parent()
@@ -212,13 +217,11 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
     let record = crate::record::exported(&w, tables)?.unwrap_or_else(|| json!({}));
     cancellation.check().map_err(|error| error.to_string())?;
     let map = crate::course_map::exported(&w, tables)?.unwrap_or_else(|| json!({}));
-    cancellation.check().map_err(|error| error.to_string())?;
-    let captured = crate::record::captured_log(&w)?;
-    let readable = readable(&record, &map, captured.len());
+    let readable = readable(&record, &map);
     let listed = json!({"record": names(&record), "map": names(&map)});
     let mut references: Vec<Value> = map["files"].as_array().cloned().unwrap_or_default();
     references.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-    let data = json!({"record": record, "map": map, "captured": captured});
+    let data = json!({"record": record, "map": map});
     let mut files = vec![
         (
             crate::retrieval::EXPORT_BOUNDARY_MARKER.to_owned(),
@@ -343,7 +346,7 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
             }
         }
     }
-    files.push(("manifest.json".into(),serde_json::to_vec_pretty(&json!({"schema":SCHEMA,"workspace_id":id,"serializer":SERIALIZER,"tables":listed,"source_coverage":source_coverage})).map_err(|e|e.to_string())?));
+    files.push(("manifest.json".into(),serde_json::to_vec_pretty(&json!({"schema":crate::record::SCHEMA,"workspace_id":id,"serializer":SERIALIZER,"tables":listed,"source_coverage":source_coverage})).map_err(|e|e.to_string())?));
     let stage = parent.join(format!(
         ".magnesium-export-stage-{}",
         crate::workspace::os_random_hex(16).map_err(|e| e.to_string())?
@@ -436,7 +439,7 @@ pub(crate) fn export_learner_data(root: &Path, options: &ExportOptions) -> Resul
     }
     let previous_export_backup = publication?;
     Ok(
-        json!({"schema":SCHEMA,"workspace_id":id,"destination":destination.to_string_lossy(),"previous_export_backup":previous_export_backup.as_ref().map(|p|p.to_string_lossy()),"format":match options.format{ExportFormat::Dir=>"dir",ExportFormat::Zip=>"zip"},"files":files.iter().map(|x|&x.0).collect::<Vec<_>>()}),
+        json!({"schema":crate::record::SCHEMA,"workspace_id":id,"destination":destination.to_string_lossy(),"previous_export_backup":previous_export_backup.as_ref().map(|p|p.to_string_lossy()),"format":match options.format{ExportFormat::Dir=>"dir",ExportFormat::Zip=>"zip"},"files":files.iter().map(|x|&x.0).collect::<Vec<_>>()}),
     )
 }
 pub(crate) fn run(

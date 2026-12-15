@@ -1,4 +1,3 @@
-use crate::learner::store::LearnerStore;
 use crate::workspace::{Workspace, reject_symlink_components, write_private_atomic};
 use serde_json::{Value, json};
 use std::process::ExitCode;
@@ -75,15 +74,7 @@ pub(crate) fn latest_hook_failure(workspace: &Workspace) -> Value {
 }
 pub(crate) fn inspect(workspace: &Workspace) -> Result<Value, String> {
     let id = workspace.id().map_err(|e| e.to_string())?;
-    reject_symlink_components(&workspace.store_path(), workspace.control())
-        .map_err(|e| e.to_string())?;
-    let store = LearnerStore::open(&workspace.store_path(), &id).map_err(|e| e.to_string())?;
-    let snapshot = store
-        .conn
-        .unchecked_transaction()
-        .map_err(|e| e.to_string())?;
-    let (memories,pending):(i64,i64)=snapshot.query_row("SELECT (SELECT count(*) FROM learner_memories WHERE lifecycle='active'),(SELECT count(*) FROM learning_events WHERE processing='pending')",[],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
-    let generations:Value=snapshot.query_row("SELECT memory_generation,observation_generation,memory_fts_generation,observation_fts_generation,event_generation,review_generation FROM workspace_meta",[],|r|Ok(json!({"memory":r.get::<_,i64>(0)?,"observation":r.get::<_,i64>(1)?,"memory_fts":r.get::<_,i64>(2)?,"observation_fts":r.get::<_,i64>(3)?,"event":r.get::<_,i64>(4)?,"review":r.get::<_,i64>(5)?}))).map_err(|e|e.to_string())?;
+    let record = crate::record::info(workspace)?;
     let instructions = match crate::workspace::instruction_bundle::installed_identity(
         workspace.control(),
     ) {
@@ -92,9 +83,16 @@ pub(crate) fn inspect(workspace: &Workspace) -> Result<Value, String> {
         }
         Err(detail) => json!({"status":"unavailable", "detail":detail}),
     };
-    Ok(
-        json!({"active":true,"instructions":instructions,"schema":"learner-model/v2","schema_version":crate::learner::store::SCHEMA_VERSION,"workspace_id":id,"workspace_path":workspace.root().to_string_lossy(),"runtime_version":env!("CARGO_PKG_VERSION"),"current_memory_count":memories,"pending_event_count":pending,"generations":generations,"index_current":crate::learner::search::index_current(&snapshot,false).map_err(|e|e.to_string())? && crate::learner::search::index_current(&snapshot,true).map_err(|e|e.to_string())?,"memory_index_current":crate::learner::search::index_current(&snapshot,false).map_err(|e|e.to_string())?,"observation_index_current":crate::learner::search::index_current(&snapshot,true).map_err(|e|e.to_string())?,"last_hook_error":latest_hook_failure(workspace)}),
-    )
+    Ok(json!({
+        "active": true,
+        "instructions": instructions,
+        "schema": crate::record::SCHEMA,
+        "workspace_id": id,
+        "workspace_path": workspace.root().to_string_lossy(),
+        "runtime_version": env!("CARGO_PKG_VERSION"),
+        "record": record,
+        "last_hook_error": latest_hook_failure(workspace),
+    }))
 }
 pub(crate) fn print_info(as_json: bool) -> ExitCode {
     let result = (|| {
@@ -102,7 +100,7 @@ pub(crate) fn print_info(as_json: bool) -> ExitCode {
         match Workspace::discover(&cwd).map_err(|e| e.to_string())? {
             Some(w) => inspect(&w),
             None => Ok(
-                json!({"active":false,"reason":"workspace_not_initialized","schema":"learner-model/v2"}),
+                json!({"active":false,"reason":"workspace_not_initialized","schema":crate::record::SCHEMA}),
             ),
         }
     })();
@@ -131,8 +129,7 @@ mod tests {
 
     #[test]
     fn every_hook_event_is_named_in_the_latest_failure() {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("diagnostics-test").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("diagnostics-test").unwrap());
         let control = root.join(crate::workspace::CONTROL_DIR);
         std::fs::create_dir_all(&control).unwrap();
         std::fs::write(
