@@ -166,7 +166,7 @@ The study window turns it on automatically.
 ## Local history
 
 Everything you type in an active session stays in `.magnesium/` on your computer.
-Magnesium records your answers, gaps, tutor help and checkpoints.
+Magnesium records your messages, the replies, your answers and their marks.
 When Magnesium or a file fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 
 ## Off the record
@@ -245,10 +245,10 @@ Start a new Claude Code session instead of using `/clear`, then type `/magnesium
 
 Ask the tutor to install tectonic, or ask for Markdown or HTML papers.
 
-## Wrong learner memory
+## A wrong mark
 
-Tell the tutor what actually happened and ask it to correct the memory.
-It checks your original work and updates the record while keeping history.
+Tell the tutor what actually happened.
+It checks your original work again and corrects the record. The first mark stays beside the correction.
 
 Next: type `/magnesium:help`.
 ````
