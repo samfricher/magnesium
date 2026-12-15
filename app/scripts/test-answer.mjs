@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { asShown, emptySession, fromMemory, linksOpenBeside, reduce, saidByTheWindow, sentWords, sourceOf, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
+const { asShown, emptySession, fromMemory, linksOpenBeside, reduce, saidByTheWindow, sentWords, sourceOf, taskLeftAt, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
 const { rebuild } = await import("../src/rebuild.ts");
 const { fixedKeys } = await import("../src/fixedKeys.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -52,6 +52,24 @@ assert.deepEqual(sentWords(one({ text: "x = 2", confidence: "guess" })), { text:
 assert.deepEqual(sentWords(one({ text: "start on week 5", taskOpen: false, confidence: "sure" })), { text: "start on week 5", signals: {} }, "with no task open there is nothing to be sure of");
 assert.deepEqual(sentWords(one({ text: "/magnesium:papers" })), { text: "/magnesium:papers" });
 assert.deepEqual(sentWords(line({ text: "start", role: "rest", taskOpen: false })), { text: "start" }, "a line outside a lesson carries no fields");
+
+{
+  const told = (learner, tutor = "", more = {}) => ({ session: "", ms: 1, learner, tutor, interrupted: false, ...more });
+  const asksTask = (reply) => reply.startsWith("**Task.**");
+  const leftAt = (turns, noneOnRecord = true) => taskLeftAt(turns, asksTask, noneOnRecord);
+  const set = told("Another.", "**Task.** What is 5 + 5?");
+  const mark = (more = {}) => ({ id: "7:0", at: "", label: "sum", mark: "right", help: "none", cold: true, paper: null, ...more });
+  assert.equal(leftAt([set]), 0, "a task the record does not know is open until something answers it");
+  assert.equal(leftAt([set, told("10", "", { said: "answer" })]), -1, "an answer from the card closes it");
+  assert.equal(leftAt([set, told("10")]), 0, "words typed on the line close nothing by themselves: the tutor judges them");
+  assert.equal(leftAt([set, told("10", "", { marks: [mark()] })]), -1, "an answer typed on the line closes the task once the tutor has marked it");
+  assert.equal(leftAt([set, told("10", "", { said: "answer", marks: [mark({ struck: true })] })]), 0, "a mark taken out opens the task again");
+  assert.equal(leftAt([set, told("is it 10?", "", { signals: { confidence: "guess" } })]), -1, "how sure he is says it is an answer, whatever it ends with");
+  const onRecord = { ...set, posed: "What is 5 + 5?" };
+  assert.equal(leftAt([onRecord, told("10")]), -1, "a task the record set and has closed is not opened again from its words");
+  assert.equal(leftAt([onRecord], false), 0, "until the record has been read, its words are what there is");
+  assert.equal(leftAt([{ ...set, interrupted: true }]), -1, "a reply that was stopped sets no task");
+}
 
 const check = { text: "a check", check: true };
 const practice = { text: "a task" };

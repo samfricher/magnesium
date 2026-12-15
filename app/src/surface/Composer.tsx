@@ -14,7 +14,9 @@ import { AnswerLine, type LineKey, type LinePaste } from "./AnswerLine";
 import { LineMenu, type LineRow } from "./LineMenu";
 import { MathsField, type MathsFieldHandle } from "./MathsField";
 
-export type Sending = { text: string; role: Role; signals?: Signals };
+export type Kept = { text: string; quote: string | null; files: string[]; confidence: Confidence | null };
+
+export type Sending = { text: string; role: Role; signals?: Signals; kept: Kept };
 
 export type MemoryControl = { on: boolean; practice: boolean; turn: (on: boolean) => void };
 
@@ -67,6 +69,7 @@ export type ComposerHandle = {
   add: (saved: string[]) => void;
   toggleSymbols: () => void;
   write: (chars: string, passage?: string) => void;
+  restore: (kept: Kept) => void;
   holds: () => boolean;
 };
 
@@ -228,7 +231,7 @@ export const Composer = memo(
     );
     const found = useMemo(() => (finding ? findSymbols(query, props.taskMaths ?? []) : []), [finding, query, props.taskMaths]);
     useEffect(() => {
-      if (!content) setConfidence(null);
+      if (!content && bare(held.current.text) && held.current.files.length === 0) setConfidence(null);
     }, [content]);
 
     const answers = props.role === "answer" || (props.role === "line" && props.taskOpen);
@@ -237,7 +240,7 @@ export const Composer = memo(
       const { role, busy, taskOpen } = latest.current;
       if (!content) {
         if (latest.current.onEmptyReturn) latest.current.onEmptyReturn();
-        else if (role === "rest") latest.current.onSend({ text: "", role });
+        else if (role === "rest") latest.current.onSend({ text: "", role, kept: { text: "", quote: null, files: [], confidence: null } });
         return;
       }
       if (busy && !force) {
@@ -258,7 +261,8 @@ export const Composer = memo(
         expr = line.trim() === "" ? drawn.expr : null;
         line = [line.trim(), "$" + drawn.tex + "$"].filter((each) => each !== "").join(" ");
       }
-      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen }), role });
+      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen }), role, kept: { text: inField ? line : text, quote, files, confidence } });
+      held.current = { text: "", quote: null, files: [], fieldTex: "" };
       setText("");
       setQuote(null);
       setConfidence(null);
@@ -340,6 +344,16 @@ export const Composer = memo(
         caretAt.current = next.length;
         if (chars !== "") change(next);
         else box.current?.focus();
+        latest.current.onWrite?.();
+      },
+      restore: (kept) => {
+        setQuote(kept.quote);
+        setFiles(kept.files);
+        held.current = { ...held.current, quote: kept.quote, files: kept.files };
+        caretAt.current = kept.text.length;
+        change(kept.text);
+        held.current = { ...held.current, text: kept.text };
+        setConfidence(kept.confidence);
         latest.current.onWrite?.();
       },
       holds: () => !bare(held.current.text) || held.current.fieldTex.trim() !== "" || held.current.files.length > 0 || held.current.quote !== null,

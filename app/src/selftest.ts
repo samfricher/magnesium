@@ -881,12 +881,17 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     const lessonLine = () => document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
     lessonLine().focus();
     boxOf(lessonLine())!.put("EXPIRED 10");
+    const sureOnLine = () => document.querySelector('.session.in-front [data-drive="sure-unsure"]')?.getAttribute("aria-checked") === "true";
+    await until("how sure he is, beside the words on the one line", () => document.querySelector('.session.in-front [data-drive="sure-unsure"]') !== null, 3000);
+    document.querySelector<HTMLElement>('.session.in-front [data-drive="sure-unsure"]')!.click();
+    await until("Unsure to be chosen", sureOnLine, 3000);
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the notice that Claude Code is signed out", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.kind === "sign_in"), 15_000);
     await wait(300);
     const signedOut = {
       shownAsReply: document.querySelector(".session.in-front .now.lesson")?.textContent?.includes("Failed to authenticate") ?? true,
       onLine: boxOf(lessonLine())!.value(),
+      unsure: sureOnLine(),
       task: actions.session()?.probe().task ?? null,
       kept: (await keptTurns()) - keptBefore,
       signIn: document.querySelector('.session.in-front [data-drive="sign-in"]') !== null,
@@ -901,6 +906,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     steps.signedOut = signedOut;
     if (signedOut.shownAsReply) throw new Error("Claude Code's line for a sign-in that ran out was drawn in the lesson");
     if (signedOut.onLine !== "EXPIRED 10") throw new Error(`an answer that reached no tutor is not back on the line: ${JSON.stringify(signedOut)}`);
+    if (!signedOut.unsure) throw new Error(`an answer that reached no tutor came back without how sure he was: ${JSON.stringify(signedOut)}`);
     if (!signedOut.task?.includes("5 + 5")) throw new Error(`an answer that reached no tutor closed its task: ${JSON.stringify(signedOut)}`);
     if (signedOut.kept !== 0) throw new Error(`an answer that reached no tutor was kept as a turn: ${JSON.stringify(signedOut)}`);
     if (!signedOut.signIn) throw new Error("the notice that Claude Code is signed out has no Sign in");
@@ -1415,7 +1421,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
 
     {
       actions.prefer({ answer: "card" });
-      actions.continueRecent();
+      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
       await until("the session again, for its answer card", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
       const at = (drive: string) => document.querySelector<HTMLElement>(`.session.in-front [data-drive="${drive}"]`);
       const card = () => document.querySelector<HTMLElement>('.session.in-front [data-role="answer-card"]:not([hidden])');
@@ -1449,6 +1455,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       key({ key: "Tab" });
       const landed = document.activeElement?.getAttribute("data-drive") ?? null;
       key({ key: "g" });
+      await until("Guess to be chosen by its letter", () => at("sure-guess")?.getAttribute("aria-checked") === "true", 3000);
       const guess = { words: boxOf(at("answer"))!.value(), chosen: card()?.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute("data-drive") ?? null };
       key({ key: "ArrowDown" });
       const crossed = document.activeElement === at("composer");
@@ -1465,10 +1472,39 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await until("the answer sent from the card", () => session().live?.learner === "eighteen s", 5000);
       const answered = { said: session().live?.said ?? null, signals: session().live?.signals ?? null, card: card() !== null };
       await until("the reply to the answer", () => idle(), 15_000);
-      steps.card = { asked, landed, guess, crossed, beside, kept, returned, answered };
+      await wait(300);
+      const lineAfter = boxOf(at("composer"))!.value();
+      steps.card = { asked, landed, guess, crossed, beside, kept, returned, answered, lineAfter };
       const right =
-        asked.once && asked.chat && landed === "sure-sure" && guess.words === "eighteen s" && guess.chosen === "sure-guess" && crossed && beside.said === null && !beside.signals?.answer && beside.card && kept.draft === "eighteen s" && kept.asks && returned;
+        asked.once && asked.chat && landed === "sure-sure" && guess.words === "eighteen s" && guess.chosen === "sure-guess" && crossed && beside.said === null && !beside.signals?.answer && beside.card && kept.draft === "eighteen s" && kept.asks && returned && lineAfter === "";
       if (!right || answered.said !== "answer" || !answered.signals?.answer || answered.signals.confidence !== "guess" || answered.card) throw new Error(`the task's card did not keep answers and talk apart: ${JSON.stringify(steps.card)}`);
+      await actions.session()!.say("One more.\n\n**Task.** What is 7 + 7?");
+      await until("the next task's card", () => idle() && (card()?.textContent ?? "").includes("7 + 7"), 15_000);
+      const keptTurnsNow = async () => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.length;
+      const keptBeforeDrop = await keptTurnsNow();
+      boxOf(at("answer"))!.put("DROPPED 14");
+      await until("how sure he is, on the card", () => at("sure-unsure") !== null, 3000);
+      at("sure-unsure")!.click();
+      await until("Unsure to be chosen on the card", () => at("sure-unsure")?.getAttribute("aria-checked") === "true", 3000);
+      at("answer")!.focus();
+      key({ key: "Enter" });
+      await until("the answer that reached no tutor", () => actions.session()?.probe().busy === false && session().notices.some((notice) => notice.text.includes("529")), 15_000);
+      await wait(400);
+      const dropped = {
+        onCard: at("answer") ? boxOf(at("answer"))!.value() : null,
+        onLine: boxOf(at("composer"))!.value(),
+        unsure: at("sure-unsure")?.getAttribute("aria-checked") === "true",
+        keyboard: document.activeElement?.getAttribute("data-drive") ?? null,
+        task: actions.session()?.probe().task ?? null,
+        kept: (await keptTurnsNow()) - keptBeforeDrop,
+      };
+      steps.droppedFromCard = dropped;
+      if (dropped.onCard !== "DROPPED 14" || dropped.onLine !== "" || !dropped.unsure || dropped.keyboard !== "answer" || !dropped.task?.includes("7 + 7") || dropped.kept !== 0) throw new Error(`an answer sent from the card that reached no tutor is not back on the card: ${JSON.stringify(dropped)}`);
+      key({ key: "Enter" });
+      await until("the reply to the answer sent again from the card", () => idle() && session().live?.learner === "DROPPED 14" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
+      const againFromCard = { kept: (await keptTurnsNow()) - keptBeforeDrop, task: actions.session()?.probe().task ?? null, card: card() !== null, onLine: boxOf(at("composer"))!.value(), signals: session().live?.signals ?? null };
+      steps.againFromCard = againFromCard;
+      if (againFromCard.kept !== 1 || againFromCard.task !== null || againFromCard.card || againFromCard.onLine !== "" || !againFromCard.signals?.answer || againFromCard.signals.confidence !== "unsure") throw new Error(`the answer sent again from the card was not taken as one answer: ${JSON.stringify(againFromCard)}`);
       actions.run("close-session");
       await until("the card's session to close", () => actions.session() === null, 10_000);
     }

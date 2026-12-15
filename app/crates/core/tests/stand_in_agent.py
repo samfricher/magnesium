@@ -347,6 +347,10 @@ def turn(text):
         own_error("Failed to authenticate: OAuth session expired and could not be refreshed",
                   "authentication_failed", 401)
         return
+    if "DROPPED" in text and STATE and not os.path.exists(os.path.join(STATE, "dropped-once")):
+        open(os.path.join(STATE, "dropped-once"), "w").close()
+        own_error("API Error: 529 Overloaded", "overloaded_error", 529)
+        return
     if "NOMODEL" in text:
         own_error("There's an issue with the selected model (claude-opus-4-6). It may not exist or you may not "
                   "have access to it. Run --model to pick a different model.", "model_not_found", 404)

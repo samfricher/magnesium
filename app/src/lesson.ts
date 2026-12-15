@@ -391,6 +391,21 @@ export function opening(text: string): { stoppedAt: string | null; topic: string
   return found ? { stoppedAt: found[1]?.trim() || null, topic: found[2]?.trim() || null } : null;
 }
 
+function closesTask(turn: LessonTurn): boolean {
+  if (turn.marks && turn.marks.length > 0) return turn.marks.some((mark) => !mark.struck);
+  return turn.said === "answer" || Boolean(turn.signals?.confidence);
+}
+
+export function taskLeftAt(turns: LessonTurn[], poses: (reply: string) => boolean, noneOnRecord: boolean): number {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i];
+    if (poses(turn.tutor)) return turn.interrupted || (noneOnRecord && turn.posed !== undefined) ? -1 : i;
+    if (closesTask(turn)) return -1;
+    if (turn.said === "opening" || opening(turn.learner)) return -1;
+  }
+  return -1;
+}
+
 const HANDED_IN = /^Mark my /;
 
 export function saidByTheWindow(text: string): boolean {
