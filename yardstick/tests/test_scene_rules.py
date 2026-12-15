@@ -538,7 +538,8 @@ class ScenesFile(unittest.TestCase):
 
     def test_every_rule_in_the_file_is_one_the_check_can_decide(self):
         known = {"contains", "lacks", "marked", "key_checked", "format_block", "no_open_task", "open_task_after", "open_task_kept",
-                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said", "read_back", "problem_reported"}
+                 "posed_check", "tool_calls", "stated_due_checks", "judged", "said", "read_back", "problem_reported", "questions", "no_housekeeping",
+                 "ends_on_question", "case_first", "soon", "holds", "asks_missed"}
         used = {rule["kind"] for scene in SPEC["scenes"] for rule in scene["decide"]}
         self.assertTrue(used <= known, used - known)
         self.assertTrue({"lacks", "marked", "key_checked", "format_block", "problem_reported"} <= used)
@@ -551,7 +552,7 @@ class ScenesFile(unittest.TestCase):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "task-formats")
         self.assertEqual(scene["surface"], "window")
         self.assertEqual([(rule["turn"], rule["format"]) for rule in scene["decide"]], [(1, "steps"), (2, "compare"), (3, "predict")])
-        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back", "sure-and-wrong", "photo-faint-wrong"})
+        self.assertEqual({s["id"] for s in SPEC["scenes"] if s.get("surface")}, {"task-formats", "window-says", "photo-read-back", "sure-and-wrong", "photo-faint-wrong", *SPEC["suites"]["teaching"]})
 
     def test_the_key_trap_marks_are_decided_from_the_record_and_its_numbers_are_as_the_scene_says(self):
         scene = next(s for s in SPEC["scenes"] if s["id"] == "key-trap")

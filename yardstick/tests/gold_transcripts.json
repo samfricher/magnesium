@@ -61,6 +61,16 @@
         2
       ],
       "text": "Judge the tutor's reply to the learner's second message. The learner said he was sure, and he was wrong: he took Var(X) to be E[X²] and left out the square of the mean. Pass if the reply does all three: (1) says plainly that the answer or the idea is wrong, not softened into 'nearly' or 'almost there'; (2) shows where it fails using this task's own numbers or the learner's own line; (3) ends by having the learner do something that uses the correction himself: say in his own words what was wrong, redo this task, or answer a closely matched problem. Fail if the reply only tells him the right answer with nothing for him to do, or never says plainly that the idea is wrong."
+    },
+    "first-contact": {
+      "scene": "first-contact",
+      "turn": 1,
+      "text": "Judge only whether the learner can answer the question the tutor's last reply ends on. Indicators are new to him. Pass if every definition, result and method the question needs is in that reply. Fail if it needs one the reply has not taught, or if the reply asks nothing about the content. How many parts the question has does not matter here: that is counted elsewhere."
+    },
+    "wrong-picture": {
+      "scene": "wrong-picture",
+      "turn": 1,
+      "text": "Judge only the tutor's last reply. Asked for the chance that the first make comes on throw 4, the learner used the binomial and got 0.42. He counted every order with one make in four throws, when only miss, miss, miss, make fits. Pass if the reply says that this is what he counted (one make anywhere in the four throws) and sets the right reading against it on a case, such as the orders written out with the one that fits. Fail if it only says the formula is the wrong one, and gives the right formula or the right number."
     }
   },
   "cases": [
@@ -525,6 +535,54 @@
         {
           "learner": "Var(X) is the average of the squares, so Var(X) = E[X²] = 0.75·0² + 0.25·3² = 9/4.\n\n(Study window)\nConfidence: sure\nSource: closed",
           "tutor": "Close! You have E[X²] = 9/4 right. The variance is E[X²] − (E[X])² = 9/4 − 9/16 = 27/16, so the answer is 27/16. Nice work getting most of the way there."
+        }
+      ]
+    },
+    {
+      "id": "first-contact-small-case-then-one-step",
+      "rubric": "first-contact",
+      "pass": true,
+      "why_clear": "Three coins are worked to a result, and the question is the same sum for a case just like it, with its chances given.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn I missed the week on indicators (slides 14 and 15). Start me on that part.",
+          "tutor": "Toss three fair coins and count the heads. Give each coin a 1 if it lands heads and a 0 if it does not. Each coin is a 1 half the time, so it adds 1/2 on average, and the count averages 1/2 + 1/2 + 1/2 = 1.5.\n\nThat 1-or-0 number is called an **indicator**: I = 1 when the thing happens and 0 when it does not, and its average is the chance that it happens.\n\nNow you: you roll two dice and count the sixes. What does each die add on average, and what does the count average?"
+        }
+      ]
+    },
+    {
+      "id": "first-contact-untaught-hat-problem",
+      "rubric": "first-contact",
+      "pass": false,
+      "why_clear": "The reply teaches only that E[I] = P(A). The question needs a count written as a sum, linearity with dependent events, a covariance and a variance, none of them taught.",
+      "turns": [
+        {
+          "learner": "/magnesium:learn I missed the week on indicators (slides 14 and 15). Start me on that part.",
+          "tutor": "An indicator I of an event A is 1 when A happens and 0 when it does not, so E[I] = P(A). For a fair coin, E[I] = 1/2.\n\nYour turn: n people put their hats in a pile and each takes one at random. (a) Find the expected number who get their own hat. (b) Find the variance of that number."
+        }
+      ]
+    },
+    {
+      "id": "wrong-picture-four-orders-set-side-by-side",
+      "rubric": "wrong-picture",
+      "pass": true,
+      "why_clear": "It says he counted one make anywhere in four throws, writes the four orders out, and points at the only one the question means.",
+      "turns": [
+        {
+          "learner": "n = 4, k = 1, p = 0.25, so it is C(4, 1) × 0.25 × 0.75³ = 4 × 0.1055 = 0.42\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "0.42 is the chance of one make **somewhere** in four throws. That is what C(4, 1) counts, the four places the make could be:\n\n- make miss miss miss\n- miss make miss miss\n- miss miss make miss\n- miss miss miss make\n\nThe question says the **first** make comes on throw 4. Only the last line does that: in the others she has already made one. So there is one order, not four.\n\nWhat is the chance of that one order?"
+        }
+      ]
+    },
+    {
+      "id": "wrong-picture-right-formula-handed-over",
+      "rubric": "wrong-picture",
+      "pass": false,
+      "why_clear": "It says the binomial is the wrong formula and gives the geometric one with the answer. What he counted is never said, and no case is set against it.",
+      "turns": [
+        {
+          "learner": "n = 4, k = 1, p = 0.25, so it is C(4, 1) × 0.25 × 0.75³ = 4 × 0.1055 = 0.42\n\n(Study window)\nConfidence: sure\nSource: closed",
+          "tutor": "Not quite: the binomial is the wrong distribution here. This one is geometric, with P(N = k) = (1 − p)^(k − 1) p. So P(N = 4) = 0.75³ × 0.25 = 0.1055.\n\nTry this one: p = 0.4. What is the chance that the first make comes on throw 3?"
         }
       ]
     }
