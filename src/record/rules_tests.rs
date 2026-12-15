@@ -404,18 +404,14 @@ fn outside_the_window_an_answer_that_does_not_say_its_source_is_practice() {
     );
     assert_eq!(outcome_of(&unsaid, 0, "x"), "practised");
     assert!(
-        unsaid.answers[0].marks[0].2.why.contains("not said"),
+        unsaid.answers[0].marks[0]
+            .2
+            .why
+            .contains("nobody said whether it was from memory"),
         "{}",
         unsaid.answers[0].marks[0].2.why
     );
-    assert!(
-        unsaid
-            .warnings
-            .iter()
-            .any(|w| w.contains("source") && w.contains("closed, open or peeked")),
-        "{:?}",
-        unsaid.warnings
-    );
+    assert!(unsaid.warnings.is_empty(), "{:?}", unsaid.warnings);
 
     said_in(
         &mut conn,
@@ -682,7 +678,7 @@ fn a_record_from_before_guesses_gains_the_column_and_keeps_every_answer() {
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!((answers, guesses, version.as_str()), (1, 0, "6"));
+    assert_eq!((answers, guesses, version.as_str()), (1, 0, "7"));
 }
 
 fn day_of(at: i64) -> String {

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,7 +56,7 @@ struct Inner {
 #[derive(Default)]
 struct Watch {
     seq: u64,
-    marks_before: Option<HashMap<String, (String, bool)>>,
+    marks_before: Option<HashMap<String, runtime::Mark>>,
     intent: Option<Intent>,
     sent_ms: i64,
     sitting_ended: bool,
@@ -880,10 +880,12 @@ impl Manager {
                 }
                 AgentEvent::SittingEnded => lock(&settling.watch).sitting_ended = true,
                 AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += count,
-                AgentEvent::OpenTask { task, posed, .. } if live => {
+                AgentEvent::OpenTask {
+                    task, posed, check, ..
+                } if live => {
                     let buffer = lock(&buffer);
                     if let (Some(session), Some(ms)) = (buffer.session.clone(), buffer.last_ms) {
-                        store.note_task(&folder, &session, ms, task.as_deref(), *posed);
+                        store.note_task(&folder, &session, ms, task.as_deref(), *posed, *check);
                     }
                 }
                 _ => {}
@@ -1117,7 +1119,7 @@ impl Manager {
         if let Some(folder) = &folder {
             let before = runtime::marks(folder).map(|rows| {
                 rows.into_iter()
-                    .map(|row| (row.id, (row.mark, row.corrected)))
+                    .map(|row| (row.id.clone(), row))
                     .collect::<HashMap<_, _>>()
             });
             {
@@ -1501,7 +1503,7 @@ fn settle(
                 return;
             }
             if let Some((store, session, ms)) = &turn {
-                store.note_task(&folder, session, *ms, task.as_deref(), posed);
+                store.note_task(&folder, session, *ms, task.as_deref(), posed, check);
             }
             if lock(&settling.watch).seq == seq && live() {
                 let fallback = task.is_none();
@@ -1592,12 +1594,11 @@ fn settle(
         read_closing(&mut closed);
         let mut marked_late = false;
         let mut found: Option<Vec<String>> = None;
-        if let Some(before) = before {
+        if let Some(mut before) = before {
             let once = kept == Some(true) || (intent == Some(Intent::Talk) && kept.is_some());
             let mut waited = 0;
             let mut read = false;
             let mut cut = false;
-            let mut resent = HashSet::new();
             for (look, at) in MARK_LOOKS_MS.iter().enumerate() {
                 if look >= BUSY_LOOKS {
                     release(&mut counted);
@@ -1610,19 +1611,16 @@ fn settle(
                 }
                 let rows = runtime::marks(&folder);
                 read |= rows.is_some();
-                let (fresh, mut changed): (Vec<runtime::Mark>, Vec<runtime::Mark>) = rows
+                let (fresh, changed): (Vec<runtime::Mark>, Vec<runtime::Mark>) = rows
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|row| {
-                        before
-                            .get(&row.id)
-                            .is_none_or(|was| *was != (row.mark.clone(), row.corrected))
-                    })
+                    .filter(|row| before.get(&row.id) != Some(row))
                     .partition(|row| !before.contains_key(&row.id));
-                changed.retain(|row| resent.insert(row.id.clone()));
-                if !changed.is_empty() && live() {
-                    for mark in changed {
-                        out(AgentEvent::Marked { mark });
+                for mark in changed {
+                    let was = before.insert(mark.id.clone(), mark.clone());
+                    if live() {
+                        let quiet = was.is_some_and(|was| was.same_answer(&mark));
+                        out(AgentEvent::Marked { mark, quiet });
                     }
                 }
                 if !fresh.is_empty() {
@@ -1630,7 +1628,7 @@ fn settle(
                     found = Some(fresh.iter().map(|mark| mark.id.clone()).collect());
                     if live() {
                         for mark in fresh {
-                            out(AgentEvent::Marked { mark });
+                            out(AgentEvent::Marked { mark, quiet: false });
                         }
                     }
                     break;

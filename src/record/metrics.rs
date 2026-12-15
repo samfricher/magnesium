@@ -95,7 +95,7 @@ fn calibration(conn: &Connection, view: Option<&RecordView>) -> Value {
         conn,
         "SELECT a.confidence, i.item, i.mark FROM marks i JOIN answers a ON a.answer_no = i.answer_no
           WHERE a.confidence IS NOT NULL AND a.help = 'none' AND coalesce(a.guess, 0) = 0
-            AND (a.source IS NULL OR a.source = 'closed')
+            AND (i.source IS NULL OR i.source = 'closed')
           ORDER BY a.at_ms, a.answer_no",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     );
@@ -111,7 +111,7 @@ fn calibration(conn: &Connection, view: Option<&RecordView>) -> Value {
     }
     let mut out = overall.to_json();
     out["counted"] = json!(
-        "answers given with no help and no source open, where the learner said how sure they were before the mark; right is 1 and anything else is 0"
+        "answers given with no help and not said to have the source open, where the learner said how sure they were before the mark; right is 1 and anything else is 0"
     );
     out["by_knowledge_type"] = Value::Object(
         by_type
@@ -231,7 +231,7 @@ fn slips(conn: &Connection) -> Value {
         "kept_as_a_slip": called.len() - recorded_as_gap,
         "recorded_as_a_gap": recorded_as_gap,
         "rate": share(recorded_as_gap, called.len()),
-        "counted": "unaided answers not right that the tutor called a slip; one is recorded as a gap when the item has no standing pass or already has a slip since its last pass",
+        "counted": "unaided answers not right that the tutor called a slip; one is recorded as a gap when the item already has a slip since its last pass",
     })
 }
 
@@ -240,7 +240,7 @@ fn checks(conn: &Connection) -> Value {
         conn,
         "SELECT c.verdict,
                 NOT EXISTS(SELECT 1 FROM answer_items i WHERE i.answer_no = c.answer_no AND i.mark <> 'right'),
-                EXISTS(SELECT 1 FROM corrections x WHERE x.answer_no = c.answer_no)
+                EXISTS(SELECT 1 FROM marks m WHERE m.answer_no = c.answer_no AND m.mark <> m.first_mark)
            FROM answer_checks c",
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     );

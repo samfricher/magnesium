@@ -10,7 +10,7 @@ import { Tabs, tabId, type Crumb, type TabView } from "./pages/Tabs";
 import { WorkspacePage } from "./pages/Workspace";
 import { wantGlass } from "./glass";
 import { actionOf, applyPrefs, flushPlaces, keepPanelWidth, keyName, loadPrefs, panelWidthKept, savePrefs, SITTING_GAP_MS, type KeyAction, type Prefs } from "./prefs";
-import { docsOf, fitPanelWidth, workspaceDocsKey } from "./docs";
+import { docCommandsOff, docsOf, fitPanelWidth, workspaceDocsKey } from "./docs";
 import { Commands } from "./surface/Commands";
 import { loadSession, loadSettings, type SessionKit, type SettingsKit } from "./later";
 import { setupReady } from "./setup";
@@ -751,11 +751,7 @@ export function App() {
     if (!page) disabled.push("look-back");
     if (!inSession) disabled.push("plan");
     const docs = inSession ? (handles.current[activeTab.key]?.docs() ?? null) : pageFolder ? docsOf(workspaceDocsKey(pageFolder)) : null;
-    const withDoc = docs !== null && docs.shown !== null && (inSession ? panel : true) && !(docs.expanded && docs.lessonFront);
-    if (!inSession && !(docs && docs.open.length > 0)) disabled.push("expand-panel", "flip-panel");
-    else if (!(docs && docs.shown !== null) && !docs?.expanded) disabled.push("flip-panel");
-    if (!withDoc) disabled.push("close-document", "share-document");
-    if (!withDoc || !/\.pdf$/i.test(docs?.shown ?? "")) disabled.push("zoom-in-document", "zoom-out-document", "zoom-fit-document");
+    disabled.push(...docCommandsOff(docs, { session: inSession, panel, covered: inSession && (handles.current[activeTab.key]?.docCovered() ?? false) }));
     if (!inSession && !pageFolder) disabled.push("open-document");
     if (busyKey === null) disabled.push("stop-reply");
     const front = inSession ? activeTab.folder : (pageFolder ?? (workspaces ? (mostRecent(workspaces) ?? workspaces[0])?.folder : undefined));
@@ -769,7 +765,7 @@ export function App() {
         plan: panel ? "Hide Plan" : "Show Plan",
         "expand-panel": docs?.expanded && !docs.lessonFront ? (inSession ? "Put the Panel Beside the Lesson" : "Put the Panel Beside the Page") : "Expand Panel",
         "flip-panel":
-          docs?.expanded && !docs.lessonFront && !(page === "folded" && handles.current[activeTab.key]?.docClosed())
+          docs?.expanded && !docs.lessonFront
             ? inSession
               ? "Switch to the Lesson"
               : "Switch to the Page"
@@ -956,7 +952,7 @@ export function App() {
   const frontDocs = activeTab.kind === "session" ? (panel ? (handles.current[activeTab.key]?.docs() ?? null) : null) : pageFolder ? docsOf(workspaceDocsKey(pageFolder)) : null;
   const flipState: string | null =
     frontDocs && frontDocs.expanded && (activeTab.kind === "session" || frontDocs.open.length > 0)
-      ? frontDocs.lessonFront || (activeTab.kind === "session" && answerPages[activeTab.key] === "folded" && handles.current[activeTab.key]?.docClosed())
+      ? frontDocs.lessonFront
         ? "Document"
         : activeTab.kind === "session"
           ? "Lesson"

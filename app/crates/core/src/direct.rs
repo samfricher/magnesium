@@ -565,7 +565,6 @@ pub fn told_of(result: &Value, facts_given: bool) -> String {
     let mut result = result.clone();
     if let Some(fields) = result.as_object_mut() {
         fields.remove("guidance");
-        fields.remove("second_marker");
         if facts_given {
             fields.remove("state");
         }
@@ -587,8 +586,6 @@ const NOT_KEPT: &str =
     "Your last message's record could not be kept, so it is not marked. The lesson goes on.";
 const NOT_KNOWN: &str = "Your record did not answer in time, so your last message may not be marked. The lesson goes on.";
 const FROM_PLANNER: &str = "This message is from the planning run, not from the learner, and nothing of it is recorded as theirs. Tell the learner in your reply what it means for them, and ask the questions it lists. Write no turn block after this reply.";
-
-const FROM_SECOND: &str = "This message is from the second marker, not from the learner, and nothing of it is recorded as theirs. Write no turn block after this reply.";
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
 
@@ -1091,10 +1088,8 @@ pub fn lesson_state(
     sender: Option<&str>,
 ) -> LessonState {
     let mut lines = vec![format!("Now: {now}.")];
-    match sender {
-        Some(helpers::SECOND_FROM) => lines.push(FROM_SECOND.to_owned()),
-        Some(_) => lines.push(FROM_PLANNER.to_owned()),
-        None => {}
+    if sender.is_some() {
+        lines.push(FROM_PLANNER.to_owned());
     }
     if let Some(notice) = notice.map(str::trim).filter(|n| !n.is_empty()) {
         lines.push(notice.to_owned());
@@ -1668,10 +1663,6 @@ mod tests {
         let report = helpers::from_planner("Plan built.");
         let state = lesson_state("now", None, None, helpers::sender(&report));
         assert!(state.contains(FROM_PLANNER));
-        let found =
-            helpers::from_second("- q1: you marked wrong, the second marker finds it right");
-        let state = lesson_state("now", None, None, helpers::sender(&found));
-        assert!(state.contains(FROM_SECOND) && !state.contains(FROM_PLANNER));
         assert_eq!(
             message(&state, &report, true),
             format!("<lesson-state>\n{}\n</lesson-state>\n\n{report}", &*state)

@@ -601,7 +601,9 @@ impl Live {
                 AgentEvent::OpenTask {
                     task: open, posed, ..
                 } => task = Some((open, posed)),
-                AgentEvent::Marked { mark } => marks.push(format!("{} {}", mark.mark, mark.label)),
+                AgentEvent::Marked { mark, .. } => {
+                    marks.push(format!("{} {}", mark.mark, mark.label))
+                }
                 AgentEvent::Settled => return (task, marks),
                 _ => {}
             }

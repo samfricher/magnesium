@@ -6,13 +6,16 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
 
 #[cfg(test)]
 const SCHEMA_2: &str = include_str!("schema_2.sql");
+
+#[cfg(test)]
+const SCHEMA_6: &str = include_str!("schema_6.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -65,6 +68,13 @@ const GUESS: &str =
 
 const FROM_5_TO_6: &str = r#"
 UPDATE meta SET value = '6' WHERE key = 'version';
+"#;
+
+const CORRECTED_SOURCE: &str = "ALTER TABLE corrections ADD COLUMN source TEXT CHECK (source IS NULL OR source IN ('closed','open','peeked'))";
+
+const FROM_6_TO_7: &str = r#"
+DROP VIEW IF EXISTS marks;
+UPDATE meta SET value = '7' WHERE key = 'version';
 "#;
 
 const ITEM_MOVES: &str = r#"
@@ -131,7 +141,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '6');
+INSERT OR IGNORE INTO meta VALUES('version', '7');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -290,7 +300,8 @@ CREATE TABLE IF NOT EXISTS corrections(
   why TEXT NOT NULL,
   note TEXT,
   at_ms INTEGER NOT NULL,
-  error TEXT CHECK (error IS NULL OR error IN ('slip','gap'))
+  error TEXT CHECK (error IS NULL OR error IN ('slip','gap')),
+  source TEXT CHECK (source IS NULL OR source IN ('closed','open','peeked'))
 );
 CREATE INDEX IF NOT EXISTS corrections_mark ON corrections(answer_no, item, correction_no);
 CREATE TRIGGER IF NOT EXISTS corrections_kept BEFORE DELETE ON corrections
@@ -386,8 +397,12 @@ SELECT i.answer_no AS answer_no, i.item AS item,
        CASE WHEN coalesce(c.outcome, i.outcome) = 'disputed' THEN 'from a blank page; a second marking that disagreed is no longer counted'
             ELSE coalesce(c.why, i.why) END AS why,
        i.mark AS first_mark, c.turn_no AS corrected_turn,
-       CASE WHEN c.correction_no IS NULL THEN i.error ELSE c.error END AS error
-  FROM answer_items i LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
+       CASE WHEN c.correction_no IS NULL THEN i.error ELSE c.error END AS error,
+       coalesce((SELECT s.source FROM corrections s
+                  WHERE s.answer_no = i.answer_no AND s.source IS NOT NULL
+                  ORDER BY s.correction_no DESC LIMIT 1), a.source) AS source
+  FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
+  LEFT JOIN corrections c ON c.answer_no = i.answer_no AND c.item = i.item
    AND c.correction_no = (SELECT max(d.correction_no) FROM corrections d
                            WHERE d.answer_no = i.answer_no AND d.item = i.item);
 "#;
@@ -541,21 +556,27 @@ pub(crate) fn in_memory() -> Result<Connection, String> {
 }
 
 #[cfg(test)]
-pub(crate) fn in_memory_as_first_made() -> Result<Connection, String> {
+fn in_memory_as(schema: &str) -> Result<Connection, String> {
     let conn = Connection::open_in_memory().map_err(fail)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")
         .map_err(fail)?;
-    conn.execute_batch(SCHEMA_1).map_err(fail)?;
+    conn.execute_batch(schema).map_err(fail)?;
     Ok(conn)
 }
 
 #[cfg(test)]
+pub(crate) fn in_memory_as_first_made() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_1)
+}
+
+#[cfg(test)]
 pub(crate) fn in_memory_as_made_before_error_kinds() -> Result<Connection, String> {
-    let conn = Connection::open_in_memory().map_err(fail)?;
-    conn.execute_batch("PRAGMA foreign_keys=ON;")
-        .map_err(fail)?;
-    conn.execute_batch(SCHEMA_2).map_err(fail)?;
-    Ok(conn)
+    in_memory_as(SCHEMA_2)
+}
+
+#[cfg(test)]
+pub(crate) fn in_memory_as_made_before_a_source_could_be_corrected() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_6)
 }
 
 #[cfg(test)]
@@ -615,6 +636,16 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         }
         tx.execute_batch(ITEM_MOVES).map_err(fail)?;
         tx.execute_batch(FROM_5_TO_6).map_err(fail)?;
+    }
+    if version(&tx)? == 6 {
+        if tx
+            .prepare("SELECT source FROM corrections LIMIT 0")
+            .is_err()
+        {
+            tx.execute_batch(CORRECTED_SOURCE).map_err(fail)?;
+        }
+        tx.execute_batch(FROM_6_TO_7).map_err(fail)?;
+        tx.execute_batch(SCHEMA).map_err(fail)?;
     }
     tx.commit().map_err(fail)
 }

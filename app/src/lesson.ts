@@ -51,6 +51,7 @@ export type SessionState = {
   notices: Notice[];
   startedMs: number | null;
   task?: { text: string | null; fallback?: boolean; check?: boolean };
+  taskUntold?: boolean;
   answersOnly?: boolean;
 };
 
@@ -65,7 +66,7 @@ export const emptySession: SessionState = {
 
 export type Action =
   | { type: "opened"; turns: Turn[] }
-  | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
+  | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null; check?: boolean } }
   | { type: "marks"; turns: LessonTurn[] }
   | { type: "older"; turns: LessonTurn[] }
   | { type: "reopened" }
@@ -141,6 +142,10 @@ function addNotice(notices: Notice[], notice: Notice): Notice[] {
   return [...kept, notice].slice(-3);
 }
 
+export function withMark(marks: Mark[], mark: Mark): Mark[] {
+  return marks.some((held) => held.id === mark.id) ? marks.map((held) => (held.id === mark.id ? mark : held)) : marks;
+}
+
 function onEvent(state: SessionState, event: AgentEvent): SessionState {
   const live = state.live ?? blankLive("", Date.now(), "idle");
   switch (event.type) {
@@ -150,7 +155,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
         notices: event.problems.reduce((all, text) => addNotice(all, { kind: "other", text }), state.notices),
       };
     case "turn_started":
-      return { ...state, live: { ...live, status: "writing" }, notices: state.notices.filter((n) => n.kind !== "retry") };
+      return { ...state, taskUntold: true, live: { ...live, status: "writing" }, notices: state.notices.filter((n) => n.kind !== "retry") };
     case "text_delta":
       return { ...state, live: { ...live, streaming: live.streaming + event.text, status: "writing", doing: null } };
     case "text_done":
@@ -193,7 +198,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     case "notice":
       return { ...state, notices: addNotice(state.notices, { kind: event.kind, text: event.text }) };
     case "exited": {
-      const ended = { ...state, open: false, cards: [], live: state.live ? { ...live, status: "idle" as Status } : null };
+      const ended = { ...state, taskUntold: false, open: false, cards: [], live: state.live ? { ...live, status: "idle" as Status } : null };
       if (event.expected) return ended;
       const text = `The tutor’s program stopped. ${event.detail ?? ""} Send your message again to restart it.`.replace(/\s+/g, " ");
       return { ...ended, notices: addNotice(state.notices, { kind: "turn", text }) };
@@ -202,11 +207,11 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       const held = state.earlier.findIndex((turn) => turn.marks?.some((mark) => mark.id === event.mark.id));
       if (held >= 0) {
         const earlier = state.earlier.map((turn, at) =>
-          at === held ? { ...turn, marks: (turn.marks ?? []).map((mark) => (mark.id === event.mark.id ? event.mark : mark)) } : turn,
+          at === held ? { ...turn, marks: withMark(turn.marks ?? [], event.mark) } : turn,
         );
         return { ...state, earlier };
       }
-      if (!state.live) return state;
+      if (!state.live || (event.quiet && !state.live.marks?.some((mark) => mark.id === event.mark.id))) return state;
       const marks = [...(state.live.marks ?? []).filter((mark) => mark.id !== event.mark.id), event.mark];
       return { ...state, live: { ...state.live, marks } };
     }
@@ -215,14 +220,15 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
     case "step_begun":
       return state.live ? { ...state, live: { ...state.live, step: { n: event.n, of: event.of, name: event.name } } } : state;
     case "plan_changed":
-    case "settled":
       return state;
+    case "settled":
+      return state.taskUntold ? { ...state, taskUntold: false } : state;
     case "answers_only":
       return state.answersOnly === event.on ? state : { ...state, answersOnly: event.on };
     case "open_task": {
       const task = event.fallback ? { text: event.task, fallback: true } : event.check && event.task ? { text: event.task, check: true } : { text: event.task };
-      if (!event.posed || !event.task || !state.live) return { ...state, task };
-      return { ...state, task, live: { ...state.live, posed: event.task } };
+      if (!event.posed || !event.task || !state.live) return { ...state, taskUntold: false, task };
+      return { ...state, taskUntold: false, task, live: { ...state.live, posed: event.task } };
     }
   }
 }
@@ -423,7 +429,7 @@ export function pickedWords(answers: Answer[]): string {
     .join("\n");
 }
 
-export type SourceState = "closed" | "open" | "peeked";
+export type SourceState = "closed" | "peeked";
 
 export type Line = {
   text: string;
@@ -431,7 +437,6 @@ export type Line = {
   quote: string | null;
   confidence: string | null;
   source: SourceState | null;
-  ask: { prefix: string } | null;
   expr?: string | null;
   place: "rest" | "lesson";
   taskOpen: boolean;
@@ -442,33 +447,38 @@ export const bareLine = (text: string) => /^[\s$]*$/.test(text);
 
 const holds = (line: Pick<Line, "text" | "files">) => !bareLine(line.text) || line.files.length > 0;
 
-export function canSaySure(line: Pick<Line, "text" | "files" | "quote" | "place" | "taskOpen">): boolean {
-  return line.place === "lesson" && line.taskOpen && line.quote === null && holds(line);
+export function canSaySure(line: Pick<Line, "text" | "files" | "place" | "taskOpen">): boolean {
+  return line.place === "lesson" && line.taskOpen && holds(line);
+}
+
+export function mayGoUnmarked(line: Pick<Line, "text" | "files" | "taskOpen"> & { taskUnseen: boolean }): boolean {
+  return (line.taskOpen || line.taskUnseen) && holds(line);
+}
+
+export function linksOpenBeside(state: Pick<SessionState, "task" | "taskUntold">, peeked: boolean): boolean {
+  if (state.task === undefined) return state.taskUntold !== true;
+  return state.task.check !== true || peeked;
 }
 
 export function sourceOf(task: { check?: boolean } | null, peeked: boolean): SourceState | null {
-  if (task === null) return null;
-  if (task.check !== true) return "open";
-  return peeked ? "peeked" : "closed";
+  return task?.check === true ? (peeked ? "peeked" : "closed") : null;
 }
 
 const EXPR_BYTES = 400;
 
-export function sentWords(line: Line): { text: string; talk: boolean; signals?: Signals } {
-  const typed = !bareLine(line.text);
-  const talk = line.talk || line.quote !== null;
-  const answers = line.place === "lesson" && line.taskOpen && !talk && holds(line);
+export function sentWords(line: Line): { text: string; intent?: Intent; signals?: Signals } {
+  const onTask = line.place === "lesson" && line.taskOpen && !line.talk && holds(line);
+  const answer = onTask && line.quote === null;
   const words = line.text.trim();
-  const said = line.ask && typed && !talk && !words.startsWith(line.ask.prefix.trim()) ? `${line.ask.prefix}${words}` : words;
-  const parts = [line.quote !== null ? withQuote(line.quote, words) : said];
-  if (line.files.length > 0) parts.push(attachedWords(line.files, line.place === "lesson" && line.taskOpen && !talk));
-  const text = parts.filter((part) => part !== "").join("\n\n");
-  if (line.place !== "lesson" || (!answers && words.startsWith("/"))) return { text, talk };
+  const parts = [line.quote !== null ? withQuote(line.quote, words) : words];
+  if (line.files.length > 0) parts.push(attachedWords(line.files, answer));
+  const sent = { text: parts.filter((part) => part !== "").join("\n\n"), ...(line.talk ? { intent: "talk" as const } : answer ? { intent: "answer" as const } : {}) };
+  if (line.place !== "lesson" || (!onTask && words.startsWith("/"))) return sent;
   const signals: Signals = {};
-  if (line.confidence && answers) signals.confidence = line.confidence as Signals["confidence"];
-  if (line.source && answers) signals.source = line.source;
-  if (line.expr && answers && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
-  return { text, talk, signals };
+  if (line.confidence && onTask) signals.confidence = line.confidence as Signals["confidence"];
+  if (line.source && onTask) signals.source = line.source;
+  if (line.expr && onTask && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
+  return { ...sent, signals };
 }
 
 export function attachedWords(paths: string[], working: boolean): string {

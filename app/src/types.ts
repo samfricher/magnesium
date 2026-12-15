@@ -74,6 +74,7 @@ export type Turn = {
   task?: string | null;
   posed?: boolean;
   noted?: boolean;
+  check?: boolean;
   mark_ids?: string[] | null;
   closing?: string[] | null;
   step?: StepBegun | null;
@@ -87,7 +88,7 @@ export type LessonPage = {
   turns: Turn[];
   before_ms?: number;
   open_task?: string;
-  last_noted?: { task: string | null };
+  last_noted?: { task: string | null; check?: boolean };
 };
 
 export type LessonInfo = {
@@ -181,7 +182,7 @@ export type AgentEvent =
   | { type: "notice"; kind: NoticeKind; text: string }
   | { type: "exited"; expected: boolean; detail: string | null }
   | { type: "plan_changed"; what: PlanPart[] }
-  | { type: "marked"; mark: Mark }
+  | { type: "marked"; mark: Mark; quiet?: boolean }
   | { type: "open_task"; task: string | null; posed: boolean; fallback?: boolean; check?: boolean }
   | { type: "answers_only"; on: boolean }
   | { type: "closing"; lines: string[] }

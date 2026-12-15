@@ -25,6 +25,8 @@ if [ "$PART" != "--rust" ]; then
   node scripts/test-reveal.mjs
   node scripts/test-quote.mjs
   node scripts/test-dispute.mjs
+  node scripts/test-docs.mjs
+  node scripts/test-reading.mjs
   node scripts/test-answer.mjs
   node scripts/test-held-answer.mjs
   node scripts/test-blocks.mjs

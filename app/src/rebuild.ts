@@ -15,7 +15,7 @@ export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: strin
   saved.forEach((turn, at) => {
     const said = saids[at];
     const lesson: LessonTurn = { session: turn.session, ms: turn.ms, learner: turn.learner, tutor: turn.tutor, interrupted: turn.interrupted, ...(said ? { said } : {}), ...(turn.signals ? { signals: turn.signals } : {}) };
-    if (said === "answer" && open) lesson.question = open;
+    if ((said === "answer" || said === undefined) && open) lesson.question = open;
     if (turn.noted && turn.posed && turn.task) lesson.posed = turn.task;
     if (owned[at].length > 0) lesson.marks = owned[at];
     if (turn.closing && turn.closing.length > 0) lesson.closing = turn.closing;
