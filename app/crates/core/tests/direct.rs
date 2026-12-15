@@ -1311,7 +1311,7 @@ fn a_direct_lesson_whose_clean_conversation_cannot_start_goes_on_and_is_recorded
     let away = bench.model.with_extension("away");
     fs::rename(&bench.model, &away).unwrap();
     events.clear();
-    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    manager.send("b = -5").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     assert!(notices(&events).is_empty(), "{:?}", notices(&events));
     assert!(!bench.states().last().unwrap().contains(GOES_ON));
@@ -1349,7 +1349,7 @@ fn a_message_sent_to_a_conversation_that_is_gone_is_kept_once_when_it_is_sent_ag
             .unwrap()
     };
     reopen(&manager);
-    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    manager.send("b = -5").unwrap();
     let end = events.until("the turn to end", |e| {
         matches!(e, AgentEvent::TurnEnded { .. })
     });
@@ -1369,7 +1369,7 @@ fn a_message_sent_to_a_conversation_that_is_gone_is_kept_once_when_it_is_sent_ag
     );
 
     reopen(&manager);
-    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    manager.send("b = -5").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let states = bench.states();
     let opening = states.last().unwrap();
