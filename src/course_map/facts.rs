@@ -1208,6 +1208,11 @@ impl Map {
             })
     }
 
+    pub(crate) fn knowledge_type(&self, id: &str) -> Option<&str> {
+        let own = |id: &str| self.item(id)?.knowledge_type.as_deref();
+        own(id).or_else(|| own(&self.idea_of(id).filter(|_| self.kind(id) == "form")?))
+    }
+
     pub(crate) fn reaches(&self, task: &str) -> Vec<String> {
         let mut reached = vec![task.to_owned()];
         let mut at = 0;

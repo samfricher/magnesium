@@ -2429,6 +2429,20 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
         "three forms, the bridge, the gate and two exercises: {counts}"
     );
     assert_eq!(counts["asked_by_no_planned_task"], 2, "{counts}");
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "items": [
+            {"id": "lec08.2.step", "knowledge_type": "skill"},
+            {"id": "lec08.2.step.two", "knowledge_type": "causal"}]}),
+    )
+    .unwrap();
+    let typed = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        ["lec08.2.step.weight", "lec08.2.step.two"].map(|id| typed.knowledge_type(id)),
+        [Some("skill"), Some("causal")],
+        "a form is the kind of knowledge its idea is unless it says otherwise"
+    );
 
     write(
         &mut store,
@@ -2455,7 +2469,7 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
     }
     let page = super::render::map_page(&map, &through, target, day());
     for line in [
-        "    - `lec08.2.step` one recurrence step (idea)",
+        "    - `lec08.2.step` one recurrence step (idea, skill)",
         "      - `lec08.2.step.weight` an input weight is asked (form). never asked, no task",
     ] {
         assert!(page.contains(line), "{line}\n{page}");

@@ -521,7 +521,7 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
         if plan.needs_a_task(map, evidence, &in_scope, id) {
             no_task += 1;
         }
-        if map.item(id).is_some_and(|i| i.knowledge_type.is_none()) {
+        if map.knowledge_type(id).is_none() {
             untyped += 1;
         }
     }
@@ -620,7 +620,7 @@ fn item_line(map: &Map, evidence: &Evidence, id: &str) -> Value {
         "kind": item.map(|i| i.kind.clone()),
         "record": evidence.words(map, id),
     });
-    if let Some(known) = item.and_then(|i| i.knowledge_type.as_deref()) {
+    if let Some(known) = map.knowledge_type(id) {
         value["knowledge_type"] = json!(known);
     }
     value
@@ -1934,7 +1934,7 @@ fn view_of(map: &Map) -> RecordView {
     let kinds = map
         .items
         .iter()
-        .filter_map(|item| Some((item.id.clone(), item.knowledge_type.clone()?)))
+        .filter_map(|item| Some((item.id.clone(), map.knowledge_type(&item.id)?.to_owned())))
         .collect();
     let sections = map
         .items
