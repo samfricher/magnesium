@@ -303,7 +303,12 @@ fn last_target(
     })
 }
 
-pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
+pub(crate) fn carried(
+    workspace: &Workspace,
+    host: &HostContext,
+    now_ms: i64,
+    room: usize,
+) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let view = crate::course_map::record_view(workspace);
     Some(carried::text(
@@ -312,6 +317,7 @@ pub(crate) fn carried(workspace: &Workspace, host: &HostContext, now_ms: i64) ->
         view.as_ref(),
         &turn::thread_key(host),
         now_ms,
+        room,
     ))
 }
 
