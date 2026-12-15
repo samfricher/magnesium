@@ -257,6 +257,14 @@ impl Earlier {
         self.on.get(id)
     }
 
+    pub(crate) fn items(&self) -> BTreeSet<String> {
+        self.rows
+            .iter()
+            .filter(|row| row["mark"] != "declined")
+            .filter_map(|row| row["item"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     pub(crate) fn counts(&self) -> Value {
         let by = |who: &str| self.rows.iter().filter(|r| r["placed_by"] == who).count();
         let placed = self.rows.iter().filter(|r| r["item"].is_string()).count();

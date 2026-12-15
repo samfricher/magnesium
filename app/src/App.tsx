@@ -4,12 +4,13 @@ import { core, isDemo } from "./bridge";
 import { harnessOn, mark, ready, setProbe } from "./boot";
 import { whenBuilt, whenDrawn } from "./reveal";
 import { HomePage, mostRecent, programNote, setupStep } from "./pages/Home";
+import { putOnLine } from "./lineWords";
 import { checksAlone } from "./next";
 import { TabPage } from "./pages/TabPage";
 import { Tabs, tabId, type Crumb, type TabView } from "./pages/Tabs";
 import { WorkspacePage } from "./pages/Workspace";
 import { wantGlass } from "./glass";
-import { actionOf, applyPrefs, flushPlaces, keepPanelWidth, keyName, loadPrefs, panelWidthKept, savePrefs, SITTING_GAP_MS, type KeyAction, type Prefs } from "./prefs";
+import { actionOf, applyPrefs, flushPlaces, keepPanelWidth, keyName, loadPrefs, panelWidthKept, placeKey, savePrefs, SITTING_GAP_MS, type KeyAction, type Prefs } from "./prefs";
 import { docsOf, fitPanelWidth, workspaceDocsKey } from "./docs";
 import { Commands } from "./surface/Commands";
 import { loadSession, loadSettings, type SessionKit, type SettingsKit } from "./later";
@@ -235,6 +236,18 @@ export function App() {
       addSession({ folder, session, title });
     },
     [activate, addSession],
+  );
+
+  const setNext = useCallback(
+    (folder: string, words: string) => {
+      const here = now.current.tabs.filter((each): each is SessionTab => each.kind === "session" && each.folder === folder);
+      const open = here.find((each) => each.key === now.current.liveKey) ?? here[here.length - 1];
+      const key = open?.key ?? addSession({ folder, session: null, title: NEW_TITLE });
+      putOnLine(placeKey(folder, open?.session ?? null, key), words);
+      if (open) activate(key);
+      else void loadWorkspaces();
+    },
+    [activate, addSession, loadWorkspaces],
   );
 
   const continueRecent = useCallback(() => {
@@ -1022,6 +1035,7 @@ export function App() {
                 onChecksDue={onChecksDue}
                 onOpenSession={(folder, session, title) => openSession(folder, session, title)}
                 onHandedIn={(folder, words, title) => addSession({ folder, session: null, title, pending: { kind: "paper", shown: words.shown, sent: words.sent } })}
+                onSetNext={setNext}
                 onForget={(folder) =>
                   void api.forgetFolder(folder).then(
                     async () => {

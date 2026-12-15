@@ -1,16 +1,103 @@
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 
-import { carriedBy, carryingWords, detailLines, earlierGroups, earlierGroupWords, earlierWords, errorRows, groupsOf, markCount, shortWords, slipLines, stateOf, sureLaterWords, surenessRow, tally, testsOf, type Group } from "../courseMap";
+import {
+  carriedBy,
+  carryingWords,
+  detailLines,
+  earlierGroups,
+  earlierGroupWords,
+  earlierWords,
+  errorRows,
+  groupsOf,
+  itemName,
+  markCount,
+  shortWords,
+  slipLines,
+  stateOf,
+  sureLaterWords,
+  surenessRow,
+  tally,
+  testsOf,
+  type Group,
+} from "../courseMap";
+import { firstRows, pageOf, untriedGroups, untriedWords, whereWords, type UntriedRow } from "../notTried";
 import { Line } from "../surface/Line";
-import type { CourseMap, MapItem } from "../types";
+import type { CourseMap, MapItem, NotTried } from "../types";
 import { materialTitle, shortDay } from "../words";
 import { Part } from "./Margin";
 
 type Props = {
   map: CourseMap;
   onTarget: (target: string) => void;
-  onRead: (path: string) => void;
+  onRead: (path: string, page?: number | null) => void;
+  onSet: (words: string) => void;
 };
+
+type Read = Props["onRead"];
+
+const UNTRIED_SHOWN = 10;
+
+function UntriedName({ row }: { row: UntriedRow }) {
+  return (
+    <>
+      <span className="map-untried-name">
+        <Line text={row.name} />
+      </span>{" "}
+      {row.where && <span className="map-untried-note">{row.where}</span>}{" "}
+      {row.comingUp && (
+        <span className="map-untried-note" title={row.comingUp}>
+          in the plan
+        </span>
+      )}
+    </>
+  );
+}
+
+function Untried({ found, onRead, onSet }: { found: NotTried; onRead: Read; onSet: (words: string) => void }) {
+  const [all, setAll] = useState(false);
+  const groups = useMemo(() => untriedGroups(found), [found]);
+  const long = found.count > UNTRIED_SHOWN + 2;
+  return (
+    <Part head="Not tried yet" className="map-untried">
+      <p className="mg-cue" data-role="untried-count">
+        {untriedWords(found)}
+      </p>
+      {(all || !long ? groups : firstRows(groups, UNTRIED_SHOWN)).map((group) => (
+        <div key={group.key} className="map-untried-group">
+          <p className="map-group-title">
+            <Line text={group.title} />
+            {group.from && <span className="mg-inline">{group.from}</span>}
+          </p>
+          <div role="list">
+            {group.rows.map((row) => (
+              <div key={row.item} role="listitem" className="mg-row map-untried-row" data-item={row.item}>
+                <span className="mg-row-name">
+                  {row.file ? (
+                    <button type="button" className="mg-name-act" data-drive={`untried-read-${row.item}`} title="Read it beside the page" onClick={() => onRead(row.file!, row.page)}>
+                      <UntriedName row={row} />
+                    </button>
+                  ) : (
+                    <UntriedName row={row} />
+                  )}
+                </span>
+                <span className="mg-row-end">
+                  <button type="button" className="mg-act" data-drive={`untried-set-${row.item}`} title="Put it on the lesson’s line as the next thing to be set" onClick={() => onSet(row.ask)}>
+                    Set it
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      {long && (
+        <button className="space-link map-untried-all" data-drive="untried-all" aria-expanded={all} onClick={() => setAll((was) => !was)}>
+          {all ? "Fewer" : `All ${found.count}`}
+        </button>
+      )}
+    </Part>
+  );
+}
 
 function End({ item }: { item: MapItem }) {
   return (
@@ -32,7 +119,7 @@ function Links({ label, ids, byId, onPick }: { label: string; ids: string[]; byI
           <Fragment key={id}>
             {item ? (
               <button type="button" className="map-link" data-drive={`map-link-${id}`} onClick={() => onPick(id)}>
-                <Line text={item.title} />
+                <Line text={itemName(item, byId)} />
               </button>
             ) : (
               <span className="map-link quiet">{id}, not in this test</span>
@@ -46,8 +133,8 @@ function Links({ label, ids, byId, onPick }: { label: string; ids: string[]; byI
   );
 }
 
-function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: Map<string, MapItem>; carrier: string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
-  const where = item.file ? `${materialTitle(item.file.replace(/^.*\//, ""))}${item.anchor_start ? `, lines ${item.anchor_start}–${item.anchor_end ?? item.anchor_start}` : ""}` : null;
+function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: Map<string, MapItem>; carrier: string | null; onPick: (id: string) => void; onRead: Read }) {
+  const where = item.file ? whereWords(item.file, item.anchor_start, item.anchor_end) : null;
   return (
     <div className="map-detail" data-drive={`map-detail-${item.id}`}>
       {detailLines(item.evidence, undefined, carrier).map((line) => (
@@ -61,7 +148,7 @@ function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: 
       {where && item.file && (
         <p className="map-where">
           {where}
-          <button type="button" className="mg-act" data-drive={`map-read-${item.id}`} onClick={() => onRead(item.file!)}>
+          <button type="button" className="mg-act" data-drive={`map-read-${item.id}`} onClick={() => onRead(item.file!, pageOf(item.file!, item.anchor_start))}>
             Read it
           </button>
         </p>
@@ -70,13 +157,13 @@ function Detail({ item, byId, carrier, onPick, onRead }: { item: MapItem; byId: 
   );
 }
 
-function ItemRow({ item, open, onPick, children }: { item: MapItem; open: boolean; onPick: (id: string) => void; children?: ReactNode }) {
+function ItemRow({ item, name, open, onPick, children }: { item: MapItem; name: string; open: boolean; onPick: (id: string) => void; children?: ReactNode }) {
   const quiet = ["new", "cut", "aside"].includes(stateOf(item.evidence));
   return (
     <div role="listitem" className={`map-item${open ? " open" : ""}`} data-item={item.id}>
       <button className={`mg-row mg-hit map-row${quiet ? " quiet" : ""}`} data-drive={`map-item-${item.id}`} data-row="" aria-expanded={open} onClick={() => onPick(item.id)}>
         <span className="mg-row-name">
-          <Line text={item.title} />
+          <Line text={name} />
         </span>
         <span className="mg-row-end">
           <End item={item} />
@@ -87,7 +174,7 @@ function ItemRow({ item, open, onPick, children }: { item: MapItem; open: boolea
   );
 }
 
-function Outline({ groups, byId, open, carrierOf, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; carrierOf: (id: string) => string | null; onPick: (id: string) => void; onRead: (path: string) => void }) {
+function Outline({ groups, byId, open, carrierOf, onPick, onRead }: { groups: Group[]; byId: Map<string, MapItem>; open: string | null; carrierOf: (id: string) => string | null; onPick: (id: string) => void; onRead: Read }) {
   return (
     <div className="map-outline">
       {groups.map((group) => (
@@ -97,7 +184,7 @@ function Outline({ groups, byId, open, carrierOf, onPick, onRead }: { groups: Gr
           </p>
           <div role="list">
             {group.items.map((item) => (
-              <ItemRow key={item.id} item={item} open={open === item.id} onPick={onPick}>
+              <ItemRow key={item.id} item={item} name={itemName(item, byId, group.id)} open={open === item.id} onPick={onPick}>
                 {open === item.id && <Detail item={item} byId={byId} carrier={carrierOf(item.id)} onPick={onPick} onRead={onRead} />}
               </ItemRow>
             ))}
@@ -108,7 +195,7 @@ function Outline({ groups, byId, open, carrierOf, onPick, onRead }: { groups: Gr
   );
 }
 
-export function CourseMapParts({ map, onTarget, onRead }: Props) {
+export function CourseMapParts({ map, onTarget, onRead, onSet }: Props) {
   const [open, setOpen] = useState<string | null>(null);
   const [testOpen, setTestOpen] = useState<string | null>(null);
   const [earlierOpen, setEarlierOpen] = useState(false);
@@ -123,7 +210,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
     <>
       <Part head="Your work" className="mg-work map-work">
         <p className="mg-cue map-summary">
-          {`${name}: ${counts.items} ${counts.items === 1 ? "idea" : "ideas"} in the material for it. `}
+          {`${name}: ${counts.items} ${counts.items === 1 ? "idea or problem" : "ideas and problems"} in the material for it. `}
           {counts.passed > 0 ? `${counts.passed} passed from a blank page` : "None passed from a blank page yet"}
           {counts.practised > 0 ? `, ${counts.practised} practised but not yet passed` : ""}
           {counts.workedEarlier > 0 ? `, ${counts.workedEarlier} worked on earlier` : ""}
@@ -145,6 +232,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
           </p>
         )}
       </Part>
+      {(map.not_tried?.count ?? 0) > 0 && <Untried key={map.target} found={map.not_tried!} onRead={onRead} onSet={onSet} />}
       <Outline groups={groups} byId={byId} open={open} carrierOf={(id) => carriedBy(map, id)?.title ?? null} onPick={pick} onRead={onRead} />
       {tests.length > 0 && (
         <Part head="Tests" className="map-tests">
@@ -163,7 +251,7 @@ export function CourseMapParts({ map, onTarget, onRead }: Props) {
                       {run.marks.map(({ item, mark }) => (
                         <p key={item.id} className="map-fact">
                           <button type="button" className="map-link" onClick={() => setOpen(item.id)}>
-                            <Line text={item.title} />
+                            <Line text={itemName(item, byId)} />
                           </button>
                           : {mark}
                         </p>
