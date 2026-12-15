@@ -4,8 +4,8 @@ use tauri::http::{Request, Response, StatusCode};
 
 pub const SCHEME: &str = "visual";
 
-const PAGE: &str = include_str!("../../src/visual/frame.html");
-const SCRIPT: &str = include_str!("../../src/visual/frame.js");
+const PAGE: &str = include_str!("../visual/frame.html");
+const SCRIPT: &str = include_str!("../visual/frame.js");
 const POLICY: &str = "default-src 'none'; script-src visual://localhost/frame.js; worker-src blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
 
 #[cfg(debug_assertions)]

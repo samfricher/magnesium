@@ -42,6 +42,7 @@ if [ "$PART" != "--pages" ]; then
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo test --locked -p mg-core
+  cargo test --locked -p magnesium-window
 fi
 
 if [ "$PART" = "--window" ]; then
