@@ -10,18 +10,22 @@ use std::time::{Duration, Instant};
 use mg_core::agent::{AgentEvent, Intent};
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn executable(path: &Path, script: &str) {
     fs::write(path, script).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn row(id: &str) -> Value {
+    json!({"attempt_id": id, "answered_at": "2026-11-13 13:15", "mark": "right", "help": "none", "cold": false, "label": "sign of b", "paper": null})
+}
+
 fn record(folder: &Path, ids: &[&str]) {
-    let rows: Vec<_> = ids
-        .iter()
-        .map(|id| json!({"attempt_id": id, "answered_at": "2026-11-13 13:15", "mark": "right", "help": "none", "cold": false, "label": "sign of b", "paper": null}))
-        .collect();
+    record_rows(folder, &ids.iter().map(|id| row(id)).collect::<Vec<_>>());
+}
+
+fn record_rows(folder: &Path, rows: &[Value]) {
     let temp = folder.join("attempts.json.tmp");
     fs::write(&temp, json!({ "attempts": rows }).to_string()).unwrap();
     fs::rename(temp, folder.join("attempts.json")).unwrap();
@@ -51,7 +55,7 @@ impl Events {
         self.until("the record read", |e| matches!(e, AgentEvent::Settled))
             .into_iter()
             .filter_map(|event| match event {
-                AgentEvent::Marked { mark } => Some(mark.id),
+                AgentEvent::Marked { mark, .. } => Some(mark.id),
                 _ => None,
             })
             .collect()
@@ -139,5 +143,40 @@ fn each_turn_keeps_the_marks_shown_for_its_message() {
     assert_eq!(
         kept,
         [ids(&["a-1"]), ids(&["a-2", "a-3"]), None, ids(&["a-4"])]
+    );
+
+    let put_right = |words: &str, rows: &[Value]| {
+        manager.send_with(words, Some(Intent::Talk)).expect("sent");
+        record_rows(&folder, rows);
+        match events
+            .until("the corrected mark", |e| {
+                matches!(e, AgentEvent::Marked { .. })
+            })
+            .pop()
+        {
+            Some(AgentEvent::Marked { mark, quiet }) => (mark.id, mark.source, mark.pass, quiet),
+            _ => unreachable!(),
+        }
+    };
+    let mut rows = ["a-1", "a-2", "a-3", "a-4"].map(row);
+    rows[0]["corrected"] = json!(true);
+    rows[0]["source"] = json!("open");
+    assert_eq!(
+        put_right("the notes were open", &rows),
+        ("a-1".to_owned(), Some("open".to_owned()), None, false)
+    );
+    rows[0]["source"] = json!("closed");
+    rows[0]["cold"] = json!(true);
+    rows[0]["pass"] = json!(1);
+    assert_eq!(
+        put_right("no, that was from memory", &rows),
+        ("a-1".to_owned(), Some("closed".to_owned()), Some(1), false),
+        "a second correction of the same answer reaches the page as the first did"
+    );
+    rows[0]["next_day"] = json!("2026-11-15");
+    assert_eq!(
+        put_right("another answer on the same idea", &rows),
+        ("a-1".to_owned(), Some("closed".to_owned()), Some(1), true),
+        "what only follows from another answer goes to the page without being announced"
     );
 }

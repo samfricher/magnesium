@@ -47,6 +47,7 @@ function anchorNow(section: HTMLElement, anchor: Anchor): HTMLElement | null {
 export function readingSpot(view: () => HTMLElement | null, section: () => HTMLElement | null): Spot {
   let following = true;
   let writing = false;
+  let strokes = 0;
   let seenTop = 0;
   let anchor: Anchor | null = null;
 
@@ -82,7 +83,12 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
     },
     wrote: () => {
       writing = following;
-      requestAnimationFrame(() => requestAnimationFrame(() => (writing = false)));
+      const stroke = ++strokes;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (stroke === strokes) writing = false;
+        }),
+      );
     },
     restore: (fromFoot) => {
       const shown = view();

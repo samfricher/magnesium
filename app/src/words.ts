@@ -88,7 +88,7 @@ export function passDaySpoken(mark: Mark): string | null {
 }
 
 function slipWords(mark: Mark): string | null {
-  return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip: the days you have earned stand." : null;
+  return mark.error === "slip" && mark.help === "none" && (mark.mark === "wrong" || mark.mark === "partly") ? "A slip, not a gap: it clears no days." : null;
 }
 
 export function markShort(mark: Mark): string {

@@ -75,6 +75,26 @@ pub struct Mark {
     pub corrected: bool,
 }
 
+impl Mark {
+    pub fn same_answer(&self, other: &Mark) -> bool {
+        (
+            &self.mark,
+            &self.help,
+            self.cold,
+            &self.error,
+            &self.source,
+            self.corrected,
+        ) == (
+            &other.mark,
+            &other.help,
+            other.cold,
+            &other.error,
+            &other.source,
+            other.corrected,
+        )
+    }
+}
+
 pub fn marks_from(printed: &str) -> Option<Vec<Mark>> {
     let value: Value = serde_json::from_str(printed).ok()?;
     let rows = value["attempts"].as_array()?;

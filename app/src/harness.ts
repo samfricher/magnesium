@@ -472,7 +472,7 @@ async function listen(): Promise<void> {
       turnsEnded += 1;
     }
     if (event.type === "step_begun") stepsBegun += 1;
-    if (event.type === "marked") marksSeen += 1;
+    if (event.type === "marked" && !event.quiet) marksSeen += 1;
     note(event);
   });
 }

@@ -35,6 +35,20 @@ export function docTitle(path: string): string {
   return materialTitle(file);
 }
 
+export function docCommandsOff(docs: Docs | null, at: { session: boolean; panel: boolean; covered: boolean }): string[] {
+  const off = new Set<string>();
+  const aside = docs !== null && docs.expanded && docs.lessonFront;
+  const inFront = docs !== null && docs.shown !== null && (at.panel || !at.session) && !aside;
+  if (!at.session && (docs === null || docs.open.length === 0)) ["expand-panel", "flip-panel"].forEach((command) => off.add(command));
+  else if ((docs === null || docs.shown === null) && !docs?.expanded) off.add("flip-panel");
+  if (!inFront) off.add("close-document");
+  if (!inFront || at.covered) off.add("share-document");
+  if (!inFront || at.covered || !/\.pdf$/i.test(docs?.shown ?? "")) ["zoom-in-document", "zoom-out-document", "zoom-fit-document"].forEach((command) => off.add(command));
+  if (at.covered) off.add("expand-panel");
+  if (at.covered && !aside) off.add("flip-panel");
+  return [...off];
+}
+
 const STORE = "mg.docs";
 type Stored = { by: Record<string, Docs & { seenMs: number }> };
 

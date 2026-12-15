@@ -455,7 +455,7 @@ export function SettingsPage(props: Props) {
           ))}
           <div className="fixed-keys">
             <p>
-              <span className="key-cap static">esc</span> talk instead · <span className="key-cap static">↑</span> back to the task
+              <span className="key-cap static">esc</span> stop the reply, or leave the line · <span className="key-cap static">⌥↩</span> send without a mark
             </p>
             <p>
               <span className="key-cap static">⌥1 ⌥2 ⌥3</span> sure, unsure, a guess, with an answer

@@ -48,4 +48,13 @@ assert.deepEqual(
 );
 assert.equal(after.live, null, "and it is not shown a second time under the newest message");
 
+
+const marked = (state, mark, quiet) => reduce(state, { type: "event", event: { type: "marked", mark, ...(quiet ? { quiet } : {}) } });
+const talking = reduce(before, { type: "sent", learner: "that one was from memory", ms: 5 });
+assert.notEqual(talking.live, null);
+const older = { ...wrong, id: "a0:z", mark: "right", corrected: true };
+assert.deepEqual(marked(talking, older).live.marks?.map((m) => m.id), ["a0:z"], "a correction to an answer no drawn turn holds shows under the message that asked for it");
+assert.equal(marked(talking, older, true).live.marks, undefined, "a change that only follows from another answer is not drawn as a new mark");
+assert.equal(marked(talking, { ...other, next_day: "2026-12-20" }, true).earlier[0].marks[1].next_day, "2026-12-20", "but the turn that holds it is brought up to date");
+
 console.log("a disputed mark: every case passed");

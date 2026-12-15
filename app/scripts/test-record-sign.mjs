@@ -48,10 +48,10 @@ assert.equal(passWords(mark({ pass: 1 }), today), "First of three days.");
 assert.equal(passWords(mark({ pass: 4, needed: 3 }), today), "Pass day 4.");
 assert.equal(passDaySpoken(mark({ pass: 1 })), null);
 assert.equal(passDaySpoken(mark({ help: "hint", pass: 1, next_day: "2026-11-18" })), null, "no day earned, nothing said");
-assert.equal(passWords(mark({ mark: "wrong", cold: false, error: "slip" }), today), "A slip: the days you have earned stand.", "a slip is said with what it leaves standing");
-assert.equal(passWords(mark({ mark: "partly", cold: false, error: "slip" }), today), "A slip: the days you have earned stand.");
+assert.equal(passWords(mark({ mark: "wrong", cold: false, error: "slip" }), today), "A slip, not a gap: it clears no days.", "true whether or not a day has been earned: a first slip now stays a slip before any pass");
+assert.equal(passWords(mark({ mark: "partly", cold: false, error: "slip" }), today), "A slip, not a gap: it clears no days.");
 assert.equal(passWords(mark({ mark: "wrong", cold: false, error: "gap" }), today), null, "a gap says nothing more than the mark");
-assert.equal(passWords(mark({ mark: "wrong", cold: false, help: "step", error: "slip" }), today), null, "a slip with help cleared the days, so it does not say they stand");
+assert.equal(passWords(mark({ mark: "wrong", cold: false, help: "step", error: "slip" }), today), null, "a slip with help says nothing more than the mark");
 assert.equal(passWords(mark({ mark: "wrong", cold: false }), today), null);
 assert.equal(passWords(mark({ cold: false, source: "peeked" }), today), null, "a peek is not held against him on the page");
 

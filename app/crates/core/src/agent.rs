@@ -61,6 +61,8 @@ pub enum AgentEvent {
     },
     Marked {
         mark: Mark,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     OpenTask {
         task: Option<String>,

@@ -876,7 +876,7 @@ fn words_sent_as_talk_are_never_marked_even_when_the_tutor_marks_them() {
 
 fn mark_sent(events: &mut Events) -> mg_core::runtime::Mark {
     match events.until("a mark", |e| matches!(e, AgentEvent::Marked { .. })) {
-        AgentEvent::Marked { mark } => mark,
+        AgentEvent::Marked { mark, .. } => mark,
         _ => unreachable!(),
     }
 }
