@@ -48,6 +48,9 @@ fn utf16_units(bytes: &[u8]) -> Option<impl Iterator<Item = u16>> {
 
 fn reads_as_text(head: &[u8], whole: bool) -> bool {
     if let Some(units) = utf16_units(head) {
+        if whole && !head.len().is_multiple_of(2) {
+            return false;
+        }
         let mut decoded = char::decode_utf16(units).collect::<Vec<_>>();
         if !whole && decoded.last().is_some_and(Result::is_err) {
             decoded.pop();
@@ -139,6 +142,8 @@ mod tests {
         let unmarked = utf16("f x = x\n", true).split_off(2);
         assert!(!reads_as_text(&unmarked, true));
         assert_eq!(decode_text(vec![0xff, 0xfe, 0x41]), None);
+        assert!(!reads_as_text(&[0xff, 0xfe, 0x41, 0x00, 0x42], true));
+        assert!(reads_as_text(&[0xff, 0xfe, 0x41, 0x00, 0x42], false));
         assert_eq!(decode_text(b"caf\xe9".to_vec()), None);
     }
 }

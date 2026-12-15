@@ -38,6 +38,26 @@ const SOURCES_SQL: &str = r#"SELECT manifest_id, display_path FROM source_manife
                AND (?3 = '' OR display_path = ?3 OR display_path LIKE ?4 ESCAPE '\')
                AND (?5 = 0 OR display_path IN (SELECT value FROM json_each(?6)))"#;
 
+const BEFORE_AN_AVERAGE: &[&str] = &[
+    "the",
+    "a",
+    "an",
+    "its",
+    "sample",
+    "population",
+    "true",
+    "arithmetic",
+    "geometric",
+    "harmonic",
+    "weighted",
+    "trimmed",
+    "conditional",
+    "prior",
+    "posterior",
+    "grand",
+    "group",
+];
+
 const PASSAGES_SQL: &str = "SELECT candidate_no, manifest_id, anchor_start
              FROM source_candidates INDEXED BY source_candidates_current_by_manifest
              WHERE status = 'current'
@@ -755,11 +775,16 @@ fn push_new(terms: &mut Vec<String>, term: String) {
 }
 
 fn asks_what_it_means(words: &[String], place: usize) -> bool {
+    let asked = &words[..place];
     place + 1 == words.len()
         && words[place] == "mean"
-        && words[..place]
+        && asked.iter().any(|word| word == "what")
+        && asked
             .iter()
             .any(|word| matches!(word.as_str(), "do" | "does" | "did"))
+        && !asked
+            .last()
+            .is_some_and(|before| BEFORE_AN_AVERAGE.contains(&before.as_str()))
 }
 
 fn words_asked(text: &str) -> (Vec<String>, Vec<usize>) {

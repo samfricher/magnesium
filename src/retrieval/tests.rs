@@ -177,6 +177,32 @@ fn left_out_as(entries: &[super::DiscoveryEntry], path: &str) -> Option<Exclusio
 }
 
 #[test]
+fn files_a_program_left_behind_are_neither_sources_nor_files_it_cannot_read() {
+    let fixture = Fixture::new("left-behind");
+    let left = [
+        "Materials/.DS_Store",
+        "Materials/._week1.md",
+        "Materials/Thumbs.db",
+        "Materials/~$week1.docx",
+        "Materials/.~lock.week1.odt#",
+        "project/Cargo.lock",
+        "project/package-lock.json",
+        "project/go.sum",
+    ];
+    for path in left {
+        fixture.write(path, b"words\n");
+    }
+    fixture.write("__MACOSX/Materials/week2.md", b"words\n");
+    fixture.write("Materials/lock.md", b"# Locks\n");
+    let entries = discover_root(&fixture.root).unwrap().entries;
+    for path in left {
+        assert_excluded(&entries, path, ExclusionReason::BuiltIn);
+    }
+    assert_excluded(&entries, "__MACOSX", ExclusionReason::BuiltIn);
+    assert_eq!(left_out_as(&entries, "Materials/lock.md"), None);
+}
+
+#[test]
 fn any_file_whose_bytes_are_text_is_a_source() {
     let fixture = Fixture::new("any-text");
     for path in [
@@ -394,6 +420,9 @@ fn a_line_like_a_key_is_one_unbroken_run_of_24_letters_and_digits() {
         "abcdefghijklmnopqrstuvwx",
         "  AbC123-dEf456_gHi789+jKl012/mNo==  ",
         "----abcdefghijklmnopqrstuvwx----",
+        "`AbC123dEf456gHi789jKl012`",
+        "\"AbC123dEf456gHi789jKl012\"",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N",
     ] {
         let note = format!("# Notes\n\n{line}\nmore words\n");
         assert!(super::has_a_line_like_a_key(&note), "{line}");
@@ -404,6 +433,7 @@ fn a_line_like_a_key_is_one_unbroken_run_of_24_letters_and_digits() {
         "================================",
         "the key idea is abcdefghijklmnopqrstuvwx",
         "supercalifragilistic expialidocious",
+        "0.333333333333333333333333333333",
         "https://example.org/a/very/long/address/of/a/page",
     ] {
         assert!(!super::has_a_line_like_a_key(line), "{line}");

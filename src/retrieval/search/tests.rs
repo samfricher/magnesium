@@ -887,6 +887,65 @@ fn a_file_is_found_by_its_name_without_its_folder() {
     );
 }
 
+fn rank_as_an_earlier_version_did(index: &Path) {
+    Connection::open(index)
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE source_search_ranked;
+             CREATE VIRTUAL TABLE source_search_ranked USING fts5(
+                 path, structural_path, body, symbols, tokenize = \"unicode61 tokenchars '_'\"
+             );
+             INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
+             SELECT candidate_no, display_path, structural_path, body, '[] [] []'
+             FROM source_candidates JOIN source_manifest USING (manifest_id)
+             WHERE status = 'current';
+             UPDATE source_search SET body = (
+                 SELECT body FROM source_candidates WHERE candidate_no = source_search.rowid
+             );",
+        )
+        .unwrap();
+}
+
+fn ranks_by_stem(index: &Path) -> bool {
+    Connection::open(index)
+        .unwrap()
+        .query_row(
+            "SELECT sql LIKE '%porter%' FROM sqlite_schema WHERE name = 'source_search_ranked'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_search_answers_at_once_while_an_earlier_index_is_still_being_ranked_again() {
+    let fixture = Fixture::new("ranking-upgrade-behind");
+    fixture.write("notes/tides.md", b"# Tides\n\nThe moon pulls the ocean.\n");
+    fixture.write("notes/wind.md", b"# Wind\n\nWarm air rises.\n");
+    assert_eq!(first_paths(&fixture, "ocean")[0], "notes/tides.md");
+    rank_as_an_earlier_version_did(&fixture.index());
+    fixture.write("notes/rain.md", b"# Rain\n\nWater falls.\n");
+
+    let ranking = Connection::open(fixture.index()).unwrap();
+    ranking.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let asked = std::time::Instant::now();
+    assert_eq!(first_paths(&fixture, "ocean")[0], "notes/tides.md");
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert!(!ranks_by_stem(&fixture.index()));
+    ranking.execute_batch("ROLLBACK").unwrap();
+
+    crate::retrieval::catch_up::index_folder(&fixture.root, std::time::Duration::from_secs(60))
+        .unwrap();
+
+    assert!(ranks_by_stem(&fixture.index()));
+    assert_eq!(first_paths(&fixture, "oceans")[0], "notes/tides.md");
+    assert_eq!(first_paths(&fixture, "water")[0], "notes/rain.md");
+}
+
 #[test]
 fn an_index_from_an_earlier_version_is_ranked_again_without_reading_its_files() {
     let fixture = Fixture::new("ranking-upgrade");
@@ -913,22 +972,7 @@ fn an_index_from_an_earlier_version_is_ranked_again_without_reading_its_files() 
             .unwrap()
     };
     let read = sources(&fixture.index());
-    Connection::open(fixture.index())
-        .unwrap()
-        .execute_batch(
-            "DROP TABLE source_search_ranked;
-             CREATE VIRTUAL TABLE source_search_ranked USING fts5(
-                 path, structural_path, body, symbols, tokenize = \"unicode61 tokenchars '_'\"
-             );
-             INSERT INTO source_search_ranked(rowid, path, structural_path, body, symbols)
-             SELECT candidate_no, display_path, structural_path, body, '[] [] []'
-             FROM source_candidates JOIN source_manifest USING (manifest_id)
-             WHERE status = 'current';
-             UPDATE source_search SET body = (
-                 SELECT body FROM source_candidates WHERE candidate_no = source_search.rowid
-             );",
-        )
-        .unwrap();
+    rank_as_an_earlier_version_did(&fixture.index());
 
     crate::retrieval::manifest::schema::open_index_for_write(&fixture.index()).unwrap();
 
@@ -1972,4 +2016,16 @@ fn the_word_mean_is_dropped_only_where_it_asks_for_a_meaning() {
         ["mean", "variance"]
     );
     assert_eq!(query_words("sample mean"), ["sample", "mean"]);
+    for asks_for_the_average in [
+        "how do I find the mean",
+        "how do you compute the sample mean",
+        "what does skew do to the mean",
+        "what do I get for the posterior mean",
+    ] {
+        assert!(
+            query_words(asks_for_the_average).contains(&"mean".to_owned()),
+            "{asks_for_the_average}"
+        );
+    }
+    assert_eq!(query_words("what did completeness mean"), ["completeness"]);
 }
