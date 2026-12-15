@@ -3,7 +3,6 @@ use crate::support::{
     mcp::{McpClient, write_message},
     test_binary, v2,
 };
-use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::process::Stdio;
@@ -64,12 +63,12 @@ fn result(response: Value) -> Value {
     serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
-fn status(c: &mut McpClient, id: u64, meta: Option<Value>) -> Value {
+fn talk(c: &mut McpClient, id: u64, said: &str, meta: Option<Value>) -> Value {
     result(call(
         c,
         id,
-        "context",
-        json!({"schema":"learner-model/v2","action":"status"}),
+        "turn",
+        json!({"message":"talk","learner_text":said}),
         meta,
     ))
 }
@@ -78,87 +77,48 @@ fn status(c: &mut McpClient, id: u64, meta: Option<Value>) -> Value {
 fn each_conversations_server_binds_native_tickets_to_its_own_session() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let mut sessions = vec![];
     for (index, thread) in ["monday", "tuesday"].into_iter().enumerate() {
         let text = format!("Teach me the meaning of b on {thread}.");
         let notice = v2::context(&v2::prompt(&e, "claude", thread, Some("first-turn"), &text));
-        let ticket = notice
-            .split_once("native_capture.ticket=")
-            .unwrap()
-            .1
-            .split(';')
-            .next()
-            .unwrap();
-        let payload = json!({
-            "schema":"learner-model/v2","action":"update","request_id":format!("start-{thread}"),
-            "session":{"operation":"start","client_ref":"session","goal":"Coefficient meaning"},
-            "native_capture":{"ticket":ticket,"text":text}
-        });
+        let payload = json!({"message":"talk","ticket":v2::ticket(&notice),"learner_text":text});
+        let elsewhere = ["tuesday", "monday"][index];
+        let mut other = client(&e, "claude-code", &[("CLAUDE_CODE_SESSION_ID", elsewhere)]);
+        let refused = call(&mut other, 5, "turn", payload.clone(), None);
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert!(refused.to_string().contains("invalid_native_capture"));
+        other.close_cleanly();
         let mut c = client(&e, "claude-code", &[("CLAUDE_CODE_SESSION_ID", thread)]);
         let id = 10 + index as u64 * 10;
-        let receipt = result(call(&mut c, id, "learning_step", payload.clone(), None));
-        assert_eq!(receipt["update_status"], "committed", "{receipt}");
-        assert_eq!(receipt["host_kind"], "claude");
-        assert_eq!(
-            receipt["host_thread_id"],
-            format!("magnesium-h1:claude:{thread}")
-        );
-        assert_eq!(receipt["captured_event_ids"].as_array().unwrap().len(), 1);
-        let replay = result(call(&mut c, id + 1, "learning_step", payload, None));
-        assert_eq!(receipt, replay);
-        sessions.push(receipt["references"]["session"].clone());
-        c.close_cleanly();
-    }
-    assert_ne!(sessions[0], sessions[1]);
-    for (index, thread) in ["monday", "tuesday"].into_iter().enumerate() {
-        let mut c = client(&e, "claude-code", &[("CLAUDE_CODE_SESSION_ID", thread)]);
-        let packet = status(&mut c, 30 + index as u64, None);
-        assert_eq!(
-            packet["host_binding"]["host_thread_id"],
-            format!("magnesium-h1:claude:{thread}"),
-            "{packet}"
-        );
-        assert_eq!(packet["session"]["session_id"], sessions[index], "{packet}");
+        let receipt = result(call(&mut c, id, "turn", payload.clone(), None));
+        let replay = result(call(&mut c, id + 1, "turn", payload, None));
+        assert_eq!(receipt["turn"], replay["turn"]);
         c.close_cleanly();
     }
     let mut c = client(&e, "claude-code", &[]);
-    let unknown = status(&mut c, 40, None);
-    assert_eq!(
-        unknown["host_binding"]["host_kind"], "tool_only",
-        "{unknown}"
-    );
-    assert!(unknown["session"].is_null(), "{unknown}");
+    talk(&mut c, 40, "From no conversation.", None);
     c.close_cleanly();
-    let db = Connection::open(
-        e.workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    let mut statement = db
-        .prepare(
-            "SELECT host_kind,host_thread_id,origin FROM learning_events ORDER BY host_thread_id",
-        )
-        .unwrap();
-    let rows: Vec<(String, String, String)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
+    let kept = v2::rows(
+        &e,
+        "SELECT m.host_kind, m.host_thread_id, m.origin, t.thread = m.host_kind || ':' || m.host_thread_id
+           FROM messages m JOIN turns t ON t.learner_event = m.event_id ORDER BY m.message_no",
+    );
     assert_eq!(
-        rows,
-        vec![
-            (
-                "claude".into(),
-                "magnesium-h1:claude:monday".into(),
-                "host_observed".into()
-            ),
-            (
-                "claude".into(),
-                "magnesium-h1:claude:tuesday".into(),
-                "host_observed".into()
-            ),
+        kept[..2],
+        [
+            ["claude", "magnesium-h1:claude:monday", "host_observed", "1"],
+            [
+                "claude",
+                "magnesium-h1:claude:tuesday",
+                "host_observed",
+                "1"
+            ],
         ]
+        .map(|row| row.map(str::to_owned).to_vec())
+    );
+    assert_eq!(kept.len(), 3, "{kept:?}");
+    assert_eq!(
+        (kept[2][0].as_str(), kept[2][2].as_str()),
+        ("tool_only", "model_reported")
     );
 }
 
@@ -171,7 +131,6 @@ fn call_metadata_and_tool_arguments_cannot_choose_the_host_identity() {
         "claude-code",
         &[("CLAUDE_CODE_SESSION_ID", "process-thread")],
     );
-    let own = "magnesium-h1:claude:process-thread";
     for (index, thread) in [
         json!("other-thread"),
         json!(12),
@@ -181,30 +140,30 @@ fn call_metadata_and_tool_arguments_cannot_choose_the_host_identity() {
     .into_iter()
     .enumerate()
     {
-        let packet = status(&mut c, 10 + index as u64, Some(json!({"threadId":thread})));
-        assert_eq!(packet["host_binding"]["host_thread_id"], own, "{packet}");
+        let said = format!("message {index}");
+        talk(
+            &mut c,
+            10 + index as u64,
+            &said,
+            Some(json!({"threadId":thread})),
+        );
     }
-    let fallback = status(&mut c, 21, None);
-    assert_eq!(fallback["host_binding"]["host_thread_id"], own);
+    talk(&mut c, 21, "no metadata", None);
+    let own = [["magnesium-h1:claude:process-thread".to_owned()].to_vec()];
+    let threads = "SELECT DISTINCT host_thread_id FROM messages";
+    assert_eq!(v2::rows(&e, threads), own);
+    let before = v2::count(&e, "turns");
     let spoof = call(
         &mut c,
         22,
-        "learning_step",
-        json!({
-            "schema":"learner-model/v2","action":"update","request_id":"spoof",
-            "threadId":"other-thread","session":{"operation":"start","client_ref":"s","goal":"Rejected spoof"}
-        }),
+        "turn",
+        json!({"message":"talk","threadId":"other-thread","learner_text":"Rejected spoof"}),
         Some(json!({"threadId":"process-thread"})),
     );
-    let rejected = result(spoof);
-    assert_eq!(rejected["error"]["code"], "invalid_variant", "{rejected}");
-    assert!(
-        rejected["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("threadId")
-    );
-    assert_eq!(v2::count(&e, "learning_sessions"), 0);
+    assert_eq!(spoof["result"]["isError"], true, "{spoof}");
+    assert!(spoof.to_string().contains("threadId"), "{spoof}");
+    assert_eq!(v2::count(&e, "turns"), before);
+    assert_eq!(v2::rows(&e, threads), own);
     c.close_cleanly();
 }
 
@@ -213,11 +172,20 @@ fn call_metadata_is_not_a_native_identity_without_the_session_environment() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let mut c = client(&e, "other-client", &[]);
-    let a = status(&mut c, 2, Some(json!({"threadId":"pretend-native"})));
-    let b = status(&mut c, 3, Some(json!({"threadId":"different-native"})));
-    assert_eq!(a["host_binding"]["host_kind"], "tool_only");
-    assert_eq!(a["host_binding"], b["host_binding"]);
-    assert_ne!(a["host_binding"]["host_thread_id"], "pretend-native");
+    talk(&mut c, 2, "one", Some(json!({"threadId":"pretend-native"})));
+    talk(
+        &mut c,
+        3,
+        "two",
+        Some(json!({"threadId":"different-native"})),
+    );
+    let kept = v2::rows(
+        &e,
+        "SELECT DISTINCT host_kind, host_thread_id FROM messages",
+    );
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0][0], "tool_only");
+    assert!(!kept[0][1].contains("native"), "{kept:?}");
     c.close_cleanly();
 }
 
@@ -265,7 +233,7 @@ fn incompatible_plugin_version_gives_a_recovery_that_names_the_refresh() {
         &mut c,
         2,
         "context",
-        json!({"schema":"learner-model/v2","action":"status"}),
+        json!({"action":"instructions","host":"claude","stage":"lesson"}),
         None,
     );
     assert_eq!(response["result"]["isError"], true, "{response}");

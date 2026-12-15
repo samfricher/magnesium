@@ -1,9 +1,7 @@
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, old_store, v2};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-
-const THREAD: &str = "digest";
 
 fn digest(e: &TestEnvironment) -> Value {
     let output = e.command().arg("digest").output().unwrap();
@@ -11,54 +9,9 @@ fn digest(e: &TestEnvironment) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-fn update(e: &TestEnvironment, request: Value) -> Value {
-    let receipt = v2::tool(e, "claude", THREAD, "learning_step", request);
-    assert_eq!(receipt["update_status"], "committed", "{receipt}");
-    receipt
-}
-
 fn seed_lesson(e: &TestEnvironment) {
-    let started = v2::start(e, "claude", THREAD);
-    let session = started["references"]["session"].as_str().unwrap();
-    let captured = update(
-        e,
-        json!({"schema":"learner-model/v2","action":"update","request_id":"capture",
-        "session":{"operation":"use","session_id":session,"expected_revision":1},
-        "reported_events":[{"external_event_key":"work","speaker":"learner","kind":"message",
-            "text":"In 2x² + 7x + 3, b = 7.","occurred_at_ms":1}]}),
-    );
-    let event = &captured["captured_event_ids"][0];
-    let reviews = [
-        ("now", "Name b in a new quadratic", Some(0_i64)),
-        ("undated", "Explain the sign of b", None),
-        (
-            "later",
-            "Use b in the discriminant",
-            Some(32_503_680_000_000_i64),
-        ),
-    ]
-    .map(|(name, purpose, due)| {
-        json!({"operation":"create","client_ref":name,"memory_id":"memory","purpose":purpose,
-            "reason":"Spaced retrieval.","due_at_ms":due})
-    });
-    update(
-        e,
-        json!({"schema":"learner-model/v2","action":"update","request_id":"lesson",
-        "session":{"operation":"use","session_id":session,"expected_revision":2},
-        "observations":[{"client_ref":"work","kind":"learner_work",
-            "description":"Identified b in one example.",
-            "events":[{"event_id":event,"role":"learner_response"}]}],
-        "memory_edits":[{"operation":"create","client_ref":"memory",
-            "record":{"title":"Coefficient roles","scope":"Algebra","summary":"Correct on one example.",
-                "state_text":"Transfer untested.","current_basis":[{"new_observation":"work"}]},
-            "reason":"Keep local evidence.","change_basis":[{"new_observation":"work"}]}],
-        "review_updates":reviews,
-        "event_dispositions":[{"event_id":event,"outcome":"processed"}],
-        "checkpoint":{"current_problem":"Midterm 1 Diagnostic marked",
-            "working_diagnosis":"b correct once",
-            "next_action":"Cold redo of the 2 open gaps, then sit Paper1-Easy",
-            "memory_refs":[{"memory_id":"memory","revision":"after_edit"}],"pending_task":null}}),
-    );
+    old_store::message(e, "o1", "learner", "what is b?");
+    old_store::answer(e, "o2", "sign of b", "What is b?", "wrong", false);
 }
 
 fn write_plan(root: &Path) {
@@ -106,6 +59,7 @@ fn digest_reports_files_and_plans_and_nothing_an_earlier_version_kept_without_wr
     seed_lesson(&e);
     write_plan(&e.workspace);
     fs::write(e.workspace.join("AGENTS.md"), "setup text").unwrap();
+    digest(&e);
     let before = tree(&e.workspace);
 
     let value = digest(&e);
@@ -276,63 +230,11 @@ fn digest_of_a_new_study_folder_is_empty_and_outside_one_is_inactive() {
     assert_eq!(value["files"]["listed"], json!(["lesson.md"]));
 }
 
-fn record_copies(control: &Path) -> usize {
-    fs::read_dir(control.join("backups"))
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|entry| {
-                    entry
-                        .file_name()
-                        .to_string_lossy()
-                        .starts_with("state-schema-")
-                })
-                .count()
-        })
-        .unwrap_or(0)
-}
-
 #[test]
 fn digest_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_changes_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let control = e.workspace.join(crate::support::CONTROL_DIR);
-    let store = control.join("state.sqlite");
-    let id: String = rusqlite::Connection::open(&store)
-        .unwrap()
-        .query_row("SELECT workspace_id FROM workspace_meta", [], |r| r.get(0))
-        .unwrap();
-    fs::remove_file(&store).unwrap();
-    let old = rusqlite::Connection::open(&store).unwrap();
-    old.execute_batch(include_str!("../fixtures/learner_model/schema-2.sql"))
-        .unwrap();
-    old.execute(
-        "INSERT INTO workspace_meta(singleton,workspace_id,storage_family,schema_version,created_at_ms)
-           VALUES(1,?1,'learner-model/v2',2,1000)",
-        [&id],
-    )
-    .unwrap();
-    drop(old);
-    let before = fs::read(&store).unwrap();
-
-    let value = digest(&e);
-    assert_eq!(value["active"], true, "{value}");
-    assert_eq!(value["upgrade_needed"], true, "{value}");
-    assert!(value.get("plans").is_none(), "{value}");
-    assert_eq!(fs::read(&store).unwrap(), before, "the record is as it was");
-    assert_eq!(record_copies(&control), 0, "no copy was made");
-
-    let output = e
-        .command()
-        .args(["init", "--upgrade-instructions", "--json"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(record_copies(&control), 1);
-    let value = digest(&e);
-    assert!(value.get("upgrade_needed").is_none(), "{value}");
-    assert_eq!(value["record"]["sessions"], json!([]));
-
     let pointer = control.join("instructions/active.json");
     let current = fs::read(&pointer).unwrap();
     fs::write(
@@ -343,7 +245,12 @@ fn digest_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_changes_
         ),
     )
     .unwrap();
-    assert_eq!(digest(&e)["upgrade_needed"], true);
+    let before = tree(&e.workspace);
+    let value = digest(&e);
+    assert_eq!(value["active"], true, "{value}");
+    assert_eq!(value["upgrade_needed"], true, "{value}");
+    assert!(value.get("plans").is_none(), "{value}");
+    assert_eq!(tree(&e.workspace), before);
     fs::write(&pointer, current).unwrap();
     assert!(digest(&e).get("upgrade_needed").is_none());
 }

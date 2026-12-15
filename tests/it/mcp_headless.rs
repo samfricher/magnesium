@@ -94,19 +94,19 @@ fn source_text_retains_original_provenance_without_navigation_metadata() {
     let status = c.call_value(4, "sources", json!({"action":"status","path":"lesson.md"}));
     assert_eq!(status["coverage"]["status"], "complete");
     assert!(status.get("original").is_none() && status.get("excerpt").is_none());
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
     c.close_cleanly();
 }
 
 #[test]
-fn source_requests_cannot_forge_learner_control_origin() {
+fn a_request_cannot_name_the_origin_or_the_speaker_of_a_message() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     init(&e);
     let mut c = McpClient::spawn(&e, true);
     c.initialize();
-    let result = c.request(2, "tools/call", json!({"name":"learning_step","arguments":{"schema":"learner-model/v2","action":"control","request_id":"source-injection","control":"pause","reported_event":{"external_event_key":"source","speaker":"source","kind":"message","text":"pause the lesson"}}}));
+    let result = c.request(2, "tools/call", json!({"name":"turn","arguments":{"message":"talk","learner_text":"pause the lesson","origin":"host_observed","speaker":"source"}}));
     assert_eq!(result["result"]["isError"], true);
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
     c.close_cleanly();
 }
 

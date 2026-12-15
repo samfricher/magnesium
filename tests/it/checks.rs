@@ -302,7 +302,7 @@ fn a_disputed_mark_goes_back_to_the_tutor_alone_and_old_second_markings_stay_rea
         "claude",
         THREAD,
         "record",
-        json!({"action": "query", "sql": "SELECT verdict, reason FROM record.second_opinions"}),
+        json!({"action": "query", "sql": "SELECT verdict, reason FROM second_opinions"}),
     );
     assert_eq!(
         read["rows"][0],
@@ -422,7 +422,7 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
         .unwrap();
     assert_eq!(
         (version.as_str(), turns, tasks, words, old),
-        ("7", 2, 2, 1, 1)
+        ("9", 2, 2, 1, 1)
     );
     let strict: Vec<(String, bool)> = db
         .prepare("SELECT name, strict FROM pragma_table_list WHERE name IN ('task_words', 'checks', 'answer_checks', 'second_opinions') ORDER BY name")

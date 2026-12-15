@@ -10,6 +10,7 @@ use serde_json::Value;
 pub mod clock;
 pub mod lessons;
 pub mod mcp;
+pub mod old_store;
 pub mod snapshot;
 pub mod sources;
 pub mod v2;
