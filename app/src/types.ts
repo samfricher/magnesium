@@ -379,6 +379,19 @@ export type MapTarget = { target: string; label: string | null; at: string | nul
 
 export type MapFile = { file?: string; group?: string; title?: string; items: number; never_asked: number; no_blank_page_pass: number; due: number; read_by_eye?: boolean };
 
+export type NotTriedItem = {
+  item: string;
+  title: string;
+  kind: string;
+  idea: string | null;
+  section: { id: string; title: string } | null;
+  file: string | null;
+  page: number | null;
+  coming_up: { n: number; title: string } | null;
+};
+
+export type NotTried = { count: number; planned: boolean; items: NotTriedItem[] };
+
 export type CourseMap = {
   map?: "none";
   target: string;
@@ -393,6 +406,7 @@ export type CourseMap = {
   sureness?: Sureness[];
   sure_later?: SureLater | null;
   carrying?: Carrying[];
+  not_tried?: NotTried | null;
   errors?: Errors | null;
   earlier?: Earlier | null;
 };

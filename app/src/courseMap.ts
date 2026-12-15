@@ -107,33 +107,27 @@ function headOf(title: string): { head: string | null; title: string } {
 }
 
 export function groupsOf(map: CourseMap): Group[] {
-  const byId = new Map(map.items.map((item) => [item.id, item]));
-  const topOf = (item: MapItem) => {
-    let top = item;
-    const seen = new Set<string>();
-    while (top.parent && byId.has(top.parent) && !seen.has(top.parent)) {
-      seen.add(top.parent);
-      top = byId.get(top.parent)!;
-    }
-    return top;
-  };
-  const groups: Group[] = [];
-  const found = new Map<string, Group>();
-  const other: Group = { id: "other", head: null, title: "Beside the material", items: [] };
+  const ids = new Set(map.items.map((item) => item.id));
+  const under = new Map<string, MapItem[]>();
+  const tops: MapItem[] = [];
   for (const item of map.items) {
-    if (!item.leaf) {
-      if (!item.parent || !byId.has(item.parent)) {
-        const group = { id: item.id, ...headOf(item.title), items: [] };
-        found.set(item.id, group);
-        groups.push(group);
-      }
-      continue;
-    }
-    const top = topOf(item);
-    const group = top.id === item.id ? other : found.get(top.id);
-    (group ?? other).items.push(item);
+    if (!item.parent || !ids.has(item.parent)) tops.push(item);
+    else under.set(item.parent, [...(under.get(item.parent) ?? []), item]);
   }
-  return [...groups.filter((g) => g.items.length > 0), ...(other.items.length > 0 ? [other] : [])];
+  const leavesOf = (item: MapItem): MapItem[] => (item.leaf ? [item] : (under.get(item.id) ?? []).flatMap(leavesOf));
+  const groups = tops.filter((top) => !top.leaf).map((top) => ({ id: top.id, ...headOf(top.title), items: leavesOf(top) }));
+  const other: Group = { id: "other", head: null, title: "Beside the material", items: tops.filter((top) => top.leaf) };
+  return [...groups, other].filter((group) => group.items.length > 0);
+}
+
+export function itemName(item: MapItem, byId: Map<string, MapItem>, under?: string): string {
+  let on: MapItem | undefined = item;
+  const seen = new Set<string>();
+  while (on?.kind === "form" && on.parent && !seen.has(on.id)) {
+    seen.add(on.id);
+    on = byId.get(on.parent);
+  }
+  return on && on !== item && on.kind !== "form" && on.id !== under ? `${on.title}: ${item.title}` : item.title;
 }
 
 export function tally(map: CourseMap) {
