@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import { answerOf, MARKS_SHOWN, marksOn, onStruck, tellStruck, withOthers, type ItemMark } from "../itemMarks";
 import type { Core, Mark } from "../types";
@@ -36,6 +36,7 @@ export function ItemMarks({ item }: { item: string }) {
   const here = useContext(MarksHere);
   const [marks, setMarks] = useState<Mark[] | null>(null);
   const [all, setAll] = useState(false);
+  const striking = useRef(false);
   const folder = here?.folder ?? "";
   useEffect(() => {
     let alive = true;
@@ -48,11 +49,17 @@ export function ItemMarks({ item }: { item: string }) {
   }, [here?.api, folder]);
   const rows = marks ? marksOn(item, marks) : [];
   if (!here || rows.length === 0) return null;
-  const strike = (mark: Mark, struck: boolean) =>
-    void here.api.strike(folder, null, answerOf(mark), struck).then(
-      (after) => tellStruck(folder, after),
-      (problem) => here.onNote(String(problem).replace(/^Error: /, "")),
-    );
+  const strike = async (mark: Mark, struck: boolean) => {
+    if (striking.current) return;
+    striking.current = true;
+    try {
+      tellStruck(folder, await here.api.strike(folder, null, answerOf(mark), struck));
+    } catch (problem) {
+      here.onNote(String(problem).replace(/^Error: /, ""));
+    } finally {
+      striking.current = false;
+    }
+  };
   const long = rows.length > MARKS_SHOWN + 1;
   return (
     <div className="map-marks">

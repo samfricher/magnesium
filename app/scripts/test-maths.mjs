@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(name, context, next) {
+    try {
+      return next(name, context);
+    } catch (error) {
+      if (name.startsWith(".") && !name.endsWith(".ts")) return next(`${name}.ts`, context);
+      throw error;
+    }
+  },
+});
 const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor, texSpans } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");

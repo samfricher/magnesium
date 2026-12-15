@@ -96,7 +96,7 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 coalesce(a.at_ms < t.at_ms, 0)
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
-          WHERE o.at_ms <= ?1
+          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL)
           ORDER BY o.turn_no, o.observation_no"
     )) else {
         return out;

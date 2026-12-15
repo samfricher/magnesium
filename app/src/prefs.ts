@@ -1,3 +1,5 @@
+import { NO_DRAFT, readDraft, readSent, type Draft, type Sent } from "./draft";
+
 export type Face = string;
 export type Scheme = "system" | "light" | "dark";
 
@@ -342,17 +344,19 @@ export function keyName(combo: string): string {
 export type Memory = { task: string; on: boolean; seen: boolean };
 
 export type Place = {
-  draft: string;
-  answerDraft: string;
+  line: Draft;
+  answer: Draft;
+  sent: Sent | null;
   fromFoot: number;
   inLesson: boolean;
   memory: Memory | null;
   seenMs: number;
 };
 
-type Places = { by: Record<string, Place> };
+type OlderPlace = { draft?: string; answerDraft?: string };
+type Places = { by: Record<string, Partial<Place> & OlderPlace> };
 
-const blankPlace: Place = { draft: "", answerDraft: "", fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
+const blankPlace: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
 
 let places: Places | null = null;
 
@@ -364,7 +368,10 @@ function allPlaces(): Places {
 export const placeKey = (folder: string, session: string | null, tab: string) => `${folder}#${session ?? tab}`;
 
 export function placeOf(key: string): Place {
-  return { ...blankPlace, ...(allPlaces().by[key] ?? {}) };
+  const kept = allPlaces().by[key];
+  if (!kept) return blankPlace;
+  const { draft, answerDraft, ...place } = kept;
+  return { ...blankPlace, ...place, line: readDraft(place.line ?? draft), answer: readDraft(place.answer ?? answerDraft), sent: readSent(place.sent) };
 }
 
 export function movePlace(from: string, to: string): void {
@@ -382,7 +389,7 @@ export function keepPlace(key: string, change: Partial<Place>): void {
   all.by[key] = { ...placeOf(key), ...change, seenMs: Date.now() };
   const keys = Object.keys(all.by);
   if (keys.length > 200) {
-    keys.sort((a, b) => all.by[a].seenMs - all.by[b].seenMs);
+    keys.sort((a, b) => (all.by[a].seenMs ?? 0) - (all.by[b].seenMs ?? 0));
     for (const old of keys.slice(0, keys.length - 200)) delete all.by[old];
   }
   if (timer !== null) window.clearTimeout(timer);

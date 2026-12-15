@@ -700,6 +700,16 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "key": {
+      if (op.native) {
+        const { key, meta, shift, alt, ctrl } = op as { key?: string; meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean };
+        try {
+          await invoke("harness_press", { key: String(key ?? ""), held: { meta: !!meta, shift: !!shift, alt: !!alt, ctrl: !!ctrl } });
+        } catch (error) {
+          return { ok: false, error: String(error) };
+        }
+        await nextPaint();
+        return { ok: true, focused: describe(document.activeElement) };
+      }
       const maths = mathsField();
       if (maths && op.key === "Tab" && !op.meta && !op.ctrl && !op.alt) {
         maths.executeCommand(op.shift ? "moveToPreviousGroup" : "moveToNextGroup");
