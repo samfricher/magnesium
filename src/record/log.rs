@@ -30,6 +30,28 @@ CREATE TRIGGER IF NOT EXISTS messages_written_once BEFORE UPDATE ON messages
 BEGIN SELECT RAISE(ABORT, 'a message is written once, as it was sent'); END;
 "#;
 
+pub(super) const IN_PLACE: &str = "(
+SELECT *, CASE WHEN message_no > 0 THEN message_no
+               ELSE coalesce((SELECT min(next.message_no) FROM messages next
+                               WHERE next.message_no > 0 AND next.captured_ms > messages.captured_ms),
+                             9223372036854775807)
+          END AS place,
+          CASE WHEN message_no > 0 THEN 9223372036854775807 ELSE captured_ms END AS late
+  FROM messages)";
+pub(super) const OLDEST_FIRST: &str = "place, late, message_no";
+pub(super) const NEWEST_FIRST: &str = "place DESC, late DESC, message_no DESC";
+
+pub(super) type Place = (i64, i64, i64);
+
+pub(super) fn place_of(conn: &Connection, event: &str) -> rusqlite::Result<Option<Place>> {
+    conn.query_row(
+        &format!("SELECT {OLDEST_FIRST} FROM {IN_PLACE} WHERE event_id = ?1"),
+        [event],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+}
+
 pub(crate) const INACTIVE: &str =
     "learning_inactive: no lesson is open in this conversation, so this message was not kept";
 
@@ -195,22 +217,33 @@ fn metadata_of(text: &str) -> Option<Metadata> {
         .map(Option::unwrap_or_default)
 }
 
-const WAITING: &str = "
-SELECT m.event_id FROM messages m
- WHERE m.thread = ?1 AND m.speaker = 'learner' AND m.kind = 'message'
-   AND NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id)
-   AND NOT EXISTS (SELECT 1 FROM turns t JOIN messages u ON u.event_id = t.learner_event
-                    WHERE t.thread = ?1 AND u.message_no >= m.message_no)
- ORDER BY m.message_no DESC";
-
 pub(crate) fn waiting(conn: &Connection, host: &HostContext) -> Result<Vec<String>, String> {
-    conn.prepare(WAITING)
-        .and_then(|mut statement| {
-            statement
-                .query_map([super::turn::thread_key(host)], |r| r.get(0))?
-                .collect()
-        })
-        .map_err(fail)
+    let thread = super::turn::thread_key(host);
+    let dealt_with_to: Option<Place> = conn
+        .query_row(
+            &format!(
+                "SELECT {OLDEST_FIRST} FROM turns t CROSS JOIN {IN_PLACE} u ON u.event_id = t.learner_event
+                  WHERE t.thread = ?1 ORDER BY {NEWEST_FIRST} LIMIT 1"
+            ),
+            [&thread],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(fail)?;
+    let (place, late, number) = dealt_with_to.unwrap_or((i64::MIN, i64::MIN, i64::MIN));
+    conn.prepare(&format!(
+        "SELECT event_id FROM {IN_PLACE} m
+          WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
+            AND ({OLDEST_FIRST}) > (?2, ?3, ?4)
+            AND NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id)
+          ORDER BY {NEWEST_FIRST}"
+    ))
+    .and_then(|mut statement| {
+        statement
+            .query_map(params![thread, place, late, number], |r| r.get(0))?
+            .collect()
+    })
+    .map_err(fail)
 }
 
 pub(crate) fn reported(conn: &Connection, event: &str) -> Result<bool, String> {
@@ -281,16 +314,21 @@ const SPOKEN_AT_MOST: i64 = 400;
 pub(crate) fn spoken(conn: &Connection, threads: &[&str], after: Option<&str>) -> Vec<Spoken> {
     let read = || -> rusqlite::Result<Vec<Spoken>> {
         let threads = serde_json::to_string(threads).unwrap_or_default();
-        let mut statement = conn.prepare(
+        let (place, late, number) = after
+            .map(|event| place_of(conn, event))
+            .transpose()?
+            .flatten()
+            .unwrap_or((i64::MIN, i64::MIN, i64::MIN));
+        let mut statement = conn.prepare(&format!(
             "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text, metadata
-               FROM messages
+               FROM {IN_PLACE}
               WHERE thread IN (SELECT value FROM json_each(?1))
                 AND kind IN ('message', 'delivery') AND speaker IN ('learner', 'tutor')
-                AND message_no > coalesce((SELECT message_no FROM messages WHERE event_id = ?2), 0)
-              ORDER BY message_no DESC LIMIT ?3",
-        )?;
+                AND ({OLDEST_FIRST}) > (?2, ?3, ?4)
+              ORDER BY {NEWEST_FIRST} LIMIT ?5"
+        ))?;
         let mut found = statement
-            .query_map(params![threads, after, SPOKEN_AT_MOST], |r| {
+            .query_map(params![threads, place, late, number, SPOKEN_AT_MOST], |r| {
                 Ok(Spoken {
                     event: r.get(0)?,
                     tutor: r.get::<_, String>(1)? == "tutor",

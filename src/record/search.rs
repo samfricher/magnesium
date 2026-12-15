@@ -1,10 +1,11 @@
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use rusqlite::{Connection, params_from_iter};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::log::{IN_PLACE, NEWEST_FIRST, OLDEST_FIRST, place_of};
 use super::store::fail;
 use crate::workspace::Workspace;
 
@@ -121,9 +122,10 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         Some(other) => return Err(format!("record: speaker is learner or tutor, not {other}")),
     };
     let conn = open_record(workspace)?;
-    let mut sql = "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
-                   WHERE kind IN ('message', 'delivery')"
-        .to_owned();
+    let mut sql = format!(
+        "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
+          WHERE kind IN ('message', 'delivery')"
+    );
     let mut values: Vec<String> = Vec::new();
     for word in &words {
         values.push(like(word));
@@ -133,7 +135,7 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
         values.push(speaker.to_owned());
         sql.push_str(&format!(" AND speaker = ?{}", values.len()));
     }
-    sql.push_str(&format!(" ORDER BY message_no DESC LIMIT {count}"));
+    sql.push_str(&format!(" ORDER BY {NEWEST_FIRST} LIMIT {count}"));
     let mut statement = conn.prepare(&sql).map_err(fail)?;
     let hits = statement
         .query_map(params_from_iter(values.iter()), |r| {
@@ -208,35 +210,30 @@ fn read(workspace: &Workspace, request: &RecordRequest) -> Result<Value, String>
     };
     let rows = match request.from.as_deref() {
         Some(from) => {
-            let (number, thread): (i64, String) = conn
-                .query_row(
-                    "SELECT message_no, thread FROM messages WHERE event_id = ?1",
-                    [from],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
+            let (place, late, number) = place_of(&conn, from)
                 .map_err(fail)?
                 .ok_or_else(|| format!("record: no event {from}"))?;
-            conn.prepare(
-                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
-                  WHERE thread = ?1 AND message_no >= ?2
+            conn.prepare(&format!(
+                "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
+                  WHERE thread = (SELECT thread FROM messages WHERE event_id = ?1)
+                    AND ({OLDEST_FIRST}) >= (?2, ?3, ?4)
                     AND kind IN ('message', 'delivery')
-                  ORDER BY message_no LIMIT ?3",
-            )
+                  ORDER BY {OLDEST_FIRST} LIMIT ?5"
+            ))
             .and_then(|mut statement| {
                 statement
-                    .query_map(rusqlite::params![thread, number, count], row)?
+                    .query_map(rusqlite::params![from, place, late, number, count], row)?
                     .collect::<Result<Vec<_>, _>>()
             })
             .map_err(fail)?
         }
         None => {
             let mut rows = conn
-                .prepare(
-                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM messages
+                .prepare(&format!(
+                    "SELECT event_id, speaker, coalesce(occurred_ms, captured_ms), text FROM {IN_PLACE}
                       WHERE kind IN ('message', 'delivery')
-                      ORDER BY message_no DESC LIMIT ?1",
-                )
+                      ORDER BY {NEWEST_FIRST} LIMIT ?1"
+                ))
                 .and_then(|mut statement| {
                     statement
                         .query_map([count], row)?

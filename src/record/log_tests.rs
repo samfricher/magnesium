@@ -351,3 +351,194 @@ fn the_same_turn_from_another_conversation_is_a_turn_of_its_own() {
     drop(conn);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+fn at(conn: &Connection, thread: &str, number: i64, sent_ms: i64) -> String {
+    let event = format!("{thread}-{sent_ms}");
+    conn.execute(
+        "INSERT INTO messages(message_no, event_id, host_kind, host_thread_id, external_event_key,
+                speaker, kind, origin, text, metadata, captured_ms)
+         VALUES(?1, ?2, 'claude', ?3, ?2, 'learner', 'message', 'host_observed', 'sent at ' || ?4, '{}', ?4)",
+        rusqlite::params![number, event, thread, sent_ms],
+    )
+    .unwrap();
+    event
+}
+
+fn marked(conn: &Connection, thread: &str, event: &str) {
+    conn.execute(
+        "INSERT INTO turns(turn_id, thread, at_ms, day, message, learner_event, record_json)
+         VALUES('turn of ' || ?2, 'claude:' || ?1, 1, '2026-11-02', 'talk', ?2, '{}')",
+        [thread, event],
+    )
+    .unwrap();
+}
+
+fn with_messages_that_arrived_late(conn: &Connection) {
+    for (number, sent_ms) in [(1, 10), (2, 20), (3, 30), (4, 40)] {
+        at(conn, "lesson", number, sent_ms);
+    }
+    for (number, sent_ms) in [(-3, 5), (-2, 25), (-1, 26), (0, 45)] {
+        at(conn, "lesson", number, sent_ms);
+    }
+    at(conn, "lesson", -4, 27);
+}
+
+const AS_SENT: [i64; 9] = [5, 10, 20, 25, 26, 27, 30, 40, 45];
+
+fn sent(events: impl IntoIterator<Item = String>) -> Vec<i64> {
+    events
+        .into_iter()
+        .map(|event| event.rsplit('-').next().unwrap().parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn messages_that_arrived_late_are_read_in_the_place_they_were_sent() {
+    let (root, workspace) = folder("log-late");
+    let conn = store::open(&workspace).unwrap();
+    with_messages_that_arrived_late(&conn);
+    let spoken = |after: Option<&str>| {
+        sent(
+            log::spoken(&conn, &["claude:lesson"], after)
+                .into_iter()
+                .map(|spoken| spoken.event),
+        )
+    };
+    assert_eq!(spoken(None), AS_SENT);
+    for (at, sent_ms) in AS_SENT.iter().enumerate() {
+        assert_eq!(
+            spoken(Some(&format!("lesson-{sent_ms}"))),
+            AS_SENT[at + 1..],
+            "after {sent_ms}"
+        );
+    }
+    let listed = |list: &str, request: serde_json::Value| {
+        sent(
+            recorded(&workspace, request)[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|message| message["event"].as_str().unwrap().to_owned()),
+        )
+    };
+    assert_eq!(listed("messages", json!({"action": "read"})), AS_SENT[1..]);
+    assert_eq!(
+        listed(
+            "messages",
+            json!({"action": "read", "from": "lesson-20", "count": 5})
+        ),
+        AS_SENT[2..7]
+    );
+    assert_eq!(
+        listed("messages", json!({"action": "read", "from": "lesson-27"})),
+        AS_SENT[5..]
+    );
+    let found = listed(
+        "hits",
+        json!({"action": "search", "words": "sent at", "count": 3}),
+    );
+    assert_eq!(found, [45, 40, 30]);
+    at(&conn, "another", 5, 50);
+    assert_eq!(*spoken(None).last().unwrap(), 45);
+    at(&conn, "lesson", 6, 60);
+    assert_eq!(spoken(Some("lesson-40")), [45, 60]);
+    drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_message_that_arrived_late_waits_only_if_it_was_sent_after_what_was_marked() {
+    let (conn, host) = in_a_lesson();
+    with_messages_that_arrived_late(&conn);
+    let waiting = || sent(log::waiting(&conn, &host).unwrap());
+    let newest_first: Vec<i64> = AS_SENT.into_iter().rev().collect();
+    assert_eq!(waiting(), newest_first);
+    marked(&conn, "lesson", "lesson-26");
+    assert_eq!(waiting(), [45, 40, 30, 27]);
+    marked(&conn, "lesson", "lesson-10");
+    assert_eq!(waiting(), [45, 40, 30, 27]);
+    conn.execute(
+        "INSERT INTO earlier_handled(event_id, outcome) VALUES('lesson-45', 'processed')",
+        [],
+    )
+    .unwrap();
+    marked(&conn, "lesson", "lesson-30");
+    assert_eq!(waiting(), [40]);
+    marked(&conn, "lesson", "lesson-45");
+    assert!(waiting().is_empty());
+}
+
+#[test]
+fn a_clock_set_back_does_not_hide_a_message_that_is_still_waiting() {
+    let (conn, host) = in_a_lesson();
+    at(&conn, "lesson", 1, 900);
+    marked(&conn, "lesson", "lesson-900");
+    at(&conn, "lesson", 2, 100);
+    assert_eq!(sent(log::waiting(&conn, &host).unwrap()), [100]);
+}
+
+#[test]
+fn the_lesson_last_spoken_in_is_found_when_its_messages_arrived_late() {
+    let (root, workspace) = folder("log-late-lesson");
+    let conn = store::open(&workspace).unwrap();
+    at(&conn, "first", 1, 10);
+    at(&conn, "last", 0, 20);
+    drop(conn);
+    let lesson = super::lesson_value(&workspace, None).unwrap().unwrap();
+    assert!(lesson.to_string().contains("claude:last"), "{lesson}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn what_waits_is_found_at_once_after_thousands_of_turns() {
+    let (conn, host) = in_a_lesson();
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20000)
+         INSERT INTO messages(message_no, event_id, host_kind, host_thread_id, external_event_key,
+                speaker, kind, origin, text, metadata, captured_ms)
+         SELECT i, 'lesson-' || i, 'claude', 'lesson', i, iif(i % 2, 'learner', 'tutor'),
+                iif(i % 2, 'message', 'delivery'), 'host_observed', 'words', '{}', i FROM n;
+         INSERT INTO turns(turn_id, thread, at_ms, day, message, learner_event, record_json)
+         SELECT event_id, thread, captured_ms, '2026-11-02', 'talk', event_id, '{}' FROM messages
+          WHERE speaker = 'learner' AND message_no < 19990;",
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    let waiting = sent(log::waiting(&conn, &host).unwrap());
+    let took = started.elapsed();
+    assert_eq!(waiting, [19_999, 19_997, 19_995, 19_993, 19_991]);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn the_query_named_for_the_rest_of_a_long_key_runs_and_gives_it() {
+    let (root, workspace) = folder("log-long-key");
+    let conn = store::open(&workspace).unwrap();
+    let event = at(&conn, "lesson", 1, 10);
+    marked(&conn, "lesson", &event);
+    let key = "x = 3, then check it. ".repeat(200);
+    conn.execute(
+        "INSERT INTO openings(turn_no, ref, items_json, text, key, at_ms)
+         VALUES(1, 'task.d1', '[]', 'Solve it.', ?1, 10)",
+        [&key],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(1, 'claude:lesson', 'task.d1', 'as_source')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let said = super::carried(&workspace, &host("next"), 20).unwrap();
+    let sql = said
+        .split_once("Read it with record (query): ")
+        .unwrap()
+        .1
+        .lines()
+        .next()
+        .unwrap();
+    let read = recorded(&workspace, json!({"action": "query", "sql": sql}));
+    assert_eq!(read["rows"][0][0], "task.d1", "{read}");
+    assert!(key.starts_with(read["rows"][0][1].as_str().unwrap().trim_end_matches('…')));
+    std::fs::remove_dir_all(root).unwrap();
+}

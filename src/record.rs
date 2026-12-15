@@ -410,16 +410,19 @@ pub(crate) fn lesson_value(
             |r| r.get(0),
         ),
         None => conn.query_row(
-            "SELECT thread FROM (
-               SELECT 1 AS rank, thread, turn_no AS at FROM turns
-               UNION ALL SELECT 2, thread, message_no FROM messages)
-              ORDER BY rank, at DESC LIMIT 1",
+            &format!(
+                "SELECT coalesce((SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1),
+                                 (SELECT thread FROM {} ORDER BY {} LIMIT 1))",
+                log::IN_PLACE,
+                log::NEWEST_FIRST
+            ),
             [],
             |r| r.get(0),
         ),
     }
     .optional()
-    .map_err(store::fail)?;
+    .map_err(store::fail)?
+    .flatten();
     let Some(thread) = found else {
         return Ok(None);
     };
