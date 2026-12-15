@@ -10,6 +10,64 @@
     root.console = { log: silent, info: silent, warn: silent, error: silent, debug: silent, table: silent, assert: silent };
   }
 
+  const { construct, apply } = Reflect;
+  const { parse, stringify } = JSON;
+  const { defineProperty, getPrototypeOf } = Object;
+  const { isArray, from: listOf } = Array;
+  const isView = ArrayBuffer.isView;
+  const BYTES_AT_MOST = 2 ** 26;
+  const held = (bytes) => {
+    if (bytes > BYTES_AT_MOST) throw new RangeError("the picture asked for too much memory at once");
+  };
+  const put = (on, name, value) => defineProperty(on, name, { value, writable: true, enumerable: false, configurable: true });
+  const guarded = (name, sized) => {
+    const real = root[name];
+    const made = new Proxy(real, { construct: (target, given, as) => construct(target, sized(given), as) });
+    put(root, name, made);
+    put(real.prototype, "constructor", made);
+  };
+  const isBuffer = (given) => {
+    for (let at = given; at !== null; at = getPrototypeOf(at)) if (at === bufferKind) return true;
+    return false;
+  };
+  const bufferKind = ArrayBuffer.prototype;
+  guarded("ArrayBuffer", (given) => {
+    const [size, more] = given;
+    const bytes = Number(size ?? 0);
+    const most = more === undefined || more === null ? undefined : more.maxByteLength;
+    held(Math.max(bytes, Number(most ?? 0)));
+    return most === undefined ? [bytes] : [bytes, { maxByteLength: Number(most) }];
+  });
+  for (const name of Object.getOwnPropertyNames(root).filter((each) => /^(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array$/.test(each))) {
+    const each = root[name].BYTES_PER_ELEMENT;
+    guarded(name, (given) => {
+      const [first] = given;
+      if (typeof first !== "object" || first === null) {
+        const size = Number(first ?? 0);
+        held(size * each);
+        return [size];
+      }
+      if (isBuffer(first)) return given;
+      held(Number(first.length) * each);
+      const list = isView(first) || isArray(first) ? first : listOf(first);
+      held(list.length * each);
+      return [list];
+    });
+  }
+  for (const [name, sized] of [
+    ["repeat", (text, times) => text.length * Number(times)],
+    ["padStart", (_text, long) => Number(long)],
+    ["padEnd", (_text, long) => Number(long)],
+  ]) {
+    const real = String.prototype[name];
+    put(String.prototype, name, function (count, ...more) {
+      const text = String(this);
+      const times = Number(count);
+      held(sized(text, times));
+      return apply(real, text, [times, ...more]);
+    });
+  }
+
   const finite = (value) => typeof value === "number" && Number.isFinite(value);
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
@@ -20,6 +78,8 @@
     mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
+
+  const chance = () => Math.random() + 2 ** -33;
 
   const LANCZOS = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
   const lnGamma = (x) => {
@@ -37,7 +97,7 @@
     if (x < a + 1) {
       let term = 1 / a;
       let sum = term;
-      for (let n = 1; n < 2000; n++) {
+      for (let n = 1; n < 1e5; n++) {
         term *= x / (a + n);
         sum += term;
         if (term < sum * 1e-16) break;
@@ -48,7 +108,7 @@
     let c = 1e300;
     let d = 1 / b;
     let h = d;
-    for (let n = 1; n < 2000; n++) {
+    for (let n = 1; n < 1e5; n++) {
       const an = -n * (n - a);
       b += 2;
       d = an * d + b;
@@ -68,7 +128,7 @@
     if (Math.abs(d) < 1e-300) d = 1e-300;
     d = 1 / d;
     let h = d;
-    for (let m = 1; m < 2000; m++) {
+    for (let m = 1; m < 1e5; m++) {
       const even = (m * (b - m) * x) / ((a + 2 * m - 1) * (a + 2 * m));
       d = 1 + even * d;
       if (Math.abs(d) < 1e-300) d = 1e-300;
@@ -113,35 +173,41 @@
   };
   const smooth = (pdf, cdf, low, high, mean, sd) => {
     const made = { pdf, cdf, inv: (p) => solve(cdf, p, low, high, finite(mean) ? mean : 0), mean, sd };
-    made.sample = () => made.inv(Math.random());
+    made.sample = () => made.inv(chance());
     return made;
   };
-  const counted = (pmf, first, last, mean, sd) => {
+  const counted = (pmf, below, first, last, mean, sd) => {
     const cdf = (x) => {
-      const top = Math.min(Math.floor(x + 1e-9), last);
-      let sum = 0;
-      for (let k = first; k <= top; k++) sum += pmf(k);
-      return Math.min(1, sum);
+      const k = Math.floor(x + 1e-9);
+      return Number.isNaN(k) ? NaN : k < first ? 0 : k >= last ? 1 : clamp(below(k), 0, 1);
     };
     const inv = (p) => {
-      let sum = 0;
-      for (let k = first; k < last && k < first + 1e6; k++) {
-        sum += pmf(k);
-        if (sum >= p - 1e-12) return k;
+      if (!(p >= 0 && p <= 1)) return NaN;
+      if (p === 0) return first;
+      if (p === 1) return last;
+      const enough = (k) => cdf(k) >= p - 1e-12;
+      let low = first - 1;
+      let high = Math.min(last, Math.max(first, Math.ceil(mean)));
+      for (let width = 1; !enough(high); width *= 2) [low, high] = [high, Math.min(last, high + width)];
+      while (high - low > 1) {
+        const mid = Math.floor((low + high) / 2);
+        if (enough(mid)) high = mid;
+        else low = mid;
       }
-      return last;
+      return high;
     };
     const whole = (k) => (Number.isInteger(k) && k >= first && k <= last ? pmf(k) : 0);
-    return { pmf: whole, pdf: whole, cdf, inv, mean, sd, sample: () => inv(Math.random()) };
+    return { pmf: whole, pdf: whole, cdf, inv, mean, sd, sample: () => inv(chance()) };
   };
   const lnChoose = (n, k) => lnGamma(n + 1) - lnGamma(k + 1) - lnGamma(n - k + 1);
-  const needs = (name, ...given) => {
-    if (!given.every(finite)) throw new Error(`dist.${name} was given ${given.map(String).join(", ")}`);
+  const needs = (name, fits, ...given) => {
+    if (!given.every(finite) || !fits) throw new Error(`dist.${name} was given ${given.map(String).join(", ")}`);
   };
+  const share = (p) => (p > -1e-9 && p < 1 + 1e-9 ? clamp(p, 0, 1) : p);
 
   const dist = {
     normal: (mean = 0, sd = 1) => {
-      needs("normal", mean, sd);
+      needs("normal", sd >= 0, mean, sd);
       const pdf = (x) => Math.exp(-0.5 * ((x - mean) / sd) ** 2) / (sd * Math.sqrt(2 * Math.PI));
       const cdf = (x) => {
         const z = (x - mean) / sd;
@@ -151,51 +217,62 @@
       return smooth(pdf, cdf, -Infinity, Infinity, mean, sd);
     },
     t: (df) => {
-      needs("t", df);
+      needs("t", df > 0, df);
       const pdf = (x) => Math.exp(lnGamma((df + 1) / 2) - lnGamma(df / 2) - 0.5 * Math.log(df * Math.PI) - ((df + 1) / 2) * Math.log1p((x * x) / df));
       const cdf = (x) => {
         const square = x * x;
         const tail = square > df ? 0.5 * lowerBeta(df / 2, 0.5, df / (df + square)) : 0.5 - 0.5 * lowerBeta(0.5, df / 2, square / (df + square));
         return x >= 0 ? 1 - tail : tail;
       };
-      return smooth(pdf, cdf, -Infinity, Infinity, 0, df > 2 ? Math.sqrt(df / (df - 2)) : Infinity);
+      return smooth(pdf, cdf, -Infinity, Infinity, df > 1 ? 0 : NaN, df > 2 ? Math.sqrt(df / (df - 2)) : df > 1 ? Infinity : NaN);
     },
     gamma: (shape, scale = 1) => {
-      needs("gamma", shape, scale);
-      const pdf = (x) => (x < 0 ? 0 : x === 0 ? (shape > 1 ? 0 : shape === 1 ? 1 / scale : Infinity) : Math.exp((shape - 1) * Math.log(x / scale) - x / scale - lnGamma(shape)) / scale);
+      needs("gamma", shape > 0 && scale > 0, shape, scale);
+      const pdf = (x) => (x < 0 || x === Infinity ? 0 : x === 0 ? (shape > 1 ? 0 : shape === 1 ? 1 / scale : Infinity) : Math.exp((shape - 1) * Math.log(x / scale) - x / scale - lnGamma(shape)) / scale);
       return smooth(pdf, (x) => lowerGamma(shape, x / scale), 0, Infinity, shape * scale, Math.sqrt(shape) * scale);
     },
-    chi2: (df) => dist.gamma(df / 2, 2),
+    chi2: (df) => {
+      needs("chi2", df > 0, df);
+      return dist.gamma(df / 2, 2);
+    },
     exponential: (mean = 1) => {
-      needs("exponential", mean);
+      needs("exponential", mean > 0, mean);
       return smooth((x) => (x < 0 ? 0 : Math.exp(-x / mean) / mean), (x) => (x <= 0 ? 0 : -Math.expm1(-x / mean)), 0, Infinity, mean, mean);
     },
     beta: (a, b) => {
-      needs("beta", a, b);
+      needs("beta", a > 0 && b > 0, a, b);
       const pdf = (x) => (x < 0 || x > 1 ? 0 : Math.exp(lnGamma(a + b) - lnGamma(a) - lnGamma(b) + (a === 1 ? 0 : (a - 1) * Math.log(x)) + (b === 1 ? 0 : (b - 1) * Math.log1p(-x))));
       return smooth(pdf, (x) => lowerBeta(a, b, x), 0, 1, a / (a + b), Math.sqrt((a * b) / ((a + b) ** 2 * (a + b + 1))));
     },
     F: (d1, d2) => {
-      needs("F", d1, d2);
-      const pdf = (x) => (x <= 0 ? (x === 0 && d1 === 2 ? 1 : 0) : Math.exp(0.5 * (d1 * Math.log(d1 * x) + d2 * Math.log(d2) - (d1 + d2) * Math.log(d1 * x + d2)) - Math.log(x) - (lnGamma(d1 / 2) + lnGamma(d2 / 2) - lnGamma((d1 + d2) / 2))));
-      return smooth(pdf, (x) => (x <= 0 ? 0 : lowerBeta(d1 / 2, d2 / 2, (d1 * x) / (d1 * x + d2))), 0, Infinity, d2 > 2 ? d2 / (d2 - 2) : Infinity, NaN);
+      needs("F", d1 > 0 && d2 > 0, d1, d2);
+      const pdf = (x) => {
+        if (x < 0 || x === Infinity) return 0;
+        if (x === 0) return d1 > 2 ? 0 : d1 === 2 ? 1 : Infinity;
+        return Math.exp(0.5 * (d1 * Math.log(d1 * x) + d2 * Math.log(d2) - (d1 + d2) * Math.log(d1 * x + d2)) - Math.log(x) - (lnGamma(d1 / 2) + lnGamma(d2 / 2) - lnGamma((d1 + d2) / 2)));
+      };
+      const cdf = (x) => (x <= 0 ? 0 : x === Infinity ? 1 : lowerBeta(d1 / 2, d2 / 2, (d1 * x) / (d1 * x + d2)));
+      const sd = d2 > 4 ? (d2 / (d2 - 2)) * Math.sqrt((2 * (d1 + d2 - 2)) / (d1 * (d2 - 4))) : Infinity;
+      return smooth(pdf, cdf, 0, Infinity, d2 > 2 ? d2 / (d2 - 2) : Infinity, sd);
     },
     uniform: (low = 0, high = 1) => {
-      needs("uniform", low, high);
+      needs("uniform", high > low, low, high);
       return smooth((x) => (x < low || x > high ? 0 : 1 / (high - low)), (x) => clamp((x - low) / (high - low), 0, 1), low, high, (low + high) / 2, (high - low) / Math.sqrt(12));
     },
-    binomial: (n, p) => {
-      needs("binomial", n, p);
-      const pmf = (k) => (p <= 0 ? (k === 0 ? 1 : 0) : p >= 1 ? (k === n ? 1 : 0) : Math.exp(lnChoose(n, k) + k * Math.log(p) + (n - k) * Math.log1p(-p)));
-      return counted(pmf, 0, n, n * p, Math.sqrt(n * p * (1 - p)));
+    binomial: (n, given) => {
+      const p = share(given);
+      needs("binomial", Number.isInteger(n) && n >= 0 && p >= 0 && p <= 1, n, p);
+      const pmf = (k) => (p === 0 ? Number(k === 0) : p === 1 ? Number(k === n) : Math.exp(lnChoose(n, k) + k * Math.log(p) + (n - k) * Math.log1p(-p)));
+      return counted(pmf, (k) => (p === 0 ? 1 : p === 1 ? 0 : lowerBeta(n - k, k + 1, 1 - p)), 0, n, n * p, Math.sqrt(n * p * (1 - p)));
     },
     poisson: (mean) => {
-      needs("poisson", mean);
-      return counted((k) => (mean === 0 ? (k === 0 ? 1 : 0) : Math.exp(k * Math.log(mean) - mean - lnGamma(k + 1))), 0, Infinity, mean, Math.sqrt(mean));
+      needs("poisson", mean >= 0, mean);
+      return counted((k) => (mean === 0 ? Number(k === 0) : Math.exp(k * Math.log(mean) - mean - lnGamma(k + 1))), (k) => (mean === 0 ? 1 : 1 - lowerGamma(k + 1, mean)), 0, Infinity, mean, Math.sqrt(mean));
     },
-    geometric: (p) => {
-      needs("geometric", p);
-      return counted((k) => p * (1 - p) ** (k - 1), 1, Infinity, 1 / p, Math.sqrt(1 - p) / p);
+    geometric: (given) => {
+      const p = share(given);
+      needs("geometric", p > 0 && p <= 1, p);
+      return counted((k) => p * (1 - p) ** (k - 1), (k) => (p === 1 ? 1 : -Math.expm1(k * Math.log1p(-p))), 1, Infinity, 1 / p, Math.sqrt(1 - p) / p);
     },
   };
 
@@ -318,7 +395,7 @@
     const { state, ...rest } = look(more);
     return { ...rest, ...(state === undefined ? {} : { state: numbered(state) }), kind: "tape", cells: (Array.isArray(cells) ? cells : Array.from(String(cells))).map((each) => String(each)) };
   };
-  const code = (text, more) => ({ ...(typeof more === "number" ? { at: more } : look(more)), kind: "code", text: Array.isArray(text) ? text.join("\n") : String(text) });
+  const code = (text, more) => ({ ...(typeof more === "number" ? { line: more } : look(more)), kind: "code", text: Array.isArray(text) ? text.join("\n") : String(text) });
   const table = (rows, more) => ({
     ...look(more),
     kind: "table",
@@ -370,6 +447,7 @@
     throw new Error(`the control ${key} is neither a slider, a choice nor a switch`);
   };
 
+  const ANSWER_AT_MOST = 2 ** 22;
   let spec = null;
   let controls = [];
   const visual = (given) => {
@@ -393,7 +471,7 @@
     plots = 0;
     const steps = countOf(state);
     const step = clamp(Math.round(given.step ?? 0), 0, Math.max(0, steps - 1));
-    const pieces = piecesOf(spec.draw({ ...state, step, steps }));
+    const pieces = piecesOf(spec.draw(spec.steps === undefined ? { step, steps, ...state } : { ...state, step, steps }));
     return { pieces, steps, step };
   };
   const about = () => ({
@@ -416,7 +494,9 @@
   listen?.("message", (event) => {
     const said = answer(event.data ?? {});
     try {
-      post(JSON.parse(JSON.stringify(said)));
+      const words = stringify(said);
+      if (words.length > ANSWER_AT_MOST) throw new Error("the drawing has too many marks to show");
+      post(parse(words));
     } catch (problem) {
       post({ n: event.data?.n, error: String(problem) });
     }

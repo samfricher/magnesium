@@ -5,6 +5,7 @@ import { cleanMarkup } from "./markup";
 import {
   apart,
   areaPath,
+  barGap,
   cellsShown,
   drawEdge,
   drawLoop,
@@ -92,6 +93,7 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
   const width = useWidth(box);
   const [over, setOver] = useState<number | null>(null);
   const series = useMemo(() => toned(piece.layers), [piece]);
+  const gap = useMemo(() => barGap(piece.layers, piece.x), [piece]);
   const keyed = ({ layer }: Series) => Boolean(layer.label) && ["curve", "path", "bars", "area"].includes(layer.layer);
   const shared = ({ layer }: Series) => layer.layer === "point" && Boolean(layer.label) && series.some((other) => other.layer !== layer && other.layer.label === layer.label && (keyed(other) || other.layer.layer === "point"));
   const named = series.filter((each, n) => {
@@ -182,7 +184,7 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
                   layer.layer === "area" ? (
                     <path key={n} className="vis-area" data-tone={tone} d={areaPath(layer.points ?? [], x, y)} />
                   ) : layer.layer === "bars" ? (
-                    <Bars key={n} layer={layer} tone={tone} x={x} y={y} base={base} />
+                    <Bars key={n} layer={layer} tone={tone} x={x} y={y} base={base} gap={gap} />
                   ) : null,
                 )}
               </svg>
@@ -255,10 +257,8 @@ function Plot({ piece, tall }: { piece: PlotPiece; tall: boolean }) {
 
 const inside = (layer: Layer, piece: PlotPiece) => typeof layer.x === "number" && typeof layer.y === "number" && layer.x >= piece.x[0] && layer.x <= piece.x[1] && layer.y >= piece.y[0] && layer.y <= piece.y[1];
 
-function Bars({ layer, tone, x, y, base }: { layer: Layer; tone: string; x: (value: number) => number; y: (value: number) => number; base: number }) {
+function Bars({ layer, tone, x, y, base, gap }: { layer: Layer; tone: string; x: (value: number) => number; y: (value: number) => number; base: number; gap: number }) {
   const points = (layer.points ?? []) as [number, number, unknown?][];
-  let gap = 1;
-  for (let n = 1; n < points.length; n++) gap = Math.min(gap, Math.abs(points[n][0] - points[n - 1][0]) || gap);
   const wide = Math.max(1, Math.min(64, (x(gap) - x(0)) * 0.82, x(gap) - x(0) - 2));
   const paths = new Map<string, string>();
   for (const [at, value, own] of points) {

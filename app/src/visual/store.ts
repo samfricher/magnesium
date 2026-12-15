@@ -2,7 +2,7 @@ import { renderInline } from "../render";
 import { ask, stop } from "./engine";
 import { pathFor, tellsNews } from "./known";
 import { titleIn } from "./title";
-import { blank, readDrawing, type About, type Control, type Drawing, type Values } from "./shape";
+import { asLine, blank, readAbout, readDrawing, type About, type Drawing, type Values } from "./shape";
 
 export type Shown = {
   about: About | null;
@@ -56,11 +56,6 @@ export function keyOf(source: string): string {
   a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
   return (b >>> 0).toString(36) + (a >>> 0).toString(36);
-}
-
-function readAbout(given: unknown): About {
-  const raw = (given ?? {}) as Partial<About>;
-  return { title: String(raw.title ?? ""), predict: String(raw.predict ?? ""), controls: (Array.isArray(raw.controls) ? raw.controls : []).slice(0, 12) as Control[] };
 }
 
 export class Visual {
@@ -228,7 +223,7 @@ export class Visual {
     const line = words.length > 0 ? `${name}: ${words.join("; ")}` : "";
     if (line === "" || line === this.told) return null;
     this.told = line;
-    return line.replace(/[\s\p{Cc}]+/gu, " ").slice(0, 300);
+    return asLine(line);
   };
 }
 
