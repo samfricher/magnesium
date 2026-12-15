@@ -597,7 +597,7 @@ fn cuts_by_reason(scoped: &facts::Scoped) -> Vec<Value> {
         .collect()
 }
 
-fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
+fn cuts_not_agreed(map: &Map, scoped: &facts::Scoped) -> Vec<(String, usize, Vec<String>)> {
     let mut groups: Vec<(String, usize, Vec<String>)> = Vec::new();
     for row in scoped.cuts.iter().filter(|c| !c.confirmed) {
         let reason = row.reason.clone().unwrap_or_default();
@@ -620,6 +620,10 @@ fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
         }
     }
     groups
+}
+
+fn cuts_to_agree(map: &Map, scoped: &facts::Scoped) -> Vec<Value> {
+    cuts_not_agreed(map, scoped)
         .into_iter()
         .map(|(reason, count, takes_out)| json!({"reason": reason, "cuts": count, "takes_out": takes_out}))
         .collect()
@@ -1889,6 +1893,7 @@ pub(crate) struct PlanFacts {
     pub(crate) answered: Vec<String>,
     pub(crate) moved_on: Vec<String>,
     pub(crate) untried: Vec<String>,
+    pub(crate) not_agreed: Vec<String>,
     pub(crate) written_ms: Option<i64>,
     pub(crate) replan_asked_ms: Option<i64>,
     pub(crate) past: bool,
@@ -1907,6 +1912,7 @@ impl PlanFacts {
             answered: Vec::new(),
             moved_on: Vec::new(),
             untried: Vec::new(),
+            not_agreed: Vec::new(),
             written_ms: Some(0),
             replan_asked_ms: None,
             past: false,
@@ -2003,6 +2009,10 @@ impl Plan {
             answered,
             moved_on,
             untried,
+            not_agreed: cuts_not_agreed(map, &map.in_scope(slug))
+                .into_iter()
+                .map(|(reason, _, _)| reason)
+                .collect(),
             written_ms: written.map(|w| w.at_ms),
             replan_asked_ms: written.and_then(|w| w.replan_asked_ms),
             past: days_left(target.at.as_deref(), today()).is_some_and(|days| days < 0),

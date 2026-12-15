@@ -309,7 +309,7 @@ impl Harness for ClaudeCode {
                 root: crate::direct::study_root(&options.folder),
                 payment: options.payment,
                 pick: crate::helpers::picked(options.model.clone(), options.effort.clone()),
-                planning: Arc::new(AtomicBool::new(false)),
+                planning: Arc::default(),
                 trace: Arc::new(move |text: &str| {
                     if let Some(file) = note.as_ref() {
                         let ms = started.elapsed().as_millis();

@@ -8,9 +8,13 @@ use crate::course_map::{Plan, PlanFacts};
 use crate::workspace::Workspace;
 
 const NAMED: usize = 8;
+const CUTS_NAMED: usize = 5;
+const CUT_CHARS: usize = 200;
 const IDLE_GAP_MS: i64 = 90 * 60 * 1000;
 const TIMES_OVER: i64 = 2;
 const MINUTE_MS: i64 = 60_000;
+const REPLAN_BY_WINDOW: &str = "The window runs this by itself, and no report comes to you. Once the plan is written, your next turn's result gives its order and any cut to ask the learner about.";
+const REPLAN_BY_TUTOR: &str = "Start the magnesium:planner agent with this brief, then close. Say that the plan takes a few minutes with this window open. When its report comes, answer in one line and ask nothing: the next sitting opens with the new order and any cut to ask about.";
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PlanEvidence {
@@ -125,7 +129,45 @@ fn lines_for(facts: &PlanFacts) -> Vec<String> {
         }
         lines.push(line);
     }
+    lines.extend(cuts_line(&facts.not_agreed));
     lines
+}
+
+fn cuts_line(reasons: &[String]) -> Option<String> {
+    let mut named = reasons
+        .iter()
+        .take(CUTS_NAMED)
+        .map(|reason| {
+            let reason = reason.trim().trim_end_matches('.');
+            match reason.char_indices().nth(CUT_CHARS) {
+                Some((end, _)) => format!("{}…", reason[..end].trim_end()),
+                None => reason.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if reasons.len() > CUTS_NAMED {
+        named.push(format!("and {} more", reasons.len() - CUTS_NAMED));
+    }
+    (!named.is_empty()).then(|| {
+        format!(
+            "Left out of the plan, and the learner has not agreed to it: {}. With no task open, ask them about it once, by topic. On a yes, send course_map the cut's ref with state \"confirm\"; on a no, send it with state \"in\".",
+            named.join("; ")
+        )
+    })
+}
+
+fn written_since_last_turn(conn: &Connection, committed: &Committed, facts: &PlanFacts) -> bool {
+    let before: Option<i64> = conn
+        .query_row(
+            "SELECT max(at_ms) FROM turns WHERE thread = ?1 AND turn_no < ?2",
+            rusqlite::params![committed.thread, committed.turn_no],
+            |r| r.get(0),
+        )
+        .ok()
+        .flatten();
+    before
+        .zip(facts.written_ms)
+        .is_some_and(|(before, written)| written > before)
 }
 
 pub(crate) fn sitting_lines(
@@ -281,7 +323,7 @@ fn overrun(
         format!(
             "Re-plan {slug}: {why} since the plan was last written, twice its minutes or more."
         ),
-        "The runtime started this run by itself. Nobody asked for it, the learner has not said the block is done, and they have agreed to nothing new.".to_owned(),
+        "The runtime started this run by itself. Nobody asked for it, the learner has not said the block is done, and they have agreed to nothing new. Nobody reads your report as it comes: the tutor learns the new order and the cuts from the map, so whatever the learner has to decide goes in a cut's reason, in words they would know. Leave a cut they already agreed to as it stands.".to_owned(),
     ];
     let each = facts
         .blocks
@@ -343,6 +385,11 @@ pub(crate) fn after_turn(
     };
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut) {
         lines.extend(lines_for(&facts).into_iter().map(Value::String));
+    } else if !request.end_sitting && written_since_last_turn(conn, committed, &facts) {
+        out["plan_written"] = json!(format!(
+            "The plan was written since your last turn. Follow it from the next task you set; an open task is finished first. {}",
+            lines_for(&facts).join(" ")
+        ));
     }
     if !committed.answers.is_empty()
         && let Some(earlier) = plan.facts(slug, &read(conn, Some(committed.turn_no)))
@@ -369,20 +416,18 @@ pub(crate) fn after_turn(
             out["skipped"] = json!(text);
         }
     }
+    let window = crate::mcp::catalog::window_surface();
     if request.plan.is_none()
-        && (request.end_sitting || super::facts::open_task(conn, &committed.thread).is_none())
+        && (request.end_sitting
+            || window && super::facts::open_task(conn, &committed.thread).is_none())
         && let Some((brief, why)) = overrun(conn, slug, &facts, now_ms)
     {
-        let note = if crate::mcp::catalog::window_surface() {
-            super::turn::PLANNER_BY_WINDOW
-        } else {
-            super::turn::PLANNER_BY_TUTOR
-        };
         out["planning"] = json!({
             "target": slug,
             "brief": brief,
-            "note": note,
-            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. Nothing is cut until the learner agrees. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Go on teaching, and say nothing of it unless they ask: the plan shows beside the lesson, and any cut comes to them as a question." }),
+            "by": "runtime",
+            "note": if window { REPLAN_BY_WINDOW } else { REPLAN_BY_TUTOR },
+            "started_by": format!("the runtime: {why}, so the plan for what is left is being written again, in a new order where one serves better. {}", if request.end_sitting { "Tell the learner in a line as you close." } else { "Go on teaching, and say nothing of it unless they ask." }),
         });
         plan.replan_asked(slug, now_ms);
     }

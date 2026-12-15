@@ -20,6 +20,21 @@ fn turn(e: &TestEnvironment, request: Value) -> Value {
     v2::tool(e, "claude", LESSON, "turn", request)
 }
 
+fn turn_in_the_window(e: &TestEnvironment, request: Value) -> Value {
+    let output = v2::tool_output_with(
+        e,
+        "claude",
+        LESSON,
+        "turn",
+        request,
+        &[("MAGNESIUM_SURFACE", "window")],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(value.get("error").is_none(), "{value}");
+    value
+}
+
 fn replied(e: &TestEnvironment, id: &str, said: &str) {
     let input = json!({"session_id": LESSON, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": id, "stop_hook_active": false, "last_assistant_message": said});
     let output = run_hook_off(e, "stop", input);
@@ -511,11 +526,17 @@ fn a_block_past_twice_its_minutes_with_a_task_open() -> TestEnvironment {
     e
 }
 
+fn closes_the_open_task() -> Value {
+    json!({"message": "answer",
+           "answers": [{"items": [{"item": "outline.variance", "mark": "right"}], "help": "hint", "source": "closed"}],
+           "reply": {"explained": []}})
+}
+
 #[test]
-fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
+fn the_window_plans_a_long_block_again_quietly_once_no_task_is_open() {
     let e = a_block_past_twice_its_minutes_with_a_task_open();
     say(&e, "p2", "I am still stuck on the variance");
-    let stuck = turn(
+    let stuck = turn_in_the_window(
         &e,
         json!({"message": "question", "reply": {"explained": ["outline.variance"]}}),
     );
@@ -526,42 +547,40 @@ fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
     replied(&e, "p2", "Look at the scale factor first.");
 
     say(&e, "p2b", "the variance scales by the square, so 4 over n");
-    let stuck = turn(
-        &e,
-        json!({"message": "answer",
-               "answers": [{"items": [{"item": "outline.variance", "mark": "right"}], "help": "hint", "source": "closed"}],
-               "reply": {"explained": []}}),
-    );
-    let planning = &stuck["planning"];
+    let closed = turn_in_the_window(&e, closes_the_open_task());
+    let planning = &closed["planning"];
     assert_eq!(
-        planning["target"], "m",
-        "twenty-five minutes on a ten-minute block starts a planning run: {stuck}"
+        (&planning["target"], &planning["by"]),
+        (&json!("m"), &json!("runtime")),
+        "twenty-five minutes on a ten-minute block starts a planning run the learner did not ask for: {closed}"
     );
     let brief = planning["brief"].as_str().unwrap();
     assert!(
         brief.contains("block 1, Estimators, was planned for 10 minutes and has taken about 25"),
         "{brief}"
     );
-    assert!(brief.contains("Nobody asked for it"), "{brief}");
+    assert!(
+        brief.contains("Nobody asked for it")
+            && brief.contains("goes in a cut's reason")
+            && brief.contains("Leave a cut they already agreed to as it stands"),
+        "{brief}"
+    );
     assert!(brief.len() <= 4000, "{} bytes", brief.len());
     let started = planning["started_by"].as_str().unwrap();
     assert!(
         started.contains("the plan for what is left is being written again")
-            && started.contains("Nothing is cut until the learner agrees")
-            && !started.contains("proposed"),
-        "the tutor tells the learner what happens, and the run writes the order: {started}"
+            && started.contains("say nothing of it unless they ask"),
+        "{started}"
     );
+    let note = planning["note"].as_str().unwrap();
     assert!(
-        planning["note"]
-            .as_str()
-            .unwrap()
-            .contains("Start the magnesium:planner agent with this brief"),
-        "{stuck}"
+        note.contains("no report comes to you") && !note.contains("planner agent"),
+        "{note}"
     );
     replied(&e, "p2b", "Yes.");
 
     say(&e, "p3", "ok");
-    let again = turn(&e, json!({"message": "talk"}));
+    let again = turn_in_the_window(&e, json!({"message": "talk"}));
     assert!(
         again.get("planning").is_none(),
         "one planning run a sitting, not one a message: {again}"
@@ -570,11 +589,95 @@ fn a_block_at_twice_its_minutes_is_planned_again_once_no_task_is_open() {
 
     schedule(&e, 10, &["task.d1", "task.d4"]);
     say(&e, "p4", "ok");
-    let replanned = turn(&e, json!({"message": "talk"}));
+    let replanned = turn_in_the_window(&e, json!({"message": "talk"}));
     assert!(
         replanned.get("planning").is_none(),
         "a schedule written again starts its blocks' minutes again: {replanned}"
     );
+}
+
+#[test]
+fn a_terminal_lesson_starts_no_planning_run_of_its_own_before_the_sitting_ends() {
+    let e = a_block_past_twice_its_minutes_with_a_task_open();
+    say(&e, "p2", "the variance scales by the square, so 4 over n");
+    let closed = turn(&e, closes_the_open_task());
+    assert!(
+        closed.get("planning").is_none(),
+        "there its report wakes the tutor, in the middle of whatever is open by then: {closed}"
+    );
+    replied(&e, "p2", "Yes.");
+    say(&e, "p3", "I have to stop here");
+    let ended = turn(&e, json!({"message": "talk", "end_sitting": true}));
+    assert_eq!(ended["planning"]["by"], "runtime", "{ended}");
+    let note = ended["planning"]["note"].as_str().unwrap();
+    assert!(
+        note.contains("Start the magnesium:planner agent with this brief")
+            && note.contains("answer in one line and ask nothing"),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_plan_written_between_turns_reaches_the_next_one_with_the_cuts_to_ask_about() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    estimators(&e, 30, &["task.d1", "task.d2"]);
+    say(&e, "p1", "/magnesium:learn the midterm");
+    let first = turn(&e, json!({"message": "talk", "target": "m"}));
+    assert!(first.get("plan_written").is_none(), "{first}");
+    assert!(!lines(&first["state"]).contains("not agreed"), "{first}");
+    replied(&e, "p1", "Here is the largest problem.");
+
+    map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "scope": [{"ref": "outline.consistency", "state": "cut", "reason": "Consistency: no past test has asked it"}],
+               "blocks": [{"title": "Estimators", "tasks": ["task.d3", "task.d1"], "minutes": 20, "opens_with": "test"}]}),
+    );
+    say(&e, "p2", "go on");
+    let next = turn(
+        &e,
+        json!({"message": "talk",
+               "reply": {"explained": [], "task": {"ref": "task.d3", "items": ["outline.variance"], "posed": "as_source"}}}),
+    );
+    let written = next["plan_written"].as_str().unwrap_or_default();
+    assert!(
+        written.contains("an open task is finished first")
+            && written.contains("Block 1's tasks left, in order: task.d3")
+            && written.contains("has not agreed to it: Consistency: no past test has asked it.")
+            && written.contains("With no task open, ask them about it once"),
+        "{next}"
+    );
+    replied(&e, "p2", "What is the variance of a scaled mean?");
+
+    say(&e, "p3", "a squared over n");
+    let after = turn(&e, json!({"message": "talk"}));
+    assert!(
+        after.get("plan_written").is_none(),
+        "said once, not on every turn: {after}"
+    );
+    replied(&e, "p3", "Yes.");
+    say(&e, "p4", "stopping");
+    turn(&e, json!({"message": "talk", "end_sitting": true}));
+    replied(&e, "p4", "See you.");
+
+    say(&e, "p5", "back again");
+    let back = turn(&e, json!({"message": "talk"}));
+    assert!(
+        lines(&back["state"]).contains("has not agreed to it: Consistency"),
+        "a cut nobody has answered for opens the next sitting too: {back}"
+    );
+    replied(&e, "p5", "Welcome back.");
+    map(
+        &e,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "outline.consistency", "state": "confirm"}]}),
+    );
+    say(&e, "p6", "stopping");
+    turn(&e, json!({"message": "talk", "end_sitting": true}));
+    replied(&e, "p6", "See you.");
+    say(&e, "p7", "back again");
+    let agreed = turn(&e, json!({"message": "talk"}));
+    assert!(!lines(&agreed["state"]).contains("not agreed"), "{agreed}");
 }
 
 #[test]

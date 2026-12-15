@@ -1321,11 +1321,18 @@ pub(crate) fn answered_at(map: &Map, marks: &crate::record::PlanEvidence, id: &s
 }
 
 pub(crate) fn tried_by(map: &Map, marks: &crate::record::PlanEvidence, id: &str) -> Vec<String> {
-    let using = map.used_by.get(id).into_iter().flatten().cloned();
-    std::iter::once(id.to_owned())
-        .chain(using)
-        .filter(|id| answered_at(map, marks, id).is_some())
-        .collect()
+    let mut asking = vec![id.to_owned()];
+    let mut at = 0;
+    while at < asking.len() {
+        for user in map.used_by.get(&asking[at]).into_iter().flatten() {
+            if crate::record::asks_what_it_uses(map.kind(user)) && !asking.contains(user) {
+                asking.push(user.clone());
+            }
+        }
+        at += 1;
+    }
+    asking.retain(|id| answered_at(map, marks, id).is_some());
+    asking
 }
 
 pub(crate) struct Form {
@@ -1486,13 +1493,25 @@ pub(crate) fn owed(
     out
 }
 
+fn ideas_behind(map: &Map, form: &str) -> Vec<String> {
+    match map.kind(form) {
+        "bridge" => map.joined(form),
+        "form" => map.idea_of(form).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub(crate) fn asked_by_others(
     map: &Map,
     slug: &str,
     marks: &crate::record::PlanEvidence,
     task: &str,
 ) -> bool {
-    let others = map
+    let asks = map.asks(task);
+    if !asks.iter().any(|asked| map.is_form(asked)) {
+        return false;
+    }
+    let mut others: BTreeSet<String> = map
         .blocks
         .get(slug)
         .into_iter()
@@ -1501,14 +1520,13 @@ pub(crate) fn asked_by_others(
         .flat_map(|b| &b.tasks)
         .filter(|other| *other != task)
         .flat_map(|other| map.asks(other))
-        .collect::<BTreeSet<_>>();
-    let mut forms = map
-        .asks(task)
-        .into_iter()
-        .filter(|asked| map.is_form(asked))
-        .peekable();
-    forms.peek().is_some()
-        && forms.all(|form| others.contains(&form) || !tried_by(map, marks, &form).is_empty())
+        .collect();
+    for asked in others.clone().iter().chain(&asks) {
+        others.extend(ideas_behind(map, asked));
+    }
+    asks.iter()
+        .filter(|asked| map.is_form(asked) || map.counted(asked) || map.has_forms(asked))
+        .all(|asked| others.contains(asked) || !tried_by(map, marks, asked).is_empty())
 }
 
 pub(crate) fn left_out(

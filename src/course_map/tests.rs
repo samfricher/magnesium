@@ -2191,6 +2191,156 @@ fn a_heading_that_names_an_exercise_is_told_from_one_that_names_a_place() {
 }
 
 #[test]
+fn a_heading_that_names_one_part_of_a_question_says_which() {
+    use super::headings::names;
+    for (title, number, part) in [
+        ("Q1 (a)", "1", Some("a")),
+        ("Question 1 (b) Find the mean", "1", Some("b")),
+        ("Question 1: (ii) the variance", "1", Some("ii")),
+        ("Exercise 4, part (c)", "4", Some("c")),
+        ("Exercise 4 Part B", "4", Some("b")),
+        ("Problem 3 d) the bound", "3", Some("d")),
+        ("Exercise 2.31 (a)(i)", "2.31", Some("a.i")),
+        ("Q2.b", "2", Some("b")),
+        ("Exercise 4b", "4b", None),
+        ("Problem 3 (10 points)", "3", None),
+        ("Problem 3 (a proof)", "3", None),
+        ("Question 2. A bag of sweets", "2", None),
+        ("Question 2: Partial derivatives", "2", None),
+        ("Question 5 (i.e. the mean)", "5", None),
+    ] {
+        let named = names(title).unwrap_or_else(|| panic!("{title} names nothing"));
+        assert_eq!(
+            (named.number.as_deref(), named.part.as_deref()),
+            (Some(number), part),
+            "{title}"
+        );
+    }
+    assert_eq!(names("Question 1 (a): solution"), None);
+    assert_eq!(names("Exercise 4 (b) (cont.)"), None);
+}
+
+fn kinds_after(headings: &[SectionFact], by_hand: serde_json::Value) -> Vec<(String, String)> {
+    let (mut store, folder) = course();
+    if by_hand != json!([]) {
+        write(
+            &mut store,
+            &folder,
+            json!({"action": "write", "items": by_hand}),
+        )
+        .unwrap();
+    }
+    let tx = store.write().unwrap();
+    tx.execute(
+        "INSERT OR IGNORE INTO files(code, path, readable, added_ms) VALUES ('week8-list', 'Materials/week8-list.png', 1, 1)",
+        [],
+    )
+    .unwrap();
+    insert_sections(&tx, "week8-list", None, headings, 1).unwrap();
+    tx.commit().unwrap();
+    Map::load(&store.conn)
+        .unwrap()
+        .items
+        .iter()
+        .filter(|i| i.file.as_deref() == Some("week8-list") && i.origin == "extracted")
+        .map(|i| (i.title.clone(), i.kind.clone()))
+        .collect()
+}
+
+fn named(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(title, kind)| ((*title).to_owned(), (*kind).to_owned()))
+        .collect()
+}
+
+#[test]
+fn every_part_of_a_question_is_an_item_unless_the_whole_question_has_its_own_heading() {
+    assert_eq!(
+        kinds_after(
+            &[
+                section("Q1 (a)", 1, 1),
+                section("Q1 (b)", 2, 2),
+                section("Q2 (a)", 3, 3),
+                section("Q2", 4, 4),
+                section("Q1 (b)", 5, 5),
+                section("Q3", 6, 8),
+                section("Q3 > Q3 (a)", 7, 7),
+                section("Q3 > Q3 (b)", 8, 8),
+            ],
+            json!([])
+        ),
+        named(&[
+            ("Q1 (a)", "question"),
+            ("Q1 (b)", "question"),
+            ("Q2 (a)", "section"),
+            ("Q2", "question"),
+            ("Q1 (b)", "section"),
+            ("Q3", "question"),
+            ("Q3 (a)", "section"),
+            ("Q3 (b)", "section"),
+        ])
+    );
+}
+
+#[test]
+fn an_exercise_read_by_hand_stands_for_its_own_heading_and_no_other_of_that_number() {
+    let file = "Materials/week8-list.png";
+    let list = [
+        section("Urns", 1, 4),
+        section("Urns > Example 1", 2, 2),
+        section("Urns > Exercise 1", 3, 3),
+        section("Cards", 5, 8),
+        section("Cards > Exercise 1", 6, 6),
+        section("Question 2 (a)", 9, 9),
+        section("Question 2 (b)", 10, 10),
+    ];
+    let kinds = |example, urns, cards, part_a, part_b| {
+        named(&[
+            ("Urns", "section"),
+            ("Example 1", example),
+            ("Exercise 1", urns),
+            ("Cards", "section"),
+            ("Exercise 1", cards),
+            ("Question 2 (a)", part_a),
+            ("Question 2 (b)", part_b),
+        ])
+    };
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "exercise", "title": "the taller urn", "ref": "1", "anchor_start": 3}])
+        ),
+        kinds("example", "section", "exercise", "question", "question"),
+        "the exercise beside it in the file is its heading; the example and the other part's exercise are not"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "exercise", "title": "the taller urn", "ref": "1"},
+                   {"file": file, "kind": "exercise", "title": "Exercise 1: two cards"}])
+        ),
+        kinds("example", "section", "section", "question", "question"),
+        "two read by hand stand for two headings"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "question", "title": "Question 2"}])
+        ),
+        kinds("example", "exercise", "exercise", "section", "section"),
+        "a whole question stands for its parts when no heading names the whole"
+    );
+    assert_eq!(
+        kinds_after(
+            &list,
+            json!([{"file": file, "kind": "question", "title": "Question 2(b)"}])
+        ),
+        kinds("example", "exercise", "exercise", "question", "section")
+    );
+}
+
+#[test]
 fn a_heading_that_names_an_exercise_is_an_item_once_and_not_beside_one_read_by_hand() {
     let (mut store, folder) = course();
     {
@@ -2538,6 +2688,75 @@ fn every_way_an_idea_is_asked_is_listed_with_whether_it_was_tried_and_which_task
 }
 
 #[test]
+fn an_answer_to_a_problem_that_joins_two_forms_tries_both_and_an_answer_on_an_idea_tries_no_other()
+{
+    let (mut store, folder) = ways();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+               "items": [{"kind": "bridge", "title": "a weight, then two steps", "ref": "both"},
+                         {"kind": "task", "title": "both at once", "ref": "d5"}],
+               "links": [{"item": "bridge.both", "uses": ["lec08.2.step.weight", "lec08.2.step.two"]},
+                         {"item": "task.d5", "uses": ["bridge.both"]},
+                         {"item": "lec08.5.gate", "uses": ["lec08.2.step.state"]}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let on_both = marks(&[], &[("task.d5", 60)]);
+    for form in ["bridge.both", "lec08.2.step.weight", "lec08.2.step.two"] {
+        assert_eq!(
+            super::facts::tried_by(&map, &on_both, form),
+            ["task.d5"],
+            "{form}"
+        );
+    }
+    let on_the_gate = marks(&[("lec08.5.gate", false, 60)], &[]);
+    assert!(
+        super::facts::tried_by(&map, &on_the_gate, "lec08.2.step.state").is_empty(),
+        "a form the gate rests on was not asked when the gate was"
+    );
+}
+
+#[test]
+fn a_task_is_dropped_for_another_only_when_everything_it_asks_is_asked() {
+    let (mut store, folder) = ways();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write",
+               "items": [{"kind": "task", "title": "a weight and a gate", "ref": "d6"},
+                         {"kind": "task", "title": "another weight", "ref": "d7"}],
+               "links": [{"item": "task.d6", "uses": ["lec08.2.step.weight", "lec08.5.gate", "lec08.2.step"]},
+                         {"item": "task.d7", "uses": ["lec08.2.step.weight"]}]}),
+    )
+    .unwrap();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d7"], "minutes": 20}]),
+    );
+    let none = marks(&[], &[]);
+    let covered = |store: &MapStore, marks: &crate::record::PlanEvidence| {
+        super::facts::asked_by_others(&Map::load(&store.conn).unwrap(), "m", marks, "task.d6")
+    };
+    assert!(
+        !covered(&store, &none),
+        "the other task asks the weight and never the gate, an idea with no form of its own"
+    );
+    assert!(covered(&store, &marks(&[("lec08.5.gate", false, 60)], &[])));
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([{"title": "Steps", "tasks": ["task.d7", "task.d3"], "minutes": 40}]),
+    );
+    assert!(
+        covered(&store, &none),
+        "the gated step asks the gate through its bridge, and the idea a form belongs to needs no task of its own"
+    );
+}
+
+#[test]
 fn a_bridge_is_in_scope_with_the_ideas_it_joins_and_has_their_larger_share() {
     let (mut store, folder) = ways();
     let map = Map::load(&store.conn).unwrap();
@@ -2625,6 +2844,32 @@ fn a_block_that_closes_with_a_task_never_answered_hands_it_to_the_next_open_bloc
     assert_eq!(added.minutes, Some(35));
     assert_eq!(added.opens_with.as_deref(), Some("question"));
     assert!(added.done.is_none());
+}
+
+#[test]
+fn a_block_nobody_timed_is_not_given_the_minutes_of_one_task_as_its_own() {
+    let (mut store, folder) = ways();
+    plan_ways(
+        &mut store,
+        &folder,
+        json!([
+            {"title": "Steps", "tasks": ["task.d1", "task.d2"], "minutes": 40},
+            {"title": "Gates", "tasks": ["task.d3"]}]),
+    );
+    write_knowing(
+        &mut store,
+        &folder,
+        300,
+        &marks(&[("lec08.2.step.state", true, 200)], &[("task.d1", 200)]),
+        json!({"action": "write", "target": "m", "blocks_done": [{"n": 1, "done": "2026-11-20"}]}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(map.blocks["m"][1].tasks, ["task.d2", "task.d3"]);
+    assert_eq!(
+        map.blocks["m"][1].minutes, None,
+        "twenty minutes for both tasks would read as an estimate and start a re-plan at forty"
+    );
 }
 
 #[test]
