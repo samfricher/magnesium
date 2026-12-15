@@ -514,6 +514,7 @@ pub(crate) struct Outcome {
     pub(crate) outcome: &'static str,
     pub(crate) why: String,
     pub(crate) if_from_memory: bool,
+    pub(crate) first_met: bool,
 }
 
 impl Outcome {
@@ -630,6 +631,7 @@ fn practised(why: impl Into<String>) -> Outcome {
         outcome: "practised",
         why: why.into(),
         if_from_memory: false,
+        first_met: false,
     }
 }
 
@@ -638,6 +640,7 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
         outcome,
         why,
         if_from_memory: false,
+        first_met: false,
     };
     if answer.kind == AnswerKind::Test {
         let test = answer.test.as_deref().unwrap_or("a real test");
@@ -682,6 +685,7 @@ fn decide(mark: Mark, answer: &AnswerRecord, posing: &Posing) -> Outcome {
     match answer.source {
         None => Outcome {
             if_from_memory: true,
+            first_met: posing.shown.is_none(),
             ..practised(SOURCE_NOT_SAID)
         },
         Some(SourceState::Open) => practised("the source was open"),
