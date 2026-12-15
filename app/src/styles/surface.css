@@ -946,7 +946,7 @@ div.line {
   .now.folded > article.turn { display: none; }
 }
 .now.folded > .earlier-note { display: none; }
-.now.folded > .head { position: sticky; top: 0; z-index: 3; }
+.now.folded > .head { position: sticky; top: 0; z-index: 4; }
 .now.folded > .head::before {
   content: "";
   position: absolute;
