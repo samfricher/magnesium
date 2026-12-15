@@ -339,12 +339,13 @@ export type Place = {
   line: "task" | "talk";
   fromFoot: number;
   inLesson: boolean;
+  peeked: string | null;
   seenMs: number;
 };
 
 type Places = { by: Record<string, Place> };
 
-const blankPlace: Place = { draft: "", answerDraft: "", line: "talk", fromFoot: 0, inLesson: false, seenMs: 0 };
+const blankPlace: Place = { draft: "", answerDraft: "", line: "talk", fromFoot: 0, inLesson: false, peeked: null, seenMs: 0 };
 
 let places: Places | null = null;
 

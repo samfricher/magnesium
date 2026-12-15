@@ -725,6 +725,14 @@ dialog.layer::backdrop { background: transparent; }
   mask-image: linear-gradient(to bottom, transparent calc(68px - var(--tabs-h)), rgb(0 0 0 / 0.05) calc(74px - var(--tabs-h)), rgb(0 0 0 / 0.2) calc(80px - var(--tabs-h)), rgb(0 0 0 / 0.5) calc(88px - var(--tabs-h)), rgb(0 0 0 / 0.8) calc(96px - var(--tabs-h)), rgb(0 0 0 / 0.95) calc(102px - var(--tabs-h)), #000 calc(108px - var(--tabs-h)));
 }
 
+:root[data-glass] .surface.scrolled:has(> .column > .now.folded) { -webkit-mask-image: none; mask-image: none; }
+:root[data-glass] .now.folded > .head::before {
+  background: none;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
 :root[data-glass] .foot.raised {
   background: var(--pane);
   -webkit-backdrop-filter: blur(16px);

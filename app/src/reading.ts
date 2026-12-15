@@ -2,6 +2,7 @@ type Anchor = { el: HTMLElement; ms: string | null; at: number; y: number };
 
 export type Spot = {
   follow: () => void;
+  wrote: () => void;
   restore: (fromFoot: number) => void;
   settle: () => void;
   scrolled: () => boolean;
@@ -45,6 +46,7 @@ function anchorNow(section: HTMLElement, anchor: Anchor): HTMLElement | null {
 
 export function readingSpot(view: () => HTMLElement | null, section: () => HTMLElement | null): Spot {
   let following = true;
+  let writing = false;
   let seenTop = 0;
   let anchor: Anchor | null = null;
 
@@ -54,7 +56,7 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
   };
   const apply = (shown: HTMLElement, page: HTMLElement) => {
     const scrolledBy = shown.scrollTop - seenTop;
-    if (Math.abs(scrolledBy) > MOVED) {
+    if (!writing && Math.abs(scrolledBy) > MOVED) {
       const fromFoot = shown.scrollHeight - shown.clientHeight - shown.scrollTop;
       following = scrolledBy < 0 ? fromFoot <= MOVED : following || fromFoot < END;
     }
@@ -77,6 +79,10 @@ export function readingSpot(view: () => HTMLElement | null, section: () => HTMLE
   return {
     follow: () => {
       following = true;
+    },
+    wrote: () => {
+      writing = following;
+      requestAnimationFrame(() => requestAnimationFrame(() => (writing = false)));
     },
     restore: (fromFoot) => {
       const shown = view();

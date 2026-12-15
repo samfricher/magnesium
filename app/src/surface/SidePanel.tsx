@@ -23,7 +23,6 @@ type Props = {
   handle?: (handle: DocHandle | null) => void;
   picking: boolean;
   onPicking: (picking: boolean) => void;
-  closed?: string | null;
   onPeek?: () => void;
   id?: string;
 };
@@ -124,11 +123,11 @@ export const SidePanel = memo(function SidePanel(props: Props) {
     }
   };
   const isPdf = shown !== null && kind.pages !== null;
-  const closed = shown !== null && props.closed ? props.closed : null;
+  const covered = shown !== null && props.onPeek !== undefined;
   const docBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    docBox.current?.toggleAttribute("inert", closed !== null);
-  }, [closed, shown?.path]);
+    docBox.current?.toggleAttribute("inert", covered);
+  }, [covered, shown?.path]);
 
   return (
     <>
@@ -194,12 +193,12 @@ export const SidePanel = memo(function SidePanel(props: Props) {
           </button>
         </div>
         <div className="side-tools">
-          {shown && !kind.refused && !closed && (
+          {shown && !kind.refused && !covered && (
             <button type="button" className="bar-act" title="Share the document: AirDrop, Mail and the rest" data-drive="share-document" onClick={(event) => void share(shown.path, event.currentTarget)}>
               Share…
             </button>
           )}
-          {isPdf && !closed && (
+          {isPdf && !covered && (
             <span className="side-zoom" role="group" aria-label="Zoom">
               <button type="button" className="bar-act" aria-label="Zoom out" title="Zoom out" data-drive="zoom-out" onClick={() => view.current?.zoom(-1)}>
                 −
@@ -212,16 +211,18 @@ export const SidePanel = memo(function SidePanel(props: Props) {
               </button>
             </span>
           )}
-          <button
-            type="button"
-            className="bar-act"
-            data-drive="panel-expand"
-            aria-pressed={props.expanded}
-            title={props.expanded ? "Back beside the lesson" : "Fill the session"}
-            onClick={() => props.onExpand(!props.expanded)}
-          >
-            {props.expanded ? "Beside" : "Expand"}
-          </button>
+          {!covered && (
+            <button
+              type="button"
+              className="bar-act"
+              data-drive="panel-expand"
+              aria-pressed={props.expanded}
+              title={props.expanded ? "Back beside the lesson" : "Fill the session"}
+              onClick={() => props.onExpand(!props.expanded)}
+            >
+              {props.expanded ? "Beside" : "Expand"}
+            </button>
+          )}
         </div>
       </header>
       <div className="side-body">
@@ -232,17 +233,12 @@ export const SidePanel = memo(function SidePanel(props: Props) {
         ) : (
           props.plan
         )}
-        {closed && (
-          <div className="side-closed" data-role="doc-closed">
-            <p>{closed}</p>
-            {props.onPeek && (
-              <>
-                <button type="button" className="mg-act side-peek" data-drive="peek" onClick={props.onPeek}>
-                  Peek
-                </button>
-                <p className="side-peek-cost">Peeking makes this answer practice, not a pass.</p>
-              </>
-            )}
+        {covered && (
+          <div className="side-covered" data-role="doc-covered">
+            <p>Hidden while you answer this check.</p>
+            <button type="button" className="mg-act side-peek" data-drive="peek" onClick={props.onPeek}>
+              Peek
+            </button>
           </div>
         )}
       </div>

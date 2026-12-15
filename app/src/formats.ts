@@ -100,16 +100,14 @@ export function casesOf(body: string): { intro: string; cases: Case[] } {
   return { intro: intro.join("\n").trim(), cases: cases.map((each) => ({ ...each, body: each.body.trim() })) };
 }
 
-export type Ask = { label: string; prefix: string };
-
-export function answerAsk(reply: string): Ask | null {
+export function answerLabel(reply: string): string | null {
   const blocks = formatBlocks(reply);
   for (let i = blocks.length - 1; i >= 0; i--) {
     const block = blocks[i];
-    if (block.kind === "predict") return { label: "Your prediction", prefix: "Prediction: " };
+    if (block.kind === "predict") return "Your prediction";
     if (block.kind === "steps") {
       const blanks = stepsOf(block.body, block.closed).steps.filter((step) => step.blank);
-      if (blanks.length === 1) return { label: `Step ${blanks[0].n}`, prefix: `Step ${blanks[0].n}: ` };
+      if (blanks.length === 1) return `Step ${blanks[0].n}`;
     }
   }
   return null;

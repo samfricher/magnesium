@@ -65,7 +65,7 @@ export const emptySession: SessionState = {
 
 export type Action =
   | { type: "opened"; turns: Turn[] }
-  | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null } }
+  | { type: "shown"; turns: LessonTurn[]; task?: { text: string | null; check?: boolean } }
   | { type: "marks"; turns: LessonTurn[] }
   | { type: "older"; turns: LessonTurn[] }
   | { type: "reopened" }
@@ -423,7 +423,7 @@ export function pickedWords(answers: Answer[]): string {
     .join("\n");
 }
 
-export type SourceState = "closed" | "open" | "peeked";
+export type SourceState = "closed" | "peeked";
 
 export type Line = {
   text: string;
@@ -431,7 +431,6 @@ export type Line = {
   quote: string | null;
   confidence: string | null;
   source: SourceState | null;
-  ask: { prefix: string } | null;
   expr?: string | null;
   place: "rest" | "lesson";
   taskOpen: boolean;
@@ -442,33 +441,29 @@ export const bareLine = (text: string) => /^[\s$]*$/.test(text);
 
 const holds = (line: Pick<Line, "text" | "files">) => !bareLine(line.text) || line.files.length > 0;
 
-export function canSaySure(line: Pick<Line, "text" | "files" | "quote" | "place" | "taskOpen">): boolean {
-  return line.place === "lesson" && line.taskOpen && line.quote === null && holds(line);
+export function canSaySure(line: Pick<Line, "text" | "files" | "place" | "taskOpen">): boolean {
+  return line.place === "lesson" && line.taskOpen && holds(line);
 }
 
 export function sourceOf(task: { check?: boolean } | null, peeked: boolean): SourceState | null {
-  if (task === null) return null;
-  if (task.check !== true) return "open";
-  return peeked ? "peeked" : "closed";
+  return task?.check === true ? (peeked ? "peeked" : "closed") : null;
 }
 
 const EXPR_BYTES = 400;
 
-export function sentWords(line: Line): { text: string; talk: boolean; signals?: Signals } {
-  const typed = !bareLine(line.text);
-  const talk = line.talk || line.quote !== null;
-  const answers = line.place === "lesson" && line.taskOpen && !talk && holds(line);
+export function sentWords(line: Line): { text: string; intent?: Intent; signals?: Signals } {
+  const onTask = line.place === "lesson" && line.taskOpen && !line.talk && holds(line);
+  const answer = onTask && line.quote === null;
   const words = line.text.trim();
-  const said = line.ask && typed && !talk && !words.startsWith(line.ask.prefix.trim()) ? `${line.ask.prefix}${words}` : words;
-  const parts = [line.quote !== null ? withQuote(line.quote, words) : said];
-  if (line.files.length > 0) parts.push(attachedWords(line.files, line.place === "lesson" && line.taskOpen && !talk));
-  const text = parts.filter((part) => part !== "").join("\n\n");
-  if (line.place !== "lesson" || (!answers && words.startsWith("/"))) return { text, talk };
+  const parts = [line.quote !== null ? withQuote(line.quote, words) : words];
+  if (line.files.length > 0) parts.push(attachedWords(line.files, answer));
+  const sent = { text: parts.filter((part) => part !== "").join("\n\n"), ...(line.talk ? { intent: "talk" as const } : answer ? { intent: "answer" as const } : {}) };
+  if (line.place !== "lesson" || (!onTask && words.startsWith("/"))) return sent;
   const signals: Signals = {};
-  if (line.confidence && answers) signals.confidence = line.confidence as Signals["confidence"];
-  if (line.source && answers) signals.source = line.source;
-  if (line.expr && answers && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
-  return { text, talk, signals };
+  if (line.confidence && onTask) signals.confidence = line.confidence as Signals["confidence"];
+  if (line.source && onTask) signals.source = line.source;
+  if (line.expr && onTask && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
+  return { ...sent, signals };
 }
 
 export function attachedWords(paths: string[], working: boolean): string {

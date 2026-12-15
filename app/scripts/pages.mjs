@@ -345,9 +345,11 @@ async function answerPages() {
   await shoot(a, "answer-bare-next-task", "Answer: the reply ends with a new task open; the page stays whole to be read, the mark under the answer");
   await step(a, "write on the line", { op: "type", text: "2.064 × 2" });
   await settle(a, 400);
-  await looked(a, "folded", "writing after the reply");
-  await shoot(a, "answer-bare-next-written", "Answer: writing on the line turns the page to the new task");
+  await looked(a, "open", "writing after the reply");
+  await shoot(a, "answer-bare-next-written", "Answer: writing on the line leaves the lesson where it was");
   await step(a, "clear the line", { op: "type", text: "", replace: true });
+  await turn(a, "⌘↑: the new task alone");
+  await looked(a, "folded", "⌘↑ on the new task");
   await step(a, "stuck", { op: "click", target: "stuck", by: "drive" });
   await settle(a, 300);
   await shoot(a, "answer-bare-stuck", "Answer: Stuck's row open, under the task alone");
@@ -443,6 +445,10 @@ async function answerPages() {
   await step(a, "write on the soft line", { op: "type", text: ANSWER });
   await settle(a, 300);
   await shoot(a, "answer-soft-typed", "Answer: words on the soft field, under the task alone");
+  await turn(a, "⌘↑ on the soft field");
+  await settle(a, 400);
+  await shoot(a, "answer-soft-typed-open", "Answer: words on the soft field, under the whole lesson");
+  await turn(a, "⌘↑ again on the soft field");
   await step(a, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(a, "stuck on the soft line", { op: "click", target: "stuck", by: "drive" });
   await settle(a, 300);
@@ -457,6 +463,10 @@ async function answerPages() {
   await step(a, "write on the ruled line", { op: "type", text: ANSWER });
   await settle(a, 300);
   await shoot(a, "answer-ruled-typed", "Answer: words on the ruled line, under the task alone");
+  await turn(a, "⌘↑ on the ruled line");
+  await settle(a, 400);
+  await shoot(a, "answer-ruled-typed-open", "Answer: words on the ruled line, under the whole lesson");
+  await turn(a, "⌘↑ again on the ruled line");
   await step(a, "clear the line, so Stuck shows", { op: "type", text: "", replace: true });
   await step(a, "stuck on the ruled line", { op: "click", target: "stuck", by: "drive" });
   await settle(a, 300);
@@ -496,7 +506,7 @@ async function answerPages() {
   const again = await launch("answer-again", home);
   await step(again, "the session again", { op: "click", target: "tab-2", by: "drive" });
   await settle(again, 1200);
-  await looked(again, "folded", "a session opened again with its task open");
+  await looked(again, "open", "a session opened again with its task open");
   await shoot(again, "answer-bare-reopened", "Answer: a session closed and opened again with its task open");
   await lineLook(again, "Soft field");
   await quit(again);
@@ -701,7 +711,9 @@ async function stepHeads() {
   if (first.heads_after !== 0) problem("the first step's head was drawn over the reply in view");
   await step(s, "focus the answer", { op: "focus", target: "composer", by: "drive" });
   await step(s, "type the answer", { op: "type", text: ANSWER });
-  await heads(s, [], "writing folds the page to the task");
+  await heads(s, [], "the first head, held while its reply is read");
+  await step(s, "the task alone", { op: "key", key: "ArrowUp", meta: true });
+  await settle(s, 400);
   await lessonSoFar(s, "the lesson so far, while writing");
   await heads(s, one, "the first head, drawn once the page folded");
   await step(s, "focus the answer again", { op: "focus", target: "composer", by: "drive" });
