@@ -2473,7 +2473,7 @@ fn commit_turn(
     {
         lines.push(json!(words));
     }
-    if committed.first {
+    if committed.first && !crate::mcp::catalog::guided_by_the_window() {
         match crate::workspace::instruction_bundle::lesson_guidance(
             workspace.control(),
             crate::mcp::catalog::window_surface(),

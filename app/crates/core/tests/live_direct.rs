@@ -271,6 +271,80 @@ fn a_direct_lesson_streams_records_each_message_with_turn_and_resumes() {
 
 #[test]
 #[ignore = "starts a model on your own subscription"]
+fn a_direct_lesson_goes_on_after_a_break_in_a_clean_conversation() {
+    let scratch = Scratch::new();
+    let (manager, events) = scratch.manager();
+    let manager = manager.with_quiet(Duration::from_secs(20));
+    manager.open_session(false).unwrap();
+    let mut said = Vec::new();
+    for (first, text) in [
+        (
+            true,
+            "Teach me the standard error of a mean. Use jars of coins as the example",
+        ),
+        (
+            false,
+            "ok that makes sense with the coins. ask me one with numbers, n = 25 and s = 10",
+        ),
+    ] {
+        if first {
+            manager.send_new_lesson(text).unwrap();
+        } else {
+            manager.send(text).unwrap();
+        }
+        said.push((text, turn(&manager, &events)));
+    }
+    let set: i64 = scratch
+        .record()
+        .query_row(
+            "SELECT task_no FROM tasks WHERE closed_turn IS NULL ORDER BY task_no DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("a task is open at the break");
+    std::thread::sleep(Duration::from_secs(21));
+    for text in [
+        "is it 2? because 10 divided by 5",
+        "remind me how that coin example went",
+    ] {
+        manager.send(text).unwrap();
+        said.push((text, turn(&manager, &events)));
+    }
+    for (n, (text, t)) in said.iter().enumerate() {
+        println!(
+            "\n=== {}: {text}\n(first word after {:?} ms, whole after {} ms, notices {:?})\n{}",
+            n + 1,
+            t.first_word_ms,
+            t.total_ms,
+            t.notices,
+            t.reply
+        );
+    }
+    let note = Store::at(scratch.window.clone())
+        .folder(&scratch.folder)
+        .sessions
+        .into_values()
+        .next()
+        .unwrap();
+    assert_eq!(note.conversations.len(), 1, "{note:?}");
+    let record = scratch.record();
+    let answered: i64 = record
+        .query_row(
+            "SELECT count(*) FROM answers WHERE task_no = ?1",
+            [set],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(answered, 1, "the answer is marked on the task set before");
+    let threads: i64 = record
+        .query_row("SELECT count(DISTINCT thread) FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(threads, 1);
+    manager.shut_down();
+}
+
+#[test]
+#[ignore = "starts a model on your own subscription"]
 fn a_direct_lesson_writes_a_markdown_paper_in_the_papers_folder_and_nothing_else() {
     let scratch = Scratch::new();
     fs::write(

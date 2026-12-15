@@ -192,7 +192,7 @@ fn a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_since() 
     for part in [
         "call turn once",
         FROM_A_NEW_ONE,
-        "no greeting",
+        "no word about a new conversation",
         "The open task is task.d1 (task.d1), posed as the source poses it, set yesterday",
         "x = 3, by taking 1 and halving (its check expects 3)",
         "Solve $2x + 1 = 7$. Show each step.",
@@ -532,4 +532,53 @@ fn a_lesson_named_outside_the_window_is_not_taken() {
         .map(Result::unwrap)
         .collect();
     assert_eq!(threads.len(), 2, "{threads:?}");
+}
+
+#[test]
+fn a_tutor_guided_by_the_window_is_not_sent_its_guidance_again_and_keeps_its_whole_state() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    set_before_the_break(&e);
+    let guided = [
+        ("MAGNESIUM_SURFACE", "window"),
+        ("MAGNESIUM_SESSION", "on"),
+        ("MAGNESIUM_GUIDANCE", "system"),
+        ("MAGNESIUM_LESSON", LESSON),
+    ];
+    let hook = |event: &str, input: Value| {
+        let output = run_hook_in_window_with(&e, event, input, &guided);
+        assert!(output.status.success(), "{output:?}");
+        v2::context(&output)
+    };
+    hook(
+        "user-prompt-submit",
+        json!({"session_id": SECOND, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "x = 3", "prompt_id": "p3"}),
+    );
+    let output = v2::tool_output_with(
+        &e,
+        "claude",
+        SECOND,
+        "turn",
+        json!({"message": "talk", "reply": {"explained": []}}),
+        &guided,
+    );
+    assert!(output.status.success(), "{output:?}");
+    let first: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(first.get("guidance").is_none(), "{first}");
+    assert!(first["state"].is_array(), "{first}");
+
+    let compacted = hook(
+        "session-start",
+        json!({"session_id": SECOND, "cwd": e.workspace, "hook_event_name": "SessionStart", "source": "compact"}),
+    );
+    assert!(
+        compacted.contains("call turn once")
+            && compacted.contains("Target: Midterm (m)")
+            && compacted.contains("Solve $2x + 1 = 7$."),
+        "{compacted}"
+    );
+    assert!(
+        !compacted.contains("load it with context"),
+        "the guidance is still there after a compaction: {compacted}"
+    );
 }

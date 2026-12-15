@@ -212,6 +212,21 @@ impl Bench {
             .collect()
     }
 
+    fn plugin_starts(&self) -> Vec<Value> {
+        fs::read_to_string(self.window.with_file_name("plugin.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|entry| entry["kind"] == "start")
+            .map(|entry| entry["value"].clone())
+            .filter(|start| {
+                start["args"]
+                    .as_array()
+                    .is_some_and(|args| args.iter().any(|a| a == "--permission-prompt-tool"))
+            })
+            .collect()
+    }
+
     fn record(&self) -> Connection {
         Connection::open_with_flags(
             self.root.join(".magnesium/record.sqlite"),
@@ -1828,4 +1843,31 @@ fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass
         "an item explained today earns no pass"
     );
     manager.shut_down();
+}
+
+#[test]
+fn a_claude_code_lesson_holds_its_guidance_in_the_system_prompt_where_nothing_compacts_it() {
+    let b = Bench::new(None, &[]);
+    let (manager, mut events) = b.manager();
+    manager.set_engine(Engine::Plugin);
+    manager.open_folder(&b.folder).unwrap();
+    manager.open_session(false).unwrap();
+    manager.send("teach me standard error").unwrap();
+    events.until("the reply", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    let start = b.plugin_starts().remove(0);
+    let args: Vec<&str> = start["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let at = args
+        .iter()
+        .position(|a| *a == "--append-system-prompt")
+        .unwrap();
+    let prompt = args[at + 1];
+    for part in ["$$...$$", "# Lesson", "## How to teach, and why"] {
+        assert!(prompt.contains(part), "{part:?} is missing: {prompt}");
+    }
+    assert_eq!(start["guidance"], "system");
 }

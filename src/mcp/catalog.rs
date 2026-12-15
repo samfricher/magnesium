@@ -27,6 +27,10 @@ pub(crate) const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
 }
+const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
+pub(crate) fn guided_by_the_window() -> bool {
+    window_surface() && std::env::var(GUIDANCE_ENV).is_ok_and(|place| place == "system")
+}
 pub(crate) fn tool_definitions() -> Vec<Tool> {
     CANONICAL_OPERATIONS
         .iter()

@@ -59,6 +59,7 @@ log(
         "surface": os.environ.get("MAGNESIUM_SURFACE"),
         "session": os.environ.get("MAGNESIUM_SESSION"),
         "lesson": os.environ.get("MAGNESIUM_LESSON"),
+        "guidance": os.environ.get("MAGNESIUM_GUIDANCE"),
         "connectors": os.environ.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
     },
 )

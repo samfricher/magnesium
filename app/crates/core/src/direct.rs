@@ -154,7 +154,7 @@ pub const ISOLATION: [(&str, &str); 3] = [
     (claude::CONNECTORS_ENV, "false"),
 ];
 
-fn new_session_id() -> String {
+pub(crate) fn new_session_id() -> String {
     let mut bytes = [0u8; 16];
     let random = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
     if random.is_err() {
@@ -184,7 +184,19 @@ pub(crate) fn runtime_version(program: &Path) -> Option<String> {
     out.split_whitespace().last().map(str::to_owned)
 }
 
-fn instructions(host: &HostClient) -> AgentResult<String> {
+pub(crate) fn instructions(host: &HostClient, stage: &str) -> Result<String, String> {
+    let loaded = host.call(
+        "context",
+        json!({"action": "instructions", "host": "claude", "stage": stage}),
+    )?;
+    loaded["text"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "they came back empty".to_owned())
+}
+
+fn system_prompt(host: &HostClient) -> AgentResult<String> {
     if let Some(text) = env::var_os(PROMPT_ENV)
         .filter(|path| !path.is_empty())
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -192,26 +204,11 @@ fn instructions(host: &HostClient) -> AgentResult<String> {
     {
         return Ok(text);
     }
-    let loaded = host
-        .call(
-            "context",
-            json!({"action": "instructions", "host": "claude", "stage": STAGE}),
-        )
-        .map_err(|why| {
-            AgentError(format!(
-                "Magnesium could not give the tutor its instructions: {why}. In a terminal, run: magnesium info"
-            ))
-        })?;
-    loaded["text"]
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            AgentError(
-                "Magnesium gave the tutor no instructions. In a terminal, run: magnesium info"
-                    .into(),
-            )
-        })
+    instructions(host, STAGE).map_err(|why| {
+        AgentError(format!(
+            "Magnesium could not give the tutor its instructions: {why}. In a terminal, run: magnesium info"
+        ))
+    })
 }
 
 pub struct DirectTutor {
@@ -289,7 +286,7 @@ impl Harness for DirectTutor {
             version.clone(),
         )
         .within(options.lesson.clone());
-        let prompt = instructions(&host)?;
+        let prompt = system_prompt(&host)?;
         let mut command = paths::command(&program);
         claude::apply_payment(&mut command, options.payment);
         let mut pick = Vec::new();

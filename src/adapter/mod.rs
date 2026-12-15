@@ -849,17 +849,13 @@ pub(crate) fn host_session_start(
     if let Some(state) =
         crate::record::state_text(&workspace, &host, crate::learner::store::now_ms())
     {
-        let room = NoticeHook::SessionStart { core_rules: false }
-            .additional_context_limit()
-            .saturating_sub(notice.len() + 2);
-        let mut kept = String::new();
-        for line in state.lines() {
-            if kept.len() + line.len() + 1 > room {
-                break;
-            }
-            kept.push('\n');
-            kept.push_str(line);
-        }
+        let limit = if crate::record::thread_uses_turn(&workspace, &host) {
+            STANDING_ROOM
+        } else {
+            NoticeHook::SessionStart { core_rules: false }.additional_context_limit()
+        };
+        let room = limit.saturating_sub(notice.len() + 2);
+        let (kept, _) = lines_within(state.lines(), room);
         if !kept.is_empty() {
             notice.push('\n');
             notice.push_str(&kept);
@@ -880,19 +876,27 @@ fn where_the_lesson_stands(
     let Some(standing) = crate::record::standing(workspace, host, now_ms) else {
         return String::new();
     };
-    let mut text = STANDING.to_owned();
-    let mut used = 0;
-    for line in &standing.lines {
-        used += line.encode_utf16().count() + 1;
-        if used > STANDING_ROOM {
-            text.push_str(REST_OF_STANDING);
-            return text;
-        }
-        text.push('\n');
-        text.push_str(line);
+    let (kept, whole) = lines_within(standing.lines.iter().map(String::as_str), STANDING_ROOM);
+    if whole {
+        let _ = host::mark_told(workspace, conversation, standing.target.as_deref(), now_ms);
+        format!("{STANDING}{kept}")
+    } else {
+        format!("{STANDING}{kept}{REST_OF_STANDING}")
     }
-    let _ = host::mark_told(workspace, conversation, standing.target.as_deref(), now_ms);
-    text
+}
+
+fn lines_within<'a>(lines: impl Iterator<Item = &'a str>, room: usize) -> (String, bool) {
+    let mut kept = String::new();
+    let mut used = 0;
+    for line in lines {
+        used += line.encode_utf16().count() + 1;
+        if used > room {
+            return (kept, false);
+        }
+        kept.push('\n');
+        kept.push_str(line);
+    }
+    (kept, true)
 }
 pub(crate) fn set_core_rules(on: bool) -> std::process::ExitCode {
     let result = std::env::current_dir()
@@ -1247,7 +1251,9 @@ fn turn_notice(hook: NoticeHook, clauses: Vec<(&'static str, String)>) -> String
         NoticeHook::UserPromptSubmit => notice.push_str(TURN_GUIDANCE),
         NoticeHook::SessionStart { .. } => {
             notice.push_str(TURN_GUIDANCE_AT_START);
-            notice.push_str(LESSON_RELOAD);
+            if !crate::mcp::catalog::guided_by_the_window() {
+                notice.push_str(LESSON_RELOAD);
+            }
         }
     }
     let mut used = notice.len();

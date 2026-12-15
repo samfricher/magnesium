@@ -13,7 +13,7 @@ const ITEMS: usize = 6;
 const LAST_WORDS: usize = 600;
 const LEAST: usize = 400;
 
-pub(super) const GOES_ON: &str = "This lesson goes on from an earlier conversation, now closed. The learner sees one unbroken lesson, so go straight on from here: no greeting, no recap, no word about a new conversation, and no question the record answers. What was said before is in the log: when they refer to something that is not below, find it with record (search, then read) before you reply.";
+pub(super) const GOES_ON: &str = "This lesson goes on from an earlier conversation, now closed. The learner sees one unbroken lesson with one tutor, so answer what they just said as you would have there: no recap they did not ask for, no word about a new conversation, and no question the record answers. What was said before is in the log: when they refer to something that is not below, find it with record (search, then read) before you reply.";
 
 struct Task {
     turn_no: i64,
