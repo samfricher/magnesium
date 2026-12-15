@@ -80,7 +80,7 @@ function NoticedRow({ line, open, onOpen, acts }: { line: NoticedLine; open: boo
       <span className="map-link-label">{noticedLabel(line)}</span>
       <span className="map-noticed-words">
         <Line text={line.words} />
-      </span>
+      </span>{" "}
       <span className="map-noticed-day">
         {after && !struck ? `${after} · ` : ""}
         {shortDay(line.day)}
