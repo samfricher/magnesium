@@ -92,7 +92,13 @@ if [ -n "$WINDOW" ]; then
   fi
   cd "$ROOT"
 fi
-[ -z "$RUNTIME" ] || run runtime python3 ci/check.py core || true
+if [ -n "$RUNTIME" ]; then
+  if command -v cargo-nextest >/dev/null 2>&1; then
+    run runtime python3 ci/check.py core --nextest || true
+  else
+    run runtime python3 ci/check.py core || true
+  fi
+fi
 
 FAILED=""
 PASSED=""
