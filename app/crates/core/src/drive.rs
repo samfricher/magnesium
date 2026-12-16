@@ -2,15 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
-pub const DRIVE_ENV: &str = "MAGNESIUM_APP_DRIVE";
-pub const PERF_ENV: &str = "MAGNESIUM_APP_PERF";
+const DRIVE_ENV: &str = "MAGNESIUM_APP_DRIVE";
+const PERF_ENV: &str = "MAGNESIUM_APP_PERF";
 
 static STARTED_MS: OnceLock<i64> = OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-pub fn now_ms() -> i64 {
+fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|since| since.as_millis() as i64)
@@ -21,13 +22,20 @@ pub fn mark_start() {
     let _ = STARTED_MS.set(now_ms());
 }
 
+pub fn note(what: &str) {
+    if perf_file().is_some() {
+        let started = STARTED_MS.get().copied().unwrap_or_else(now_ms);
+        eprintln!("[startup] {what}: {} ms", now_ms() - started);
+    }
+}
+
 fn named(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
 }
 
-pub fn drive_dir() -> Option<PathBuf> {
+pub fn dir() -> Option<PathBuf> {
     named(DRIVE_ENV)
 }
 
@@ -55,17 +63,23 @@ fn last_answered(dir: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-pub fn config() -> Value {
-    json!({
-        "drive": drive_dir().is_some(),
-        "headless": true,
-        "perf": perf_file().is_some(),
-        "started_ms": STARTED_MS.get().copied().unwrap_or(0),
-    })
+#[derive(Serialize)]
+pub struct Config {
+    drive: bool,
+    perf: bool,
+    started_ms: i64,
+}
+
+pub fn config() -> Config {
+    Config {
+        drive: dir().is_some(),
+        perf: perf_file().is_some(),
+        started_ms: STARTED_MS.get().copied().unwrap_or(0),
+    }
 }
 
 pub fn next() -> Option<Value> {
-    let dir = drive_dir()?;
+    let dir = dir()?;
     if NEXT.load(Ordering::SeqCst) == 0 {
         let _ = std::fs::create_dir_all(dir.join("in"));
         let _ = std::fs::create_dir_all(dir.join("out"));
@@ -88,7 +102,7 @@ pub fn next() -> Option<Value> {
 }
 
 pub fn done(id: u64, result: &Value) -> Result<(), String> {
-    let Some(dir) = drive_dir() else {
+    let Some(dir) = dir() else {
         return Ok(());
     };
     std::fs::create_dir_all(dir.join("out")).map_err(|e| e.to_string())?;
@@ -107,7 +121,7 @@ pub fn write(name: &str, value: &Value) -> Result<(), String> {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    match drive_dir() {
+    match dir() {
         Some(dir) if plain => write_whole(&dir.join(format!("{name}.json")), value),
         Some(_) => Err("not a plain name".into()),
         None => Ok(()),

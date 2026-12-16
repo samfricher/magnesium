@@ -1,5 +1,4 @@
 mod commands;
-mod harness;
 mod http;
 mod ws;
 
@@ -12,11 +11,12 @@ use std::time::Duration;
 
 use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
+use mg_core::commands::Out;
 use mg_core::direct::DirectTutor;
-use mg_core::{Manager, Store};
+use mg_core::{Manager, Store, drive};
 use serde_json::{Value, json};
 
-use commands::{Host, Out};
+use commands::Host;
 
 const FRAME_PAGE: &str = include_str!("../../../src-tauri/visual/frame.html");
 const FRAME_SCRIPT: &str = include_str!("../../../src-tauri/visual/frame.js");
@@ -39,7 +39,7 @@ fn broadcast(event: &str, payload: Value) {
 }
 
 fn main() {
-    harness::mark_start();
+    drive::mark_start();
     let mut dist = None;
     let mut port = 0u16;
     let mut args = std::env::args().skip(1);
@@ -282,17 +282,16 @@ fn socket(mut stream: TcpStream, request: &http::Request, served: &Served) {
 
 fn answer_one(writer: &ws::Writer, asked: Value) {
     let id = asked["id"].as_u64().unwrap_or(0);
-    let cmd = asked["cmd"].as_str().unwrap_or_default().to_owned();
-    let args = asked.get("args").cloned().unwrap_or(Value::Null);
+    let cmd = asked["cmd"].as_str().unwrap_or_default();
     let Some(host) = HOST.get() else {
         return;
     };
-    let reply = catch_unwind(AssertUnwindSafe(|| commands::call(host, &cmd, &args)))
-        .unwrap_or_else(|_| Err(format!("the command {cmd} panicked")));
+    let reply = catch_unwind(AssertUnwindSafe(|| {
+        commands::call(host, cmd, &asked["args"])
+    }))
+    .unwrap_or_else(|_| Err(format!("the command {cmd} panicked")));
     let _ = match reply {
-        Ok(Out::Json(value)) => {
-            writer.text(&json!({ "id": id, "ok": true, "value": value }).to_string())
-        }
+        Ok(Out::Json(value)) => writer.text(&format!(r#"{{"id":{id},"ok":true,"value":{value}}}"#)),
         Ok(Out::Bytes(bytes)) => {
             let mut framed = (id as u32).to_be_bytes().to_vec();
             framed.extend_from_slice(&bytes);
