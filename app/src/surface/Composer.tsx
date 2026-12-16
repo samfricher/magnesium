@@ -68,6 +68,7 @@ export type ComposerHandle = {
   draft: () => Draft;
   put: (draft: Draft, take: boolean) => void;
   unqueue: () => void;
+  go: () => boolean;
   holds: () => boolean;
 };
 
@@ -97,6 +98,7 @@ type Props = {
   shown?: boolean;
   stopKey?: string;
   onSend: (sending: Sending) => void;
+  onQueue?: (waiting: boolean) => void;
   onNote: (text: string) => void;
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
   onPasteImage?: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
@@ -254,10 +256,12 @@ export const Composer = memo(
       if (busy && !force) {
         going.current = true;
         setQueued(true);
+        latest.current.onQueue?.(true);
         backToWords();
         return;
       }
       going.current = false;
+      latest.current.onQueue?.(false);
       const { source } = latest.current;
       let line = text;
       let expr: string | null = null;
@@ -292,14 +296,11 @@ export const Composer = memo(
       }
     };
 
-    useEffect(() => {
-      if (queued && going.current && !props.busy) send(true);
-    });
-
     useLayoutEffect(() => {
       gone.current = false;
       return () => {
         gone.current = true;
+        latest.current.onQueue?.(false);
         if (holdsWords(held.current)) latest.current.onGone?.(held.current);
       };
     }, []);
@@ -361,6 +362,7 @@ export const Composer = memo(
         const next = way === "plain" ? onTheLine(given) : given;
         going.current = false;
         setQueued(false);
+        latest.current.onQueue?.(false);
         setSymbols(false);
         setQuery("");
         set(next);
@@ -381,6 +383,17 @@ export const Composer = memo(
       unqueue: () => {
         going.current = false;
         setQueued(false);
+        latest.current.onQueue?.(false);
+      },
+      go: () => {
+        if (!going.current) return false;
+        if (!content) {
+          going.current = false;
+          setQueued(false);
+          return false;
+        }
+        send(true);
+        return true;
       },
       holds: () => holdsWords(held.current),
     }));

@@ -121,3 +121,46 @@ keepPlace(first, { sent });
 movePlace(first, placeKey("/a", "s2", "t"));
 assert.deepEqual(placeOf(placeKey("/a", "s2", "t")).sent, sent, "the message on its way goes with the session when it gets its name");
 console.log("what is typed, sent and brought back: ok");
+
+{
+  const { NONE_WAITING, nextToGo, reached, waits } = await import("../src/sendQueue.ts");
+  const program = { buffer: null, saved: [], busy: false };
+  const send = (words) => {
+    program.buffer = words;
+    program.busy = true;
+  };
+  const replyEnds = () => {
+    program.saved.push(program.buffer);
+    program.buffer = null;
+    program.busy = false;
+  };
+  const typed = { card: "x = 2", line: "why n - 1?" };
+  let waiting = NONE_WAITING;
+  send("first message");
+  waiting = waits(waiting, "card", true);
+  waiting = waits(waiting, "line", true);
+  waiting = waits(waiting, "card", true);
+  assert.deepEqual(waiting.boxes, ["card", "line"], "one queue for the lesson, in the order the boxes asked");
+  const release = () => {
+    const { waiting: next, box } = nextToGo(waiting, () => !program.busy);
+    waiting = next;
+    if (box) send(typed[box]);
+    if (program.busy) waiting = reached(waiting);
+    return box;
+  };
+  assert.equal(release(), null, "nothing goes while the tutor replies");
+  replyEnds();
+  assert.equal(release(), "card");
+  assert.equal(release(), null, "the second waits for the reply to the first");
+  replyEnds();
+  assert.equal(release(), "line");
+  replyEnds();
+  assert.deepEqual(program.saved, ["first message", "x = 2", "why n - 1?"], "every word reaches the saved lesson");
+  const held = waits(waits(NONE_WAITING, "card", true), "line", true);
+  assert.deepEqual(waits(held, "card", false).boxes, ["line"], "a box that takes its message back leaves the queue");
+  assert.equal(nextToGo(held, (box) => box === "line").box, null, "the first in the queue goes first, even when only the other could");
+  const going = nextToGo(held, () => true).waiting;
+  assert.equal(nextToGo(going, () => true).box, null, "one at a time until the first has reached the tutor");
+  assert.equal(nextToGo(reached(going), () => true).box, "line");
+}
+console.log("one queue for both boxes: ok");

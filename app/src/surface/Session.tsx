@@ -4,6 +4,7 @@ import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { sentMaths } from "../maths";
 import { asksForHelp, HELP } from "../help";
+import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
 import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
@@ -255,6 +256,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const box = useRef<HTMLDivElement>(null);
   const lineRef = useRef<ComposerHandle>(null);
   const cardRef = useRef<ComposerHandle>(null);
+  const waiting = useRef(NONE_WAITING);
+  const cardWaits = useCallback((on: boolean) => void (waiting.current = waits(waiting.current, "card", on)), []);
+  const lineWaits = useCallback((on: boolean) => void (waiting.current = waits(waiting.current, "line", on)), []);
   const [side, setSideState] = useState<"answer" | "chat">("answer");
   const sideNow = useRef(side);
   const setSide = useCallback((next: "answer" | "chat") => {
@@ -498,6 +502,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (onItsWay.current?.ms === sent.ms) onItsWay.current = null;
     cardRef.current?.unqueue();
     lineRef.current?.unqueue();
+    waiting.current = NONE_WAITING;
     comingBack.current = sent;
     dispatch({ type: "unsent", ms: sent.ms });
     setReturns((n) => n + 1);
@@ -512,6 +517,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     onItsWay.current = null;
     cardRef.current?.unqueue();
     lineRef.current?.unqueue();
+    waiting.current = NONE_WAITING;
     if (sent.role === "answer" || sent.role === "line") {
       setDeciding(true);
       const marks = await Promise.race([api.marks(folder).catch(() => null), new Promise<null>((done) => window.setTimeout(() => done(null), 2000))]);
@@ -1277,6 +1283,19 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const cardUp = cardTask !== null && !answering && session.cards.length === 0;
   cardUpNow.current = cardUp;
   const isBusy = ownBusy || deciding || props.elsewhereBusy;
+  useEffect(() => {
+    if (ownBusy) {
+      waiting.current = reached(waiting.current);
+      return;
+    }
+    const free = (box: Box) => !isBusy && (box === "line" || comes === null);
+    for (;;) {
+      const { waiting: next, box } = nextToGo(waiting.current, free);
+      waiting.current = next;
+      if (box === null || (box === "card" ? cardRef : lineRef).current?.go()) return;
+      waiting.current = reached(waiting.current);
+    }
+  });
   const page: AnswerPage = phase === "lesson" && task !== null && !ownBusy && session.cards.length === 0 ? (onlyTask ? "folded" : "open") : null;
   const folded = page === "folded";
   now.current.page = page;
@@ -2029,6 +2048,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                           onHelp={askHelp}
                           onAcross={toChat}
                           onGone={leaveWords}
+                          onQueue={cardWaits}
                           onTakePhoto={camera ? onTakePhoto : undefined}
                           {...lineProps}
                         />
@@ -2062,6 +2082,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       stopWords={session.cards.length > 0 ? "stop the tutor" : "stop the reply"}
                       cardWaits={session.cards.length > 0}
                       onAcross={cardUp ? toCard : undefined}
+                      onQueue={lineWaits}
                       {...lineProps}
                     />
                   </div>
