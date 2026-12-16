@@ -540,6 +540,7 @@ fn the_window_notes_say_what_the_line_means_and_when_the_tutor_sends_its_own_sou
         .expect("the window signals");
     assert!(
         signals.contains("`Sent from: the line` (typed on the lesson's line while a task is open: the answer, a question or talk; judge by what it says)")
+            && signals.contains("`Confidence:` (from the line, theirs for the answer if the message is one; otherwise it means nothing)")
             && signals.contains("`Source:` (what the window saw; send your own `source` only if their words say otherwise)"),
         "{signals}"
     );
