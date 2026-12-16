@@ -15,6 +15,7 @@ const LOOKED_MS = 250;
 const SETTLE_MS = 700;
 const GROWN_AT_MOST = 400 * 2 ** 20;
 const ERROR_AT_MOST = 300;
+const UNSAID = "the block did not run";
 const GREEDY = { error: "it took too much memory and was stopped" };
 const CROWDED = { error: "stopped while another picture took too much memory" };
 
@@ -32,8 +33,9 @@ function hear(event: MessageEvent): void {
   const one = typeof id === "string" ? running.get(id) : undefined;
   if (!one || typeof answer !== "object" || answer === null) return;
   const given = answer as Record<string, unknown>;
-  if (typeof given.n === "number") return finish(one, given.n, given);
-  for (const n of [...one.waiting.keys()]) finish(one, n, { error: given.error ?? "the block did not run" });
+  const failed = "error" in given ? { error: typeof given.error === "string" ? given.error.slice(0, ERROR_AT_MOST) : UNSAID } : null;
+  if (typeof given.n === "number") return finish(one, given.n, failed ?? given);
+  for (const n of [...one.waiting.keys()]) finish(one, n, failed ?? { error: UNSAID });
 }
 
 function finish(one: Running, n: number, answer: Answer): void {
@@ -42,7 +44,7 @@ function finish(one: Running, n: number, answer: Answer): void {
   one.waiting.delete(n);
   if (found.drawing && !("error" in answer)) one.drawn = true;
   window.clearTimeout(found.timer);
-  found.done("error" in answer ? { error: String(answer.error).slice(0, ERROR_AT_MOST) } : answer);
+  found.done(answer);
 }
 
 function open(): Promise<void> {

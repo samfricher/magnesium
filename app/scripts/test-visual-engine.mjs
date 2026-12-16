@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import vm from "node:vm";
 
 const inline = (code) => ({ url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true });
 registerHooks({
@@ -155,5 +157,34 @@ await pass(10);
 tell({ id: "e", answer: { error: "x".repeat(1e6) } });
 await settle();
 assert.equal(long.answer.error.length, 300);
+const listed = asked("e", "hang");
+await pass(10);
+tell({ id: "e", answer: { error: Array.from({ length: 1e5 }, () => "x") } });
+await settle();
+assert.equal(listed.answer.error, "the block did not run", "an error that is not words was turned into words by the window");
+
+const upward = [];
+const framed = [];
+let frameHears = null;
+const up = { postMessage: (data) => upward.push(data) };
+vm.runInNewContext(readFileSync(new URL("../src-tauri/visual/frame.js", import.meta.url), "utf8"), {
+  window: { parent: up, addEventListener: (_name, hear) => (frameHears = hear) },
+  Worker: class {
+    constructor() {
+      framed.push(this);
+    }
+    postMessage() {}
+    terminate() {}
+  },
+  Blob: class {},
+  URL: { createObjectURL: () => "blob:", revokeObjectURL() {} },
+  setTimeout: () => 0,
+});
+frameHears({ source: up, data: { id: "f", source: "visual({})" } });
+const huge = "y".repeat(33e6);
+framed[0].onmessage({ data: { n: 1, error: huge } });
+framed[0].onerror({ message: huge, preventDefault() {} });
+const failures = upward.filter((each) => each.answer);
+assert.deepEqual(failures.map((each) => [each.id, each.answer.n, each.answer.error.length]), [["f", 1, 300], ["f", undefined, 300]], "the frame passed a failure on at full length");
 
 console.log("visual engine: what is started is stopped once, in time and within its memory");
