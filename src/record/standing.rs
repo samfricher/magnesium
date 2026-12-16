@@ -338,72 +338,71 @@ pub(crate) fn rescope(
     Ok((moved, ending))
 }
 
-#[derive(Debug, PartialEq)]
-enum Said {
-    Word(String),
-    Stop(char),
+fn word_of(text: &str) -> Option<String> {
+    let word = text.trim_matches(['\'', '\u{2019}']);
+    (!word.is_empty()).then(|| word.to_lowercase().replace('\u{2019}', "'"))
 }
 
-fn said_in(text: &str) -> Vec<Said> {
-    let text = text.to_lowercase().replace('\u{2019}', "'");
-    let mut said = Vec::new();
-    let mut word = String::new();
-    for c in text.chars().chain([' ']) {
-        if c.is_alphanumeric() || c == '\'' {
-            word.push(c);
+fn ends_a_sentence(text: &str, at: usize, c: char) -> bool {
+    if c != '.' {
+        return "?!\n".contains(c);
+    }
+    let after = text[at + 1..].chars().next();
+    let before: String = text[..at]
+        .chars()
+        .rev()
+        .take_while(|c| c.is_alphanumeric() || *c == '.')
+        .collect();
+    after.is_none_or(char::is_whitespace)
+        && !(before.chars().count() == 1 && before.chars().all(char::is_alphabetic))
+        && !before.contains('.')
+}
+
+fn words_of(text: &str) -> (Vec<(String, usize)>, Vec<&str>) {
+    let mut words = Vec::new();
+    let mut sentences = Vec::new();
+    let (mut word_from, mut sentence_from) = (None, 0);
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        if c.is_alphanumeric() || c == '\'' || c == '\u{2019}' {
+            word_from.get_or_insert(at);
             continue;
         }
-        let whole = std::mem::take(&mut word);
-        let whole = whole.trim_matches('\'');
-        if !whole.is_empty() {
-            said.push(Said::Word(whole.to_owned()));
+        if let Some(from) = word_from.take()
+            && let Some(word) = word_of(&text[from..at])
+        {
+            words.push((word, sentences.len()));
         }
-        if ",.;:!?\n\u{2014}\u{2013}".contains(c) {
-            said.push(Said::Stop(c));
+        if at < text.len() && ends_a_sentence(text, at, c) {
+            let to = if c == '\n' { at } else { at + c.len_utf8() };
+            sentences.push(&text[sentence_from..to]);
+            sentence_from = at + c.len_utf8();
         }
     }
-    said
+    sentences.push(&text[sentence_from..]);
+    (words, sentences)
 }
 
-const AGAINST: [&str; 16] = [
-    "no", "not", "never", "nor", "without", "stop", "quit", "avoid", "cannot", "dont", "hate",
-    "dislike", "less", "fewer", "instead", "rather",
-];
-
-fn against(said: &Said) -> bool {
-    matches!(said, Said::Word(word) if AGAINST.contains(&word.as_str()) || word.ends_with("n't"))
-}
-
-fn turned_against(before: &[Said]) -> bool {
-    let clause = before
-        .iter()
-        .enumerate()
-        .rev()
-        .take_while(|(at, said)| match said {
-            Said::Word(word) => word != "but",
-            Said::Stop(',') => {
-                let last = at.checked_sub(1).map(|last| &before[last]);
-                last.is_some_and(|last| against(last) && *last != Said::Word("no".to_owned()))
-            }
-            Said::Stop(_) => false,
-        });
-    clause.into_iter().any(|(_, said)| against(said))
-}
-
-fn copied_from(words: &str, message: &str) -> bool {
-    let wanted: Vec<Said> = said_in(words)
+fn sentences_holding(words: &str, message: &str) -> Option<String> {
+    let wanted: Vec<String> = words_of(words)
+        .0
         .into_iter()
-        .filter(|said| matches!(said, Said::Word(_)))
+        .map(|(word, _)| word)
         .collect();
-    let message = said_in(super::turn::own_words(message));
-    let places: Vec<usize> = (0..message.len())
-        .filter(|at| matches!(message[*at], Said::Word(_)))
+    if wanted.is_empty() {
+        return None;
+    }
+    let (said, sentences) = words_of(super::turn::own_words(message));
+    let held: BTreeSet<usize> = said
+        .windows(wanted.len())
+        .filter(|run| run.iter().map(|(word, _)| word).eq(&wanted))
+        .flat_map(|run| run[0].1..=run[run.len() - 1].1)
         .collect();
-    let mut runs = places
-        .windows(wanted.len().max(1))
-        .filter(|run| run.iter().map(|at| &message[*at]).eq(&wanted))
-        .peekable();
-    runs.peek().is_some() && runs.all(|run| !turned_against(&message[..run[0]]))
+    (!held.is_empty()).then(|| {
+        held.iter()
+            .map(|at| sentences[*at].trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
 }
 
 pub(crate) fn from_turn(
@@ -419,11 +418,15 @@ pub(crate) fn from_turn(
     for wish in sent {
         let words = wish.words.as_deref().map(str::trim).unwrap_or_default();
         if !words.is_empty() {
-            if !message.is_some_and(|message| copied_from(words, message)) {
-                warnings.push("the standing request was not kept: send the learner's own whole sentence, copied from this message".to_owned());
+            let Some(words) = message.and_then(|message| sentences_holding(words, message)) else {
+                warnings.push("the standing request was not kept: send the learner's own words, copied from this message".to_owned());
+                continue;
+            };
+            if one_line(&words).len() > WORDS_BYTES {
+                warnings.push(format!("the standing request was not kept: the sentence of theirs that holds it is longer than {WORDS_BYTES} bytes; ask them for it in a shorter one"));
                 continue;
             }
-            match add(tx, Some(turn_no), words, wish.every_course, now_ms) {
+            match add(tx, Some(turn_no), &words, wish.every_course, now_ms) {
                 Ok(kept) => told.push(format!(
                     "kept for {}, until they remove it: {}",
                     if kept.every_course {
