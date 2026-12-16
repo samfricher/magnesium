@@ -42,11 +42,11 @@ class Shelter extends Component<Guard, { of: unknown; down: boolean }> {
   }
 }
 
-function Fallen({ visual }: { visual: Held }) {
+function Fallen({ visual, place }: { visual: Held; place: string }) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => visual.stand(box.current!), [visual]);
   return (
-    <figure ref={box} className="vis failed" data-role="visual" data-failed="it could not be shown">
+    <figure ref={box} className="vis failed" data-role="visual" data-place={place} data-failed="it could not be shown">
       <p>{undrawn(titleIn(visual.source))}</p>
     </figure>
   );
@@ -55,7 +55,7 @@ function Fallen({ visual }: { visual: Held }) {
 export default memo(function Visual(props: Props) {
   const visual = visualOf(props.source, props.place);
   return (
-    <Shelter of={props.source} onFall={visual.refuse} instead={<Fallen visual={visual} />}>
+    <Shelter of={props.source} onFall={visual.refuse} instead={<Fallen visual={visual} place={props.place} />}>
       <Picture {...props} />
     </Shelter>
   );
@@ -93,14 +93,14 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
 
   if (!live)
     return (
-      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual">
+      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual" data-place={place}>
         {!drawn && <Waiting title={titleIn(source)} />}
       </figure>
     );
   const title = shown.about?.title ?? titleIn(source);
   if (!shown.drawing)
     return (
-      <figure ref={box} className="vis failed" data-role="visual" data-failed={shown.error ?? ""}>
+      <figure ref={box} className="vis failed" data-role="visual" data-place={place} data-failed={shown.error ?? ""}>
         {shown.stopped ? (
           <p>
             {`${title ? `“${title}”` : "A picture here"} was left undrawn, because the window closed while it was starting. `}
@@ -115,7 +115,7 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
     );
   const gated = Boolean(shown.about?.predict) && shown.said === null;
   return (
-    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
+    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-place={place} data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
       {(title || onBeside) && (
         <figcaption className="vis-top">
           <Words className="vis-title" text={title} />
