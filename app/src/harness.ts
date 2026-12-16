@@ -894,7 +894,7 @@ async function run(op: Op): Promise<Result> {
         const box = each.getBoundingClientRect();
         return {
           title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
-          place: each.dataset.place ?? null,
+          picture: each.dataset.picture ?? null,
           made: named(each),
           covered: ["vis-title", "vis-controls", "vis-predict"].filter((name) => {
             const box = each.querySelector(`.${name}`)?.getBoundingClientRect();

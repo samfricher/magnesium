@@ -155,7 +155,7 @@ await pause(14_000);
 const resting = await state();
 run.running.resting = resting.running;
 expect(resting.running === 0, `${resting.running} pictures still run with nobody moving them`);
-const standing = new Set(resting.visuals.map((each) => each.place)).size;
+const standing = new Set(resting.visuals.map((each) => each.picture)).size;
 expect(standing === 3 + 2 * ROUNDS, `${standing} pictures stand in the lesson, drawn in ${resting.visuals.length} places`);
 const drawn = (each) => !each.waiting;
 run.drawnAtRest = resting.visuals.filter(drawn).length;
