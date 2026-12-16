@@ -15,13 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("core", "python", "docs")
 
 
-def commands(scope: str, *, fast: bool = False) -> list[list[str]]:
+def commands(scope: str, *, fast: bool = False, nextest: bool = False) -> list[list[str]]:
     python = sys.executable
-    test_cmd = (
-        ["cargo", "nextest", "run", "--locked", "--status-level=fail"]
-        if fast and shutil.which("cargo-nextest")
-        else ["cargo", "test", "--locked"]
-    )
+    if nextest:
+        test_cmd = ["cargo", "nextest", "run", "--locked", "--no-fail-fast"]
+    elif fast and shutil.which("cargo-nextest"):
+        test_cmd = ["cargo", "nextest", "run", "--locked", "--status-level=fail"]
+    else:
+        test_cmd = ["cargo", "test", "--locked"]
     return {
         "core": [
             ["cargo", "fmt", "--all", "--check"],
@@ -75,17 +76,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("scopes", nargs="*", metavar="SCOPE", help="all (default), core, python, or docs")
     parser.add_argument("--list", action="store_true", help="show the commands without running them")
     parser.add_argument("--offline", action="store_true", help="require Cargo's cached dependencies")
-    parser.add_argument("--fast", action="store_true", help="use cargo-nextest, fewer proptest cases, and parallel python/docs checks")
+    runner = parser.add_mutually_exclusive_group()
+    runner.add_argument("--fast", action="store_true", help="use cargo-nextest, fewer proptest cases, and parallel python/docs checks")
+    runner.add_argument("--nextest", action="store_true", help="run every core test through cargo-nextest, which must be installed")
     args = parser.parse_args(argv)
     unknown = set(args.scopes) - {"all", *SCOPES}
     if unknown:
         parser.error(f"unknown scope: {', '.join(sorted(unknown))}")
     scopes = selected_scopes(args.scopes)
-    steps = [command for scope in scopes for command in commands(scope, fast=args.fast)]
+    steps = [command for scope in scopes for command in commands(scope, fast=args.fast, nextest=args.nextest)]
     if args.list:
         for command in steps:
             print(shlex.join(command))
         return 0
+    if args.nextest and "core" in scopes and not shutil.which("cargo-nextest"):
+        print("Missing prerequisite: cargo-nextest. See https://nexte.st.", file=sys.stderr)
+        return 1
     env = environment(offline=args.offline, fast=args.fast)
     started = time.monotonic()
     if args.fast:

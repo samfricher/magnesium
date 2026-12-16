@@ -1,7 +1,9 @@
 import contextlib
 import io
+import re
 import subprocess
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -90,6 +92,53 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn(["cargo", "nextest", "run", "--locked", "--status-level=fail"], [cmd for cmd, _, _ in calls])
         for _, _, env in calls:
             self.assertEqual(env["PROPTEST_CASES"], "16")
+
+    def test_nextest_mode_runs_every_random_case_and_every_test_after_a_failure(self):
+        with mock.patch.object(check.shutil, "which", return_value="/opt/homebrew/bin/cargo-nextest"), \
+                mock.patch.dict(check.os.environ):
+            check.os.environ.pop("PROPTEST_CASES", None)
+            code, _, _, calls = run_check("core", "--nextest")
+        self.assertEqual(code, 0)
+        self.assertEqual([cmd for cmd, _, _ in calls],
+                         check.commands("core")[:-1] + [["cargo", "nextest", "run", "--locked", "--no-fail-fast"]])
+        for _, _, env in calls:
+            self.assertNotIn("PROPTEST_CASES", env)
+
+    def test_nextest_mode_fails_before_any_command_when_nextest_is_missing(self):
+        with mock.patch.object(check.shutil, "which", return_value=None):
+            code, _, err, calls = run_check("core", "--nextest")
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("Missing prerequisite: cargo-nextest", err)
+
+
+def rust_tests(folder):
+    return {
+        "::".join((*path.relative_to(folder).with_suffix("").parts, name)): path
+        for path in sorted(folder.rglob("*.rs"))
+        for name in re.findall(r"^#\[test\]\n(?:#\[.*\]\n)*fn (\w+)", path.read_text(encoding="utf-8"), re.M)
+    }
+
+
+class NextestConfigTests(unittest.TestCase):
+    def setUp(self):
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        self.rules = config["profile"]["default"]["overrides"]
+        self.library, self.program = rust_tests(ROOT / "src"), rust_tests(ROOT / "tests/it")
+
+    def test_every_named_test_or_module_is_still_there(self):
+        for rule in self.rules:
+            library, program = rule["filter"].split("binary(it)")
+            for part, names in ((library, self.library), (program, self.program)):
+                for pattern in re.findall(r"test\(/(.+?)/\)", part):
+                    self.assertTrue([name for name in names if re.search(pattern, name)], pattern)
+
+    def test_the_tests_that_take_turns_under_cargo_test_take_turns_under_nextest(self):
+        rule = next(rule for rule in self.rules if rule["test-group"] == "sources")
+        patterns = re.findall(r"test\(/(.+?)/\)", rule["filter"])
+        guarded = [name for name, path in self.program.items() if "source_test_guard()" in path.read_text(encoding="utf-8")]
+        self.assertTrue(guarded)
+        for name in guarded:
+            self.assertTrue(any(re.search(pattern, name) for pattern in patterns), name)
 
 
 if __name__ == "__main__":
