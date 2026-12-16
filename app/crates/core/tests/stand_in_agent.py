@@ -187,7 +187,7 @@ def init_message():
         else "default",
     }
     if not NO_PLUGIN:
-        message["tools"].append("mcp__plugin_magnesium_magnesium__learning_step")
+        message["tools"].append("mcp__plugin_magnesium_magnesium__turn")
         message["mcp_servers"] = [{"name": "plugin:magnesium:magnesium", "status": "connected"}]
         message["plugins"] = [{"name": "magnesium", "path": "/stand-in/magnesium"}]
         message["slash_commands"] += ["magnesium:learn", "magnesium:papers"]
@@ -479,7 +479,7 @@ def turn(text):
         stopped()
         return
     if "SAVING" in text:
-        use_tool("mcp__plugin_magnesium_magnesium__learning_step", {})
+        use_tool("mcp__plugin_magnesium_magnesium__turn", {})
         time.sleep(1.5)
     result(answer)
     if quits(text, "after"):

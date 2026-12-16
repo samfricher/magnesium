@@ -3,9 +3,8 @@ use std::collections::BTreeSet;
 use rusqlite::{Connection, OptionalExtension};
 
 use super::facts::{phrase, rows, when};
-use super::search::{self, Spoken};
+use super::log::{self, Spoken};
 use crate::course_map::RecordView;
-use crate::workspace::Workspace;
 
 const REPLY: usize = 4000;
 const ASKED: usize = 1500;
@@ -171,7 +170,7 @@ fn key_lines(keys: &[Key], room: usize) -> Vec<String> {
             .map(|no| no.to_string())
             .collect::<Vec<_>>();
         format!(
-            "The rest of the key is cut here for room. Before you mark what it covers, read it with record (query): SELECT ref, key FROM record.openings WHERE opening_no IN ({})",
+            "The rest of the key is cut here for room. Before you mark what it covers, read it with record (query): SELECT ref, key FROM openings WHERE opening_no IN ({})",
             openings.join(", ")
         )
     };
@@ -227,7 +226,7 @@ fn names_of(items: &[String], task: &Task) -> String {
         return kept.join(", ");
     }
     format!(
-        "{} and {more} more, in record (query): SELECT item FROM record.task_items WHERE task_no = {}",
+        "{} and {more} more, in record (query): SELECT item FROM task_items WHERE task_no = {}",
         kept.join(", "),
         task.task_no
     )
@@ -405,10 +404,10 @@ fn ended_since(conn: &Connection, thread: &str) -> bool {
     .unwrap_or(false)
 }
 
-fn its_words(workspace: &Workspace, conn: &Connection, task: &Task) -> Option<String> {
+fn its_words(conn: &Connection, task: &Task) -> Option<String> {
     task.set_by
         .as_deref()
-        .and_then(|event| search::event_text(workspace, event))
+        .and_then(|event| log::text(conn, event))
         .or_else(|| {
             conn.query_row(
                 "SELECT text FROM task_words WHERE task_no = ?1",
@@ -421,14 +420,8 @@ fn its_words(workspace: &Workspace, conn: &Connection, task: &Task) -> Option<St
         })
 }
 
-fn no_task_open(
-    workspace: &Workspace,
-    conn: &Connection,
-    thread: &str,
-    recorded: bool,
-    now_ms: i64,
-) -> Option<String> {
-    let last = said(workspace, &[thread], None)
+fn no_task_open(conn: &Connection, thread: &str, recorded: bool, now_ms: i64) -> Option<String> {
+    let last = said(conn, &[thread], None)
         .into_iter()
         .rev()
         .find(|spoken| spoken.tutor)?;
@@ -452,8 +445,8 @@ fn no_task_open(
     ))
 }
 
-fn said(workspace: &Workspace, threads: &[&str], from: Option<&str>) -> Vec<Spoken> {
-    let mut spoken = search::spoken(workspace, threads, from);
+fn said(conn: &Connection, threads: &[&str], from: Option<&str>) -> Vec<Spoken> {
+    let mut spoken = log::spoken(conn, threads, from);
     let Some(new) = spoken.pop_if(|last| !last.tutor) else {
         return spoken;
     };
@@ -465,7 +458,6 @@ fn said(workspace: &Workspace, threads: &[&str], from: Option<&str>) -> Vec<Spok
 }
 
 pub(super) fn text(
-    workspace: &Workspace,
     conn: &Connection,
     view: Option<&RecordView>,
     thread: &str,
@@ -475,7 +467,7 @@ pub(super) fn text(
     let marked = last_marked(conn, thread);
     let after = marked
         .as_deref()
-        .map(|event| said(workspace, &[thread], Some(event)))
+        .map(|event| said(conn, &[thread], Some(event)))
         .unwrap_or_default();
     let unmarked: Vec<String> = after
         .iter()
@@ -501,7 +493,7 @@ pub(super) fn text(
                 moment(task.at_ms, now_ms)
             ));
             key = keys(conn, task);
-            question = its_words(workspace, conn, task);
+            question = its_words(conn, task);
             if crate::sittings::local_day(task.at_ms) < crate::sittings::local_day(now_ms) {
                 ask_again = Some(format!(
                     "It was set {}. If their new message neither answers it nor asks about it, ask its question again as it stands, with no recap, rule or reminder before it: what comes back unaided shows what stayed.",
@@ -509,19 +501,13 @@ pub(super) fn text(
                 ));
             }
             match task.set_by.as_deref() {
-                Some(event) => said(workspace, &[thread], Some(event)),
+                Some(event) => said(conn, &[thread], Some(event)),
                 None => after,
             }
         }
         None if !unmarked.is_empty() => after,
         None => {
-            opening.extend(no_task_open(
-                workspace,
-                conn,
-                thread,
-                marked.is_some(),
-                now_ms,
-            ));
+            opening.extend(no_task_open(conn, thread, marked.is_some(), now_ms));
             Vec::new()
         }
     };

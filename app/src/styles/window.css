@@ -229,7 +229,6 @@ section > .page-acts:last-child { padding-bottom: 0.38rem; }
 .mg-start:hover:not(:disabled) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .mg-act:disabled,
 .mg-start:disabled { color: var(--off); cursor: default; }
-.mg-more { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .mg-chev { flex: none; color: var(--quiet); }
 .mg-chev.open { transform: rotate(180deg); }
 
@@ -254,11 +253,6 @@ section > .page-acts:last-child { padding-bottom: 0.38rem; }
 :root[data-input="key"] .mg-act:focus,
 :root[data-input="key"] .mg-start:focus,
 :root[data-input="key"] .mg-name-act:focus { outline: 2px solid var(--ink); outline-offset: 3px; }
-.mg-code { font: 400 0.882rem/1.45 var(--read); letter-spacing: 0.04em; color: var(--quiet); }
-.mg-run { margin: 0; padding: 4px 0; font: 400 0.882rem/1.5 var(--read); color: var(--quiet); text-wrap: pretty; }
-.mg-run .mg-code { line-height: 1.5; white-space: nowrap; }
-.mg-run .mg-more { padding: 2px 4px; margin: -2px 0 -2px 2px; }
-:root[data-input="key"] .mg-run .mg-more:focus { outline-offset: 1px; }
 .mg-files { margin-top: 0.3rem; }
 .mg-course-head { margin-bottom: 2.588rem; }
 .mg-course-head .back { margin-bottom: 1.176rem; }

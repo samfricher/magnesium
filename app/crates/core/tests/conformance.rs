@@ -249,7 +249,7 @@ impl Way {
                 .map(Result::unwrap)
                 .collect()
         };
-        for table in tables {
+        for table in tables.into_iter().filter(|table| table != "messages") {
             let keyed: bool = record
                 .query_row(
                     "SELECT wr FROM pragma_table_list WHERE name = ?1",
@@ -267,12 +267,11 @@ impl Way {
                 ),
             );
         }
-        let state = open(&self.folder.join(".magnesium/state.sqlite"));
         out.insert(
-            "learning_events".into(),
+            "messages".into(),
             rows(
-                &state,
-                "SELECT event_id, speaker, kind, text, processing FROM learning_events ORDER BY event_no",
+                &record,
+                "SELECT event_id, speaker, kind, origin, text FROM messages ORDER BY message_no",
                 &mut ids,
             ),
         );
@@ -337,6 +336,7 @@ fn normal(name: &str, value: Value, ids: &mut BTreeMap<String, String>) -> Value
     match name {
         "day" => return json!("D"),
         "thread" | "host_thread_id" | "session" => return json!("T"),
+        "value" if value.as_str().is_some_and(|text| text.starts_with("ws_")) => return json!("W"),
         _ => {}
     }
     if name == "state"
@@ -456,13 +456,13 @@ fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
     assert_eq!(expected["answers"].len(), 3);
     assert_eq!(expected["sitting_ends"].len(), 1);
     assert!(
-        expected["learning_events"]
+        expected["messages"]
             .iter()
             .any(|e| e["text"] == "why does the sign matter so much?"),
         "{:#?}",
-        expected["learning_events"]
+        expected["messages"]
     );
-    let typed: Vec<&Value> = expected["learning_events"]
+    let typed: Vec<&Value> = expected["messages"]
         .iter()
         .filter(|event| {
             event["text"]
@@ -470,9 +470,9 @@ fn one_scripted_lesson_gives_the_same_record_through_each_way_in() {
                 .is_some_and(|text| text.ends_with(TYPED_CLOSED))
         })
         .collect();
-    assert_eq!(typed.len(), 2, "{:#?}", expected["learning_events"]);
+    assert_eq!(typed.len(), 2, "{:#?}", expected["messages"]);
     let mut in_the_window = expected.clone();
-    for event in in_the_window.get_mut("learning_events").unwrap() {
+    for event in in_the_window.get_mut("messages").unwrap() {
         if let Some(words) = event["text"]
             .as_str()
             .and_then(|text| text.strip_suffix(TYPED_CLOSED))

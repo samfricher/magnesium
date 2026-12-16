@@ -10,7 +10,7 @@ fn standard_hmac_sha256_rfc4231_vector() {
 }
 
 fn fixture() -> (PathBuf, Workspace, HostContext) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("native-ticket").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("native-ticket").unwrap());
     fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
     fs::write(
         root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -51,8 +51,7 @@ fn short_ticket_verifies_only_the_exact_current_turn_text_and_conversation() {
 
         let event = verify(&workspace, &host, &ticket, text, 1_500).unwrap();
         assert_eq!(event.text, text);
-        assert_eq!(event.external_event_key, event_key("turn-1"));
-        assert_eq!(event.occurred_at_ms, None);
+        assert_eq!(event.key, event_key("turn-1"));
 
         let other = HostContext {
             host_thread_id: "magnesium-h1:claude:other".into(),
@@ -192,7 +191,7 @@ fn claude_paste_markup_is_certified_and_stored_as_the_learner_wrote_it() {
 
 #[test]
 fn an_answer_sent_from_the_windows_card_says_so_in_its_closing_block_and_only_there() {
-    use crate::learner::{MessageIntent, SourceSeen};
+    use crate::message::{MessageIntent, SourceSeen};
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),
@@ -220,7 +219,7 @@ fn an_answer_sent_from_the_windows_card_says_so_in_its_closing_block_and_only_th
 
 #[test]
 fn words_typed_on_the_line_while_a_task_is_open_carry_the_source_and_say_where_they_were_typed() {
-    use crate::learner::SourceSeen;
+    use crate::message::SourceSeen;
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),
@@ -241,7 +240,7 @@ fn words_typed_on_the_line_while_a_task_is_open_carry_the_source_and_say_where_t
 
 #[test]
 fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
-    use crate::learner::{Confidence, SourceSeen, WindowDispute, WindowSaid};
+    use crate::message::{Confidence, SourceSeen, WindowDispute, WindowSaid};
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),

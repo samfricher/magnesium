@@ -444,7 +444,7 @@ fn fresh_source_cache_is_schema_ten_and_schema_nine_stays_byte_preserved() {
         let canonical = legacy
             .0
             .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite");
+            .join("record.sqlite");
         fs::write(
             &canonical,
             b"canonical learner-store bytes are not a source cache",
@@ -504,7 +504,7 @@ fn fresh_source_cache_is_schema_ten_and_schema_nine_stays_byte_preserved() {
                 "-wal/-shm/-journal sidecars",
                 "then run magnesium init",
                 &format!(
-                    "Do not move or delete {}/state.sqlite",
+                    "Do not move or delete {}/record.sqlite",
                     crate::workspace::CONTROL_DIR
                 ),
             ] {

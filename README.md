@@ -34,7 +34,7 @@ Magnesium works in a study folder. A study folder is any course or project folde
 - **Continue where you left off.** The tutor resumes a problem with its context and next step.
 - **Remember how you reason.** Magnesium keeps your strengths, your difficulties, your original answers, and the help that you received.
 - **Learn from your materials.** The tutor searches your local notes, PDFs, and source code during a conversation.
-- **Correct a wrong memory.** Tell the tutor what really happened. The tutor checks the memory against your original work and corrects it.
+- **Correct a wrong mark.** Tell the tutor what really happened. The tutor checks your original work again and corrects the record.
 - **Keep your record in your folder.** Everything you type in a lesson is kept in the study folder, on your computer. You can export it at any time.
 
 Magnesium uses Claude Code's existing model connection. Your usual model limits and charges apply. Magnesium needs no separate API key, embedding model, or database server.

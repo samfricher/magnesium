@@ -888,26 +888,31 @@ fn anchors(start: Option<u32>, end: Option<u32>) -> Result<(Option<u32>, Option<
     }
 }
 
-fn on_the_record(root: &Path, sql: &str, id: &str) -> Option<String> {
+fn on_the_record(root: &Path, sql: &str, id: &str) -> Result<Option<String>, String> {
     let store = root
         .join(crate::workspace::CONTROL_DIR)
         .join(crate::record::store::STORE_FILE);
     if !store.is_file() {
-        return None;
+        return Ok(None);
     }
-    rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .ok()?
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return Ok(None);
+    };
+    crate::record::store::refuse_later(&conn)?;
+    Ok(conn
         .query_row(sql, [id], |r| r.get(0))
         .optional()
         .ok()
-        .flatten()
+        .flatten())
 }
 
-fn has_answers(root: &Path, id: &str) -> bool {
-    on_the_record(root, "SELECT item FROM answer_items WHERE item = ?1", id).is_some()
+fn has_answers(root: &Path, id: &str) -> Result<bool, String> {
+    Ok(on_the_record(root, "SELECT item FROM answer_items WHERE item = ?1", id)?.is_some())
 }
 
-fn answered_as(root: &Path, id: &str) -> Option<String> {
+fn answered_as(root: &Path, id: &str) -> Result<Option<String>, String> {
     on_the_record(
         root,
         "SELECT item FROM answer_items WHERE lower(item) = ?1
@@ -940,7 +945,7 @@ fn change_item(
                     "{id} takes its title from the file's own heading; add an item inside it instead"
                 ));
             }
-            if has_answers(source.root, &id) {
+            if has_answers(source.root, &id)? {
                 return Err(format!(
                     "{id} already has answers recorded against it, so its title stays; add a new item for the new meaning"
                 ));
@@ -1765,7 +1770,7 @@ fn move_item(
     let from = if retired || removed.iter().any(|(id, _)| *id == from) {
         from
     } else {
-        answered_as(source.root, &from).ok_or_else(|| {
+        answered_as(source.root, &from)?.ok_or_else(|| {
             format!("{from} was never on the map and the record has no answers on it")
         })?
     };

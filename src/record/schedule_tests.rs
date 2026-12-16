@@ -258,7 +258,7 @@ impl Drop for Folder {
 }
 
 fn study_folder() -> (Folder, crate::workspace::Workspace) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("moves-test").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("moves-test").unwrap());
     std::fs::create_dir_all(root.join(".magnesium")).unwrap();
     let workspace = crate::workspace::Workspace::discover(&root)
         .unwrap()
@@ -606,5 +606,5 @@ fn a_record_from_version_five_gains_the_moves_table() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), triggers), ("9", 2));
+    assert_eq!((version.as_str(), triggers), ("10", 2));
 }

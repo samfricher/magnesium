@@ -42,67 +42,17 @@ fn a_tools_table_survives_load_and_save() {
 }
 
 #[test]
-fn the_core_rules_switch_sits_above_the_tools_table_and_turns_back_on() {
+fn a_switch_of_an_earlier_version_is_left_alone() {
     let root = std::env::temp_dir().join(format!(
         "magnesium-config-{}",
         crate::workspace::os_random_hex(16).unwrap()
     ));
     fs::create_dir(&root).unwrap();
     let path = root.join("config.toml");
-    fs::write(
-        &path,
-        "schema_version = 1\nworkspace_id = \"workspace-a\"\n\n[tools]\ntectonic = \"declined\"\n",
-    )
-    .unwrap();
+    let text = "schema_version = 1\nworkspace_id = \"workspace-a\"\ncore_rules = false\nopener = \"block\"\nrollover_hour = 5\n";
+    fs::write(&path, text).unwrap();
     let mut config = WorkspaceConfig::load(&path).unwrap();
-    assert!(config.core_rules());
-    config.set_core_rules(false);
     config.save().unwrap();
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(
-        text.find("core_rules = false").unwrap() < text.find("[tools]").unwrap(),
-        "{text}"
-    );
-    let mut config = WorkspaceConfig::load(&path).unwrap();
-    assert!(!config.core_rules());
-    assert_eq!(
-        config.document["tools"]["tectonic"].as_str(),
-        Some("declined")
-    );
-    config.set_core_rules(true);
-    config.save().unwrap();
-    assert!(!fs::read_to_string(&path).unwrap().contains("core_rules"));
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn the_opener_switch_has_three_states_and_on_is_the_default() {
-    let root = std::env::temp_dir().join(format!(
-        "magnesium-config-{}",
-        crate::workspace::os_random_hex(16).unwrap()
-    ));
-    fs::create_dir(&root).unwrap();
-    let path = root.join("config.toml");
-    fs::write(
-            &path,
-            "schema_version = 1\nworkspace_id = \"workspace-a\"\nopener = \"sometimes\"\n\n[tools]\ntectonic = \"declined\"\n",
-        )
-        .unwrap();
-    let mut config = WorkspaceConfig::load(&path).unwrap();
-    assert_eq!(config.opener(), OpenerMode::On, "an unknown word means on");
-    for mode in [OpenerMode::Off, OpenerMode::Block] {
-        config.set_opener(mode);
-        config.save().unwrap();
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(
-            text.find("opener = ").unwrap() < text.find("[tools]").unwrap(),
-            "{text}"
-        );
-        config = WorkspaceConfig::load(&path).unwrap();
-        assert_eq!(config.opener(), mode);
-    }
-    config.set_opener(OpenerMode::On);
-    config.save().unwrap();
-    assert!(!fs::read_to_string(&path).unwrap().contains("opener"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
     fs::remove_dir_all(root).unwrap();
 }

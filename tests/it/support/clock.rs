@@ -1,7 +1,4 @@
-use std::path::Path;
-
 use chrono::{Days, Local, LocalResult, NaiveDateTime, TimeDelta, TimeZone};
-use rusqlite::{Connection, params};
 
 pub fn study_day(hours_ago: i64) -> chrono::NaiveDate {
     (Local::now().naive_local() - TimeDelta::hours(hours_ago + 4)).date()
@@ -66,7 +63,7 @@ fn at_wall(wall: NaiveDateTime) -> chrono::DateTime<Local> {
     }
 }
 
-pub fn move_column(conn: &Connection, table: &str, column: &str, days: u64) {
+pub fn move_column(conn: &rusqlite::Connection, table: &str, column: &str, days: u64) {
     let rows: Vec<(i64, i64)> = conn
         .prepare(&format!("SELECT rowid, {column} FROM {table}"))
         .unwrap()
@@ -77,14 +74,8 @@ pub fn move_column(conn: &Connection, table: &str, column: &str, days: u64) {
     for (rowid, ms) in rows {
         conn.execute(
             &format!("UPDATE {table} SET {column}=?1 WHERE rowid=?2"),
-            params![days_earlier(ms, days), rowid],
+            rusqlite::params![days_earlier(ms, days), rowid],
         )
         .unwrap();
     }
-}
-
-pub fn days_pass(workspace: &Path, days: u64) {
-    let conn = Connection::open(workspace.join(".magnesium/state.sqlite")).unwrap();
-    move_column(&conn, "attempts", "answered_at_ms", days);
-    move_column(&conn, "practice_events", "at_ms", days);
 }

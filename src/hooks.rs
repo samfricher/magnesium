@@ -1,6 +1,7 @@
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +12,7 @@ use crate::workspace::Workspace;
 
 const MAX_HOOK_INPUT_BYTES: u64 = 4 * 1024 * 1024;
 
-pub(crate) const RETIRED_EVENTS: [&str; 2] = ["pre-compact", "post-compact"];
+pub(crate) const RETIRED_EVENTS: [&str; 3] = ["pre-compact", "post-compact", "post-tool-use"];
 
 const FROM_CLAUDE_CODE: &str = "Magnesium: Claude Code sent this prompt, not the learner. It is not a learner message, and Magnesium recorded nothing for it.";
 
@@ -21,7 +22,6 @@ enum HookEvent {
     UserPromptSubmit,
     Stop,
     SessionEnd,
-    PostToolUse,
 }
 
 impl HookEvent {
@@ -31,8 +31,14 @@ impl HookEvent {
             "user-prompt-submit" => Some(Self::UserPromptSubmit),
             "stop" => Some(Self::Stop),
             "session-end" => Some(Self::SessionEnd),
-            "post-tool-use" => Some(Self::PostToolUse),
             _ => None,
+        }
+    }
+
+    const fn waits_for_locks(self) -> Duration {
+        match self {
+            Self::SessionEnd => Duration::from_secs(1),
+            _ => Duration::from_secs(5),
         }
     }
 
@@ -42,7 +48,6 @@ impl HookEvent {
             Self::UserPromptSubmit => "UserPromptSubmit",
             Self::Stop => "Stop",
             Self::SessionEnd => "SessionEnd",
-            Self::PostToolUse => "PostToolUse",
         }
     }
 }
@@ -61,8 +66,6 @@ struct HookInput {
     reason: Option<String>,
     stop_hook_active: Option<bool>,
     last_assistant_message: Option<String>,
-    tool_name: Option<String>,
-    tool_response: Option<Value>,
 }
 
 fn host_kind(flag: Option<&str>) -> Result<HostKind, String> {
@@ -80,6 +83,7 @@ pub(crate) fn run(
         return ExitCode::SUCCESS;
     }
     let event = HookEvent::from_command(command_event).expect("clap validates hook events");
+    crate::locks::wait_at_most(event.waits_for_locks());
     let current_workspace = std::env::current_dir()
         .ok()
         .and_then(|cwd| Workspace::discover(&cwd).ok().flatten());
@@ -209,11 +213,6 @@ fn validate_input(event: HookEvent, input: &HookInput) -> Result<(), String> {
             input.reason.as_deref(),
             &["other", "clear", "resume"],
         ),
-        HookEvent::PostToolUse => input
-            .tool_name
-            .as_deref()
-            .map(|_| ())
-            .ok_or_else(|| "PostToolUse is missing tool_name".to_owned()),
     }
 }
 
@@ -262,6 +261,7 @@ fn handle(
     kind: HostKind,
     workspace: &Workspace,
 ) -> Result<Option<Value>, String> {
+    let _once = crate::record::OpenedOnce::begin();
     adapter::check_workspace_binding(workspace)?;
     let host = &HostIdentity::new(kind, &input.session_id)
         .map_err(|detail| format!("unavailable_capture: {detail}"))?
@@ -285,13 +285,6 @@ fn handle(
             return Ok(None);
         }
         adapter::host::turn_on(workspace, &host.stored_session_id())?;
-    }
-    if let HookEvent::PostToolUse = event {
-        let receipt = (is_learning_step(input.tool_name.as_deref())
-            && committed(input.tool_response.as_ref()))
-        .then(|| crate::pass_receipts::for_hook(workspace, input.tool_response.as_ref()))
-        .flatten();
-        return Ok(receipt.map(|message| json!({"systemMessage": message})));
     }
     match event {
         HookEvent::SessionStart => {
@@ -339,33 +332,8 @@ fn handle(
                 |lines| json!({"systemMessage": lines}),
             )))
         }
-        HookEvent::SessionEnd | HookEvent::PostToolUse => Ok(None),
+        HookEvent::SessionEnd => Ok(None),
     }
-}
-
-fn is_learning_step(tool: Option<&str>) -> bool {
-    tool.is_some_and(|tool| {
-        tool.starts_with("mcp__") && tool.contains("magnesium") && tool.ends_with("__learning_step")
-    })
-}
-
-fn committed(response: Option<&Value>) -> bool {
-    fn walk(value: &Value, depth: u8) -> bool {
-        if depth > 6 {
-            return false;
-        }
-        match value {
-            Value::Object(fields) => {
-                fields.get("update_status").and_then(Value::as_str) == Some("committed")
-                    || fields.values().any(|field| walk(field, depth + 1))
-            }
-            Value::Array(items) => items.iter().any(|item| walk(item, depth + 1)),
-            Value::String(text) => serde_json::from_str::<Value>(text)
-                .is_ok_and(|parsed| !parsed.is_string() && walk(&parsed, depth + 1)),
-            _ => false,
-        }
-    }
-    response.is_some_and(|response| walk(response, 0))
 }
 
 fn additional_context(event: HookEvent, context: String) -> Value {
@@ -391,45 +359,80 @@ fn record_if_active(workspace: Option<&Workspace>, event: HookEvent, failure: Ho
 mod tests {
     use std::io::Cursor;
 
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
     use super::{
-        MAX_HOOK_INPUT_BYTES, committed, is_learning_step, read_bounded_input,
+        HookEvent, HostKind, MAX_HOOK_INPUT_BYTES, handle, read_bounded_input,
         validate_turn_identifier,
     };
+    use crate::record::store::OPENINGS;
+    use crate::workspace::Workspace;
+
+    const EVENTS: [(HookEvent, &str); 4] = [
+        (HookEvent::SessionStart, r#"{"source": "startup"}"#),
+        (
+            HookEvent::UserPromptSubmit,
+            r#"{"prompt_id": "p1", "prompt": "/magnesium:learn quadratics"}"#,
+        ),
+        (
+            HookEvent::Stop,
+            r#"{"prompt_id": "p1", "stop_hook_active": false, "last_assistant_message": "Solve it."}"#,
+        ),
+        (HookEvent::SessionEnd, r#"{"reason": "clear"}"#),
+    ];
 
     #[test]
-    fn only_a_committed_update_counts_as_saved() {
-        let text = |value: serde_json::Value| serde_json::json!([{"type": "text", "text": value.to_string()}]);
-        assert!(committed(Some(&text(
-            serde_json::json!({"update_status": "committed", "references": {}})
-        ))));
-        assert!(committed(Some(
-            &serde_json::json!({"content": text(serde_json::json!({"update_status": "committed"}))})
-        )));
-        let refused = text(
-            serde_json::json!({"error": {"code": "unknown_reference", "message": "obs-1"}, "schema": "learner-model/v2"}),
-        );
-        assert!(!committed(Some(&refused)));
-        assert!(!committed(Some(&serde_json::json!(
-            "Magnesium could not invoke learning_step: invalid_variant"
-        ))));
-        assert!(!committed(None));
+    fn a_hook_opens_the_record_once_however_much_it_reads_and_writes() {
+        let root = std::env::temp_dir().join(crate::ids::new_id("hook-once").unwrap());
+        let control = root.join(crate::workspace::CONTROL_DIR);
+        std::fs::create_dir_all(&control).unwrap();
+        std::fs::write(
+            control.join("config.toml"),
+            "schema_version = 1\nworkspace_id = \"hook-once\"\n",
+        )
+        .unwrap();
+        let workspace = Workspace::discover(&root).unwrap().unwrap();
+        drop(crate::record::store::open(&workspace).unwrap());
+        for openings in [[0, 1, 1, 0], [1, 1, 1, 0]] {
+            for ((event, fields), openings) in EVENTS.into_iter().zip(openings) {
+                let mut input: Value = serde_json::from_str(fields).unwrap();
+                input["session_id"] = json!("conversation");
+                input["cwd"] = json!(root);
+                input["hook_event_name"] = json!(event.name());
+                let input = serde_json::from_value(input).unwrap();
+                OPENINGS.set(0);
+                handle(event, &input, HostKind::Claude, &workspace).unwrap();
+                assert_eq!(OPENINGS.get(), openings, "{event:?}");
+            }
+        }
+        let kept: i64 = crate::record::store::open(&workspace)
+            .unwrap()
+            .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 2);
+        OPENINGS.set(0);
+        for _ in 0..2 {
+            drop(crate::record::store::open(&workspace).unwrap());
+        }
+        assert_eq!(OPENINGS.get(), 2, "nothing stays open after a hook");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
-    fn only_magnesiums_learning_step_gets_a_receipt() {
-        assert!(is_learning_step(Some(
-            "mcp__plugin_magnesium_magnesium__learning_step"
-        )));
-        for other in [
-            "mcp__other__learning_step",
-            "mcp__plugin_magnesium_magnesium__reply",
-            "Write",
-            "learning_step",
-            "mcp__plugin_magnesium_magnesium__context",
-        ] {
-            assert!(!is_learning_step(Some(other)), "{other}");
+    fn a_hook_stops_waiting_for_a_lock_well_before_its_host_stops_it() {
+        let hooks: Value =
+            serde_json::from_str(include_str!("../claude-plugin/hooks/hooks.json")).unwrap();
+        for (event, _) in EVENTS {
+            let limit = hooks["hooks"][event.name()][0]["hooks"][0]["timeout"]
+                .as_u64()
+                .unwrap();
+            assert!(
+                event.waits_for_locks() * 2 <= Duration::from_secs(limit),
+                "{event:?}"
+            );
         }
-        assert!(!is_learning_step(None));
     }
 
     #[test]

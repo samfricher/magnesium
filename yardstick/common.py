@@ -82,17 +82,9 @@ class Fixture:
         path = self.path / name
         return path if path.exists() else None
 
-    def attempts(self) -> list[dict]:
-        path = self.file("attempts", "attempts.json")
-        return load(path).get("attempts", []) if path else []
-
     def asked(self) -> dict:
         path = self.file("asked", "asked.json")
         return load(path) if path else {"basis": None, "items": []}
-
-    def record_script(self) -> dict | None:
-        path = self.file("record")
-        return load(path) if path else None
 
     def lists(self) -> dict | None:
         base = self.path / "lists"

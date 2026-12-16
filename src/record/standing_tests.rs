@@ -10,7 +10,7 @@ struct Shared(std::path::PathBuf);
 
 impl Shared {
     fn new() -> Self {
-        let name = crate::learner::store::new_id("standing").unwrap();
+        let name = crate::ids::new_id("standing").unwrap();
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&folder).unwrap();
         let folder = folder.canonicalize().unwrap();

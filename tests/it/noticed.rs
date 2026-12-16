@@ -144,7 +144,7 @@ fn what_a_question_showed_is_on_the_map_with_its_message_and_a_strike_takes_it_b
 
     let line = noticed[1]["line"].to_string();
     let turn_no = noticed[0]["turn"].to_string();
-    let asked_for = json!({"action": "query", "sql": "SELECT saw, words FROM record.noticed WHERE item = 'outline.pairs' ORDER BY saw"});
+    let asked_for = json!({"action": "query", "sql": "SELECT saw, words FROM noticed WHERE item = 'outline.pairs' ORDER BY saw"});
     let before = v2::tool(&e, "claude", "q1", "record", asked_for.clone()).to_string();
     assert!(
         before.contains("why divide by two?") && before.contains("two coins, order against count"),
@@ -193,10 +193,9 @@ fn a_step_in_an_answer_marked_late_opens_the_message_that_held_the_answer() {
     prompt(&e, "p3", "there are six pairs because I divided by two");
     prompt(&e, "p4", "and what is next?");
     let sent = |words: &str| -> (String, i64) {
-        rusqlite::Connection::open(e.workspace.join(".magnesium/state.sqlite"))
-            .unwrap()
+        record(&e)
             .query_row(
-                "SELECT event_id, coalesce(occurred_at_ms, captured_at_ms) FROM learning_events WHERE text = ?1",
+                "SELECT event_id, coalesce(occurred_ms, captured_ms) FROM messages WHERE text = ?1",
                 [words],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

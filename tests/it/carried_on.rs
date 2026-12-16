@@ -118,11 +118,10 @@ fn nights_pass(e: &TestEnvironment, days: u64) {
                 .unwrap();
         }
     }
+    clock::move_column(&record, "messages", "captured_ms", days);
     for (_, sql) in &triggers {
         record.execute_batch(sql).unwrap();
     }
-    let log = Connection::open(control.join("state.sqlite")).unwrap();
-    clock::move_column(&log, "learning_events", "captured_at_ms", days);
 }
 
 fn answer_row(
@@ -729,9 +728,9 @@ fn the_largest_lesson_there_can_be_is_handed_over_within_what_claude_code_takes(
             "wish 2",
             FROM_A_NEW_ONE,
             "The open task is Paper (task.q00",
-            "more, in record (query): SELECT item FROM record.task_items WHERE task_no = 1",
+            "more, in record (query): SELECT item FROM task_items WHERE task_no = 1",
             "- Paper 0: KEY-0 ",
-            "SELECT ref, key FROM record.openings WHERE opening_no IN (",
+            "SELECT ref, key FROM openings WHERE opening_no IN (",
             "WHAT IS ASKED?",
             "HINT 5?",
             "UNMARKED-6 ",
@@ -797,7 +796,7 @@ fn what_is_on_the_record_gives_way_first_and_the_task_its_key_and_unmarked_answe
             "KEY ENDS",
             "ENDS HERE",
             "Solve $2x + 1 = 7$.",
-            "SELECT ref, key FROM record.openings WHERE opening_no IN (1)",
+            "SELECT ref, key FROM openings WHERE opening_no IN (1)",
             "has it whole)",
         ]
         .map(|part| handed.contains(part))

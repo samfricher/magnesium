@@ -51,13 +51,6 @@ impl Folder {
             format!("workspace_id = \"watch-{name}\"\n"),
         )
         .expect("write workspace identity");
-        drop(
-            crate::learner::LearnerStore::initialize(
-                &control.join("state.sqlite"),
-                &format!("watch-{name}"),
-            )
-            .expect("create learner store"),
-        );
         let base = fs::canonicalize(base).expect("resolve test folder");
         drop(
             crate::retrieval::initialize_index(

@@ -44,8 +44,8 @@ impl From<std::io::Error> for RoutingFailure {
         Self {
             code: "workspace_route_invalid",
             retryable: false,
-            message: "The workspace-local learner store could not be opened",
-            recovery: "Inspect the initialized workspace and its learner-model/v2 store",
+            message: "The study folder's record could not be opened",
+            recovery: "Inspect the initialized workspace and its record",
         }
     }
 }

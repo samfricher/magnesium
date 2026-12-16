@@ -320,9 +320,9 @@ fn the_real_agent_holds_a_lesson_through_the_pipe() {
 }
 
 fn delivered(folder: &Path) -> Vec<String> {
-    let conn = rusqlite::Connection::open(folder.join(".magnesium/state.sqlite")).unwrap();
+    let conn = rusqlite::Connection::open(folder.join(".magnesium/record.sqlite")).unwrap();
     let mut statement = conn
-        .prepare("SELECT text FROM learning_events WHERE speaker='tutor' AND kind='delivery' ORDER BY event_no")
+        .prepare("SELECT text FROM messages WHERE speaker='tutor' AND kind='delivery' ORDER BY message_no")
         .unwrap();
     statement
         .query_map([], |r| r.get::<_, String>(0))
@@ -338,7 +338,6 @@ fn gives_away(line: &str) -> bool {
         "bash",
         "read(",
         "write(",
-        "learning_step",
         "search_sources",
         "latexmk",
         "tectonic",
@@ -474,22 +473,12 @@ fn a_window_lesson_streams_its_reply_names_its_work_and_builds_a_paper() {
 }
 
 fn saved_state(folder: &Path) -> (i64, i64) {
-    let conn = rusqlite::Connection::open(folder.join(".magnesium/state.sqlite")).unwrap();
-    let session: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(revision),0) FROM learning_sessions",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let memories: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(revision),0) FROM learner_memories",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    (session, memories)
+    let conn = rusqlite::Connection::open(folder.join(".magnesium/record.sqlite")).unwrap();
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    (count("turns"), count("messages"))
 }
 
 #[test]
@@ -844,19 +833,19 @@ fn a_window_lessons_first_call_starts_the_lesson() {
         .unwrap();
     let report = live.turn(Duration::from_secs(600), None);
     println!("\n== the reply ==\n{}", report.text);
-    let calls = learning_steps(&trace);
+    let calls = record_calls(&trace);
     for (input, result) in &calls {
         let shown: String = result.chars().take(200).collect();
-        println!("learning_step {input}\n  -> {shown}");
+        println!("turn {input}\n  -> {shown}");
     }
-    let (input, result) = calls.first().expect("the tutor called learning_step");
+    let (input, result) = calls.first().expect("the tutor called turn");
     assert!(
         !result.starts_with("{\"error\""),
         "the first call was refused: {input}\n{result}"
     );
 }
 
-fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
+fn record_calls(trace: &Path) -> Vec<(serde_json::Value, String)> {
     let text = std::fs::read_to_string(trace).unwrap_or_default();
     let mut calls: Vec<(String, serde_json::Value, String)> = Vec::new();
     for line in text.lines() {
@@ -875,7 +864,7 @@ fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
                 Some("tool_use")
                     if block["name"]
                         .as_str()
-                        .is_some_and(|n| n.ends_with("__learning_step"))
+                        .is_some_and(|n| n.ends_with("__turn"))
                         && !calls.iter().any(|(seen, ..)| *seen == id("id")) =>
                 {
                     calls.push((id("id"), block["input"].clone(), String::new()));

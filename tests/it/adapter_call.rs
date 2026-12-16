@@ -22,49 +22,30 @@ fn adapter_call_protocol_mismatch_fails_closed() {
     assert!(!e.workspace.join(crate::support::CONTROL_DIR).exists());
 }
 #[test]
-fn inactive_context_does_not_initialize_then_active_status_and_prepare_are_bounded() {
+fn guidance_is_served_before_init_without_making_the_folder_a_study_folder() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
-    let status = tool(
-        &e,
-        "claude",
-        "thread",
-        "context",
-        json!({"schema":"learner-model/v2","action":"status"}),
-    );
-    assert_eq!(status["active"], false);
+    let request = json!({"action":"instructions","host":"claude","stage":"lesson"});
+    for tool in ["learning_step", "memory"] {
+        let output = tool_output(&e, "claude", "thread", tool, json!({}));
+        assert!(!output.status.success(), "{tool}: {output:?}");
+    }
+    let _ = tool_output(&e, "claude", "thread", "context", request.clone());
     assert!(!e.workspace.join(crate::support::CONTROL_DIR).exists());
     init(&e);
-    let status = tool(
-        &e,
-        "claude",
-        "thread",
-        "context",
-        json!({"schema":"learner-model/v2","action":"status"}),
-    );
-    assert_eq!(status["schema"], "learner-model/v2");
-    assert!(status["workspace_id"].is_string());
-    let context = tool(
-        &e,
-        "claude",
-        "thread",
-        "context",
-        json!({"schema":"learner-model/v2","action":"prepare","goal":"quadratic coefficients"}),
-    );
-    assert_eq!(context["coverage"]["catalog_complete"], true);
-    assert_eq!(context["memories"], json!([]));
-    assert!(context.to_string().len() < 24 * 1024);
+    let served = tool(&e, "claude", "thread", "context", request);
+    assert_eq!(served["status"], "served", "{served}");
 }
 #[test]
-fn cli_and_mcp_current_directory_match_without_creating_learning_events() {
+fn cli_and_mcp_read_the_same_record_and_reading_writes_no_message() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     init(&e);
-    let request = json!({"schema":"learner-model/v2","action":"browse"});
-    let cli = tool(&e, "claude", "thread", "memory", request.clone());
+    let request = json!({"action":"query","sql":"SELECT count(*) AS messages FROM messages"});
+    let cli = tool(&e, "claude", "thread", "record", request.clone());
     let mut client = McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "thread")]);
     client.initialize();
-    let mcp = client.call_value(2, "memory", request);
+    let mcp = client.call_value(2, "record", request);
     assert_eq!(cli, mcp);
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
     client.close_cleanly();
 }
 #[test]
@@ -95,5 +76,5 @@ fn source_search_remains_separate_and_reads_plain_sources() {
             .iter()
             .any(|hit| hit["path"] == "algebra.md")
     );
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
 }

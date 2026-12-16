@@ -9,6 +9,12 @@ const ITEM_BYTES: usize = 200;
 const SLUG_BYTES: usize = 40;
 const TURN_BYTES: usize = 64;
 
+pub(crate) fn new_id(prefix: &str) -> Result<String, String> {
+    crate::workspace::os_random_hex(16)
+        .map(|hex| format!("{prefix}-{hex}"))
+        .map_err(|error| error.to_string())
+}
+
 macro_rules! text_id {
     ($name:ident) => {
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -141,9 +147,7 @@ impl TurnId {
     }
 
     pub(crate) fn new() -> Result<Self, String> {
-        crate::learner::store::new_id("t")
-            .map(Self)
-            .map_err(|error| error.to_string())
+        new_id("t").map(Self)
     }
 }
 

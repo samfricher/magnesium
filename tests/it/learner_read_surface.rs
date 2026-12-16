@@ -1,28 +1,11 @@
 use crate::support::mcp::McpClient;
 use crate::support::{TestEnvironment, v2::*};
-use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[test]
-fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
+fn the_context_tool_serves_each_stage_it_advertises_and_the_old_tools_are_gone() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     init(&e);
-    let c = Connection::open(
-        e.workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    c.execute("INSERT INTO learner_memories(memory_id,title,scope,summary,state_text,current_basis_json,lifecycle,revision,created_at_ms,updated_at_ms) VALUES('m','Symbol roles','Algebra','Substitution is sound; labels uncertain','Do not infer a factoring gap.','[]','active',1,0,0)",[]).unwrap();
-    c.execute("INSERT INTO observations(observation_id,kind,description,source_refs_json,created_at_ms) VALUES('o','question','Which letter is fixed?','[]',0)",[]).unwrap();
-    c.execute("INSERT INTO learning_events(event_id,host_kind,host_thread_id,external_event_key,speaker,kind,origin,text,metadata_json,captured_at_ms,processing) VALUES('e','test','seed','turn','learner','question','model_reported','b ≠ x','{}',0,'pending')",[]).unwrap();
-    c.execute(
-        "INSERT INTO observation_events VALUES('o','e','learner_response','[]')",
-        [],
-    )
-    .unwrap();
-    c.execute("INSERT INTO memory_observations VALUES('m','o')", [])
-        .unwrap();
     let mut client = McpClient::spawn_with_env(
         &e,
         true,
@@ -36,98 +19,38 @@ fn advertised_context_and_memory_shapes_accept_their_documented_read_actions() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     let context_schema =
         tools.iter().find(|t| t["name"] == "context").unwrap()["inputSchema"].to_string();
-    for required in [
-        "instructions",
-        "lesson",
-        "window",
-        "window_engine",
-        "planning",
-    ] {
-        assert!(context_schema.contains(required), "missing {required}");
-    }
-    assert!(
-        !tools.iter().any(|t| t["name"] == "memory"),
-        "memory is answered when called, and listed on no surface"
-    );
-    assert!(
-        !tools.iter().any(|t| t["name"] == "learning_step"),
-        "learning_step is answered when called, and listed on no surface"
-    );
-    let instructions = client.call_value(
-        3,
-        "context",
-        json!({"action":"instructions","host":"claude","stage":"lesson"}),
-    );
-    assert_eq!(instructions["status"], "served", "{instructions}");
-    assert!(
-        instructions["files"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("lesson.md")),
-        "{instructions}"
-    );
-    assert!(
-        instructions["text"]
-            .as_str()
-            .is_some_and(|text| !text.trim().is_empty()),
-        "{instructions}"
-    );
-    for (i,(name,mut request)) in [
-        ("context",json!({"action":"status"})),
-        ("context",json!({"action":"prepare","mode":"auto","goal":"quadratic coefficients"})),
-        ("context",json!({"action":"session_choices"})),
-        ("context",json!({"action":"pending_events"})),
-        ("memory",json!({"action":"search","literal_terms":["labels"]})),
-        ("memory",json!({"action":"browse"})),
-        ("memory",json!({"action":"topics"})),
-        ("memory",json!({"action":"read","refs":[{"kind":"current_memory","id":"m"},{"kind":"observation","id":"o"},{"kind":"event","id":"e","start_byte":0,"end_byte":1}]})),
-        ("memory",json!({"action":"history","memory_id":"m"})),
-        ("memory",json!({"action":"observations","memory_id":"m"})),
-        ("memory",json!({"action":"observations","kind":"event","literal_terms":["≠"]})),
-        ("memory",json!({"action":"observations","kind":"memory_refs","observation_id":"o"})),
-        ("memory",json!({"action":"observations","kind":"event_refs","observation_id":"o"})),
-        ("memory",json!({"action":"observations","kind":"event_memory_refs","event_id":"e"})),
-    ].into_iter().enumerate() {
-        request["schema"]=json!("learner-model/v2");let p=client.call_value(10+i as u64,name,request);
-        assert_eq!(p["schema"],"learner-model/v2");assert!(serde_json::to_vec(&p).unwrap().len()<=24576,"{name} {p}");
-    }
-    client.close_cleanly();
-    assert_eq!(count(&e, "learning_events"), 1);
-    assert_eq!(count(&e, "context_receipts"), 0);
-}
-
-#[test]
-fn status_receipt_matches_actual_cli_and_mcp_packets_with_identity() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    init(&e);
-    start(&e, "claude", "receipt-thread");
-    let request = json!({"schema":"learner-model/v2","action":"status"});
-    let cli = tool(&e, "claude", "receipt-thread", "context", request.clone());
-    let mut client =
-        McpClient::spawn_with_env(&e, true, &[("CLAUDE_CODE_SESSION_ID", "receipt-thread")]);
-    client.initialize();
-    let mcp = client.call_value(2, "context", request);
-    let c = Connection::open(
-        e.workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap();
-    for packet in [cli, mcp] {
-        assert_eq!(
-            packet["identity"]["teaching_policy_version"],
-            "teaching-policy/v2"
+    for (at, stage) in ["lesson", "window", "window_engine", "planning"]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(context_schema.contains(stage), "missing {stage}");
+        let served = client.call_value(
+            10 + at as u64,
+            "context",
+            json!({"action":"instructions","host":"claude","stage":stage}),
         );
-        let stored: String = c
-            .query_row(
-                "SELECT response_json FROM context_receipts WHERE trace_id=?1",
-                [packet["trace_id"].as_str().unwrap()],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&stored).unwrap(), packet);
+        assert_eq!(served["status"], "served", "{served}");
+        assert!(
+            served["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty()),
+            "{served}"
+        );
+    }
+    for (at, gone) in ["learning_step", "memory"].into_iter().enumerate() {
+        assert!(!tools.iter().any(|t| t["name"] == gone), "{gone}");
+        let refused = client.request(
+            30 + at as u64,
+            "tools/call",
+            json!({"name": gone, "arguments": {}}),
+        );
+        assert!(
+            refused.get("error").is_some() || refused["result"]["isError"] == true,
+            "{refused}"
+        );
     }
     client.close_cleanly();
+    assert_eq!(count(&e, "messages"), 0);
 }
 
 #[test]
@@ -186,5 +109,5 @@ fn typed_source_prefix_and_original_anchor_contract_match_the_live_schema() {
             .contains("b ≠ x")
     );
     client.close_cleanly();
-    assert_eq!(count(&e, "learning_events"), 0);
+    assert_eq!(count(&e, "messages"), 0);
 }

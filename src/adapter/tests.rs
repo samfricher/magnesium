@@ -1,99 +1,63 @@
 use super::*;
 use serde_json::json;
-pub(super) fn fixture() -> (
-    std::path::PathBuf,
-    crate::learner::LearnerStore,
-    HostIdentity,
-) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("host-test").unwrap());
+pub(super) fn fixture() -> (std::path::PathBuf, Workspace, HostIdentity) {
+    let root = std::env::temp_dir().join(crate::ids::new_id("host-test").unwrap());
     std::fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
     std::fs::write(
         root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
         "schema_version = 1\nworkspace_id = \"host-test\"\n",
     )
     .unwrap();
-    let store = crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        "host-test",
-    )
-    .unwrap();
+    let workspace = Workspace::discover(&root).unwrap().unwrap();
     (
         root,
-        store,
+        workspace,
         HostIdentity::claude("native-host-test").unwrap(),
     )
 }
+pub(super) fn record(workspace: &Workspace) -> crate::record::store::Record {
+    crate::record::store::open(workspace).unwrap()
+}
+pub(super) fn messages(workspace: &Workspace) -> i64 {
+    record(workspace)
+        .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
+        .unwrap()
+}
 #[test]
-fn native_hooks_capture_only_active_work_deduplicate_turns_and_keep_raw_on_failed_interpretation() {
-    let (root, store, host) = fixture();
+fn native_hooks_capture_only_active_work_deduplicate_turns_and_keep_raw_on_a_refused_turn() {
+    let (root, workspace, host) = fixture();
     let context = host_context(&host);
     let notice =
         host_user_prompt_submit(&root, &host, Some("ordinary"), None, "private coding text")
             .unwrap()
             .unwrap();
-    assert!(notice.contains("native_capture.ticket="));
-    assert!(notice.len() <= 512);
-    assert_eq!(
-        store
-            .conn
-            .query_row("SELECT count(*) FROM learning_events", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-    store.update(&context,json!({"schema":"learner-model/v2","action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"Quadratic coefficients"}})).unwrap();
-    let notice = host_user_prompt_submit(
+    assert!(notice.contains("with ticket \""), "{notice}");
+    assert!(!notice.contains("private coding text"));
+    assert!(notice.len() <= 512, "{}", notice.len());
+    assert_eq!(messages(&workspace), 0);
+    host_response_stop_with_delivery(&root, &host, "ordinary", Some("private coding reply"))
+        .unwrap();
+    assert_eq!(messages(&workspace), 0);
+    crate::record::open_lesson(&workspace, &context).unwrap();
+    let said = "I think b is another unknown.";
+    for turn in ["one", "one", "two"] {
+        let notice = host_user_prompt_submit(&root, &host, Some(turn), None, said)
+            .unwrap()
+            .unwrap();
+        assert!(notice.contains("call turn once"), "{notice}");
+    }
+    assert_eq!(messages(&workspace), 2);
+    let waiting = || crate::record::log::waiting(&record(&workspace), &context).unwrap();
+    let kept = waiting();
+    assert_eq!(kept.len(), 2);
+    let refused = dispatch_with_host(
         &root,
-        &host,
-        Some("one"),
-        None,
-        "I think b is another unknown.",
-    )
-    .unwrap()
-    .unwrap();
-    assert!(notice.contains("pending 1"));
-    assert!(notice.len() <= 512);
-    host_user_prompt_submit(
-        &root,
-        &host,
-        Some("one"),
-        None,
-        "I think b is another unknown.",
-    )
-    .unwrap();
-    host_user_prompt_submit(
-        &root,
-        &host,
-        Some("two"),
-        None,
-        "I think b is another unknown.",
-    )
-    .unwrap();
-    assert_eq!(
-        store
-            .conn
-            .query_row(
-                "SELECT count(*) FROM learning_events WHERE origin='host_observed'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        2
+        "turn",
+        json!({"message": "answer", "answers": [{"items": []}]}),
+        Some(context.clone()),
     );
-    assert!(store.update(&context,json!({"schema":"learner-model/v2","action":"update","request_id":"bad","memory_edits":[{"operation":"unsupported"}]})).is_err());
-    assert_eq!(
-        store
-            .conn
-            .query_row(
-                "SELECT count(*) FROM learning_events WHERE processing='pending'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        2
-    );
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(waiting(), kept);
     host_response_stop_with_delivery(
         &root,
         &host,
@@ -101,10 +65,9 @@ fn native_hooks_capture_only_active_work_deduplicate_turns_and_keep_raw_on_faile
         Some("b labels the fixed coefficient of x."),
     )
     .unwrap();
-    let (speaker, origin): (String, String) = store
-        .conn
+    let (speaker, origin): (String, String) = record(&workspace)
         .query_row(
-            "SELECT speaker,origin FROM learning_events WHERE kind='delivery'",
+            "SELECT speaker, origin FROM messages WHERE kind = 'delivery'",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -113,7 +76,41 @@ fn native_hooks_capture_only_active_work_deduplicate_turns_and_keep_raw_on_faile
         (speaker.as_str(), origin.as_str()),
         ("tutor", "host_observed")
     );
-    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_message_the_tutor_reports_stays_reported_when_its_turn_is_sent_again() {
+    let (root, workspace, host) = fixture();
+    let context = host_context(&host);
+    let conn = record(&workspace);
+    crate::record::log::capture_opening(
+        &conn,
+        &context,
+        &NewMessage {
+            key: "turn:t-lost".into(),
+            speaker: Speaker::Learner,
+            kind: MESSAGE.into(),
+            text: "b is the unknown".into(),
+            metadata: Metadata::default(),
+        },
+        Origin::ModelReported,
+        1_000,
+    )
+    .unwrap();
+    dispatch_with_host(
+        &root,
+        "turn",
+        json!({"message": "talk", "learner_text": "b is the unknown"}),
+        Some(context),
+    )
+    .unwrap();
+    let reported: bool = conn
+        .query_row("SELECT learner_reported FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert!(reported);
+    assert_eq!(messages(&workspace), 1);
+    drop(conn);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -160,7 +157,7 @@ fn a_turn_notice_that_cannot_hold_every_fact_names_what_it_left_out() {
         ("answers only", long("only")),
         ("the course map's counts", long("counts")),
     ];
-    let limit = NoticeHook::UserPromptSubmit.turn_notice_limit();
+    let limit = NoticeHook::UserPromptSubmit.limit();
     let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
     assert!(notice.len() <= limit, "{}: {notice}", notice.len());
     let missing: Vec<&str> = facts

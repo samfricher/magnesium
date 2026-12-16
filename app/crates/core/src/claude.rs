@@ -1269,8 +1269,8 @@ pub fn doing(tool: &str, input: &Value, folder: &Path) -> Option<String> {
         }
         _ if magnesium("search_sources") => "searching your material".into(),
         _ if magnesium("sources") => "reading your material".into(),
-        _ if magnesium("context") || magnesium("memory") => "reading your record".into(),
-        _ if magnesium("learning_step") => "saving your work".into(),
+        _ if magnesium("context") || magnesium("record") => "reading your record".into(),
+        _ if magnesium("turn") => "saving your work".into(),
         _ if magnesium("compute") => "checking the calculation".into(),
         _ => return None,
     };
@@ -1463,7 +1463,7 @@ fn on_assistant(shared: &Arc<Shared>, value: &Value) {
             }
             Some("tool_use" | "server_tool_use") => {
                 begin_turn(shared);
-                if block["name"].as_str().is_some_and(opens_record) || asks_for_checks(block) {
+                if block["name"].as_str().is_some_and(opens_record) {
                     shared.opening.record_opened.store(true, Ordering::SeqCst);
                 }
                 shared.emit(AgentEvent::Working {
@@ -1558,12 +1558,6 @@ fn opens_record(name: &str) -> bool {
     name.starts_with("mcp__")
         && name.contains(PLUGIN)
         && (name.ends_with("__turn") || name.ends_with("__context"))
-}
-
-fn asks_for_checks(block: &Value) -> bool {
-    block["name"].as_str().is_some_and(|name| {
-        name.starts_with("mcp__") && name.contains(PLUGIN) && name.ends_with("__learning_step")
-    }) && block["input"]["action"] == "just_checks"
 }
 
 fn look_at_first_reply(shared: &Arc<Shared>, finished: bool) {
@@ -1946,20 +1940,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn asking_for_the_checks_alone_opens_the_record() {
-        let tool = format!("mcp__{PLUGIN}__learning_step");
-        assert!(asks_for_checks(
-            &json!({"name": tool, "input": {"schema": "learner-model/v2", "action": "just_checks"}})
-        ));
-        assert!(!asks_for_checks(
-            &json!({"name": tool, "input": {"schema": "learner-model/v2", "action": "update"}})
-        ));
-        assert!(!asks_for_checks(
-            &json!({"name": "Bash", "input": {"action": "just_checks"}})
-        ));
-    }
-
-    #[test]
     fn a_tool_result_that_says_a_sitting_ended_is_noticed() {
         let ended = |content: Value| tool_values(&content).iter().any(says_sitting_ended);
         let text = |body: &str| json!([{"type": "text", "text": body}]);
@@ -2241,7 +2221,7 @@ mod tests {
         )));
         assert!(!is_reply_tool(Some("mcp__other__reply")));
         assert!(!is_reply_tool(Some(
-            "mcp__plugin_magnesium_magnesium__learning_step"
+            "mcp__plugin_magnesium_magnesium__turn"
         )));
         assert!(!is_reply_tool(None));
     }
@@ -2308,7 +2288,7 @@ mod tests {
             "WebSearch",
             "WebFetch",
             "Bash",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
         ] {
             let words = line(
                 tool,
@@ -2482,7 +2462,7 @@ mod tests {
         handle(
             &shared,
             &json!({"type": "system", "subtype": "informational", "level": "info",
-                "content": "PostToolUse:mcp__plugin_magnesium_magnesium__learning_step says: First of three days. Not right on Fri 13 Nov: sign of b. It held through the 3 days since you last answered it.",
+                "content": "UserPromptSubmit says: Not right on Fri 13 Nov: sign of b. It held through the 3 days since you last answered it.",
                 "session_id": "s1", "uuid": "u1"}),
         );
         assert!(lock(&seen).is_empty(), "{:?}", lock(&seen));
@@ -2820,14 +2800,14 @@ mod tests {
         call(
             &shared,
             "m1",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m2", "Retrying without the disposition.");
         call(
             &shared,
             "m3",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m4", "Saved.");
@@ -2854,7 +2834,7 @@ mod tests {
         call(
             &shared,
             "m1",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m2", second);
@@ -3007,7 +2987,7 @@ mod tests {
         assert!(!can_reply_by_tool(&init(json!(["Read"]), server("failed"))));
         assert!(!can_reply_by_tool(&init(json!(["Read"]), json!([]))));
         assert!(!can_reply_by_tool(&init(
-            json!(["Read", "mcp__plugin_magnesium_magnesium__learning_step"]),
+            json!(["Read", "mcp__plugin_magnesium_magnesium__turn"]),
             server("connected")
         )));
         assert!(!can_reply_by_tool(&init(
@@ -3030,7 +3010,7 @@ mod tests {
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}),
         );
         stream(
-            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": "mcp__plugin_magnesium_magnesium__learning_step", "input": {}}}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": "mcp__plugin_magnesium_magnesium__turn", "input": {}}}),
         );
         stream(
             json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "name": "Bash", "input": {}}}),

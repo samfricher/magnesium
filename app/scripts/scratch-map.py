@@ -221,7 +221,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         while True:
             listed = await call(client, "course_map", {"action": "inventory", "path_prefix": "Study/materials"})
             text = json.dumps(listed)
-            if all(f'"{p}"' in text for p in paths) and "10 of 10" in text or time.time() > deadline:
+            if all(f'"{p}"' in text for p in paths) and re.search(r"\b(\d+) of \1\b", text) or time.time() > deadline:
                 break
             await asyncio.sleep(0.5)
         await call(client, "course_map", {"action": "add_files", "files": [{"path": p} for p in paths]})
@@ -266,10 +266,7 @@ def local_ms(days_ago: int, minute: int) -> int:
 
 
 def fill_past(course: Path, ids: dict):
-    text = (APP.parent / "src" / "record" / "store.rs").read_text()
     db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
-    for schema in ("SCHEMA", "OPEN_RECORD"):
-        db.executescript(re.search(rf'const {schema}: &str = r#"(.*?)"#;', text, re.S).group(1))
     serial = [0]
 
     def turn(thread, at, message):
@@ -326,17 +323,14 @@ def fill_past(course: Path, ids: dict):
 
 
 def fill_noticed(course: Path, ids: dict):
-    log = sqlite3.connect(course / ".magnesium" / "state.sqlite")
     db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
-    text = (APP.parent / "src" / "record" / "store.rs").read_text()
-    db.executescript(re.search(r'const OPEN_RECORD: &str = r#"(.*?)"#;', text, re.S).group(1))
 
     def said(ago, minute, speaker, text):
         at = local_ms(ago, minute)
         event = f"e-noticed-{ago}-{minute}-{speaker}"
-        log.execute(
-            "INSERT INTO learning_events(event_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text, metadata_json,"
-            " occurred_at_ms, captured_at_ms, processing) VALUES(?,'claude','claude:noticed',?,?,'message','host_observed',?,'{}',?,?,'processed')",
+        db.execute(
+            "INSERT INTO messages(event_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text, metadata,"
+            " occurred_ms, captured_ms) VALUES(?,'claude','claude:noticed',?,?,'message','host_observed',?,'{}',?,?)",
             (event, event, speaker, text, at, at))
         return event, at
 
@@ -366,14 +360,18 @@ def fill_noticed(course: Path, ids: dict):
     no, _ = turn(event, None, at, "question")
     db.execute("INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES(?,'reading-the-t-table','gap',?,?)",
                (no, "not sure the t table is the one with the degrees of freedom down the side", at))
-    log.commit()
     db.commit()
-    log.close()
     db.close()
 
 
 def fill_earlier(course: Path):
-    db = sqlite3.connect(course / ".magnesium" / "state.sqlite")
+    control = course / ".magnesium"
+    folder = re.search(r'workspace_id = "([^"]+)"', (control / "config.toml").read_text()).group(1)
+    db = sqlite3.connect(control / "state.sqlite")
+    db.executescript((APP.parent / "tests" / "fixtures" / "learner_model" / "schema-5.sql").read_text())
+    db.execute("INSERT INTO workspace_meta(singleton, workspace_id, storage_family, schema_version, created_at_ms) VALUES(1, ?, 'learner-model/v2', 5, ?)",
+               (folder, local_ms(41, 0)))
+    db.execute("INSERT INTO learning_sessions VALUES('s-earlier', 'Intro Statistics', 'active', '{}', 1, ?, ?)", (local_ms(41, 0), local_ms(37, 30)))
     rows = [
         (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure", 0),
         (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure", 0),
@@ -382,6 +380,14 @@ def fill_earlier(course: Path):
     ]
     for n, (ago, label, question, paper, paper_question, mark, sure, cold) in enumerate(rows, 1):
         at = local_ms(ago, 30)
+        db.execute(
+            "INSERT INTO learning_events(event_id, session_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text,"
+            " metadata_json, occurred_at_ms, captured_at_ms, processing)"
+            " VALUES(?,'s-earlier','claude','claude:earlier',?,'learner','message','host_observed','my answer','{}',?,?,'processed')",
+            (f"e-earlier-{n}", f"earlier-{n}", at, at))
+        db.execute(
+            "INSERT INTO observations(observation_id, session_id, kind, description, source_refs_json, created_at_ms)"
+            " VALUES(?,'s-earlier','learner_work','Answered.','[]',?)", (f"o-earlier-{n}", at))
         db.execute(
             "INSERT INTO attempts(attempt_id, observation_id, response_event_id, question, paper, paper_question, label, label_key,"
             " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?)",

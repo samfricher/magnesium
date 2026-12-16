@@ -302,7 +302,7 @@ fn a_disputed_mark_goes_back_to_the_tutor_alone_and_old_second_markings_stay_rea
         "claude",
         THREAD,
         "record",
-        json!({"action": "query", "sql": "SELECT verdict, reason FROM record.second_opinions"}),
+        json!({"action": "query", "sql": "SELECT verdict, reason FROM second_opinions"}),
     );
     assert_eq!(
         read["rows"][0],
@@ -422,7 +422,7 @@ fn a_record_from_before_checks_gains_their_tables_and_loses_nothing() {
         .unwrap();
     assert_eq!(
         (version.as_str(), turns, tasks, words, old),
-        ("9", 2, 2, 1, 1)
+        ("10", 2, 2, 1, 1)
     );
     let strict: Vec<(String, bool)> = db
         .prepare("SELECT name, strict FROM pragma_table_list WHERE name IN ('task_words', 'checks', 'answer_checks', 'second_opinions') ORDER BY name")
@@ -692,7 +692,62 @@ fn a_task_posed_before_tasks_named_their_checks_is_still_checked_against_its_own
             &e,
             "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'version'"
         ),
-        9
+        10
+    );
+}
+
+#[test]
+fn a_task_open_when_the_older_store_is_moved_in_is_still_checked_against_its_own() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    prompt(&e, "p1", "/magnesium:learn halving");
+    turn(
+        &e,
+        json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 6.", "key": "x = 3", "check_expr": "3"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    record(&e)
+        .execute_batch(
+            "DROP TABLE task_openings; UPDATE meta SET value = '8' WHERE key = 'version';",
+        )
+        .unwrap();
+    crate::support::old_store::message(&e, "old-1", "learner", "what does halving mean?");
+    crate::support::old_store::message(&e, "old-2", "tutor", "Dividing by two.");
+    prompt(&e, "p2", "x = 4");
+    assert!(!crate::support::old_store::path(&e).exists());
+    assert_eq!(crate::support::old_store::kept(&e).len(), 1);
+    assert_eq!(
+        count(
+            &e,
+            "SELECT count(*) FROM messages WHERE event_id IN ('e-old-1', 'e-old-2')"
+        ),
+        2
+    );
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "4")}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{marked}"
+    );
+    assert_eq!(
+        verdicts(&e),
+        [("4".to_owned(), "fail".to_owned(), Some("3".to_owned()))]
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'version'"
+        ),
+        10
     );
 }
 

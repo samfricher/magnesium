@@ -14,7 +14,7 @@ const MAX_RECENT_SESSIONS: usize = 3;
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
 const SKIPPED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 
-pub(crate) const WINDOW_FEATURES: u64 = 8;
+pub(crate) const WINDOW_FEATURES: u64 = 9;
 
 fn with_window_features(mut value: Value) -> Value {
     if let Some(object) = value.as_object_mut() {
@@ -58,7 +58,7 @@ fn digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
 
 fn read_digest(workspace: &Workspace, now_ms: i64) -> Result<Value, String> {
     let today = local_date(now_ms).ok_or("the clock is out of range")?;
-    if workspace.upgrade_needed()? {
+    if workspace.upgrade_needed() {
         return Ok(json!({
             "active": true,
             "upgrade_needed": true,
@@ -269,22 +269,6 @@ pub(crate) fn read_small(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
-pub(crate) fn plan_test_date(root: &Path, plan: &str) -> Option<NaiveDate> {
-    let text = read_small(&root.join("Study").join(plan).join("plan.md"))?;
-    let facts = Table::parse(section(&text, "Facts"));
-    facts
-        .rows
-        .iter()
-        .find(|row| {
-            facts
-                .cell(row, "Item")
-                .is_some_and(|c| c.eq_ignore_ascii_case("When"))
-        })
-        .and_then(|row| facts.cell(row, "Value"))
-        .filter(|value| !is_placeholder(value))
-        .and_then(first_date)
-}
-
 fn plan_digest(
     target: &str,
     plan: &str,
@@ -355,10 +339,6 @@ fn plan_digest(
     })
 }
 
-pub(crate) fn gap_log_file(target: &str) -> String {
-    format!("Study/{target}/gap-log.md")
-}
-
 fn plan_file(target: &str) -> String {
     format!("Study/{target}/plan.md")
 }
@@ -388,11 +368,6 @@ impl Unreadable {
             "reason": self.reason,
         })
     }
-}
-
-pub(crate) fn says_closed(status: &str) -> bool {
-    let status = status.replace(['*', '_'], "").trim().to_lowercase();
-    status == "closed" || status == "3 of 3"
 }
 
 pub(crate) struct Section<'a> {
@@ -425,46 +400,24 @@ pub(crate) fn section<'a>(text: &'a str, name: &str) -> Section<'a> {
     }
 }
 
-pub(crate) struct Row {
-    pub(crate) line: usize,
-    pub(crate) cells: Vec<String>,
-}
-
 pub(crate) struct Table {
     pub(crate) header: Vec<String>,
-    pub(crate) header_line: usize,
-    pub(crate) rows: Vec<Row>,
-    pub(crate) later_rows: Vec<usize>,
+    pub(crate) rows: Vec<Vec<String>>,
 }
 
 impl Table {
     pub(crate) fn parse(section: Section) -> Self {
-        let mut lines = section
+        let mut rows = section
             .text
             .lines()
-            .enumerate()
-            .map(|(index, line)| (section.first_line + index, line.trim()))
-            .skip_while(|(_, line)| !line.starts_with('|'));
-        let mut rows = lines
-            .by_ref()
-            .take_while(|(_, line)| line.starts_with('|'))
-            .map(|(line, text)| Row {
-                line,
-                cells: split_cells(text),
-            })
-            .filter(|row| !is_separator(&row.cells))
-            .collect::<Vec<_>>()
-            .into_iter();
-        let later_rows = lines
-            .filter(|(_, text)| text.starts_with('|') && !is_separator(&split_cells(text)))
-            .map(|(line, _)| line)
-            .collect();
-        let header = rows.next();
+            .map(str::trim)
+            .skip_while(|line| !line.starts_with('|'))
+            .take_while(|line| line.starts_with('|'))
+            .map(split_cells)
+            .filter(|cells| !is_separator(cells));
         Self {
-            header_line: header.as_ref().map_or(0, |row| row.line),
-            header: header.map(|row| row.cells).unwrap_or_default(),
+            header: rows.next().unwrap_or_default(),
             rows: rows.collect(),
-            later_rows,
         }
     }
 
@@ -474,8 +427,8 @@ impl Table {
             .position(|h| h.eq_ignore_ascii_case(name))
     }
 
-    pub(crate) fn cell<'a>(&self, row: &'a Row, name: &str) -> Option<&'a str> {
-        row.cells.get(self.column(name)?).map(String::as_str)
+    pub(crate) fn cell<'a>(&self, row: &'a [String], name: &str) -> Option<&'a str> {
+        row.get(self.column(name)?).map(String::as_str)
     }
 }
 
@@ -514,14 +467,6 @@ pub(crate) fn first_date(text: &str) -> Option<NaiveDate> {
     text.char_indices()
         .filter_map(|(i, _)| text.get(i..i + 10))
         .find_map(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-}
-
-pub(crate) fn names_target(goal: &str, target: &str, title: Option<&str>) -> bool {
-    let goal = goal.to_lowercase();
-    let spaced = target.replace(['-', '_'], " ").to_lowercase();
-    goal.contains(&target.to_lowercase())
-        || goal.contains(&spaced)
-        || title.is_some_and(|t| !t.is_empty() && goal.contains(&t.to_lowercase()))
 }
 
 #[cfg(test)]

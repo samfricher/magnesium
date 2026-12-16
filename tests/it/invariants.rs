@@ -1,55 +1,10 @@
 use crate::support::{TestEnvironment, v2};
-use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 
 const THREAD: &str = "invariants";
 
-fn open_state(environment: &TestEnvironment) -> Connection {
-    Connection::open(
-        environment
-            .workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-    )
-    .unwrap()
-}
-
-fn update(environment: &TestEnvironment, request: Value) -> Value {
-    let receipt = v2::tool(environment, "claude", THREAD, "learning_step", request);
-    assert_eq!(receipt["update_status"], "committed", "{receipt}");
-    receipt
-}
-
-fn seed_learner_state(environment: &TestEnvironment) {
-    let started = v2::start(environment, "claude", THREAD);
-    let session = started["references"]["session"].as_str().unwrap();
-    let captured = update(
-        environment,
-        json!({"schema":"learner-model/v2","action":"update","request_id":"capture",
-        "session":{"operation":"use","session_id":session,"expected_revision":1},
-        "reported_events":[{"external_event_key":"work","speaker":"learner","kind":"message",
-            "text":"In 2x² + 7x + 3, b = 7.","occurred_at_ms":1}]}),
-    );
-    let event = &captured["captured_event_ids"][0];
-    update(
-        environment,
-        json!({"schema":"learner-model/v2","action":"update","request_id":"lesson",
-        "session":{"operation":"use","session_id":session,"expected_revision":2},
-        "observations":[{"client_ref":"work","kind":"learner_work",
-            "description":"Identified b in one example.",
-            "events":[{"event_id":event,"role":"learner_response"}]}],
-        "memory_edits":[{"operation":"create","client_ref":"memory",
-            "record":{"title":"Coefficient roles","scope":"Algebra","summary":"Correct on one example.",
-                "state_text":"Transfer untested.","current_basis":[{"new_observation":"work"}]},
-            "reason":"Keep local evidence.","change_basis":[{"new_observation":"work"}]}],
-        "review_updates":[{"operation":"create","client_ref":"review","memory_id":"memory",
-            "purpose":"Name b in a new quadratic","reason":"Spaced retrieval.","due_at_ms":0}],
-        "event_dispositions":[{"event_id":event,"outcome":"processed"}]}),
-    );
-}
-
 fn state(environment: &TestEnvironment) -> Vec<String> {
-    let connection = open_state(environment);
+    let connection = v2::record(environment);
     let mut rows = connection.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE '%fts%' ORDER BY name").unwrap();
     let tables: Vec<String> = rows
         .query_map([], |row| row.get(0))
@@ -60,7 +15,7 @@ fn state(environment: &TestEnvironment) -> Vec<String> {
         .into_iter()
         .map(|table| {
             let mut statement = connection
-                .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY rowid"))
+                .prepare(&format!("SELECT * FROM \"{table}\""))
                 .unwrap();
             let width = statement.column_count();
             let values: Vec<String> = statement
@@ -79,23 +34,57 @@ fn state(environment: &TestEnvironment) -> Vec<String> {
 }
 
 #[test]
-fn diagnostics_and_reindex_do_not_change_canonical_learning_state() {
+fn reading_commands_and_the_record_tool_change_nothing_in_the_record() {
     let environment = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&environment);
-    seed_learner_state(&environment);
-    for table in [
-        "learning_events",
-        "observations",
-        "learner_memories",
-        "memory_changes",
-        "review_items",
-    ] {
+    v2::start(&environment, "claude", THREAD);
+    v2::tool(
+        &environment,
+        "claude",
+        THREAD,
+        "turn",
+        json!({"message": "answer", "answers": [{"items": [{"item": "coefficient", "mark": "right"}], "help": "none", "posed": "as_source"}]}),
+    );
+    for table in ["messages", "turns", "answers", "answer_items"] {
         assert!(v2::count(&environment, table) > 0, "{table} was not seeded");
     }
     let before = state(&environment);
-    for arguments in [vec!["info", "--json"], vec!["memory", "reindex"]] {
-        let output = environment.command().args(arguments).output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert_eq!(state(&environment), before);
+    for arguments in [
+        vec!["info", "--json"],
+        vec!["progress", "--json"],
+        vec!["digest"],
+        vec!["lesson", "--json"],
+    ] {
+        let output = environment.command().args(&arguments).output().unwrap();
+        assert!(output.status.success(), "{arguments:?}: {output:?}");
+        assert_eq!(state(&environment), before, "{arguments:?}");
     }
+    v2::tool(
+        &environment,
+        "claude",
+        THREAD,
+        "record",
+        json!({"action": "query", "sql": "SELECT text FROM messages"}),
+    );
+    for sql in [
+        "DELETE FROM messages",
+        "UPDATE messages SET text = 'x'",
+        "INSERT INTO threads(thread, opened_ms) VALUES('claude:y', 1)",
+    ] {
+        let refused = v2::tool_output(
+            &environment,
+            "claude",
+            THREAD,
+            "record",
+            json!({"action": "query", "sql": sql}),
+        );
+        let said: String = [&refused.stdout, &refused.stderr]
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .concat();
+        assert!(
+            !refused.status.success() || said.contains("error"),
+            "{sql}: {said}"
+        );
+    }
+    assert_eq!(state(&environment), before);
 }

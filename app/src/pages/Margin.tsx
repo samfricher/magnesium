@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useHangs } from "../hangs";
 
@@ -27,23 +27,6 @@ export function Part(props: { head?: ReactNode; sub?: ReactNode; group?: boolean
       </div>
       <div className="mg-body">{props.children}</div>
     </section>
-  );
-}
-
-export function Chevron({ open }: { open: boolean }) {
-  return (
-    <svg className={`mg-chev${open ? " open" : ""}`} width="10" height="6" viewBox="0 0 10 6" aria-hidden="true">
-      <path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-export function More({ open, more, less = "Show fewer", onToggle, drive }: { open: boolean; more: string; less?: string; onToggle: () => void; drive?: string }) {
-  return (
-    <button className="mg-act mg-more" data-drive={drive} aria-expanded={open} onClick={onToggle}>
-      {open ? less : more}
-      <Chevron open={open} />
-    </button>
   );
 }
 
@@ -102,34 +85,5 @@ export function Cue({ lead, said, last }: { lead: string; said: string | null; l
         </>
       )}
     </div>
-  );
-}
-
-export const isCode = (name: string) => /^[A-Z0-9][A-Z0-9 _./-]*$/.test(name) && /[A-Z]/.test(name);
-
-const RUN_CHARS = 168;
-
-export function RepairRun({ names }: { names: string[] }) {
-  const [open, setOpen] = useState(false);
-  let fit = 0;
-  for (let used = 0; fit < names.length && used + names[fit].length + 2 <= RUN_CHARS; fit++) used += names[fit].length + 2;
-  fit = Math.max(1, fit);
-  const shown = open ? names : names.slice(0, fit);
-  const more = names.length - shown.length;
-  return (
-    <p className="mg-run">
-      {shown.map((name, at) => (
-        <Fragment key={name}>
-          <span className={isCode(name) ? "mg-code" : "mg-run-name"}>{name}</span>
-          {at < shown.length - 1 ? ", " : ""}
-        </Fragment>
-      ))}
-      {fit < names.length && (
-        <>
-          {" "}
-          <More open={open} more={`and ${more} more`} onToggle={() => setOpen((was) => !was)} drive="show-repair" />
-        </>
-      )}
-    </p>
   );
 }

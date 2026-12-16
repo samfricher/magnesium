@@ -141,12 +141,12 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
     out
 }
 
-pub(crate) fn open_own_messages(log: &Connection, rows: &mut BTreeMap<String, Vec<Row>>) {
-    let Ok(mut statement) = log.prepare(
-        "SELECT event_id FROM learning_events
-          WHERE host_kind || ':' || host_thread_id = ?1 AND speaker = 'learner' AND kind = 'message'
-            AND coalesce(occurred_at_ms, captured_at_ms) = ?2
-          ORDER BY event_no DESC LIMIT 1",
+pub(crate) fn open_own_messages(conn: &Connection, rows: &mut BTreeMap<String, Vec<Row>>) {
+    let Ok(mut statement) = conn.prepare(
+        "SELECT event_id FROM messages
+          WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
+            AND coalesce(occurred_ms, captured_ms) = ?2
+          ORDER BY message_no DESC LIMIT 1",
     ) else {
         return;
     };

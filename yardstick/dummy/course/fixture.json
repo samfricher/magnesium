@@ -7,9 +7,7 @@
   },
   "folder": "folder",
   "target": "Study/test-1",
-  "attempts": "attempts.json",
   "asked": "asked.json",
-  "record": "record.json",
   "lesson_script": "lesson-script.json",
   "scenes": "scenes.json",
   "transcripts": [

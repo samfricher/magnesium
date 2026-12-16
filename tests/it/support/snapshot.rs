@@ -5,6 +5,21 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 
+pub const RECORD_TABLES: &[&str] = &[
+    "threads",
+    "messages",
+    "turns",
+    "tasks",
+    "answers",
+    "answer_items",
+    "exposures",
+    "standing",
+    "observations",
+    "earlier_answers",
+    "earlier_lessons",
+    "earlier_stores",
+];
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct DatabaseSnapshot {
     tables: BTreeMap<String, Option<TableSnapshot>>,

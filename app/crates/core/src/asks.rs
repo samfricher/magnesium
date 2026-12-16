@@ -176,8 +176,8 @@ fn magnesium_tool(tool: &str) -> Option<&'static str> {
         .iter()
         .find_map(|prefix| tool.strip_prefix(prefix))?;
     Some(match name {
-        "context" | "memory" => "Reading your record",
-        "learning_step" => "Saving your work",
+        "context" | "record" => "Reading your record",
+        "turn" => "Saving your work",
         "search_sources" => "Searching your material",
         "sources" => "Reading your material",
         _ => "",
@@ -566,7 +566,7 @@ mod tests {
             Some(r#"create_event {"title":"Exam"}"#)
         );
         let own = describe(
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             &json!({}),
             &json!({}),
             dir.path(),
@@ -580,7 +580,7 @@ mod tests {
             )
         );
         let other = describe(
-            "mcp__not_magnesium__learning_step",
+            "mcp__not_magnesium__turn",
             &json!({}),
             &json!({}),
             dir.path(),
@@ -589,10 +589,7 @@ mod tests {
             other.title,
             "The tutor asks to use a tool this window doesn’t know"
         );
-        assert_eq!(
-            other.exact.as_deref(),
-            Some("mcp__not_magnesium__learning_step")
-        );
+        assert_eq!(other.exact.as_deref(), Some("mcp__not_magnesium__turn"));
     }
 
     #[test]

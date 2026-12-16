@@ -20,7 +20,7 @@ use crate::adapter::{self, InvocationIdentity};
 use crate::request::{OperationCancellation, enter_request_cancellation};
 
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
-const _: () = assert!(MAX_FRAME_BYTES > crate::learner::limits::REQUEST_BYTES);
+const _: () = assert!(MAX_FRAME_BYTES > 4 * crate::message::TEXT_BYTES);
 const READ_CHUNK_BYTES: usize = 8 * 1024;
 
 const BLOCKING_WORKER_PERMITS: usize = 8;
@@ -176,7 +176,7 @@ type RequestCheckpoint = Arc<dyn Fn(&str, &'static str) + Send + Sync>;
 #[cfg(test)]
 struct TestRequestHooks {
     cwd: std::path::PathBuf,
-    host: Option<crate::learner::HostContext>,
+    host: Option<crate::message::HostContext>,
     checkpoint: RequestCheckpoint,
 }
 
@@ -314,7 +314,7 @@ fn dispatch_tool_call(
     cwd: &std::path::Path,
     name: &str,
     arguments: Option<rmcp::model::JsonObject>,
-    host: Option<crate::learner::HostContext>,
+    host: Option<crate::message::HostContext>,
 ) -> Result<serde_json::Value, (String, String)> {
     crate::adapter::dispatch_with_host(
         cwd,

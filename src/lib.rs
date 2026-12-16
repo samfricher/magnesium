@@ -12,14 +12,13 @@ mod export;
 mod hooks;
 mod ids;
 mod just_checks;
-pub(crate) mod learner;
 mod lesson;
+mod locks;
 mod mcp;
+mod message;
 mod pass_receipts;
-mod practice;
 mod problems;
 mod progress;
-mod readings;
 mod record;
 mod request;
 mod retrieval;
@@ -81,17 +80,6 @@ pub fn run() -> ExitCode {
                 .unwrap_or_default();
             retrieval::run_searchable(&paths, matches.get_flag("json"))
         }
-        Some(("core-rules", matches)) => {
-            let on = matches.get_one::<String>("state").map(String::as_str) == Some("on");
-            adapter::set_core_rules(on)
-        }
-        Some(("opener", matches)) => {
-            let mode = matches
-                .get_one::<String>("state")
-                .and_then(|state| workspace::OpenerMode::parse(state))
-                .expect("clap validates the opener state");
-            sittings::set_opener(mode)
-        }
         Some(("export", matches)) => {
             let destination = matches
                 .get_one::<PathBuf>("destination")
@@ -103,40 +91,6 @@ pub fn run() -> ExitCode {
             let include_source_copies = matches.get_flag("include-source-copies");
             let overwrite = matches.get_flag("overwrite");
             export::run(destination, format, include_source_copies, overwrite)
-        }
-        Some(("memory", matches)) => {
-            let result = (|| -> Result<serde_json::Value, String> {
-                let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                let workspace::WorkspaceResolution::Active(resolved) =
-                    workspace::resolve_initialized(&cwd).map_err(|e| e.to_string())?
-                else {
-                    return Err("Magnesium workspace is not initialized".into());
-                };
-                match matches.subcommand() {
-                    Some(("reindex", _)) => {
-                        let store = learner::LearnerStore::open(
-                            resolved.store_path(),
-                            resolved.workspace_id(),
-                        )
-                        .map_err(|e| e.to_string())?;
-                        learner::search::reindex(store.connection()).map_err(|e| e.to_string())?;
-                        Ok(
-                            serde_json::json!({"status":"reindexed","workspace_id":resolved.workspace_id()}),
-                        )
-                    }
-                    _ => Err("unknown memory operation".into()),
-                }
-            })();
-            match result {
-                Ok(value) => {
-                    println!("{value}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("magnesium: {error}");
-                    ExitCode::FAILURE
-                }
-            }
         }
         Some(("adapter", matches)) => match matches.subcommand() {
             Some(("call", call_matches)) => {
