@@ -225,16 +225,47 @@ fn a_wish_is_kept_as_the_whole_sentence_of_theirs_that_holds_the_words() {
     }
     let mut conn = store::in_memory().unwrap();
     let long = format!(
-        "Please skip proofs {}",
-        "and keep going on with this ".repeat(12)
+        "{}please don't skip proofs {}",
+        "so I was reading the chapter on bases and kept getting lost ".repeat(4),
+        "and also tell me when an exercise is from the list ".repeat(4)
     );
-    let refused = said(&mut conn, 1, json!({"words": "skip proofs"}), &long);
-    assert!(words(&conn).is_empty());
+    let sent = said(&mut conn, 1, json!({"words": "skip proofs"}), &long);
+    assert!(sent.warnings.is_empty(), "{:?}", sent.warnings);
+    let kept = &words(&conn)[0].1;
+    assert!(kept.len() <= standing::WORDS_BYTES, "{kept}");
     assert!(
-        refused.warnings[0].contains(&format!("longer than {}", standing::WORDS_BYTES)),
-        "{:?}",
-        refused.warnings
+        kept.starts_with('\u{2026}') && kept.ends_with('\u{2026}'),
+        "{kept}"
     );
+    assert!(kept.contains("please don't skip proofs and also"), "{kept}");
+    assert!(long.contains(kept.trim_matches('\u{2026}')), "{kept}");
+}
+
+#[test]
+fn a_wish_in_another_language_or_script_is_kept_as_the_sentence_that_holds_it() {
+    let _shared = Shared::new();
+    for (sent, message, kept) in [
+        (
+            "\u{8df3}\u{8fc7}\u{8bc1}\u{660e}",
+            "\u{8bf7}\u{4e0d}\u{8981}\u{8df3}\u{8fc7}\u{8bc1}\u{660e}\u{3002}\u{8c22}\u{8c22}",
+            "\u{8bf7}\u{4e0d}\u{8981}\u{8df3}\u{8fc7}\u{8bc1}\u{660e}\u{3002}",
+        ),
+        (
+            "ejemplos de c\u{f3}digo",
+            "\u{bf}Puedes explicarlo otra vez? No quiero m\u{e1}s ejemplos de c\u{f3}digo.",
+            "No quiero m\u{e1}s ejemplos de c\u{f3}digo.",
+        ),
+        (
+            "\u{0938}\u{092c}\u{0942}\u{0924}",
+            "\u{0939}\u{0930} \u{092c}\u{093e}\u{0930} \u{0938}\u{092c}\u{0942}\u{0924} \u{0926}\u{093f}\u{0916}\u{093e}\u{0913}\u{0964} \u{0927}\u{0928}\u{094d}\u{092f}\u{0935}\u{093e}\u{0926}",
+            "\u{0939}\u{0930} \u{092c}\u{093e}\u{0930} \u{0938}\u{092c}\u{0942}\u{0924} \u{0926}\u{093f}\u{0916}\u{093e}\u{0913}\u{0964}",
+        ),
+    ] {
+        let mut conn = store::in_memory().unwrap();
+        let sent = said(&mut conn, 1, json!({"words": sent}), message);
+        assert!(sent.warnings.is_empty(), "{message:?}: {:?}", sent.warnings);
+        assert_eq!(words(&conn)[0].1, kept, "from {message:?}");
+    }
 }
 
 #[test]

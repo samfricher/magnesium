@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::store::fail;
 
@@ -343,65 +344,96 @@ fn word_of(text: &str) -> Option<String> {
     (!word.is_empty()).then(|| word.to_lowercase().replace('\u{2019}', "'"))
 }
 
-fn ends_a_sentence(text: &str, at: usize, c: char) -> bool {
-    if c != '.' {
-        return "?!\n".contains(c);
-    }
-    let after = text[at + 1..].chars().next();
-    let before: String = text[..at]
-        .chars()
-        .rev()
-        .take_while(|c| c.is_alphanumeric() || *c == '.')
-        .collect();
-    after.is_none_or(char::is_whitespace)
-        && !(before.chars().count() == 1 && before.chars().all(char::is_alphabetic))
-        && !before.contains('.')
+struct Said<'a> {
+    words: Vec<(String, usize, std::ops::Range<usize>)>,
+    sentences: Vec<(usize, &'a str)>,
 }
 
-fn words_of(text: &str) -> (Vec<(String, usize)>, Vec<&str>) {
-    let mut words = Vec::new();
-    let mut sentences = Vec::new();
-    let (mut word_from, mut sentence_from) = (None, 0);
-    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        if c.is_alphanumeric() || c == '\'' || c == '\u{2019}' {
-            word_from.get_or_insert(at);
-            continue;
+fn words_of(text: &str) -> Said<'_> {
+    let mut said = Said {
+        words: Vec::new(),
+        sentences: Vec::new(),
+    };
+    for (from, sentence) in text.split_sentence_bound_indices() {
+        for (at, word) in sentence.unicode_word_indices() {
+            if let Some(found) = word_of(word) {
+                let at = from + at;
+                said.words
+                    .push((found, said.sentences.len(), at..at + word.len()));
+            }
         }
-        if let Some(from) = word_from.take()
-            && let Some(word) = word_of(&text[from..at])
-        {
-            words.push((word, sentences.len()));
-        }
-        if at < text.len() && ends_a_sentence(text, at, c) {
-            let to = if c == '\n' { at } else { at + c.len_utf8() };
-            sentences.push(&text[sentence_from..to]);
-            sentence_from = at + c.len_utf8();
-        }
+        said.sentences.push((from, sentence));
     }
-    sentences.push(&text[sentence_from..]);
-    (words, sentences)
+    said
 }
 
-fn sentences_holding(words: &str, message: &str) -> Option<String> {
-    let wanted: Vec<String> = words_of(words)
-        .0
-        .into_iter()
-        .map(|(word, _)| word)
+fn fits(words: &str) -> bool {
+    one_line(words).len() <= WORDS_BYTES
+}
+
+fn around(own: &str, said: &Said, run: std::ops::RangeInclusive<usize>) -> Option<String> {
+    let (first, last) = (said.words[*run.start()].1, said.words[*run.end()].1);
+    let within: Vec<usize> = (0..said.words.len())
+        .filter(|at| (first..=last).contains(&said.words[*at].1))
         .collect();
-    if wanted.is_empty() {
+    let (start, end) = (within[0], within[within.len() - 1]);
+    let text = |lo: usize, hi: usize| {
+        format!(
+            "{}{}{}",
+            if lo > start { "\u{2026}" } else { "" },
+            &own[said.words[lo].2.start..said.words[hi].2.end],
+            if hi < end { "\u{2026}" } else { "" }
+        )
+    };
+    let (mut lo, mut hi) = (*run.start(), *run.end());
+    if !fits(&text(lo, hi)) {
         return None;
     }
-    let (said, sentences) = words_of(super::turn::own_words(message));
-    let held: BTreeSet<usize> = said
-        .windows(wanted.len())
-        .filter(|run| run.iter().map(|(word, _)| word).eq(&wanted))
-        .flat_map(|run| run[0].1..=run[run.len() - 1].1)
+    loop {
+        let before = (lo > start && fits(&text(lo - 1, hi))).then(|| lo -= 1);
+        let after = (hi < end && fits(&text(lo, hi + 1))).then(|| hi += 1);
+        if before.is_none() && after.is_none() {
+            return Some(text(lo, hi));
+        }
+    }
+}
+
+fn sentences_holding(words: &str, message: &str) -> Result<String, String> {
+    let not_theirs = || "send the learner's own words, copied from this message".to_owned();
+    let wanted: Vec<String> = words_of(words)
+        .words
+        .into_iter()
+        .map(|(word, _, _)| word)
         .collect();
-    (!held.is_empty()).then(|| {
-        held.iter()
-            .map(|at| sentences[*at].trim())
-            .collect::<Vec<_>>()
-            .join(" ")
+    if wanted.is_empty() {
+        return Err(not_theirs());
+    }
+    let own = super::turn::own_words(message);
+    let said = words_of(own);
+    let runs: Vec<std::ops::RangeInclusive<usize>> = said
+        .words
+        .windows(wanted.len())
+        .enumerate()
+        .filter(|(_, run)| run.iter().map(|(word, _, _)| word).eq(&wanted))
+        .map(|(at, _)| at..=at + wanted.len() - 1)
+        .collect();
+    let Some(first) = runs.first() else {
+        return Err(not_theirs());
+    };
+    let held: BTreeSet<usize> = runs
+        .iter()
+        .flat_map(|run| said.words[*run.start()].1..=said.words[*run.end()].1)
+        .collect();
+    let whole = held
+        .iter()
+        .map(|at| said.sentences[*at].1.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if fits(&whole) {
+        return Ok(whole);
+    }
+    around(own, &said, first.clone()).ok_or_else(|| {
+        format!("the words sent are longer than {WORDS_BYTES} bytes; send the part of theirs that is the request")
     })
 }
 
@@ -418,14 +450,17 @@ pub(crate) fn from_turn(
     for wish in sent {
         let words = wish.words.as_deref().map(str::trim).unwrap_or_default();
         if !words.is_empty() {
-            let Some(words) = message.and_then(|message| sentences_holding(words, message)) else {
-                warnings.push("the standing request was not kept: send the learner's own words, copied from this message".to_owned());
-                continue;
+            let words = match message.map(|message| sentences_holding(words, message)) {
+                Some(Ok(words)) => words,
+                Some(Err(why)) => {
+                    warnings.push(format!("the standing request was not kept: {why}"));
+                    continue;
+                }
+                None => {
+                    warnings.push("the standing request was not kept: send the learner's own words, copied from this message".to_owned());
+                    continue;
+                }
             };
-            if one_line(&words).len() > WORDS_BYTES {
-                warnings.push(format!("the standing request was not kept: the sentence of theirs that holds it is longer than {WORDS_BYTES} bytes; ask them for it in a shorter one"));
-                continue;
-            }
             match add(tx, Some(turn_no), &words, wish.every_course, now_ms) {
                 Ok(kept) => told.push(format!(
                     "kept for {}, until they remove it: {}",
