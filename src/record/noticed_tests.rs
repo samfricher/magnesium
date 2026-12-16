@@ -840,24 +840,46 @@ fn a_step_is_read_in_the_answer_it_names_and_barred_by_that_answers_help() {
 }
 
 #[test]
-fn an_answer_named_by_a_step_is_one_of_the_calls_answers() {
-    let sent = |answers: Value, named: &str| {
-        let request: TurnRequest =
-            serde_json::from_value(json!({"message": "answer", "answers": answers,
-            "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": named}]}))
-            .unwrap();
-        turn::checked(&request).err()
-    };
-    let one =
-        json!([{"items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"}]);
-    assert_eq!(sent(one, "the answer"), None);
+fn a_step_naming_no_answer_of_the_call_is_kept_as_discussion_and_the_tutor_is_told() {
     let several = json!([
-        {"ref": "q1", "items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"},
-        {"ref": "q2", "items": [{"item": "b", "mark": "right"}], "help": "none", "posed": "as_source"}]);
-    assert_eq!(sent(several.clone(), " q2 "), None);
-    let refused = sent(several, "q3").unwrap();
-    assert!(refused.contains("q1, q2"), "{refused}");
-    assert!(sent(json!([]), "q1").is_some());
+        {"ref": "q1", "items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"},
+        {"ref": "q2", "items": [{"item": "b", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]);
+    for (answers, named, told) in [
+        (several.clone(), "q3", Some("q1, q2")),
+        (json!([]), "q1", Some("no answers")),
+        (several, " q2 ", None),
+    ] {
+        let mut conn = store::in_memory().unwrap();
+        say(&mut conn, 1, set("s", "d1"), noon());
+        say(&mut conn, 2, wrong("s"), noon() + MINUTE);
+        let message = if answers == json!([]) {
+            "talk"
+        } else {
+            "answer"
+        };
+        let sent = say(
+            &mut conn,
+            3,
+            json!({"message": message, "answers": answers,
+                   "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": named}]}),
+            noon() + DAY,
+        );
+        let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+        assert_eq!(rows["s"][0].in_an_answer, told.is_none(), "{named}");
+        match told {
+            Some(listed) => assert!(
+                sent.warnings.iter().any(|w| w.contains(listed)),
+                "{:?}",
+                sent.warnings
+            ),
+            None => assert!(sent.warnings.is_empty(), "{:?}", sent.warnings),
+        }
+    }
+    let one = json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"}],
+        "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": "the answer"}]});
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, one, noon());
+    assert!(noticed::rows(&conn, &Moves::load(&conn), i64::MAX)["s"][0].in_an_answer);
 }
 
 #[test]

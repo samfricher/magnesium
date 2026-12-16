@@ -1250,27 +1250,6 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
                 noticed.item
             ));
         }
-        if let Some(named) = noticed.named_answer()
-            && request.answers.len() != 1
-            && !request
-                .answers
-                .iter()
-                .any(|a| question_of(a) == Some(named))
-        {
-            let refs: Vec<&str> = request.answers.iter().filter_map(question_of).collect();
-            return Err(if request.answers.is_empty() {
-                format!(
-                    "turn: noticed on {} is in_answer {named}, but this call has no answers; leave in_answer out for something said beside an answer",
-                    noticed.item
-                )
-            } else {
-                format!(
-                    "turn: noticed on {} is in_answer {named}, which is none of this call's answers: {}",
-                    noticed.item,
-                    refs.join(", ")
-                )
-            });
-        }
     }
     if request
         .reply
@@ -1746,6 +1725,31 @@ pub(crate) fn write(
         .collect();
     if !said.own_ids {
         super::noticed::mark_mapped(&tx, turn_no)?;
+    }
+    for one in &noticed {
+        let Some(named) = one.named_answer() else {
+            continue;
+        };
+        if stored_as.len() == 1
+            || stored_as
+                .iter()
+                .any(|(question, _)| question.as_deref() == Some(named))
+        {
+            continue;
+        }
+        let refs: Vec<&str> = stored_as.iter().filter_map(|(q, _)| q.as_deref()).collect();
+        warnings.push(if stored_as.is_empty() {
+            format!(
+                "noticed on {} named in_answer {named}, but this call has no answers; it is kept as said beside an answer",
+                one.item
+            )
+        } else {
+            format!(
+                "noticed on {} named in_answer {named}, none of this call's answers ({}); it is kept as said beside them",
+                one.item,
+                refs.join(", ")
+            )
+        });
     }
     let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed, &stored_as)?;
     let (mut standing, ended) = super::standing::from_turn(
