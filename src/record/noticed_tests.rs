@@ -18,15 +18,16 @@ fn asked(item: &str, saw: &str) -> Value {
 
 fn larger(carrier: &str, step: &str, saw: &str, help: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": carrier, "mark": "right"}], "help": help, "source": "closed", "posed": "as_source"}],
-           "noticed": [{"item": step, "saw": saw, "words": "the step inside it"}]})
+           "noticed": [{"item": step, "saw": saw, "words": "the step inside it", "in_answer": carrier}]})
 }
 
 fn inside(step: &str, answers: &[(&str, &str, Value)]) -> Value {
+    let named = answers.last().map(|(item, _, _)| *item);
     let answers: Vec<Value> = answers
         .iter()
         .map(|(item, help, source)| json!({"ref": item, "items": [{"item": item, "mark": "right"}], "help": help, "source": source, "posed": "as_source"}))
         .collect();
-    json!({"message": "answer", "answers": answers, "noticed": [{"item": step, "saw": "used", "words": "the step inside it"}]})
+    json!({"message": "answer", "answers": answers, "noticed": [{"item": step, "saw": "used", "words": "the step inside it", "in_answer": named}]})
 }
 
 fn same_when_rebuilt(conn: &Connection) {
@@ -789,43 +790,118 @@ fn a_renamed_item_keeps_what_was_noticed_under_its_old_name() {
 }
 
 #[test]
-fn a_step_in_a_message_of_several_answers_is_read_in_the_one_that_was_unaided() {
-    for (first, second) in [
-        (
+fn a_remark_beside_an_answer_is_discussion_and_earns_no_pass_day() {
+    for named in [false, true] {
+        let mut conn = store::in_memory().unwrap();
+        say(&mut conn, 1, set("chain", "d1"), noon());
+        say(&mut conn, 2, wrong("chain"), noon() + MINUTE);
+        say(&mut conn, 3, set("a", "d2"), noon() + 2 * MINUTE);
+        let mut sent = json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed"}],
+            "noticed": [{"item": "chain", "saw": "used", "words": "so the chain rule just means multiply by the inner derivative?"}]});
+        if named {
+            sent["noticed"][0]["in_answer"] = json!("A");
+        }
+        say(&mut conn, 4, sent, noon() + DAY);
+        let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+        let row = &rows["chain"][0];
+        assert_eq!(row.saw, noticed::Saw::Used);
+        assert_eq!(row.in_an_answer, named);
+        let passes = state::states(&conn, i64::MAX)["chain"].passes.len();
+        assert_eq!(passes, usize::from(named), "named in the answer: {named}");
+        same_when_rebuilt(&conn);
+    }
+}
+
+#[test]
+fn a_step_is_read_in_the_answer_it_names_and_barred_by_that_answers_help() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("step", "d1"), noon());
+    say(&mut conn, 2, wrong("step"), noon() + MINUTE);
+    let mut sent = inside(
+        "step",
+        &[
             ("p1", "hint", json!("closed")),
             ("p2", "none", json!("closed")),
-        ),
-        (
-            ("p1", "none", json!("closed")),
-            ("p2", "hint", json!("closed")),
-        ),
-        (
-            ("p1", "none", json!("open")),
-            ("p2", "none", json!("closed")),
-        ),
-        (("p1", "hint", json!(null)), ("p2", "none", json!(null))),
-    ] {
-        let mut conn = store::in_memory().unwrap();
-        let clean = if first.1 == "none" && first.2 != json!("open") {
-            "p1"
-        } else {
-            "p2"
-        };
-        say(
-            &mut conn,
-            1,
-            inside("step", &[first.clone(), second.clone()]),
-            noon(),
-        );
-        let tied: String = conn
-            .query_row(
-                "SELECT i.item FROM observations o JOIN answer_items i ON i.answer_no = o.answer_no",
-                [],
-                |r| r.get(0),
-            )
+        ],
+    );
+    sent["noticed"][0]["in_answer"] = json!("p1");
+    say(&mut conn, 3, sent, noon() + DAY);
+    let tied: String = conn
+        .query_row(
+            "SELECT i.item FROM observations o JOIN answer_items i ON i.answer_no = o.answer_no",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tied, "p1");
+    let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+    assert_eq!(rows["step"][0].barred.as_deref(), Some("helped"));
+    assert!(state::states(&conn, i64::MAX)["step"].passes.is_empty());
+}
+
+#[test]
+fn an_answer_named_by_a_step_is_one_of_the_calls_answers() {
+    let sent = |answers: Value, named: &str| {
+        let request: TurnRequest =
+            serde_json::from_value(json!({"message": "answer", "answers": answers,
+            "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": named}]}))
             .unwrap();
-        assert_eq!(tied, clean, "{first:?} then {second:?}");
-    }
+        turn::checked(&request).err()
+    };
+    let one =
+        json!([{"items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"}]);
+    assert_eq!(sent(one, "the answer"), None);
+    let several = json!([
+        {"ref": "q1", "items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"},
+        {"ref": "q2", "items": [{"item": "b", "mark": "right"}], "help": "none", "posed": "as_source"}]);
+    assert_eq!(sent(several.clone(), " q2 "), None);
+    let refused = sent(several, "q3").unwrap();
+    assert!(refused.contains("q1, q2"), "{refused}");
+    assert!(sent(json!([]), "q1").is_some());
+}
+
+#[test]
+fn striking_one_answer_of_a_paper_takes_exactly_the_lines_seen_in_it() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("s1", "d1"), noon());
+    say(&mut conn, 2, set("s2", "d2"), noon() + MINUTE);
+    let answers: Vec<Value> = ["q1", "q2", "q3"]
+        .iter()
+        .map(|q| json!({"ref": q, "items": [{"item": format!("{q}-item"), "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}))
+        .collect();
+    let sent = say(
+        &mut conn,
+        3,
+        json!({"message": "answer", "answers": answers, "noticed": [
+            {"item": "s1", "saw": "used", "words": "used s1", "in_answer": "q1"},
+            {"item": "s2", "saw": "gap", "words": "slipped on s2", "in_answer": "q2"}]}),
+        noon() + DAY,
+    );
+    let answer_no = |id: &str| -> i64 {
+        conn.query_row(
+            "SELECT answer_no FROM answers WHERE answer_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let numbers: Vec<i64> = sent.answers.iter().map(|a| answer_no(&a.id)).collect();
+    let on = |n: usize| noticed::items_on(&conn, numbers[n]).unwrap();
+    assert_eq!(
+        (on(0), on(1), on(2)),
+        (vec!["s1".to_owned()], vec!["s2".to_owned()], vec![])
+    );
+    assert_eq!(state::states(&conn, i64::MAX)["s1"].passes.len(), 1);
+    conn.execute(
+        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES(?1, 1, ?2)",
+        [numbers[0], noon() + DAY + MINUTE],
+    )
+    .unwrap();
+    let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+    assert!(!rows.contains_key("s1"), "{rows:?}");
+    assert!(rows["s2"][0].in_an_answer);
+    let states = state::states(&conn, i64::MAX);
+    assert!(states.get("s1").is_none_or(|s1| s1.passes.is_empty()));
 }
 
 #[test]
@@ -1124,7 +1200,7 @@ fn a_step_met_for_the_first_time_counts_on_a_course_map_and_waits_a_day_without_
             (
                 2,
                 json!({"message": "answer", "answers": [{"items": [{"item": "big", "mark": "right"}], "help": "none", "source": "closed"}],
-                       "noticed": [{"item": "step", "saw": "used", "words": "the step"}]}),
+                       "noticed": [{"item": "step", "saw": "used", "words": "the step", "in_answer": "d1"}]}),
                 noon() + 5 * MINUTE,
             ),
         ] {
@@ -1226,7 +1302,14 @@ proptest::proptest! {
                         .map(|(q, (item, mark))| json!({"ref": format!("q{q}"), "items": [{"item": name(*item), "mark": mark}],
                             "help": if q == 0 { help } else { "none" }, "source": source, "posed": "as_source"}))
                         .collect();
-                    let sent = say(&mut conn, n, json!({"message": "answer", "answers": answers, "noticed": lines(&noticed)}), at);
+                    let mut seen = lines(&noticed);
+                    for (place, line) in seen.iter_mut().enumerate() {
+                        let named = place % (answers.len() + 1);
+                        if named < answers.len() {
+                            line["in_answer"] = json!(format!("q{named}"));
+                        }
+                    }
+                    let sent = say(&mut conn, n, json!({"message": "answer", "answers": answers, "noticed": seen}), at);
                     last = Some((sent.answers[0].id.clone(), name(marks[0].0)));
                 }
                 Did::Talked(item, saw) => {

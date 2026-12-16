@@ -376,7 +376,7 @@ impl StateMachineTest for Record {
                 let committed = written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "answer", "answers": [answer], "noticed": step.iter().map(|(step, saw)| json!({"item": ITEMS[*step], "saw": saw, "words": "in the answer"})).collect::<Vec<_>>()}),
+                    &json!({"message": "answer", "answers": [answer], "noticed": step.iter().map(|(step, saw)| json!({"item": ITEMS[*step], "saw": saw, "words": "in the answer", "in_answer": "it"})).collect::<Vec<_>>()}),
                     false,
                     at,
                 );

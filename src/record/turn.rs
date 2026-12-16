@@ -159,7 +159,7 @@ pub(crate) struct TurnRequest {
     pub(crate) plan: Option<PlanBrief>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
-        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or, in an answer, a step on another item done right or slipped. Nothing for a bare ok."
+        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or a step on another item done right or slipped. Nothing for a bare ok."
     )]
     pub(crate) noticed: Vec<Noticed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -201,6 +201,20 @@ pub(crate) struct Noticed {
     pub(crate) saw: Saw,
     #[schemars(description = "One line, in their words where you can.")]
     pub(crate) words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Ref of the answer the step was done in (any word if one answer); omit for talk."
+    )]
+    pub(crate) in_answer: Option<String>,
+}
+
+impl Noticed {
+    pub(crate) fn named_answer(&self) -> Option<&str> {
+        self.in_answer
+            .as_deref()
+            .map(str::trim)
+            .filter(|named| !named.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -1236,6 +1250,27 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
                 noticed.item
             ));
         }
+        if let Some(named) = noticed.named_answer()
+            && request.answers.len() != 1
+            && !request
+                .answers
+                .iter()
+                .any(|a| question_of(a) == Some(named))
+        {
+            let refs: Vec<&str> = request.answers.iter().filter_map(question_of).collect();
+            return Err(if request.answers.is_empty() {
+                format!(
+                    "turn: noticed on {} is in_answer {named}, but this call has no answers; leave in_answer out for something said beside an answer",
+                    noticed.item
+                )
+            } else {
+                format!(
+                    "turn: noticed on {} is in_answer {named}, which is none of this call's answers: {}",
+                    noticed.item,
+                    refs.join(", ")
+                )
+            });
+        }
     }
     if request
         .reply
@@ -1574,6 +1609,7 @@ pub(crate) fn write(
     };
     let mut warnings = Vec::new();
     let mut answered = Vec::new();
+    let mut stored_as = Vec::new();
     let open = open_task(&tx, thread, turn_no)?;
     let mut answered_open = false;
     let single = request.answers.len() == 1;
@@ -1626,6 +1662,7 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
         let answer_no = tx.last_insert_rowid();
+        stored_as.push((question_of(answer).map(str::to_owned), answer_no));
         let mut marks = Vec::new();
         for item in &answer.items {
             let posing = Posing {
@@ -1710,7 +1747,7 @@ pub(crate) fn write(
     if !said.own_ids {
         super::noticed::mark_mapped(&tx, turn_no)?;
     }
-    let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed)?;
+    let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed, &stored_as)?;
     let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,

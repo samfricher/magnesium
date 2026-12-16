@@ -96,7 +96,7 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 coalesce(a.at_ms < t.at_ms, 0)
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
-          WHERE o.at_ms <= ?1
+          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL)
           ORDER BY o.turn_no, o.observation_no"
     )) else {
         return out;
@@ -315,17 +315,18 @@ pub(crate) fn write(
     turn_no: i64,
     at_ms: i64,
     found: &[super::turn::Noticed],
+    answers: &[(Option<String>, i64)],
 ) -> Result<BTreeSet<String>, String> {
-    let answer: Option<i64> = tx
-        .query_row(
-            "SELECT answer_no FROM answers WHERE turn_no = ?1
-              ORDER BY (help = 'none' AND coalesce(guess, 0) = 0 AND posed IS NOT 'step_supplied') DESC,
-                       (source IS 'closed') DESC, answer_no LIMIT 1",
-            [turn_no],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(fail)?;
+    let answer_of = |one: &super::turn::Noticed| {
+        let named = one.named_answer()?;
+        match answers {
+            [(_, only)] => Some(*only),
+            several => several
+                .iter()
+                .find(|(question, _)| question.as_deref() == Some(named))
+                .map(|(_, answer)| *answer),
+        }
+    };
     let mut written = BTreeSet::new();
     for wanted in ["gap", "used"] {
         for one in found {
@@ -349,7 +350,7 @@ pub(crate) fn write(
                 .execute(
                     "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)
                      VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![turn_no, answer, item, kind, one.words.trim(), at_ms],
+                    params![turn_no, answer_of(one), item, kind, one.words.trim(), at_ms],
                 )
                 .map_err(fail)?;
             if added > 0 {
