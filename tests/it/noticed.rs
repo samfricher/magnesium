@@ -383,3 +383,135 @@ fn turn_after(e: &TestEnvironment, id: &str) {
     );
     stop(e, id, "Try this one.");
 }
+
+#[test]
+fn a_remark_on_an_idea_not_on_the_map_never_holds_back_the_rest_of_the_turn() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "add_files", "files": [{"path": "lesson.md"}]}),
+    );
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "idea", "title": "Counting pairs", "ref": "pairs"},
+                         {"kind": "idea", "title": "Geometric distribution", "ref": "geometric"},
+                         {"kind": "idea", "title": "Binomial distribution", "ref": "binomial"},
+                         {"kind": "idea", "title": "Poisson limit", "ref": "poisson"},
+                         {"kind": "idea", "title": "Old idea", "ref": "old"}],
+               "scope": [{"ref": "outline.pairs", "state": "in"},
+                         {"ref": "outline.geometric", "state": "in"},
+                         {"ref": "outline.binomial", "state": "in"},
+                         {"ref": "outline.poisson", "state": "in"},
+                         {"ref": "outline.old", "state": "in"}]}),
+    );
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "remove_items": ["outline.old"]}),
+    );
+    let answer = json!([{"ref": "q1", "items": [{"item": "outline.pairs", "mark": "right"}],
+                         "help": "none", "confidence": "sure", "source": "closed", "posed": "as_source"}]);
+    let observed = |item: &str| -> i64 {
+        record(&e)
+            .query_row(
+                "SELECT count(*) FROM observations WHERE item = ?1",
+                [item],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let marked = || -> i64 {
+        record(&e)
+            .query_row(
+                "SELECT count(*) FROM answer_items WHERE item = 'outline.pairs' AND mark = 'right'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let unplaced = [
+        ("geometric-vs-binomial", "not on the course map"),
+        ("   ", "not an item id"),
+        ("outline.old", "removed from the course map"),
+    ];
+    for (at, (item, told)) in unplaced.iter().enumerate() {
+        let id = format!("p{at}");
+        let opening = if at == 0 { "/magnesium:learn " } else { "" };
+        prompt(
+            &e,
+            &id,
+            &format!("{opening}six pairs; and isn't geometric the same as binomial?"),
+        );
+        let before = marked();
+        let result = turn(
+            &e,
+            json!({"message": "answer", "answers": answer,
+                   "noticed": [{"item": item, "saw": "gap", "words": "geometric taken for binomial"},
+                               {"item": "outline.binomial", "saw": "used", "words": "counted the pairs as trials", "in_answer": "q1"}]}),
+        );
+        stop(&e, &id, "Right; they differ.");
+        assert_eq!(marked(), before + 1, "{item:?}: {result}");
+        let warnings = result["warnings"].to_string();
+        assert!(
+            warnings.contains(item.trim()) && warnings.contains(told),
+            "{item:?}: {warnings}"
+        );
+        assert!(
+            warnings.contains("send it again with the next turn on a map item"),
+            "{warnings}"
+        );
+        assert!(!warnings.contains("course_map write"), "{warnings}");
+        assert_eq!(observed(item), 0, "{item:?}");
+    }
+    prompt(&e, "p5", "so geometric and binomial are the same thing?");
+    let near = turn(
+        &e,
+        json!({"message": "talk",
+               "noticed": [{"item": "geometric-vs-binomial", "saw": "gap", "words": "mixes them up"}]}),
+    )["warnings"]
+        .to_string();
+    stop(&e, "p5", "No.");
+    assert!(
+        near.contains("outline.geometric") && near.contains("outline.binomial"),
+        "{near}"
+    );
+    assert!(!near.contains("outline.pairs"), "{near}");
+    let lines: Vec<(String, bool)> = record(&e)
+        .prepare("SELECT item, answer_no IS NOT NULL FROM observations ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|(item, in_answer)| item == "outline.binomial" && *in_answer),
+        "{lines:?}"
+    );
+
+    prompt(&e, "p9", "here it is");
+    let refused = v2::tool_output(
+        &e,
+        "claude",
+        THREAD,
+        "turn",
+        json!({"message": "answer",
+               "answers": [{"items": [{"item": "made-up", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]}),
+    );
+    let said = String::from_utf8_lossy(&refused.stdout).into_owned()
+        + &String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("not on the course map: made-up"), "{said}");
+}
