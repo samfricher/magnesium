@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+unset PROPTEST_CASES
 APP=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$APP/.." && pwd)
 BASE=origin/main
@@ -58,7 +59,7 @@ run() {
 [ -n "$WINDOW" ] || echo "prove: no file under app/ differs, so the window's checks are left out"
 [ -z "$WINDOW" ] || [ -n "$WINDOW_RUST" ] || echo "prove: no Rust under app/ differs, so of the window's Rust checks only the core's unit tests run"
 
-run words python3 ci/check.py --fast python docs || true
+run words python3 ci/check.py python docs || true
 if [ -n "$WINDOW" ]; then
   cd "$APP"
   if run pages sh scripts/check.sh --pages; then
@@ -91,7 +92,7 @@ if [ -n "$WINDOW" ]; then
   fi
   cd "$ROOT"
 fi
-[ -z "$RUNTIME" ] || run runtime python3 ci/check.py --fast core || true
+[ -z "$RUNTIME" ] || run runtime python3 ci/check.py core || true
 
 FAILED=""
 PASSED=""
