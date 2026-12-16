@@ -33,7 +33,12 @@ seed_cow() {
 }
 
 git -C "$ROOT" worktree add -b "$BRANCH" "$DEST" "$BASE"
-seed_cow app/node_modules
+if [ -f "$DEST/app/package-lock.json" ]; then
+  (cd "$DEST/app" && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund >&2) || {
+    rm -rf "$DEST/app/node_modules"
+    echo "worktree-new: npm ci failed, so the new worktree starts without app/node_modules" >&2
+  }
+fi
 seed_cow target
 seed_cow app/target
 git -C "$DEST" ls-files -z | (cd "$DEST" && xargs -0 touch -ch)
