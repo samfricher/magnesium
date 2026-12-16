@@ -341,7 +341,7 @@ export function keyName(combo: string): string {
   return `${order.filter((mod) => parsed.mods.has(mod)).map((mod) => marks[mod]).join("")}${key}`;
 }
 
-export type Memory = { task: string; on: boolean; seen: boolean };
+export type Memory = { task: string; on: boolean; seen: boolean; opened?: boolean };
 
 export type Place = {
   line: Draft;

@@ -11,7 +11,14 @@ registerHooks({
     }
   },
 });
-const { asShown, emptySession, fromMemory, linksOpenBeside, reduce, saidByTheWindow, sentWords, sourceOf, taskLeftAt, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
+const stored = new Map();
+globalThis.window = {
+  localStorage: { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  addEventListener: () => {},
+};
+const { asShown, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, reduce, saidByTheWindow, sentWords, sourceOf, taskLeftAt, turnMemory, turnOf, writtenBefore } = await import("../src/lesson.ts");
 const { rebuild } = await import("../src/rebuild.ts");
 const { fixedKeys } = await import("../src/fixedKeys.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
@@ -78,7 +85,7 @@ assert.equal(fromMemory(check, null), true, "a check is from memory until the le
 assert.equal(fromMemory(practice, null), false);
 assert.equal(sourceOf(null, null), null);
 assert.equal(sourceOf(check, null), "closed");
-assert.equal(sourceOf(practice, null), null, "the window did not see what was open beside a practice task");
+assert.equal(sourceOf(practice, null), "open", "From memory off is open book, on any task");
 const off = turnMemory(check, null, false);
 assert.equal(fromMemory(check, off), false);
 assert.equal(sourceOf(check, off), "open", "turned off, the answer is practice with the source open");
@@ -89,6 +96,38 @@ const claimed = turnMemory(practice, null, true);
 assert.equal(sourceOf(practice, claimed), "closed", "a practice task can be answered from memory too");
 assert.equal(sourceOf(practice, turnMemory(practice, claimed, false)), "open");
 assert.equal(fromMemory({ text: "another check", check: true }, off), true, "what was chosen for one task does not reach the next");
+
+const read = lookedAt(practice, null);
+assert.equal(sourceOf(practice, read), "peeked", "a source the window opened is looked at");
+assert.equal(sourceOf(practice, turnMemory(practice, read, true)), "peeked", "read the material, switch From memory on, answer: still looked at, never closed");
+assert.equal(lookedAt(practice, read), read, "looking again changes nothing");
+const peekedOnCheck = lookedAt(check, turnMemory(check, null, false));
+assert.equal(sourceOf(check, turnMemory(check, peekedOnCheck, true)), "peeked");
+assert.equal(sourceOf(check, peekedOnCheck), "peeked", "what the window saw stands over the switch");
+assert.equal(keptThrough(peekedOnCheck, null), peekedOnCheck, "the mark closes the task and what was seen is kept");
+assert.equal(sourceOf(check, keptThrough(peekedOnCheck, null)), "peeked", "Not an answer opens the same task again, and the second answer is still looked at");
+assert.equal(keptThrough(peekedOnCheck, "a check"), peekedOnCheck, "and so is the same task set again");
+assert.equal(keptThrough(peekedOnCheck, "the next task"), null, "a new task starts clean");
+{
+  const { flushPlaces, keepPlace, placeKey, placeOf } = await import("../src/prefs.ts");
+  const key = placeKey("/a", "s", "t");
+  keepPlace(key, { memory: lookedAt(check, null) });
+  flushPlaces();
+  const again = await import("../src/prefs.ts?reloaded");
+  const kept = again.placeOf(key).memory;
+  assert.equal(sourceOf(check, turnMemory(check, kept, true)), "peeked", "a reload between opening the source and answering forgets nothing");
+  assert.notEqual(placeOf, again.placeOf);
+}
+{
+  const { onLooked, tellLooked } = await import("../src/docs.ts");
+  const told = [];
+  const stop = onLooked("/a", () => told.push("/a"));
+  tellLooked("/a");
+  tellLooked("/b");
+  stop();
+  tellLooked("/a");
+  assert.deepEqual(told, ["/a"], "notes read anywhere in a space reach that space's open lessons and no other");
+}
 assert.equal(cleanPrefs({}).answer, "card");
 assert.equal(cleanPrefs({ answer: "line" }).answer, "line");
 assert.equal(cleanPrefs({ answer: "both" }).answer, "card");

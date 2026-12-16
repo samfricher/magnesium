@@ -484,14 +484,25 @@ export function fromMemory(task: OpenNow, kept: Memory | null): boolean {
 
 export function turnMemory(task: NonNullable<OpenNow>, kept: Memory | null, on: boolean): Memory {
   const was = keptFor(task, kept);
-  return { task: task.text, on, seen: was?.seen === true || !on };
+  return { task: task.text, on, seen: was?.seen === true || !on, ...(was?.opened ? { opened: true } : {}) };
+}
+
+export function lookedAt(task: NonNullable<OpenNow>, kept: Memory | null): Memory {
+  const was = keptFor(task, kept);
+  if (was?.opened) return was;
+  return { task: task.text, on: fromMemory(task, kept), seen: was?.seen === true, opened: true };
+}
+
+export function keptThrough(kept: Memory | null, task: string | null): Memory | null {
+  return kept === null || task === null || kept.task === task ? kept : null;
 }
 
 export function sourceOf(task: OpenNow, kept: Memory | null): SourceState | null {
   if (task === null) return null;
   const own = keptFor(task, kept);
-  if (own === null) return task.check === true ? "closed" : null;
-  return own.on ? (own.seen ? "peeked" : "closed") : "open";
+  if (own?.opened) return "peeked";
+  if (!fromMemory(task, kept)) return "open";
+  return own?.seen ? "peeked" : "closed";
 }
 
 export function linksOpenBeside(state: Pick<SessionState, "task" | "taskUntold">, memory: boolean): boolean {

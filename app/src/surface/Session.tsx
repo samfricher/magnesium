@@ -4,9 +4,9 @@ import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { sentMaths } from "../maths";
 import { asksForHelp, HELP } from "../help";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
-import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
+import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
 import { sentHomeDraft } from "../homeDraft";
@@ -24,7 +24,7 @@ import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
 import type { Cited, DocHandle } from "./DocView";
-import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, type Docs } from "../docs";
+import { docsOf, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
@@ -1690,17 +1690,34 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const paperList = (home?.papers ?? []).map((paper) => paper.path).join("\0");
   const paperPaths = useMemo(() => new Set(paperList === "" ? [] : paperList.split("\0")), [paperList]);
   const isPaper = useCallback((path: string) => paperPaths.has(path) || /(^|\/)papers?\//i.test(path), [paperPaths]);
+  const memoryNow = useRef(memoryKept);
   const keepMemory = (next: Memory | null) => {
+    memoryNow.current = next;
     setMemoryKept(next);
     keepPlace(now.current.place, { memory: next });
+    flushPlaces();
   };
   useEffect(() => {
-    if (phase === "lesson" && !ownBusy && !settling && memoryKept !== null && memoryKept.task !== taskText_) keepMemory(null);
+    if (phase === "lesson" && !ownBusy && !settling && keptThrough(memoryKept, taskText_) !== memoryKept) keepMemory(null);
   }, [phase, ownBusy, settling, memoryKept, taskText_]);
+  const looked = useRef(() => {});
+  looked.current = () => {
+    const open = now.current.task;
+    if (!open) return;
+    const kept = memoryNow.current;
+    const next = lookedAt(open, kept);
+    if (next !== kept) keepMemory(next);
+  };
+  useEffect(() => onLooked(folder, () => looked.current()), [folder]);
   const memoryOn = fromMemory(task, memoryKept);
-  const memory = task === null ? null : { on: memoryOn, practice: task.check === true && !memoryOn, turn: (on: boolean) => keepMemory(turnMemory(task, memoryKept, on)) };
+  const memory = task === null ? null : { on: memoryOn, practice: task.check === true && !memoryOn, turn: (on: boolean) => keepMemory(turnMemory(task, memoryNow.current, on)) };
   const linksBeside = linksOpenBeside(session, memoryOn);
-  const checkHoldsDoc = memoryOn && phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
+  const docBeside = phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
+  const checkHoldsDoc = memoryOn && docBeside;
+  const looking = docBeside && !memoryOn && props.panel && props.active;
+  useEffect(() => {
+    if (looking) tellLooked(folder);
+  }, [looking, taskText_, folder]);
   const checkHolds = useRef(checkHoldsDoc);
   checkHolds.current = checkHoldsDoc;
   const checkCovers = checkHoldsDoc && props.panel;
