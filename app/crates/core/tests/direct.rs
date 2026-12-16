@@ -1781,6 +1781,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     manager.send_new_lesson("brackets").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let chosen = Signals {
+        picture: Some("Power of a z-test: now at n = 40".into()),
         confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         dispute: None,
@@ -1814,7 +1815,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     let told = bench.logged("message");
     assert!(
         told.last().unwrap()["learner"].as_str().unwrap().ends_with(
-            "(Study window)\nConfidence: unsure\nSource: peeked\nExpression: x**2 + 2*x + 1"
+            "(Study window)\nConfidence: unsure\nSource: peeked\nExpression: x**2 + 2*x + 1\nPicture: Power of a z-test: now at n = 40"
         ),
         "the tutor is told what the learner chose: {told:#?}"
     );

@@ -227,6 +227,16 @@ From a terminal, `magnesium searchable PATH...` says the same for the files you 
 
 When the tutor cites a passage, the reply shows a link such as "Week 4 slides, p. 12". It opens that page in a panel beside the lesson, also while the reply's task is open. Only beside a check does the link read as plain text, until you answer the check or Peek; a past paper opens at any time. Nothing leaves your Mac. The panel stays until you close it, and a check covers the document in it. The window opens PDFs, notes, code, web pages and images from the study folder; a web page is shown as the text it is written in, so nothing in it runs or loads. It never opens an answer key: a file with a word such as key, solutions, answers, rubric or mark scheme in its name, or one in a folder called keys, solutions or answers. A name such as "key concepts" or "public-key cryptography" is not taken for one. When a citation names a file that is not there, the window says so and opens no other file of the same name.
 
+## Move a picture in a lesson
+
+In the study window, the tutor can put a picture in its reply that you change yourself: a curve with a slider, a construction or a program you step through. Ask for one ("show me that as a picture I can move"), or the tutor uses one when an idea is easier to see moving than to read.
+
+It asks a question first, about what moving it will show. Type your guess and choose Now try it, or Skip. The sliders and steps open after that. Your guess is never marked. With your next message the tutor is told what you guessed and where you left the picture, so "why does it flatten here?" makes sense to it.
+
+Reset puts the picture back to the start. Open beside shows the same picture in the panel next to the lesson, so it stays in view while you answer; moving one moves the other.
+
+The tutor writes a picture as a short script. The script runs on its own in a sealed frame: it cannot reach the internet, your files, your record or the rest of the window. It only says what to draw, and the window draws it. If a script fails or runs too long, the picture says so and the lesson goes on.
+
 ## Choose the model a lesson runs on
 
 In the study window, a session's line is the same before a lesson and in it. It ends in two words, Stuck and More. Stuck offers Hint, Help me and I don't know, once the lesson has begun. More offers Attach a photo or PDF, Symbols and Model, and, once you have written or attached an answer, Send without a mark (⌥↩). The Model row names the model the session runs on, or starts on. Press More and then Model, or choose Model and Effort… in the Session menu (⌘⇧J), to see the models Claude Code offers on your account, each with Claude Code's own line about it. Current models come first; older ones are behind "Older models". Under the chosen model you can set its effort: Usual leaves it to Claude Code, and the other levels are the ones that model reports.

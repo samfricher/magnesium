@@ -33,6 +33,7 @@ mod pacing;
 mod reveal;
 mod share;
 mod still;
+mod visual;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -582,12 +583,18 @@ fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
 fn main() {
     harness::mark_start();
     still::start_reading();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(
             first::SCHEME,
             |_context, _request, responder| first::hold(responder),
         )
+        .register_uri_scheme_protocol(visual::SCHEME, |_context, request| visual::serve(&request));
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        let _ = webview.reload();
+    });
+    builder
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");
@@ -670,6 +677,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            visual::visual_memory,
             first::first_frame,
             engine,
             set_engine,

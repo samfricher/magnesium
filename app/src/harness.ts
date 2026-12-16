@@ -157,6 +157,19 @@ function find(target: string, driveOnly = false): HTMLElement | null {
   return null;
 }
 
+const seenAs = new WeakMap<Element, number>();
+let seen = 0;
+const named = (element: Element): number => {
+  if (!seenAs.has(element)) seenAs.set(element, (seen += 1));
+  return seenAs.get(element)!;
+};
+const pictures = () => Array.from(document.querySelectorAll<HTMLElement>('.session.in-front [data-role="visual"]'));
+
+function wanted(op: Op): HTMLElement | null {
+  if (typeof op.picture === "number") return pictures()[op.picture]?.querySelector<HTMLElement>(`[data-drive="${CSS.escape(String(op.target))}"]`) ?? null;
+  return find(String(op.target ?? ""), op.by === "drive");
+}
+
 function focusName(): string | null {
   const held = document.activeElement as HTMLElement | null;
   return held && held !== document.body ? (held.dataset.drive ?? held.dataset.role ?? held.className) : null;
@@ -392,7 +405,7 @@ let stepsBegun = 0;
 let marksSeen = 0;
 
 type Entry =
-  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals }
+  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals; refused?: true }
   | { at: string; kind: "reply"; text: string; ok: boolean; interrupted: boolean; error: string | null }
   | { at: string; kind: "marked"; mark: unknown }
   | { at: string; kind: "plan_changed"; what: string[] }
@@ -400,6 +413,7 @@ type Entry =
   | { at: string; kind: "closing"; lines: string[] }
   | { at: string; kind: "step"; n: number; of: number; name: string };
 const transcript: Entry[] = [];
+let refusing = 0;
 let replyBlocks: string[] = [];
 let replyStreaming = "";
 
@@ -452,8 +466,10 @@ async function listen(): Promise<void> {
   const sendNewLesson = c.sendNewLesson.bind(c);
   const sendShown = c.sendShown.bind(c);
   c.send = (text: string, intent?: Intent, signals?: Signals) => {
-    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}) });
-    return send(text, intent, signals);
+    const refused = refusing > 0;
+    if (refused) refusing -= 1;
+    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}), ...(refused ? { refused } : {}) });
+    return refused ? Promise.reject(new Error("The message could not be sent.")) : send(text, intent, signals);
   };
   c.sendNewLesson = (goal: string) => {
     transcript.push({ at: new Date().toISOString(), kind: "new_lesson", text: goal, intent: null, from: new Error().stack?.split("\n").slice(1, 9).join(" | ") });
@@ -751,7 +767,7 @@ async function run(op: Op): Promise<Result> {
       };
     }
     case "click": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
       if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };
       if (!op.timed) {
         click(element);
@@ -784,14 +800,25 @@ async function run(op: Op): Promise<Result> {
       };
     }
     case "focus": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
       if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };
       const target = editable(element) ?? focusable(element);
       target.focus();
       return { ok: document.activeElement === target, focused: describe(document.activeElement) };
     }
     case "slide": {
-      const element = find(String(op.target ?? ""), op.by === "drive");
+      const element = wanted(op);
+      if (element?.getAttribute("role") === "slider") {
+        const now = () => Number(element.getAttribute("aria-valuenow"));
+        const wanted = Number(op.value);
+        element.focus();
+        for (let n = 0, was = NaN; n < 2000 && Math.abs(now() - wanted) > 1e-9 && now() !== was; n++) {
+          was = now();
+          press(was < wanted ? "ArrowRight" : "ArrowLeft", {});
+          await sleep(0);
+        }
+        return { ok: Math.abs(now() - wanted) < 1e-9, value: now() };
+      }
       if (!(element instanceof HTMLInputElement) || element.type !== "range") return { ok: false, error: `no slider is named ${JSON.stringify(op.target)}` };
       setValue(element, String(op.value ?? ""));
       return { ok: true, value: Number(element.value) };
@@ -810,6 +837,9 @@ async function run(op: Op): Promise<Result> {
     }
     case "transcript":
       return { ok: true, transcript };
+    case "refuse_sends":
+      refusing = Number(op.count ?? 1);
+      return { ok: true };
     case "wait":
       await sleep(Number(op.ms ?? 0));
       return { ok: true };
@@ -828,6 +858,60 @@ async function run(op: Op): Promise<Result> {
         return { top: Math.round(box.top), bottom: Math.round(box.bottom), left: Math.round(box.left), right: Math.round(box.right), scrolls: el.scrollHeight > el.clientHeight + 1, text: (el.textContent ?? "").trim().slice(0, 60) };
       });
       return { ok: true, boxes, view: { width: window.innerWidth, height: window.innerHeight } };
+    }
+    case "fit": {
+      const cards = pictures().filter((each) => !each.classList.contains("tall") && !each.classList.contains("waiting") && each.checkVisibility());
+      return {
+        ok: true,
+        cards: cards.map((card) => {
+          const box = card.getBoundingClientRect();
+          const title = card.querySelector<HTMLElement>(".vis-title");
+          const rows = Array.from(card.querySelectorAll<HTMLElement>(".vis-top, .vis-steps, .vis-controls, .vis-predict"));
+          return {
+            picture: pictures().indexOf(card),
+            title: collapse(title?.textContent ?? ""),
+            width: Math.round(card.clientWidth),
+            words: collapse(title?.textContent ?? "").split(" ").filter(Boolean).length,
+            lines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0,
+            tracks: Array.from(card.querySelectorAll<HTMLElement>(".vis-slider")).map((slider) => ({ in: slider.closest(".vis-steps") ? "steps" : "controls", width: Math.round(slider.getBoundingClientRect().width) })),
+            spills: card.scrollWidth > card.clientWidth + 1 || rows.some((row) => [row, ...Array.from(row.querySelectorAll<HTMLElement>("*"))].some((each) => each.getBoundingClientRect().right > box.right + 0.5)),
+          };
+        }),
+      };
+    }
+    case "visuals": {
+      const shown = pictures().map((each) => {
+        const box = each.getBoundingClientRect();
+        return {
+          title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
+          made: named(each),
+          covered: ["vis-title", "vis-controls", "vis-predict"].filter((name) => {
+            const box = each.querySelector(`.${name}`)?.getBoundingClientRect();
+            return box && document.elementFromPoint(box.left + 4, box.top + 4)?.closest(".vis-body") !== null && document.elementFromPoint(box.left + 4, box.top + 4) !== null;
+          }),
+          typed: each.querySelector<HTMLInputElement>(".vis-field")?.value ?? null,
+          beside: each.classList.contains("tall"),
+          waiting: each.classList.contains("waiting"),
+          hidden: !each.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+          failed: each.dataset.failed ?? null,
+          step: collapse(each.querySelector(".vis-count")?.textContent ?? ""),
+          asked: each.querySelector(".vis-predict") !== null,
+          said: collapse(each.querySelector(".vis-said")?.textContent ?? "") || null,
+          top: Math.round(box.top),
+          height: Math.round(box.height),
+          wider: each.scrollWidth > each.clientWidth + 1,
+          text: collapse(each.querySelector<HTMLElement>(".vis-body")?.innerText ?? ""),
+          words: collapse(each.innerText).slice(0, 300),
+        };
+      });
+      const strays: string[] = [];
+      for (let x = 5; x < window.innerWidth; x += 45)
+        for (let y = 5; y < window.innerHeight; y += 45) {
+          const at = document.elementFromPoint(x, y);
+          const box = at?.closest('[data-role="visual"]')?.getBoundingClientRect();
+          if (box && (x < box.left - 1 || x > box.right + 1 || y < box.top - 1 || y > box.bottom + 1)) strays.push(`${x},${y} ${describe(at)}`);
+        }
+      return { ok: true, visuals: shown, strays, broke: (window as unknown as { __broke?: unknown }).__broke ?? null, frames: document.querySelectorAll("iframe").length, running: (await import("./visual/engine")).workers(), memory: await (await core()).visualMemory(), channel: typeof (window as unknown as { webkit?: { messageHandlers?: { ipc?: unknown } } }).webkit?.messageHandlers?.ipc };
     }
     case "maths": {
       const line = Array.from(document.querySelectorAll<HTMLElement>(".line.lesson")).find(visible) ?? null;
@@ -889,6 +973,7 @@ async function run(op: Op): Promise<Result> {
       const ms = Number(op.ms ?? 5000);
       const by = Number(op.scroll_by ?? 0);
       const every = Number(op.type_every ?? 0);
+      let nudge = Number(op.nudge ?? 0);
       const surface = document.querySelector<HTMLElement>(".session.in-front .surface");
       const line = composer();
       const started = performance.now();
@@ -898,6 +983,36 @@ async function run(op: Op): Promise<Result> {
       let direction = 1;
       const gaps: number[] = [];
       const work: number[] = [];
+      const shifts: { by: number; at: number; changed: string[] }[] = [];
+      type Painted = { block: HTMLElement; top: number; heights: Map<Element, number> };
+      let painted: Painted | null = null;
+      const standing = (): Painted | null => {
+        const box = surface!.getBoundingClientRect();
+        const block = Array.from(surface!.querySelectorAll<HTMLElement>(".prose > p")).find((each) => each.getBoundingClientRect().top > box.top + 80);
+        return block ? { block, top: block.getBoundingClientRect().top, heights: new Map(Array.from(surface!.querySelectorAll("[data-role='visual'], .diagram, .foot"), (each) => [each, each.getBoundingClientRect().height])) } : null;
+      };
+      let went = 0;
+      const beforePaint = new ResizeObserver(() => {
+        if (!surface || by <= 0) return;
+        if (painted?.block.isConnected) {
+          const off = painted.block.getBoundingClientRect().top - (painted.top - went);
+          if (Math.abs(off) > 1)
+            shifts.push({
+              by: Math.round(off * 10) / 10,
+              at: Math.round(surface.scrollTop),
+              changed: Array.from(painted.heights).flatMap(([each, tall]) => {
+                const next = each.getBoundingClientRect().height;
+                return Math.abs(next - tall) > 1 ? [`${describe(each)} ${Math.round(tall)} to ${Math.round(next)}`] : [];
+              }),
+            });
+        }
+        went = 0;
+        painted = standing();
+      });
+      const stirred = document.createElement("div");
+      stirred.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none";
+      document.body.append(stirred);
+      beforePaint.observe(stirred);
       await new Promise<void>((done) => {
         const tick = (now: number) => {
           gaps.push(now - last);
@@ -906,7 +1021,14 @@ async function run(op: Op): Promise<Result> {
           if (surface && by > 0) {
             if (surface.scrollTop + surface.clientHeight >= surface.scrollHeight - 2) direction = -1;
             if (surface.scrollTop <= 0) direction = 1;
+            const before = surface.scrollTop;
             surface.scrollTop += by * direction;
+            went += surface.scrollTop - before;
+            if (nudge !== 0 && now - started > ms / 2) {
+              surface.scrollTop += nudge;
+              nudge = 0;
+            }
+            stirred.style.width = stirred.style.width === "1px" ? "2px" : "1px";
           }
           if (line && every > 0 && now >= nextType) {
             insert(line, "a");
@@ -918,6 +1040,8 @@ async function run(op: Op): Promise<Result> {
         };
         requestAnimationFrame(tick);
       });
+      beforePaint.disconnect();
+      stirred.remove();
       const sorted = [...gaps].sort((a, b) => a - b);
       return {
         ok: true,
@@ -927,6 +1051,7 @@ async function run(op: Op): Promise<Result> {
         over50: gaps.filter((gap) => gap > 50).length,
         over100: gaps.filter((gap) => gap > 100).length,
         typed,
+        shifts,
         gaps: gaps.map((gap) => Math.round(gap * 10) / 10),
         work: work.map((ms) => Math.round(ms * 10) / 10),
         startedAt: Math.round(started),
@@ -1265,6 +1390,11 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "scroll": {
+      if (typeof op.picture === "number") {
+        pictures()[op.picture]?.scrollIntoView({ block: "center" });
+        await nextPaint();
+        return { ok: pictures()[op.picture] !== undefined };
+      }
       if (op.target !== undefined) {
         const element = find(String(op.target), op.by === "drive");
         if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };

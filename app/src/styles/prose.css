@@ -69,6 +69,14 @@
 .prose .formula-display { display: block; margin: 0.7em 0 0.9em; overflow-x: auto; overflow-y: hidden; padding: 0.1em 0; }
 .prose .formula-display math { margin-block: 0; }
 .formula math > mrow { padding: 0; }
+.formula .spaced-rel { margin-inline: 0.2778em; }
+.formula .spaced-bin { margin-inline: 0.2222em; }
+.formula :is(msub, msup, msubsup, munder, mover, munderover, mfrac, mroot) > :is(.spaced-rel, .spaced-bin),
+.formula :is(.spaced-rel, .spaced-bin):only-child { margin-inline: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):first-child,
+.formula math > mrow:first-child > :is(.spaced-rel, .spaced-bin):first-child { margin-inline-start: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):last-child,
+.formula math > mrow:last-child > :is(.spaced-rel, .spaced-bin):last-child { margin-inline-end: 0; }
 math .wbk-acc { transform: none; margin-bottom: -0.431em; }
 math .wbk-sml-acc { transform: translate(0.07em, 0); margin-bottom: -0.431em; }
 math .wbk-med-acc { transform: translate(0.14em, 0); margin-bottom: -0.431em; }
@@ -114,7 +122,7 @@ math .tml-tag { padding-left: 2em; }
   margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
   padding: 0.25em 0 0.25em var(--hang);
 }
-:root:not([data-whole]) .now[data-measured] > article.turn:not(.open):not(.last):not([data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait)) { content-visibility: auto; }
+:root:not([data-whole]) .now[data-measured] > article.turn:not(.open):not(.last):not([data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child,
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child,
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child > :last-child {
@@ -142,3 +150,7 @@ math .tml-tag { padding-left: 2em; }
 .prose .fmt-case-title { margin: 0 0 0.3rem; font: 600 0.824rem/1.45 var(--app); color: var(--text); }
 .prose .fmt-case > :last-child { margin-bottom: 0; }
 .prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }
+.prose .visual { margin: 1.1rem 0 1.2rem; }
+.doc-prose .visual::before { content: "An interactive picture. It is drawn in a lesson."; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
+.prose .visual[data-partial] { display: grid; place-items: center; min-height: 12rem; padding: 0 1.5rem; border: 1px solid var(--edge); border-radius: 8px; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); text-align: center; }
+.prose .visual.cut { display: block; min-height: 0; padding: 0; border: 0; text-align: left; }

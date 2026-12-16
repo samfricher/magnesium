@@ -61,6 +61,7 @@ export type Signals = {
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;
   expr?: string | null;
+  picture?: string | null;
 };
 
 export type Turn = {
@@ -289,6 +290,7 @@ export interface Core {
   showWindow(): Promise<void>;
   firstFrame(): Promise<void>;
   closeWindow(): Promise<void>;
+  visualMemory(): Promise<number | null>;
   turns(): Promise<Turn[]>;
   lessons(folder: string): Promise<LessonInfo[]>;
   lessonPage(folder: string, session: string, before: number | null, limit: number): Promise<LessonPage>;
