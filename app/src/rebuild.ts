@@ -1,4 +1,5 @@
-import { isHelp, opening, type LessonTurn, type Said } from "./lesson";
+import { asksForHelp } from "./help";
+import { opening, writtenBefore, type LessonTurn, type Said } from "./lesson";
 import { marksOfTurns } from "./marks";
 import { changesOf } from "./prefs";
 import type { Mark, Turn as SavedTurn } from "./types";
@@ -7,7 +8,7 @@ import type { PlanDiff } from "./words";
 export type PageStart = { open: string | null; beforeMs: number | null };
 
 export function rebuild(saved: SavedTurn[], marks: Mark[] | null, session: string | null, start: PageStart = { open: null, beforeMs: null }): LessonTurn[] {
-  const saids = saved.map((turn): Said | undefined => (turn.signals?.answer ? "answer" : undefined) ?? (opening(turn.learner) ? "opening" : isHelp(turn.learner) ? "help" : undefined));
+  const saids = saved.map((turn): Said | undefined => (turn.signals?.answer ? "answer" : undefined) ?? (opening(turn.learner) ? "opening" : asksForHelp(writtenBefore(turn.learner).text) ? "help" : undefined));
   const owned = marksOfTurns(saved, marks ?? [], (at) => saids[at] === "answer" || saids[at] === "help" || saids[at] === undefined, start.beforeMs);
   const changeOf = session ? changesOf(session) : null;
   const out: LessonTurn[] = [];

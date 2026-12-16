@@ -1,3 +1,4 @@
+import { asksForHelp } from "./help";
 import type { Memory } from "./prefs";
 import type { Answer, AgentEvent, Mark, NoticeKind, Question, Signals, StepBegun, Struck, Turn } from "./types";
 import type { PlanDiff } from "./words";
@@ -417,8 +418,6 @@ export function saidByTheWindow(text: string): boolean {
   return opening(text) !== null || HANDED_IN.test(text.trim());
 }
 
-export const HELP = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
-
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
 }
@@ -448,16 +447,6 @@ export function writtenBefore(text: string): { text: string; signals: Signals } 
 
 export function asShown(turn: { learner: string; signals?: Signals | null }): { text: string; signals: Signals } {
   return turn.signals ? { text: turn.learner, signals: turn.signals } : writtenBefore(turn.learner);
-}
-
-export function isHint(text: string): boolean {
-  return text.trim() === HELP.hint;
-}
-
-const ASKS_FOR_HELP = new Set(["can i have a hint", "a hint", "hint", "hint please", "i don't know", "i dont know", "don't know", "dont know", "idk", "i'm lost", "im lost", "i am lost"]);
-
-export function isHelp(text: string): boolean {
-  return ASKS_FOR_HELP.has(writtenBefore(text).text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\s.,!?\u2026]+/g, " ").trim());
 }
 
 export function pickedWords(answers: Answer[]): string {
@@ -519,7 +508,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.files.length > 0) parts.push(attachedWords(line.files, onTask && line.quote === null));
   const text = parts.filter((part) => part !== "").join("\n\n");
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
-  if (isHelp(text)) return { text, signals: {} };
+  if (asksForHelp(text)) return { text, signals: {} };
   const signals: Signals = {};
   if (line.role === "answer") signals.answer = true;
   if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];

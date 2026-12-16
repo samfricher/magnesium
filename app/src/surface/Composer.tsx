@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 import { CONFIDENCE, holdsWords, NO_DRAFT, onTheLine, saysSomething, type Confidence, type Draft } from "../draft";
-import { HELP, bareLine as bare, sentWords, type Role, type SourceState } from "../lesson";
+import { HELP } from "../help";
+import { bareLine as bare, sentWords, type Role, type SourceState } from "../lesson";
 import type { Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";

@@ -92,9 +92,17 @@ assert.equal(unanswered({ ok: true, interrupted: false }, false), false);
 
 const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, ...more });
 for (const role of ["answer", "line"])
-  for (const text of ["I don't know", "I don’t know.", "idk", "Hint", "can I have a hint?", "I’m lost"])
+  for (const text of ["I don't know", "I don’t know.", "idk", "Hint", "can I have a hint?", "I’m lost", "no idea", "No idea!", "skip", "?", "??", "I'm stuck", "I’M STUCK.", "i am stuck"])
     assert.deepEqual(sentWords(line({ role, text })), { text, signals: {} }, `${role}: ${text} asks for help, however it is typed, and is not called an answer`);
 assert.equal(sentWords(line({ text: "I don't know the mean but x = 2" })).signals.answer, true);
+for (const text of ["x = 2", "2", "is it 2?", "/help", "skip to b: x = 2", "...", "stuck at x = 2"]) assert.equal(sentWords(line({ text })).signals.answer, true, `${text} is an answer`);
+{
+  const { HELP, asksForHelp } = await import("../src/help.ts");
+  const { rebuild } = await import("../src/rebuild.ts");
+  for (const words of Object.values(HELP)) assert.equal(asksForHelp(words), true, `${words}, sent from Stuck, asks for help`);
+  const saved = (learner) => ({ session: "s", ms: 1, learner, tutor: "ok", interrupted: false });
+  assert.deepEqual(["no idea", "skip", "?", "I'm stuck"].map((words) => rebuild([saved(words)], null, "s")[0].said), ["help", "help", "help", "help"], "a lesson shown again reads help words as the window sent them");
+}
 assert.equal(sentWords(line({ text: "I don't know", files: ["work.png"] })).signals.answer, true, "with working beside it there is something to mark");
 
 const { keepPlace, movePlace, placeKey, placeOf } = await import("../src/prefs.ts");

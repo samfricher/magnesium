@@ -3,7 +3,8 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { sentMaths } from "../maths";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, isHelp, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { asksForHelp, HELP } from "../help";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
@@ -721,7 +722,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       return;
     }
     setRaised(false);
-    void sayRef.current(text, isHelp(text) ? "help" : role === "answer" ? "answer" : undefined, now.current.task?.text, undefined, signals, sent ?? undefined);
+    void sayRef.current(text, asksForHelp(text) ? "help" : role === "answer" ? "answer" : undefined, now.current.task?.text, undefined, signals, sent ?? undefined);
   }, [setRaised]);
   const sendsFromRef = useRef(sendsFrom);
   sendsFromRef.current = sendsFrom;
@@ -961,7 +962,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       const { phase } = now.current;
       if (command === "hint" || command === "lost" || command === "unknown") {
         if (phase !== "lesson") return false;
-        if (!isBusyNow(now.current.session)) askHelp(command === "hint" ? "Can I have a hint?" : command === "lost" ? "I'm lost" : "I don't know");
+        if (!isBusyNow(now.current.session)) askHelp(HELP[command]);
         return true;
       }
       if (command === "attach" || command === "photo") {
