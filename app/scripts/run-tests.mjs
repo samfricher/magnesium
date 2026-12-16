@@ -1,8 +1,18 @@
 import { spawn } from "node:child_process";
+import { readdirSync } from "node:fs";
 import { cpus } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const files = process.argv.slice(2);
-if (files.length === 0) process.exit(0);
+const here = dirname(fileURLToPath(import.meta.url));
+const named = process.argv.slice(2);
+const files = named.length > 0
+  ? named
+  : readdirSync(here).filter((name) => /^test-.*\.mjs$/.test(name)).sort().map((name) => relative(process.cwd(), join(here, name)));
+if (files.length === 0) {
+  console.error(`run-tests: no test-*.mjs in ${here}`);
+  process.exit(1);
+}
 
 const workers = Math.max(2, Math.min(files.length, cpus().length));
 let cursor = 0;
