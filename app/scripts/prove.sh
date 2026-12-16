@@ -33,7 +33,7 @@ if [ -n "$RUNTIME" ] || has '^app/(crates/|src-tauri/|Cargo\.)'; then WINDOW_RUS
 
 if [ -n "$LIST" ]; then
   echo words
-  [ -z "$WINDOW" ] || printf 'pages\nbuild\nwindow\n'
+  if [ -n "$WINDOW" ] && [ -n "$WEBKIT" ]; then printf 'pages\nwebkit\n'; elif [ -n "$WINDOW" ]; then printf 'pages\nbuild\nwindow\n'; fi
   if [ -n "$WINDOW_RUST" ]; then echo rust; elif [ -n "$WINDOW" ]; then echo unit; fi
   [ -z "$RUNTIME" ] || echo runtime
   exit 0
@@ -73,7 +73,7 @@ if [ -n "$WINDOW" ]; then
     cd "$APP"
     if run pages sh scripts/check.sh --pages; then
       if [ -n "$WEBKIT" ]; then
-        run window node scripts/webkit-check.mjs --smoke || true
+        run webkit node scripts/webkit-check.mjs --smoke || true
       else
         s=$(date +%s); code=0
         RT_FLAG="--debug-runtime"
@@ -111,7 +111,7 @@ wait "$P_WORDS" || true
 
 FAILED=""
 PASSED=""
-for part in words pages build window unit rust runtime; do
+for part in words pages webkit build window unit rust runtime; do
   [ -f "$LOGS/$part.code" ] || continue
   read -r code took < "$LOGS/$part.code"
   if [ "$code" = 0 ]; then
@@ -128,8 +128,10 @@ for part in $FAILED; do
   tail -40 "$LOGS/$part.log"
 done
 echo
+NOTE=""
+[ -z "$WEBKIT" ] || NOTE="; the real window did not run"
 if [ -n "$FAILED" ]; then
-  echo "prove: failed:$FAILED, after $(( $(date +%s) - STARTED ))s"
+  echo "prove: failed:$FAILED, after $(( $(date +%s) - STARTED ))s$NOTE"
   exit 1
 fi
-echo "prove: passed:$PASSED, in $(( $(date +%s) - STARTED ))s"
+echo "prove: passed:$PASSED, in $(( $(date +%s) - STARTED ))s$NOTE"
