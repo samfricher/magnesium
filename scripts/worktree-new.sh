@@ -11,15 +11,22 @@ if [ -e "$DEST" ]; then
   exit 1
 fi
 
+copy_cow() {
+  if ! said=$(cp -cR "$1" "$2" 2>&1); then
+    rm -rf "$2"
+    echo "worktree-new: $1 was not copied, so the new worktree starts without it: $(printf '%s\n' "$said" | sed -n 1p)" >&2
+  fi
+}
+
 seed_cow() {
   rel=$1
   if [ -d "$ROOT/$rel" ]; then
-    cp -cR "$ROOT/$rel" "$DEST/$rel" 2>/dev/null || true
+    copy_cow "$ROOT/$rel" "$DEST/$rel"
     return
   fi
   for candidate in "$ROOT"/.worktrees/*/"$rel"; do
     if [ -d "$candidate" ] && [ "$candidate" != "$DEST/$rel" ]; then
-      cp -cR "$candidate" "$DEST/$rel" 2>/dev/null || true
+      copy_cow "$candidate" "$DEST/$rel"
       return
     fi
   done
@@ -29,4 +36,5 @@ git -C "$ROOT" worktree add -b "$BRANCH" "$DEST" "$BASE"
 seed_cow app/node_modules
 seed_cow target
 seed_cow app/target
+git -C "$DEST" ls-files -z | (cd "$DEST" && xargs -0 touch -ch)
 echo "$DEST"
