@@ -16,6 +16,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+[ -n "${MAGNESIUM_HEADLESS_HOST:-}" ] || unset MAGNESIUM_TEST_CLOCK
+
 if [ -z "$QUICK" ]; then
   npx tauri build --debug --no-bundle >/dev/null 2>&1 || {
     echo "the window did not build; run: npx tauri build --debug --no-bundle" >&2

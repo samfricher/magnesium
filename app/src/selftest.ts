@@ -16,6 +16,8 @@ import { minuteOf } from "./marks";
 import { withoutPaths } from "./words";
 import { boxOf } from "./lineBox";
 import { CONFIDENCE } from "./draft";
+import { scaled } from "./clock";
+import { TYPING_MS } from "./surface/Conversation";
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 const ONLY_FILE = "selftest-only.txt";
@@ -641,7 +643,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
 
       const writing = document.querySelector<HTMLElement>('.session.in-front [data-drive="composer"]')!;
       writing.focus();
-      await until("2 s with no key pressed, as a card waits for before it takes the keyboard", () => performance.now() - lastKeyAt > 2050, 5000);
+      await until(`${scaled(TYPING_MS)} ms with no key pressed, as a card waits for before it takes the keyboard`, () => performance.now() - lastKeyAt > scaled(TYPING_MS) + 50, 5000);
       await actions.session()!.say("PERMISSION");
       await until("the permission card", () => session().cards.length > 0);
       await wait(100);

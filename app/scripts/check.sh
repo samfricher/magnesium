@@ -13,6 +13,7 @@ case "$PART" in
   ""|--window|--pages|--rust) ;;
   *) echo "check.sh: unknown argument $PART" >&2; exit 64 ;;
 esac
+unset MAGNESIUM_TEST_CLOCK
 
 if [ "$PART" != "--rust" ]; then
   [ -d node_modules ] || npm ci

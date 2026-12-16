@@ -9,7 +9,8 @@ import { clean } from "./headless-host.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALL = ["selftest", "visuals.mjs", "visuals-use.mjs", "visuals-locked.mjs"];
-const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--only <section>[,<section>...]] [--list] [--keep]";
+const CLOCK = "0.1";
+const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--only <section>[,<section>...]] [--list] [--keep] [--real-time]";
 
 function refuse(words, code = 1) {
   console.error(words);
@@ -24,6 +25,7 @@ function options(argv) {
     else if (flag === "selftest") given.kinds = [flag];
     else if (flag === "--keep") given.keep = true;
     else if (flag === "--list") given.list = true;
+    else if (flag === "--real-time") given.realTime = true;
     else if (!["script", "--copies", "--runs", "--host", "--dist", "--runtime", "--only"].includes(flag)) refuse(`headless: unknown argument ${flag}\n${USAGE}`, 64);
     else if (!argv[++i]) refuse(`headless: ${flag} needs a value\n${USAGE}`, 64);
     else if (flag === "script") given.kinds = [argv[i]];
@@ -89,7 +91,7 @@ async function copy(kind, n) {
   const began = Date.now();
   const out = join(base, `${kind.replace(/\.mjs$/, "")}-${n}`);
   mkdirSync(out);
-  const env = { ...clean(process.env), TMPDIR: out, MAGNESIUM_HEADLESS_DIST: given.dist };
+  const env = { ...clean(process.env), TMPDIR: out, MAGNESIUM_HEADLESS_DIST: given.dist, MAGNESIUM_TEST_CLOCK: given.realTime ? "" : CLOCK };
   const ran =
     kind === "selftest"
       ? await start("sh", [join(APP, "scripts/selftest.sh"), "--quick", ...only], { ...env, MAGNESIUM_KEEP_WORK: "1", MAGNESIUM_TEST_BINARY: given.runtime, MAGNESIUM_APP_BIN: join(APP, "scripts/headless-app.mjs"), MAGNESIUM_HEADLESS_HOST: given.host })
@@ -163,5 +165,5 @@ const failed = results.filter((result) => !result.ok);
 for (const result of failed) console.log(`headless: ${result.kind} ${result.copy} failed, kept in ${result.kept}`);
 if (failed.length === 0 && !given.keep) tidy();
 const taken = Object.keys(ready).filter((name) => ready[name]);
-console.log(`headless: built in ${buildTime}, ran in ${seconds(began)}${taken.length > 0 ? `; ${taken.join(", ")} given, not built` : ""}`);
+console.log(`headless: built in ${buildTime}, ran in ${seconds(began)}, ${given.realTime ? "in real time" : `timers at ${CLOCK} of real time`}${taken.length > 0 ? `; ${taken.join(", ")} given, not built` : ""}`);
 process.exit(failed.length > 0 ? 1 : 0);

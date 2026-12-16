@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,8 +8,12 @@ use serde_json::{Value, json};
 
 const DRIVE_ENV: &str = "MAGNESIUM_APP_DRIVE";
 const PERF_ENV: &str = "MAGNESIUM_APP_PERF";
+pub const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
+pub const CLOCK_ENV: &str = "MAGNESIUM_TEST_CLOCK";
+const CLOCK_FLOOR_MS: u64 = 300;
 
 static STARTED_MS: OnceLock<i64> = OnceLock::new();
+static CLOCK: OnceLock<f64> = OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> i64 {
@@ -33,6 +38,32 @@ fn named(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+fn clock_from(env: impl Fn(&str) -> Option<OsString>) -> f64 {
+    let set = |var: &str| env(var).is_some_and(|value| !value.is_empty());
+    if !set(DRIVE_ENV) && !set(SELFTEST_ENV) {
+        return 1.0;
+    }
+    env(CLOCK_ENV)
+        .and_then(|value| value.to_str()?.trim().parse::<f64>().ok())
+        .filter(|factor| factor.is_finite() && *factor > 0.0 && *factor < 1.0)
+        .unwrap_or(1.0)
+}
+
+pub fn clock() -> f64 {
+    *CLOCK.get_or_init(|| clock_from(|var| std::env::var_os(var)))
+}
+
+fn scale_by(factor: f64, ms: u64) -> u64 {
+    if factor >= 1.0 {
+        return ms;
+    }
+    ms.min(((ms as f64 * factor).round() as u64).max(CLOCK_FLOOR_MS))
+}
+
+pub fn scaled_ms(ms: u64) -> u64 {
+    scale_by(clock(), ms)
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -68,6 +99,7 @@ pub struct Config {
     drive: bool,
     perf: bool,
     started_ms: i64,
+    clock: f64,
 }
 
 pub fn config() -> Config {
@@ -75,6 +107,7 @@ pub fn config() -> Config {
         drive: dir().is_some(),
         perf: perf_file().is_some(),
         started_ms: STARTED_MS.get().copied().unwrap_or(0),
+        clock: clock(),
     }
 }
 
@@ -125,5 +158,76 @@ pub fn write(name: &str, value: &Value) -> Result<(), String> {
         Some(dir) if plain => write_whole(&dir.join(format!("{name}.json")), value),
         Some(_) => Err("not a plain name".into()),
         None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let pairs: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(var, value)| (var.to_string(), OsString::from(value)))
+            .collect();
+        move |var| {
+            pairs
+                .iter()
+                .find(|(name, _)| name == var)
+                .map(|(_, value)| value.clone())
+        }
+    }
+
+    #[test]
+    fn a_normal_launch_ignores_the_test_clock() {
+        assert_eq!(clock_from(env(&[(CLOCK_ENV, "0.2")])), 1.0);
+        assert_eq!(
+            clock_from(env(&[
+                (CLOCK_ENV, "0.2"),
+                (DRIVE_ENV, ""),
+                (SELFTEST_ENV, "")
+            ])),
+            1.0
+        );
+        assert_eq!(
+            clock_from(env(&[(CLOCK_ENV, "0.2"), (PERF_ENV, "/tmp/perf.json")])),
+            1.0
+        );
+        assert_eq!(
+            scale_by(clock_from(env(&[(CLOCK_ENV, "0.2")])), 20_000),
+            20_000
+        );
+    }
+
+    #[test]
+    fn the_harness_honours_the_test_clock() {
+        assert_eq!(
+            clock_from(env(&[(CLOCK_ENV, "0.2"), (DRIVE_ENV, "/tmp/drive")])),
+            0.2
+        );
+        assert_eq!(
+            clock_from(env(&[
+                (CLOCK_ENV, "0.2"),
+                (SELFTEST_ENV, "/tmp/report.json")
+            ])),
+            0.2
+        );
+        assert_eq!(clock_from(env(&[(DRIVE_ENV, "/tmp/drive")])), 1.0);
+        for odd in ["", "0", "-1", "2", "fast", "NaN", "inf"] {
+            assert_eq!(
+                clock_from(env(&[(CLOCK_ENV, odd), (DRIVE_ENV, "/tmp/drive")])),
+                1.0,
+                "{odd}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_scaled_timer_keeps_its_floor() {
+        assert_eq!(scale_by(0.2, 20_000), 4_000);
+        assert_eq!(scale_by(0.2, 1_000), 300);
+        assert_eq!(scale_by(0.2, 200), 200);
+        assert_eq!(scale_by(0.2, 0), 0);
+        assert_eq!(scale_by(1.0, 2_000), 2_000);
     }
 }

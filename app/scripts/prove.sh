@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-unset PROPTEST_CASES
+unset PROPTEST_CASES MAGNESIUM_TEST_CLOCK
 APP=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$APP/.." && pwd)
 BASE=origin/main
