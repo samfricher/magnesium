@@ -3,7 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { core } from "../bridge";
 import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, type Docs, type OpenDoc } from "../docs";
 import { sourceRef } from "../sources";
-import { isVisual, sourceAt } from "../visual/known";
+import { isVisual, pictureAt } from "../visual/known";
 import { materialKind, materialTitle } from "../words";
 import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
@@ -124,7 +124,7 @@ export const SidePanel = memo(function SidePanel(props: Props) {
       props.onNote(String(problem));
     }
   };
-  const picture = shown !== null && isVisual(shown.path) ? sourceAt(shown.path) : null;
+  const picture = shown !== null && isVisual(shown.path) ? pictureAt(shown.path) : null;
   const isPdf = shown !== null && kind.pages !== null && picture === null;
   const covered = shown !== null && props.onPeek !== undefined;
   const docBox = useRef<HTMLDivElement>(null);
@@ -234,7 +234,7 @@ export const SidePanel = memo(function SidePanel(props: Props) {
             {picture !== null ? (
               <div className="side-visual" data-role="side-visual">
                 <Suspense fallback={null}>
-                  <Visual key={shown.path} source={picture} tall />
+                  <Visual key={shown.path} source={picture.source} place={picture.place} tall />
                 </Suspense>
               </div>
             ) : (

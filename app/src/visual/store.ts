@@ -20,6 +20,7 @@ type Kept = { v?: Values; s?: number; p?: string; h?: number; at: number; runnin
 const STORE = "mg.visuals";
 const KEPT_AT_MOST = 200;
 const HELD_AT_MOST = 60;
+const TOLD_BYTES_AT_MOST = 4000;
 
 let kept: Record<string, Kept> | null = null;
 
@@ -45,7 +46,7 @@ function keep(key: string, change: Partial<Kept>): void {
   }
 }
 
-export function keyOf(source: string): string {
+function hashOf(source: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let n = 0; n < source.length; n++) {
@@ -58,6 +59,8 @@ export function keyOf(source: string): string {
   return (b >>> 0).toString(36) + (a >>> 0).toString(36);
 }
 
+const keyOf = (source: string, place: string): string => hashOf(`${place}\u0000${source}`);
+
 export class Visual {
   readonly key: string;
   private shown: Shown;
@@ -69,8 +72,13 @@ export class Visual {
   private touched = false;
   private places = new Set<HTMLElement>();
 
-  constructor(readonly source: string) {
-    this.key = keyOf(source);
+  readonly source: string;
+  readonly place: string;
+
+  constructor(source: string, place: string) {
+    this.source = source;
+    this.place = place;
+    this.key = keyOf(source, place);
     const was = keepings()[this.key];
     const stopped = was?.running === true;
     this.shown = { about: null, drawing: null, error: stopped ? "the window closed or stopped while it was first being drawn" : null, stopped, values: {}, step: was?.s ?? 0, said: was?.p ?? null, moved: false };
@@ -209,10 +217,9 @@ export class Visual {
     if (Math.abs((this.height() ?? 0) - height) > 1) keep(this.key, { h: Math.round(height * 64) / 64 });
   };
 
-  news = (): string | null => {
+  news = (): Told | null => {
     const { about, error, stopped, said, values, step, drawing, moved } = this.shown;
     if (stopped || (error ? keepings()[this.key]?.told : !this.touched)) return null;
-    if (error) keep(this.key, { told: true });
     const name = about?.title || titleIn(this.source) || "a visual";
     const words: string[] = [];
     const at = (about?.controls ?? []).filter((control) => control.kind !== "button" && values[control.key] !== control.value).map((control) => `${control.key} = ${values[control.key]}`);
@@ -222,18 +229,25 @@ export class Visual {
     else if (moved && at.length > 0) words.push(`now at ${at.join(", ")}`);
     const line = words.length > 0 ? `${name}: ${words.join("; ")}` : "";
     if (line === "" || line === this.told) return null;
-    this.told = line;
-    return asLine(line);
+    return {
+      line: asLine(line),
+      told: () => {
+        this.told = line;
+        if (error) keep(this.key, { told: true });
+      },
+    };
   };
 }
 
+type Told = { line: string; told: () => void };
+
 const held = new Map<string, Visual>();
 
-export function visualOf(source: string): Visual {
-  const key = keyOf(source);
+export function visualOf(source: string, place: string): Visual {
+  const key = keyOf(source, place);
   let found = held.get(key);
   if (!found) {
-    found = new Visual(source);
+    found = new Visual(source, place);
     if (held.size >= HELD_AT_MOST) for (const [old, each] of held) {
       if (each.watched) continue;
       held.delete(old);
@@ -250,10 +264,22 @@ function read(words: string): string {
   return (holder.content.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-export const pathOf = (visual: Visual): string => pathFor(visual.key, { source: visual.source, title: () => read(visual.get().about?.title || titleIn(visual.source)) });
+export const pathOf = (visual: Visual): string => pathFor(visual.key, { source: visual.source, place: visual.place, title: () => read(visual.get().about?.title || titleIn(visual.source)) });
+
+const JOIN = " | ";
+const bytesOf = (words: string): number => new TextEncoder().encode(words).length;
 
 tellsNews((root) => {
-  const lines = [...held.values()].flatMap((each) => (each.within(root) ? (each.news() ?? []) : []));
-  return lines.length > 0 ? lines.slice(-3).join(" | ") : null;
+  const going: Told[] = [];
+  let room = TOLD_BYTES_AT_MOST + bytesOf(JOIN);
+  for (const each of held.values()) {
+    const news = each.within(root) ? each.news() : null;
+    const size = news ? bytesOf(news.line) + bytesOf(JOIN) : 0;
+    if (!news || size > room) continue;
+    going.push(news);
+    room -= size;
+  }
+  if (going.length === 0) return null;
+  return { line: going.map((each) => each.line).join(JOIN), told: () => going.forEach((each) => each.told()) };
 });
 

@@ -405,7 +405,7 @@ let stepsBegun = 0;
 let marksSeen = 0;
 
 type Entry =
-  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals }
+  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals; refused?: true }
   | { at: string; kind: "reply"; text: string; ok: boolean; interrupted: boolean; error: string | null }
   | { at: string; kind: "marked"; mark: unknown }
   | { at: string; kind: "plan_changed"; what: string[] }
@@ -413,6 +413,7 @@ type Entry =
   | { at: string; kind: "closing"; lines: string[] }
   | { at: string; kind: "step"; n: number; of: number; name: string };
 const transcript: Entry[] = [];
+let refusing = 0;
 let replyBlocks: string[] = [];
 let replyStreaming = "";
 
@@ -465,8 +466,10 @@ async function listen(): Promise<void> {
   const sendNewLesson = c.sendNewLesson.bind(c);
   const sendShown = c.sendShown.bind(c);
   c.send = (text: string, intent?: Intent, signals?: Signals) => {
-    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}) });
-    return send(text, intent, signals);
+    const refused = refusing > 0;
+    if (refused) refusing -= 1;
+    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}), ...(refused ? { refused } : {}) });
+    return refused ? Promise.reject(new Error("The message could not be sent.")) : send(text, intent, signals);
   };
   c.sendNewLesson = (goal: string) => {
     transcript.push({ at: new Date().toISOString(), kind: "new_lesson", text: goal, intent: null, from: new Error().stack?.split("\n").slice(1, 9).join(" | ") });
@@ -834,6 +837,9 @@ async function run(op: Op): Promise<Result> {
     }
     case "transcript":
       return { ok: true, transcript };
+    case "refuse_sends":
+      refusing = Number(op.count ?? 1);
+      return { ok: true };
     case "wait":
       await sleep(Number(op.ms ?? 0));
       return { ok: true };
@@ -870,6 +876,7 @@ async function run(op: Op): Promise<Result> {
           failed: each.dataset.failed ?? null,
           step: collapse(each.querySelector(".vis-count")?.textContent ?? ""),
           asked: each.querySelector(".vis-predict") !== null,
+          said: collapse(each.querySelector(".vis-said")?.textContent ?? "") || null,
           top: Math.round(box.top),
           height: Math.round(box.height),
           wider: each.scrollWidth > each.clientWidth + 1,

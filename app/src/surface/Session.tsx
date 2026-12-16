@@ -11,7 +11,7 @@ import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
-import { isVisual, sourceAt, visualNews } from "../visual/known";
+import { isVisual, sourceAt, visualNews, type News } from "../visual/known";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
@@ -266,6 +266,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const box = useRef<HTMLDivElement>(null);
   const lineRef = useRef<ComposerHandle>(null);
   const fromLine = useRef<string | null>(null);
+  const pictureGoing = useRef<News | null>(null);
   const modelAt = useMemo(() => ({ folder, session: props.tab.session, live: props.live }), [folder, props.tab.session, props.live]);
   const picker = useModelPicker({ api, at: modelAt, onClose: () => lineRef.current?.focus() });
   const spot = useRef(readingSpot(() => surface.current, () => nowRef.current)).current;
@@ -467,6 +468,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (event.type === "step_begun" && before) placeHead(before.since);
     dispatch({ type: "event", event });
     const { props } = now.current;
+    if (event.type === "turn_ended") {
+      const going = pictureGoing.current;
+      pictureGoing.current = null;
+      if (going && !unanswered(before, event)) going.told();
+    }
     if (event.type === "turn_ended" && unanswered(before, event) && fromLine.current === before.learner && lineRef.current && !lineRef.current.holds()) {
       fromLine.current = null;
       dispatch({ type: "unsent" });
@@ -597,7 +603,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const say = async (text: string, said?: Said, question?: string, held?: Held, signals?: Signals): Promise<boolean> => {
     const { session, props } = now.current;
     const picture = signals ? visualNews(box.current) : null;
-    if (picture) signals = { ...signals, picture };
+    if (picture) signals = { ...signals, picture: picture.line };
     if (!held) withdrawHomeAnswer();
     setOtherCheck(null);
     const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
@@ -613,12 +619,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       dispatch({ type: "sent", shown: text, now: Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
       shown = true;
       act();
+      pictureGoing.current = picture;
       await api.send(text, said === "answer" || said === "talk" ? said : undefined, signals);
       if (fromHome) {
         sentHomeDraft(folder, fromHome.question, fromHome.words);
         if (fromHome === withdrawn.current) withdrawn.current = null;
       }
     } catch (problem) {
+      pictureGoing.current = null;
       dispatch({ type: "failed", error: String(problem) });
     }
     return shown;
@@ -1471,6 +1479,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const drawFrom = shownFrom;
   const sittingTurns = phase === "lesson" ? turns.slice(drawFrom) : [];
   const firstIndex = unloaded;
+  const recorded = useMemo(() => {
+    const before = [0];
+    for (const turn of turns) before.push(before[before.length - 1] + (turn.lost ? 0 : 1));
+    return before;
+  }, [turns]);
+  const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${firstIndex + recorded[at]}`;
   const olderIfNear = useRef<() => void>(() => {});
   olderIfNear.current = () => {
     const held = loaded.current;
@@ -1656,7 +1670,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && lineRef.current?.focus()}>
-                    <Rich text={task.text} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} />
+                    <Rich text={task.text} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={openAt >= 0 ? placeOfTurn(openAt) : undefined} />
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
@@ -1680,6 +1694,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onNote={note}
                       onMark={openMark}
                       waiting={homeAnswer !== null && !homeAnswerSent && turn.held === homeAnswer.key}
+                      place={placeOfTurn(index)}
                     />
                   );
                 })}

@@ -22,7 +22,7 @@ function useNear(box: RefObject<HTMLElement | null>, margin: string, first: bool
   return near;
 }
 
-type Props = { source: string; tall?: boolean; onBeside?: (path: string) => void };
+type Props = { source: string; place: string; tall?: boolean; onBeside?: (path: string) => void };
 
 type Guard = { of: unknown; instead: ReactNode; onFall: (error: string) => void; children: ReactNode };
 
@@ -53,7 +53,7 @@ function Fallen({ visual }: { visual: Held }) {
 }
 
 export default memo(function Visual(props: Props) {
-  const visual = visualOf(props.source);
+  const visual = visualOf(props.source, props.place);
   return (
     <Shelter of={props.source} onFall={visual.refuse} instead={<Fallen visual={visual} />}>
       <Picture {...props} />
@@ -63,8 +63,8 @@ export default memo(function Visual(props: Props) {
 
 const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
-function Picture({ source, tall = false, onBeside }: Props) {
-  const visual = useMemo(() => visualOf(source), [source]);
+function Picture({ source, place, tall = false, onBeside }: Props) {
+  const visual = useMemo(() => visualOf(source, place), [source, place]);
   const shown = useSyncExternalStore(visual.hear, visual.get);
   const box = useRef<HTMLElement>(null);
   const near = useNear(box, "120% 0px", tall);
