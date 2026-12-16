@@ -910,7 +910,7 @@ fn one_message_whose_bytes_were_damaged_does_not_hold_back_the_others() {
         .unwrap();
     assert_eq!(outcome, "part");
     assert!(why.contains("damaged were left out: 1"), "{why}");
-    assert!(why.contains("refuse were left out: 1"), "{why}");
+    assert!(why.contains("1 earlier message or mark could not be brought in and is kept only in the set-aside file"), "{why}");
     assert_eq!(std::fs::read(&backups(&workspace)[0]).unwrap(), bytes);
     drop(conn);
     std::fs::remove_dir_all(root).unwrap();
@@ -1020,7 +1020,7 @@ fn a_message_whose_mark_the_record_refuses_is_left_out_and_named_and_never_waits
         })
         .unwrap();
     assert_eq!(outcome, "part");
-    assert!(why.contains("4 (e-1, e-3, e-4, e-5)"), "{why}");
+    assert!(why.ends_with("4 earlier messages or marks could not be brought in and are kept only in the set-aside file: e-1, e-3, e-4, e-5"), "{why}");
     drop(conn);
     std::fs::remove_dir_all(root).unwrap();
 }

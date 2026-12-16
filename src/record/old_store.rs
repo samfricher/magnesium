@@ -479,10 +479,14 @@ impl Source {
         if rows.len() > NAMED {
             named.push_str(", …");
         }
-        let said = format!(
-            "rows the record's rules refuse were left out: {} ({named})",
-            rows.len()
-        );
+        let said = match rows.len() {
+            1 => format!(
+                "1 earlier message or mark could not be brought in and is kept only in the set-aside file: {named}"
+            ),
+            many => format!(
+                "{many} earlier messages or marks could not be brought in and are kept only in the set-aside file: {named}"
+            ),
+        };
         self.why = Some(match self.why.take() {
             Some(before) => format!("{before}; {said}"),
             None => said,
