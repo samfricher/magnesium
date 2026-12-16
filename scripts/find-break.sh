@@ -66,12 +66,14 @@ if [ "$code" = 125 ]; then
 fi
 
 : >"$LOG"
+STEP='printf "  testing %s ... " "$(git log -1 --format="%h %s")" >&3; c=0; "$@" >>"$0" 2>&1 || c=$?; case $c in 0) echo good >&3 ;; 125) echo skipped >&3 ;; *) echo "bad (exit $c)" >&3 ;; esac; exit $c'
+exec 3>&1
 (
   cd "$TREE"
   git bisect start --first-parent "$BAD" "$GOOD" >/dev/null
-  git bisect run sh -c '"$@" >>"$0" 2>&1' "$LOG" "$@"
+  git bisect run sh -c "$STEP" "$LOG" "$@"
 ) >"$TMP/bisect.out" 2>&1 || true
-grep -E '^(Bisecting|running|There are only)' "$TMP/bisect.out" || true
+grep -E '^There are only' "$TMP/bisect.out" || true
 
 FIRST=$(sed -n 's/^\([0-9a-f]\{40\}\) is the first bad commit$/\1/p' "$TMP/bisect.out" | head -1)
 if [ -z "$FIRST" ]; then
