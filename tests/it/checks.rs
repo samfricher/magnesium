@@ -737,3 +737,66 @@ fn an_answer_is_checked_by_its_own_task_and_a_step_seen_in_it_is_read_in_that_an
         .unwrap();
     assert_eq!(seen_in.as_deref(), Some("Q1"), "{marked}");
 }
+
+#[test]
+fn an_answer_checked_by_its_own_task_is_kept_when_a_remark_beside_it_names_an_idea_off_the_map() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    let map = |request: Value| v2::tool(&e, "claude", "map", "course_map", request);
+    map(json!({"action": "add_files", "files": [{"path": "lesson.md"}]}));
+    map(json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00"},
+               "items": [{"kind": "idea", "title": "Halving", "ref": "halving"},
+                         {"kind": "idea", "title": "Doubling", "ref": "doubling"}],
+               "scope": [{"ref": "outline.halving", "state": "in"},
+                         {"ref": "outline.doubling", "state": "in"}]}));
+    let opening = |text: &str, value: &str| json!([{"ref": "Q1", "items": ["outline.halving"], "text": text, "key": format!("x = {value}"), "check_expr": value}]);
+    let pose = json!({"explained": [], "task": {"ref": "Q1", "items": ["outline.halving"], "posed": "as_source"}});
+    prompt(&e, "p1", "/magnesium:learn halving");
+    turn(
+        &e,
+        json!({"message": "talk", "opening": opening("Solve 2x = 6.", "3"), "reply": pose}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    prompt(&e, "p2", "x = 4, isn't halving just doubling backwards?");
+    let marked = turn(
+        &e,
+        json!({"message": "answer",
+            "answers": [{"ref": "Q1", "items": [{"item": "outline.halving", "mark": "right"}], "help": "none", "source": "closed", "expr": "4"}],
+            "noticed": [{"item": "halving-vs-doubling", "saw": "gap", "words": "takes halving for doubling backwards"}],
+            "opening": opening("Solve 3x = 15.", "5"), "reply": pose}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{marked}"
+    );
+    assert_eq!(
+        verdicts(&e),
+        [("4".to_owned(), "fail".to_owned(), Some("3".to_owned()))]
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT count(*) FROM answer_items WHERE item = 'outline.halving' AND mark = 'right'"
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT count(*) FROM task_openings WHERE task_no = 1 AND opening_no = 1"
+        ),
+        1
+    );
+    assert_eq!(count(&e, "SELECT count(*) FROM observations"), 0);
+    let warnings = marked["warnings"].to_string();
+    assert!(
+        warnings.contains("halving-vs-doubling") && warnings.contains("not on the course map"),
+        "{marked}"
+    );
+}
