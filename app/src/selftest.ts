@@ -1727,6 +1727,91 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     }
 
     {
+      actions.prefer({ answer: "card" });
+      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
+      await until("the session again, for what the window saw", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
+      const at = (drive: string) => document.querySelector<HTMLElement>(`.session.in-front [data-drive="${drive}"]`);
+      const key = (init: KeyboardEventInit, on: EventTarget | null = document.activeElement) => (on ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+      const settled = async (what: string) => {
+        await wait(150);
+        await until(what, () => actions.session()?.probe().busy === false && at("stop") === null, 15_000);
+        await wait(350);
+      };
+      const typeInto = async (drive: string, words: string) => {
+        boxOf(at(drive))!.put(words);
+        at(drive)!.focus();
+        await wait(150);
+        key({ key: "Enter" });
+      };
+      const sendFrom = async (drive: string, words: string) => {
+        await typeInto(drive, words);
+        await until(`"${words}" to be sent`, () => session().live?.learner === words, 5000);
+        return session().live?.signals ?? null;
+      };
+      const memoryOn = () => at("from-memory")?.getAttribute("aria-checked") === "true";
+      const seen: Record<string, unknown> = {};
+      steps.whatTheWindowSaw = seen;
+      const { tellStruck } = await import("./itemMarks");
+
+      await actions.session()!.say("For the source.\n\n**Task.** What is on the first slide of [Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1)?");
+      await until("a practice task that cites a source", () => idle() && actions.session()?.probe().task?.includes("first slide") === true && at("answer") !== null, 15_000);
+      const asked = actions.session()!.probe().task!;
+      seen.startsOff = !memoryOn();
+      const onLine = await sendFrom("composer", "LINE ANSWER one");
+      seen.onLine = onLine;
+      if (memoryOn() || onLine?.source !== "open" || !onLine.line || onLine.answer || onLine.confidence) throw new Error(`card design: words typed on the line under an open task did not carry the source and where they were typed: ${JSON.stringify(seen)}`);
+      await settled("the reply to the words on the line");
+
+      const link = () => document.querySelector<HTMLElement>(".session.in-front article.turn .tutor a.source, .session.in-front [data-role='answer-card'] a.source");
+      await until("the task's link to the slides", () => link() !== null, 5000);
+      link()!.click();
+      await until("the slides beside the lesson", () => document.querySelector(".session.in-front [data-role='side-panel'] .side-tab.here") !== null, 5000);
+      await wait(300);
+      at("from-memory")!.click();
+      await until("From memory to be on", () => memoryOn(), 3000);
+      const read = await sendFrom("answer", "CARD ANSWER after reading");
+      seen.afterReading = read;
+      if (read?.source !== "peeked" || !read.answer || read.line) throw new Error(`card design: an answer given after the slides were opened was not sent as looked at: ${JSON.stringify(read)}`);
+      await settled("the reply to the answer after reading");
+
+      tellStruck(folder, { session: sessions[0].session, marks: [], task: { task: asked } });
+      await until("the task open again after Not an answer", () => idle() && actions.session()?.probe().task === asked && at("answer") !== null, 5000);
+      seen.againOn = memoryOn();
+      const again = await sendFrom("answer", "CARD ANSWER again");
+      seen.again = again;
+      if (again?.source !== "peeked") throw new Error(`card design: the answer given again after Not an answer forgot the slides were opened: ${JSON.stringify(again)}`);
+      await settled("the reply to the answer given again");
+      document.querySelector<HTMLElement>(".session.in-front [data-role='side-panel'] .side-tab.here .side-close")?.click();
+
+      await actions.session()!.say("Both boxes.\n\n**Task.** What is 3 + 3?");
+      await until("a task to queue an answer to", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true && at("answer") !== null, 15_000);
+      await sendFrom("composer", "WAIT while both boxes queue");
+      await typeInto("answer", "QUEUED CARD 6");
+      await typeInto("composer", "QUEUED LINE why six?");
+      await wait(200);
+      const queuedNow = document.querySelectorAll(".session.in-front .line.lesson .queued").length;
+      const lessonWords = async () => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.map((turn) => turn.learner);
+      await untilSo("both queued messages kept in the lesson", async () => {
+        const words = await lessonWords();
+        return words.includes("QUEUED CARD 6") && words.includes("QUEUED LINE why six?");
+      }, 30_000);
+      await settled("the replies to both queued messages");
+      const words = await lessonWords();
+      const order = [words.indexOf("WAIT while both boxes queue"), words.indexOf("QUEUED CARD 6"), words.indexOf("QUEUED LINE why six?")];
+      actions.run("close-session");
+      await until("the session to close before it is opened again", () => actions.session() === null, 10_000);
+      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
+      await until("the session opened again", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
+      await wait(400);
+      const drawn = Array.from(document.querySelectorAll(".session.in-front .you")).map((each) => each.textContent ?? "");
+      const shownAgain = ["QUEUED CARD 6", "QUEUED LINE why six?"].map((words) => drawn.some((each) => each.startsWith(words)));
+      seen.queued = { queuedNow, order, shownAgain };
+      if (queuedNow !== 2 || !(order[0] >= 0 && order[0] < order[1] && order[1] < order[2]) || shownAgain.includes(false)) throw new Error(`card design: two messages queued in both boxes did not both reach the saved lesson, in order: ${JSON.stringify(seen.queued)}`);
+      actions.run("close-session");
+      await until("that session to close", () => actions.session() === null, 10_000);
+    }
+
+    {
       const FAR = "selftest-check-far-above";
       const FAR_TURNS = 40;
       const at = Date.now() - 2 * 3_600_000;
