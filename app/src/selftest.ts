@@ -481,6 +481,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
 
     await until("the page to draw the reply", () => document.querySelector(".session.in-front .tutor .prose") !== null, 5000);
     await wait(1500);
+    if (shared.config?.headless === true) await until("the first diagram: the diagram did not draw", () => document.querySelector(".session.in-front .tutor .diagram svg") !== null, 10_000);
     steps.math = document.querySelectorAll(".session.in-front .tutor .formula").length;
     steps.diagram = document.querySelectorAll(".session.in-front .tutor .diagram svg").length;
     if (steps.math === 0) throw new Error("the formula did not draw");
