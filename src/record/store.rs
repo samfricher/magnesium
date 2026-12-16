@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 9;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -19,6 +19,9 @@ const SCHEMA_6: &str = include_str!("schema_6.sql");
 
 #[cfg(test)]
 const SCHEMA_7: &str = include_str!("schema_7.sql");
+
+#[cfg(test)]
+const SCHEMA_8: &str = include_str!("schema_8.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -83,6 +86,22 @@ UPDATE meta SET value = '7' WHERE key = 'version';
 const FROM_7_TO_8: &str = r#"
 DROP VIEW IF EXISTS marks;
 UPDATE meta SET value = '8' WHERE key = 'version';
+"#;
+
+const FROM_8_TO_9: &str = r#"
+UPDATE meta SET value = '9' WHERE key = 'version';
+"#;
+
+const TASK_OPENINGS: &str = r#"
+CREATE TABLE IF NOT EXISTS task_openings(
+  task_no INTEGER NOT NULL REFERENCES tasks(task_no),
+  opening_no INTEGER NOT NULL REFERENCES openings(opening_no),
+  PRIMARY KEY(task_no, opening_no)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS task_openings_kept BEFORE DELETE ON task_openings
+BEGIN SELECT RAISE(ABORT, 'the record keeps which written task each task asks'); END;
+CREATE TRIGGER IF NOT EXISTS task_openings_written_once BEFORE UPDATE ON task_openings
+BEGIN SELECT RAISE(ABORT, 'which written task a task asks is written once'); END;
 "#;
 
 const OPEN_RECORD: &str = r#"
@@ -248,7 +267,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '8');
+INSERT OR IGNORE INTO meta VALUES('version', '9');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -649,7 +668,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
         Ok(conn)
     };
     let conn = read()?;
-    if version(&conn)? == VERSION {
+    if refuse_later(&conn)? == VERSION {
         return Ok(Some(conn));
     }
     drop(conn);
@@ -692,12 +711,26 @@ pub(crate) fn in_memory_as_made_before_the_open_record() -> Result<Connection, S
 }
 
 #[cfg(test)]
+pub(crate) fn in_memory_as_made_before_tasks_named_their_checks() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_8)
+}
+
+#[cfg(test)]
 pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
     prepare(conn)
 }
 
+fn refuse_later(conn: &Connection) -> Result<i64, String> {
+    let found = version(conn)?;
+    if found > VERSION {
+        return Err(fail(format!(
+            "this folder's record was written by a newer Magnesium (record version {found}; this one reads {VERSION} and older). Update Magnesium to go on."
+        )));
+    }
+    Ok(found)
+}
+
 fn tune(conn: &Connection) -> Result<(), String> {
-    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
     conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
         .map_err(fail)?;
     conn.execute_batch(
@@ -708,6 +741,8 @@ fn tune(conn: &Connection) -> Result<(), String> {
 }
 
 fn prepare(mut conn: Connection) -> Result<Connection, String> {
+    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+    refuse_later(&conn)?;
     tune(&conn)?;
     bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
@@ -716,6 +751,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     add_answer_ref(&conn)?;
     conn.execute_batch(CHECK_TABLES).map_err(fail)?;
     conn.execute_batch(ITEM_MOVES).map_err(fail)?;
+    conn.execute_batch(TASK_OPENINGS).map_err(fail)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }
@@ -764,6 +800,11 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(FROM_7_TO_8).map_err(fail)?;
         tx.execute_batch(SCHEMA).map_err(fail)?;
         tx.execute_batch(OPEN_RECORD).map_err(fail)?;
+    }
+    if version(&tx)? == 8 {
+        tx.execute_batch(TASK_OPENINGS).map_err(fail)?;
+        super::check::link_open_tasks(&tx)?;
+        tx.execute_batch(FROM_8_TO_9).map_err(fail)?;
     }
     tx.commit().map_err(fail)
 }

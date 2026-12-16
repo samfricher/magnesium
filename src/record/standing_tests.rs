@@ -83,15 +83,20 @@ fn a_wish_is_kept_in_the_learners_words_until_it_is_ended() {
         [
             (
                 "s1".to_owned(),
-                "show full steps, never say simplifying gives".to_owned()
+                "Please show full steps, never say \u{201c}simplifying gives\u{201d}.".to_owned()
             ),
-            ("e1".to_owned(), "I program, use code examples".to_owned()),
+            (
+                "e1".to_owned(),
+                "btw I program, use code examples from now on".to_owned()
+            ),
         ]
     );
     let facts = super::facts::turn_facts(&conn, None, "claude:other", noon() + 40 * DAY, false);
     assert_eq!(facts[0].0, "standing requests");
     assert!(
-        facts[0].1.contains("never say simplifying gives")
+        facts[0]
+            .1
+            .contains("never say \u{201c}simplifying gives\u{201d}")
             && facts[0].1.contains("use code examples"),
         "{facts:?}"
     );
@@ -122,29 +127,16 @@ fn words_the_learner_did_not_write_are_not_kept() {
 }
 
 #[test]
-fn a_wish_is_one_run_of_the_learners_own_words_and_never_the_opposite_of_them() {
+fn a_wish_is_kept_as_the_whole_sentence_of_theirs_that_holds_the_words() {
     let _shared = Shared::new();
     for (sent, message) in [
-        ("skip proofs", "Please don't skip proofs"),
-        ("skip proofs", "please don\u{2019}t ever skip proofs, ok?"),
-        ("skip the proofs", "Do not skip the proofs."),
-        ("use code examples", "never use code examples"),
-        ("use code examples", "I hate it when you use code examples"),
-        ("code examples", "no more code examples"),
-        (
-            "code examples, use pictures",
-            "instead of code examples, use pictures",
-        ),
-        ("giving the answer first", "stop giving the answer first"),
-        ("ever skip proofs", "never, ever skip proofs"),
-        (
-            "use code examples",
-            "use code examples in class but don't use code examples at home",
-        ),
         ("give steps before answers", "give answers before steps"),
-        ("show steps", "show me all the steps"),
         ("proofs skip", "skip proofs"),
         ("steps", "missteps happen"),
+        (
+            "use code examples",
+            "> Use code examples when you can.\n\nwhat does that mean?",
+        ),
     ] {
         let mut conn = store::in_memory().unwrap();
         let refused = said(&mut conn, 1, json!({"words": sent}), message);
@@ -154,62 +146,125 @@ fn a_wish_is_one_run_of_the_learners_own_words_and_never_the_opposite_of_them() 
         );
         assert_eq!(refused.warnings.len(), 1);
     }
-    let mut conn = store::in_memory().unwrap();
-    let quoted = "> Use code examples when you can.\n\nwhat does that mean?";
-    let refused = said(&mut conn, 1, json!({"words": "use code examples"}), quoted);
-    assert_eq!(
-        refused.warnings.len(),
-        1,
-        "the quoted words are the tutor's"
-    );
-    let answered = "> When should I give the proof?\n\nalways give the proof last";
-    said(
-        &mut conn,
-        2,
-        json!({"words": "always give the proof last"}),
-        answered,
-    );
-    assert_eq!(words(&conn).len(), 1);
     for (sent, message, kept) in [
         (
-            "Don't skip proofs",
-            "Please don\u{2019}t skip proofs",
-            "Don't skip proofs",
+            "code examples",
+            "Drop the code examples",
+            "Drop the code examples",
+        ),
+        (
+            "more examples",
+            "More examples would not help me",
+            "More examples would not help me",
+        ),
+        (
+            "skip proofs",
+            "Don't, please, skip proofs",
+            "Don't, please, skip proofs",
+        ),
+        (
+            "skip proofs",
+            "please don\u{2019}t ever skip proofs, ok? what is a basis",
+            "please don\u{2019}t ever skip proofs, ok?",
+        ),
+        (
+            "use code examples",
+            "use code examples in class but don't use code examples at home",
+            "use code examples in class but don't use code examples at home",
+        ),
+        (
+            "use pictures",
+            "Use pictures. Thanks for that. I said use pictures, not code!",
+            "Use pictures. I said use pictures, not code!",
+        ),
+        (
+            "3.5 or more places",
+            "Don't round to 3.5 or more places.",
+            "Don't round to 3.5 or more places.",
+        ),
+        (
+            "code examples",
+            "Don't use e.g. code examples. Use pictures.",
+            "Don't use e.g. code examples.",
+        ),
+        (
+            "skip steps",
+            "Never, i.e. not even once, skip steps",
+            "Never, i.e. not even once, skip steps",
         ),
         (
             "show full steps",
-            "I don't get it, show full steps",
-            "show full steps",
+            "No. Show full steps!",
+            "Show full steps!",
         ),
-        ("show full steps", "No. Show full steps!", "show full steps"),
-        ("show full steps", "No, show full steps", "show full steps"),
+        (
+            "code examples",
+            "Please, no code examples\n\n(Study window)\nSource: closed",
+            "Please, no code examples",
+        ),
+        (
+            "always give the proof last",
+            "> When should I give the proof?\n\nalways give the proof last",
+            "always give the proof last",
+        ),
         (
             "\u{201c}use my notation\u{201d}",
             "From now on use my notation.",
-            "use my notation",
-        ),
-        ("\"use my notation\"", "use my notation", "use my notation"),
-        ("'use my notation'", "use my notation", "use my notation"),
-        (
-            "'don't skip proofs'",
-            "don't skip proofs",
-            "don't skip proofs",
-        ),
-        (
-            "\"lemma\" and \"theorem\"",
-            "always write \"lemma\" and \"theorem\" in full",
-            "\"lemma\" and \"theorem\"",
+            "From now on use my notation.",
         ),
         (
             "use  the\nsymbols \u{3b1} and \u{3b2}",
             "Use the symbols \u{3b1} and \u{3b2}",
-            "use the symbols \u{3b1} and \u{3b2}",
+            "Use the symbols \u{3b1} and \u{3b2}",
         ),
     ] {
         let mut conn = store::in_memory().unwrap();
         let sent = said(&mut conn, 1, json!({"words": sent}), message);
         assert!(sent.warnings.is_empty(), "{message:?}: {:?}", sent.warnings);
-        assert_eq!(words(&conn)[0].1, kept);
+        assert_eq!(words(&conn)[0].1, kept, "from {message:?}");
+    }
+    let mut conn = store::in_memory().unwrap();
+    let long = format!(
+        "{}please don't skip proofs {}",
+        "so I was reading the chapter on bases and kept getting lost ".repeat(4),
+        "and also tell me when an exercise is from the list ".repeat(4)
+    );
+    let sent = said(&mut conn, 1, json!({"words": "skip proofs"}), &long);
+    assert!(sent.warnings.is_empty(), "{:?}", sent.warnings);
+    let kept = &words(&conn)[0].1;
+    assert!(kept.len() <= standing::WORDS_BYTES, "{kept}");
+    assert!(
+        kept.starts_with('\u{2026}') && kept.ends_with('\u{2026}'),
+        "{kept}"
+    );
+    assert!(kept.contains("please don't skip proofs and also"), "{kept}");
+    assert!(long.contains(kept.trim_matches('\u{2026}')), "{kept}");
+}
+
+#[test]
+fn a_wish_in_another_language_or_script_is_kept_as_the_sentence_that_holds_it() {
+    let _shared = Shared::new();
+    for (sent, message, kept) in [
+        (
+            "\u{8df3}\u{8fc7}\u{8bc1}\u{660e}",
+            "\u{8bf7}\u{4e0d}\u{8981}\u{8df3}\u{8fc7}\u{8bc1}\u{660e}\u{3002}\u{8c22}\u{8c22}",
+            "\u{8bf7}\u{4e0d}\u{8981}\u{8df3}\u{8fc7}\u{8bc1}\u{660e}\u{3002}",
+        ),
+        (
+            "ejemplos de c\u{f3}digo",
+            "\u{bf}Puedes explicarlo otra vez? No quiero m\u{e1}s ejemplos de c\u{f3}digo.",
+            "No quiero m\u{e1}s ejemplos de c\u{f3}digo.",
+        ),
+        (
+            "\u{0938}\u{092c}\u{0942}\u{0924}",
+            "\u{0939}\u{0930} \u{092c}\u{093e}\u{0930} \u{0938}\u{092c}\u{0942}\u{0924} \u{0926}\u{093f}\u{0916}\u{093e}\u{0913}\u{0964} \u{0927}\u{0928}\u{094d}\u{092f}\u{0935}\u{093e}\u{0926}",
+            "\u{0939}\u{0930} \u{092c}\u{093e}\u{0930} \u{0938}\u{092c}\u{0942}\u{0924} \u{0926}\u{093f}\u{0916}\u{093e}\u{0913}\u{0964}",
+        ),
+    ] {
+        let mut conn = store::in_memory().unwrap();
+        let sent = said(&mut conn, 1, json!({"words": sent}), message);
+        assert!(sent.warnings.is_empty(), "{message:?}: {:?}", sent.warnings);
+        assert_eq!(words(&conn)[0].1, kept, "from {message:?}");
     }
 }
 

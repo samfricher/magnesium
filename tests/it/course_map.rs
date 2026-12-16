@@ -503,15 +503,16 @@ fn a_block_past_twice_its_minutes_with_a_task_open() -> TestEnvironment {
     let day = clock::study_day_of(started).to_string();
     {
         let conn = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
+        let thread = format!("claude:magnesium-h1:claude:{LESSON}");
         conn.execute(
-            "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json) VALUES('set-earlier', 'earlier', 'm', ?1, ?2, 'talk', '{}')",
-            rusqlite::params![started, day],
+            "INSERT INTO turns(turn_id, thread, target, at_ms, day, message, record_json) VALUES('set-earlier', ?3, 'm', ?1, ?2, 'talk', '{}')",
+            rusqlite::params![started, day, thread],
         )
         .unwrap();
         let turn_no = conn.last_insert_rowid();
         conn.execute(
-            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, 'earlier', 'task.d1', 'as_source')",
-            [turn_no],
+            "INSERT INTO tasks(turn_no, thread, ref, posed) VALUES(?1, ?2, 'task.d1', 'as_source')",
+            rusqlite::params![turn_no, thread],
         )
         .unwrap();
         let task_no = conn.last_insert_rowid();
