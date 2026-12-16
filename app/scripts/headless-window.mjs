@@ -163,7 +163,10 @@ export function openRun({ binary, out, stem = (name) => name, runtimeProgram, ma
     await window.context.close().catch(() => {});
   }
 
-  const settle = (window, ms = 500) => window.op({ op: "wait", ms });
+  const settle = (window, ms = 500) => {
+    run.settled_ms = (run.settled_ms ?? 0) + ms;
+    return window.op({ op: "wait", ms });
+  };
 
   async function lineLook(w, look) {
     const opened = await w.op({ op: "menu_click", path: ["Magnesium", "Settings…"] });

@@ -151,8 +151,8 @@ expect(nudged.shifts?.length === 1 && Math.abs(nudged.shifts[0].by + 30) < 2, `a
 const passing = await state();
 run.running = { passing: passing.running };
 await step(w, "to the top", { op: "scroll", to: "top" });
-await pause(14_000);
-const resting = await state();
+let resting = await state();
+for (const began = Date.now(); resting.running !== 0 && Date.now() - began < 14_000; resting = await state()) await pause(250);
 run.running.resting = resting.running;
 expect(resting.running === 0, `${resting.running} pictures still run with nobody moving them`);
 const standing = new Set(resting.visuals.map((each) => each.picture)).size;
