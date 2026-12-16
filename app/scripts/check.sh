@@ -29,12 +29,12 @@ if [ "$PART" != "--pages" ]; then
   [ -d dist ] || npm run build
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
+  RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
   if command -v cargo-nextest >/dev/null 2>&1; then
-    RUNTIME=$(sh scripts/window-build.sh --runtime)
     MAGNESIUM_TEST_BINARY="$RUNTIME" cargo nextest run --locked -p mg-core -p magnesium-window --status-level=fail
   else
-    cargo test --locked -p mg-core
-    cargo test --locked -p magnesium-window
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p mg-core
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p magnesium-window
   fi
 fi
 
