@@ -1,10 +1,10 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { drive } from "./drive.mjs";
-import { APP, openRun, ownCopy, sleep } from "./window.mjs";
+import { APP, openRun, ownCopy, sleep, startWindow } from "./window.mjs";
 
 const LONG_TITLE = "Standard errors, the long lesson";
 const SHORT_TITLE = "Sampling, a short lesson";
@@ -137,9 +137,6 @@ const part = (n, k) =>
 const passage = (n) => `${[1, 2, 3, 4].map((k) => part(n, k)).join("\n\n")}\n\nPassage ${n} ends here.`;
 
 const open = new Set();
-process.on("exit", () => {
-  for (const w of open) w.child.kill("SIGKILL");
-});
 let run;
 let course;
 let launches = 0;
@@ -195,7 +192,7 @@ async function start(name, home, { perf = false, pre = [], env = {}, agentPath }
   const logFile = join(out, "logs", `${name}-${launches}.log`);
   const log = openSync(logFile, "w");
   const spawnAt = Date.now();
-  const child = spawn(program, [], { env: childEnv, stdio: ["ignore", log, log] });
+  const child = startWindow(program, [], { env: childEnv, stdio: ["ignore", log, log] });
   const exited = new Promise((done) => child.on("exit", (code) => done(code)));
   const w = { name, child, exited, driveDir, perfFile, logFile, spawnAt, webBefore, op: (op, options) => drive(driveDir, op, options) };
   open.add(w);

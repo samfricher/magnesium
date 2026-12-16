@@ -1,10 +1,11 @@
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { drive } from "./drive.mjs";
+import { startWindow } from "./window.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -85,7 +86,7 @@ async function launch(name, { home = windowHome, folder = null } = {}) {
   if (agent) env.MAGNESIUM_APP_AGENT = agent;
   else delete env.MAGNESIUM_APP_AGENT;
   const log = openSync(join(out, `window-${name}.log`), "w");
-  const child = spawn(binary, [], { env, stdio: ["ignore", log, log] });
+  const child = startWindow(binary, [], { env, stdio: ["ignore", log, log] });
   const exited = new Promise((done) => child.on("exit", (code) => done(code)));
   const window = { name, child, exited, driveDir, perfFile, op: (op, options) => drive(driveDir, op, options) };
   launches[name] = window;

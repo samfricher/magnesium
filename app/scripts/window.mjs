@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
-import { copyFileSync, constants, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { copyFileSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,47 +9,47 @@ import { drive } from "./drive.mjs";
 export const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
-const liveChildren = new Set();
-let reapWired = false;
-function wireReap() {
-  if (reapWired) return;
-  reapWired = true;
-  const reapAll = () => {
-    for (const child of liveChildren) {
-      if (child.exitCode === null && !child.killed) {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-        }
-      }
-    }
-    liveChildren.clear();
-  };
-  process.on("exit", reapAll);
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.on(signal, () => {
-      reapAll();
-      process.exit(130);
+const copies = new Set();
+const windows = new Set();
+let reaper = null;
+
+function tellReaper(what) {
+  if (!reaper) {
+    reaper = spawn(process.execPath, [join(APP, "scripts/reaper.mjs")], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    reaper.on("error", () => {});
+    reaper.stdin.on("error", () => {});
+    reaper.unref();
+    reaper.stdin.unref();
+    process.on("exit", () => {
+      for (const child of windows) child.kill("SIGKILL");
     });
+    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
   }
+  reaper.stdin.write(`${JSON.stringify(what)}\n`);
+}
+
+export function startWindow(binary, args, options) {
+  const program = realpathSync(binary);
+  const child = spawn(program, args, options);
+  windows.add(child);
+  child.on("exit", () => windows.delete(child));
+  if (child.pid && !copies.has(program)) tellReaper({ pid: child.pid, program });
+  return child;
 }
 
 export function ownCopy(binary, { keep = false } = {}) {
   const name = `magnesium-window-run-${process.pid}-${Date.now().toString(36)}`;
-  const copy = join(dirname(binary), name);
   try {
+    const copy = join(realpathSync(dirname(binary)), name);
+    if (!keep) {
+      copies.add(copy);
+      tellReaper({ copy });
+    }
     copyFileSync(binary, copy, constants.COPYFILE_FICLONE);
+    return copy;
   } catch {
     return binary;
   }
-  if (keep) return copy;
-  process.on("exit", () => {
-    for (const path of [copy, join(homedir(), "Library", "WebKit", name), join(homedir(), "Library", "Caches", name)]) {
-      rmSync(path, { recursive: true, force: true });
-    }
-  });
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
-  return copy;
 }
 
 export function openRun({ binary, out, stem = (name) => name, keep = false, runtimeProgram, map = false }) {
@@ -88,15 +88,8 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
     delete env.MAGNESIUM_APP_SELFTEST;
     delete env.MAGNESIUM_APP_FOLDER;
     const log = openSync(join(out, `window-${stem(name)}.log`), "w");
-    wireReap();
-    const child = spawn(program, [], { env, stdio: ["ignore", log, log] });
-    if (!keep) liveChildren.add(child);
-    const exited = new Promise((done) =>
-      child.on("exit", (code) => {
-        liveChildren.delete(child);
-        done(code);
-      }),
-    );
+    const child = (keep ? spawn : startWindow)(program, [], { env, stdio: ["ignore", log, log] });
+    const exited = new Promise((done) => child.on("exit", (code) => done(code)));
     const window = { name, child, exited, driveDir, op: (op, options) => drive(driveDir, op, options) };
     const start = Date.now();
     for (;;) {
