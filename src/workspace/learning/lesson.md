@@ -38,7 +38,7 @@ Write as you would speak to one person across a table: the idea in a sentence or
 
 ## Recording
 
-Record every learner message with `turn` before you reply (or one trailing ` ```turn ` block in the window engine). One call a message is the norm: the marks in `answers` together with what your reply will do in `reply`. Call it twice only when its result decides the reply, as on a conversation's first message, whose result carries this guidance and the state.
+Record every learner message with `turn` before you reply (or one trailing ` ```turn ` block in the window engine). One call a message is the norm: the marks in `answers` together with what your reply will do in `reply`. Call it twice only when its result decides the reply, as when it first brings you this guidance.
 
 - **Honest marking.** Mark each item touched, with a one-line note on what broke. Never round up, and never guess how an answer was done: their words or what you can see settle `source` and `confidence`, or you leave them out. Reuse map ids (or one stable id per unmapped idea).
 - **What else a message shows.** A question, a restatement or one step of a larger answer can show that an item is missing or held: say it in `noticed`. A bare ok shows nothing. A wish about how to be taught from now on goes in `standing`, in their words.
