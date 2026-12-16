@@ -143,7 +143,7 @@ fn credit_of(
     carriers(view, item)
         .into_iter()
         .filter_map(|(by, links)| {
-            let passed = states.get(&by)?.passes.iter().map(|(day, _)| *day).max()?;
+            let passed = states.get(&by)?.answer_passed?;
             let since = (passed - memory.day).num_days();
             let days = (since as f64 * CARRY_SHARE.powi(i32::from(links))).floor() as i64;
             (days > 0).then_some(Credit { by, links, days })

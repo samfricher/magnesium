@@ -1202,6 +1202,21 @@ fn a_gap_that_has_closed_stays_closed_whatever_is_answered_later() {
 }
 
 #[test]
+fn a_step_moves_no_check_of_what_its_item_rests_on() {
+    let mut conn = store::in_memory().unwrap();
+    let view = map(&[("b", "c")], &["a", "b", "c"]);
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "c", noon() - 10 * DAY, "as_source");
+    let due = |conn: &Connection| on(conn, &view, noon() + DAY).items["c"].due;
+    let before = due(&conn);
+    say(&mut conn, 20, larger("a", "b", "used", "none"), noon());
+    let b = &state::states(&conn, i64::MAX)["b"];
+    assert_eq!(b.passes.len(), 1, "the step counts for b");
+    assert_eq!(on(&conn, &view, noon() + DAY).items["c"].credit, None);
+    assert_eq!(due(&conn), before);
+}
+
+#[test]
 fn a_mark_and_a_step_that_become_one_item_are_one_answer_however_the_state_is_built() {
     for (marked, stepped) in [("new", "old"), ("old", "new")] {
         for apart in [false, true] {

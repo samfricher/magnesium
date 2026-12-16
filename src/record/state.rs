@@ -111,6 +111,8 @@ pub(crate) struct ItemState {
     pub(crate) last_gap_at: Option<i64>,
     pub(crate) memory: Option<Memory>,
     #[serde(default)]
+    pub(crate) answer_passed: Option<NaiveDate>,
+    #[serde(default)]
     pub(crate) shown_gap: Option<(i64, NaiveDate)>,
     #[serde(default)]
     pub(crate) gap_since: bool,
@@ -560,6 +562,9 @@ pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) 
             Kind::Pass => {
                 state.sure_wrong = false;
                 state.last_pass_at = Some(event.at);
+                if !event.step {
+                    state.answer_passed = state.answer_passed.max(Some(event.day));
+                }
                 match state.passes.iter_mut().find(|(d, _)| *d == event.day) {
                     Some(found) => found.1 |= event.new_setting,
                     None => state.passes.push((event.day, event.new_setting)),
@@ -568,6 +573,7 @@ pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) 
             Kind::Reset => {
                 state.reset = true;
                 state.passes.clear();
+                state.answer_passed = None;
                 state.anchor = Some(event.day);
                 state.last_gap_at = Some(event.at);
             }
