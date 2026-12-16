@@ -18,8 +18,8 @@ const ERROR_AT_MOST = 300;
 const GREEDY = { error: "it took too much memory and was stopped" };
 const CROWDED = { error: "stopped while another picture took too much memory" };
 
-type Waiting = { n: number; since: number; done: (answer: Answer) => void; timer: number };
-type Running = { waiting: Map<number, Waiting>; answered: boolean; idle: number };
+type Waiting = { n: number; since: number; drawing: boolean; done: (answer: Answer) => void; timer: number };
+type Running = { waiting: Map<number, Waiting>; drawn: boolean; idle: number };
 
 let frame: HTMLIFrameElement | null = null;
 let ready: Promise<void> | null = null;
@@ -40,7 +40,7 @@ function finish(one: Running, n: number, answer: Answer): void {
   const found = one.waiting.get(n);
   if (!found) return;
   one.waiting.delete(n);
-  one.answered = true;
+  if (found.drawing && !("error" in answer)) one.drawn = true;
   window.clearTimeout(found.timer);
   found.done("error" in answer ? { error: String(answer.error).slice(0, ERROR_AT_MOST) } : answer);
 }
@@ -149,7 +149,7 @@ async function askOnce(key: string, source: string, what: Ask): Promise<Answer> 
       least = Infinity;
       looked = -Infinity;
     }
-    one = { waiting: new Map(), answered: false, idle: 0 };
+    one = { waiting: new Map(), drawn: false, idle: 0 };
     running.set(key, one);
     say({ id: key, source: `${kit}\n${wholeTex(source)}` });
   }
@@ -164,8 +164,8 @@ async function askOnce(key: string, source: string, what: Ask): Promise<Answer> 
       }
       done(answer);
     };
-    const timer = window.setTimeout(() => stop(key, { error: "it ran for too long and was stopped" }), held.answered ? EACH_MS : FIRST_MS);
-    held.waiting.set(n, { n, since: performance.now(), done: settled, timer });
+    const timer = window.setTimeout(() => stop(key, { error: "it ran for too long and was stopped" }), held.drawn ? EACH_MS : FIRST_MS);
+    held.waiting.set(n, { n, since: performance.now(), drawing: !what.about, done: settled, timer });
     say({ id: key, ask: { ...what, n } });
     void look();
   });
