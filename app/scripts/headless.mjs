@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -9,7 +9,7 @@ import { clean } from "./headless-host.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ALL = ["selftest", "visuals.mjs", "visuals-use.mjs", "visuals-locked.mjs"];
-const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--keep]";
+const USAGE = "usage: node scripts/headless.mjs all|selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--only <section>[,<section>...]] [--list] [--keep]";
 
 function refuse(words, code = 1) {
   console.error(words);
@@ -23,13 +23,16 @@ function options(argv) {
     if (flag === "all") given.kinds = ALL;
     else if (flag === "selftest") given.kinds = [flag];
     else if (flag === "--keep") given.keep = true;
-    else if (!["script", "--copies", "--runs", "--host", "--dist", "--runtime"].includes(flag)) refuse(`headless: unknown argument ${flag}\n${USAGE}`, 64);
+    else if (flag === "--list") given.list = true;
+    else if (!["script", "--copies", "--runs", "--host", "--dist", "--runtime", "--only"].includes(flag)) refuse(`headless: unknown argument ${flag}\n${USAGE}`, 64);
     else if (!argv[++i]) refuse(`headless: ${flag} needs a value\n${USAGE}`, 64);
     else if (flag === "script") given.kinds = [argv[i]];
     else if (flag === "--copies") given.copies = Math.max(1, Number(argv[i]) || 1);
+    else if (flag === "--only") given.only = argv[i];
     else given[flag.slice(2)] = resolve(argv[i]);
   }
   if (given.kinds.length === 0) refuse(USAGE, 64);
+  if ((given.only || given.list) && given.kinds.length !== 1) refuse(`headless: --only and --list name sections of one check, not of all\n${USAGE}`, 64);
   return given;
 }
 
@@ -89,8 +92,8 @@ async function copy(kind, n) {
   const env = { ...clean(process.env), TMPDIR: out, MAGNESIUM_HEADLESS_DIST: given.dist };
   const ran =
     kind === "selftest"
-      ? await start("sh", [join(APP, "scripts/selftest.sh"), "--quick"], { ...env, MAGNESIUM_KEEP_WORK: "1", MAGNESIUM_TEST_BINARY: given.runtime, MAGNESIUM_APP_BIN: join(APP, "scripts/headless-app.mjs"), MAGNESIUM_HEADLESS_HOST: given.host })
-      : await start(process.execPath, ["--import", join(APP, "scripts/headless-hook.mjs"), join(APP, "scripts", kind), given.host, join(out, "out"), given.runtime], env);
+      ? await start("sh", [join(APP, "scripts/selftest.sh"), "--quick", ...only], { ...env, MAGNESIUM_KEEP_WORK: "1", MAGNESIUM_TEST_BINARY: given.runtime, MAGNESIUM_APP_BIN: join(APP, "scripts/headless-app.mjs"), MAGNESIUM_HEADLESS_HOST: given.host })
+      : await start(process.execPath, ["--import", join(APP, "scripts/headless-hook.mjs"), join(APP, "scripts", kind), given.host, join(out, "out"), given.runtime, ...only], env);
   writeFileSync(join(out, "said.log"), ran.out + ran.err);
   let steps = 0;
   let skipped = [];
@@ -116,6 +119,13 @@ async function copy(kind, n) {
 }
 
 const given = options(process.argv.slice(2));
+const only = given.only ? ["--only", given.only] : [];
+if (given.list) {
+  const [kind] = given.kinds;
+  const listed = kind === "selftest" ? execFileSync("sh", [join(APP, "scripts/selftest.sh"), "--list"], { cwd: APP, encoding: "utf8" }) : execFileSync(process.execPath, [join(APP, "scripts", kind), "--list"], { cwd: APP, encoding: "utf8" });
+  process.stdout.write(listed);
+  process.exit(0);
+}
 const ready = { host: given.host, pages: given.dist && join(given.dist, "index.html"), runtime: given.runtime };
 for (const [name, path] of Object.entries(ready)) if (path && !existsSync(path)) refuse(`headless: the ${name} given: nothing at ${path}`);
 if (!existsSync(webkit.executablePath())) refuse("headless: Playwright's WebKit is not installed; in app/, run: npx playwright-core install webkit");
