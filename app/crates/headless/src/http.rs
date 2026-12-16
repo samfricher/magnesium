@@ -11,7 +11,9 @@ pub struct Request {
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.get(&name.to_ascii_lowercase()).map(String::as_str)
+        self.headers
+            .get(&name.to_ascii_lowercase())
+            .map(String::as_str)
     }
 }
 
@@ -36,7 +38,10 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
         }
     }
-    if let Some(length) = headers.get("content-length").and_then(|n| n.parse::<usize>().ok()) {
+    if let Some(length) = headers
+        .get("content-length")
+        .and_then(|n| n.parse::<usize>().ok())
+    {
         let mut body = vec![0u8; length.min(1 << 20)];
         reader.read_exact(&mut body)?;
     }
@@ -53,15 +58,15 @@ fn decode(path: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Some(byte) = std::str::from_utf8(&bytes[i + 1..i + 3])
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(byte) = std::str::from_utf8(&bytes[i + 1..i + 3])
                 .ok()
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-            {
-                out.push(byte);
-                i += 3;
-                continue;
-            }
+        {
+            out.push(byte);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -69,7 +74,13 @@ fn decode(path: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn respond(stream: &mut TcpStream, status: u16, kind: &str, headers: &[(&str, String)], body: &[u8]) -> io::Result<()> {
+pub fn respond(
+    stream: &mut TcpStream,
+    status: u16,
+    kind: &str,
+    headers: &[(&str, String)],
+    body: &[u8],
+) -> io::Result<()> {
     let reason = match status {
         200 => "OK",
         101 => "Switching Protocols",
@@ -92,7 +103,11 @@ pub fn respond(stream: &mut TcpStream, status: u16, kind: &str, headers: &[(&str
 }
 
 pub fn kind_of(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+    {
         "html" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "css" => "text/css; charset=utf-8",

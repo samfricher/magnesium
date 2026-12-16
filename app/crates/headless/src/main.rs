@@ -59,11 +59,18 @@ fn main() {
     };
 
     let app = TcpListener::bind(("127.0.0.1", port)).expect("the pages' port could not be opened");
-    let frames = TcpListener::bind(("127.0.0.1", 0)).expect("the pictures' port could not be opened");
+    let frames =
+        TcpListener::bind(("127.0.0.1", 0)).expect("the pictures' port could not be opened");
     let served = Arc::new(Served {
         dist,
-        origin: format!("127.0.0.1:{}", app.local_addr().map(|a| a.port()).unwrap_or(0)),
-        frame: format!("http://127.0.0.1:{}", frames.local_addr().map(|a| a.port()).unwrap_or(0)),
+        origin: format!(
+            "127.0.0.1:{}",
+            app.local_addr().map(|a| a.port()).unwrap_or(0)
+        ),
+        frame: format!(
+            "http://127.0.0.1:{}",
+            frames.local_addr().map(|a| a.port()).unwrap_or(0)
+        ),
     });
 
     mg_core::paths::warm_up();
@@ -102,7 +109,10 @@ fn main() {
         }
     });
 
-    println!("mg-headless http://{}/ frame {}/", served.origin, served.frame);
+    println!(
+        "mg-headless http://{}/ frame {}/",
+        served.origin, served.frame
+    );
     let _ = std::io::stdout().flush();
     for stream in app.incoming().flatten() {
         let served = Arc::clone(&served);
@@ -132,7 +142,13 @@ fn serve_app(mut stream: TcpStream, served: &Served) {
     let path = request.path.as_str();
     if path == "/__headless/shim.js" {
         let body = SHIM.replace("__FRAME__", &format!("{}/", served.frame));
-        let _ = http::respond(&mut stream, 200, "text/javascript; charset=utf-8", &[], body.as_bytes());
+        let _ = http::respond(
+            &mut stream,
+            200,
+            "text/javascript; charset=utf-8",
+            &[],
+            body.as_bytes(),
+        );
         return;
     }
     if path == "/__headless/firstframe/held.js" {
@@ -148,7 +164,11 @@ fn serve_app(mut stream: TcpStream, served: &Served) {
             return;
         };
         let page = page
-            .replacen("<head>", "<head>\n    <script src=\"/__headless/shim.js\"></script>", 1)
+            .replacen(
+                "<head>",
+                "<head>\n    <script src=\"/__headless/shim.js\"></script>",
+                1,
+            )
             .replace("firstframe://localhost/", "/__headless/firstframe/");
         let policy = page_policy(served);
         let _ = http::respond(
@@ -183,17 +203,32 @@ fn serve_frame(mut stream: TcpStream, served: &Served) {
         "default-src 'none'; script-src {frame}/frame.js; worker-src blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
         frame = served.frame
     );
-    let headers = [("Content-Security-Policy", policy), ("Referrer-Policy", "no-referrer".to_owned())];
+    let headers = [
+        ("Content-Security-Policy", policy),
+        ("Referrer-Policy", "no-referrer".to_owned()),
+    ];
     match request.path.as_str() {
         "/" => {
             let page = FRAME_PAGE.replace("visual://localhost/frame.js", "/frame.js");
-            let _ = http::respond(&mut stream, 200, "text/html; charset=utf-8", &headers, page.as_bytes());
+            let _ = http::respond(
+                &mut stream,
+                200,
+                "text/html; charset=utf-8",
+                &headers,
+                page.as_bytes(),
+            );
         }
         "/frame.js" => {
             let script = std::env::var_os("MAGNESIUM_APP_VISUAL_FRAME")
                 .and_then(|path| std::fs::read_to_string(path).ok())
                 .unwrap_or_else(|| FRAME_SCRIPT.to_owned());
-            let _ = http::respond(&mut stream, 200, "text/javascript; charset=utf-8", &headers, script.as_bytes());
+            let _ = http::respond(
+                &mut stream,
+                200,
+                "text/javascript; charset=utf-8",
+                &headers,
+                script.as_bytes(),
+            );
         }
         _ => {
             let _ = http::respond(&mut stream, 404, "text/plain; charset=utf-8", &headers, b"");
@@ -218,7 +253,10 @@ fn socket(mut stream: TcpStream, request: &http::Request) {
         return;
     };
     let writer = Arc::new(ws::Writer::new(out));
-    CLIENTS.lock().unwrap_or_else(|p| p.into_inner()).push(Arc::clone(&writer));
+    CLIENTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .push(Arc::clone(&writer));
     while let Ok(Some(message)) = ws::read(&mut stream, &writer) {
         let ws::Message::Text(text) = message else {
             continue;
@@ -245,7 +283,9 @@ fn answer_one(writer: &ws::Writer, asked: Value) {
     let reply = catch_unwind(AssertUnwindSafe(|| commands::call(host, &cmd, &args)))
         .unwrap_or_else(|_| Err(format!("the command {cmd} panicked")));
     let _ = match reply {
-        Ok(Out::Json(value)) => writer.text(&json!({ "id": id, "ok": true, "value": value }).to_string()),
+        Ok(Out::Json(value)) => {
+            writer.text(&json!({ "id": id, "ok": true, "value": value }).to_string())
+        }
         Ok(Out::Bytes(bytes)) => {
             let mut framed = (id as u32).to_be_bytes().to_vec();
             framed.extend_from_slice(&bytes);

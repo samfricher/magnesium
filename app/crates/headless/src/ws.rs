@@ -7,7 +7,7 @@ const LARGEST: u64 = 512 * 1024 * 1024;
 
 pub enum Message {
     Text(String),
-    Binary(Vec<u8>),
+    Binary,
 }
 
 pub fn accept_key(key: &str) -> String {
@@ -72,7 +72,10 @@ pub fn read(stream: &mut TcpStream, writer: &Writer) -> io::Result<Option<Messag
             len = u64::from_be_bytes(b);
         }
         if len > LARGEST {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "frame too large",
+            ));
         }
         let mut mask = [0u8; 4];
         if masked {
@@ -100,7 +103,7 @@ pub fn read(stream: &mut TcpStream, writer: &Writer) -> io::Result<Option<Messag
         }
         if fin {
             return Ok(Some(match kind {
-                0x2 => Message::Binary(whole),
+                0x2 => Message::Binary,
                 _ => Message::Text(String::from_utf8_lossy(&whole).into_owned()),
             }));
         }
@@ -119,7 +122,12 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     for chunk in message.chunks(64) {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         for i in 16..80 {
             w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
@@ -161,7 +169,11 @@ fn base64(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
         for i in 0..4 {
             if i <= chunk.len() {
@@ -180,6 +192,9 @@ mod tests {
 
     #[test]
     fn the_handshake_answers_as_the_websocket_standard_says() {
-        assert_eq!(accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+        assert_eq!(
+            accept_key("dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        );
     }
 }

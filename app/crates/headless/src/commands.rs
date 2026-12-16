@@ -61,7 +61,9 @@ type Reply = Result<Out, String>;
 type Handler = fn(&Host, &Value) -> Reply;
 
 fn json<T: Serialize>(value: T) -> Reply {
-    serde_json::to_value(value).map(Out::Json).map_err(|e| e.to_string())
+    serde_json::to_value(value)
+        .map(Out::Json)
+        .map_err(|e| e.to_string())
 }
 
 fn plain<T: Serialize, E: Display>(result: Result<T, E>) -> Reply {
@@ -99,7 +101,11 @@ fn folder(args: &Value) -> Result<Option<PathBuf>, String> {
 fn note(what: Value) {
     if let Some(path) = std::env::var_os(NOTED_ENV).filter(|p| !p.is_empty()) {
         use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = writeln!(file, "{what}");
         }
     }
@@ -123,14 +129,30 @@ pub static TABLE: &[(&str, Handler)] = &[
     ("initial_folder", |_, _| json(initial_folder())),
     ("recent", |h, _| json(h.manager.recent())),
     ("library", |h, _| json(h.manager.library())),
-    ("forget_folder", |h, a| plain(h.manager.forget_folder(Path::new(&arg::<String>(a, "path")?)))),
+    ("forget_folder", |h, a| {
+        plain(
+            h.manager
+                .forget_folder(Path::new(&arg::<String>(a, "path")?)),
+        )
+    }),
     ("find_folders", |h, _| json(h.manager.find_folders())),
     ("activity", |h, _| json(h.manager.activity())),
-    ("open_folder", |h, a| plain(h.manager.open_folder(Path::new(&arg::<String>(a, "path")?)))),
-    ("home", |h, a| plain(h.manager.home_at(folder(a)?.as_deref()))),
-    ("visit_folder", |h, a| plain(h.manager.visit_folder(Path::new(&arg::<String>(a, "path")?)))),
+    ("open_folder", |h, a| {
+        plain(h.manager.open_folder(Path::new(&arg::<String>(a, "path")?)))
+    }),
+    ("home", |h, a| {
+        plain(h.manager.home_at(folder(a)?.as_deref()))
+    }),
+    ("visit_folder", |h, a| {
+        plain(
+            h.manager
+                .visit_folder(Path::new(&arg::<String>(a, "path")?)),
+        )
+    }),
     ("workspaces", |h, _| json(h.manager.workspaces())),
-    ("lessons", |h, a| plain(h.manager.lessons(folder(a)?.as_deref()))),
+    ("lessons", |h, a| {
+        plain(h.manager.lessons(folder(a)?.as_deref()))
+    }),
     ("lesson_page", |h, a| {
         let limit: usize = arg(a, "limit")?;
         plain(h.manager.lesson_page(
@@ -140,12 +162,24 @@ pub static TABLE: &[(&str, Handler)] = &[
             limit.clamp(1, 400),
         ))
     }),
-    ("touch_session", |h, a| plain(h.manager.touch_session(folder(a)?.as_deref(), &arg::<String>(a, "session")?))),
+    ("touch_session", |h, a| {
+        plain(
+            h.manager
+                .touch_session(folder(a)?.as_deref(), &arg::<String>(a, "session")?),
+        )
+    }),
     ("rename_session", |h, a| {
-        plain(h.manager.rename_session(folder(a)?.as_deref(), &arg::<String>(a, "session")?, &arg::<String>(a, "title")?))
+        plain(h.manager.rename_session(
+            folder(a)?.as_deref(),
+            &arg::<String>(a, "session")?,
+            &arg::<String>(a, "title")?,
+        ))
     }),
     ("share_file", |h, a| {
-        let file = h.manager.shareable_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?).map_err(|e| e.to_string())?;
+        let file = h
+            .manager
+            .shareable_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?)
+            .map_err(|e| e.to_string())?;
         note(json!({"shared": file}));
         json(())
     }),
@@ -159,15 +193,28 @@ pub static TABLE: &[(&str, Handler)] = &[
         *h.menu.lock().unwrap_or_else(|p| p.into_inner()) = arg(a, "spec")?;
         json(())
     }),
-    ("set_up", |h, a| plain(h.manager.set_up_at(folder(a)?.as_deref()))),
-    ("upgrade_folder", |h, a| plain(h.manager.upgrade_folder_at(folder(a)?.as_deref()))),
-    ("new_folder", |h, a| plain(h.manager.new_folder(Path::new(&arg::<String>(a, "path")?)))),
+    ("set_up", |h, a| {
+        plain(h.manager.set_up_at(folder(a)?.as_deref()))
+    }),
+    ("upgrade_folder", |h, a| {
+        plain(h.manager.upgrade_folder_at(folder(a)?.as_deref()))
+    }),
+    ("new_folder", |h, a| {
+        plain(h.manager.new_folder(Path::new(&arg::<String>(a, "path")?)))
+    }),
     ("setup", |h, _| json(h.manager.setup())),
     ("replace_runtime", |h, _| json(h.manager.replace_runtime())),
     ("keep_runtime", |h, _| json(h.manager.keep_runtime())),
     ("account", |h, _| json(h.manager.account())),
-    ("set_payment", |h, a| json(h.manager.set_payment(arg::<Payment>(a, "payment")?))),
-    ("set_permissions", |h, a| plain(h.manager.set_permissions(arg::<Permissions>(a, "permissions")?))),
+    ("set_payment", |h, a| {
+        json(h.manager.set_payment(arg::<Payment>(a, "payment")?))
+    }),
+    ("set_permissions", |h, a| {
+        plain(
+            h.manager
+                .set_permissions(arg::<Permissions>(a, "permissions")?),
+        )
+    }),
     ("sign_in", |h, _| plain(h.manager.sign_in())),
     ("about", |_, _| {
         json(json!({
@@ -182,14 +229,23 @@ pub static TABLE: &[(&str, Handler)] = &[
         json(())
     }),
     ("engine", |h, _| json(h.manager.engine())),
-    ("set_engine", |h, a| json(h.manager.set_engine(arg::<Engine>(a, "engine")?))),
+    ("set_engine", |h, a| {
+        json(h.manager.set_engine(arg::<Engine>(a, "engine")?))
+    }),
     ("models", |h, _| json(h.manager.models())),
     ("ask_models", |h, _| json(h.manager.ask_models())),
     ("set_pick", |h, a| {
-        plain(h.manager.set_pick(&arg::<String>(a, "model")?, arg::<Option<String>>(a, "effort")?.as_deref()))
+        plain(h.manager.set_pick(
+            &arg::<String>(a, "model")?,
+            arg::<Option<String>>(a, "effort")?.as_deref(),
+        ))
     }),
     ("session_models", |h, a| {
-        json(h.manager.models_at(folder(a)?.as_deref(), arg::<Option<String>>(a, "session")?.as_deref(), arg(a, "live")?))
+        json(h.manager.models_at(
+            folder(a)?.as_deref(),
+            arg::<Option<String>>(a, "session")?.as_deref(),
+            arg(a, "live")?,
+        ))
     }),
     ("set_session_model", |h, a| {
         plain(h.manager.set_model_at(
@@ -208,21 +264,54 @@ pub static TABLE: &[(&str, Handler)] = &[
             arg::<Option<String>>(a, "title")?.as_deref(),
         ))
     }),
-    ("send", |h, a| plain(h.manager.send_beside(&arg::<String>(a, "text")?, arg::<Option<Signals>>(a, "signals")?))),
-    ("send_new_lesson", |h, a| plain(h.manager.send_new_lesson(&arg::<String>(a, "goal")?))),
-    ("send_shown", |h, a| plain(h.manager.send_shown(&arg::<String>(a, "shown")?, &arg::<String>(a, "sent")?))),
+    ("send", |h, a| {
+        plain(h.manager.send_beside(
+            &arg::<String>(a, "text")?,
+            arg::<Option<Signals>>(a, "signals")?,
+        ))
+    }),
+    ("send_new_lesson", |h, a| {
+        plain(h.manager.send_new_lesson(&arg::<String>(a, "goal")?))
+    }),
+    ("send_shown", |h, a| {
+        plain(
+            h.manager
+                .send_shown(&arg::<String>(a, "shown")?, &arg::<String>(a, "sent")?),
+        )
+    }),
     ("interrupt", |h, _| plain(h.manager.interrupt())),
-    ("decide", |h, a| plain(h.manager.decide(&arg::<String>(a, "id")?, arg::<Decision>(a, "decision")?))),
-    ("answer", |h, a| plain(h.manager.answer(&arg::<String>(a, "id")?, &arg::<Vec<Answer>>(a, "answers")?))),
-    ("stop", |h, a| plain(h.manager.stop(arg::<Option<String>>(a, "stopped_at")?.as_deref()))),
+    ("decide", |h, a| {
+        plain(
+            h.manager
+                .decide(&arg::<String>(a, "id")?, arg::<Decision>(a, "decision")?),
+        )
+    }),
+    ("answer", |h, a| {
+        plain(
+            h.manager
+                .answer(&arg::<String>(a, "id")?, &arg::<Vec<Answer>>(a, "answers")?),
+        )
+    }),
+    ("stop", |h, a| {
+        plain(
+            h.manager
+                .stop(arg::<Option<String>>(a, "stopped_at")?.as_deref()),
+        )
+    }),
     ("turns", |h, _| plain(h.manager.saved_turns())),
-    ("plan", |h, a| plain(h.manager.plan_at(folder(a)?.as_deref()))),
+    ("plan", |h, a| {
+        plain(h.manager.plan_at(folder(a)?.as_deref()))
+    }),
     ("set_block_minutes", |h, a| {
         h.manager.set_block_minutes(arg(a, "minutes")?);
         json(())
     }),
     ("attach", |h, a| {
-        plain(h.manager.attach_at(folder(a)?.as_deref(), Path::new(&arg::<String>(a, "path")?), &arg::<String>(a, "group")?))
+        plain(h.manager.attach_at(
+            folder(a)?.as_deref(),
+            Path::new(&arg::<String>(a, "path")?),
+            &arg::<String>(a, "group")?,
+        ))
     }),
     ("attach_bytes", |h, a| {
         plain(h.manager.attach_bytes_at(
@@ -233,13 +322,25 @@ pub static TABLE: &[(&str, Handler)] = &[
         ))
     }),
     ("camera_devices", |_, _| json(Vec::<Value>::new())),
-    ("take_photo", |_, _| Err("Photos from an iPhone or iPad can be taken on a Mac only.".into())),
+    ("take_photo", |_, _| {
+        Err("Photos from an iPhone or iPad can be taken on a Mac only.".into())
+    }),
     ("add_material", |h, a| {
-        let sources: Vec<PathBuf> = arg::<Vec<String>>(a, "paths")?.into_iter().map(PathBuf::from).collect();
+        let sources: Vec<PathBuf> = arg::<Vec<String>>(a, "paths")?
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
         plain(h.manager.add_material_at(folder(a)?.as_deref(), &sources))
     }),
-    ("add_pasted_text", |h, a| plain(h.manager.add_pasted_text_at(folder(a)?.as_deref(), &arg::<String>(a, "text")?))),
-    ("marks", |h, a| plain(h.manager.marks_at(folder(a)?.as_deref()))),
+    ("add_pasted_text", |h, a| {
+        plain(
+            h.manager
+                .add_pasted_text_at(folder(a)?.as_deref(), &arg::<String>(a, "text")?),
+        )
+    }),
+    ("marks", |h, a| {
+        plain(h.manager.marks_at(folder(a)?.as_deref()))
+    }),
     ("strike", |h, a| {
         plain(h.manager.strike_at(
             folder(a)?.as_deref(),
@@ -248,24 +349,58 @@ pub static TABLE: &[(&str, Handler)] = &[
             arg(a, "struck")?,
         ))
     }),
-    ("course_map", |h, a| plain(h.manager.course_map_at(folder(a)?.as_deref(), arg::<Option<String>>(a, "target")?.as_deref()))),
-    ("strike_line", |h, a| plain(h.manager.strike_line_at(folder(a)?.as_deref(), &arg::<LineStruck>(a, "asked")?))),
+    ("course_map", |h, a| {
+        plain(h.manager.course_map_at(
+            folder(a)?.as_deref(),
+            arg::<Option<String>>(a, "target")?.as_deref(),
+        ))
+    }),
+    ("strike_line", |h, a| {
+        plain(
+            h.manager
+                .strike_line_at(folder(a)?.as_deref(), &arg::<LineStruck>(a, "asked")?),
+        )
+    }),
     ("standing", |h, a| {
         let change = arg::<Option<StandingChange>>(a, "change")?.unwrap_or_default();
         plain(h.manager.standing_at(folder(a)?.as_deref(), &change))
     }),
-    ("logged_message", |h, a| plain(h.manager.message_at(folder(a)?.as_deref(), &arg::<String>(a, "event")?))),
-    ("answers_only", |h, a| plain(h.manager.answers_only_at(folder(a)?.as_deref()))),
-    ("material_list", |h, a| plain(h.manager.material_list_at(folder(a)?.as_deref()))),
-    ("source", |h, a| plain(h.manager.source_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?))),
+    ("logged_message", |h, a| {
+        plain(
+            h.manager
+                .message_at(folder(a)?.as_deref(), &arg::<String>(a, "event")?),
+        )
+    }),
+    ("answers_only", |h, a| {
+        plain(h.manager.answers_only_at(folder(a)?.as_deref()))
+    }),
+    ("material_list", |h, a| {
+        plain(h.manager.material_list_at(folder(a)?.as_deref()))
+    }),
+    ("source", |h, a| {
+        plain(
+            h.manager
+                .source_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?),
+        )
+    }),
     ("source_pdf", |h, a| {
         h.manager
             .source_pdf_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?)
             .map(Out::Bytes)
             .map_err(|e| e.to_string())
     }),
-    ("open_file", |h, a| plain(h.manager.open_file_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?))),
-    ("image", |h, a| plain(h.manager.image_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?))),
+    ("open_file", |h, a| {
+        plain(
+            h.manager
+                .open_file_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?),
+        )
+    }),
+    ("image", |h, a| {
+        plain(
+            h.manager
+                .image_at(folder(a)?.as_deref(), &arg::<String>(a, "path")?),
+        )
+    }),
     ("open_url", |_, a| {
         let url: String = arg(a, "url")?;
         let lower = url.to_ascii_lowercase();
@@ -276,28 +411,52 @@ pub static TABLE: &[(&str, Handler)] = &[
         json(())
     }),
     ("paper_start", |h, a| {
-        plain(h.manager.paper_start_at(folder(a)?.as_deref(), &arg::<Paper>(a, "paper")?, arg(a, "minutes")?))
+        plain(h.manager.paper_start_at(
+            folder(a)?.as_deref(),
+            &arg::<Paper>(a, "paper")?,
+            arg(a, "minutes")?,
+        ))
     }),
     ("paper_end", |h, a| {
-        let files: Vec<PathBuf> = arg::<Vec<String>>(a, "files")?.into_iter().map(PathBuf::from).collect();
-        let words = h.manager.paper_end_at(folder(a)?.as_deref(), &files).map_err(|e| e.to_string())?;
+        let files: Vec<PathBuf> = arg::<Vec<String>>(a, "files")?
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let words = h
+            .manager
+            .paper_end_at(folder(a)?.as_deref(), &files)
+            .map_err(|e| e.to_string())?;
         json(words.map(|(shown, sent)| json!({"shown": shown, "sent": sent})))
     }),
     ("selftest", |_, _| json(selftest_on())),
     ("selftest_report", |h, a| {
         if let Some(path) = std::env::var_os(SELFTEST_ENV) {
             let report: Value = arg(a, "report")?;
-            let _ = std::fs::write(path, serde_json::to_string_pretty(&report).unwrap_or_default());
+            let _ = std::fs::write(
+                path,
+                serde_json::to_string_pretty(&report).unwrap_or_default(),
+            );
         }
         h.exit(0)
     }),
-    ("glass_state", |_, _| json(json!({"can": true, "liquid": false, "reduce": false}))),
+    ("glass_state", |_, _| {
+        json(json!({"can": true, "liquid": false, "reduce": false}))
+    }),
     ("set_glass", |_, _| json(())),
     ("harness_config", |_, _| json(harness::config())),
     ("harness_next", |_, _| json(harness::next())),
-    ("harness_done", |_, a| plain(harness::done(arg(a, "id")?, &arg::<Value>(a, "result")?))),
-    ("harness_write", |_, a| plain(harness::write(&arg::<String>(a, "name")?, &arg::<Value>(a, "value")?))),
-    ("harness_idle", |h, _| json(harness::drive_dir().is_none() || !h.manager.busy())),
+    ("harness_done", |_, a| {
+        plain(harness::done(arg(a, "id")?, &arg::<Value>(a, "result")?))
+    }),
+    ("harness_write", |_, a| {
+        plain(harness::write(
+            &arg::<String>(a, "name")?,
+            &arg::<Value>(a, "value")?,
+        ))
+    }),
+    ("harness_idle", |h, _| {
+        json(harness::drive_dir().is_none() || !h.manager.busy())
+    }),
     ("harness_quit", |h, _| {
         if harness::drive_dir().is_none() {
             return json(());
@@ -334,11 +493,20 @@ mod tests {
     const WINDOW: &str = include_str!("../../../src-tauri/src/main.rs");
 
     fn window_commands() -> BTreeSet<String> {
-        let start = WINDOW.find("generate_handler![").expect("the window registers its commands") + "generate_handler![".len();
+        let start = WINDOW
+            .find("generate_handler![")
+            .expect("the window registers its commands")
+            + "generate_handler![".len();
         let end = start + WINDOW[start..].find(']').expect("the list ends");
         WINDOW[start..end]
             .split(',')
-            .map(|name| name.trim().rsplit("::").next().unwrap_or_default().to_owned())
+            .map(|name| {
+                name.trim()
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
             .filter(|name| !name.is_empty())
             .collect()
     }
@@ -347,10 +515,16 @@ mod tests {
     fn every_command_the_window_answers_is_answered_here_and_nothing_more() {
         let here: BTreeSet<String> = TABLE.iter().map(|(name, _)| (*name).to_owned()).collect();
         let window = window_commands();
-        assert!(window.len() > 80, "the window's list was not read: {window:?}");
+        assert!(
+            window.len() > 80,
+            "the window's list was not read: {window:?}"
+        );
         let missing: Vec<_> = window.difference(&here).collect();
         let extra: Vec<_> = here.difference(&window).collect();
-        assert!(missing.is_empty() && extra.is_empty(), "missing here: {missing:?}; not in the window: {extra:?}");
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "missing here: {missing:?}; not in the window: {extra:?}"
+        );
     }
 
     #[test]

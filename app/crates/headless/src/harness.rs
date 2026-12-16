@@ -68,7 +68,12 @@ pub fn next() -> Option<Value> {
     if NEXT.load(Ordering::SeqCst) == 0 {
         let _ = std::fs::create_dir_all(dir.join("in"));
         let _ = std::fs::create_dir_all(dir.join("out"));
-        let _ = NEXT.compare_exchange(0, last_answered(&dir) + 1, Ordering::SeqCst, Ordering::SeqCst);
+        let _ = NEXT.compare_exchange(
+            0,
+            last_answered(&dir) + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
     }
     let n = NEXT.load(Ordering::SeqCst);
     let text = std::fs::read_to_string(dir.join("in").join(format!("{n}.json"))).ok()?;
@@ -98,7 +103,9 @@ pub fn write(name: &str, value: &Value) -> Result<(), String> {
     }
     let plain = !name.is_empty()
         && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     match drive_dir() {
         Some(dir) if plain => write_whole(&dir.join(format!("{name}.json")), value),
         Some(_) => Err("not a plain name".into()),
