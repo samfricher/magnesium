@@ -58,6 +58,7 @@ fn last_answered(dir: &Path) -> u64 {
 pub fn config() -> Value {
     json!({
         "drive": drive_dir().is_some(),
+        "headless": true,
         "perf": perf_file().is_some(),
         "started_ms": STARTED_MS.get().copied().unwrap_or(0),
     })

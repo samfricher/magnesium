@@ -968,7 +968,7 @@ async function run(op: Op): Promise<Result> {
       await nextPaint();
       return { ok: true };
     case "ready":
-      return { ok: true, ready: shared.readyAt !== null, startup_ms: perfResult.startup_ms };
+      return { ok: true, ready: shared.readyAt !== null, startup_ms: perfResult.startup_ms, headless: config?.headless === true };
     case "errors":
       return { ok: true, errors: [...(window.__mgErrors ?? [])] };
     case "session": {
