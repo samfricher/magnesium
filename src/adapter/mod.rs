@@ -816,7 +816,16 @@ pub(crate) fn host_session_start(
     };
     check_workspace_binding(&workspace)?;
     let store = open_store(&workspace)?;
+    let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
+    let conversation = host;
     let host = host_context(host);
+    if goes_on && crate::record::thread_uses_turn(&workspace, &host) {
+        let mut notice = format!("Magnesium.{TURN_GUIDANCE_AT_START}");
+        if !crate::sittings::facts_before_reply() {
+            notice.push_str(&where_the_lesson_stands(&workspace, conversation, &host));
+        }
+        return Ok(Some(notice));
+    }
     let mut notice = hook_notice(
         &workspace,
         &store,
@@ -840,23 +849,55 @@ pub(crate) fn host_session_start(
     if let Some(state) =
         crate::record::state_text(&workspace, &host, crate::learner::store::now_ms())
     {
-        let room = NoticeHook::SessionStart { core_rules: false }
-            .additional_context_limit()
-            .saturating_sub(notice.len() + 2);
-        let mut kept = String::new();
-        for line in state.lines() {
-            if kept.len() + line.len() + 1 > room {
-                break;
-            }
-            kept.push('\n');
-            kept.push_str(line);
-        }
+        let limit = if crate::record::thread_uses_turn(&workspace, &host) {
+            STANDING_ROOM
+        } else {
+            NoticeHook::SessionStart { core_rules: false }.additional_context_limit()
+        };
+        let room = limit.saturating_sub(notice.len() + 2);
+        let (kept, _) = lines_within(state.lines(), room);
         if !kept.is_empty() {
             notice.push('\n');
             notice.push_str(&kept);
         }
     }
     Ok(Some(notice))
+}
+const STANDING: &str = "\n\nWhere this lesson stands, from the record:";
+const CLAUDE_CODE_TAKES: usize = 10_000;
+const STANDING_ROOM: usize = 9_500;
+const REST_OF_STANDING: &str = "\n(The rest comes with your first turn.)";
+
+fn where_the_lesson_stands(
+    workspace: &Workspace,
+    conversation: &HostIdentity,
+    host: &crate::learner::HostContext,
+) -> String {
+    let now_ms = crate::learner::store::now_ms();
+    let Some(standing) = crate::record::standing(workspace, host, now_ms) else {
+        return String::new();
+    };
+    let (kept, whole) = lines_within(standing.lines.iter().map(String::as_str), STANDING_ROOM);
+    if whole {
+        let _ = host::mark_told(workspace, conversation, standing.target.as_deref(), now_ms);
+        format!("{STANDING}{kept}")
+    } else {
+        format!("{STANDING}{kept}{REST_OF_STANDING}")
+    }
+}
+
+fn lines_within<'a>(lines: impl Iterator<Item = &'a str>, room: usize) -> (String, bool) {
+    let mut kept = String::new();
+    let mut used = 0;
+    for line in lines {
+        used += line.encode_utf16().count() + 1;
+        if used > room {
+            return (kept, false);
+        }
+        kept.push('\n');
+        kept.push_str(line);
+    }
+    (kept, true)
 }
 pub(crate) fn set_core_rules(on: bool) -> std::process::ExitCode {
     let result = std::env::current_dir()
@@ -1048,21 +1089,31 @@ pub(crate) fn host_user_prompt_submit(
     text: &str,
 ) -> Result<Option<String>, String> {
     let notice = prompt_notice(cwd, host, turn, ordinal, text)?;
-    if !crate::sittings::facts_before_reply() {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
         return Ok(notice);
+    };
+    let now_ms = crate::learner::store::now_ms();
+    let context = host_context(host);
+    let goes_on = host::still_to_be(&workspace, host, host::Carried::Handed)?;
+    let before = notice.as_deref().unwrap_or_default().encode_utf16().count() + 2;
+    let room = CLAUDE_CODE_TAKES.saturating_sub(before);
+    let carried = goes_on
+        .then(|| crate::record::carried(&workspace, &context, now_ms, room))
+        .flatten();
+    let facts = if crate::sittings::facts_before_reply() {
+        crate::record::opening_facts(
+            &workspace,
+            &context,
+            now_ms,
+            crate::just_checks::asked_in_words(text),
+            carried,
+        )
+    } else {
+        carried.map(|carried| format!("\n{carried}"))
+    };
+    if goes_on {
+        let _ = host::mark_carried(&workspace, host, host::Carried::Handed);
     }
-    let checks_only = crate::just_checks::asked_in_words(text);
-    let facts = Workspace::discover(cwd)
-        .ok()
-        .flatten()
-        .and_then(|workspace| {
-            crate::record::opening_facts(
-                &workspace,
-                &host_context(host),
-                crate::learner::store::now_ms(),
-                checks_only,
-            )
-        });
     Ok(match (notice, facts) {
         (Some(notice), Some(facts)) => Some(format!("{notice}\n{facts}")),
         (notice, _) => notice,
@@ -1203,7 +1254,9 @@ fn turn_notice(hook: NoticeHook, clauses: Vec<(&'static str, String)>) -> String
         NoticeHook::UserPromptSubmit => notice.push_str(TURN_GUIDANCE),
         NoticeHook::SessionStart { .. } => {
             notice.push_str(TURN_GUIDANCE_AT_START);
-            notice.push_str(LESSON_RELOAD);
+            if !crate::mcp::catalog::guided_by_the_window() {
+                notice.push_str(LESSON_RELOAD);
+            }
         }
     }
     let mut used = notice.len();

@@ -264,7 +264,8 @@ fn handle(
 ) -> Result<Option<Value>, String> {
     adapter::check_workspace_binding(workspace)?;
     let host = &HostIdentity::new(kind, &input.session_id)
-        .map_err(|detail| format!("unavailable_capture: {detail}"))?;
+        .map_err(|detail| format!("unavailable_capture: {detail}"))?
+        .in_this_process();
     match event {
         HookEvent::SessionStart => adapter::host::clear_session_ended(workspace, host)?,
         HookEvent::SessionEnd => {

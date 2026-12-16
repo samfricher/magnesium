@@ -27,6 +27,10 @@ pub(crate) const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) fn window_surface() -> bool {
     std::env::var(SURFACE_ENV).is_ok_and(|surface| surface == "window")
 }
+const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
+pub(crate) fn guided_by_the_window() -> bool {
+    window_surface() && std::env::var(GUIDANCE_ENV).is_ok_and(|place| place == "system")
+}
 pub(crate) fn tool_definitions() -> Vec<Tool> {
     CANONICAL_OPERATIONS
         .iter()
@@ -66,7 +70,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
+            "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (

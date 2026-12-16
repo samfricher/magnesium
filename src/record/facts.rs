@@ -17,7 +17,7 @@ const WRAPPER: [&str; 3] = [
 ];
 pub(crate) const DISPUTED: &str = "The learner disputes these marks. Look again at what they sent, attachments included, and at your key. Send correct for a mark that was wrong; where it stands, say why in a line or two.";
 
-fn rows<T>(
+pub(super) fn rows<T>(
     conn: &Connection,
     sql: &str,
     params: impl rusqlite::Params,
@@ -236,9 +236,12 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
 
 fn open_task_row(conn: &Connection, thread: Option<&str>) -> Option<(i64, String, String)> {
     conn.query_row(
-        "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
-            AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR {})
+              ORDER BY k.task_no DESC LIMIT 1",
+            super::turn::tasks_of("?1", "")
+        ),
         [thread],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
@@ -968,14 +971,23 @@ pub(crate) fn result(
         out["opening"] = json!(words);
     }
     if let Some(task) = request.reply.as_ref().and_then(|reply| reply.task.as_ref())
-        && let Some(written) = written_openings(conn, since)
-            .into_iter()
-            .find(|written| written.reference == task.reference.trim())
+        && let Some((reference, text, key)) = committed.task.and_then(|task_no| {
+            conn.query_row(
+                "SELECT o.ref, o.text, o.key FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
+                  WHERE l.task_no = ?1 AND lower(trim(o.ref)) = lower(?2)
+                  ORDER BY o.opening_no DESC LIMIT 1",
+                rusqlite::params![task_no, task.reference.trim()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
     {
         out["written"] = json!({
-            "ref": written.reference,
-            "task": written.text,
-            "key": written.key,
+            "ref": reference,
+            "task": text,
+            "key": key,
             "note": "Pose it in these words and mark the answer against this key.",
         });
     }

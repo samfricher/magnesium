@@ -47,23 +47,33 @@ pub fn study_root(folder: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Named<'a> {
+    pub session: &'a str,
+    pub resume: bool,
+    pub lesson: Option<&'a str>,
+}
+
 pub fn direct_args(
     folder: &Path,
     root: &Path,
     runtime: &Path,
     version: &str,
     prompt: &str,
-    session: &str,
-    resume: bool,
+    named: Named<'_>,
 ) -> Vec<String> {
+    let mut env = json!({
+        crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
+        claude::SURFACE_ENV: claude::SURFACE,
+    });
+    if let Some(lesson) = named.lesson {
+        env[claude::LESSON_ENV] = json!(lesson);
+    }
     let server = json!({"mcpServers": {"magnesium": {
         "command": runtime,
         "args": ["_internal", "mcp-server", "--plugin-version", version,
                  "--adapter-protocol-version", "2", "--host-kind", "claude"],
-        "env": {
-            crate::runtime::SESSION_ON_ENV: crate::runtime::SESSION_ON,
-            claude::SURFACE_ENV: claude::SURFACE,
-        },
+        "env": env,
     }}});
     let mut args: Vec<String> = [
         "-p",
@@ -116,10 +126,10 @@ pub fn direct_args(
         args.push("--add-dir".into());
         args.push(root.display().to_string());
     }
-    args.push(if resume {
-        format!("--resume={session}")
+    args.push(if named.resume {
+        format!("--resume={}", named.session)
     } else {
-        format!("--session-id={session}")
+        format!("--session-id={}", named.session)
     });
     args
 }
@@ -144,7 +154,7 @@ pub const ISOLATION: [(&str, &str); 3] = [
     (claude::CONNECTORS_ENV, "false"),
 ];
 
-fn new_session_id() -> String {
+pub(crate) fn new_session_id() -> String {
     let mut bytes = [0u8; 16];
     let random = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
     if random.is_err() {
@@ -174,7 +184,19 @@ pub(crate) fn runtime_version(program: &Path) -> Option<String> {
     out.split_whitespace().last().map(str::to_owned)
 }
 
-fn instructions(host: &HostClient) -> AgentResult<String> {
+pub(crate) fn instructions(host: &HostClient, stage: &str) -> Result<String, String> {
+    let loaded = host.call(
+        "context",
+        json!({"action": "instructions", "host": "claude", "stage": stage}),
+    )?;
+    loaded["text"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| "they came back empty".to_owned())
+}
+
+fn system_prompt(host: &HostClient) -> AgentResult<String> {
     if let Some(text) = env::var_os(PROMPT_ENV)
         .filter(|path| !path.is_empty())
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -182,26 +204,11 @@ fn instructions(host: &HostClient) -> AgentResult<String> {
     {
         return Ok(text);
     }
-    let loaded = host
-        .call(
-            "context",
-            json!({"action": "instructions", "host": "claude", "stage": STAGE}),
-        )
-        .map_err(|why| {
-            AgentError(format!(
-                "Magnesium could not give the tutor its instructions: {why}. In a terminal, run: magnesium info"
-            ))
-        })?;
-    loaded["text"]
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            AgentError(
-                "Magnesium gave the tutor no instructions. In a terminal, run: magnesium info"
-                    .into(),
-            )
-        })
+    instructions(host, STAGE).map_err(|why| {
+        AgentError(format!(
+            "Magnesium could not give the tutor its instructions: {why}. In a terminal, run: magnesium info"
+        ))
+    })
 }
 
 pub struct DirectTutor {
@@ -277,8 +284,9 @@ impl Harness for DirectTutor {
             folder.clone(),
             session.clone(),
             version.clone(),
-        );
-        let prompt = instructions(&host)?;
+        )
+        .within(options.lesson.clone());
+        let prompt = system_prompt(&host)?;
         let mut command = paths::command(&program);
         claude::apply_payment(&mut command, options.payment);
         let mut pick = Vec::new();
@@ -291,6 +299,7 @@ impl Harness for DirectTutor {
             .current_dir(&folder)
             .env("PWD", &folder)
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove(claude::LESSON_ENV)
             .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
             .envs(ISOLATION)
             .args(pick)
@@ -300,8 +309,11 @@ impl Harness for DirectTutor {
                 &runtime,
                 &version,
                 &prompt,
-                &session,
-                resumed.is_some(),
+                Named {
+                    session: &session,
+                    resume: resumed.is_some(),
+                    lesson: options.lesson.as_deref(),
+                },
             ))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -409,16 +421,11 @@ impl Harness for DirectTutor {
         }
         let id = shared.next_id();
         *lock(&shared.initialize) = Some(id.clone());
-        if shared
-            .write(&json!({
-                "type": "control_request",
-                "request_id": id,
-                "request": {"subtype": "initialize", "hooks": null},
-            }))
-            .is_err()
-        {
-            *lock(&shared.initialize) = None;
-        }
+        let _ = shared.write(&json!({
+            "type": "control_request",
+            "request_id": id,
+            "request": {"subtype": "initialize", "hooks": null},
+        }));
         let source = if shared.resumed { "resume" } else { "startup" };
         if let Err(why) =
             shared
@@ -588,6 +595,7 @@ const NOT_KNOWN: &str = "Your record did not answer in time, so your last messag
 const FROM_PLANNER: &str = "This message is from the planning run, not from the learner, and nothing of it is recorded as theirs. Tell the learner in your reply what it means for them, and ask the questions it lists. Write no turn block after this reply.";
 
 const SAVE_BUDGET: Duration = Duration::from_secs(20);
+const RESUME_WAIT: Duration = Duration::from_secs(20);
 
 struct Shared {
     sink: EventSink,
@@ -734,6 +742,41 @@ impl Shared {
         lock(&self.queue).push_back(item);
         self.wake.notify_all();
     }
+
+    fn answered(&self) {
+        let _queue = lock(&self.queue);
+        *lock(&self.initialize) = None;
+        self.wake.notify_all();
+    }
+
+    fn still_there(&self, limit: Duration) -> bool {
+        let deadline = Instant::now() + limit;
+        let mut queue = lock(&self.queue);
+        loop {
+            if queue.iter().any(|item| matches!(item, Item::Ended)) {
+                return false;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || lock(&self.initialize).is_none() {
+                return true;
+            }
+            queue = self
+                .wake
+                .wait_timeout(queue, left)
+                .map(|(guard, _)| guard)
+                .unwrap_or_else(|p| p.into_inner().0);
+        }
+    }
+
+    fn stopped(&self, interrupted: bool) {
+        let expected = self.closing.load(Ordering::SeqCst);
+        self.emit(AgentEvent::TurnEnded {
+            ok: expected || interrupted,
+            interrupted,
+            error: (!expected && !interrupted)
+                .then(|| "The tutor stopped before it finished.".into()),
+        });
+    }
 }
 
 fn read_loop(shared: &Arc<Shared>, stdout: impl Read, events: &Sender<Option<Value>>) {
@@ -787,7 +830,7 @@ fn on_control_response(shared: &Arc<Shared>, value: &Value) {
     if asked.is_none() || response["request_id"].as_str() != asked.as_deref() {
         return;
     }
-    *lock(&shared.initialize) = None;
+    shared.answered();
     let models = (response["subtype"] == "success")
         .then(|| crate::models::parse(&response["response"]))
         .flatten();
@@ -1113,6 +1156,11 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
     let sender = helpers::sender(words);
     let planner = sender.is_some();
     let turn_no = shared.turn_no.fetch_add(1, Ordering::SeqCst) + 1;
+    if turn_no == 1 && shared.resumed && !shared.still_there(RESUME_WAIT) {
+        shared.note("the conversation ended before its first message: nothing was kept of it");
+        shared.stopped(false);
+        return true;
+    }
     let prompt_id = format!("{}-{turn_no}-{}", shared.session, shared.next_id());
     let (notice, missed) = if planner {
         (None, false)
@@ -1181,14 +1229,7 @@ fn turn(shared: &Arc<Shared>, words: &str) -> bool {
         .as_ref()
         .is_some_and(|result| result["subtype"].as_str() == Some("success"));
     if said.ended {
-        let interrupted = sent;
-        let expected = shared.closing.load(Ordering::SeqCst);
-        shared.emit(AgentEvent::TurnEnded {
-            ok: expected || interrupted,
-            interrupted,
-            error: (!expected && !interrupted)
-                .then(|| "The tutor stopped before it finished.".into()),
-        });
+        shared.stopped(sent);
         return true;
     }
     if sent && !finished {
@@ -1424,6 +1465,10 @@ impl Conversation for DirectConversation {
         Err(AgentError("That question is no longer waiting.".into()))
     }
 
+    fn at_work(&self) -> bool {
+        self.shared.busy() || self.shared.helpers.planning.going()
+    }
+
     fn wait_saved(&self, limit: Duration) -> bool {
         self.shared.wait_idle(limit)
     }
@@ -1497,8 +1542,11 @@ mod tests {
             Path::new("/bin/magnesium"),
             "0.2.0",
             "You are the tutor.",
-            "0b0e7c3a-1111-4222-8333-444455556666",
-            false,
+            Named {
+                session: "0b0e7c3a-1111-4222-8333-444455556666",
+                resume: false,
+                lesson: None,
+            },
         );
         let after = |flag: &str| {
             args.iter()
@@ -1545,6 +1593,11 @@ mod tests {
             server["mcpServers"]["magnesium"]["env"]["MAGNESIUM_SURFACE"],
             "window"
         );
+        assert!(
+            server["mcpServers"]["magnesium"]["env"]
+                .get("MAGNESIUM_LESSON")
+                .is_none()
+        );
         assert_eq!(
             args.last().unwrap(),
             "--session-id=0b0e7c3a-1111-4222-8333-444455556666"
@@ -1555,11 +1608,20 @@ mod tests {
             Path::new("/bin/magnesium"),
             "0.2.0",
             "p",
-            "abc",
-            true,
+            Named {
+                session: "abc",
+                resume: true,
+                lesson: Some("first"),
+            },
         );
         assert!(!resumed.contains(&"--add-dir".to_owned()));
         assert_eq!(resumed.last().unwrap(), "--resume=abc");
+        assert!(
+            resumed
+                .iter()
+                .any(|arg| arg.contains(r#""MAGNESIUM_LESSON":"first""#)),
+            "the lookups know the lesson the conversation goes on with: {resumed:?}"
+        );
     }
 
     #[test]

@@ -476,6 +476,7 @@ pub(crate) struct Said {
     pub(crate) talk: bool,
     pub(crate) tests: Vec<MapTest>,
     pub(crate) only_test_to_come: Option<String>,
+    pub(crate) sent_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -828,7 +829,17 @@ struct OpenTask {
     posed: Posed,
 }
 
-const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
+pub(super) const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
+
+pub(crate) fn tasks_of(thread: &str, earlier: &str) -> String {
+    if crate::mcp::catalog::window_surface() {
+        format!("k.thread = {thread}")
+    } else {
+        format!(
+            "(k.thread = {thread} OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = {thread}{earlier}))"
+        )
+    }
+}
 
 impl OpenTask {
     fn takes(&self, tx: &Connection, reference: Option<&str>) -> Result<bool, String> {
@@ -887,10 +898,13 @@ fn posed_from(text: &str) -> Posed {
 
 fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenTask>, String> {
     tx.query_row(
-        "SELECT task_no, turn_no, ref, posed FROM tasks k
-          WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
-            AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2 AND m.turn_no < ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT task_no, turn_no, ref, posed FROM tasks k
+              WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
+                AND {}
+              ORDER BY k.task_no DESC LIMIT 1",
+            tasks_of("?2", " AND m.turn_no < ?1")
+        ),
         params![turn_no, thread],
         |r| {
             Ok(OpenTask {
@@ -919,6 +933,8 @@ fn learner_store(workspace: &Workspace) -> Result<LearnerStore, String> {
     .map_err(|e| e.to_string())
 }
 
+const MESSAGES_IN_A_TURN: usize = 16;
+
 fn used_events(conn: &Connection, thread: &str) -> Result<BTreeSet<String>, String> {
     let mut statement = conn
         .prepare("SELECT learner_event FROM turns WHERE thread = ?1 AND learner_event IS NOT NULL")
@@ -929,22 +945,38 @@ fn used_events(conn: &Connection, thread: &str) -> Result<BTreeSet<String>, Stri
     rows.collect::<Result<_, _>>().map_err(fail)
 }
 
-fn pending_events(learner: &LearnerStore, host: &HostContext) -> Result<Vec<String>, String> {
+fn sent_since_the_turn_before(
+    learner: &LearnerStore,
+    host: &HostContext,
+    used: &BTreeSet<String>,
+    up_to: Option<&str>,
+) -> Result<Vec<String>, String> {
     let mut statement = learner
         .conn
         .prepare(
-            "SELECT event_id FROM learning_events
+            "SELECT event_id, ?3 IS NOT NULL OR processing = 'pending' FROM learning_events
              WHERE host_kind = ?1 AND host_thread_id = ?2 AND speaker = 'learner'
-               AND kind = 'message' AND processing = 'pending'
-             ORDER BY event_no DESC LIMIT 16",
+               AND kind = 'message'
+               AND (?3 IS NULL OR event_no < (SELECT event_no FROM learning_events WHERE event_id = ?3))
+             ORDER BY event_no DESC",
         )
         .map_err(fail)?;
-    let rows = statement
-        .query_map(params![host.host_kind, host.host_thread_id], |r| {
-            r.get::<_, String>(0)
-        })
+    let mut rows = statement
+        .query(params![host.host_kind, host.host_thread_id, up_to])
         .map_err(fail)?;
-    rows.collect::<Result<_, _>>().map_err(fail)
+    let mut found = Vec::new();
+    while found.len() < MESSAGES_IN_A_TURN
+        && let Some(row) = rows.next().map_err(fail)?
+    {
+        let event: String = row.get(0).map_err(fail)?;
+        if used.contains(&event) {
+            break;
+        }
+        if row.get(1).map_err(fail)? {
+            found.push(event);
+        }
+    }
+    Ok(found)
 }
 
 pub(crate) fn bind(
@@ -996,11 +1028,8 @@ fn capture(
             });
         }
     }
-    let pending = pending_events(learner, host)?
-        .into_iter()
-        .filter(|e| !used.contains(e))
-        .collect::<Vec<_>>();
-    if let Some((first, rest)) = pending.split_first() {
+    let waiting = sent_since_the_turn_before(learner, host, used, None)?;
+    if let Some((first, rest)) = waiting.split_first() {
         return Ok(Captured {
             event: Some(first.clone()),
             others: rest.to_vec(),
@@ -1481,6 +1510,7 @@ pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
+    pub(crate) task: Option<i64>,
     pub(crate) turn_id: TurnId,
     pub(crate) first: bool,
     pub(crate) amended: bool,
@@ -1635,6 +1665,10 @@ pub(crate) fn write(
     let open = open_task(&tx, thread, turn_no)?;
     let mut answered_open = false;
     let single = request.answers.len() == 1;
+    let (sent_at, sent_day) = match said.sent_ms.filter(|sent| *sent < at_ms) {
+        Some(sent) => (sent, crate::sittings::local_day(sent).to_string()),
+        None => (at_ms, day.clone()),
+    };
     for sent in &request.answers {
         let answer = &as_said(sent, &said, single);
         let on_task = match &open {
@@ -1661,7 +1695,7 @@ pub(crate) fn write(
                 });
             }
         };
-        let (answer_at, answer_day) = sat_when(answer, &said.tests, at_ms, &day)?;
+        let (answer_at, answer_day) = sat_when(answer, &said.tests, sent_at, &sent_day)?;
         let answer_id = new_id("a")?;
         tx.execute(
             "INSERT INTO answers(answer_id, turn_no, task_no, kind, test, posed, help, confidence, source, at_ms, day, ref, guess)
@@ -1690,8 +1724,8 @@ pub(crate) fn write(
             let posing = Posing {
                 posed,
                 shown: last_shown(&tx, &item.item, turn_no, task_no)?,
-                beside: beside(&tx, said.own_ids, &item.item, task_no, at_ms)?,
-                at_ms,
+                beside: beside(&tx, said.own_ids, &item.item, task_no, sent_at)?,
+                at_ms: sent_at,
                 now_ms,
             };
             let mut outcome = decide(item.mark, answer, &posing);
@@ -1757,9 +1791,10 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
-    if let Some(reply) = &request.reply {
-        write_reply(&tx, thread, turn_no, reply)?;
-    }
+    let posed_task = match &request.reply {
+        Some(reply) => write_reply(&tx, thread, turn_no, reply)?,
+        None => None,
+    };
     let noticed: Vec<Noticed> = request
         .noticed
         .iter()
@@ -1794,7 +1829,7 @@ pub(crate) fn write(
             )
         });
     }
-    let noticed = super::noticed::write(&tx, turn_no, at_ms, &noticed, &stored_as)?;
+    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed, &stored_as)?;
     let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,
@@ -1868,6 +1903,20 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    let mut asking: Vec<i64> = {
+        let mut statement = tx
+            .prepare("SELECT task_no FROM tasks WHERE turn_no = ?1")
+            .map_err(fail)?;
+        statement
+            .query_map([turn_no], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?
+    };
+    asking.extend(posed_task.filter(|task| !asking.contains(task)));
+    for task in asking {
+        super::check::link(&tx, task, turn_no, now_ms)?;
+    }
     let mut touched: BTreeSet<String> = answered
         .iter()
         .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
@@ -1888,6 +1937,7 @@ pub(crate) fn write(
         corrected,
         disputed,
         turn_no,
+        task: posed_task,
         turn_id,
         first,
         amended,
@@ -1942,7 +1992,7 @@ fn write_reply(
     thread: &str,
     turn_no: i64,
     reply: &ReplyRecord,
-) -> Result<(), String> {
+) -> Result<Option<i64>, String> {
     for explained in reply
         .explained
         .iter()
@@ -1988,7 +2038,7 @@ fn write_reply(
                 )
                 .map_err(fail)?;
             }
-            return Ok(());
+            return Ok(Some(task_no));
         }
         tx.execute(
             "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
@@ -2008,8 +2058,9 @@ fn write_reply(
             )
             .map_err(fail)?;
         }
+        return Ok(Some(task_no));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn plan_only(request: &TurnRequest) -> bool {
@@ -2065,16 +2116,11 @@ pub(crate) const REPLAYED: &str =
 
 fn replay(
     conn: &Connection,
-    learner: &LearnerStore,
-    host: &HostContext,
     thread: &str,
-    used: &BTreeSet<String>,
+    message_waits: bool,
     request: &TurnRequest,
 ) -> Result<Option<Value>, String> {
-    if pending_events(learner, host)?
-        .iter()
-        .any(|e| !used.contains(e))
-    {
+    if message_waits {
         return Ok(None);
     }
     let latest: Option<(i64, String, String)> = conn
@@ -2455,6 +2501,18 @@ fn sent_as_talk(
     !intents.is_empty() && intents.iter().all(|intent| *intent == talk)
 }
 
+fn answering_event<'a>(workspace: &Workspace, captured: &'a Captured) -> Option<(&'a str, i64)> {
+    let newest = captured.event.as_deref()?;
+    let talk = Some(crate::learner::MessageIntent::Talk);
+    std::iter::once(newest)
+        .chain(captured.others.iter().map(String::as_str))
+        .find(|event| {
+            super::search::event_metadata(workspace, event).and_then(|m| m.intent) != talk
+        })
+        .filter(|event| *event != newest)
+        .and_then(|event| Some((event, super::search::event_at(workspace, event)?)))
+}
+
 pub(crate) const NO_REPLY: &str = "This turn records no reply yet. If your reply explains, hints at or works an item, or sets a task other than the open one, send turn again with reply, and with answers for marks not sent yet, before you write it.";
 
 fn mark_handled(learner: &LearnerStore, host: &HostContext, turn_id: &str, captured: &Captured) {
@@ -2557,18 +2615,24 @@ pub(crate) fn only_assent(text: &str) -> bool {
         })
 }
 
+fn window_disputes(chosen: Vec<crate::learner::WindowDispute>) -> impl Iterator<Item = Dispute> {
+    chosen.into_iter().map(|dispute| Dispute {
+        item: dispute.item,
+        answer: Some(dispute.answer),
+    })
+}
+
 fn said_of(
     workspace: &Workspace,
     event: Option<&str>,
-    others: &[String],
+    sent: &[&str],
     reported: Option<&str>,
     by_report: Option<&HostContext>,
 ) -> Said {
     let messages: Vec<String> = match (by_report, reported) {
         (Some(_), Some(text)) => vec![text.to_owned()],
-        _ => event
-            .into_iter()
-            .chain(others.iter().map(String::as_str))
+        _ => sent
+            .iter()
             .filter_map(|event| super::search::event_text(workspace, event))
             .collect(),
     };
@@ -2602,14 +2666,7 @@ fn chosen_of(
                 crate::learner::SourceSeen::Open => SourceState::Open,
                 crate::learner::SourceSeen::Peeked => SourceState::Peeked,
             }),
-            disputes: chosen
-                .disputes
-                .into_iter()
-                .map(|dispute| Dispute {
-                    item: dispute.item,
-                    answer: Some(dispute.answer),
-                })
-                .collect(),
+            disputes: window_disputes(chosen.disputes).collect(),
             ..Said::default()
         };
     }
@@ -2685,83 +2742,91 @@ fn commit_turn(
         .and_then(|v| super::schedule::only_test_to_come(&v.targets, now_ms));
     let learner = learner_store(workspace)?;
     let used = used_events(&conn, &thread)?;
-    if let Some(out) = replay(&conn, &learner, host, &thread, &used, &request)? {
+    let message_waits = !sent_since_the_turn_before(&learner, host, &used, None)?.is_empty();
+    if let Some(out) = replay(&conn, &thread, message_waits, &request)? {
         return Ok(out);
     }
-    let unsent = if adds_to_message(&request)
-        && !pending_events(&learner, host)?
-            .iter()
-            .any(|e| !used.contains(e))
-    {
+    let unsent = if adds_to_message(&request) && !message_waits {
         unsent_turn(&conn, &thread)?
     } else {
         None
     };
-    let prepared = super::check::prepare(&conn, &thread, &request, now_ms)?;
-    let mut committed = match unsent {
-        Some(unsent) => {
-            let said = Said {
-                own_ids,
-                tests,
-                only_test_to_come,
-                talk: sent_as_talk(
-                    workspace,
-                    host,
-                    unsent.learner_event.as_deref().as_slice(),
-                    None,
-                ),
-                ..said_of(workspace, unsent.learner_event.as_deref(), &[], None, None)
-            };
-            write(
-                &mut conn,
-                &thread,
-                &checked,
-                Row::Unsent(unsent),
-                said,
-                now_ms,
-            )?
-        }
-        None => {
-            let turn_id = TurnId::new()?;
-            let captured = capture(workspace, &learner, host, &used, &request, &turn_id)?;
-            let row = Row::New {
-                id: &turn_id,
-                target,
-                learner_event: captured.event.as_deref(),
-                reported: captured.reported,
-            };
-            let answering = captured
-                .event
-                .iter()
-                .chain(&captured.others)
-                .map(String::as_str)
-                .collect::<Vec<_>>();
-            let said = Said {
-                own_ids,
-                tests,
-                only_test_to_come,
-                talk: sent_as_talk(
-                    workspace,
-                    host,
-                    if captured.reported { &[] } else { &answering },
-                    request
-                        .learner_text
-                        .as_deref()
-                        .filter(|_| captured.reported),
-                ),
-                ..said_of(
-                    workspace,
-                    captured.event.as_deref(),
-                    &captured.others,
-                    request.learner_text.as_deref(),
-                    captured.reported.then_some(host),
-                )
-            };
-            let committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
-            mark_handled(&learner, host, &turn_id, &captured);
-            committed
-        }
+    let prepared = super::check::prepare(&conn, &thread, &request)?;
+    let turn_id = TurnId::new()?;
+    let captured = match &unsent {
+        Some(unsent) => Captured {
+            event: unsent.learner_event.clone(),
+            others: match unsent.learner_event.as_deref() {
+                Some(event) => sent_since_the_turn_before(&learner, host, &used, Some(event))?,
+                None => Vec::new(),
+            },
+            reported: false,
+        },
+        None => capture(workspace, &learner, host, &used, &request, &turn_id)?,
     };
+    let row = match unsent {
+        Some(unsent) => Row::Unsent(unsent),
+        None => Row::New {
+            id: &turn_id,
+            target,
+            learner_event: captured.event.as_deref(),
+            reported: captured.reported,
+        },
+    };
+    let answering = captured
+        .event
+        .iter()
+        .chain(&captured.others)
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let earlier = answering_event(workspace, &captured)
+        .filter(|_| !request.answers.is_empty() && !captured.reported);
+    let mut said = Said {
+        own_ids,
+        tests,
+        only_test_to_come,
+        sent_ms: earlier.map(|(_, sent_ms)| sent_ms),
+        talk: sent_as_talk(
+            workspace,
+            host,
+            if captured.reported { &[] } else { &answering },
+            request
+                .learner_text
+                .as_deref()
+                .filter(|_| captured.reported),
+        ),
+        ..said_of(
+            workspace,
+            earlier
+                .map(|(event, _)| event)
+                .or(captured.event.as_deref()),
+            if captured.reported { &[] } else { &answering },
+            request.learner_text.as_deref(),
+            captured.reported.then_some(host),
+        )
+    };
+    if let Some(chosen) = earlier
+        .and(captured.event.as_deref())
+        .and_then(|event| super::search::event_said(workspace, event))
+    {
+        said.disputes.extend(window_disputes(chosen.disputes));
+    }
+    let new = matches!(row, Row::New { .. });
+    let mut committed = write(&mut conn, &thread, &checked, row, said, now_ms)?;
+    if new {
+        mark_handled(&learner, host, &turn_id, &captured);
+    }
+    let carried_on = crate::adapter::host::process_host_identity()
+        .filter(|found| found.stored_session_id() == host.host_thread_id)
+        .filter(|found| {
+            crate::adapter::host::still_to_be(
+                workspace,
+                found,
+                crate::adapter::host::Carried::Taught,
+            )
+            .unwrap_or(false)
+        });
+    committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
@@ -2791,14 +2856,26 @@ fn commit_turn(
     }
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::check::finish(&conn, &committed, &request, prepared, &mut out, now_ms);
+    let told = carried_on.as_ref().is_some_and(|conversation| {
+        crate::adapter::host::still_told(
+            workspace,
+            conversation,
+            committed.target.as_deref(),
+            now_ms,
+        )
+    });
+    if told && let Some(out) = out.as_object_mut() {
+        out.remove("state");
+    }
     super::adapt::after_turn(workspace, &conn, &committed, &request, &mut out, now_ms);
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut)
         && committed.answers.is_empty()
+        && carried_on.is_none()
         && let Some(words) = super::open_task_words(workspace, &conn, Some(&thread), now_ms)
     {
         lines.push(json!(words));
     }
-    if committed.first {
+    if committed.first && !crate::mcp::catalog::guided_by_the_window() {
         match crate::workspace::instruction_bundle::lesson_guidance(
             workspace.control(),
             crate::mcp::catalog::window_surface(),
@@ -2810,6 +2887,13 @@ fn commit_turn(
                 ))
             }
         }
+    }
+    if let Some(conversation) = &carried_on {
+        let _ = crate::adapter::host::mark_carried(
+            workspace,
+            conversation,
+            crate::adapter::host::Carried::Taught,
+        );
     }
     if request.reply.is_none() && !request.end_sitting {
         out["reply"] = json!(NO_REPLY);

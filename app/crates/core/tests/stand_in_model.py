@@ -57,7 +57,7 @@ def listed_models():
 args = sys.argv[1:]
 log("start", {"args": args, "cwd": os.getcwd(), "env": {k: os.environ.get(k) for k in (
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "ENABLE_CLAUDEAI_MCP_SERVERS",
-    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "CLAUDE_CODE_SESSION_ID")}})
+    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "CLAUDE_CODE_SESSION_ID")}})
 
 if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
@@ -118,6 +118,12 @@ for arg in args:
 if session is None or "--system-prompt" not in args:
     sys.stderr.write("stand-in model: a session id and a system prompt are needed\n")
     sys.exit(2)
+
+if os.path.exists(os.environ.get("STAND_IN_LOST", "")) and f"--resume={session}" in args:
+    time.sleep(0.6)
+    sys.stderr.write(f"No conversation found with session ID: {session}\n")
+    emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0, "session_id": session})
+    sys.exit(1)
 
 log("system", flag_value("--system-prompt"))
 

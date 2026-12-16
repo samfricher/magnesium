@@ -1485,7 +1485,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(
@@ -2237,7 +2237,7 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     {
         let conn = record(&e);
         for (n, item) in due_items.iter().enumerate() {
-            let at = earlier + n as i64 * 60_000;
+            let at = earlier + n as i64;
             conn.execute(
                 "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
                 rusqlite::params![format!("earlier-{n}"), at, day],
