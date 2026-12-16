@@ -157,7 +157,7 @@ export const Composer = memo(
       if (!el) return;
       const active = document.activeElement;
       if (el.focused()) return;
-      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words")) return;
+      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words, .vis")) return;
       if (selecting()) return;
       el.focus();
       el.select(el.value().length);

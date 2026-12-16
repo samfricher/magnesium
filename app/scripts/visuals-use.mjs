@@ -116,6 +116,8 @@ for (let n = 0; n < 160; n++) {
   await pause(80);
 }
 await taught();
+const keys = (await w.op({ op: "maths" })).focused ?? "";
+expect(/visual-predict/.test(keys), `a prediction being typed loses the keys when the reply around it ends: ${keys}`);
 const settled = (await seen()).find((one) => /Round 200/.test(one.title));
 inTask.made.add(settled?.made);
 run.inTask = { looks: inTask.looks, made: inTask.made.size, heights: inTask.words.size, typed: settled?.typed };
