@@ -133,7 +133,7 @@ fn serve_app(mut stream: TcpStream, served: &Served) {
         return;
     };
     if request.path == "/__ipc" {
-        return socket(stream, &request);
+        return socket(stream, &request, served);
     }
     if request.method != "GET" && request.method != "HEAD" {
         let _ = http::respond(&mut stream, 405, "text/plain", &[], b"");
@@ -236,8 +236,15 @@ fn serve_frame(mut stream: TcpStream, served: &Served) {
     }
 }
 
-fn socket(mut stream: TcpStream, request: &http::Request) {
-    let Some(key) = request.header("sec-websocket-key") else {
+fn own_page(origin: Option<&str>, served: &str) -> bool {
+    origin == Some(format!("http://{served}").as_str())
+}
+
+fn socket(mut stream: TcpStream, request: &http::Request, served: &Served) {
+    let Some(key) = request
+        .header("sec-websocket-key")
+        .filter(|_| own_page(request.header("origin"), &served.origin))
+    else {
         let _ = http::respond(&mut stream, 403, "text/plain", &[], b"");
         return;
     };
@@ -293,4 +300,18 @@ fn answer_one(writer: &ws::Writer, asked: Value) {
         }
         Err(error) => writer.text(&json!({ "id": id, "ok": false, "error": error }).to_string()),
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::own_page;
+
+    #[test]
+    fn only_the_hosts_own_page_may_open_the_socket() {
+        assert!(own_page(Some("http://127.0.0.1:5000"), "127.0.0.1:5000"));
+        assert!(!own_page(Some("http://127.0.0.1:5001"), "127.0.0.1:5000"));
+        assert!(!own_page(Some("http://localhost:5000"), "127.0.0.1:5000"));
+        assert!(!own_page(Some("null"), "127.0.0.1:5000"));
+        assert!(!own_page(None, "127.0.0.1:5000"));
+    }
 }
