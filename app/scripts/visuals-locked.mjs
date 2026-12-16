@@ -23,7 +23,7 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const port = String(server.address().port);
 const block = (name) => readFileSync(join(APP, "scripts/visuals", `${name}.js`), "utf8").trim().replaceAll("PORT", port);
 
-const { run, problem, scratch, agent, launch, step, shoot, quit, settle } = openRun({ binary: resolve(binary), out, runtimeProgram: runtimeProgram && resolve(runtimeProgram), map: true });
+const { run, problem, save, scratch, agent, launch, step, shoot, quit, settle } = openRun({ binary: resolve(binary), out, runtimeProgram: runtimeProgram && resolve(runtimeProgram), map: true });
 const turn = { message: "talk", reply: { explained: ["week6-intervals.3"] } };
 const fence = (code) => `\`\`\`visual\n${code}\n\`\`\``;
 const lesson = [
@@ -49,6 +49,12 @@ const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
 
 const w = await launch("locked", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
+const headless = (await w.op({ op: "ready" })).headless === true;
+const skip = (what, why) => {
+  run.skipped = [...(run.skipped ?? []), { what, why }];
+  console.log(`skipped: ${what}: ${why}`);
+  save();
+};
 const all = async () => w.op({ op: "visuals" });
 const say = async (words) => {
   await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
@@ -149,10 +155,12 @@ const failures = [
   ["too much", /too many marks/],
   ["tampered", /Error|could not be shown/],
 ];
+if (headless) skip("the words a block that is not a script fails with", "Playwright's WebKit gives the worker's error event no message");
 for (const [at, [name, wanted]] of failures.entries()) {
   await say(name);
   const failed = await ended(6 + at);
-  if (!wanted.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
+  const words = headless && name === "not a script" ? /./ : wanted;
+  if (!words.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
 }
 await shoot(w, "failed", "a picture that could not be drawn", ["light", "dark"]);
 
@@ -182,12 +190,13 @@ const growing = async (n, name) => {
     found = now.visuals?.[n];
     if (found?.failed) break;
   }
-  if (!/too much memory/.test(found?.failed ?? "")) problem(`${name} was not stopped by its memory: ${JSON.stringify(found)}`);
+  if (!(headless ? found?.failed : /too much memory/.test(found?.failed ?? ""))) problem(`${name} was not stopped by its memory: ${JSON.stringify(found)}`);
   if (most > 1.5 * 2 ** 30) problem(`${name} took the page to ${Math.round(most / 2 ** 20)} MB`);
   return { after: Date.now() - begun, most: Math.round(most / 2 ** 20) };
 };
 const atRest = Math.round(((await all()).memory ?? 0) / 2 ** 20);
-if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
+if (headless) skip("the page's memory, and that a growing picture is stopped by it", "the window reads it from the WebKit process; mg-headless cannot");
+else if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
 await say("grows at once");
 const grew = [await growing(12, "a picture that grows at once")];
 const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
