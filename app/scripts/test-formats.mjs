@@ -54,4 +54,8 @@ assert.equal(answerLabel("```steps\nThe standard error is $2$.\nThe statistic is
 assert.equal(formatBlocks("```python\nprint(1)\n```").length, 0);
 assert.equal(formatBlocks("````\n```steps\n1. ?\n```\n````").length, 0);
 
+const pictured = "Look.\n\n```visual\nvisual({ title: `a`, draw: () => `1. ?` });\n```\n\nThen this.";
+assert.deepEqual(formatBlocks(pictured).map((each) => [each.kind, each.closed]), [["visual", true]]);
+assert.equal(answerLabel(pictured), null);
+
 console.log("formats: ok");

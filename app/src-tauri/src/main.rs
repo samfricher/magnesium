@@ -5,17 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mg_core::activity::Activity;
-use mg_core::agent::{
-    Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions, Signals,
-};
+use mg_core::agent::{Account, AgentEvent, Answer, Decision, Payment, Permissions, Signals};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::files::Source;
 use mg_core::install::RuntimeSetup;
-use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
+use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup, Struck};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
-use mg_core::runtime::Mark;
+use mg_core::runtime::{LineStruck, Mark, StandingChange};
 use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
 use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
@@ -33,6 +31,7 @@ mod pacing;
 mod reveal;
 mod share;
 mod still;
+mod visual;
 
 const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
@@ -292,13 +291,8 @@ fn open_session(
 }
 
 #[tauri::command(async)]
-fn send(
-    shell: State<'_, Shell>,
-    text: String,
-    intent: Option<Intent>,
-    signals: Option<Signals>,
-) -> Reply<()> {
-    plain(shell.manager.send_beside(&text, intent, signals))
+fn send(shell: State<'_, Shell>, text: String, signals: Option<Signals>) -> Reply<()> {
+    plain(shell.manager.send_beside(&text, signals))
 }
 
 #[tauri::command(async)]
@@ -391,6 +385,21 @@ fn marks(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Option<Vec<Ma
 }
 
 #[tauri::command(async)]
+fn strike(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    session: Option<String>,
+    answer: String,
+    struck: bool,
+) -> Reply<Struck> {
+    plain(
+        shell
+            .manager
+            .strike_at(named(&folder), session.as_deref(), &answer, struck),
+    )
+}
+
+#[tauri::command(async)]
 fn answers_only(shell: State<'_, Shell>, folder: Option<String>) -> Reply<bool> {
     plain(shell.manager.answers_only_at(named(&folder)))
 }
@@ -406,6 +415,33 @@ fn course_map(
             .manager
             .course_map_at(named(&folder), target.as_deref()),
     )
+}
+
+#[tauri::command(async)]
+fn strike_line(shell: State<'_, Shell>, folder: Option<String>, asked: LineStruck) -> Reply<()> {
+    plain(shell.manager.strike_line_at(named(&folder), &asked))
+}
+
+#[tauri::command(async)]
+fn standing(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    change: Option<StandingChange>,
+) -> Reply<serde_json::Value> {
+    plain(
+        shell
+            .manager
+            .standing_at(named(&folder), &change.unwrap_or_default()),
+    )
+}
+
+#[tauri::command(async)]
+fn logged_message(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    event: String,
+) -> Reply<serde_json::Value> {
+    plain(shell.manager.message_at(named(&folder), &event))
 }
 
 #[tauri::command(async)]
@@ -555,12 +591,18 @@ fn selftest_report(app: tauri::AppHandle, report: serde_json::Value) {
 fn main() {
     harness::mark_start();
     still::start_reading();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(
             first::SCHEME,
             |_context, _request, responder| first::hold(responder),
         )
+        .register_uri_scheme_protocol(visual::SCHEME, |_context, request| visual::serve(&request));
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(|webview| {
+        let _ = webview.reload();
+    });
+    builder
         .setup(|app| {
             harness::keep_in_view(app);
             harness::note("setup start");
@@ -592,7 +634,7 @@ fn main() {
             if let Some(path) = std::env::var_os(SELFTEST_ENV).filter(|p| !p.is_empty()) {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(90));
+                    std::thread::sleep(Duration::from_secs(240));
                     let _ =
                         std::fs::write(&path, r#"{"ok":false,"error":"the page never reported"}"#);
                     handle.exit(1);
@@ -643,6 +685,7 @@ fn main() {
             sign_in,
             about,
             reveal::show_window,
+            visual::visual_memory,
             first::first_frame,
             engine,
             set_engine,
@@ -669,7 +712,11 @@ fn main() {
             add_material,
             add_pasted_text,
             marks,
+            strike,
             course_map,
+            strike_line,
+            standing,
+            logged_message,
             answers_only,
             material_list,
             source,
@@ -693,6 +740,7 @@ fn main() {
             harness::harness_menu_replaced,
             harness::harness_menu_native,
             harness::harness_menu_click,
+            harness::harness_press,
             harness::harness_frame,
             camera::harness_camera,
         ])

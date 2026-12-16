@@ -6,6 +6,14 @@ pub(crate) const DEFAULT_ROLLOVER_HOUR: u8 = 4;
 pub(crate) const LATEST_ROLLOVER_HOUR: u8 = 12;
 pub(crate) const PASS_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 
+pub(crate) fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+pub(crate) fn local_day(ms: i64) -> NaiveDate {
+    StudyDay::at(ms).date()
+}
+
 static CURRENT: AtomicU8 = AtomicU8::new(DEFAULT_ROLLOVER_HOUR);
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ const SKIPPED: [&str; 14] = [
 
 fn is_study_folder(folder: &Path) -> bool {
     let control = folder.join(".magnesium");
-    control.join("state.sqlite").is_file() || control.join("config.toml").is_file()
+    control.join("record.sqlite").is_file() || control.join("config.toml").is_file()
 }
 
 pub fn study_folders(start: &Path, limit: Duration) -> Vec<PathBuf> {

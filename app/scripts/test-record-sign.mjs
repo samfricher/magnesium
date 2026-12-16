@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { passDay, passDaySpoken, passDaysNeeded, passWords } = await import("../src/words.ts");
+const { firstWords, passDay, passDaySpoken, passDaysNeeded, passWords } = await import("../src/words.ts");
 
 const mark = (more = {}) => ({ id: "a-1", at: "2026-11-17 10:00", label: "standard error of a mean", mark: "right", help: "none", cold: true, paper: null, ...more });
 
@@ -54,5 +54,8 @@ assert.equal(passWords(mark({ mark: "wrong", cold: false, error: "gap" }), today
 assert.equal(passWords(mark({ mark: "wrong", cold: false, help: "step", error: "slip" }), today), null, "a slip with help says nothing more than the mark");
 assert.equal(passWords(mark({ mark: "wrong", cold: false }), today), null);
 assert.equal(passWords(mark({ cold: false, source: "peeked" }), today), null, "a peek is not held against him on the page");
+
+assert.equal(firstWords("Waiting times at a clinic are strongly skewed to the right. What does the central limit theorem say about the mean of 50 of them, and what does it not say? It belongs with the slides."), "Waiting times at a clinic are strongly skewed to the right. What does the central limit…", "a long question is cut between words");
+assert.equal(firstWords(`${"word ".repeat(15)}and $a + b + c + d$ follows here`), `${"word ".repeat(15)}and…`, "and never inside a formula");
 
 console.log("record sign: ok");

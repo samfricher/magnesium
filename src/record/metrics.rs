@@ -189,21 +189,32 @@ fn solutions(conn: &Connection) -> Value {
     })
 }
 
-fn slips(conn: &Connection) -> Value {
-    let turns: Vec<(i64, String)> = rows(
+pub(super) fn called_slips(conn: &Connection) -> BTreeSet<(i64, String)> {
+    let mut answers: BTreeMap<i64, std::collections::VecDeque<i64>> = BTreeMap::new();
+    for (turn, answer) in rows(
         conn,
-        "SELECT turn_no, record_json FROM turns WHERE record_json LIKE '%\"slip\"%'
-         UNION ALL
-         SELECT turn_no, record_json FROM amendments WHERE record_json LIKE '%\"slip\"%'
-         ORDER BY turn_no",
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    );
-    let mut called: BTreeSet<(i64, String)> = BTreeSet::new();
-    for (turn, text) in turns {
+        "SELECT turn_no, answer_no FROM main.answers ORDER BY answer_no",
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+    ) {
+        answers.entry(turn).or_default().push_back(answer);
+    }
+    let mut called = BTreeSet::new();
+    for (turn, text) in rows(
+        conn,
+        "SELECT turn_no, record_json FROM (
+           SELECT turn_no, 0 AS nth, record_json FROM turns
+           UNION ALL SELECT turn_no, amendment_no, record_json FROM amendments)
+          WHERE turn_no IN (SELECT turn_no FROM main.answers)
+          ORDER BY turn_no, nth",
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+    ) {
         let Ok(record) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
         for answer in record["answers"].as_array().into_iter().flatten() {
+            let Some(answer_no) = answers.get_mut(&turn).and_then(|rows| rows.pop_front()) else {
+                break;
+            };
             if answer["help"].as_str().is_some_and(|help| help != "none") {
                 continue;
             }
@@ -212,19 +223,35 @@ fn slips(conn: &Connection) -> Value {
                     && part["mark"] != "right"
                     && let Some(item) = part["item"].as_str()
                 {
-                    called.insert((turn, item.to_owned()));
+                    called.insert((answer_no, item.trim().to_owned()));
                 }
             }
         }
     }
-    let kept: BTreeSet<(i64, String)> = rows(
+    called
+}
+
+fn slips(conn: &Connection) -> Value {
+    let mut kept: BTreeSet<(i64, String)> = BTreeSet::new();
+    let mut counted: BTreeSet<(i64, String)> = BTreeSet::new();
+    for (answer, item, slip) in rows(
         conn,
-        "SELECT a.turn_no, i.item FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-          WHERE i.error = 'slip' AND a.help = 'none'",
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .into_iter()
-    .collect();
+        "SELECT a.answer_no, i.item, coalesce(i.error = 'slip' AND a.help = 'none', 0)
+           FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no",
+        |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        },
+    ) {
+        if slip {
+            kept.insert((answer, item.clone()));
+        }
+        counted.insert((answer, item));
+    }
+    let called: BTreeSet<_> = called_slips(conn).intersection(&counted).cloned().collect();
     let recorded_as_gap = called.difference(&kept).count();
     json!({
         "called_a_slip": called.len(),

@@ -10,6 +10,7 @@ use serde_json::Value;
 pub mod clock;
 pub mod lessons;
 pub mod mcp;
+pub mod old_store;
 pub mod snapshot;
 pub mod sources;
 pub mod v2;
@@ -204,13 +205,26 @@ pub fn run_hook_in_window(
     event: &str,
     input: Value,
 ) -> process::Output {
+    run_hook_in_window_with(environment, event, input, &[])
+}
+
+pub fn run_hook_in_window_with(
+    environment: &TestEnvironment,
+    event: &str,
+    input: Value,
+    variables: &[(&str, &str)],
+) -> process::Output {
+    let variables = [("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")]
+        .into_iter()
+        .chain(variables.iter().copied())
+        .collect::<Vec<_>>();
     spawn_hook_with(
         environment,
         &environment.workspace,
         event,
         &["--host-kind", "claude"],
         input,
-        &[("MAGNESIUM_SURFACE", "window"), ("MAGNESIUM_SESSION", "on")],
+        &variables,
     )
 }
 

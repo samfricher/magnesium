@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 `/magnesium:papers` turned Magnesium on for this session. Any words after it name the test/goal or action.
 
-Call `turn` first with the target slug (`midterm-1`, `final`, `ch6-7`; reuse the sole plan under `Study/` if omitted, ask only if ambiguous) and read its result. Turn 1 returns `guidance`, which includes planning, paper building, marking, and test debrief rules—read no other instruction file. Never edit `Study/<target>/plan.md` or `map.md` (runtime-generated).
+Call `turn` first with the target slug (`midterm-1`, `final`, `ch6-7`; reuse the sole plan under `Study/` if omitted, ask only if ambiguous) and read its result. The lesson's guidance, in your system prompt or else returned by turn 1, includes planning, paper building, marking, and test debrief rules—read no other instruction file. Never edit `Study/<target>/plan.md` or `map.md` (runtime-generated).
 
 ## Loop verbs
 
@@ -18,7 +18,7 @@ Handle any phrasing of: `mark my PAPER`, `teach me SECTION/ITEM`, `repair ITEM`,
 
 Read templates from `<base-dir>/templates/` with `Read` (never shell `ls`/`cat`/`cp`) and write copies via `Write`. Never edit originals.
 
-Lost marks have no file of their own. Send each marked part in `turn`, as its guidance says: the record keeps the mark and works out when the item is asked again, and `turn` returns what is due. If `Study/<target>/` holds a log of lost marks written by an earlier version of Magnesium, leave it as it is and add nothing to it: its answers are on the record as earlier answers, which never count as a pass.
+Lost marks have no file of their own. Send each marked part in `turn`, as its guidance says: the record keeps the mark and works out when the item is asked again, and `turn` returns what is due. If `Study/<target>/` holds a log of lost marks written by an earlier version of Magnesium, leave it as it is and add nothing to it.
 
 | Template | Destination |
 |---|---|

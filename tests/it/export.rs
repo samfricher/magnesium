@@ -1,21 +1,23 @@
 use crate::support::mcp::McpClient;
-use crate::support::{TestEnvironment, v2};
+use crate::support::{TestEnvironment, old_store, v2};
 use pdf_extract::{Document, Object, Stream, content::Content, content::Operation, dictionary};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 
+const OLD_NOTE: &str = "The learner has not yet distinguished b from the constant c.";
+
 fn written_workspace() -> (TestEnvironment, String) {
     let env = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&env);
-    v2::start(&env, "claude", "export-thread");
-    let captured = v2::tool(
+    old_store::message(
         &env,
-        "claude",
-        "export-thread",
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":"capture","reported_events":[{"external_event_key":"original-answer","speaker":"learner","kind":"message","text":"I used the quadratic formula correctly but confused b with the constant.","metadata":{}}]}),
+        "original-answer",
+        "learner",
+        "I used the quadratic formula correctly but confused b with the constant.",
     );
-    let event = captured["captured_event_ids"][0].as_str().unwrap();
+    old_store::open(&env)
+        .execute("UPDATE learner_memories SET state_text = ?1", [OLD_NOTE])
+        .unwrap();
     fs::write(
         env.workspace.join("allowed.txt"),
         "A coefficient multiplies its variable.",
@@ -34,14 +36,6 @@ fn written_workspace() -> (TestEnvironment, String) {
     )
     .unwrap();
     fs::write(env.workspace.join(".env"), "PRIVATE_ENV_SENTINEL").unwrap();
-    let memory = v2::tool(
-        &env,
-        "claude",
-        "export-thread",
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":"describe","turn_ref":event,"observations":[{"client_ref":"o","kind":"learner_question","description":"Substitution succeeds; coefficient identification needs clarification.","events":[{"event_id":event,"role":"learner_response","excerpts":[]}],"source_refs":[{"path":"allowed.txt","available_form":"original"},{"path":"ignored.txt","available_form":"original"},{"path":".env","available_form":"original"},{"path":"missing.txt","available_form":"unavailable"}]}],"memory_edits":[{"operation":"create","client_ref":"m","record":{"title":"Coefficient roles","scope":"Quadratics","summary":"Preserve formula application strength.","state_text":"The learner has not yet distinguished b from the constant c.","current_basis":[{"new_observation":"o"}]},"reason":"Original learner explanation","change_basis":[{"new_observation":"o"}]}],"event_dispositions":[{"event_id":event,"outcome":"processed"}]}),
-    );
-    let id = memory["references"]["m"].as_str().unwrap().to_owned();
     name_course_files(
         &env,
         &[
@@ -51,7 +45,7 @@ fn written_workspace() -> (TestEnvironment, String) {
             ("missing.txt", None),
         ],
     );
-    (env, id)
+    (env, "m-old".to_owned())
 }
 
 fn name_course_files(env: &TestEnvironment, files: &[(&str, Option<&str>)]) {
@@ -180,7 +174,7 @@ fn cli_export_holds_the_record_the_map_and_the_captured_words_and_says_what_it_l
             .keys()
             .map(String::as_str)
             .collect::<Vec<_>>(),
-        ["captured", "map", "record"]
+        ["map", "record"]
     );
     let answers = data["record"]["answers"].as_array().unwrap();
     assert_eq!(answers.len(), 1, "{answers:?}");
@@ -199,11 +193,11 @@ fn cli_export_holds_the_record_the_map_and_the_captured_words_and_says_what_it_l
             .collect::<std::collections::BTreeSet<_>>(),
         std::collections::BTreeSet::from([".env", "allowed.txt", "ignored.txt", "missing.txt"])
     );
-    let captured = data["captured"].as_array().unwrap();
+    let captured = data["record"]["messages"].as_array().unwrap();
     assert!(
         captured
             .iter()
-            .any(|event| event["origin"] == "model_reported"
+            .any(|event| event["event_id"] == "e-original-answer"
                 && event["text"].as_str().unwrap().contains("confused b")),
         "{captured:?}"
     );
@@ -217,20 +211,20 @@ fn cli_export_holds_the_record_the_map_and_the_captured_words_and_says_what_it_l
         !text.contains(&id),
         "an older note is not part of the export"
     );
-    assert!(!text.contains("formula application strength"));
+    assert!(!text.contains("has not yet distinguished b"));
     let readme = fs::read_to_string(destination.join("README.md")).unwrap();
     assert!(
         readme.contains("1 answers marked on the record"),
         "{readme}"
     );
     assert!(readme.contains("## Not in this export"), "{readme}");
-    assert!(readme.contains(".magnesium/state.sqlite"), "{readme}");
-    assert!(!readme.contains("formula application strength"));
+    assert!(readme.contains(".magnesium/backups/state-"), "{readme}");
+    assert!(!readme.contains("has not yet distinguished b"));
     assert!(!destination.join("sources").exists());
     assert!(!destination.join("sittings.json").exists());
     let manifest = read_json(&destination.join("manifest.json"));
     assert_eq!(manifest["schema"], "magnesium-record/1");
-    assert_eq!(manifest["serializer"], "magnesium-export-v3");
+    assert_eq!(manifest["serializer"], "magnesium-export-v4");
     assert!(
         manifest["tables"]["record"]
             .as_array()
@@ -294,7 +288,7 @@ fn cli_zip_exports_open_without_magnesium_and_overwrite_retains_previous_artifac
     let data: Value = serde_json::from_slice(&entries["learner.json"]).unwrap();
     assert_eq!(data["map"]["files"].as_array().unwrap().len(), 4);
     assert!(
-        data["captured"][0]["text"]
+        data["record"]["messages"][0]["text"]
             .as_str()
             .unwrap()
             .contains("confused b")
@@ -380,7 +374,7 @@ fn cli_directory_exports_remain_private_after_rename_copy_and_overwrite() {
     assert!(destination.join(".magnesium-export").is_file());
     let data = fs::read(destination.join("learner.json")).unwrap();
     assert!(
-        !read_json(&destination.join("learner.json"))["captured"]
+        !read_json(&destination.join("learner.json"))["record"]["messages"]
             .as_array()
             .unwrap()
             .is_empty()
@@ -671,18 +665,8 @@ fn export_canonical_snapshot(
         &environment
             .workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
-        &[
-            "learning_sessions",
-            "host_bindings",
-            "learning_events",
-            "observations",
-            "learner_memories",
-            "memory_changes",
-            "operation_receipts",
-            "review_items",
-            "context_receipts",
-        ],
+            .join("record.sqlite"),
+        crate::support::snapshot::RECORD_TABLES,
     )
     .unwrap()
 }

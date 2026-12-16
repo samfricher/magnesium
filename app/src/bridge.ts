@@ -54,6 +54,7 @@ async function tauriCore(): Promise<Core> {
     showWindow: () => invoke("show_window"),
     firstFrame: () => invoke("first_frame"),
     closeWindow: () => invoke("close_window"),
+    visualMemory: () => invoke("visual_memory"),
     turns: () => invoke("turns"),
     lessons: (folder) => invoke("lessons", { folder }),
     lessonPage: (folder, session, before, limit) => invoke("lesson_page", { folder, session, before, limit }),
@@ -62,7 +63,7 @@ async function tauriCore(): Promise<Core> {
     shareFile: (path, folder, at) => invoke("share_file", { folder, path, ...at }),
     openSession: (resume, where) =>
       invoke("open_session", { resume, folder: where?.folder ?? null, session: where?.session ?? null, title: where?.title ?? null }),
-    send: (text, intent, signals) => invoke("send", { text, intent: intent ?? null, signals: signals ?? null }),
+    send: (text, signals) => invoke("send", { text, signals: signals ?? null }),
     sendNewLesson: (goal) => invoke("send_new_lesson", { goal }),
     sendShown: (shown, sent) => invoke("send_shown", { shown, sent }),
     interrupt: () => invoke("interrupt"),
@@ -80,7 +81,11 @@ async function tauriCore(): Promise<Core> {
     addPastedText: (text, folder) => invoke("add_pasted_text", { text, folder: folder ?? null }),
     materialList: (folder) => invoke("material_list", { folder: folder ?? null }),
     marks: (folder) => invoke("marks", { folder: folder ?? null }),
+    strike: (folder, session, answer, struck) => invoke("strike", { folder, session, answer, struck }),
     courseMap: (folder, target) => invoke("course_map", { folder: folder ?? null, target: target ?? null }),
+    strikeLine: (folder, asked) => invoke("strike_line", { folder, asked }),
+    standing: (folder, change) => invoke("standing", { folder, change: change ?? null }),
+    loggedMessage: (folder, event) => invoke("logged_message", { folder, event }),
     answersOnly: (folder) => invoke("answers_only", { folder: folder ?? null }),
     onDrop: async (handler, hover) => {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");

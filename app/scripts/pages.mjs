@@ -19,7 +19,12 @@ const TURN_MS = 60_000;
 const ANSWER = "The standard error is s/√n = 10/√25 = 2 minutes.";
 const CHANGE = "I skipped three days and the midterm moved, change the plan";
 
-const { run, problem, save, scratch, runtime, agent, pluginAgent, photo, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out });
+const { run, problem, save, scratch, runtime, agent, pluginAgent, photo, launch: open, step, shoot, quit, settle, lineLook } = openRun({ binary, out });
+async function launch(...given) {
+  const w = await open(...given);
+  await step(w, "answers on the one line", { op: "prefer", change: { answer: "line" } });
+  return w;
+}
 
 async function paperStates() {
   const kept = JSON.parse(readFileSync(join(scratch, "window", "state.json"), "utf8"));
@@ -221,7 +226,7 @@ async function workRecord() {
   const dir = join(scratch, "record");
   mkdirSync(dir, { recursive: true });
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir], { encoding: "utf8" });
+  execFileSync("python3", [join(APP, "scripts/scratch-map.py"), dir], { encoding: "utf8" });
   const home = join(scratch, "window-record");
   mkdirSync(home, { recursive: true });
   const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
@@ -229,71 +234,27 @@ async function workRecord() {
   const k = await launch("record", home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
   await step(k, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(k, 800);
-  await shoot(k, "workspace-work-many", "Workspace over a record of six skills: Your work under Next, by the day each can count again");
+  await shoot(k, "workspace-work-many", "Workspace over a record of many answers: Your work under Next, by the day each can count again");
   await step(k, "to Your work, wide", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-list", "Workspace over six skills, scrolled to Your work: each day in the margin, the exam among them");
+  await shoot(k, "workspace-work-list", "Workspace over many answers, scrolled to Your work: each day in the margin, the exam among them");
   await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
   await settle(k, 400);
-  await shoot(k, "workspace-work-narrow", "Workspace over six skills at 720 by 560");
+  await shoot(k, "workspace-work-narrow", "Workspace over many answers at 720 by 560");
   await step(k, "to Your work", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-narrow-list", "Workspace over six skills at 720 by 560, scrolled to Your work");
+  await shoot(k, "workspace-work-narrow-list", "Workspace over many answers at 720 by 560, scrolled to Your work");
   for (let n = 0; n < 11; n++) await k.op({ op: "menu_click", path: ["View", "Bigger Text"] });
   await settle(k, 400);
   await step(k, "to Your work, larger", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-big", "Workspace over six skills at 720 by 560, the largest text");
+  await shoot(k, "workspace-work-big", "Workspace over many answers at 720 by 560, the largest text");
   await step(k, "1040 by 720, larger", { op: "frame", width: 1040, height: 720 });
   await settle(k, 400);
   await step(k, "to Your work, larger and wide", { op: "scroll", target: "Your work" });
   await settle(k, 300);
-  await shoot(k, "workspace-work-big-wide", "Workspace over six skills at 1040 by 720, the largest text");
+  await shoot(k, "workspace-work-big-wide", "Workspace over many answers at 1040 by 720, the largest text");
   await step(k, "the text back to its own size", { op: "menu_click", path: ["View", "Actual Size"] });
-  await quit(k);
-}
-
-async function repairRecord() {
-  const dir = join(scratch, "repair");
-  mkdirSync(dir, { recursive: true });
-  execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), dir], { encoding: "utf8" });
-  execFileSync("python3", [join(APP, "scripts/scratch-record.py"), dir, "--repair"], { encoding: "utf8" });
-  const home = join(scratch, "window-repair");
-  mkdirSync(home, { recursive: true });
-  const listed = JSON.parse(readFileSync(join(dir, "window", "state.json"), "utf8"));
-  writeFileSync(join(home, "state.json"), JSON.stringify({ ...listed, folders: {} }, null, 2));
-  const k = await launch("repair", home, agent, { MAGNESIUM_APP_RUNTIME: join(dir, "magnesium") });
-  const says = async (label, pattern) => {
-    const read = await k.op({ op: "text" });
-    if (read.ok && !pattern.test(String(read.text))) problem(`${label}: ${pattern} is not on the page`);
-  };
-  const keyboardOn = async (label, drive) => {
-    await settle(k, 300);
-    const now = await k.op({ op: "key", key: "Shift" });
-    if (!String(now.focused ?? "").includes(`data-drive=${drive}`)) problem(`${label}: the keyboard left the control: ${now.focused}`);
-  };
-  await step(k, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
-  await settle(k, 800);
-  await step(k, "to To repair", { op: "scroll", target: "To repair" });
-  await settle(k, 300);
-  await says("repair, closed", /and \d+ more/);
-  await shoot(k, "workspace-repair", "Workspace: skills a paper left waiting for their repair, one run of names ending in and N more");
-  await step(k, "the keyboard on and N more", { op: "focus", target: "show-repair", by: "drive" });
-  await step(k, "open the run with Return", { op: "key", key: "Enter" });
-  await keyboardOn("repair, opened", "show-repair");
-  await says("repair, opened", /Show fewer/);
-  await shoot(k, "workspace-repair-open", "Workspace: the run of skills to repair opened, the keyboard on Show fewer");
-  await step(k, "close it with Return", { op: "key", key: "Enter" });
-  await keyboardOn("repair, closed again", "show-repair");
-  await step(k, "720 by 560", { op: "frame", width: 720, height: 560 });
-  await settle(k, 400);
-  await step(k, "to To repair, small", { op: "scroll", target: "To repair" });
-  await settle(k, 300);
-  await shoot(k, "workspace-repair-narrow", "Workspace at 720 by 560: To repair leads its run of names, the keyboard on and N more");
-  await step(k, "open the run, small", { op: "key", key: "Enter" });
-  await settle(k, 300);
-  await shoot(k, "workspace-repair-narrow-open", "Workspace at 720 by 560: the run of skills to repair opened");
-  await step(k, "1040 by 720", { op: "frame", width: 1040, height: 720 });
   await quit(k);
 }
 
@@ -373,15 +334,15 @@ async function answerPages() {
   await looked(a, "folded", "the line under the heading");
   await shoot(a, "answer-bare-folded-again", "Answer: folded again from “Hide the lesson”");
 
-  await step(a, "focus for talk", { op: "focus", target: "composer", by: "drive" });
+  await step(a, "focus for a question", { op: "focus", target: "composer", by: "drive" });
   await step(a, "a question off the task", { op: "type", text: "by the way, why does s divide by n − 1?" });
-  await step(a, "send it as talk", { op: "key", key: "Enter", alt: true });
-  await step(a, "the talk's reply", { op: "wait_idle", timeout_ms: TURN_MS });
+  await step(a, "send it", { op: "key", key: "Enter" });
+  await step(a, "the question's reply", { op: "wait_idle", timeout_ms: TURN_MS });
   await settle(a, 600);
-  await looked(a, "open", "the reply to talk");
-  await shoot(a, "answer-bare-talk-reply", "Answer: talk while a task is open, and its reply; the task stays open");
-  await turn(a, "⌘↑ after the talk");
-  await shoot(a, "answer-bare-talk-folded", "Answer: after the talk, the same task is the page again");
+  await looked(a, "open", "the reply to the question");
+  await shoot(a, "answer-bare-question-reply", "Answer: a question while a task is open, and its reply; the task stays open");
+  await turn(a, "⌘↑ after the question");
+  await shoot(a, "answer-bare-question-folded", "Answer: after the question, the same task is the page again");
 
   await step(a, "show the plan", { op: "click", target: "plan-toggle", by: "drive" });
   await settle(a, 600);
@@ -391,11 +352,11 @@ async function answerPages() {
   await step(a, "the week's notes", { op: "click", target: "Week 6 notes" });
   await settle(a, 1000);
   await looked(a, "folded", "a document opened while the page was the task");
-  await shoot(a, "answer-bare-document-covered", "Answer: notes opened during a check are hidden beside the task, with Peek");
-  await step(a, "peek", { op: "click", target: "peek", by: "drive" });
+  await shoot(a, "answer-bare-document-covered", "Answer: notes opened during a check are hidden beside the task, with From memory");
+  await step(a, "from memory off", { op: "click", target: "from-memory", by: "drive" });
   await settle(a, 400);
-  await looked(a, "folded", "after the peek");
-  await shoot(a, "answer-bare-document-peeked", "Answer: after Peek, the notes beside the task alone");
+  await looked(a, "folded", "after From memory was turned off");
+  await shoot(a, "answer-bare-document-open", "Answer: with From memory off, the notes beside the task alone");
   await step(a, "expand the panel", { op: "click", target: "panel-expand", by: "drive" });
   await settle(a, 800);
   await shoot(a, "answer-bare-document-expanded", "Answer: the notes fill the session");
@@ -488,14 +449,14 @@ async function answerPages() {
 
   await step(a, "focus for a slow reply", { op: "focus", target: "composer", by: "drive" });
   await step(a, "ask for a slow reply", { op: "type", text: "VERYSLOW: and what does the 95% mean?" });
-  await step(a, "send it as talk", { op: "key", key: "Enter", alt: true });
+  await step(a, "send it", { op: "key", key: "Enter" });
   await step(a, "the reply begins", { op: "wait_reply", timeout_ms: TURN_MS });
   await settle(a, 700);
   await shoot(a, "answer-bare-reply-arriving", "Answer: the tutor writing; the whole lesson is on the page");
   await step(a, "the slow reply ends", { op: "wait_idle", timeout_ms: TURN_MS });
   await step(a, "pose the task again", { op: "focus", target: "composer", by: "drive" });
   await step(a, "back to it", { op: "type", text: "back to the task" });
-  await step(a, "send", { op: "key", key: "Enter", alt: true });
+  await step(a, "send", { op: "key", key: "Enter" });
   await step(a, "the task again", { op: "wait_idle", timeout_ms: TURN_MS });
   await quit(a);
   const again = await launch("answer-again", home);
@@ -523,7 +484,7 @@ async function answerPages() {
   await shoot(p, "answer-bare-unsaved-task", "Answer: a task the tutor set but did not save (#98), found by its bold word");
   await step(p, "focus for permission", { op: "focus", target: "composer", by: "drive" });
   await step(p, "ask for something that needs permission", { op: "type", text: "PERMISSION: make the paper into a PDF" });
-  await step(p, "send it as talk", { op: "key", key: "Enter", alt: true });
+  await step(p, "send it", { op: "key", key: "Enter" });
   await settle(p, 3000);
   await looked(p, null, "a permission card waiting");
   await shoot(p, "answer-bare-permission", "Answer: a permission card waiting; the whole lesson is on the page");
@@ -687,7 +648,7 @@ async function stepHeads() {
     const read = await w.op({ op: "still", ms: 4000, send: true, ...more });
     if (!read.ok) {
       problem(`${label}: no still op (${read.error ?? "not ok"}); sent without measuring`);
-      await step(w, `${label}: send`, { op: "key", key: "Enter", ...(more?.alt ? { alt: true } : {}) });
+      await step(w, `${label}: send`, { op: "key", key: "Enter" });
       await step(w, `${label}: the reply`, { op: "wait_idle", timeout_ms: TURN_MS, quiet_ms: 2500 });
       return read;
     }
@@ -716,12 +677,12 @@ async function stepHeads() {
   if (second.heads_after !== second.heads_before) problem("the second step's head was drawn over the reply in view");
   await heads(s, one, "the second head, held while its reply is read");
   for (const words of ["CITE: where is that in the slides?", "VERYSLOW: say a little more about the standard error"]) {
-    await step(s, "focus for talk", { op: "focus", target: "composer", by: "drive" });
-    await step(s, "write talk", { op: "type", text: words });
-    await step(s, "send it as talk", { op: "key", key: "Enter", alt: true });
+    await step(s, "focus for a question", { op: "focus", target: "composer", by: "drive" });
+    await step(s, "write it", { op: "type", text: words });
+    await step(s, "send it", { op: "key", key: "Enter" });
     await step(s, "the reply", { op: "wait_idle", timeout_ms: TURN_MS, quiet_ms: 2500 });
   }
-  await lessonSoFar(s, "the lesson so far, after talk");
+  await lessonSoFar(s, "the lesson so far, after a question");
   await heads(s, both, "both heads, once the next message was sent");
   await step(s, "to the top", { op: "scroll", to: "top" });
   await settle(s, 400);
@@ -778,7 +739,7 @@ async function stepHeads() {
   await step(again, "to the end, long", { op: "scroll", to: "bottom" });
   await step(again, "focus, long", { op: "focus", target: "composer", by: "drive" });
   await step(again, "ask for a new route", { op: "type", text: "TEACH me the quadratic formula" });
-  const long = await still(again, "a long lesson at its end", { alt: true });
+  const long = await still(again, "a long lesson at its end");
   if (long.heads_after !== long.heads_before) problem("a head was drawn over the reply in view, in a long lesson");
   await step(again, "720 by 560 for the last step", { op: "frame", width: 720, height: 560 });
   for (let n = 0; n < 11; n++) await again.op({ op: "menu_click", path: ["View", "Bigger Text"] });
@@ -786,7 +747,7 @@ async function stepHeads() {
   await step(again, "focus, past", { op: "focus", target: "composer", by: "drive" });
   await step(again, "a long reply that moves the lesson on", { op: "type", text: "LONGSTEP: and next?" });
   await step(again, "to the end, past", { op: "scroll", to: "bottom" });
-  const past = await still(again, "read on past the reply's top", { past: true, alt: true });
+  const past = await still(again, "read on past the reply's top", { past: true });
   if (!past.scrolled_past) problem("the reply could not be scrolled above the view; the head drawn at once was not measured");
   const drawnPast = await again.op({ op: "session" });
   run.steps.push({ label: "read on past the reply's top: heads", heads: drawnPast.heads });
@@ -812,7 +773,6 @@ try {
 
   if (process.env.PAGES_ONLY === "work") {
     await workRecord();
-    await repairRecord();
     throw "only";
   }
   if (process.env.PAGES_ONLY === "answer") {
@@ -1185,7 +1145,6 @@ try {
 
   await answerPages();
   await workRecord();
-  await repairRecord();
 
   const newer = join(scratch, "bundled-magnesium");
   writeFileSync(newer, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "magnesium 99.0.0"; exit 0; }\nexec '${runtime}' "$@"\n`, { mode: 0o755 });

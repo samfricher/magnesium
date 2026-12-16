@@ -334,6 +334,46 @@ fn sent(conn: &mut Connection, n: u32, request: Value, at: i64) -> Result<Commit
 }
 
 #[test]
+fn a_turn_the_disk_has_no_room_for_leaves_no_part_of_itself_and_can_be_sent_again() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("a", "d1"), noon());
+    let rows = |conn: &Connection| -> Vec<i64> {
+        ["turns", "answers", "answer_items", "notes", "tasks"]
+            .iter()
+            .map(|table| {
+                conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                    .unwrap()
+            })
+            .collect()
+    };
+    let before = rows(&conn);
+    let room = |conn: &Connection, pages: i64| {
+        conn.query_row(&format!("PRAGMA max_page_count = {pages}"), [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let pages: i64 = conn
+        .query_row("PRAGMA page_count", [], |r| r.get(0))
+        .unwrap();
+    let items = |n: std::ops::Range<u32>| {
+        n.map(|i| json!({"item": format!("item-{i}"), "mark": "wrong", "note": "x".repeat(150)}))
+            .collect::<Vec<_>>()
+    };
+    let answer = json!({"message": "answer", "answers": [
+        {"items": items(0..12), "help": "none", "source": "closed"}]});
+    room(&conn, pages);
+    let refused = sent(&mut conn, 2, answer.clone(), noon() + 5 * MINUTE)
+        .err()
+        .unwrap();
+    assert!(refused.contains("full"), "{refused}");
+    assert_eq!(rows(&conn), before);
+    room(&conn, pages + 1000);
+    sent(&mut conn, 2, answer, noon() + 5 * MINUTE).unwrap();
+    assert_eq!(rows(&conn)[2], before[2] + 12);
+}
+
+#[test]
 fn a_pass_the_tutor_finds_was_marked_wrongly_is_withdrawn_by_a_correction() {
     let mut conn = store::in_memory().unwrap();
     let answered = say(&mut conn, 1, fresh("mean"), noon());
@@ -512,7 +552,7 @@ impl Drop for Folder {
 
 #[test]
 fn a_record_whose_tasks_say_how_their_key_was_checked_still_opens_and_keeps_it() {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("keys-test").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("keys-test").unwrap());
     std::fs::create_dir_all(root.join(".magnesium")).unwrap();
     let _folder = Folder(root.clone());
     let workspace = crate::workspace::Workspace::discover(&root)
@@ -1969,7 +2009,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "10");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2454,6 +2494,28 @@ fn an_answer_with_no_source_said_is_not_a_look_at_the_notes() {
 }
 
 #[test]
+fn a_record_one_version_back_gets_the_view_that_leaves_out_struck_answers() {
+    let conn = store::in_memory().unwrap();
+    let view = |conn: &Connection| -> String {
+        conn.query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'noticed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let now = view(&conn);
+    assert!(now.contains("answer_strikes"), "{now}");
+    conn.execute_batch(
+        "DROP VIEW noticed;
+         CREATE VIEW noticed AS SELECT turn_no, item, kind AS saw, text AS words, at_ms FROM observations;
+         UPDATE meta SET value = '8' WHERE key = 'version';",
+    )
+    .unwrap();
+    assert_eq!(view(&store::brought_up_to_date(conn).unwrap()), now);
+}
+
+#[test]
 fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_can_be_put_right() {
     let old = store::in_memory_as_made_before_a_source_could_be_corrected().unwrap();
     old.execute_batch(
@@ -2482,7 +2544,7 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
         .unwrap();
     assert_eq!(
         (version.as_str(), corrections, opinion.as_str()),
-        ("7", 1, "the sign")
+        ("10", 1, "the sign")
     );
     for item in ["latched", "fixed"] {
         assert_eq!(
@@ -3283,4 +3345,141 @@ fn seven_is_the_first_count_from_which_chance_seldom_makes_a_sound_sure_look_lik
     let first = (1..=60u64).find(|from| (*from..=60).all(rare)).unwrap();
     assert_eq!(first, super::evidence::LATER_CHECKS_FOR_A_SENTENCE);
     assert!(!rare(6), "{}", half_or_fewer_hold(6, sure));
+}
+
+#[test]
+fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_once() {
+    let old = store::in_memory_as_made_before_the_open_record().unwrap();
+    old.execute_batch(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}');
+         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, source, at_ms, day) VALUES
+           (1, 'a1', 1, 'practice', 'as_source', 'none', 'closed', 1000, '2026-12-01');
+         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
+           (1, 'variance', 'right', 'pass', 'from memory');",
+    )
+    .unwrap();
+    let conn = store::brought_up_to_date(old).unwrap();
+    let conn = store::brought_up_to_date(conn).unwrap();
+    assert_eq!(
+        marks_of(&conn, "a1", "variance"),
+        ("right".to_owned(), "pass".to_owned())
+    );
+    let (version, empty): (String, i64) = conn
+        .query_row(
+            "SELECT (SELECT value FROM meta WHERE key = 'version'),
+                    (SELECT count(*) FROM standing) + (SELECT count(*) FROM standing_ends)
+                    + (SELECT count(*) FROM observations) + (SELECT count(*) FROM observation_strikes)
+                    + (SELECT count(*) FROM explained_as) + (SELECT count(*) FROM answer_strikes)
+                    + (SELECT count(*) FROM explained_strikes)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((version.as_str(), empty), ("10", 0));
+    conn.execute_batch(
+        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
+         INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",
+    )
+    .unwrap();
+    for refused in [
+        "DELETE FROM answer_strikes",
+        "UPDATE answer_strikes SET struck = 0",
+        "DELETE FROM observations",
+        "UPDATE observations SET kind = 'used'",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_record_made_before_tasks_named_their_checks_links_each_open_task_to_the_one_it_asks() {
+    let old = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
+    let at = noon();
+    old.execute_batch(&format!(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:one', {at}, '2026-12-01', 'talk', '{{}}'),
+           (2, 't2', 'claude:two', {}, '2026-12-01', 'talk', '{{}}');
+         INSERT INTO openings(opening_no, turn_no, ref, items_json, text, key, at_ms) VALUES
+           (1, 1, 'Q1', '[\"halving\"]', 'Solve 2x = 6.', 'x = 3', {at}),
+           (2, 2, 'Q1', '[\"halving\"]', 'Solve 2x = 10.', 'x = 5', {});
+         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES
+           (1, 1, 'claude:one', 'Q1', 'as_source'),
+           (2, 2, 'claude:two', 'Q1', 'as_source');
+         INSERT INTO task_items(task_no, item) VALUES (1, 'halving'), (2, 'halving');",
+        at + MINUTE,
+        at + MINUTE
+    ))
+    .unwrap();
+    let conn = store::brought_up_to_date(old).unwrap();
+    let conn = store::brought_up_to_date(conn).unwrap();
+    let links: Vec<(i64, i64)> = conn
+        .prepare("SELECT task_no, opening_no FROM task_openings ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(links, [(1, 1), (2, 2)]);
+    let version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, "10");
+    for refused in [
+        "DELETE FROM task_openings",
+        "UPDATE task_openings SET opening_no = 2",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
+    let root = std::env::temp_dir().join(crate::ids::new_id("later-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
+        .unwrap()
+        .unwrap();
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute_batch(&format!(
+            "UPDATE meta SET value = '{}' WHERE key = 'version'; DROP VIEW turn_kinds;",
+            store::VERSION + 1
+        ))
+        .unwrap();
+    }
+    let path = store::path(&workspace);
+    let before = std::fs::read(&path).unwrap();
+    let refused = store::open(&workspace).err().unwrap();
+    assert!(
+        refused.contains(&format!(
+            "record version {}; this one reads {} and older",
+            store::VERSION + 1,
+            store::VERSION
+        )),
+        "{refused}"
+    );
+    let unread = store::open_read(&workspace).err().unwrap();
+    assert_eq!(unread, refused);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let raw = Connection::open(&path).unwrap();
+    let still_gone: bool = raw
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'turn_kinds')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(still_gone);
+    let later = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
+    later
+        .execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'version'",
+            [(store::VERSION + 1).to_string()],
+        )
+        .unwrap();
+    assert!(store::brought_up_to_date(later).is_err());
 }

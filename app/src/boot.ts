@@ -2,7 +2,7 @@ import { isDemo } from "./bridge";
 import { stopIpcLog } from "./ipcLog";
 
 export type Config = { drive: boolean; perf: boolean; started_ms: number };
-export type Probe = { session: () => unknown; attach: (paths: string[]) => boolean };
+export type Probe = { session: () => unknown; attach: (paths: string[]) => boolean; prefer: (change: Record<string, unknown>) => boolean };
 
 export const marks: Record<string, number> = {};
 export const shared: { probe: Probe | null; readyAt: number | null; config: Config | null } = { probe: null, readyAt: null, config: null };

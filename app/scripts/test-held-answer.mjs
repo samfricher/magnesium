@@ -34,7 +34,7 @@ assert.equal(turnKey(heldTurn(held), 1), turnKey(said(session)[1], 1), "the wait
 assert.equal(session.earlier[0].held, undefined);
 assert.notEqual(turnKey(said(session)[0], 0), turnKey(said(session)[1], 1));
 
-session = reduce(session, { type: "sent", shown: "next words", now: ONE_MILLISECOND + 5, said: "talk" });
+session = reduce(session, { type: "sent", shown: "next words", now: ONE_MILLISECOND + 5 });
 assert.equal(becameTurn(held, session), true, "it is still that turn after later turns");
 
 const other = hold({ words: "0.75", question: "What is 3/4 as a decimal?", id: null }, ONE_MILLISECOND);

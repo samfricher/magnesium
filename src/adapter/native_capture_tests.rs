@@ -1,20 +1,15 @@
 use super::native_capture;
-use crate::{
-    learner::{HostContext, LearnerStore, SCHEMA},
-    workspace::Workspace,
-};
+use crate::{message::HostContext, workspace::Workspace};
 use serde_json::json;
 use std::{fs, path::PathBuf};
 struct Fixture {
     root: PathBuf,
     workspace: Workspace,
     host: HostContext,
-    store: LearnerStore,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir()
-            .join(crate::learner::store::new_id("native-proof-review").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("native-proof-review").unwrap());
         fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
         fs::write(
             root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -22,13 +17,10 @@ impl Fixture {
         )
         .unwrap();
         let workspace = Workspace::discover(&root).unwrap().unwrap();
-        let store =
-            LearnerStore::initialize(&workspace.store_path(), "native-review-workspace").unwrap();
         native_capture::initialize(&workspace).unwrap();
         Self {
             root,
             workspace,
-            store,
             host: HostContext {
                 host_kind: "claude".into(),
                 host_thread_id: "native-thread".into(),
@@ -55,10 +47,7 @@ fn later_native_turn_revokes_old_ticket_and_identical_text_is_not_same_event() {
     let next = native_capture::issue(&f.workspace, &f.host, "turn-2", "same text", 1002).unwrap();
     assert!(native_capture::verify(&f.workspace, &f.host, &old, "same text", 1003).is_err());
     let event = native_capture::verify(&f.workspace, &f.host, &next, "same text", 1003).unwrap();
-    assert_ne!(
-        event.external_event_key,
-        native_capture::event_key("turn-1")
-    );
+    assert_ne!(event.key, native_capture::event_key("turn-1"));
     native_capture::invalidate(&f.workspace, &f.host).unwrap();
     assert!(native_capture::verify(&f.workspace, &f.host, &next, "same text", 1004).is_err());
 }
@@ -101,14 +90,7 @@ fn pending_proof_metadata_stores_neither_learner_text_nor_its_digest() {
         );
         assert!(!bytes.windows(32).any(|part| part == text_digest.as_slice()));
     }
-    assert_eq!(
-        f.store
-            .conn
-            .query_row("SELECT count(*) FROM learning_events", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
+    assert_eq!(super::tests::messages(&f.workspace), 0);
 }
 #[test]
 fn a_ticket_outlasts_a_slow_first_reply_and_then_expires() {
@@ -131,39 +113,60 @@ fn a_ticket_outlasts_a_slow_first_reply_and_then_expires() {
     );
 }
 #[test]
-fn successful_start_retry_survives_expiry_and_signer_rotation_without_recapture() {
+fn a_started_lesson_sent_again_after_the_signer_changed_is_not_captured_twice() {
     let f = Fixture::new();
     let text = "Teach me coefficient roles";
-    let ticket = native_capture::issue(&f.workspace, &f.host, "turn", text, 1000).unwrap();
-    let raw = native_capture::verify(&f.workspace, &f.host, &ticket, text, 1001).unwrap();
-    let request = json!({"schema":SCHEMA,"action":"update","request_id":"native-start","session":{"operation":"start","client_ref":"lesson","goal":"coefficient roles"},"native_capture":{"ticket":ticket,"text":text}});
-    let first = f
-        .store
-        .update_with_native_capture(&f.host, request.clone(), Some(&raw))
-        .unwrap();
+    let now = crate::study_day::now_ms();
+    let ticket = native_capture::issue(&f.workspace, &f.host, "turn", text, now).unwrap();
+    let request = json!({"message": "talk", "ticket": ticket, "learner_text": text});
+    let turn = |request: &serde_json::Value| {
+        super::dispatch_with_host(&f.root, "turn", request.clone(), Some(f.host.clone()))
+    };
+    let first = turn(&request).unwrap();
     fs::remove_file(f.directory().join("signing-key")).unwrap();
     native_capture::initialize(&f.workspace).unwrap();
-    assert!(
-        native_capture::verify(
-            &f.workspace,
-            &f.host,
-            &ticket,
-            text,
-            1001 + native_capture::TTL_MS
+    assert!(native_capture::verify(&f.workspace, &f.host, &ticket, text, now + 1).is_err());
+    let again = turn(&request).unwrap();
+    assert_eq!(again["turn"], first["turn"]);
+    assert!(again["replayed"].is_string(), "{again}");
+    assert_eq!(super::tests::messages(&f.workspace), 1);
+    let (origin, key, reported): (String, String, bool) = super::tests::record(&f.workspace)
+        .query_row(
+            "SELECT m.origin, m.external_event_key, t.learner_reported
+               FROM turns t JOIN messages m ON m.event_id = t.learner_event",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .is_err()
-    );
-    let retry = f.store.replay(&f.host, &request).unwrap().unwrap();
-    assert_eq!(first.captured_event_ids, retry.captured_event_ids);
-    assert_eq!(first.references, retry.references);
-    assert_eq!(
-        f.store
-            .conn
-            .query_row("SELECT count(*) FROM learning_events", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        1
-    );
+        .unwrap();
+    assert_eq!(origin, "host_observed");
+    assert_eq!(key, native_capture::event_key("turn"));
+    assert!(!reported);
+}
+#[test]
+fn a_forged_ticket_opens_no_lesson_and_keeps_no_message() {
+    let f = Fixture::new();
+    let text = "Teach me coefficient roles";
+    let now = crate::study_day::now_ms();
+    let ticket = native_capture::issue(&f.workspace, &f.host, "turn", text, now).unwrap();
+    for (ticket, said) in [
+        ("0".repeat(32), text),
+        (ticket.clone(), "Teach me something else"),
+    ] {
+        let refused = super::dispatch_with_host(
+            &f.root,
+            "turn",
+            json!({"message": "talk", "ticket": ticket, "learner_text": said}),
+            Some(f.host.clone()),
+        );
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|error| error.contains("invalid_native_capture")),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(super::tests::messages(&f.workspace), 0);
+    assert!(!crate::record::lesson_open(&f.workspace, &f.host).unwrap());
 }
 #[cfg(unix)]
 #[test]
@@ -189,56 +192,34 @@ fn init_is_idempotent_private_and_rejects_symlink_signer() {
     assert!(native_capture::issue(&f.workspace, &f.host, "turn", "text", 1000).is_err());
 }
 #[test]
-fn complete_then_new_native_hook_can_start_a_new_session_in_same_thread() {
+fn the_ticket_in_a_prompts_notice_opens_the_lesson_and_keeps_the_message_as_sent() {
     let f = Fixture::new();
-    let native_host = super::HostIdentity::claude("restart-same-thread").unwrap();
+    let native_host = super::HostIdentity::claude("plain-first-message").unwrap();
     let host = super::host_context(&native_host);
-    let initial=f.store.update(&host,json!({"schema":SCHEMA,"action":"update","request_id":"initial-session","session":{"operation":"start","client_ref":"first","goal":"First lesson"}})).unwrap();
-    f.store.update(&host,json!({"schema":SCHEMA,"action":"update","request_id":"complete-first","session":{"operation":"complete","session_id":initial.references["first"],"expected_revision":1}})).unwrap();
-    assert_eq!(
-        f.store.binding(&host).unwrap().0,
-        Some(initial.references["first"].clone())
-    );
-    assert!(!f.store.binding(&host).unwrap().1);
     let text = "Start a new lesson on coefficient roles";
     let notice =
         super::host_user_prompt_submit(&f.root, &native_host, Some("new-native-turn"), None, text)
             .unwrap()
             .unwrap();
     let ticket = notice
-        .split_once("native_capture.ticket=")
+        .split_once("ticket \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
         .unwrap()
-        .1
-        .split(';')
-        .next()
-        .unwrap();
-    let raw = native_capture::verify(
-        &f.workspace,
-        &host,
-        ticket,
-        text,
-        crate::learner::store::now_ms(),
+        .0;
+    super::dispatch_with_host(
+        &f.root,
+        "turn",
+        json!({"message": "talk", "ticket": ticket, "learner_text": text}),
+        Some(host.clone()),
     )
     .unwrap();
-    let request = json!({"schema":SCHEMA,"action":"update","request_id":"new-native-session","session":{"operation":"start","client_ref":"second","goal":"New lesson"},"native_capture":{"ticket":ticket,"text":text}});
-    let next = f
-        .store
-        .update_with_native_capture(&host, request, Some(&raw))
+    assert!(crate::record::lesson_open(&f.workspace, &host).unwrap());
+    let (said, origin): (String, String) = super::tests::record(&f.workspace)
+        .query_row("SELECT text, origin FROM messages", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
-    let next_id = &next.references["second"];
-    assert_ne!(next_id, &initial.references["first"]);
-    assert_eq!(f.store.binding(&host).unwrap().0.as_ref(), Some(next_id));
-    assert_eq!(
-        f.store
-            .conn
-            .query_row(
-                "SELECT session_id FROM learning_events WHERE event_id=?1",
-                [&next.captured_event_ids[0]],
-                |row| row.get::<_, String>(0)
-            )
-            .unwrap(),
-        *next_id
-    );
+    assert_eq!((said.as_str(), origin.as_str()), (text, "host_observed"));
 }
 
 #[test]

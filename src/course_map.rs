@@ -226,6 +226,31 @@ fn carry_hand_plan(
     })))
 }
 
+fn noticed_beside(map: Option<&Map>, evidence: &Evidence) -> Value {
+    let shown = map
+        .into_iter()
+        .flat_map(|map| {
+            let items = map
+                .targets
+                .iter()
+                .flat_map(|target| map.in_scope(&target.slug).items);
+            items.filter(|id| map.counted(id)).collect::<Vec<_>>()
+        })
+        .collect::<BTreeSet<_>>();
+    evidence
+        .detail
+        .iter()
+        .filter(|(id, detail)| detail.noticed.is_some() && !shown.contains(*id))
+        .map(|(id, detail)| {
+            json!({
+                "id": id,
+                "title": map.filter(|map| map.item(id).is_some()).map(|map| map.title(id)),
+                "noticed": detail.noticed,
+            })
+        })
+        .collect()
+}
+
 fn record_evidence(workspace: &Workspace, map: &Map, target: Option<&str>) -> Evidence {
     let view = view_of(map);
     let mut evidence = Evidence::from_record(crate::record::evidence(
@@ -1133,6 +1158,7 @@ fn target_view(
                 "reach": reach_of(map, evidence, id),
             })
         }).collect::<Vec<_>>());
+        value["noticed_beside"] = noticed_beside(Some(map), evidence);
         value["carried"] = json!(
             map.carried
                 .get(slug)
@@ -1531,19 +1557,6 @@ pub(crate) fn notice_clause(workspace: &Workspace) -> Option<String> {
     ))
 }
 
-pub(crate) fn scoped_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
-    let Ok(Some(workspace)) = Workspace::discover(root) else {
-        return Default::default();
-    };
-    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
-        return Default::default();
-    };
-    let Ok(map) = Map::load(&store.conn) else {
-        return Default::default();
-    };
-    map.in_scope(slug).items.into_iter().collect()
-}
-
 pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTreeSet<String> {
     let Ok(Some(workspace)) = Workspace::discover(root) else {
         return Default::default();
@@ -1561,23 +1574,6 @@ pub(crate) fn scoped_leaf_ids(root: &Path, slug: &str) -> std::collections::BTre
         .into_iter()
         .filter(|id| map.counted(id) && !tried(id))
         .collect()
-}
-
-pub(crate) fn item_known(workspace_root: &Path, id: &str) -> bool {
-    let Ok(Some(workspace)) = Workspace::discover(workspace_root) else {
-        return false;
-    };
-    let Ok(Some(store)) = MapStore::open_existing(&workspace) else {
-        return false;
-    };
-    store
-        .conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE id = ?1)",
-            [id.trim().to_lowercase()],
-            |r| r.get::<_, bool>(0),
-        )
-        .unwrap_or(false)
 }
 
 fn facts_as_of(store: &MapStore, target: Option<&str>, text: &str) -> Result<Value, String> {
@@ -1638,7 +1634,9 @@ pub(crate) fn print_map(
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         let workspace = workspace_at(&cwd)?;
         let Some(store) = MapStore::open_existing(&workspace)? else {
-            return Ok(json!({"map": "none"}));
+            let found = crate::record::evidence(&workspace, None, None, now_ms());
+            let beside = noticed_beside(None, &Evidence::from_record(found));
+            return Ok(json!({"map": "none", "noticed_beside": beside}));
         };
         if let Some(text) = as_of {
             return facts_as_of(&store, target, text);
@@ -1658,7 +1656,13 @@ pub(crate) fn print_map(
         }
         match target {
             Some(slug) => target_view(&workspace, &map, &evidence, &valid_slug(slug)?, true),
-            None => Ok(overview(&map, &evidence)),
+            None => {
+                let mut value = overview(&map, &evidence);
+                if map.targets.is_empty() {
+                    value["noticed_beside"] = noticed_beside(Some(&map), &evidence);
+                }
+                Ok(value)
+            }
         }
     })();
     match result {
@@ -1828,12 +1832,32 @@ pub(crate) fn found_on_the_map(
     find::found(workspace, query, path_prefix)
 }
 
+pub(crate) fn nearest_items(
+    items: &BTreeMap<String, String>,
+    name: &str,
+    at_most: usize,
+) -> Vec<String> {
+    find::nearest(items, name, at_most)
+}
+
 pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
     MapStore::open_existing(workspace)
         .ok()
         .flatten()
         .map(|store| history::changed_since(&store.conn, since_ms))
         .unwrap_or_default()
+}
+
+pub(crate) fn names_items(workspace: &Workspace) -> bool {
+    MapStore::open_existing(workspace)
+        .ok()
+        .flatten()
+        .is_some_and(|store| {
+            store
+                .conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM items)", [], |r| r.get(0))
+                .unwrap_or(false)
+        })
 }
 
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {

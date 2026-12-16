@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::store::fail;
 
-pub(crate) const PROJECTION_VERSION: &str = "1";
+pub(crate) const PROJECTION_VERSION: &str = "3";
 const WEIGHTS_KEY: &str = "fsrs_weights";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +32,7 @@ pub(crate) struct Event {
     pub(crate) sure: Option<String>,
     pub(crate) slip: bool,
     pub(crate) looked: bool,
+    pub(crate) step: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,9 @@ impl Event {
     pub(crate) fn rating(&self) -> Option<Rating> {
         if self.slip {
             return None;
+        }
+        if self.step {
+            return Some(Rating::Hard);
         }
         if self.help != "none" || self.mark != "right" {
             return Some(Rating::Again);
@@ -94,6 +98,7 @@ impl Memory {
 pub(crate) struct ItemState {
     pub(crate) answers: u32,
     pub(crate) passes: Vec<(NaiveDate, bool)>,
+    pub(crate) rights: u32,
     pub(crate) reset: bool,
     pub(crate) slips: u32,
     pub(crate) sure_wrong: bool,
@@ -105,6 +110,14 @@ pub(crate) struct ItemState {
     pub(crate) last_pass_at: Option<i64>,
     pub(crate) last_gap_at: Option<i64>,
     pub(crate) memory: Option<Memory>,
+    #[serde(default)]
+    pub(crate) answer_passed: Option<NaiveDate>,
+    #[serde(default)]
+    pub(crate) shown_gap: Option<(i64, NaiveDate)>,
+    #[serde(default)]
+    pub(crate) gap_since: bool,
+    #[serde(default)]
+    pub(crate) missed_since: bool,
 }
 
 pub(crate) struct Model {
@@ -311,6 +324,7 @@ fn event(row: Raw) -> Option<(String, Event)> {
             sure,
             slip,
             looked,
+            step: false,
         },
     ))
 }
@@ -374,10 +388,6 @@ impl Moves {
         (home != id && !self.gone(id)).then_some(home)
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub(crate) fn from(&self, home: &str) -> BTreeSet<String> {
         let mut ids: BTreeSet<String> = self
             .0
@@ -428,8 +438,24 @@ fn worst_first(list: &mut Vec<Event>) {
         Kind::Neutral => 1,
         Kind::Pass => 2,
     };
-    list.sort_by_key(|e| (e.answer, rank(e.kind)));
+    list.sort_by_key(|e| (e.answer, rank(e.kind), e.step));
     list.dedup_by_key(|e| e.answer);
+}
+
+fn one_step_a_day(list: &mut Vec<Event>) {
+    let mut passed: BTreeSet<NaiveDate> = list
+        .iter()
+        .filter(|e| !e.step && e.kind == Kind::Pass)
+        .map(|e| e.day)
+        .collect();
+    list.retain(|e| !e.step || passed.insert(e.day));
+}
+
+fn arranged(mut list: Vec<Event>) -> Vec<Event> {
+    worst_first(&mut list);
+    in_order(&mut list);
+    one_step_a_day(&mut list);
+    list
 }
 
 pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Event>> {
@@ -444,13 +470,12 @@ pub(crate) fn events(conn: &Connection, now_ms: i64) -> BTreeMap<String, Vec<Eve
     for (item, event) in rows.into_iter().flatten().flatten().filter_map(event) {
         out.entry(moves.home(&item)).or_default().push(event);
     }
-    for list in out.values_mut() {
-        if !moves.is_empty() {
-            worst_first(list);
-        }
-        in_order(list);
+    for (item, event) in super::noticed::steps(conn, &moves, now_ms, None).unwrap_or_default() {
+        out.entry(moves.home(&item)).or_default().push(event);
     }
-    out
+    out.into_iter()
+        .map(|(item, list)| (item, arranged(list)))
+        .collect()
 }
 
 fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>, String> {
@@ -462,11 +487,15 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
             "{EVENTS} WHERE i.item = ?1 ORDER BY a.turn_no, a.answer_no"
         ))
         .map_err(fail)?;
-    let mut list: Vec<Event> = Vec::new();
-    for id in moves.from(item) {
+    let ids = moves.from(item);
+    let mut list: Vec<Event> = super::noticed::steps(conn, moves, i64::MAX, Some(&ids))?
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect();
+    for id in &ids {
         list.extend(
             statement
-                .query_map([&id], raw)
+                .query_map([id], raw)
                 .map_err(fail)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(fail)?
@@ -475,11 +504,7 @@ fn events_of(conn: &Connection, moves: &Moves, item: &str) -> Result<Vec<Event>,
                 .map(|(_, event)| event),
         );
     }
-    if !moves.is_empty() {
-        worst_first(&mut list);
-    }
-    in_order(&mut list);
-    Ok(list)
+    Ok(arranged(list))
 }
 
 fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
@@ -504,12 +529,24 @@ fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
     })
 }
 
-pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
+pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> ItemState {
     let mut state = ItemState::default();
     for event in list {
         let right = event.mark == "right";
-        state.answers += 1;
-        if event.help == "none" {
+        match event.kind {
+            Kind::Reset => state.rights = 0,
+            _ if right
+                && event.help == "none"
+                && !event.looked
+                && !event.step_supplied
+                && !event.step =>
+            {
+                state.rights += 1;
+            }
+            _ => {}
+        }
+        state.answers += u32::from(!event.step);
+        if event.help == "none" && !event.step {
             state.unaided_right = Some(right);
             if !event.looked && !event.step_supplied {
                 state.unaided_checks += 1;
@@ -525,6 +562,9 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             Kind::Pass => {
                 state.sure_wrong = false;
                 state.last_pass_at = Some(event.at);
+                if !event.step {
+                    state.answer_passed = state.answer_passed.max(Some(event.day));
+                }
                 match state.passes.iter_mut().find(|(d, _)| *d == event.day) {
                     Some(found) => found.1 |= event.new_setting,
                     None => state.passes.push((event.day, event.new_setting)),
@@ -533,6 +573,7 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             Kind::Reset => {
                 state.reset = true;
                 state.passes.clear();
+                state.answer_passed = None;
                 state.anchor = Some(event.day);
                 state.last_gap_at = Some(event.at);
             }
@@ -543,7 +584,8 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             }
         }
     }
-    if let Some((last, earlier)) = list.split_last() {
+    let marked: Vec<&Event> = list.iter().filter(|event| !event.step).collect();
+    if let Some((last, earlier)) = marked.split_last() {
         state.last = Some(Last {
             day: last.day,
             mark: last.mark.clone(),
@@ -556,6 +598,7 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
         state.earlier_at = earlier.iter().map(|event| event.at).max();
     }
     state.memory = memory_of(list, model);
+    super::noticed::gaps(seen, list, &mut state);
     state
 }
 
@@ -583,21 +626,29 @@ fn calibration(list: &[Event]) -> BTreeMap<&'static str, Calibration> {
     out
 }
 
-fn put(conn: &Connection, item: &str, list: &[Event], model: &Model) -> Result<(), String> {
+fn worth_keeping(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> Option<ItemState> {
+    let state = fold(list, seen, model);
+    (!list.is_empty() || state != ItemState::default()).then_some(state)
+}
+
+fn put(
+    conn: &Connection,
+    item: &str,
+    list: &[Event],
+    seen: &[super::noticed::Row],
+    model: &Model,
+) -> Result<(), String> {
     conn.execute("DELETE FROM calibration_proj WHERE item = ?1", [item])
         .map_err(fail)?;
-    if list.is_empty() {
+    let Some(state) = worth_keeping(list, seen, model) else {
         conn.execute("DELETE FROM item_state_proj WHERE item = ?1", [item])
             .map_err(fail)?;
         return Ok(());
-    }
+    };
     conn.execute(
         "INSERT INTO item_state_proj(item, state) VALUES(?1, ?2)
          ON CONFLICT(item) DO UPDATE SET state = excluded.state",
-        params![
-            item,
-            serde_json::to_string(&fold(list, model)).map_err(fail)?
-        ],
+        params![item, serde_json::to_string(&state).map_err(fail)?],
     )
     .map_err(fail)?;
     for (confidence, row) in calibration(list) {
@@ -612,10 +663,14 @@ fn put(conn: &Connection, item: &str, list: &[Event], model: &Model) -> Result<(
 
 fn log_mark(conn: &Connection) -> Result<String, String> {
     conn.query_row(
-        "SELECT (SELECT coalesce(max(answer_no), 0) FROM answers) || ':' ||
-                (SELECT coalesce(max(rowid), 0) FROM answer_items) || ':' ||
-                (SELECT coalesce(max(correction_no), 0) FROM corrections) || ':' ||
+        "SELECT (SELECT coalesce(max(answer_no), 0) FROM main.answers) || ':' ||
+                (SELECT coalesce(max(rowid), 0) FROM main.answer_items) || ':' ||
+                (SELECT coalesce(max(correction_no), 0) FROM main.corrections) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM main.answer_strikes) || ':' ||
                 (SELECT coalesce(max(move_no), 0) FROM item_moves) || ':' ||
+                (SELECT coalesce(max(observation_no), 0) FROM observations) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM observation_strikes) || ':' ||
+                (SELECT coalesce(max(strike_no), 0) FROM answer_strikes) || ':' ||
                 coalesce((SELECT value FROM meta WHERE key = ?1), '')",
         [WEIGHTS_KEY],
         |r| r.get(0),
@@ -651,12 +706,14 @@ pub(crate) fn refresh(
     }
     let model = Model::load(conn);
     let moves = Moves::load(conn);
+    let seen = super::noticed::rows(conn, &moves, i64::MAX);
     let touched: BTreeSet<String> = items
         .iter()
         .flat_map(|item| [item.clone(), moves.home(item)])
         .collect();
     for item in &touched {
-        put(conn, item, &events_of(conn, &moves, item)?, &model)?;
+        let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
+        put(conn, item, &events_of(conn, &moves, item)?, rows, &model)?;
     }
     stamp(conn)
 }
@@ -673,8 +730,15 @@ pub(crate) fn rebuild_in(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("DELETE FROM item_state_proj; DELETE FROM calibration_proj;")
         .map_err(fail)?;
     let model = Model::load(conn);
-    for (item, list) in events(conn, i64::MAX) {
-        put(conn, &item, &list, &model)?;
+    let (events, seen) = evidence(conn, i64::MAX);
+    for item in events.keys().chain(seen.keys()).collect::<BTreeSet<_>>() {
+        put(
+            conn,
+            item,
+            events.get(item).map_or(&[][..], Vec::as_slice),
+            seen.get(item).map_or(&[][..], Vec::as_slice),
+            &model,
+        )?;
     }
     stamp(conn)
 }
@@ -732,10 +796,39 @@ pub(crate) fn projection_text(conn: &Connection) -> Result<String, String> {
     Ok(out)
 }
 
+type Evidence = (
+    BTreeMap<String, Vec<Event>>,
+    BTreeMap<String, Vec<super::noticed::Row>>,
+);
+
+fn evidence(conn: &Connection, now_ms: i64) -> Evidence {
+    (
+        events(conn, now_ms),
+        super::noticed::rows(conn, &Moves::load(conn), now_ms),
+    )
+}
+
+pub(crate) fn replay(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemState> {
+    let model = Model::load(conn);
+    let (events, seen) = evidence(conn, now_ms);
+    events
+        .keys()
+        .chain(seen.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|item| {
+            let list = events.get(item).map_or(&[][..], Vec::as_slice);
+            let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
+            Some((item.clone(), worth_keeping(list, rows, &model)?))
+        })
+        .collect()
+}
+
 pub(crate) fn states(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemState> {
     let ahead: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM answers WHERE at_ms > ?1)",
+            "SELECT EXISTS(SELECT 1 FROM answers WHERE at_ms > ?1)
+                 OR EXISTS(SELECT 1 FROM observations WHERE at_ms > ?1)",
             [now_ms],
             |r| r.get(0),
         )
@@ -746,9 +839,5 @@ pub(crate) fn states(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemSta
     {
         return found;
     }
-    let model = Model::load(conn);
-    events(conn, now_ms)
-        .into_iter()
-        .map(|(item, list)| (item, fold(&list, &model)))
-        .collect()
+    replay(conn, now_ms)
 }

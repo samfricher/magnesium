@@ -1,29 +1,41 @@
 mod adapt;
+mod carried;
 mod check;
 mod earlier;
 mod evidence;
 mod facts;
 mod fit;
+pub(crate) mod log;
 mod metrics;
+mod noticed;
+mod old_store;
 mod schedule;
 mod search;
+mod standing;
 mod state;
 pub(crate) mod store;
+mod strikes;
 mod turn;
 mod untried;
 
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]
+mod log_tests;
+#[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
 mod metrics_tests;
+#[cfg(test)]
+mod noticed_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod schedule_tests;
+#[cfg(test)]
+mod standing_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -34,7 +46,7 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::learner::HostContext;
+use crate::message::HostContext;
 use crate::workspace::Workspace;
 
 pub(crate) use adapt::PlanEvidence;
@@ -76,7 +88,7 @@ pub(crate) fn not_tried(
         return Value::Null;
     };
     let conn = store::open_read(workspace).ok().flatten();
-    let found = schedule::untried_now(conn.as_ref(), view, target, now_ms);
+    let found = schedule::untried_now(conn.as_deref(), view, target, now_ms);
     untried::to_json(view, target, &found)
 }
 
@@ -196,7 +208,7 @@ pub(crate) fn handle_turn(
     request: TurnRequest,
 ) -> Result<Value, String> {
     let workspace = workspace_at(cwd)?;
-    turn::commit(&workspace, host, request, crate::learner::store::now_ms())
+    turn::commit(&workspace, host, request, crate::study_day::now_ms())
 }
 
 pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value, String> {
@@ -222,31 +234,95 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
     if !any {
         return None;
     }
-    state_of(workspace, &conn, &thread, target.as_deref(), now_ms, false)
+    let view = crate::course_map::record_view(workspace);
+    let words = open_task_words(&conn, Some(&thread), now_ms);
+    let lines = lines_of(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &thread,
+        target.as_deref(),
+        now_ms,
+        false,
+    );
+    let first = usize::from(!lines.is_empty());
+    let mut lines = lines;
+    lines.splice(first..first, words);
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn state_of(
+fn lines_of(
     workspace: &Workspace,
     conn: &rusqlite::Connection,
+    view: Option<&crate::course_map::RecordView>,
     thread: &str,
     target: Option<&str>,
     now_ms: i64,
     checks_only: bool,
-) -> Option<String> {
-    let view = crate::course_map::record_view(workspace);
-    let mut lines = facts::state_lines(
-        conn,
-        view.as_ref(),
-        Some(thread),
-        target,
-        now_ms,
-        Some(checks_only),
-    );
+) -> Vec<String> {
+    let mut lines = facts::state_lines(conn, view, Some(thread), target, now_ms, Some(checks_only));
     if !checks_only {
         lines.extend(adapt::sitting_lines(workspace, conn, target));
     }
-    lines.extend(open_task_words(workspace, conn, Some(thread), now_ms));
-    (!lines.is_empty()).then(|| lines.join("\n"))
+    lines
+}
+
+pub(crate) struct Standing {
+    pub(crate) target: Option<String>,
+    pub(crate) lines: Vec<String>,
+}
+
+pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<Standing> {
+    let conn = store::open_read(workspace).ok()??;
+    let thread = turn::thread_key(host);
+    let view = crate::course_map::record_view(workspace);
+    let target = last_target(&conn, view.as_ref(), &thread);
+    let lines = lines_of(
+        workspace,
+        &conn,
+        view.as_ref(),
+        &thread,
+        target.as_deref(),
+        now_ms,
+        false,
+    );
+    (!lines.is_empty()).then_some(Standing { target, lines })
+}
+
+fn last_target(
+    conn: &rusqlite::Connection,
+    view: Option<&crate::course_map::RecordView>,
+    thread: &str,
+) -> Option<String> {
+    conn.query_row(
+        "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
+        [thread],
+        |r| r.get(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .or_else(|| match view?.targets.as_slice() {
+        [only] => Some(only.slug.clone()),
+        _ => None,
+    })
+}
+
+pub(crate) fn carried(
+    workspace: &Workspace,
+    host: &HostContext,
+    now_ms: i64,
+    room: usize,
+) -> Option<String> {
+    let conn = store::open(workspace).ok()?;
+    let view = crate::course_map::record_view(workspace);
+    Some(carried::text(
+        &conn,
+        view.as_ref(),
+        &turn::thread_key(host),
+        now_ms,
+        room,
+    ))
 }
 
 pub(crate) fn opening_facts(
@@ -254,6 +330,7 @@ pub(crate) fn opening_facts(
     host: &HostContext,
     now_ms: i64,
     checks_only: bool,
+    carried: Option<String>,
 ) -> Option<String> {
     let conn = store::open(workspace).ok()?;
     let thread = turn::thread_key(host);
@@ -264,55 +341,49 @@ pub(crate) fn opening_facts(
             |r| r.get(0),
         )
         .ok()?;
-    if on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
+    if carried.is_none() && on_thread && facts::sitting_start(&conn, now_ms) < now_ms {
         return None;
     }
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?;
-    let target = last.or_else(|| {
-        let view = crate::course_map::record_view(workspace)?;
-        match view.targets.as_slice() {
-            [only] => Some(only.slug.clone()),
-            _ => None,
-        }
-    });
-    state_of(
+    let view = crate::course_map::record_view(workspace);
+    let target = last_target(&conn, view.as_ref(), &thread);
+    let mut lines = lines_of(
         workspace,
         &conn,
+        view.as_ref(),
         &thread,
         target.as_deref(),
         now_ms,
         checks_only,
-    )
+    );
+    match carried {
+        Some(carried) => lines.push(format!("\n{carried}")),
+        None => lines.extend(open_task_words(&conn, Some(&thread), now_ms)),
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 const TASK_WORDS: usize = 600;
 
 fn open_task_words(
-    workspace: &Workspace,
     conn: &rusqlite::Connection,
     thread: Option<&str>,
     now_ms: i64,
 ) -> Option<String> {
     let (event, set_at): (Option<String>, i64) = conn
         .query_row(
-            "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL
-                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-              ORDER BY k.task_no DESC LIMIT 1",
+            &format!(
+                "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+                  WHERE k.closed_turn IS NULL AND (?1 IS NULL OR {})
+                  ORDER BY k.task_no DESC LIMIT 1",
+                turn::tasks_of("?1", "")
+            ),
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
         .flatten()?;
-    let text = search::event_text(workspace, &event?)?;
+    let text = log::text(conn, &event?)?;
     let chars: Vec<char> = text.trim().chars().collect();
     let kept: String = chars[chars.len().saturating_sub(TASK_WORDS)..]
         .iter()
@@ -331,26 +402,37 @@ fn open_task_words(
     ))
 }
 
-pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Option<Value> {
-    let conn = store::open_read(workspace).ok()??;
-    let thread: String = match thread {
-        Some(thread) => conn
-            .query_row(
-                "SELECT thread FROM threads WHERE thread = ?1
-                 UNION SELECT thread FROM turns WHERE thread = ?1 LIMIT 1",
-                [thread],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()??,
-        None => conn
-            .query_row(
-                "SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()??,
+pub(crate) fn lesson_value(
+    workspace: &Workspace,
+    thread: Option<&str>,
+) -> Result<Option<Value>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(None);
+    };
+    let found: Option<String> = match thread {
+        Some(thread) => conn.query_row(
+            "SELECT thread FROM threads WHERE thread = ?1
+             UNION SELECT thread FROM turns WHERE thread = ?1
+             UNION SELECT thread FROM earlier_lessons WHERE thread = ?1 LIMIT 1",
+            [thread],
+            |r| r.get(0),
+        ),
+        None => conn.query_row(
+            &format!(
+                "SELECT coalesce((SELECT thread FROM turns ORDER BY turn_no DESC LIMIT 1),
+                                 (SELECT thread FROM {} ORDER BY {} LIMIT 1))",
+                log::IN_PLACE,
+                log::NEWEST_FIRST
+            ),
+            [],
+            |r| r.get(0),
+        ),
+    }
+    .optional()
+    .map_err(store::fail)?
+    .flatten();
+    let Some(thread) = found else {
+        return Ok(None);
     };
     let target: Option<String> = conn
         .query_row(
@@ -361,11 +443,19 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .optional()
         .ok()
         .flatten();
+    let earlier_goal: Option<String> = conn
+        .query_row(
+            "SELECT goal FROM earlier_lessons WHERE thread = ?1 AND trim(goal) <> ''",
+            [&thread],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
     let task: Option<(Option<String>, i64, i64, String)> = conn
         .query_row(
             "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL
-                AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              WHERE k.closed_turn IS NULL AND k.thread = ?1
               ORDER BY k.task_no DESC LIMIT 1",
             [&thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
@@ -373,11 +463,11 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         .optional()
         .ok()
         .flatten();
-    let now_ms = crate::learner::store::now_ms();
+    let now_ms = crate::study_day::now_ms();
     let view = crate::course_map::record_view(workspace);
     let own_ids = view.as_ref().is_none_or(|view| view.items.is_empty());
     let open_task = task.and_then(|(event, at_ms, task_no, posed)| {
-        let text = search::event_text(workspace, &event?)?;
+        let text = log::text(&conn, &event?)?;
         let check = posed != "step_supplied"
             && (can_pass(&conn, task_no, own_ids, now_ms)
                 || asked_again_today(&conn, view.as_ref(), target.as_deref(), task_no, now_ms));
@@ -391,22 +481,23 @@ pub(crate) fn lesson_value(workspace: &Workspace, thread: Option<&str>) -> Optio
         )
         .optional()
         .ok()
-        .flatten();
+        .flatten()
+        .or_else(|| log::last_day(&conn, &thread));
     let days_ago = last_day
         .as_deref()
         .and_then(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
         .map(|day| (crate::sittings::local_day(now_ms) - day).num_days());
-    Some(json!({
+    Ok(Some(json!({
         "thread": thread,
-        "goal": target.unwrap_or_else(|| "Lesson".to_owned()),
+        "goal": target.or(earlier_goal).unwrap_or_else(|| "Lesson".to_owned()),
         "last_day": last_day,
         "days_ago": days_ago,
         "status": "active",
         "learning_on": true,
         "steps": [],
         "open_task": open_task,
-        "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::learner::store::now_ms())),
-    }))
+        "answers_only": facts::answers_only(&conn, facts::sitting_start(&conn, crate::study_day::now_ms())),
+    })))
 }
 
 fn asked_again_today(
@@ -464,15 +555,91 @@ fn can_pass(conn: &Connection, task_no: i64, own_ids: bool, now_ms: i64) -> bool
     })
 }
 
-pub(crate) fn link_reply(
+pub(crate) use store::{OpenedOnce, path};
+
+pub(crate) const SCHEMA: &str = "magnesium-record/1";
+
+pub(crate) fn info(workspace: &Workspace) -> Result<Value, String> {
+    let (conn, earlier_waits) = store::open_and_say(workspace)?;
+    let count = |table: &str| -> Result<i64, String> {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .map_err(store::fail)
+    };
+    Ok(json!({
+        "version": store::version(&conn)?,
+        "messages": count("messages")?,
+        "turns": count("turns")?,
+        "answers": count("answers")?,
+        "earlier_answers": count("earlier_answers")?,
+        "earlier_stores": old_store::brought_in(&conn)?,
+        "earlier_store_waits": earlier_waits,
+    }))
+}
+
+pub(crate) fn check_owner(workspace: &Workspace) -> Result<(), String> {
+    store::open_read(workspace).map(|_| ())
+}
+
+pub(crate) struct Begun {
+    pub(crate) any_lesson: bool,
+    pub(crate) earlier_waits: Option<String>,
+}
+
+pub(crate) fn set_up(workspace: &Workspace) -> Result<Begun, String> {
+    let (conn, earlier_waits) = store::open_and_say(workspace)?;
+    Ok(Begun {
+        any_lesson: conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads) OR EXISTS(SELECT 1 FROM messages)
+                     OR EXISTS(SELECT 1 FROM earlier_lessons)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(store::fail)?,
+        earlier_waits,
+    })
+}
+
+pub(crate) fn keep_prompt(
     workspace: &Workspace,
     host: &HostContext,
-    event: &str,
+    message: &crate::message::NewMessage,
+    now_ms: i64,
+) -> Result<String, String> {
+    log::capture(
+        &*store::open(workspace)?,
+        host,
+        message,
+        crate::message::Origin::HostObserved,
+        now_ms,
+    )
+}
+
+pub(crate) fn keep_reply(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+    text: &str,
 ) -> Result<(), String> {
-    if store::open_read(workspace)?.is_none() {
+    let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
-    }
-    let conn = store::open(workspace)?;
+    };
+    let event = log::capture(
+        &conn,
+        host,
+        &crate::message::NewMessage {
+            key: key.to_owned(),
+            speaker: crate::message::Speaker::Tutor,
+            kind: crate::message::DELIVERY.into(),
+            text: text.to_owned(),
+            metadata: crate::message::Metadata {
+                delivery: Some("observed".into()),
+                ..Default::default()
+            },
+        },
+        crate::message::Origin::HostObserved,
+        crate::study_day::now_ms(),
+    )?;
     conn.execute(
         "UPDATE turns SET reply_event = ?2
           WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
@@ -482,6 +649,14 @@ pub(crate) fn link_reply(
     Ok(())
 }
 
+fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
+    if store::open_read(workspace)?.is_none() {
+        return Ok(None);
+    }
+    let conn = store::open(workspace)?;
+    Ok(log::lesson_open(&conn, host)?.then_some(conn))
+}
+
 pub(crate) fn turn_facts(
     workspace: &Workspace,
     host: &HostContext,
@@ -489,7 +664,7 @@ pub(crate) fn turn_facts(
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let Some(conn) = store::open_read(workspace).ok().flatten() else {
-        return Vec::new();
+        return facts::requests_fact(None, &[]).into_iter().collect();
     };
     let view = crate::course_map::record_view(workspace);
     facts::turn_facts(
@@ -501,41 +676,16 @@ pub(crate) fn turn_facts(
     )
 }
 
-pub(crate) fn thread_uses_turn(workspace: &Workspace, host: &HostContext) -> bool {
-    store::open_read(workspace)
-        .ok()
-        .flatten()
-        .and_then(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM threads WHERE thread = ?1)
-                     OR EXISTS(SELECT 1 FROM turns WHERE thread = ?1)",
-                [turn::thread_key(host)],
-                |r| r.get::<_, bool>(0),
-            )
-            .ok()
-        })
-        .unwrap_or(false)
+pub(crate) fn lesson_open(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
+    match store::open_read(workspace)? {
+        Some(conn) => log::lesson_open(&conn, host),
+        None => Ok(false),
+    }
 }
 
-pub(crate) fn open_lesson(
-    workspace: &Workspace,
-    learner: &crate::learner::LearnerStore,
-    host: &HostContext,
-) -> Result<(), String> {
-    let conn = store::open(workspace)?;
-    conn.execute(
-        "INSERT OR IGNORE INTO threads(thread, opened_ms) VALUES(?1, ?2)",
-        params![turn::thread_key(host), crate::learner::store::now_ms()],
-    )
-    .map_err(store::fail)?;
-    let request_id = format!(
-        "open-{}",
-        crate::learner::store::new_id("b").map_err(|e| e.to_string())?
-    );
-    turn::bind(learner, host, &request_id)
+pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(), String> {
+    log::open_lesson(&*store::open(workspace)?, host, crate::study_day::now_ms())
 }
-
-pub(crate) const RECORDED_BY_TURN: &str = "This conversation records with turn: send this learner message's answer, marks, help and the task your reply sets in one turn call, before you reply. To end the sitting or take just the checks, send end_sitting or just_checks with that turn; learning_step is not used here.";
 
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
     let conn = store::open_read(workspace).ok()??;
@@ -552,18 +702,6 @@ pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closi
     schedule::closing(&conn, view.as_ref(), target.as_deref(), now_ms)
 }
 
-pub(crate) fn records_by_turn(request: &Value) -> bool {
-    [
-        "observations",
-        "memory_edits",
-        "checkpoint",
-        "event_dispositions",
-        "reported_events",
-    ]
-    .iter()
-    .any(|field| request.get(*field).is_some_and(|v| !v.is_null()))
-}
-
 pub(crate) fn print_schedule(
     target: Option<&str>,
     as_of: Option<&str>,
@@ -577,10 +715,10 @@ pub(crate) fn print_schedule(
             Some(text) => chrono::DateTime::parse_from_rfc3339(text)
                 .map_err(|e| format!("--as-of {text}: {e}"))?
                 .timestamp_millis(),
-            None => crate::learner::store::now_ms(),
+            None => crate::study_day::now_ms(),
         };
         if fit_first && store::open_read(&workspace)?.is_some() {
-            fit::run(&mut store::open(&workspace)?, now_ms)?;
+            fit::run(&mut *store::open(&workspace)?, now_ms)?;
         }
         Ok(schedule_value(&workspace, target, now_ms)?
             .unwrap_or_else(|| serde_json::json!({"record": "none"})))
@@ -608,14 +746,91 @@ pub(crate) fn metrics_value(workspace: &Workspace, now_ms: i64) -> Result<Value,
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(serde_json::json!({"record": "none"}));
     };
+    let empty: bool = conn
+        .query_row("SELECT NOT EXISTS(SELECT 1 FROM turns)", [], |r| r.get(0))
+        .map_err(store::fail)?;
+    if empty {
+        return Ok(serde_json::json!({"record": "none"}));
+    }
     let view = crate::course_map::record_view(workspace);
     Ok(metrics::read(&conn, view.as_ref(), now_ms))
+}
+
+pub(crate) fn by_hand(
+    change: impl FnOnce(&Workspace, i64) -> Result<Value, String>,
+) -> std::process::ExitCode {
+    let done = std::env::current_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|cwd| workspace_at(&cwd))
+        .and_then(|workspace| change(&workspace, crate::study_day::now_ms()));
+    match done {
+        Ok(value) => {
+            println!("{value}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn strike_by_hand(
+    workspace: &Workspace,
+    line: Option<i64>,
+    explained: Option<(i64, String)>,
+    struck: bool,
+    now_ms: i64,
+) -> Result<Value, String> {
+    let mut conn = store::open(workspace)?;
+    let item = match (line, explained) {
+        (Some(line), _) => noticed::strike(&mut conn, line, struck, now_ms)?,
+        (None, Some((turn, item))) => noticed::strike_form(&mut conn, turn, &item, struck, now_ms)?,
+        (None, None) => return Err("name a line, or a turn and its item".to_owned()),
+    };
+    Ok(json!({"item": item, "struck": struck}))
+}
+
+pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {
+    store::open_read(workspace)?
+        .and_then(|conn| log::message(&conn, event))
+        .map(|(speaker, text)| json!({"speaker": speaker, "text": text}))
+        .ok_or_else(|| "that message is not in this folder's log".to_owned())
+}
+
+pub(crate) fn standing_by_hand(
+    workspace: &Workspace,
+    add: Option<&str>,
+    end: Option<&str>,
+    moved: Option<&str>,
+    every_course: bool,
+    now_ms: i64,
+) -> Result<Value, String> {
+    if add.is_none() && end.is_none() && moved.is_none() {
+        let conn = store::open_read(workspace)?;
+        return Ok(json!({"standing": standing::to_json(conn.as_deref())}));
+    }
+    let mut conn = store::open(workspace)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(store::fail)?;
+    if let Some(words) = add {
+        standing::add(&tx, None, words, every_course, now_ms)?;
+    }
+    let ending = match (end, moved) {
+        (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
+        (None, Some(id)) => standing::rescope(&tx, id, every_course, now_ms)?.1,
+        (None, None) => standing::Ending::default(),
+    };
+    tx.commit().map_err(store::fail)?;
+    ending.finish(now_ms)?;
+    Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
 
 pub(crate) fn print_metrics(as_json: bool) -> std::process::ExitCode {
     let result = (|| -> Result<Value, String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        metrics_value(&workspace_at(&cwd)?, crate::learner::store::now_ms())
+        metrics_value(&workspace_at(&cwd)?, crate::study_day::now_ms())
     })();
     match result {
         Ok(value) if as_json => {
@@ -791,7 +1006,6 @@ pub(crate) fn answer_rows(
                     .rev()
                     .find(|answer| answer.mark != "right")
                     .cloned(),
-                previous: earlier.last().map(|answer| answer.day),
                 days: earlier
                     .last()
                     .map(|answer| (day - answer.day).num_days())
@@ -834,6 +1048,101 @@ pub(crate) fn answer_rows(
         rows[last]["new_setting"] = json!(found.new_setting_needed);
     }
     Ok(Some(rows))
+}
+
+pub(crate) fn struck_rows(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(Vec::new());
+    };
+    let view = crate::course_map::record_view(workspace);
+    strikes::struck(&conn)?
+        .into_iter()
+        .map(|row| {
+            let title = view
+                .as_ref()
+                .and_then(|v| v.items.get(&row.item))
+                .unwrap_or(&row.item);
+            let on_test = row.test.is_some();
+            let asked = row
+                .reference
+                .as_ref()
+                .filter(|asked| !on_test && !asked.trim().is_empty() && **asked != row.item)
+                .unwrap_or(title);
+            Ok(json!({
+                "attempt_id": format!("{}:{}", row.answer, row.item),
+                "answered_at": crate::attempts::local_time(row.at_ms),
+                "question": asked,
+                "paper": row.test,
+                "paper_question": row.reference.as_ref().filter(|_| on_test),
+                "mark": if row.mark == "blank" { "wrong" } else { row.mark.as_str() },
+                "marks": Value::Null,
+                "out_of": Value::Null,
+                "help": row.help,
+                "confidence": row.confidence,
+                "cold": false,
+                "seconds": Value::Null,
+                "label": title,
+                "kind": Value::Null,
+                "no_start": false,
+                "from": "record",
+                "item": row.item,
+                "source": row.source,
+                "day": row.day,
+                "struck": true,
+            }))
+        })
+        .collect()
+}
+
+pub(crate) fn strike(
+    workspace: &Workspace,
+    answer: &str,
+    struck: bool,
+    now_ms: i64,
+) -> Result<bool, String> {
+    let own_ids = !crate::course_map::names_items(workspace);
+    strikes::strike(
+        &mut *store::open(workspace)?,
+        answer,
+        struck,
+        own_ids,
+        now_ms,
+    )
+}
+
+fn conversation_of(workspace: &Workspace, answer: &str) -> Option<String> {
+    let thread: String = store::open_read(workspace)
+        .ok()??
+        .query_row(
+            "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
+            [answer.trim()],
+            |r| r.get(0),
+        )
+        .ok()?;
+    thread.rsplit_once(':').map(|(_, id)| id.to_owned())
+}
+
+pub(crate) fn print_strike(answer: &str, struck: bool) -> std::process::ExitCode {
+    let result = std::env::current_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|cwd| workspace_at(&cwd))
+        .and_then(|workspace| {
+            let changed = strike(&workspace, answer, struck, crate::study_day::now_ms())?;
+            Ok((changed, conversation_of(&workspace, answer)))
+        });
+    match result {
+        Ok((changed, conversation)) => {
+            println!(
+                "{}",
+                json!({"struck": struck, "changed": changed, "conversation": conversation})
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 pub(crate) fn earlier_answers(workspace: &Workspace) -> Result<Vec<Value>, String> {
@@ -905,14 +1214,9 @@ pub(crate) fn exported<T>(
     workspace: &Workspace,
     read: impl FnOnce(&Connection) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
-    earlier::import(workspace, crate::learner::store::now_ms())?;
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(None);
     };
     let snapshot = conn.unchecked_transaction().map_err(store::fail)?;
     read(&snapshot).map(Some)
-}
-
-pub(crate) fn captured_log(workspace: &Workspace) -> Result<Vec<Value>, String> {
-    search::log(workspace)
 }

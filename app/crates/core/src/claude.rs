@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Choice, Conversation, Decision,
-    EventSink, Harness, Intent, NoticeKind, Payment, Permissions, Question, StartOptions,
+    EventSink, Harness, NoticeKind, Payment, Permissions, Question, StartOptions,
 };
 use crate::paths;
 
@@ -28,6 +28,10 @@ const SIGN_IN_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub const SURFACE_ENV: &str = "MAGNESIUM_SURFACE";
 pub(crate) const SURFACE: &str = "window";
+pub const LESSON_ENV: &str = "MAGNESIUM_LESSON";
+pub const GUIDANCE_ENV: &str = "MAGNESIUM_GUIDANCE";
+const IN_THE_SYSTEM_PROMPT: &str = "system";
+const GUIDANCE_STAGE: &str = "window";
 pub const DRAWS: &str = "This lesson is shown in Magnesium's study window, which draws your replies as Markdown and draws mathematics with KaTeX. Write every formula in TeX, even a short one inside a sentence: inline as `$\\frac{1}{1+e^{-s}}$` (no space after the opening dollar), display as `$$...$$` on its own lines. Maths written as plain text, such as 1/(1 + e^(−s)), is shown as typed, never as a formula. A diagram is a fenced `mermaid` block.";
 
 pub const CONNECTORS_ENV: &str = "ENABLE_CLAUDEAI_MCP_SERVERS";
@@ -64,6 +68,7 @@ fn plugin_dir() -> Option<PathBuf> {
 
 pub fn lesson_args(
     folder: &Path,
+    guidance: Option<&str>,
     plugin: Option<&Path>,
     model: Option<&str>,
     effort: Option<&str>,
@@ -75,7 +80,10 @@ pub fn lesson_args(
         "--tools".into(),
         TOOLS.join(","),
         "--append-system-prompt".into(),
-        DRAWS.into(),
+        guidance.map_or_else(
+            || DRAWS.to_owned(),
+            |guidance| format!("{DRAWS}\n\n{}", guidance.trim()),
+        ),
     ];
     if permissions == Permissions::Auto {
         args.push("--permission-mode".into());
@@ -248,6 +256,20 @@ impl Harness for ClaudeCode {
 
     fn start(&self, options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
         let program = self.locate()?;
+        let runtime = crate::runtime::program().and_then(|runtime| {
+            let version = crate::direct::runtime_version(&runtime)?;
+            let version = version.split('+').next().unwrap_or_default().to_owned();
+            Some((runtime, version))
+        });
+        let guidance = runtime.as_ref().and_then(|(runtime, version)| {
+            let host = crate::host_client::HostClient::new(
+                runtime.clone(),
+                options.folder.clone(),
+                crate::direct::new_session_id(),
+                version.clone(),
+            );
+            crate::direct::instructions(&host, GUIDANCE_STAGE).ok()
+        });
         let mut command = paths::command(&program);
         apply_payment(&mut command, options.payment);
         command
@@ -256,6 +278,14 @@ impl Harness for ClaudeCode {
             .env(SURFACE_ENV, SURFACE)
             .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
             .env(CONNECTORS_ENV, "false")
+            .env_remove(LESSON_ENV)
+            .envs(options.lesson.as_ref().map(|lesson| (LESSON_ENV, lesson)))
+            .env_remove(GUIDANCE_ENV)
+            .envs(
+                guidance
+                    .as_ref()
+                    .map(|_| (GUIDANCE_ENV, IN_THE_SYSTEM_PROMPT)),
+            )
             .args([
                 "-p",
                 "--input-format",
@@ -269,6 +299,7 @@ impl Harness for ClaudeCode {
             ])
             .args(lesson_args(
                 &options.folder,
+                guidance.as_deref(),
                 plugin_dir().as_deref(),
                 options.model.as_deref(),
                 options.effort.as_deref(),
@@ -291,8 +322,7 @@ impl Harness for ClaudeCode {
         let stderr = child.stderr.take();
         let started = Instant::now();
         let trace_path = env::var_os(TRACE_ENV).filter(|path| !path.is_empty());
-        let helpers = crate::runtime::program().and_then(|runtime| {
-            let version = crate::direct::runtime_version(&runtime)?;
+        let helpers = runtime.map(|(runtime, version)| {
             let note = trace_path.clone().and_then(|path| {
                 std::fs::OpenOptions::new()
                     .create(true)
@@ -301,10 +331,10 @@ impl Harness for ClaudeCode {
                     .ok()
             });
             let note = Arc::new(note.map(Mutex::new));
-            Some(crate::helpers::Helpers {
+            crate::helpers::Helpers {
                 claude: program.clone(),
                 runtime,
-                version: version.split('+').next().unwrap_or_default().to_owned(),
+                version,
                 folder: options.folder.clone(),
                 root: crate::direct::study_root(&options.folder),
                 payment: options.payment,
@@ -316,7 +346,7 @@ impl Harness for ClaudeCode {
                         let _ = writeln!(lock(file), "# {ms} {text}");
                     }
                 }),
-            })
+            }
         });
 
         let shared = Arc::new(Shared {
@@ -325,7 +355,9 @@ impl Harness for ClaudeCode {
             child: Mutex::new(Some(child)),
             session_id: Mutex::new(options.resume.clone()),
             pending: Mutex::new(HashMap::new()),
-            allowed: Mutex::new(HashSet::new()),
+            allowed: Mutex::new(options.allowed.clone()),
+            carried: Mutex::new(options.allowed),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
@@ -359,7 +391,7 @@ impl Harness for ClaudeCode {
             failed_code: Mutex::new(None),
             helpers,
             opening: Opening {
-                new: options.resume.is_none(),
+                new: options.resume.is_none() && options.lesson.is_none(),
                 effort: Mutex::new(options.effort.clone().filter(|_| options.resume.is_none())),
                 ..Opening::default()
             },
@@ -533,6 +565,8 @@ struct Shared {
     session_id: Mutex<Option<String>>,
     pending: Mutex<HashMap<String, Pending>>,
     allowed: Mutex<HashSet<String>>,
+    carried: Mutex<HashSet<String>>,
+    granted: Mutex<HashSet<String>>,
     seen_text: Mutex<HashMap<String, Vec<String>>>,
     reply_blocks: Mutex<HashMap<u64, ReplyStream>>,
     replies: Mutex<Vec<String>>,
@@ -1235,8 +1269,8 @@ pub fn doing(tool: &str, input: &Value, folder: &Path) -> Option<String> {
         }
         _ if magnesium("search_sources") => "searching your material".into(),
         _ if magnesium("sources") => "reading your material".into(),
-        _ if magnesium("context") || magnesium("memory") => "reading your record".into(),
-        _ if magnesium("learning_step") => "saving your work".into(),
+        _ if magnesium("context") || magnesium("record") => "reading your record".into(),
+        _ if magnesium("turn") => "saving your work".into(),
         _ if magnesium("compute") => "checking the calculation".into(),
         _ => return None,
     };
@@ -1429,7 +1463,7 @@ fn on_assistant(shared: &Arc<Shared>, value: &Value) {
             }
             Some("tool_use" | "server_tool_use") => {
                 begin_turn(shared);
-                if block["name"].as_str().is_some_and(opens_record) || asks_for_checks(block) {
+                if block["name"].as_str().is_some_and(opens_record) {
                     shared.opening.record_opened.store(true, Ordering::SeqCst);
                 }
                 shared.emit(AgentEvent::Working {
@@ -1526,12 +1560,6 @@ fn opens_record(name: &str) -> bool {
         && (name.ends_with("__turn") || name.ends_with("__context"))
 }
 
-fn asks_for_checks(block: &Value) -> bool {
-    block["name"].as_str().is_some_and(|name| {
-        name.starts_with("mcp__") && name.contains(PLUGIN) && name.ends_with("__learning_step")
-    }) && block["input"]["action"] == "just_checks"
-}
-
 fn look_at_first_reply(shared: &Arc<Shared>, finished: bool) {
     let opening = &shared.opening;
     if !opening.new
@@ -1625,9 +1653,18 @@ fn on_control_request(shared: &Arc<Shared>, value: &Value) {
         let _ = shared.respond(id, json!({"behavior": "allow", "updatedInput": input}));
         return;
     }
-    let ask = crate::asks::describe(&tool, &input, request, &shared.folder);
     let grant = crate::asks::grant(request, &shared.folder);
     let suggestions = Value::Array(grant.as_ref().map(|g| g.rules.clone()).unwrap_or_default());
+    let given = suggestions.to_string();
+    if lock(&shared.carried).remove(&given) {
+        lock(&shared.granted).insert(given);
+        let _ = shared.respond(
+            id,
+            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": suggestions}),
+        );
+        return;
+    }
+    let ask = crate::asks::describe(&tool, &input, request, &shared.folder);
     lock(&shared.pending).insert(
         id.to_owned(),
         Pending::Permission {
@@ -1704,16 +1741,7 @@ struct ClaudeConversation {
     shared: Arc<Shared>,
 }
 
-pub const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
-
 impl Conversation for ClaudeConversation {
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        match intent {
-            Some(Intent::Talk) => self.send(&format!("{TALK_LEAD}\n\n{text}")),
-            Some(Intent::Answer) | None => self.send(text),
-        }
-    }
-
     fn send(&mut self, text: &str) -> AgentResult<()> {
         self.shared.interrupting.store(false, Ordering::SeqCst);
         self.shared.write(&json!({
@@ -1785,6 +1813,9 @@ impl Conversation for ClaudeConversation {
                     })
                     .unwrap_or_default();
                 if !rules.is_empty() {
+                    if rules.iter().all(|rule| rule["destination"] == "session") {
+                        lock(&self.shared.granted).insert(suggestions.to_string());
+                    }
                     json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": rules})
                 } else {
                     lock(&self.shared.allowed).insert(call_key(&tool, &input));
@@ -1849,6 +1880,27 @@ impl Conversation for ClaudeConversation {
         crate::models::applied(|request| shared.ask(request))
     }
 
+    fn at_work(&self) -> bool {
+        self.shared.turn_active()
+            || !lock(&self.shared.pending).is_empty()
+            || self
+                .shared
+                .helpers
+                .as_ref()
+                .is_some_and(|helpers| helpers.planning.going())
+    }
+
+    fn allowed(&self) -> HashSet<String> {
+        [
+            &self.shared.allowed,
+            &self.shared.carried,
+            &self.shared.granted,
+        ]
+        .iter()
+        .flat_map(|set| lock(set).clone())
+        .collect()
+    }
+
     fn close(&mut self) {
         self.shared.closing.store(true, Ordering::SeqCst);
         let saving_notes = self.shared.turn_active() && !lock(&self.shared.replies).is_empty();
@@ -1886,20 +1938,6 @@ impl Drop for ClaudeConversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn asking_for_the_checks_alone_opens_the_record() {
-        let tool = format!("mcp__{PLUGIN}__learning_step");
-        assert!(asks_for_checks(
-            &json!({"name": tool, "input": {"schema": "learner-model/v2", "action": "just_checks"}})
-        ));
-        assert!(!asks_for_checks(
-            &json!({"name": tool, "input": {"schema": "learner-model/v2", "action": "update"}})
-        ));
-        assert!(!asks_for_checks(
-            &json!({"name": "Bash", "input": {"action": "just_checks"}})
-        ));
-    }
 
     #[test]
     fn a_tool_result_that_says_a_sitting_ended_is_noticed() {
@@ -2094,6 +2132,8 @@ mod tests {
             session_id: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             allowed: Mutex::new(HashSet::new()),
+            carried: Mutex::new(HashSet::new()),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
@@ -2181,7 +2221,7 @@ mod tests {
         )));
         assert!(!is_reply_tool(Some("mcp__other__reply")));
         assert!(!is_reply_tool(Some(
-            "mcp__plugin_magnesium_magnesium__learning_step"
+            "mcp__plugin_magnesium_magnesium__turn"
         )));
         assert!(!is_reply_tool(None));
     }
@@ -2248,7 +2288,7 @@ mod tests {
             "WebSearch",
             "WebFetch",
             "Bash",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
         ] {
             let words = line(
                 tool,
@@ -2268,6 +2308,7 @@ mod tests {
         let plugin = Path::new("/home/me/Library/Application Support/magnesium/claude-plugin");
         let args = lesson_args(
             folder,
+            Some("# Lesson\n"),
             Some(plugin),
             Some("claude-opus-5-5"),
             None,
@@ -2327,7 +2368,9 @@ mod tests {
             ]
         );
         assert!(!args.iter().any(|a| a == "--bare"));
-        let asking = lesson_args(folder, None, None, None, Permissions::Ask);
+        assert!(after("--append-system-prompt").ends_with("\n\n# Lesson"));
+        let asking = lesson_args(folder, None, None, None, None, Permissions::Ask);
+        assert!(asking.iter().any(|a| a == DRAWS));
         assert!(!asking.iter().any(|a| a == "--plugin-dir"));
         assert_eq!(after("--permission-mode"), "auto");
         assert!(!asking.iter().any(|a| a == "--permission-mode"));
@@ -2353,6 +2396,7 @@ mod tests {
         let args = lesson_args(
             folder,
             None,
+            None,
             Some("claude-sonnet-4-6"),
             Some("high"),
             Permissions::Ask,
@@ -2361,9 +2405,16 @@ mod tests {
         assert_eq!(args[at + 1], "claude-sonnet-4-6");
         let at = args.iter().position(|a| a == "--effort").unwrap();
         assert_eq!(args[at + 1], "high");
-        let own = lesson_args(folder, None, None, None, Permissions::Ask);
+        let own = lesson_args(folder, None, None, None, None, Permissions::Ask);
         assert!(!own.iter().any(|a| a == "--model" || a == "--effort"));
-        let odd = lesson_args(folder, None, Some("--bare"), Some("--x"), Permissions::Ask);
+        let odd = lesson_args(
+            folder,
+            None,
+            None,
+            Some("--bare"),
+            Some("--x"),
+            Permissions::Ask,
+        );
         assert!(
             !odd.iter()
                 .any(|a| a == "--model" || a == "--effort" || a == "--bare")
@@ -2411,7 +2462,7 @@ mod tests {
         handle(
             &shared,
             &json!({"type": "system", "subtype": "informational", "level": "info",
-                "content": "PostToolUse:mcp__plugin_magnesium_magnesium__learning_step says: First of three days. Not right on Fri 13 Nov: sign of b. It held through the 3 days since you last answered it.",
+                "content": "UserPromptSubmit says: Not right on Fri 13 Nov: sign of b. It held through the 3 days since you last answered it.",
                 "session_id": "s1", "uuid": "u1"}),
         );
         assert!(lock(&seen).is_empty(), "{:?}", lock(&seen));
@@ -2538,6 +2589,8 @@ mod tests {
             session_id: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             allowed: Mutex::new(HashSet::new()),
+            carried: Mutex::new(HashSet::new()),
+            granted: Mutex::new(HashSet::new()),
             seen_text: Mutex::new(HashMap::new()),
             reply_blocks: Mutex::new(HashMap::new()),
             replies: Mutex::new(Vec::new()),
@@ -2747,14 +2800,14 @@ mod tests {
         call(
             &shared,
             "m1",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m2", "Retrying without the disposition.");
         call(
             &shared,
             "m3",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m4", "Saved.");
@@ -2781,7 +2834,7 @@ mod tests {
         call(
             &shared,
             "m1",
-            "mcp__plugin_magnesium_magnesium__learning_step",
+            "mcp__plugin_magnesium_magnesium__turn",
             json!({"action": "update"}),
         );
         plain(&shared, "m2", second);
@@ -2934,7 +2987,7 @@ mod tests {
         assert!(!can_reply_by_tool(&init(json!(["Read"]), server("failed"))));
         assert!(!can_reply_by_tool(&init(json!(["Read"]), json!([]))));
         assert!(!can_reply_by_tool(&init(
-            json!(["Read", "mcp__plugin_magnesium_magnesium__learning_step"]),
+            json!(["Read", "mcp__plugin_magnesium_magnesium__turn"]),
             server("connected")
         )));
         assert!(!can_reply_by_tool(&init(
@@ -2957,7 +3010,7 @@ mod tests {
             json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}),
         );
         stream(
-            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": "mcp__plugin_magnesium_magnesium__learning_step", "input": {}}}),
+            json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "name": "mcp__plugin_magnesium_magnesium__turn", "input": {}}}),
         );
         stream(
             json!({"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "name": "Bash", "input": {}}}),

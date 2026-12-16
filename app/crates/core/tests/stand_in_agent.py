@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -58,6 +59,8 @@ log(
         "api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
         "surface": os.environ.get("MAGNESIUM_SURFACE"),
         "session": os.environ.get("MAGNESIUM_SESSION"),
+        "lesson": os.environ.get("MAGNESIUM_LESSON"),
+        "guidance": os.environ.get("MAGNESIUM_GUIDANCE"),
         "connectors": os.environ.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
     },
 )
@@ -184,7 +187,7 @@ def init_message():
         else "default",
     }
     if not NO_PLUGIN:
-        message["tools"].append("mcp__plugin_magnesium_magnesium__learning_step")
+        message["tools"].append("mcp__plugin_magnesium_magnesium__turn")
         message["mcp_servers"] = [{"name": "plugin:magnesium:magnesium", "status": "connected"}]
         message["plugins"] = [{"name": "magnesium", "path": "/stand-in/magnesium"}]
         message["slash_commands"] += ["magnesium:learn", "magnesium:papers"]
@@ -334,6 +337,17 @@ def own_error(said, code, status):
     })
 
 
+def quits(text, when):
+    found = re.search(rf"QUITS {when}(\w*)", text)
+    if not found or not STATE:
+        return False
+    once = os.path.join(STATE, f"quits-{when}{found.group(1)}-once")
+    if os.path.exists(once):
+        return False
+    open(once, "w").close()
+    return True
+
+
 def turn(text):
     emit(init_message())
     history = load_history()
@@ -347,10 +361,23 @@ def turn(text):
         own_error("Failed to authenticate: OAuth session expired and could not be refreshed",
                   "authentication_failed", 401)
         return
+    if "DROPPED" in text and STATE and not os.path.exists(os.path.join(STATE, "dropped-once")):
+        open(os.path.join(STATE, "dropped-once"), "w").close()
+        own_error("API Error: 529 Overloaded", "overloaded_error", 529)
+        return
     if "NOMODEL" in text:
         own_error("There's an issue with the selected model (claude-opus-4-6). It may not exist or you may not "
                   "have access to it. Run --model to pick a different model.", "model_not_found", 404)
         return
+
+    if quits(text, "before"):
+        os._exit(3)
+    if quits(text, "during"):
+        stream({"type": "message_start", "message": {"id": "msg_cut"}})
+        stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+        stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The first words of a reply"}})
+        time.sleep(0.3)
+        os._exit(3)
 
     open_record(text)
 
@@ -441,14 +468,30 @@ def turn(text):
             f"More about it, part {n + 1}: a few plain words about the interval, so that the reply runs past one screen."
             for n in range(14))
 
+    if "DONE FOR TODAY" in text:
+        tool_id = use_tool("mcp__plugin_magnesium_magnesium__turn", {"end_sitting": True})
+        emit({"type": "user", "parent_tool_use_id": None, "session_id": session,
+              "message": {"role": "user", "content": [
+                  {"type": "tool_result", "tool_use_id": tool_id, "content": json.dumps({"sitting_ended": "Closed."})}]}})
+
     finished = say(answer, slow=0.01 if "PACED" in text else "SLOW" in text)
     if not finished:
         stopped()
         return
     if "SAVING" in text:
-        use_tool("mcp__plugin_magnesium_magnesium__learning_step", {})
+        use_tool("mcp__plugin_magnesium_magnesium__turn", {})
         time.sleep(1.5)
     result(answer)
+    if quits(text, "after"):
+        time.sleep(0.3)
+        os._exit(3)
+
+
+def turn_after(earlier, text):
+    if earlier is not None:
+        earlier.join()
+        interrupted.clear()
+    turn(text)
 
 
 def main():
@@ -502,10 +545,10 @@ def main():
                 reply_ready.notify_all()
         elif kind == "user":
             content = message["message"]["content"]
-            if worker is not None:
-                worker.join()
-            interrupted.clear()
-            worker = threading.Thread(target=turn, args=(content,), daemon=True)
+            earlier = worker if worker is not None and worker.is_alive() else None
+            if earlier is None:
+                interrupted.clear()
+            worker = threading.Thread(target=turn_after, args=(earlier, content), daemon=True)
             worker.start()
     if worker is not None:
         worker.join(timeout=5)

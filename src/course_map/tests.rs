@@ -15,7 +15,7 @@ struct Folder {
 
 impl Folder {
     fn new(files: &[&str]) -> Self {
-        let root = std::env::temp_dir().join(crate::learner::store::new_id("map-test").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("map-test").unwrap());
         for file in files {
             let path = root.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -342,13 +342,6 @@ fn the_plan_page_keeps_the_rows_the_digest_and_the_window_read() {
     let map = Map::load(&store.conn).unwrap();
     let target = map.target("midterm-2").unwrap();
     let page = super::render::plan_page(&map, &Evidence::default(), target, day());
-    let plan_dir = folder.root.join("Study/midterm-2");
-    std::fs::create_dir_all(&plan_dir).unwrap();
-    std::fs::write(plan_dir.join("plan.md"), &page).unwrap();
-    assert_eq!(
-        crate::digest::plan_test_date(&folder.root, "midterm-2"),
-        NaiveDate::from_ymd_opt(2026, 11, 20)
-    );
     assert!(page.contains("| When | 2026-11-20 (Fri) 16:00 |"));
     assert!(page.contains("| 1 | Language models |"));
     assert!(
@@ -764,7 +757,7 @@ fn reach_counts_what_a_section_and_the_items_inside_it_use_from_elsewhere() {
 #[test]
 fn a_backup_is_never_written_through_a_symlinked_backups_folder() {
     let folder = workspace_folder(&[]);
-    let outside = std::env::temp_dir().join(crate::learner::store::new_id("map-outside").unwrap());
+    let outside = std::env::temp_dir().join(crate::ids::new_id("map-outside").unwrap());
     std::fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, folder.root.join(".magnesium/backups")).unwrap();
     let workspace = crate::workspace::Workspace::discover(&folder.root)
@@ -3073,5 +3066,34 @@ fn a_task_a_new_schedule_replaced_with_another_on_the_same_form_does_not_come_ba
     assert_eq!(
         dropped["rolled_forward"]["tasks"][0]["task"], "task.d2",
         "{dropped}"
+    );
+}
+
+#[test]
+fn a_move_that_reads_the_record_refuses_a_record_a_later_version_wrote() {
+    let (mut store, folder) = course();
+    std::fs::create_dir_all(folder.root.join(".magnesium")).unwrap();
+    rusqlite::Connection::open(folder.root.join(".magnesium/record.sqlite"))
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES('version', '{}');
+             CREATE TABLE tasks(task_no INTEGER PRIMARY KEY, ref TEXT);
+             CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, ref TEXT, task_no INTEGER);
+             CREATE TABLE answer_items(answer_no INTEGER, item TEXT);
+             INSERT INTO answers VALUES(1, 'warm-up', NULL);
+             INSERT INTO answer_items VALUES(1, 'old-name');",
+            crate::record::store::VERSION + 1
+        ))
+        .unwrap();
+    let refused = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "move_items": {"old-name": "lec08.1"}}),
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("written by a newer Magnesium"),
+        "{refused}"
     );
 }

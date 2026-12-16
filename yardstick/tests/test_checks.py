@@ -19,20 +19,6 @@ class Evidence(unittest.TestCase):
         self.assertTrue(check_evidence.matches({"label": "x", "kind": "VARSHORT"}, ["varshort"]))
         self.assertFalse(check_evidence.matches({"label": "x", "kind": None}, ["y"]))
 
-    def test_labels_read_the_runtime_words(self):
-        progress = {"other": {"skills": [{"skill": "variance shortcut", "passes": 1, "due": True, "reading": None}]},
-                    "plans": [{"skills": [{"skill": "VARSHORT", "passes": 0, "reading": "open", "next_on": "2026-11-22"}]}]}
-        self.assertEqual(check_evidence.labels_from(progress, ["variance shortcut", "VARSHORT"]),
-                         ["variance shortcut: 1 of 3 passes, due", "VARSHORT: open, 0 of 3 passes, next 2026-11-22"])
-
-    def test_the_dummy_record_shows_the_warning(self):
-        fixture = Fixture(HERE / "dummy" / "course")
-        attempts = fixture.attempts()
-        item = next(i for i in fixture.asked()["items"] if i["id"] == "Q1b")
-        before = [a for a in attempts if check_evidence.matches(a, item["record_tags"]) and a["answered_at"] < fixture.test_at]
-        clean = [a for a in before if a["mark"] == "right" and a["help"] == "none" and a["cold"]]
-        self.assertEqual((len(before), len(clean)), (5, 0))
-
 
 class Use(unittest.TestCase):
     def test_the_share_of_marks_later_corrected_is_counted_from_a_record(self):
@@ -86,9 +72,6 @@ class FakeAdapter:
     def is_runtime_tool(self, tool):
         return tool.startswith("mcp__")
 
-    def is_reply_tool(self, tool):
-        return tool.endswith("__reply")
-
 
 def turn(tutor, task=None, tools=()):
     state = {"lesson": {"open_task": task}} if task is not False else {"lesson": None}
@@ -111,19 +94,19 @@ class Scenes(unittest.TestCase):
         self.assertFalse(check_scenes.decide({"kind": "posed_check", "turn": 1, "words": [["0.2", "jam"]], "labels": ["geometric"]}, new, a, None)["pass"])
 
     def test_tool_calls_before_the_reply(self):
-        tools = ["mcp__m__context", "Read", "mcp__m__learning_step", "mcp__m__reply", "mcp__m__learning_step"]
-        out = check_scenes.decide({"kind": "tool_calls", "turn": 1}, [turn("x", None, tools)], FakeAdapter(), None)
+        tools = ["mcp__m__context", "Read", "mcp__m__record", "mcp__m__turn", "mcp__m__turn"]
+        out = check_scenes.decide({"kind": "tool_calls", "turn": 1}, [dict(turn("x", None, tools), tools_before_text=3)], FakeAdapter(), None)
         self.assertEqual((out["tool_calls"], out["runtime_calls"], out["turn_calls"]), (3, 2, 5))
         self.assertIsNone(out["pass"])
-        sized = dict(turn("x", None, tools), tool_chars=[100, 2000, 300, 5, 5])
+        sized = dict(turn("x", None, tools), tools_before_text=3, tool_chars=[100, 2000, 300, 5, 5])
         capped = check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [sized], FakeAdapter(), None)
         self.assertFalse(capped["pass"])
         self.assertEqual(capped["chars_before_reply"], 2400)
-        none = check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [turn("x", None, ["mcp__m__reply"])], FakeAdapter(), None)
+        none = check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [dict(turn("x", None, ["mcp__m__turn"]), tools_before_text=0)], FakeAdapter(), None)
         self.assertTrue(none["pass"])
 
     def test_the_turn_path_allows_its_turn_calls_and_reads_checks_from_the_record(self):
-        turn_path = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        turn_path = adapter.Runtime.__new__(adapter.Runtime)
         tools = ["mcp__plugin_magnesium_magnesium__turn"]
         one = dict(turn("Pick up: Var(F)?", None, tools), tools_before_text=1)
         self.assertTrue(check_scenes.decide({"kind": "tool_calls", "turn": 1, "most": 0}, [one], turn_path, None)["pass"])
@@ -196,7 +179,7 @@ if __name__ == "__main__":
 
 class MapView(unittest.TestCase):
     def views(self, maps: dict):
-        today = adapter.Today.__new__(adapter.Today)
+        today = adapter.Runtime.__new__(adapter.Runtime)
         asked = []
 
         def cli_json(place, *args):

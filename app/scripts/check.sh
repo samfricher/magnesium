@@ -24,9 +24,13 @@ if [ "$PART" != "--rust" ]; then
     scripts/test-paper-time.mjs \
     scripts/test-prefs.mjs \
     scripts/test-formats.mjs \
+    scripts/test-visual.mjs \
+    scripts/test-visual-engine.mjs \
+    scripts/test-visual-store.mjs \
     scripts/test-earlier.mjs \
     scripts/test-work-lines.mjs \
     scripts/test-not-tried.mjs \
+    scripts/test-noticed.mjs \
     scripts/test-step-head.mjs \
     scripts/test-words-batch.mjs \
     scripts/test-reveal.mjs \
@@ -35,7 +39,9 @@ if [ "$PART" != "--rust" ]; then
     scripts/test-docs.mjs \
     scripts/test-reading.mjs \
     scripts/test-answer.mjs \
+    scripts/test-open-task.mjs \
     scripts/test-held-answer.mjs \
+    scripts/test-draft.mjs \
     scripts/test-blocks.mjs \
     scripts/test-cite.mjs \
     scripts/test-prove.mjs \
@@ -54,9 +60,10 @@ if [ "$PART" != "--pages" ]; then
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
   if command -v cargo-nextest >/dev/null 2>&1; then
-    cargo nextest run --locked -p mg-core --status-level=fail
+    cargo nextest run --locked -p mg-core -p magnesium-window --status-level=fail
   else
     cargo test --locked -p mg-core
+    cargo test --locked -p magnesium-window
   fi
 fi
 

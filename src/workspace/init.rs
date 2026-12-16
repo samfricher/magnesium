@@ -9,8 +9,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::learner::store::LearnerStore;
-
 use super::config::{ConfigError, WorkspaceConfig};
 use super::{
     CONTROL_DIR, GlobalPaths, create_private_dir_all, os_random_hex, restrict_private_path,
@@ -98,47 +96,50 @@ fn initialize(
         path: config_path.clone(),
         source,
     })?;
-    let config = if config_existed {
-        let config = WorkspaceConfig::load(&config_path)?;
+    if config_existed {
+        WorkspaceConfig::load(&config_path)?;
         report.verified(&config_path);
-        config
     } else {
-        let workspace_id = generate_workspace_id()?;
-        let mut config = WorkspaceConfig::new(config_path.clone(), &workspace_id)?;
-        config.save()?;
+        WorkspaceConfig::new(config_path.clone(), &generate_workspace_id()?)?.save()?;
         report.created(&config_path);
-        config
-    };
+    }
 
     let global_paths = GlobalPaths::resolve().map_err(|source| InitError::Io {
         action: "resolve platform data directory",
         path: root.clone(),
         source,
     })?;
-    let state_path = control.join("state.sqlite");
-    report.learner_state = if state_path.try_exists().map_err(|source| InitError::Io {
-        action: "inspect canonical store",
-        path: state_path.clone(),
-        source,
-    })? {
-        LearnerStore::open(&state_path, config.workspace_id())
-            .map_err(|error| InitError::Invalid(error.to_string()))?;
-        report.verified(&state_path);
-        LearnerState::Preserved
-    } else {
-        let connection = LearnerStore::initialize(&state_path, config.workspace_id())
-            .map_err(|error| InitError::Invalid(error.to_string()))?;
-        drop(connection);
-        report.created(&state_path);
-        report_sqlite_sidecars(&state_path, &mut report)?;
-        LearnerState::Empty
-    };
-
-    crate::adapter::native_capture::initialize(&super::Workspace {
+    let folder = super::Workspace {
         root: root.clone(),
         control: control.clone(),
-    })
-    .map_err(|message| InitError::Invalid(format!("native capture initialization: {message}")))?;
+    };
+    let record_path = crate::record::path(&folder);
+    let record_existed = record_path.try_exists().map_err(|source| InitError::Io {
+        action: "inspect the record",
+        path: record_path.clone(),
+        source,
+    })?;
+    let begun = crate::record::set_up(&folder).map_err(InitError::Invalid)?;
+    if record_existed {
+        report.verified(&record_path);
+    } else {
+        report.created(&record_path);
+        report_sqlite_sidecars(&record_path, &mut report)?;
+    }
+    report.learner_state = if record_existed || begun.any_lesson {
+        LearnerState::Preserved
+    } else {
+        LearnerState::Empty
+    };
+    if let Some(why) = begun.earlier_waits {
+        report.warnings.push(format!(
+            "warning: the history an earlier version of Magnesium kept here is not in the record yet: {why}. Nothing is lost, and Magnesium tries again each time it opens this folder."
+        ));
+    }
+
+    crate::adapter::native_capture::initialize(&folder).map_err(|message| {
+        InitError::Invalid(format!("native capture initialization: {message}"))
+    })?;
 
     let search_path = control.join("index/source-search.sqlite");
     ensure_empty_search_database(&search_path, &mut report)?;
@@ -294,6 +295,9 @@ fn reject_managed_file_symlinks(control: &Path) -> Result<(), InitError> {
     for relative in [
         "config.toml",
         "INSTRUCTIONS.md",
+        "record.sqlite",
+        "record.sqlite-wal",
+        "record.sqlite-shm",
         "state.sqlite",
         "state.sqlite-wal",
         "state.sqlite-shm",

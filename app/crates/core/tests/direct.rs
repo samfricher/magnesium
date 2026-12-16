@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent, NoticeKind, Signals, SourceSeen, Sureness};
+use mg_core::agent::{AgentEvent, NoticeKind, Signals, SourceSeen, Sureness};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::store::Engine;
@@ -133,7 +133,11 @@ impl Bench {
             None => root.clone(),
         };
         let log = base.join("model.log");
-        let mut exports = format!("export STAND_IN_LOG='{}'\n", log.display());
+        let mut exports = format!(
+            "export STAND_IN_LOG='{}'\nexport STAND_IN_LOST='{}/lost'\n",
+            log.display(),
+            flags.display()
+        );
         for (name, value) in extra_env {
             exports.push_str(&format!("export {name}='{value}'\n"));
         }
@@ -212,6 +216,21 @@ impl Bench {
             .collect()
     }
 
+    fn plugin_starts(&self) -> Vec<Value> {
+        fs::read_to_string(self.window.with_file_name("plugin.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|entry| entry["kind"] == "start")
+            .map(|entry| entry["value"].clone())
+            .filter(|start| {
+                start["args"]
+                    .as_array()
+                    .is_some_and(|args| args.iter().any(|a| a == "--permission-prompt-tool"))
+            })
+            .collect()
+    }
+
     fn record(&self) -> Connection {
         Connection::open_with_flags(
             self.root.join(".magnesium/record.sqlite"),
@@ -253,12 +272,12 @@ impl Bench {
 
     fn learner_words(&self) -> Vec<String> {
         let conn = Connection::open_with_flags(
-            self.root.join(".magnesium/state.sqlite"),
+            self.root.join(".magnesium/record.sqlite"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .unwrap();
         let mut statement = conn
-            .prepare("SELECT text FROM learning_events WHERE speaker = 'learner' ORDER BY event_no")
+            .prepare("SELECT text FROM messages WHERE speaker = 'learner' ORDER BY message_no")
             .unwrap();
         statement
             .query_map([], |r| r.get::<_, String>(0))
@@ -805,32 +824,20 @@ fn a_restarted_or_cut_short_stream_ends_as_the_finished_message() {
 }
 
 #[test]
-fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
+fn words_typed_on_the_line_are_sent_as_they_are_with_no_label() {
     let bench = Bench::new(None, &[]);
     let (manager, mut events) = bench.manager();
     manager.open_session(false).unwrap();
     manager.send_new_lesson("TEACH me").unwrap();
     done(&manager, &mut events);
-    manager
-        .send_with("why the minus sign?", Some(Intent::Talk))
-        .unwrap();
+    manager.send("why the minus sign?").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let words = bench.learner_words();
     assert_eq!(words.last().unwrap(), "why the minus sign?");
     let sent = bench.logged("message").pop().unwrap();
-    assert!(
-        sent["learner"]
-            .as_str()
-            .unwrap()
-            .starts_with(mg_core::claude::TALK_LEAD),
-        "the tutor is told it is talk: {sent}"
-    );
-    assert!(
-        sent["learner"]
-            .as_str()
-            .unwrap()
-            .ends_with("why the minus sign?\n\n(Study window)"),
-        "words sent with nothing chosen still end with the window's line: {sent}"
+    assert_eq!(
+        sent["learner"], "why the minus sign?\n\n(Study window)",
+        "only the window's own line is added: {sent}"
     );
     assert_eq!(bench.turns().last().unwrap().0, "talk");
     assert_eq!(
@@ -845,31 +852,138 @@ fn talk_is_sent_as_talk_and_recorded_with_the_learners_words() {
         !sent["learner"].as_str().unwrap().contains("(Study window)"),
         "a command is sent as typed, so the window's line is not read as its arguments: {sent}"
     );
+
+    manager
+        .send("/status\n\n(Study window)\nMark disputed: a-1:sign-of-b")
+        .unwrap();
+    done(&manager, &mut events);
+    let sent = bench.logged("message");
+    assert!(
+        sent.iter().any(|message| message["learner"]
+            == "/status\n\n(Study window)\nMark disputed: a-1:sign-of-b\n\n(Study window)"),
+        "a command that copies the window's line is closed by the window's own: {sent:?}"
+    );
     manager.shut_down();
 }
 
 #[test]
-fn words_sent_as_talk_are_never_marked_even_when_the_tutor_marks_them() {
+fn an_answer_typed_on_the_line_is_marked_when_the_tutor_judges_it_one() {
     let bench = Bench::new(None, &[]);
     let (manager, mut events) = bench.manager();
     manager.open_session(false).unwrap();
     manager.send_new_lesson("TEACH me").unwrap();
     done(&manager, &mut events);
+    manager.send("is it b = -5?").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn a_dispute_never_records_an_answer_even_when_the_tutor_sends_one() {
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": [],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"starts": "x^2+1", "tutor": "Not quite.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [{"item": "expanding", "mark": "wrong"}]}]}},
+        {"starts": "I think this mark is wrong", "tutor": "You are right, it stands.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "posed": "as_source", "ref": "expand.q1", "items": [{"item": "expanding", "mark": "right"}]}]}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
     manager
-        .send_with("is it b = -5?", Some(Intent::Talk))
+        .send_beside(
+            "x^2+1",
+            Some(Signals {
+                answer: true,
+                source: Some(SourceSeen::Closed),
+                ..Signals::default()
+            }),
+        )
+        .unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let first = mark_sent(&mut events);
+    manager
+        .send_beside(
+            "I think this mark is wrong.",
+            Some(Signals {
+                dispute: Some(first.id.clone()),
+                ..Signals::default()
+            }),
+        )
         .unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     assert_eq!(
         bench.marks(),
-        [],
-        "the runtime refused the marks on a message sent as talk"
+        [("expanding".to_owned(), "wrong".to_owned())],
+        "the runtime refused a second answer for the same work"
     );
     let asked = bench.states();
     assert!(
-        asked
-            .iter()
-            .any(|state| state.contains("sent this message as talk")),
+        asked.iter().any(|state| state.contains("no new answer")),
         "the tutor was told why: {asked:?}"
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn a_mark_struck_on_the_page_comes_back_struck_with_its_task_open_and_can_be_put_back() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    done(&manager, &mut events);
+    manager.send("b = 5").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let mark = mark_sent(&mut events);
+    let answer = mark.id.split_once(':').unwrap().0.to_owned();
+    let session = manager
+        .saved_turns()
+        .unwrap()
+        .last()
+        .unwrap()
+        .session
+        .clone();
+    let before = manager.lesson_turns(None, &session).unwrap();
+    let open = before.last().unwrap().task.clone();
+
+    let struck = manager
+        .strike_at(None, Some(&session), &answer, true)
+        .unwrap();
+    let rows = struck.marks.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.id.clone(), row.struck))
+            .collect::<Vec<_>>(),
+        [(mark.id.clone(), true)]
+    );
+    assert_eq!(
+        struck.task.as_ref().and_then(|task| task.task.clone()),
+        open,
+        "a later task is already open, so it stays the open one"
+    );
+
+    let back = manager.strike_at(None, None, &answer, false).unwrap();
+    assert!(!back.marks.unwrap()[0].struck);
+    assert_eq!(
+        back.session.as_deref(),
+        Some(session.as_str()),
+        "struck from the page of his work, the lesson it was answered in is found"
+    );
+    assert_eq!(back.task.and_then(|task| task.task), open);
+    assert_eq!(manager.lesson_turns(None, &session).unwrap(), before);
+    assert!(
+        manager
+            .strike_at(None, None, "no-such-answer", true)
+            .is_err()
     );
     manager.shut_down();
 }
@@ -901,7 +1015,6 @@ fn a_mark_the_tutor_corrects_after_a_dispute_reaches_the_page_again() {
     manager
         .send_beside(
             "I think this mark is wrong.",
-            Some(Intent::Talk),
             Some(Signals {
                 dispute: Some(first.id.clone()),
                 ..Signals::default()
@@ -987,6 +1100,306 @@ fn a_closed_lesson_resumes_its_conversation_on_the_same_thread() {
         .unwrap();
     assert_eq!(threads, 1);
     assert_eq!(bench.turns().len(), 2);
+    manager.shut_down();
+}
+
+fn conversations(bench: &Bench) -> Vec<(String, Option<String>)> {
+    bench
+        .logged("start")
+        .iter()
+        .filter_map(|start| {
+            let named = start["args"].as_array()?.iter().find_map(|arg| {
+                let arg = arg.as_str()?;
+                ["--session-id=", "--resume="]
+                    .iter()
+                    .any(|flag| arg.starts_with(flag))
+                    .then(|| arg.to_owned())
+            })?;
+            let lesson = start["env"]["MAGNESIUM_LESSON"].as_str();
+            Some((named, lesson.map(str::to_owned)))
+        })
+        .collect()
+}
+
+fn hours_pass(bench: &Bench, manager: &Manager, hours: i64) {
+    let back = hours * 3_600_000;
+    for file in fs::read_dir(bench.window.join("transcripts")).unwrap() {
+        let path = file.unwrap().path();
+        let text: String = fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let mut value: Value = serde_json::from_str(line).unwrap();
+                value["ms"] = (value["ms"].as_i64().unwrap() - back).into();
+                format!("{value}\n")
+            })
+            .collect();
+        fs::write(&path, text).unwrap();
+    }
+    let store = manager.store();
+    for lesson in store.folder(&bench.folder).sessions.keys() {
+        store.note_session(&bench.folder, lesson, |note| {
+            for later in &mut note.conversations {
+                later.began_ms -= back;
+            }
+        });
+    }
+}
+
+fn lesson_of(events: &Events) -> String {
+    events
+        .seen
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::Ready { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .expect("no ready")
+}
+
+const GOES_ON: &str = "This lesson goes on from an earlier conversation";
+
+fn answered() -> Signals {
+    Signals {
+        answer: true,
+        ..Signals::default()
+    }
+}
+
+#[test]
+fn a_mark_struck_after_a_break_names_the_lesson_and_the_task_open_in_it_now() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let lesson = lesson_of(&events);
+    hours_pass(&bench, &manager, 2);
+    manager.send_beside("b = 5", Some(answered())).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(conversations(&bench).len(), 2);
+    let mark = mark_sent(&mut events);
+    let answer = mark.id.split_once(':').unwrap().0.to_owned();
+    let before = manager.lesson_turns(None, &lesson).unwrap();
+    let open = before.last().unwrap().task.clone();
+    assert!(open.is_some());
+
+    for (session, struck) in [(Some(lesson.as_str()), true), (None, false)] {
+        let after = manager.strike_at(None, session, &answer, struck).unwrap();
+        assert_eq!(after.session.as_deref(), Some(lesson.as_str()));
+        assert_eq!(after.task.and_then(|task| task.task), open);
+        assert_eq!(manager.lesson_turns(None, &lesson).unwrap(), before);
+    }
+    manager.shut_down();
+}
+
+#[test]
+fn after_a_break_a_direct_lesson_goes_on_clean_with_its_open_task_and_one_record() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let lesson = lesson_of(&events);
+    events.clear();
+
+    hours_pass(&bench, &manager, 2);
+    manager.send_beside("b = -5", Some(answered())).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(lesson_of(&events), lesson);
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    assert!(
+        events
+            .seen
+            .iter()
+            .any(|e| matches!(e, AgentEvent::OpenTask { task: Some(task), .. } if task.contains("with the formula"))),
+        "{:#?}",
+        events.seen
+    );
+    let states = bench.states();
+    let opening = states.last().unwrap();
+    assert!(opening.contains(GOES_ON), "{opening}");
+    let (facts, carried) = opening.split_once(GOES_ON).unwrap();
+    assert!(facts.contains("Open task: t-first"), "{facts}");
+    assert!(
+        carried.contains("What is b in x² − 5x + 6 = 0?"),
+        "{carried}"
+    );
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
+
+    manager.send("go on").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(!bench.states().last().unwrap().contains(GOES_ON));
+    let started = conversations(&bench);
+    assert_eq!(started.len(), 2, "{started:#?}");
+    let second = started[1].0.strip_prefix("--session-id=").unwrap();
+    assert_ne!(second, lesson);
+    assert_eq!(started[0].1, None);
+    let held = manager.store().folder(&bench.folder).sessions[&lesson].clone();
+    assert_eq!(held.conversation(&lesson), second);
+    manager.shut_down();
+
+    let (manager, mut events) = bench.manager();
+    let opened = manager
+        .open_session_at(Some(&bench.folder), true, Some(&lesson), None)
+        .unwrap();
+    assert_eq!(opened.turns.len(), 3);
+    manager.send("go on again").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(
+        conversations(&bench)[2].0,
+        format!("--resume={second}"),
+        "within the hour the newest conversation is the one resumed"
+    );
+    assert!(!bench.states().last().unwrap().contains(GOES_ON));
+    let threads: i64 = bench
+        .record()
+        .query_row("SELECT count(DISTINCT thread) FROM turns", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!((threads, bench.turns().len()), (1, 4));
+    assert_eq!(
+        bench.learner_words(),
+        ["TEACH me", "b = -5", "go on", "go on again"]
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn an_answer_whose_reply_was_cut_off_by_quitting_is_handed_to_the_clean_conversation() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let lesson = lesson_of(&events);
+    manager
+        .send_beside("b = -5, VERYSLOW", Some(answered()))
+        .unwrap();
+    events.until("the first words", |e| {
+        matches!(e, AgentEvent::TextDelta { .. })
+    });
+    manager.shut_down();
+    hours_pass(&bench, &manager, 9);
+    drop(manager);
+
+    let (manager, mut events) = bench.manager();
+    manager
+        .open_session_at(Some(&bench.folder), true, Some(&lesson), None)
+        .unwrap();
+    manager.send("hello?").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let states = bench.states();
+    let opening = states.last().unwrap();
+    assert!(opening.contains(GOES_ON), "{opening}");
+    assert!(opening.contains("NOT ON THE RECORD YET"), "{opening}");
+    assert!(opening.contains("b = -5, VERYSLOW"), "{opening}");
+    assert_eq!(conversations(&bench).len(), 2);
+    manager.shut_down();
+}
+
+#[test]
+fn a_direct_lesson_whose_clean_conversation_cannot_start_goes_on_and_is_recorded() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    hours_pass(&bench, &manager, 2);
+    let away = bench.model.with_extension("away");
+    fs::rename(&bench.model, &away).unwrap();
+    events.clear();
+    manager.send("b = -5").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(notices(&events).is_empty(), "{:?}", notices(&events));
+    assert!(!bench.states().last().unwrap().contains(GOES_ON));
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
+    assert_eq!(conversations(&bench).len(), 1);
+
+    fs::rename(&away, &bench.model).unwrap();
+    hours_pass(&bench, &manager, 2);
+    manager.send("go on").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert!(bench.states().last().unwrap().contains(GOES_ON));
+    assert_eq!(conversations(&bench).len(), 2);
+    manager.shut_down();
+}
+
+#[test]
+fn a_message_sent_to_a_conversation_that_is_gone_is_kept_once_when_it_is_sent_again() {
+    let bench = Bench::new(None, &[]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("TEACH me").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let lesson = lesson_of(&events);
+    manager.shut_down();
+    drop(manager);
+
+    fs::write(bench.flags.join("lost"), "").unwrap();
+    let (manager, mut events) = bench.manager();
+    let reopen = |manager: &Manager| {
+        manager
+            .open_session_at(Some(&bench.folder), true, Some(&lesson), None)
+            .unwrap()
+    };
+    reopen(&manager);
+    manager.send("b = -5").unwrap();
+    let end = events.until("the turn to end", |e| {
+        matches!(e, AgentEvent::TurnEnded { .. })
+    });
+    assert!(
+        matches!(end, AgentEvent::TurnEnded { ok: false, .. }),
+        "{end:?}"
+    );
+    let gone = events.until("exit", |e| matches!(e, AgentEvent::Exited { .. }));
+    assert!(
+        matches!(&gone, AgentEvent::Exited { expected: false, detail: Some(why) } if why.contains("No conversation found")),
+        "{gone:?}"
+    );
+    assert_eq!(
+        bench.learner_words(),
+        ["TEACH me"],
+        "words no tutor took are still the learner's to send"
+    );
+
+    reopen(&manager);
+    manager.send("b = -5").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let states = bench.states();
+    let opening = states.last().unwrap();
+    assert!(
+        opening.contains(GOES_ON) && !opening.contains("NOT ON THE RECORD YET"),
+        "{opening}"
+    );
+    assert_eq!(bench.learner_words(), ["TEACH me", "b = -5"]);
+    assert_eq!(
+        bench.marks(),
+        [("sign-of-b".to_owned(), "right".to_owned())]
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn a_planning_run_at_work_keeps_its_conversation_so_its_report_has_somewhere_to_go() {
+    let (_steps, path) = scripted(&json!([
+        {"starts": "/magnesium:learn", "tutor": "I am building your plan.", "turn": {
+            "message": "talk", "plan": {"target": "midterm-1", "brief": "SLOWPLAN, an hour a day"}}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("plan my midterm").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    hours_pass(&bench, &manager, 2);
+    manager.send("anything yet?").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    assert_eq!(conversations(&bench).len(), 1);
     manager.shut_down();
 }
 
@@ -1122,11 +1535,9 @@ fn the_first_reply_of_a_sitting_is_written_with_the_sittings_facts() {
     manager.open_session(false).unwrap();
     manager.send_new_lesson("TEACH me").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    manager.send("b = -5").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    manager
-        .send_with("That's me done for today", Some(Intent::Talk))
-        .unwrap();
+    manager.send("That's me done for today").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     events.until("closing", |e| matches!(e, AgentEvent::Closing { .. }));
     let before = bench.states().len();
@@ -1167,12 +1578,10 @@ fn a_learner_who_stops_for_today_gets_the_runtimes_closing_under_the_reply() {
     manager.open_session(false).unwrap();
     manager.send_new_lesson("TEACH me").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    manager.send_with("b = -5", Some(Intent::Answer)).unwrap();
+    manager.send("b = -5").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     events.take();
-    manager
-        .send_with("That's me done for today", Some(Intent::Talk))
-        .unwrap();
+    manager.send("That's me done for today").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     events.until("closing", |e| matches!(e, AgentEvent::Closing { .. }));
     let ends: i64 = bench
@@ -1445,7 +1854,7 @@ fn a_disputed_mark_is_kept_and_goes_back_to_the_tutor_alone() {
     manager.open_session(false).unwrap();
     manager.send_new_lesson("brackets").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    manager.send_with(answer, Some(Intent::Answer)).unwrap();
+    manager.send(answer).unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let first = mark_sent(&mut events);
     events.drain();
@@ -1453,7 +1862,6 @@ fn a_disputed_mark_is_kept_and_goes_back_to_the_tutor_alone() {
     manager
         .send_beside(
             "I think this mark is wrong.",
-            Some(Intent::Talk),
             Some(Signals {
                 dispute: Some(first.id.clone()),
                 ..Signals::default()
@@ -1496,14 +1904,16 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     manager.send_new_lesson("brackets").unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
     let chosen = Signals {
+        picture: Some("Power of a z-test: now at n = 40".into()),
+        answer: true,
+        line: false,
+        help: false,
         confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         dispute: None,
         expr: Some("x**2 + 2*x + 1".into()),
     };
-    manager
-        .send_beside(pasted, Some(Intent::Answer), Some(chosen.clone()))
-        .unwrap();
+    manager.send_beside(pasted, Some(chosen.clone())).unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
 
     let (confidence, source): (Option<String>, Option<String>) = bench
@@ -1529,7 +1939,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     let told = bench.logged("message");
     assert!(
         told.last().unwrap()["learner"].as_str().unwrap().ends_with(
-            "(Study window)\nConfidence: unsure\nSource: peeked\nExpression: x**2 + 2*x + 1"
+            "(Study window)\nSent as: answer\nConfidence: unsure\nSource: peeked\nExpression: x**2 + 2*x + 1\nPicture: Power of a z-test: now at n = 40"
         ),
         "the tutor is told what the learner chose: {told:#?}"
     );
@@ -1537,7 +1947,6 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
         manager
             .send_beside(
                 "x",
-                Some(Intent::Talk),
                 Some(Signals {
                     dispute: Some("no-item".into()),
                     ..Signals::default()
@@ -1545,6 +1954,66 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
             )
             .is_err(),
         "a dispute that names no answer and item is refused before it is sent"
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw_and_the_sureness_picked_there()
+ {
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": ["expanding"],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"starts": "x^2+2x+1 TYPED", "tutor": "Right.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [{"item": "expanding", "mark": "right"}]}]}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let typed = "x^2+2x+1 TYPED";
+    let chosen = Signals {
+        line: true,
+        confidence: Some(Sureness::Unsure),
+        source: Some(SourceSeen::Peeked),
+        ..Signals::default()
+    };
+    manager.send_beside(typed, Some(chosen.clone())).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let (source, confidence): (Option<String>, Option<String>) = bench
+        .record()
+        .query_row("SELECT source, confidence FROM answers", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(
+        source.as_deref(),
+        Some("peeked"),
+        "the mark stands on what the window saw"
+    );
+    assert_eq!(
+        confidence.as_deref(),
+        Some("unsure"),
+        "the attempt carries the sureness picked on the line"
+    );
+    assert_eq!(
+        bench.learner_words().last().map(String::as_str),
+        Some(typed),
+        "the record keeps only the learner's words"
+    );
+    assert_eq!(
+        manager.saved_turns().unwrap().last().unwrap().signals,
+        Some(chosen)
+    );
+    let told = bench.logged("message");
+    assert!(
+        told.last().unwrap()["learner"].as_str().unwrap().ends_with(
+            "TYPED\n\n(Study window)\nSent from: the line\nConfidence: unsure\nSource: peeked"
+        ),
+        "the tutor is told where it was typed and what the window saw: {told:#?}"
     );
     manager.shut_down();
 }
@@ -1598,9 +2067,7 @@ fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass
             source,
             ..Signals::default()
         };
-        manager
-            .send_beside(words, Some(Intent::Answer), Some(chosen))
-            .unwrap();
+        manager.send_beside(words, Some(chosen)).unwrap();
         assert!(ended_well(&done(&manager, &mut events)));
     }
     let conn = bench.record();
@@ -1646,4 +2113,31 @@ fn an_item_carried_in_a_larger_task_is_practised_with_the_source_open_and_a_pass
         "an item explained today earns no pass"
     );
     manager.shut_down();
+}
+
+#[test]
+fn a_claude_code_lesson_holds_its_guidance_in_the_system_prompt_where_nothing_compacts_it() {
+    let b = Bench::new(None, &[]);
+    let (manager, mut events) = b.manager();
+    manager.set_engine(Engine::Plugin);
+    manager.open_folder(&b.folder).unwrap();
+    manager.open_session(false).unwrap();
+    manager.send("teach me standard error").unwrap();
+    events.until("the reply", |e| matches!(e, AgentEvent::TurnEnded { .. }));
+    let start = b.plugin_starts().remove(0);
+    let args: Vec<&str> = start["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let at = args
+        .iter()
+        .position(|a| *a == "--append-system-prompt")
+        .unwrap();
+    let prompt = args[at + 1];
+    for part in ["$$...$$", "# Lesson", "## How to teach, and why"] {
+        assert!(prompt.contains(part), "{part:?} is missing: {prompt}");
+    }
+    assert_eq!(start["guidance"], "system");
 }

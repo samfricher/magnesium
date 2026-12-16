@@ -130,7 +130,7 @@ The tutor marks them and repairs each gap with you.
 2. Magnesium plans from your files and asks before cutting anything.
 3. Work problems alone. Write `?` instead of looking answers up.
 4. Send photos or a PDF and say "mark my PAPER".
-5. Repair each gap, then pass cold redos on later days to close it.
+5. Repair each gap. Magnesium asks it again from a blank page on later days.
 
 ## Commands
 
@@ -139,7 +139,7 @@ The tutor marks them and repairs each gap with you.
 | "mark my PAPER" | Marks that paper. |
 | "teach me SECTION" | Teaches that section. |
 | "repair ITEM" | Repairs that item. |
-| "cold redo" | Tests due gaps cold. |
+| "cold redo" | Asks what is due, from a blank page. |
 | "new mock" | Builds a test-level mock. |
 | "re-time today" | Fits today to your hours. |
 | "fix my plan files" | Repairs unreadable plan lines. |
@@ -166,7 +166,7 @@ The study window turns it on automatically.
 ## Local history
 
 Everything you type in an active session stays in `.magnesium/` on your computer.
-Magnesium records your answers, gaps, tutor help and checkpoints.
+Magnesium records your messages, the replies, your answers and their marks.
 When Magnesium or a file fails, the tutor may note it in one line in `.magnesium/problems.jsonl`.
 
 ## Off the record
@@ -245,10 +245,10 @@ Start a new Claude Code session instead of using `/clear`, then type `/magnesium
 
 Ask the tutor to install tectonic, or ask for Markdown or HTML papers.
 
-## Wrong learner memory
+## A wrong mark
 
-Tell the tutor what actually happened and ask it to correct the memory.
-It checks your original work and updates the record while keeping history.
+Tell the tutor what actually happened.
+It checks your original work again and corrects the record. The first mark stays beside the correction.
 
 Next: type `/magnesium:help`.
 ````

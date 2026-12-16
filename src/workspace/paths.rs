@@ -52,6 +52,11 @@ impl GlobalPaths {
         self.root.exists()
     }
 
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn greeted_marker(&self) -> PathBuf {
         self.root.join("greeted")
     }

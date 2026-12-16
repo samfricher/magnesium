@@ -408,7 +408,7 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
     if upgrade_needed(&digest) {
         home.state = HomeState::NeedsUpgrade;
         home.message = Some(
-            "This space’s record is in an older form. Upgrade it to study here. Magnesium keeps a copy of your record before it changes it."
+            "This space was set up by an earlier version of Magnesium. Upgrade it to study here. Your whole record is kept."
                 .into(),
         );
         return;
@@ -481,7 +481,7 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
             let answered: BTreeSet<String> = runtime::marks(folder)
                 .into_iter()
                 .flatten()
-                .filter(|mark| mark.record)
+                .filter(|mark| mark.record && !mark.struck)
                 .filter_map(|mark| mark.paper)
                 .map(|paper| plain_name(&paper))
                 .collect();

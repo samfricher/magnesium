@@ -1,4 +1,5 @@
 import { sourceRef } from "./sources";
+import { isVisual, visualTitle } from "./visual/known";
 import { materialTitle } from "./words";
 
 export type Zoom = "fit" | number;
@@ -30,6 +31,7 @@ export function stepZoom(zoom: Zoom, fitScale: number, by: 1 | -1): number {
 }
 
 export function docTitle(path: string): string {
+  if (isVisual(path)) return visualTitle(path);
   const file = path.split("/").pop() ?? path;
   if (/(^|\/)papers?\//i.test(path)) return file.replace(/\.[a-z0-9]{1,5}$/i, "") || file;
   return materialTitle(file);
@@ -121,6 +123,19 @@ export function moveDocs(from: string, to: string): void {
   store.by[to] = store.by[from];
   delete store.by[from];
   flush();
+}
+
+const lookers = new Map<string, Set<() => void>>();
+
+export function onLooked(folder: string, look: () => void): () => void {
+  const all = lookers.get(folder) ?? new Set();
+  all.add(look);
+  lookers.set(folder, all);
+  return () => void all.delete(look);
+}
+
+export function tellLooked(folder: string): void {
+  lookers.get(folder)?.forEach((look) => look());
 }
 
 export function withOpened(docs: Docs, path: string, page: number | null): Docs {

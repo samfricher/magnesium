@@ -127,7 +127,7 @@ async function shoot(window, stem) {
   save();
 }
 
-async function say(window, label, words, role) {
+async function say(window, label, words, role = "composer") {
   const placed = await window.op({ op: "focus", target: role, by: "drive" });
   if (placed.ok) run.steps.push({ label: `${label}: focus ${role}` });
   else await step(window, `${label}: focus the composer`, { op: "focus", target: "composer", by: "drive" });
@@ -192,7 +192,7 @@ try {
   if (latency.ok) perf.input = { samples: latency.samples, median_ms: latency.median_ms, p95_ms: latency.p95_ms, max_ms: latency.max_ms };
 
   await readPlan(main, "plan-before.json");
-  await say(main, "s3: change the plan", CHANGE, "talk");
+  await say(main, "s3: change the plan", CHANGE);
   await step(main, "s3: the reply begins", { op: "wait_reply", timeout_ms: TURN_MS });
   await shoot(main, "s3-before");
   await step(main, "s3: the reply ends", { op: "wait_idle", timeout_ms: TURN_MS });
@@ -203,16 +203,16 @@ try {
     date.setDate(date.getDate() + 7);
     const words = date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
     run.steps.push({ label: "s3: the tutor asked for the date", date: words });
-    await say(main, "s3: the new date", `It's on ${words} now, same time.`, "talk");
+    await say(main, "s3: the new date", `It's on ${words} now, same time.`);
     await step(main, "s3: the plan changes", { op: "wait_idle", timeout_ms: TURN_MS });
   }
   await shoot(main, "s3-after");
   await readPlan(main, "plan-after.json");
 
-  await say(main, "s4: off the plan", OFF_PLAN, "talk");
+  await say(main, "s4: off the plan", OFF_PLAN);
   await step(main, "s4: answered", { op: "wait_idle", timeout_ms: TURN_MS });
   await shoot(main, "s4-offplan");
-  await say(main, "s4: back", BACK, "talk");
+  await say(main, "s4: back", BACK);
   await step(main, "s4: the task again", { op: "wait_idle", timeout_ms: TURN_MS });
   await shoot(main, "s4-return");
   await keepTranscript(main, "Scenarios 2 to 4");

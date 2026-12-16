@@ -9,7 +9,7 @@ use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::activity;
-use crate::agent::{Intent, Payment, Permissions, Signals};
+use crate::agent::{Payment, Permissions, Signals};
 use crate::models::{ModelOption, Pick};
 use crate::paths;
 
@@ -60,6 +60,45 @@ pub struct SessionNote {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conversations: Vec<LaterConversation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaterConversation {
+    pub id: String,
+    pub began_ms: i64,
+}
+
+impl SessionNote {
+    pub fn conversation<'a>(&'a self, lesson: &'a str) -> &'a str {
+        self.conversations
+            .last()
+            .map_or(lesson, |later| later.id.as_str())
+    }
+
+    pub fn began(&mut self, lesson: &str, conversation: &str, now_ms: i64) {
+        if self.conversation(lesson) != conversation {
+            self.conversations.push(LaterConversation {
+                id: conversation.to_owned(),
+                began_ms: now_ms,
+            });
+        }
+    }
+
+    pub fn is_over(
+        &self,
+        lesson: &str,
+        last_turn_ms: Option<i64>,
+        now_ms: i64,
+        quiet_ms: i64,
+    ) -> bool {
+        let began = self.conversations.last().map_or(0, |later| later.began_ms);
+        self.over.as_deref() == Some(self.conversation(lesson))
+            || last_turn_ms.is_some_and(|last| now_ms - last.max(began) > quiet_ms)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -199,8 +238,6 @@ pub struct Turn {
     pub tutor: String,
     #[serde(default)]
     pub interrupted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent: Option<Intent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<Signals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -387,6 +424,14 @@ impl Store {
         let state = data.folders.entry(key(folder)).or_default();
         change(state.sessions.entry(session.to_owned()).or_default());
         self.save(&data);
+    }
+
+    pub fn conversation_over(&self, folder: &Path, session: &str, conversation: &str) {
+        self.note_session(folder, session, |note| {
+            if note.conversation(session) == conversation {
+                note.over = Some(conversation.to_owned());
+            }
+        });
     }
 
     pub fn window(&self) -> Option<serde_json::Value> {
@@ -608,6 +653,20 @@ impl Store {
         append_line(&self.task_notes(folder), &note);
     }
 
+    pub fn note_task_again(&self, folder: &Path, session: &str, task: &NotedTask) {
+        if let Some(turn) = self.turns(folder, session).last() {
+            let posed = turn.posed && turn.task == task.task;
+            self.note_task(
+                folder,
+                session,
+                turn.ms,
+                task.task.as_deref(),
+                posed,
+                task.check,
+            );
+        }
+    }
+
     pub fn note_marks(&self, folder: &Path, session: &str, ms: i64, ids: &[String]) {
         let note = MarksNote {
             session: session.to_owned(),
@@ -718,6 +777,14 @@ impl Store {
                 learner: head.learner,
             })
             .collect()
+    }
+
+    pub fn last_turn_ms(&self, folder: &Path, session: &str) -> Option<i64> {
+        self.turn_heads(folder)
+            .iter()
+            .filter(|turn| turn.session == session)
+            .map(|turn| turn.ms)
+            .max()
     }
 
     pub fn turns(&self, folder: &Path, session: &str) -> Vec<Turn> {
@@ -930,7 +997,10 @@ mod tests {
                 ms: 1,
                 learner: "hi".into(),
                 tutor: "hello".into(),
-                intent: Some(Intent::Answer),
+                signals: Some(Signals {
+                    answer: true,
+                    ..Signals::default()
+                }),
                 ..Turn::default()
             },
         );
@@ -954,10 +1024,36 @@ mod tests {
         let turns = again.turns(folder.path(), "abc");
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].tutor, "hello");
-        assert_eq!(turns[0].intent, Some(Intent::Answer));
+        assert!(turns[0].signals.as_ref().is_some_and(|said| said.answer));
         assert_eq!(turns[0].task.as_deref(), Some("What is b?"));
         assert!(turns[0].posed && turns[0].noted && turns[0].check);
         assert!(page_of(turns, None, 2).last_noted.unwrap().check);
+    }
+
+    #[test]
+    fn a_press_of_stuck_is_kept_with_its_turn_and_tells_the_tutor_nothing_more() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        let pressed: Signals = serde_json::from_value(serde_json::json!({"help": true})).unwrap();
+        assert_eq!(pressed.after("Ayúdame"), "Ayúdame\n\n(Study window)");
+        store.append_turn(
+            folder.path(),
+            &Turn {
+                session: "abc".into(),
+                ms: 1,
+                learner: "Ayúdame".into(),
+                tutor: "Start from the first line.".into(),
+                signals: Some(pressed),
+                ..Turn::default()
+            },
+        );
+        let again = Store::at(home.path().to_path_buf());
+        let turns = again.turns(folder.path(), "abc");
+        assert_eq!(
+            serde_json::to_value(&turns[0].signals).unwrap(),
+            serde_json::json!({"help": true})
+        );
     }
 
     #[test]
@@ -995,7 +1091,10 @@ mod tests {
             ms,
             learner: "6".into(),
             tutor: tutor.into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             ..Turn::default()
         };
         store.append_turn(folder.path(), &turn(1, "**Your turn.** What is 3 + 3?"));
@@ -1019,7 +1118,10 @@ mod tests {
             ms,
             learner: learner.into(),
             tutor: tutor.into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             task: Some("Find $\\sigma$.".into()),
             mark_ids: Some(vec!["a".into()]),
             ..Turn::default()
@@ -1063,7 +1165,10 @@ mod tests {
             ms,
             learner: "an answer".into(),
             tutor: "…".into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             ..Turn::default()
         };
         for ms in [1, 2, 3] {
@@ -1211,6 +1316,31 @@ mod tests {
         assert_eq!(old.recent, vec![folder_key.clone()]);
         assert_eq!(old.folders[&folder_key].session_id.as_deref(), Some("abc"));
         assert_eq!(old.block_minutes, Some(50));
+    }
+
+    #[test]
+    fn a_conversation_is_over_after_the_quiet_or_once_its_sitting_ended_and_the_next_is_not() {
+        let hour = 3_600_000;
+        let mut note = SessionNote::default();
+        assert_eq!(note.conversation("a"), "a");
+        let over = |note: &SessionNote, last: Option<i64>, now| note.is_over("a", last, now, hour);
+        assert!(!over(&note, None, 90 * hour), "nothing was said yet");
+        assert!(!over(&note, Some(10 * hour), 11 * hour));
+        assert!(over(&note, Some(10 * hour), 11 * hour + 1));
+        note.over = Some("a".into());
+        assert!(over(&note, Some(10 * hour), 10 * hour + 1));
+        note.began("a", "a", 10 * hour + 2);
+        assert!(note.conversations.is_empty(), "the first one is the lesson");
+        note.began("a", "b", 9 * hour);
+        note.began("a", "b", 10 * hour + 3);
+        assert_eq!((note.conversation("a"), note.conversations.len()), ("b", 1));
+        assert!(
+            !over(&note, Some(9 * hour), 9 * hour + 4),
+            "the next one is not over, whatever the clock did since"
+        );
+        let kept: SessionNote =
+            serde_json::from_str(&serde_json::to_string(&note).unwrap()).unwrap();
+        assert_eq!(kept, note);
     }
 
     #[test]

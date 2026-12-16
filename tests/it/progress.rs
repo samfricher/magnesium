@@ -1,44 +1,7 @@
 use crate::support::lessons::{self, answered_before, stop, study, turn};
-use crate::support::{TestEnvironment, clock, run_hook_with_host_flag, v2};
-use rusqlite::Connection;
+use crate::support::{TestEnvironment, clock, old_store, v2};
 use serde_json::{Value, json};
 use std::fs;
-
-const THREAD: &str = "conv";
-
-fn prompt(e: &TestEnvironment, prompt_id: &str, text: &str) -> String {
-    let input = json!({"session_id":THREAD,"cwd":e.workspace,"hook_event_name":"UserPromptSubmit","prompt_id":prompt_id,"prompt":text});
-    let notice = v2::context(&run_hook_with_host_flag(
-        e,
-        &e.workspace,
-        "user-prompt-submit",
-        input,
-        "claude",
-    ));
-    notice
-        .split_once("current event ")
-        .unwrap()
-        .1
-        .split(['.', ' '])
-        .next()
-        .unwrap()
-        .to_owned()
-}
-
-fn answer(e: &TestEnvironment, id: &str, text: &str, attempt: Value) -> Value {
-    let event = prompt(e, id, text);
-    let value = v2::tool(
-        e,
-        "claude",
-        THREAD,
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":id,
-            "observations":[{"client_ref":"work","kind":"learner_work","description":"The learner's turn.",
-                "events":[{"event_id":event,"role":"learner_response"}],"attempt":attempt}]}),
-    );
-    assert_eq!(value["update_status"], "committed", "{value}");
-    value
-}
 
 fn progress(e: &TestEnvironment) -> Value {
     let output = e.command().args(["progress", "--json"]).output().unwrap();
@@ -257,12 +220,13 @@ fn a_check_due_today_is_counted_named_first_and_its_pass_says_what_it_answers() 
 fn an_answer_kept_the_older_way_is_counted_as_an_earlier_answer_and_earns_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    v2::start(&e, "claude", THREAD);
-    answer(
+    old_store::answer(
         &e,
         "a-1",
-        "µM per second",
-        json!({"label":"units of a rate","question":"What are the units of Vmax?","first_try":"right","help":"none","cold":true}),
+        "units of a rate",
+        "What are the units of Vmax?",
+        "right",
+        true,
     );
     let value = progress(&e);
     assert_eq!(value["earlier"], json!({"answers": 1}), "{value}");
@@ -287,33 +251,31 @@ fn an_answer_kept_the_older_way_is_counted_as_an_earlier_answer_and_earns_nothin
 fn progress_of_a_folder_an_earlier_version_set_up_asks_for_an_upgrade_and_changes_nothing() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
-    let store = e
+    let pointer = e
         .workspace
         .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite");
-    let id: String = Connection::open(&store)
-        .unwrap()
-        .query_row("SELECT workspace_id FROM workspace_meta", [], |r| r.get(0))
-        .unwrap();
-    fs::remove_file(&store).unwrap();
-    let old = Connection::open(&store).unwrap();
-    old.execute_batch(include_str!("../fixtures/learner_model/schema-2.sql"))
-        .unwrap();
-    old.execute(
-        "INSERT INTO workspace_meta(singleton,workspace_id,storage_family,schema_version,created_at_ms)
-           VALUES(1,?1,'learner-model/v2',2,1000)",
-        [&id],
+        .join("instructions/active.json");
+    fs::write(
+        &pointer,
+        format!(
+            "{{\"bundle_version\":2,\"bundle_hash\":\"{}\"}}",
+            "a".repeat(64)
+        ),
     )
     .unwrap();
-    drop(old);
-    let before = fs::read(&store).unwrap();
+    let record = e.workspace.join(".magnesium/record.sqlite");
+    let before = fs::read(&record).unwrap();
 
     let value = progress(&e);
     assert_eq!(value["active"], true, "{value}");
     assert_eq!(value["upgrade_needed"], true, "{value}");
     assert!(value.get("targets").is_none(), "{value}");
     assert!(value.get("days").is_none(), "{value}");
-    assert_eq!(fs::read(&store).unwrap(), before, "the record is as it was");
+    assert_eq!(
+        fs::read(&record).unwrap(),
+        before,
+        "the record is as it was"
+    );
 }
 
 #[test]
@@ -323,47 +285,4 @@ fn progress_outside_a_study_folder_says_so() {
     assert_eq!(value["active"], false, "{value}");
     let output = e.command().arg("progress").output().unwrap();
     assert!(!output.status.success(), "{output:?}");
-}
-
-#[test]
-fn a_new_conversation_on_a_topic_hears_the_answers_already_given_on_it() {
-    let e = TestEnvironment::from_fixture("basic").unwrap();
-    v2::init(&e);
-    v2::start(&e, "claude", THREAD);
-    answer(
-        &e,
-        "a-1",
-        "3/5",
-        json!({"label":"adding fractions with the same denominator","question":"1/5 + 2/5 of a pizza","first_try":"right","help":"none","cold":false}),
-    );
-    answer(
-        &e,
-        "a-2",
-        "µM per second",
-        json!({"label":"units of a rate","question":"What are the units of Vmax?","first_try":"right","help":"none","cold":true}),
-    );
-    answer(
-        &e,
-        "a-3",
-        "4",
-        json!({"label":"what to find with a mean","question":"Find the mean of 2, 4 and 6. What is it?","first_try":"right","help":"none","cold":true}),
-    );
-    let started = v2::tool(
-        &e,
-        "claude",
-        "another-conversation",
-        "learning_step",
-        json!({"schema":"learner-model/v2","action":"update","request_id":"again",
-            "session":{"operation":"start","client_ref":"s","goal":"What to find when adding fractions with different denominators"}}),
-    );
-    assert_eq!(started["update_status"], "committed", "{started}");
-    let earlier = started["earlier_answers"]
-        .as_array()
-        .expect("earlier answers");
-    assert_eq!(earlier.len(), 1, "{started}");
-    assert_eq!(
-        earlier[0]["label"],
-        "adding fractions with the same denominator"
-    );
-    assert_eq!(earlier[0]["mark"], "right");
 }

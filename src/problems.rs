@@ -117,7 +117,7 @@ mod tests {
     }
 
     fn study_folder() -> (Folder, Workspace) {
-        let root = std::env::temp_dir().join(crate::learner::store::new_id("problems").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("problems").unwrap());
         std::fs::create_dir_all(root.join(".magnesium")).unwrap();
         let workspace = Workspace::discover(&root).unwrap().unwrap();
         (Folder(root), workspace)
@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn a_problems_file_or_folder_that_is_a_link_is_never_written_through() {
         let (_folder, workspace) = study_folder();
-        let outside = std::env::temp_dir().join(crate::learner::store::new_id("outside").unwrap());
+        let outside = std::env::temp_dir().join(crate::ids::new_id("outside").unwrap());
         let _outside = Folder(outside.clone());
         std::fs::create_dir_all(&outside).unwrap();
         let target = outside.join("elsewhere.jsonl");

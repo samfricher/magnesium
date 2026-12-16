@@ -3,6 +3,7 @@ import { marked } from "marked";
 import temml from "temml";
 
 import { casesOf, closeMath, formatBlocks, stepsOf, type FormatBlock } from "./formats";
+import { closeScripts } from "./spacing";
 import { sourceRef } from "./sources";
 
 type Math = { tex: string; display: boolean };
@@ -198,6 +199,27 @@ function inPieces(drawn: string): string {
   return Array.from(math.children, (piece) => `<math>${piece.outerHTML}</math>`).join("");
 }
 
+const TEX_AT_MOST = 20_000;
+const REACH_EM = 50;
+const EM_PER: Record<string, number> = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54, q: 0.15 / 2.54 };
+const LENGTH = /(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+(?:e[+-]?\d+)?)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm|q)(?![a-z])/gi;
+
+const withinReach = (drawn: string): string =>
+  drawn.replace(/<[^>]+>/g, (tag) =>
+    tag.replace(/="([^"]*)"/g, (_whole, value: string) => {
+      const kept = value.replace(LENGTH, (length, size: string, unit: string) => {
+        const most = REACH_EM / EM_PER[unit.toLowerCase()];
+        return Number(size) > most ? `${Number(most.toFixed(4))}${unit}` : length;
+      });
+      return `="${kept}"`;
+    }),
+  );
+
+export function drawFormula(tex: string, display: boolean): string {
+  if (tex.length > TEX_AT_MOST) throw new Error("too long");
+  return withinReach(closeScripts(temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false })));
+}
+
 function renderMath({ tex: source, display }: Math): string {
   const tex = uprightWords(source);
   const key = (display ? "D" : "I") + tex;
@@ -205,8 +227,8 @@ function renderMath({ tex: source, display }: Math): string {
   if (html === undefined) {
     let formula: string;
     try {
-      const drawn = temml.renderToString(tex, { displayMode: display, wrap: display ? "none" : "tex", throwOnError: true, trust: false });
-      formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn)}</span>`;
+      const drawn = drawFormula(tex, display);
+      formula = `<span class="formula" data-tex="${escape(tex)}">${display ? drawn : inPieces(drawn.replace(/^<math><mrow><mo>/, '<math><mrow><mo lspace="0em">'))}</span>`;
     } catch {
       formula = `<span class="formula">${escape(source)}</span>`;
     }
@@ -291,6 +313,7 @@ function formatHtml(block: FormatBlock): string {
       .join("");
     return `<div class="fmt fmt-compare" data-format="compare">${intro ? renderPart(intro) : ""}<div class="fmt-cases">${sides}</div></div>`;
   }
+  if (block.kind === "visual") return `<div class="visual" data-${block.closed ? "source" : "partial"}="${escape(block.body)}"></div>`;
   return `<div class="fmt fmt-predict" data-format="predict"><p class="fmt-head">Predict first</p>${renderPart(block.body)}</div>`;
 }
 

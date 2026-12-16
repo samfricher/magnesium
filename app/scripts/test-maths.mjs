@@ -1,9 +1,57 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(name, context, next) {
+    try {
+      return next(name, context);
+    } catch (error) {
+      if (name.startsWith(".") && !name.endsWith(".ts")) return next(`${name}.ts`, context);
+      throw error;
+    }
+  },
+});
+const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor, texSpans } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
+const { closeScripts } = await import("../src/spacing.ts");
+const { drawFormula } = await import("../src/render.ts");
+
+const { default: temml } = await import("temml");
+const draw = (tex, displayMode = false) => temml.renderToString(tex, { displayMode, wrap: displayMode ? "none" : "tex", throwOnError: true, trust: false });
+const unspaced = (drawn) => drawn.replace(/ class="spaced-(?:rel|bin)"/g, "").replace(/spaced-(?:rel|bin) /g, "").replace(/ [lr]space="[^"]*"/g, "");
+for (const [tex, sign, spaced] of [["A \\le_p B", "≤", "rel"], ["A \\le_{x^{y_1}} B", "≤", "rel"], ["a <_2 b", "&lt;", "rel"], ["M \\otimes_R N", "⊗", "bin"], ["a +_{\\to_n} b", "+", "bin"], ["N \\trianglelefteq_c G", "⊴", "rel"], ["a \\mathrel{R}_p b", "R", "rel"], ["a \\mid_p b", "|", "bin"]]) {
+  const drawn = closeScripts(draw(tex));
+  assert.match(drawn, new RegExp(`<msub class="spaced-${spaced}"><mo[^>]* lspace="0em" rspace="0em">${sign.replace(/[+|]/g, "\\$&")}</mo>`), tex);
+}
+for (const tex of ["\\sum_i x_i", "\\lim_{n} a_n", "\\max_x f", "(a)_2", "x_1^2", "\\|x\\|_2"]) assert.equal(closeScripts(draw(tex)), draw(tex), tex);
+let spacings = 0;
+for (const sign of ["\\le", "<", "=", "\\to", "\\vdash", "\\mid", "\\subseteq", "+", "\\times", "\\otimes", "\\nleq", "\\mathrel{R}", "\\sum", "\\lim", "\\overset{p}{\\to}", "|"])
+  for (const script of ["_p", "^*", "_{m}^{p}", "'", "_{x^{y_1}}", "_{\\le_p}", "_{\\frac{1}{2}}"])
+    for (const around of [(o) => o, (o) => `A ${o} B`, (o) => `${o} B`, (o) => `A ${o}`, (o) => `R_{${o}}`, (o) => `A_{${o}}^2`, (o) => `\\frac{${o}}{2}`, (o) => `\\sqrt[${o}]{${o}}`, (o) => `\\hat{${o}}`, (o) => `\\overset{${o}}{x}`, (o) => `\\begin{pmatrix} ${o} & a ${o} b \\end{pmatrix}`, (o) => `\\begin{aligned} A &${o} B \\\\ &${o} C \\end{aligned}`, (o) => `A \\mathrel{${o}} B`])
+      for (const displayMode of [false, true]) {
+        const drawn = draw(around(`${sign}${script}`), displayMode);
+        const closed = closeScripts(drawn);
+        assert.equal(unspaced(closed), unspaced(drawn), around(`${sign}${script}`));
+        assert.equal(drawFormula(around(`${sign}${script}`), displayMode), closed, around(`${sign}${script}`));
+        if (closed !== drawn) spacings += 1;
+      }
+assert.ok(spacings > 2000, `${spacings} formulas were spaced`);
+
+const EM = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54 };
+const lengths = (drawn) => [...drawn.matchAll(/<[^>]+>/g)].flatMap(([tag]) => [...tag.matchAll(/="([^"]*)"/g)]).flatMap(([, value]) => [...value.matchAll(/([+-]?)(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm)(?![a-z])/g)].map(([, , size, unit]) => Number(size) * EM[unit]));
+for (const tex of ["\\rule{1cm}{17000cm}", "\\rule{1in}{43000in}", "\\rule{1mm}{1699mm}", "\\rule[-9000em]{1em}{1em}", "\\raisebox{-9000em}{x}", "\\raisebox{20cm}{x}", "\\hspace{17000cm}", "\\kern-9000em x", "\\lower 900cm x", "\\raise 900cm x", "a \\above 900cm b", "\\genfrac{(}{)}{900cm}{0}{a}{b}", "\\rule{1cm}{1000000000000000000000000cm}", "\\def\\arraystretch{900}\\begin{matrix} a \\\\ b \\end{matrix}", "\\mkern9000mu x", "\\rule{9000pt}{1pc}"])
+  for (const display of [false, true]) {
+    const most = Math.max(...lengths(drawFormula(tex, display)));
+    assert.ok(most <= 50.0001, `${tex} draws a length of ${most} em`);
+  }
+for (const [tex, kept] of [["\\rule{1px}{451px}", 'height="451px"'], ["\\rule{1px}{-451px}", 'height="-451px"'], ["\\rule{2em}{3pt}", 'width="2em" height="2.9888pt"'], ["\\rule{20cm}{1mm}", 'width="20cm"'], ["\\text{900cm}", "<mtext>900cm</mtext>"]]) assert.ok(drawFormula(tex, false).includes(kept), `${tex}: ${drawFormula(tex, false)}`);
+const row = Array.from({ length: 16 }, (_, n) => `a_{${n}}`).join(" & ");
+for (const tex of [`\\begin{pmatrix} ${Array(16).fill(row).join(" \\\\ ")} \\end{pmatrix}`, `\\begin{aligned} ${Array.from({ length: 40 }, (_, n) => `f_{${n}}(x) &= \\int_0^x g(t)\\,dt + ${n} \\\\`).join(" ")} \\end{aligned}`, "\\def\\arraystretch{3}\\begin{array}{c|c|c} 1 & 2 & 3 \\\\ \\hline 4 & 5 & 6 \\end{array}", "\\mathrm{CH_3COOH} \\xrightarrow[\\text{a long condition written under the arrow}]{\\mathrm{H_2SO_4},\\ \\Delta} \\mathrm{CH_3COOC_2H_5}", "V_{out} = V_{in}\\,\\frac{R_2}{R_1 + R_2} \\qquad\\qquad\\qquad I = \\frac{V}{R}", "\\hspace{10cm} x \\rule{20cm}{0.4pt} \\rule[-2cm]{1pt}{6cm} \\raisebox{3cm}{x} \\kern-2em y"])
+  for (const display of [false, true]) assert.equal(drawFormula(tex, display), closeScripts(draw(tex, display)), tex.slice(0, 60));
+for (const tex of ["\\frac{a}{b} \\le_p \\sum_i x_i", "\\begin{aligned} A &= B \\\\ &\\le C \\end{aligned}", "\\Big( x \\Big)", "x\\;y\\!z\\quad w", "\\boxed{x}", "\\colorbox{red}{x}", "\\begin{array}{c} a \\\\ b \\end{array}"]) assert.equal(drawFormula(tex, true), closeScripts(draw(tex, true)), tex);
 
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 assert.equal(answers.length, 8);
@@ -107,10 +155,21 @@ assert.equal(keys.betahat, "\\hat{\\beta}");
 assert.equal(keys.inf, "\\infty");
 assert.equal(keys.pi, "\\pi");
 
-const line = { text: "$\\frac{1}{2}$", files: [], quote: null, confidence: null, source: null, ask: null, expr: "1/2", place: "lesson", taskOpen: true, talk: false };
+assert.deepEqual(
+  texSpans("The half is $\\frac{1}{2}$, so\n\n$$\\begin{aligned}\na &= b\\\\\nc &= d\n\\end{aligned}$$ and \\$5").map(({ tex, display }) => [tex, display]),
+  [["\\frac{1}{2}", false], ["\\begin{aligned}\na &= b\\\\\nc &= d\n\\end{aligned}", true]],
+  "formulas in TeX are found inline and across lines",
+);
+assert.deepEqual(texSpans("a ticket is $5 and $6, or $ 7 $"), [], "money is not a formula");
+assert.equal(sentMaths("$\\frac{1}{2}$").expr, sentMaths("1/2").expr, "a pasted formula alone is checked as the typed one is");
+assert.deepEqual(sentMaths("$$\nx = 2\n$$"), { text: "$$\nx = 2\n$$", expr: sentMaths("x = 2").expr }, "maths inside a pasted formula is left as it is");
+assert.equal(sentMaths("$t^*$ is 2.1 so x = 1/2").text.startsWith("$t^*$ is 2.1 so "), true);
+
+const line = { text: "$\\frac{1}{2}$", files: [], quote: null, confidence: null, source: null, expr: "1/2", role: "answer", taskOpen: true };
 assert.equal(sentWords(line).signals?.expr, "1/2");
-assert.equal(sentWords({ ...line, talk: true }).signals?.expr, undefined);
-assert.equal(sentWords({ ...line, taskOpen: false }).signals?.expr, undefined);
+assert.equal(sentWords({ ...line, role: "line" }).signals?.expr, "1/2");
+assert.equal(sentWords({ ...line, role: "chat" }).signals?.expr, undefined);
+assert.equal(sentWords({ ...line, role: "line", taskOpen: false }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, files: ["a.png"] }).signals?.expr, undefined);
 assert.equal(sentWords({ ...line, expr: null }).signals?.expr, undefined);
 

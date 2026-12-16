@@ -261,7 +261,7 @@ def build(args, adapter, fixture: Fixture, judge: Judge | None, place, suffix: s
     before = plans_in(place.folder)
     before_any = plans_in(place.folder, "*/*.md")
     log = place.root / "stream.jsonl"
-    conversation = adapter.live(place, args.model, args.effort, log, args.planning)
+    conversation = adapter.live(place, args.model, args.effort, log)
     usage: dict = {}
     turns = []
     started = time.monotonic()
@@ -280,8 +280,7 @@ def build(args, adapter, fixture: Fixture, judge: Judge | None, place, suffix: s
                 reply.cost_usd += waited.cost_usd
                 reply.seconds += waited.seconds
                 reply.error = reply.error or waited.error
-            said = "\n".join(t for t in (adapter.tutor_text(x["name"], x["input"]) for x in reply.tools) if t) or reply.text
-            turns.append({"learner": message, "tutor": said, "tools": [x["name"] for x in reply.tools], "seconds": round(reply.seconds, 1),
+            turns.append({"learner": message, "tutor": reply.text, "tools": [x["name"] for x in reply.tools], "seconds": round(reply.seconds, 1),
                           "usage": reply.usage, "cost_usd": reply.cost_usd, "error": reply.error})
             now = plans_in(place.folder)
             built = [k for k, v in now.items() if before.get(k) != v]
@@ -346,14 +345,14 @@ def run(args, adapter) -> tuple[dict, str]:
 
 def measured(args, adapter, fixture: Fixture, lists: dict, judge: Judge | None) -> tuple[dict, str]:
     lines = []
-    result = {"check": "plan-build", "fixture": fixture.name, "adapter": adapter.name, "mode": args.mode, "planning": args.planning}
+    result = {"check": "plan-build", "fixture": fixture.name, "adapter": adapter.name, "mode": args.mode}
     if args.mode == "live":
         builds = live(args, adapter, fixture, judge)
         result["live"] = builds[0] if len(builds) == 1 else builds
         signed = next((b for b in builds if b.get("signed_out")), None)
         if signed:
             return result, f"Check 5, plan build, live: Claude Code reported it is signed out, so the check stopped.\n{signed['signed_out']}"
-        lines.append(f"Check 5, plan build, live on {fixture.name}: Magnesium alone, planning {'as a run of its own' if args.planning == 'own-run' else 'inside the lesson'}, model {args.model} at {args.effort}, "
+        lines.append(f"Check 5, plan build, live on {fixture.name}: Magnesium alone, model {args.model} at {args.effort}, "
                      f"{len(builds)} build{'s' if len(builds) > 1 else ''}.")
         lines.append(f"Request: {builds[0]['request']}")
         if builds[0].get("removed_before_build"):

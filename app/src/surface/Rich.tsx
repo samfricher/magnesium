@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import "temml/dist/Temml-Local.css";
 
 import { drawBlocks } from "../blocks";
@@ -9,6 +10,11 @@ import { drawTaskRule } from "../taskRule";
 import { docTitle } from "../docs";
 import { whenShown } from "../shown";
 import { sourceRef, type SourceRef } from "../sources";
+import { titleIn } from "../visual/title";
+
+const Visual = lazy(() => import("../visual/Visual"));
+
+const OWN = ":not(.visual *)";
 
 let diagrams = 0;
 
@@ -62,7 +68,7 @@ function reuseDiagrams(root: HTMLElement): HTMLElement[] {
   stopAwaiting(root, false);
   const stops = awaited.get(root) ?? new Map<HTMLElement, () => void>();
   awaited.set(root, stops);
-  for (const block of Array.from(root.querySelectorAll<HTMLElement>("pre > code.language-mermaid"))) {
+  for (const block of Array.from(root.querySelectorAll<HTMLElement>(`pre > code.language-mermaid${OWN}`))) {
     const pre = block.parentElement;
     const source = block.textContent ?? "";
     const svg = drawn.get(keyOf(source));
@@ -167,7 +173,7 @@ async function drawDiagrams(root: HTMLElement, blocks: HTMLElement[]) {
 }
 
 async function loadImages(root: HTMLElement, final: boolean) {
-  const images = Array.from(root.querySelectorAll<HTMLImageElement>("img[data-src]"));
+  const images = Array.from(root.querySelectorAll<HTMLImageElement>(`img[data-src]${OWN}`));
   if (images.length === 0) return;
   const api = await core();
   for (const image of images) {
@@ -208,7 +214,7 @@ async function loadImages(root: HTMLElement, final: boolean) {
 const FILE = /^(?:\.{0,2}\/)?[\w .()+#,'-]+(?:\/[\w .()+#,'-]+)*\.(?:pdf|png|jpe?g|gif|webp|md|tex|txt|csv|html)$/i;
 
 function markPaths(root: HTMLElement, titled: boolean, linksOpen: boolean, opensNow?: (path: string) => boolean) {
-  root.querySelectorAll<HTMLElement>("code").forEach((code) => {
+  root.querySelectorAll<HTMLElement>(`code${OWN}`).forEach((code) => {
     if (code.parentElement?.tagName === "PRE") return;
     if (code.dataset.path) {
       if (code.classList.contains("titled")) {
@@ -230,7 +236,7 @@ function markPaths(root: HTMLElement, titled: boolean, linksOpen: boolean, opens
       code.title = docTitle(text);
     }
   });
-  root.querySelectorAll<HTMLElement>("a.source, .source-shut").forEach((link) => {
+  root.querySelectorAll<HTMLElement>(`:is(a.source, .source-shut)${OWN}`).forEach((link) => {
     const href = link.getAttribute("href") ?? link.dataset.href ?? "";
     const path = sourceRef(href)?.path;
     const words = (link.textContent ?? "").trim();
@@ -249,6 +255,7 @@ type Props = {
   stopped?: boolean;
   task?: string;
   caret?: boolean;
+  place: string | undefined;
 };
 
 function withCaret(html: string): string {
@@ -262,7 +269,27 @@ function withCaret(html: string): string {
   return holder.innerHTML;
 }
 
-export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
+type Spot = { holder: HTMLElement; source: string; nth: number };
+
+function visualSpots(root: HTMLElement): Spot[] {
+  const seen = new Map<string, number>();
+  return Array.from(root.querySelectorAll<HTMLElement>(`.visual[data-source]${OWN}`), (holder) => {
+    const source = holder.dataset.source ?? "";
+    const nth = seen.get(source) ?? 0;
+    seen.set(source, nth + 1);
+    return { holder, source, nth };
+  });
+}
+
+function sayPartial(root: HTMLElement, cut: boolean) {
+  root.querySelectorAll<HTMLElement>(`.visual[data-partial]${OWN}`).forEach((holder) => {
+    const title = titleIn(holder.dataset.partial ?? "");
+    holder.classList.toggle("cut", cut);
+    holder.textContent = cut ? "The picture here was cut off." : `Drawing${title ? ` ${title}` : ""}…`;
+  });
+}
+
+export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
   const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
   const whole = useMemo(() => renderMarkdown(held.text, final && !stopped), [held.text, final, stopped]);
   const html = useMemo(() => {
@@ -287,6 +314,15 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     drawBlocks(root, html, justEnded && html.includes("<img"));
   }, [html, final]);
 
+  const [spots, setSpots] = useState<Spot[]>([]);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const next = html.includes('<div class="visual" data-') ? visualSpots(root) : [];
+    setSpots((was) => (was.length === next.length && was.every((spot, n) => spot.holder === next[n].holder && spot.nth === next[n].nth) ? was : next));
+    if (html.includes("data-partial=")) sayPartial(root, final);
+  }, [html, final]);
+
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
@@ -308,7 +344,10 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     markPaths(root, Boolean(onSource), linksOpen, opensNow);
   }, [html, final, onSource, linksOpen, opensNow]);
 
+  const onBeside = useMemo(() => onSource && ((path: string) => onSource({ path, page: null, find: null })), [onSource]);
+
   const onClick = async (event: React.MouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest(".visual")) return;
     const path = (event.target as HTMLElement).closest("code.path");
     const link = (event.target as HTMLElement).closest("a");
     if (path || link) event.preventDefault();
@@ -325,7 +364,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     }
     if (!link) {
       const blank = (event.target as HTMLElement).closest(".fmt-blank");
-      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLElement>('[data-drive="composer"]')?.focus();
+      if (blank && window.getSelection()?.isCollapsed !== false) blank.closest(".session")?.querySelector<HTMLElement>('.answer-card:not([hidden]) [data-drive="answer"], .foot > .line [data-drive="composer"]')?.focus();
       return;
     }
     const href = link.getAttribute("href") ?? "";
@@ -350,6 +389,15 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     <>
       <div className="prose" ref={ref} onClick={onClick} />
       {held.wait && !final && <div className="math-wait" aria-hidden="true" />}
+      {spots.map((spot, n) =>
+        createPortal(
+          <Suspense fallback={null}>
+            <Visual source={spot.source} place={`${place}#${spot.nth}`} onBeside={onBeside} />
+          </Suspense>,
+          spot.holder,
+          `${n}`,
+        ),
+      )}
     </>
   );
 });

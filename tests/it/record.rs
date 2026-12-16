@@ -47,7 +47,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
     let notice = prompt(&e, "p1", "/magnesium:learn the first drill");
     assert!(notice.contains("call turn once"), "{notice}");
     assert!(!notice.contains("native_capture.ticket"), "{notice}");
-    assert_eq!(v2::count(&e, "learning_events"), 1);
+    assert_eq!(v2::count(&e, "messages"), 1);
     let first = turn(
         &e,
         json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "task.d1", "items": ["task.d1"], "posed": "as_source"}}}),
@@ -90,10 +90,10 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
             |r| r.get(0),
         )
         .unwrap();
-    let words: String = Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+    let words: String = Connection::open(e.workspace.join(".magnesium/record.sqlite"))
         .unwrap()
         .query_row(
-            "SELECT text FROM learning_events WHERE event_id = ?1",
+            "SELECT text FROM messages WHERE event_id = ?1",
             [event],
             |r| r.get(0),
         )
@@ -133,26 +133,12 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         "no second marking is taken any more: {said}"
     );
 
-    let refused = v2::tool_output(
-        &e,
-        "claude",
-        THREAD,
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "update", "request_id": "old-way",
-               "observations": [{"client_ref": "o", "kind": "learner_work", "description": "Right.", "events": []}]}),
-    );
-    assert!(
-        String::from_utf8_lossy(&refused.stdout).contains("records with turn")
-            || String::from_utf8_lossy(&refused.stderr).contains("records with turn"),
-        "{refused:?}"
-    );
-
     let counted = v2::tool(
         &e,
         "claude",
         THREAD,
         "record",
-        json!({"action": "query", "sql": "SELECT count(*) FROM record.turns"}),
+        json!({"action": "query", "sql": "SELECT count(*) FROM turns"}),
     );
     assert_eq!(counted["rows"][0][0], 2, "{counted}");
     let written = v2::tool_output(
@@ -160,7 +146,7 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
         "claude",
         THREAD,
         "record",
-        json!({"action": "query", "sql": "DELETE FROM learning_events"}),
+        json!({"action": "query", "sql": "DELETE FROM messages"}),
     );
     let said = String::from_utf8_lossy(&written.stdout).to_string()
         + &String::from_utf8_lossy(&written.stderr);
@@ -179,9 +165,9 @@ fn a_typed_study_command_opens_the_lesson_and_each_turn_is_recorded_once_with_th
 }
 
 fn learner_words(e: &TestEnvironment) -> Vec<String> {
-    let state = Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap();
+    let state = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
     let mut rows = state
-        .prepare("SELECT text FROM learning_events WHERE speaker = 'learner' ORDER BY event_no")
+        .prepare("SELECT text FROM messages WHERE speaker = 'learner' ORDER BY message_no")
         .unwrap();
     rows.query_map([], |r| r.get(0))
         .unwrap()
@@ -241,10 +227,10 @@ fn a_background_agents_hand_back_is_not_taken_as_the_learners_message() {
             .collect::<Result<_, _>>()
             .unwrap()
     };
-    let state = Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap();
+    let state = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
     let last: String = state
         .query_row(
-            "SELECT text FROM learning_events WHERE event_id = ?1",
+            "SELECT text FROM messages WHERE event_id = ?1",
             [bound.last().unwrap()],
             |r| r.get(0),
         )
@@ -499,10 +485,10 @@ fn marks_decided_after_the_first_turn_call_join_that_message_until_the_reply_is_
         ]
     );
     drop(db);
-    let state = Connection::open(e.workspace.join(".magnesium/state.sqlite")).unwrap();
+    let state = Connection::open(e.workspace.join(".magnesium/record.sqlite")).unwrap();
     let said: i64 = state
         .query_row(
-            "SELECT count(*) FROM learning_events WHERE speaker = 'learner'",
+            "SELECT count(*) FROM messages WHERE speaker = 'learner'",
             [],
             |r| r.get(0),
         )
@@ -516,9 +502,8 @@ fn ordinary_text_in_a_session_never_turned_on_is_not_recorded() {
     v2::init(&e);
     let output = prompt_in(&e, "other", "p1", "private coding text");
     assert!(output.stdout.is_empty(), "{output:?}");
-    assert_eq!(v2::count(&e, "learning_events"), 0);
-    assert_eq!(v2::count(&e, "host_bindings"), 0);
-    assert!(!e.workspace.join(".magnesium/record.sqlite").exists());
+    assert_eq!(v2::count(&e, "messages"), 0);
+    assert_eq!(v2::count(&e, "threads"), 0);
 }
 
 #[test]
@@ -581,18 +566,6 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     assert!(
         !opened.to_string().contains("Ask-again list:"),
         "one list, not two: {opened}"
-    );
-    let refused = v2::tool_output(
-        &e,
-        "claude",
-        THREAD,
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "just_checks"}),
-    );
-    assert!(
-        String::from_utf8_lossy(&refused.stdout).contains("records with turn")
-            || String::from_utf8_lossy(&refused.stderr).contains("records with turn"),
-        "{refused:?}"
     );
     stop(&e, "p1", "Quick check 1: what is b in 3x² − 5x + 1 = 0?");
 
@@ -713,24 +686,6 @@ fn a_lesson_in_the_window_records_with_turn_and_the_window_reads_its_open_task_f
     let lesson: Value = serde_json::from_slice(&read.stdout).unwrap();
     assert_eq!(lesson["lesson"]["open_task"]["text"], reply, "{lesson}");
     assert_eq!(lesson["lesson"]["open_task"]["kind"], "task", "{lesson}");
-
-    let refused = v2::tool_output_with(
-        &e,
-        "claude",
-        THREAD,
-        "learning_step",
-        json!({"schema": "learner-model/v2", "action": "end_sitting"}),
-        &window,
-    );
-    let said = format!(
-        "{}{}",
-        String::from_utf8_lossy(&refused.stdout),
-        String::from_utf8_lossy(&refused.stderr)
-    );
-    assert!(
-        said.contains("records with turn"),
-        "a window lesson on turn has no second way to record: {said}"
-    );
 }
 
 #[test]
@@ -1038,7 +993,8 @@ fn a_record_made_before_answers_named_their_question_takes_them_and_stays_append
                VALUES('old', 'earlier', 1, '2026-11-30', 'answer', '{}');
              INSERT INTO answers(answer_id, turn_no, kind, posed, help, at_ms, day)
                VALUES('a-old', last_insert_rowid(), 'practice', 'as_source', 'none', 1, '2026-11-30');
-             ALTER TABLE answers DROP COLUMN ref;",
+             ALTER TABLE answers DROP COLUMN ref;
+             UPDATE meta SET value = '8' WHERE key = 'version';",
         )
         .unwrap();
         assert!(conn.prepare("SELECT ref FROM answers").is_err());
@@ -1208,10 +1164,10 @@ fn what_the_window_chose_is_recorded_and_lines_the_learner_pasted_stay_their_wor
         "what the learner chose in the window is recorded, not the lines they pasted"
     );
     let words = |e: &TestEnvironment| -> (String, String) {
-        Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+        Connection::open(e.workspace.join(".magnesium/record.sqlite"))
             .unwrap()
             .query_row(
-                "SELECT text, metadata_json FROM learning_events WHERE speaker = 'learner' ORDER BY event_no DESC LIMIT 1",
+                "SELECT text, metadata FROM messages WHERE speaker = 'learner' ORDER BY message_no DESC LIMIT 1",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -1285,10 +1241,10 @@ fn a_message_the_window_sent_with_nothing_chosen_has_no_choice_read_out_of_its_w
             .unwrap()
     };
     let words = |e: &TestEnvironment| -> String {
-        Connection::open(e.workspace.join(".magnesium/state.sqlite"))
+        Connection::open(e.workspace.join(".magnesium/record.sqlite"))
             .unwrap()
             .query_row(
-                "SELECT text FROM learning_events WHERE speaker = 'learner' ORDER BY event_no DESC LIMIT 1",
+                "SELECT text FROM messages WHERE speaker = 'learner' ORDER BY message_no DESC LIMIT 1",
                 [],
                 |r| r.get(0),
             )
@@ -1340,35 +1296,8 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
                "items": [{"kind": "task", "title": "drill one", "ref": "d1"}, {"kind": "task", "title": "drill two", "ref": "d2"}]}),
     );
 
-    v2::start(&e, "claude", "old");
     for (id, label) in [("o1", "Drill one"), ("o2", "an idea the map never named")] {
-        let input = json!({"session_id": "old", "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt_id": id, "prompt": "x = 2"});
-        let notice = v2::context(&crate::support::run_hook_with_host_flag(
-            &e,
-            &e.workspace,
-            "user-prompt-submit",
-            input,
-            "claude",
-        ));
-        let event = notice
-            .split_once("current event ")
-            .unwrap()
-            .1
-            .split(['.', ' '])
-            .next()
-            .unwrap()
-            .to_owned();
-        let stepped = v2::tool(
-            &e,
-            "claude",
-            "old",
-            "learning_step",
-            json!({"schema": "learner-model/v2", "action": "update", "request_id": id,
-                   "observations": [{"client_ref": "work", "kind": "learner_work", "description": "Answered.",
-                                     "events": [{"event_id": event, "role": "learner_response"}],
-                                     "attempt": {"label": label, "question": "Solve x + 1 = 3", "first_try": "wrong", "help": "none", "cold": false}}]}),
-        );
-        assert_eq!(stepped["update_status"], "committed", "{stepped}");
+        crate::support::old_store::answer(&e, id, label, "Solve x + 1 = 3", "wrong", false);
     }
 
     prompt(&e, "p1", "/magnesium:learn the first drill");
@@ -1384,11 +1313,8 @@ fn the_record_lists_each_marked_item_with_its_pass_day_and_the_old_stores_answer
     );
     stop(&e, "p2", "Right.");
     assert!(!answered.to_string().contains("older record"), "{answered}");
-    let old: i64 = Connection::open(e.workspace.join(".magnesium/state.sqlite"))
-        .unwrap()
-        .query_row("SELECT count(*) FROM attempts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(old, 2, "a turn writes its answers to the record alone");
+    assert_eq!(v2::count(&e, "earlier_answers"), 2);
+    assert_eq!(v2::count(&e, "answers"), 1);
 
     let rows = attempts_listed(&e);
     let earlier: Vec<(String, Value)> = rows
@@ -1485,7 +1411,7 @@ fn a_record_from_before_marking_changed_is_brought_up_to_date_by_the_first_comma
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "10");
     assert_eq!(kept, 2, "the rows stay as they were written");
     assert_eq!(seconds, 1);
     prompt(
@@ -2237,7 +2163,7 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
     {
         let conn = record(&e);
         for (n, item) in due_items.iter().enumerate() {
-            let at = earlier + n as i64 * 60_000;
+            let at = earlier + n as i64;
             conn.execute(
                 "INSERT INTO turns(turn_id, thread, at_ms, day, message, record_json) VALUES(?1, 'earlier', ?2, ?3, 'answer', '{}')",
                 rusqlite::params![format!("earlier-{n}"), at, day],

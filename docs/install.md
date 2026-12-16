@@ -79,7 +79,7 @@ magnesium init
 
 `magnesium init` writes these things:
 
-- `.magnesium/` in the study folder. It holds the learning history (`state.sqlite`), the teaching instructions, the source search cache and `config.toml`.
+- `.magnesium/` in the study folder. It holds the learning history (`record.sqlite`), the teaching instructions, the source search cache and `config.toml`.
 - A per-user plugin folder: `~/Library/Application Support/magnesium` on macOS, `$XDG_DATA_HOME/magnesium` or `~/.local/share/magnesium` on Linux, and `%LOCALAPPDATA%\magnesium` on Windows. It holds the Claude Code plugin copy.
 - One `extraKnownMarketplaces` entry in Claude Code's `~/.claude/settings.json` (or in `$CLAUDE_CONFIG_DIR/settings.json`). That entry names the plugin folder and enables nothing.
 - `.claude/settings.local.json` in the study folder. It turns the plugin on for this folder only. It also allows Magnesium's tools, reads of the plugin folder, the three Magnesium skills and `magnesium digest`.

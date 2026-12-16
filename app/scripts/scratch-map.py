@@ -171,6 +171,23 @@ if CARRY:
     DAYS_AGO[2] = [event for event in DAYS_AGO[2] if event[0] != "What 95% means"]
     DAYS_AGO[2] += [("What 95% means", "partly", "as_source", "none", "guess", "read 95% as the chance this interval holds the mean", "gap")]
 
+NOTICED = os.environ.get("SCRATCH_NOTICED") == "1"
+LESSON = [
+    (2, 40, "question", "What 95% means", "gap", "so there is a 95% chance the mean is inside this one?",
+     "I get 37.7 to 46.3. So there is a 95% chance the mean is inside this one?",
+     "nets and one fish: the fish stays put, 95 nets in 100 catch it",
+     "Not quite: the mean does not move, the interval does.\n\nThink of **throwing nets at one fish that stays put**. Each sample throws a new net "
+     "$\\bar{x} \\pm t^* \\cdot s/\\sqrt{n}$, and 95 nets in every 100 catch it. The net in your hand either has the fish or it does not.\n\n"
+     "**Your turn.** In one sentence: what is the 95% a percentage of?"),
+    (1, 30, "explain", "What 95% means", None, None,
+     "I still say it as a chance about my interval. Can you show me another way?",
+     "100 students, 100 samples: count how many of their intervals hold 50",
+     "Give 100 students their own sample from a population whose mean is 50. Each works out an interval. Line the 100 intervals up: about 95 cross 50, "
+     "and about 5 miss it.\n\nThat count is the 95%. It is a record of the **method**, so it was true before you drew your sample."),
+]
+LARGER = (1, 50, "Exercise 6.12", "What 95% means", "wrote \"95 of 100 samples give an interval that holds the mean\"",
+          "41 ± 2.131 × 2 gives 36.7 to 45.3. 95 of 100 samples give an interval that holds the mean, so I would not call it a chance about this one.")
+
 TEST = ("Quiz 2", 7, [("Standard error of a mean", "right", None, None),
                       ("The central limit theorem", "wrong", "used n instead of the square root of n", "gap"),
                       ("Margin of error", "partly", "right method, read t* from the wrong row", "slip")])
@@ -204,7 +221,7 @@ async def build_map(course: Path, runtime: Path) -> dict:
         while True:
             listed = await call(client, "course_map", {"action": "inventory", "path_prefix": "Study/materials"})
             text = json.dumps(listed)
-            if all(f'"{p}"' in text for p in paths) and "10 of 10" in text or time.time() > deadline:
+            if all(f'"{p}"' in text for p in paths) and re.search(r"\b(\d+) of \1\b", text) or time.time() > deadline:
                 break
             await asyncio.sleep(0.5)
         await call(client, "course_map", {"action": "add_files", "files": [{"path": p} for p in paths]})
@@ -224,7 +241,8 @@ async def build_map(course: Path, runtime: Path) -> dict:
             "facts": {"label": "Midterm 2", "at": at, "length_minutes": 75, "aids": "one page of notes, a calculator",
                       "hours": 1 if CRAM else 9, "hours_said": "about an hour" if CRAM else "about nine hours"},
             "items": [{"id": ids["Exercise 6.12"], "kind": "exercise"}, {"id": ids[CARRIER], "kind": "exercise"},
-                      {"kind": "task", "title": "Midterm 2023, timed", "ref": "midterm-2023"}],
+                      {"kind": "task", "title": "Midterm 2023, timed", "ref": "midterm-2023"}]
+                     + ([{"id": ids[title], "kind": "idea"} for title in dict.fromkeys([*USES, *(u for used in USES.values() for u in used)]) if not title.startswith("Exercise")] if NOTICED else []),
             "links": [{"item": ids[item], "uses": [ids[u] for u in uses]} for item, uses in USES.items()],
             "scope": [{"ref": "Study/materials/week5-sampling.md", "state": "in"},
                       {"ref": "Study/materials/week6-intervals.md", "state": "in"},
@@ -248,10 +266,7 @@ def local_ms(days_ago: int, minute: int) -> int:
 
 
 def fill_past(course: Path, ids: dict):
-    text = (APP.parent / "src" / "record" / "store.rs").read_text()
-    schema = re.search(r'const SCHEMA: &str = r#"(.*?)"#;', text, re.S).group(1)
     db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
-    db.executescript(schema)
     serial = [0]
 
     def turn(thread, at, message):
@@ -307,8 +322,56 @@ def fill_past(course: Path, ids: dict):
     db.close()
 
 
+def fill_noticed(course: Path, ids: dict):
+    db = sqlite3.connect(course / ".magnesium" / "record.sqlite")
+
+    def said(ago, minute, speaker, text):
+        at = local_ms(ago, minute)
+        event = f"e-noticed-{ago}-{minute}-{speaker}"
+        db.execute(
+            "INSERT INTO messages(event_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text, metadata,"
+            " occurred_ms, captured_ms) VALUES(?,'claude','claude:noticed',?,?,'message','host_observed',?,'{}',?,?)",
+            (event, event, speaker, text, at, at))
+        return event, at
+
+    def turn(event, reply, at, message):
+        day = datetime.fromtimestamp(at / 1000).date().isoformat()
+        db.execute("INSERT INTO turns(turn_id, thread, target, learner_event, reply_event, at_ms, day, message, learner_reported, record_json)"
+                   " VALUES(?,'claude:noticed',?,?,?,?,?,?,0,'{}')", (f"noticed-{event}", TARGET, event, reply, at, day, message))
+        return db.execute("SELECT last_insert_rowid()").fetchone()[0], day
+
+    for ago, minute, message, title, saw, words, asked, form, reply in LESSON:
+        event, at = said(ago, minute, "learner", asked)
+        answered, _ = said(ago, minute + 1, "tutor", reply)
+        no, _ = turn(event, answered, at, message)
+        if saw:
+            db.execute("INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES(?,?,?,?,?)", (no, ids[title], saw, words, at))
+        db.execute("INSERT INTO touches(turn_no, item, how) VALUES(?,?,'explained')", (no, ids[title]))
+        db.execute("INSERT INTO explained_as(turn_no, item, form) VALUES(?,?,?)", (no, ids[title], form))
+    ago, minute, whole, step, words, text = LARGER
+    event, at = said(ago, minute, "learner", text)
+    no, day = turn(event, None, at, "answer")
+    db.execute("INSERT INTO answers(answer_id, turn_no, kind, posed, help, confidence, source, at_ms, day) VALUES('a-noticed',?,'practice','as_source','none','sure','closed',?,?)",
+               (no, at, day))
+    answer_no = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    db.execute("INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES(?,?,'right','pass','unaided, last shown on an earlier day')", (answer_no, ids[whole]))
+    db.execute("INSERT INTO observations(turn_no, answer_no, item, kind, text, at_ms) VALUES(?,?,?,'used',?,?)", (no, answer_no, ids[step], words, at))
+    event, at = said(3, 35, "learner", "is the t table the one with the degrees of freedom down the side?")
+    no, _ = turn(event, None, at, "question")
+    db.execute("INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES(?,'reading-the-t-table','gap',?,?)",
+               (no, "not sure the t table is the one with the degrees of freedom down the side", at))
+    db.commit()
+    db.close()
+
+
 def fill_earlier(course: Path):
-    db = sqlite3.connect(course / ".magnesium" / "state.sqlite")
+    control = course / ".magnesium"
+    folder = re.search(r'workspace_id = "([^"]+)"', (control / "config.toml").read_text()).group(1)
+    db = sqlite3.connect(control / "state.sqlite")
+    db.executescript((APP.parent / "tests" / "fixtures" / "learner_model" / "schema-5.sql").read_text())
+    db.execute("INSERT INTO workspace_meta(singleton, workspace_id, storage_family, schema_version, created_at_ms) VALUES(1, ?, 'learner-model/v2', 5, ?)",
+               (folder, local_ms(41, 0)))
+    db.execute("INSERT INTO learning_sessions VALUES('s-earlier', 'Intro Statistics', 'active', '{}', 1, ?, ?)", (local_ms(41, 0), local_ms(37, 30)))
     rows = [
         (40, "Standard error of a mean", "A sample of 49 has s = 14. Find the standard error.", None, None, "right", "sure", 0),
         (39, "reading a p-value", "A test gives p = 0.03 at alpha = 0.05. What do you conclude?", None, None, "partly", "unsure", 0),
@@ -317,6 +380,14 @@ def fill_earlier(course: Path):
     ]
     for n, (ago, label, question, paper, paper_question, mark, sure, cold) in enumerate(rows, 1):
         at = local_ms(ago, 30)
+        db.execute(
+            "INSERT INTO learning_events(event_id, session_id, host_kind, host_thread_id, external_event_key, speaker, kind, origin, text,"
+            " metadata_json, occurred_at_ms, captured_at_ms, processing)"
+            " VALUES(?,'s-earlier','claude','claude:earlier',?,'learner','message','host_observed','my answer','{}',?,?,'processed')",
+            (f"e-earlier-{n}", f"earlier-{n}", at, at))
+        db.execute(
+            "INSERT INTO observations(observation_id, session_id, kind, description, source_refs_json, created_at_ms)"
+            " VALUES(?,'s-earlier','learner_work','Answered.','[]',?)", (f"o-earlier-{n}", at))
         db.execute(
             "INSERT INTO attempts(attempt_id, observation_id, response_event_id, question, paper, paper_question, label, label_key,"
             " mark, help, confidence, cold, answered_at_ms, created_at_ms) VALUES(?,?,?,?,?,?,?,?,?,'none',?,?,?,?)",
@@ -342,6 +413,8 @@ def main(root: Path):
         (course / "Study" / "materials" / name).write_text(text)
     ids = asyncio.run(build_map(course, runtime))
     fill_past(course, ids)
+    if NOTICED:
+        fill_noticed(course, ids)
     fill_earlier(course)
     asyncio.run(place_earlier(course, runtime, ids))
     print(course)

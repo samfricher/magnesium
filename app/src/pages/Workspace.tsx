@@ -3,17 +3,21 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { readAheadTurns } from "../ahead";
 import { loadSide, type SideKit } from "../later";
 import { fileStatus } from "../courseMap";
-import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
+import { docsOf, keepDocs, tellLooked, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
 import { checksAlone, namedSessions, openedDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
+import { onStruck } from "../itemMarks";
 import { Line } from "../surface/Line";
+import { strikeOf } from "../noticed";
 import { sourceRef } from "../sources";
 import type { Core, CourseMap, Home, LessonInfo, Materials, Paper, PaperSitting } from "../types";
 import { displayName, goalName, materialKind, materialTitle, namedByItsWords, shortDay, withoutPaths } from "../words";
-import { CourseMapParts } from "./CourseMap";
+import { Beside, CourseMapParts } from "./CourseMap";
 import { Part, Row as PageRow, useMargin } from "./Margin";
+import type { NoticedActs } from "./Noticed";
 import { usePlacesFocus } from "./places";
+import { Requests } from "./Requests";
 
 type Props = {
   api: Core;
@@ -70,6 +74,13 @@ const readMaterials = (api: Core, folder: string) =>
 const readMap = (api: Core, folder: string, target: string | null = null) =>
   once(`map:${folder}:${target ?? ""}`, () => api.courseMap(folder, target).then((map) => put(folder, { map, mapFailed: false }), () => put(folder, { mapFailed: true })));
 
+let mapReads = 0;
+const readMapAgain = async (api: Core, folder: string, target: string | null) => {
+  const mine = ++mapReads;
+  const map = await api.courseMap(folder, target);
+  if (mine === mapReads) put(folder, { map, mapFailed: false });
+};
+
 export function readAheadSpace(api: Core, folder: string): void {
   const now = known.get(folder);
   if (now?.sessions && Date.now() - now.at < 4000) return;
@@ -88,7 +99,7 @@ function useKnown(folder: string): Known {
   return known.get(folder) ?? { at: 0 };
 }
 
-type Opened = "work" | "papers" | "material";
+type Opened = "work" | "papers" | "requests" | "material";
 const openedParts = new Map<string, Set<Opened>>();
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -360,6 +371,25 @@ export function WorkspacePage(props: Props) {
   useEffect(() => {
     if (front) read(true);
   }, [front, read, props.refresh]);
+  useEffect(
+    () =>
+      onStruck(folder, () => {
+        void readMap(api, folder, known.get(folder)?.map?.target ?? null);
+        void readHome(api, folder, false);
+      }),
+    [api, folder],
+  );
+
+  const noticedActs: NoticedActs = {
+    onStrike: async (line, struck) => {
+      await api.strikeLine(folder, strikeOf(line, struck));
+      await readMapAgain(api, folder, map?.target ?? null);
+      void readHome(api, folder, false);
+    },
+    onMessage: (event) => api.loggedMessage(folder, event),
+    onRead: openMaterial,
+    onNote: props.onNote,
+  };
 
   const toggle = (part: Opened) => {
     setParts((old) => {
@@ -455,6 +485,7 @@ export function WorkspacePage(props: Props) {
     if (had && sitting === null && front && (at === null || at === document.body || !at.isConnected || pageRef.current?.contains(at))) firstStop()?.focus({ preventScroll: true });
   }, [sitting !== null, front]);
   const ready = home !== null && ["ready", "empty", "not_set_up"].includes(home.state);
+  const requestable = home !== null && ["ready", "empty"].includes(home.state);
   const held = props.running ? "Close its running session first" : null;
   const { onPaper } = props;
   const paperRunning = sitting !== null;
@@ -468,6 +499,11 @@ export function WorkspacePage(props: Props) {
   const shownSessions = allSessions ? named : named.slice(0, SESSIONS_SHOWN);
   const listed = materials !== null && materials !== "none" && materials.files > 0 ? materials : null;
   const papers = home?.papers ?? [];
+  const reading = front && withDocs ? (docs.shown ?? docs.open[0]?.path ?? null) : null;
+  const readingNotes = reading !== null && !papers.some((paper) => paper.path === reading) && !/(^|\/)papers?\//i.test(reading);
+  useEffect(() => {
+    if (readingNotes) tellLooked(folder);
+  }, [readingNotes, reading, folder]);
   const blocked = home !== null && ["not_set_up", "needs_upgrade", "no_runtime", "unreadable"].includes(home.state);
   const [chosen, setChosen] = useState<string>("new");
 
@@ -595,6 +631,7 @@ export function WorkspacePage(props: Props) {
               {link("work", "Your work", "your-work")}
               {papers.length > 0 && link("papers", "Papers", "papers")}
               {link("material", "Material", "material-part")}
+              {requestable && link("requests", "Your requests", "requests-part")}
             </nav>
           )}
 
@@ -605,11 +642,20 @@ export function WorkspacePage(props: Props) {
                   <p className="mg-cue">The record could not be read.</p>
                 </Part>
               ) : map === null || map.map === "none" ? (
-                <Part head="Your work" className="mg-work">
-                  <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
-                </Part>
+                <>
+                  <Part head="Your work" className="mg-work">
+                    <p className="mg-cue">No course map yet. Name a test or goal in a lesson, and the map of its material fills in here with your work on each part.</p>
+                  </Part>
+                  <Beside items={map?.noticed_beside ?? []} head="From your lessons" cue="What you got right, what was missing and what was explained." acts={noticedActs} />
+                </>
               ) : (
-                <CourseMapParts map={map} onTarget={(slug) => void readMap(api, folder, slug)} onRead={openMaterial} onSet={(words) => props.onSetNext(folder, words)} />
+                <CourseMapParts
+                  map={map}
+                  onTarget={(slug) => void readMap(api, folder, slug)}
+                  onRead={openMaterial}
+                  onSet={(words) => props.onSetNext(folder, words)}
+                  acts={noticedActs}
+                />
               )}
             </div>
           )}
@@ -642,6 +688,8 @@ export function WorkspacePage(props: Props) {
               </div>
             </Part>
           )}
+
+          {!sitting && requestable && parts.has("requests") && <Requests api={api} folder={folder} front={front} refresh={props.refresh} onNote={props.onNote} />}
 
           {!sitting && parts.has("material") && (
             <Part head="Material" className="mg-material space-part">

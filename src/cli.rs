@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Arg, ArgAction, Command as ClapCommand, value_parser};
 
-const PUBLIC_COMMANDS: [(&str, &str); 16] = [
+const PUBLIC_COMMANDS: [(&str, &str); 13] = [
     ("init", "Initialize Magnesium in a workspace"),
     (
         "update",
@@ -19,7 +19,7 @@ const PUBLIC_COMMANDS: [(&str, &str); 16] = [
     ),
     (
         "lesson",
-        "Show the lesson a conversation is in: its goal, steps, status and the task open now",
+        "Show the lesson a conversation is in: what it is for, the day it was last studied and the task open now",
     ),
     (
         "progress",
@@ -48,15 +48,6 @@ const PUBLIC_COMMANDS: [(&str, &str); 16] = [
     (
         "export",
         "Export a readable, scope-safe copy of the record of answers and the course map",
-    ),
-    ("memory", "Maintain workspace learner-memory search"),
-    (
-        "core-rules",
-        "Turn on or off the core teaching rules the runtime restates after a compaction",
-    ),
-    (
-        "opener",
-        "Turn on or off the quick checks and paper redos that open each sitting",
     ),
 ];
 
@@ -233,25 +224,6 @@ pub(crate) fn command() -> ClapCommand {
                             .help("Replace an existing destination")
                             .action(ArgAction::SetTrue),
                     )
-            } else if name == "core-rules" {
-                subcommand.arg(
-                    Arg::new("state")
-                        .value_name("STATE")
-                        .value_parser(["on", "off"])
-                        .required(true)
-                        .help("off asks the tutor to reload its instructions after a compaction instead, as before"),
-                )
-            } else if name == "opener" {
-                subcommand.arg(
-                    Arg::new("state")
-                        .value_name("STATE")
-                        .value_parser(["on", "off", "block"])
-                        .required(true)
-                        .help("block also refuses new teaching stages until each quick check is posed or declined"),
-                )
-            } else if name == "memory" {
-                subcommand.subcommand_required(true)
-                    .subcommand(ClapCommand::new("reindex").about("Rebuild local learner-memory FTS indexes"))
             } else {
                 subcommand
             };
@@ -269,7 +241,7 @@ pub(crate) fn command() -> ClapCommand {
                         .arg(
                             Arg::new("operation")
                                 .required(true)
-                                .value_parser(crate::mcp::catalog::CALLABLE_OPERATIONS),
+                                .value_parser(crate::mcp::catalog::TOOLS),
                         )
                         .arg(
                             Arg::new("protocol-version")
@@ -303,6 +275,48 @@ pub(crate) fn command() -> ClapCommand {
                 .subcommand(ClapCommand::new("extract-pdf"))
                 .subcommand(ClapCommand::new("index"))
                 .subcommand(
+                    ClapCommand::new("strike")
+                        .arg(
+                            Arg::new("line")
+                                .long("line")
+                                .value_parser(value_parser!(i64))
+                                .required_unless_present("explained"),
+                        )
+                        .arg(
+                            Arg::new("explained")
+                                .long("explained")
+                                .value_parser(value_parser!(i64))
+                                .requires("item")
+                                .conflicts_with("line"),
+                        )
+                        .arg(Arg::new("item").long("item"))
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue)),
+                )
+                .subcommand(
+                    ClapCommand::new("message")
+                        .arg(Arg::new("event").long("event").required(true)),
+                )
+                .subcommand(
+                    ClapCommand::new("standing")
+                        .arg(Arg::new("add").long("add").allow_hyphen_values(true))
+                        .arg(Arg::new("end").long("end").conflicts_with("add"))
+                        .arg(
+                            Arg::new("move")
+                                .long("move")
+                                .conflicts_with_all(["add", "end"]),
+                        )
+                        .arg(
+                            Arg::new("every-course")
+                                .long("every-course")
+                                .action(ArgAction::SetTrue),
+                        ),
+                )
+                .subcommand(
+                    ClapCommand::new("strike-answer")
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue))
+                        .arg(Arg::new("answer").required(true)),
+                )
+                .subcommand(
                     ClapCommand::new("hook")
                         .arg(Arg::new("plugin-version").long("plugin-version"))
                         .arg(Arg::new("adapter-protocol-version").long("adapter-protocol-version"))
@@ -317,9 +331,9 @@ pub(crate) fn command() -> ClapCommand {
                             "user-prompt-submit",
                             "stop",
                             "session-end",
-                            "post-tool-use",
                             crate::hooks::RETIRED_EVENTS[0],
                             crate::hooks::RETIRED_EVENTS[1],
+                            crate::hooks::RETIRED_EVENTS[2],
                         ])),
                 ),
         )

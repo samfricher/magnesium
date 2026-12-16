@@ -26,7 +26,7 @@ const PAGE = {
   settingsOpen: [{ menu: ["Magnesium", "Settings…"] }, { click: "settings", by: "drive" }],
   settingsDrawn: { text: "Your own words" },
   lessonLine: { target: "composer", by: "drive" },
-  send: { key: "Enter", alt: true },
+  send: { key: "Enter" },
 };
 
 const STREAM_WORD = "BENCHSTREAM";

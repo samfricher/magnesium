@@ -13,17 +13,7 @@ mod pdf;
 #[path = "sources_view/sections.rs"]
 mod sections;
 
-const CURRENT_CANONICAL_TABLES: &[&str] = &[
-    "learning_sessions",
-    "host_bindings",
-    "learning_events",
-    "observations",
-    "learner_memories",
-    "memory_changes",
-    "operation_receipts",
-    "review_items",
-    "context_receipts",
-];
+use crate::support::snapshot::RECORD_TABLES as CURRENT_CANONICAL_TABLES;
 
 const LESSON: &str = "# WAL end marks\n\nWAL readers pin the end mark while writers append frames.\nA second line names the boundary condition.\nA third line closes the lesson.\n";
 
@@ -36,7 +26,7 @@ fn store_path(environment: &TestEnvironment) -> std::path::PathBuf {
     environment
         .workspace
         .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite")
+        .join("record.sqlite")
 }
 
 fn search_hit_for_path(

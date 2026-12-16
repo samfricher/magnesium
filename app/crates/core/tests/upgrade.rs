@@ -9,6 +9,7 @@ use std::sync::Arc;
 use mg_core::claude::ClaudeCode;
 use mg_core::study::HomeState;
 use mg_core::{Manager, Store, runtime};
+use sha2::{Digest, Sha256};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -37,10 +38,44 @@ fn record_copies(folder: &Path) -> usize {
         .map(|entries| {
             entries
                 .filter_map(Result::ok)
-                .filter(|e| e.file_name().to_string_lossy().starts_with("state-schema-"))
+                .filter(|e| e.file_name().to_string_lossy().starts_with("state-"))
                 .count()
         })
         .unwrap_or(0)
+}
+
+fn use_an_earlier_bundle(control: &Path) {
+    let pointer = control.join("instructions/active.json");
+    let active: serde_json::Value = serde_json::from_slice(&fs::read(&pointer).unwrap()).unwrap();
+    let version = active["bundle_version"].as_u64().unwrap();
+    let bundles = control.join(format!("instructions/v{version}"));
+    let current = bundles.join(active["bundle_hash"].as_str().unwrap());
+    let mut manifest = fs::read(current.join("manifest.json")).unwrap();
+    manifest.push(b'\n');
+    let mut digest = Sha256::new();
+    digest.update(b"magnesium-instruction-bundle\0");
+    digest.update(version.to_be_bytes());
+    digest.update(&manifest);
+    let listed: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    for file in listed["files"].as_array().unwrap() {
+        for part in [&file["path"], &file["sha256"]] {
+            digest.update(part.as_str().unwrap());
+            digest.update([0]);
+        }
+    }
+    let hash: String = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let earlier = bundles.join(&hash);
+    fs::rename(&current, &earlier).unwrap();
+    fs::write(earlier.join("manifest.json"), manifest).unwrap();
+    fs::write(
+        pointer,
+        format!("{{\"bundle_version\":{version},\"bundle_hash\":\"{hash}\"}}"),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -70,12 +105,16 @@ fn a_folder_an_earlier_version_set_up_is_upgraded_only_after_a_yes() {
     unsafe { std::env::set_var(runtime::PROGRAM_ENV, &wrapper) };
 
     runtime::init(&folder).unwrap();
-    let store_path = folder.join(".magnesium/state.sqlite");
-    let id: String = rusqlite::Connection::open(&store_path)
+    let control = folder.join(".magnesium");
+    let config = fs::read_to_string(control.join("config.toml")).unwrap();
+    let id = config
+        .lines()
+        .find_map(|line| line.strip_prefix("workspace_id = "))
         .unwrap()
-        .query_row("SELECT workspace_id FROM workspace_meta", [], |r| r.get(0))
-        .unwrap();
-    fs::remove_file(&store_path).unwrap();
+        .trim_matches('"');
+    use_an_earlier_bundle(&control);
+    fs::remove_file(control.join("record.sqlite")).unwrap();
+    let store_path = control.join("state.sqlite");
     let old = rusqlite::Connection::open(&store_path).unwrap();
     old.execute_batch(
         &fs::read_to_string(repo_root().join("tests/fixtures/learner_model/schema-2.sql")).unwrap(),
@@ -84,7 +123,7 @@ fn a_folder_an_earlier_version_set_up_is_upgraded_only_after_a_yes() {
     old.execute(
         "INSERT INTO workspace_meta(singleton,workspace_id,storage_family,schema_version,created_at_ms)
            VALUES(1,?1,'learner-model/v2',2,1000)",
-        [&id],
+        [id],
     )
     .unwrap();
     drop(old);
@@ -97,7 +136,7 @@ fn a_folder_an_earlier_version_set_up_is_upgraded_only_after_a_yes() {
     );
     let home = manager.open_folder(&folder).unwrap();
     assert_eq!(home.state, HomeState::NeedsUpgrade, "{home:?}");
-    assert!(home.message.unwrap().contains("keeps a copy"));
+    assert!(home.message.unwrap().contains("Your whole record is kept"));
     let refused = manager.open_session(false).unwrap_err().to_string();
     assert!(refused.contains("Upgrade it"), "{refused}");
     let cards = manager.library();

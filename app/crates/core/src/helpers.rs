@@ -99,6 +99,10 @@ impl Planning {
         Some(mine)
     }
 
+    pub fn going(&self) -> bool {
+        !matches!(*held(&self.0), Going::Nothing)
+    }
+
     fn end(&self, gave_way: &AtomicBool) {
         if !gave_way.load(Ordering::SeqCst) {
             *held(&self.0) = Going::Nothing;

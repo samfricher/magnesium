@@ -135,37 +135,75 @@ impl Scratch {
         value
     }
 
-    fn step(&self, request: Value) -> Value {
-        let value = self.tool("learning_step", request);
-        assert_eq!(value["update_status"], "committed", "{value}");
-        value
-    }
-
-    fn prompt(&self, id: &str, text: &str) -> String {
-        let input = json!({"session_id": THREAD, "cwd": self.folder, "hook_event_name": "UserPromptSubmit",
-            "prompt_id": id, "prompt": text});
-        let output = self.run(
-            &[
-                "_internal",
-                "hook",
-                "user-prompt-submit",
-                "--plugin-version",
-                "0.2.0",
-                "--adapter-protocol-version",
-                "2",
-                "--host-kind",
-                "claude",
-            ],
-            Some(&input),
-        );
-        let context = output["hookSpecificOutput"]["additionalContext"]
-            .as_str()
-            .unwrap_or_default();
-        context
-            .split_once("current event ")
-            .and_then(|(_, rest)| rest.split(['.', ' ']).next())
-            .unwrap_or_else(|| panic!("the hook named no event: {output}"))
-            .to_owned()
+    fn an_earlier_versions_store(&self, goal: &str) {
+        let config = std::fs::read_to_string(self.folder.join(".magnesium/config.toml")).unwrap();
+        let id = config
+            .lines()
+            .find_map(|line| line.strip_prefix("workspace_id = "))
+            .unwrap()
+            .trim_matches('"');
+        let old = rusqlite::Connection::open(self.folder.join(".magnesium/state.sqlite")).unwrap();
+        old.execute_batch(
+            &std::fs::read_to_string(repo_root().join("tests/fixtures/learner_model/schema-5.sql"))
+                .unwrap(),
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO workspace_meta(singleton, workspace_id, storage_family, schema_version, created_at_ms)
+             VALUES(1, ?1, 'learner-model/v2', 5, 1000)",
+            [id],
+        )
+        .unwrap();
+        let now = Local::now().timestamp_millis();
+        old.execute(
+            "INSERT INTO learning_sessions VALUES('s-old', ?1, 'active', '{}', 1, ?2, ?2)",
+            rusqlite::params![goal, now - 2000],
+        )
+        .unwrap();
+        old.execute(
+            "INSERT INTO host_bindings VALUES('claude', 'magnesium-h1:claude:' || ?1, 's-old', 1, 1)",
+            [THREAD],
+        )
+        .unwrap();
+        old.execute_batch(
+            "INSERT INTO observations(observation_id, session_id, kind, description, source_refs_json, created_at_ms)
+             VALUES('o-old', 's-old', 'learner_work', 'Answered.', '[]', 1000);",
+        )
+        .unwrap();
+        for (n, label, question, mark, help, cold) in [
+            (
+                1,
+                "reciprocal of the intercept",
+                "Intercept 0.25: find Vmax",
+                "wrong",
+                "none",
+                true,
+            ),
+            (
+                2,
+                "units of a rate",
+                "Give the units of Vmax",
+                "right",
+                "hint",
+                false,
+            ),
+        ] {
+            old.execute(
+                "INSERT INTO learning_events(event_id, session_id, host_kind, host_thread_id, external_event_key, speaker,
+                                             kind, origin, text, metadata_json, occurred_at_ms, captured_at_ms, processing)
+                 VALUES('e-' || ?1, 's-old', 'claude', 'magnesium-h1:claude:' || ?2, 'turn:' || ?1, 'learner', 'message',
+                        'host_observed', 'Vmax is 0.25', '{}', NULL, ?3, 'processed')",
+                rusqlite::params![n, THREAD, now - 1000 + n],
+            )
+            .unwrap();
+            old.execute(
+                "INSERT INTO attempts(attempt_id, observation_id, response_event_id, session_id, question, label, label_key,
+                                      mark, help, cold, answered_at_ms, created_at_ms)
+                 VALUES('a-' || ?1, 'o-old', 'e-' || ?1, 's-old', ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7)",
+                rusqlite::params![n, question, label, mark, help, cold, now - 1000 + n],
+            )
+            .unwrap();
+        }
     }
 
     fn hook(&self, event: &str, input: Value) -> Value {
@@ -250,41 +288,7 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         ),
     );
 
-    let loaded = scratch.tool(
-        "context",
-        json!({"action": "instructions", "host": "claude", "stage": "papers_loop"}),
-    );
-    assert_eq!(loaded["gap_logs"]["imported"], json!([GAP_LOG]), "{loaded}");
-
-    let started = scratch.step(json!({"schema": "learner-model/v2", "action": "update", "request_id": "start",
-        "session": {"operation": "start", "client_ref": "s", "goal": "Read Vmax from a Lineweaver-Burk plot"}}));
-    let session = started["references"]["s"]
-        .as_str()
-        .expect("a session id")
-        .to_owned();
-    scratch.step(json!({"schema": "learner-model/v2", "action": "update", "request_id": "steps",
-        "session": {"operation": "use", "session_id": session, "expected_revision": 1},
-        "checkpoint": {"current_problem": "Vmax from the intercept", "working_diagnosis": "Reads the slope for Vmax",
-            "next_action": "Ask for Vmax from intercept 0.25", "pending_task": null,
-            "goal_steps": [
-                {"step": "Find the y-intercept", "status": "done"},
-                {"step": "Take its reciprocal", "status": "doing"},
-                {"step": "Check the units", "status": "todo"}]}}));
-    let event = scratch.prompt("p-1", "Vmax is 0.25");
-    let answered = scratch.step(json!({"schema": "learner-model/v2", "action": "update", "request_id": "answers",
-        "observations": [
-            {"client_ref": "wrong", "kind": "learner_work", "description": "Took the intercept itself as Vmax.",
-             "events": [{"event_id": event, "role": "learner_response"}],
-             "attempt": {"label": "reciprocal of the intercept", "question": "Intercept 0.25: find Vmax",
-                 "first_try": "wrong", "help": "none", "cold": true}},
-            {"client_ref": "helped", "kind": "learner_work", "description": "Gave the units after a hint.",
-             "events": [{"event_id": event, "role": "learner_response"}],
-             "attempt": {"label": "units of a rate", "question": "Give the units of Vmax",
-                 "first_try": "right", "help": "hint", "cold": false}}]}));
-    assert_eq!(
-        answered["practice"]["items"][0]["status"], "open",
-        "a quick check was made: {answered}"
-    );
+    scratch.an_earlier_versions_store("Read Vmax from a Lineweaver-Burk plot");
 
     unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper()) };
     let store = Store::at(scratch.root.join("window"));
@@ -325,19 +329,6 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         .expect("the runtime says")
         .expect("the conversation has a lesson");
     assert_eq!(lesson.goal, "Read Vmax from a Lineweaver-Burk plot");
-    let steps: Vec<(String, String)> = lesson
-        .steps
-        .iter()
-        .map(|s| (s.step.clone(), s.status.clone()))
-        .collect();
-    assert_eq!(
-        steps,
-        vec![
-            ("Find the y-intercept".to_owned(), "done".to_owned()),
-            ("Take its reciprocal".to_owned(), "doing".to_owned()),
-            ("Check the units".to_owned(), "todo".to_owned()),
-        ]
-    );
     assert_eq!(lesson.open_task, None);
     assert_eq!(
         mg_core::runtime::lesson(&scratch.folder, Some("another-conversation")),

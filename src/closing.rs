@@ -216,7 +216,7 @@ fn sitting_json(state: Option<&SittingNow>) -> Value {
 
 fn closing_value(workspace: &Workspace, now: i64) -> Result<Value, String> {
     let today = local_day(now);
-    if workspace.upgrade_needed()? {
+    if workspace.upgrade_needed() {
         return Ok(json!({"active": true, "upgrade_needed": true, "today": today.to_string()}));
     }
     let sitting = crate::sittings::now_state_read_only(workspace)

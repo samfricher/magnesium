@@ -89,7 +89,7 @@ class FakeChannel:
 
 class Before(unittest.TestCase):
     def test_earlier_exchanges_go_through_the_runtime_and_are_written_as_a_conversation_to_resume(self):
-        runtime = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        runtime = adapter.Runtime.__new__(adapter.Runtime)
         folder = Path(tempfile.mkdtemp()).resolve()
         plugin = folder / "plugin"
         (plugin / "skills" / "learn").mkdir(parents=True)
@@ -140,7 +140,7 @@ class Before(unittest.TestCase):
         self.assertEqual((run["turns"][0]["learner"], run["turns"][0]["words"], run["decisions"][0]["name"]), ("It is 4.", 2, "says why"))
 
     def test_a_refused_earlier_call_is_an_error_on_the_scene_and_its_message_is_not_sent(self):
-        runtime = adapter.TurnAdapter.__new__(adapter.TurnAdapter)
+        runtime = adapter.Runtime.__new__(adapter.Runtime)
         folder = Path(tempfile.mkdtemp()).resolve()
         place = adapter.Place(root=folder, folder=folder, home=folder / "home", tmp=folder, bin=folder)
         with mock.patch.object(runtime, "channel", lambda place, conversation: FakeChannel([], [{"message": "answer"}])), \

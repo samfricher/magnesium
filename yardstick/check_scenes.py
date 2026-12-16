@@ -172,10 +172,8 @@ def decide(rule: dict, turns: list[dict], adapter, judge: Judge | None, before: 
     if kind == "tool_calls":
         tools = turns[n - 1]["tools"]
         chars = turns[n - 1].get("tool_chars") or [0] * len(tools)
-        first = next((i for i, t in enumerate(tools) if adapter.is_reply_tool(t)), None)
-        if first is None:
-            words = turns[n - 1].get("tools_before_text")
-            first = len(tools) if words is None else words
+        words = turns[n - 1].get("tools_before_text")
+        first = len(tools) if words is None else words
         before = tools[:first]
         runtime = [t for t in before if adapter.is_runtime_tool(t)]
         back = sum(chars[:first])
@@ -315,9 +313,8 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
                 message = adapter.opening(message)
             reply = conversation.say(message, timeout=args.turn_timeout)
             add_usage(usage, reply.usage)
-            said = "\n".join(t for t in (adapter.tutor_text(x["name"], x["input"]) for x in reply.tools) if t) or reply.text
             sizes = {r["id"]: r["chars"] for r in reply.results}
-            turns.append({"learner": message, "tutor": said,
+            turns.append({"learner": message, "tutor": reply.text,
                           "tools": [x["name"] for x in reply.tools],
                           "tool_chars": [sizes.get(x["id"], 0) for x in reply.tools],
                           "tools_before_text": reply.tools_before_text,
@@ -341,7 +338,7 @@ def play(args, adapter, fixture: Fixture, scene: dict, number: int, judge: Judge
            "minutes": round((time.monotonic() - started) / 60, 2), "usage": usage, "tokens": sum(usage.values()),
            "cost_usd": round(conversation.spent, 3), "transcript": str(path or ""),
            "stated": transcript.stated_checks(path) if path else {},
-           "real_use_counts": transcript.real_use_counts(path, sections, adapter.tutor_text) if path else None}
+           "real_use_counts": transcript.real_use_counts(path, sections) if path else None}
     return settle(run, scene, adapter, judge)
 
 

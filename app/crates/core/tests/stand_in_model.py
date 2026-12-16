@@ -57,7 +57,7 @@ def listed_models():
 args = sys.argv[1:]
 log("start", {"args": args, "cwd": os.getcwd(), "env": {k: os.environ.get(k) for k in (
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "ENABLE_CLAUDEAI_MCP_SERVERS",
-    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "CLAUDE_CODE_SESSION_ID")}})
+    "MAGNESIUM_SURFACE", "MAGNESIUM_SESSION", "MAGNESIUM_LESSON", "CLAUDE_CODE_SESSION_ID")}})
 
 if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))
@@ -119,6 +119,12 @@ if session is None or "--system-prompt" not in args:
     sys.stderr.write("stand-in model: a session id and a system prompt are needed\n")
     sys.exit(2)
 
+if os.path.exists(os.environ.get("STAND_IN_LOST", "")) and f"--resume={session}" in args:
+    time.sleep(0.6)
+    sys.stderr.write(f"No conversation found with session ID: {session}\n")
+    emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 0, "session_id": session})
+    sys.exit(1)
+
 log("system", flag_value("--system-prompt"))
 
 init_sent = False
@@ -165,6 +171,12 @@ def say(text, slow=False, mode=None):
     emit({"type": "assistant", "message": {"id": message_id, "content": [{"type": "text", "text": text}]},
           "parent_tool_use_id": None, "session_id": session})
     return True
+
+
+def say_some(text):
+    stream({"type": "message_start", "message": {"id": "msg_cut"}})
+    stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+    stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})
 
 
 def result(text, subtype="success"):
@@ -360,7 +372,6 @@ redos_listed = []
 repairs_listed = []
 
 
-TALK_LEAD = "(This is not an answer to the task, so please don't mark it.)"
 WINDOW_SAYS = "(Study window)"
 
 
@@ -438,12 +449,25 @@ def block(**record):
     return fence(request)
 
 
+quitting = [None]
+
+
+def quits(when):
+    once = f"{SCRIPT}.quits-{when}"
+    if quitting[0] != when or os.path.exists(once):
+        return False
+    open(once, "w").close()
+    return True
+
+
 def scripted(learner):
     with open(SCRIPT, encoding="utf-8") as handle:
         steps = json.load(handle)
     for step in steps:
         if step.get("learner") == learner or ("starts" in step and learner.startswith(step["starts"])):
-            return step["tutor"] + fence(step["turn"]), False
+            quitting[0] = step.get("quits")
+            return step["tutor"] + fence(step["turn"]), step.get("slow", False)
+    quitting[0] = None
     return "Go on." + fence({"message": "talk"}), False
 
 
@@ -658,8 +682,6 @@ def reply_for(learner, state):
             task=SECOND, memory={"skill": "sign of b", "text": "Drops the minus sign of b."}), False
     if learner.startswith("/magnesium:"):
         return f"Let's start. {FIRST}" + block(task=FIRST), False
-    if learner.startswith(TALK_LEAD):
-        return "We can talk about that: nothing here is marked." + block(), False
     return "Go on." + block(note="A comment."), False
 
 
@@ -715,12 +737,21 @@ def turn(content):
     if last_kind[0] is None and not asked_again:
         due_open[0] = bool(re.search(r"(Quick check|Paper redo) \d+:", reply))
         warned[0] = False
+    if quits("before"):
+        os._exit(3)
+    if quits("during"):
+        say_some(reply[:24])
+        time.sleep(0.3)
+        os._exit(3)
     mode = next((m for m in ("RESTART", "CUTSHORT") if m in learner), None)
     if not say(reply, slow, mode):
         emit({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]}})
         result(None, "error_during_execution")
         return
     result(reply)
+    if quits("after"):
+        time.sleep(0.3)
+        os._exit(3)
 
 
 def main():
