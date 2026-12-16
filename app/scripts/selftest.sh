@@ -23,7 +23,7 @@ cleanup() {
     sleep 0.2
     kill -9 "$WIN_PID" 2>/dev/null || true
   fi
-  rm -rf "$WORK"
+  [ -n "${MAGNESIUM_KEEP_WORK:-}" ] || rm -rf "$WORK"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM

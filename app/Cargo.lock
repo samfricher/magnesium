@@ -1879,6 +1879,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mg-headless"
+version = "0.1.0"
+dependencies = [
+ "mg-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"

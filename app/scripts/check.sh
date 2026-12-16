@@ -3,6 +3,12 @@ set -eu
 cd "$(dirname "$0")/.."
 
 PART=${1:-}
+if [ "$PART" = "--headless" ]; then
+  [ -d node_modules ] || npm ci
+  node scripts/headless.mjs all --copies "${2:-2}"
+  echo "the window's headless checks passed"
+  exit 0
+fi
 case "$PART" in
   ""|--window|--pages|--rust) ;;
   *) echo "check.sh: unknown argument $PART" >&2; exit 64 ;;
@@ -31,10 +37,11 @@ if [ "$PART" != "--pages" ]; then
   cargo clippy --locked --workspace --all-targets -- -D warnings
   RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
   if command -v cargo-nextest >/dev/null 2>&1; then
-    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo nextest run --locked -p mg-core -p magnesium-window --status-level=fail
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo nextest run --locked -p mg-core -p magnesium-window -p mg-headless --status-level=fail
   else
     MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p mg-core
     MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p magnesium-window
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p mg-headless
   fi
 fi
 

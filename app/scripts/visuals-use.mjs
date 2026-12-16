@@ -136,8 +136,8 @@ for (let n = 0; n < ROUNDS; n++) {
   await send(`Round ${n} please`);
   await taught();
 }
-const scrolling = async (label, by) => {
-  const ran = await step(w, label, { op: "smooth", ms: 9000, scroll_by: by });
+const scrolling = async (label, by, ms = 9000) => {
+  const ran = await step(w, label, { op: "smooth", ms, scroll_by: by });
   run.scrolls = { ...(run.scrolls ?? {}), [label]: { frames: ran.frames, median: ran.medianGapMs, longest: ran.longestGapMs, over50: ran.over50, shifts: ran.shifts } };
   expect((ran.shifts ?? []).length === 0, `${label}: the page jumped: ${JSON.stringify(ran.shifts)}`);
   expect(ran.over100 === 0, `${label}: ${ran.over100} frames took more than 100 ms, the longest ${ran.longestGapMs}`);
@@ -182,8 +182,22 @@ if ((await seen()).length === 0) {
   await step(w, "open the workspace", { op: "click", target: "workspace-Intro Statistics", by: "drive" });
   await settle(w, 1500);
 }
-run.reopened = { before, after: (await seen()).length };
+const fromFoot = async () => (await w.op({ op: "scroll", by: 0 })).from_foot;
+run.reopened = { before, after: (await seen()).length, fromFoot: await fromFoot() };
+expect(run.reopened.fromFoot <= 1, `the lesson opened again stands ${run.reopened.fromFoot} px above its foot`);
+await scrolling("the lesson opened again, slowly", 10, 1500);
+await step(w, "to the foot", { op: "scroll", to: "bottom" });
+await settle(w, 900);
 await scrolling("the lesson opened again", 60);
+run.resized = [];
+for (const [width, height] of [[1040, 720], [1180, 860], [1400, 1000], [1180, 860]]) {
+  await step(w, "to the foot", { op: "scroll", to: "bottom" });
+  await settle(w, 400);
+  await step(w, `resize to ${width} by ${height}`, { op: "frame", width, height });
+  await settle(w, 900);
+  run.resized.push({ width, height, fromFoot: await fromFoot() });
+}
+expect(run.resized.every((each) => each.fromFoot <= 1), `a lesson resized at its foot does not stay there: ${JSON.stringify(run.resized)}`);
 await step(w, "to the top", { op: "scroll", to: "top" });
 await settle(w, 900);
 const back = await seen();
@@ -192,6 +206,6 @@ await shoot(w, "reopened", "the lesson opened again", ["light"]);
 const errors = await w.op({ op: "errors" });
 if (errors.errors?.length > 0) problem(`the page had errors: ${JSON.stringify(errors.errors).slice(0, 600)}`);
 await quit(w);
-console.log(JSON.stringify({ inTask: run.inTask, scrolls: run.scrolls, running: run.running, drawnAtRest: run.drawnAtRest, check: run.check, reopened: run.reopened }, null, 1));
+console.log(JSON.stringify({ inTask: run.inTask, scrolls: run.scrolls, running: run.running, drawnAtRest: run.drawnAtRest, check: run.check, reopened: run.reopened, resized: run.resized }, null, 1));
 console.log(run.problems.length === 0 ? "pictures hold in use" : `${run.problems.length} problems`);
 process.exit(run.problems.length === 0 ? 0 : 1);
