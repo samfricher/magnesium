@@ -869,6 +869,26 @@ async function run(op: Op): Promise<Result> {
       });
       return { ok: true, boxes, view: { width: window.innerWidth, height: window.innerHeight } };
     }
+    case "fit": {
+      const cards = pictures().filter((each) => !each.classList.contains("tall") && !each.classList.contains("waiting") && each.checkVisibility());
+      return {
+        ok: true,
+        cards: cards.map((card) => {
+          const box = card.getBoundingClientRect();
+          const title = card.querySelector<HTMLElement>(".vis-title");
+          const rows = Array.from(card.querySelectorAll<HTMLElement>(".vis-top, .vis-steps, .vis-controls, .vis-predict"));
+          return {
+            picture: pictures().indexOf(card),
+            title: collapse(title?.textContent ?? ""),
+            width: Math.round(card.clientWidth),
+            words: collapse(title?.textContent ?? "").split(" ").filter(Boolean).length,
+            lines: title ? Math.round(title.getBoundingClientRect().height / parseFloat(getComputedStyle(title).lineHeight)) : 0,
+            tracks: Array.from(card.querySelectorAll<HTMLElement>(".vis-slider")).map((slider) => ({ in: slider.closest(".vis-steps") ? "steps" : "controls", width: Math.round(slider.getBoundingClientRect().width) })),
+            spills: card.scrollWidth > card.clientWidth + 1 || rows.some((row) => [row, ...Array.from(row.querySelectorAll<HTMLElement>("*"))].some((each) => each.getBoundingClientRect().right > box.right + 0.5)),
+          };
+        }),
+      };
+    }
     case "visuals": {
       const shown = pictures().map((each) => {
         const box = each.getBoundingClientRect();

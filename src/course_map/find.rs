@@ -193,3 +193,34 @@ pub(crate) fn found(workspace: &Workspace, query: &str, prefix: Option<&str>) ->
         &open,
     )
 }
+
+pub(crate) fn nearest(items: &BTreeMap<String, String>, name: &str, at_most: usize) -> Vec<String> {
+    let words = words_of(name);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let ranked = || -> rusqlite::Result<Vec<String>> {
+        let index = Connection::open_in_memory()?;
+        index.execute_batch(
+            "CREATE VIRTUAL TABLE named USING fts5(id UNINDEXED, title, last, tokenize = 'porter unicode61');",
+        )?;
+        {
+            let mut add =
+                index.prepare("INSERT INTO named(id, title, last) VALUES (?1, ?2, ?3)")?;
+            for (id, title) in items {
+                let last = id.rsplit('.').next().unwrap_or(id);
+                add.execute(params![id, title, last])?;
+            }
+        }
+        let any = words
+            .iter()
+            .map(|word| format!("\"{word}\""))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        index
+            .prepare("SELECT id FROM named WHERE named MATCH ?1 ORDER BY bm25(named), id LIMIT ?2")?
+            .query_map(params![any, at_most as i64], |r| r.get(0))?
+            .collect()
+    };
+    ranked().unwrap_or_default()
+}
