@@ -1821,6 +1821,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       seen.again = again;
       if (again?.source !== "peeked") throw new Error(`card design: the answer given again after Not an answer forgot the slides were opened: ${JSON.stringify(again)}`);
       await settled("the reply to the answer given again");
+      actions.session()!.event({ type: "open_task", task: null, posed: false, fallback: true });
       document.querySelector<HTMLElement>(".session.in-front [data-role='side-panel'] .side-tab.here .side-close")?.click();
 
       const lineSure = (which: string) => document.querySelector<HTMLElement>(`.session.in-front [data-line="chat"] [data-drive="sure-${which}"]`);
