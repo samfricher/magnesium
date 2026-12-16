@@ -14,6 +14,7 @@ import type { Core, Mark, PhotosArrived, Turn as SavedTurn } from "./types";
 import { minuteOf } from "./marks";
 import { withoutPaths } from "./words";
 import { boxOf } from "./lineBox";
+import { CONFIDENCE } from "./draft";
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 
@@ -1808,6 +1809,47 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       if (again?.source !== "peeked") throw new Error(`card design: the answer given again after Not an answer forgot the slides were opened: ${JSON.stringify(again)}`);
       await settled("the reply to the answer given again");
       document.querySelector<HTMLElement>(".session.in-front [data-role='side-panel'] .side-tab.here .side-close")?.click();
+
+      const lineSure = (which: string) => document.querySelector<HTMLElement>(`.session.in-front [data-line="chat"] [data-drive="sure-${which}"]`);
+      const pickOnLine = async (words: string, letter: string) => {
+        boxOf(at("composer"))!.put(words);
+        at("composer")!.focus();
+        await wait(150);
+        key({ key: "Tab" });
+        await wait(100);
+        key({ key: letter });
+        await wait(100);
+        const picked = CONFIDENCE.find((each) => lineSure(each)?.getAttribute("aria-checked") === "true") ?? null;
+        key({ key: "Enter" }, at("composer"));
+        await until(`"${words}" to be sent`, () => session().live?.learner === words, 5000);
+        return { picked, signals: session().live?.signals ?? null, said: session().live?.said ?? null };
+      };
+      await actions.session()!.say("Sure on the line.\n\n**Task.** What is 4 + 4?");
+      await until("a task to answer on the line", () => idle() && actions.session()?.probe().task?.includes("4 + 4") === true && at("answer") !== null, 15_000);
+      const unsure = await pickOnLine("LINE UNSURE 8", "u");
+      seen.unsureOnLine = unsure;
+      if (unsure.picked !== "unsure" || unsure.signals?.confidence !== "unsure" || !unsure.signals?.line || unsure.signals?.answer || unsure.said !== null)
+        throw new Error(`card design: Unsure picked on the line with ⇥ U did not go with the answer: ${JSON.stringify(unsure)}`);
+      await settled("the reply to the answer on the line");
+      const keptUnsure = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.find((turn) => turn.learner === "LINE UNSURE 8")?.signals ?? null;
+      seen.keptUnsure = keptUnsure;
+      if (keptUnsure?.confidence !== "unsure" || !keptUnsure.line) throw new Error(`card design: the saved turn lost the sureness picked on the line: ${JSON.stringify(keptUnsure)}`);
+      const guess = await pickOnLine("LINE GUESS why eight?", "g");
+      await settled("the reply to the question with Guess");
+      seen.guessOnLine = { ...guess, task: actions.session()?.probe().task ?? null, card: at("answer") !== null, clearedAfter: CONFIDENCE.every((each) => lineSure(each)?.getAttribute("aria-checked") !== "true") };
+      if (guess.signals?.confidence !== "guess" || !actions.session()?.probe().task?.includes("4 + 4") || at("answer") === null)
+        throw new Error(`card design: a question sent from the line with Guess closed the task or put the card away: ${JSON.stringify(seen.guessOnLine)}`);
+      tellStruck(folder, { session: sessions[0].session, marks: [], task: { task: null } });
+      await until("no task open", () => idle() && actions.session()?.probe().task == null && at("answer") === null, 5000);
+      boxOf(at("composer"))!.put("NO TASK just talk");
+      at("composer")!.focus();
+      await wait(150);
+      const noRow = document.querySelector(".session.in-front [data-line='chat'] [data-role='answer-row']") === null;
+      key({ key: "Enter" }, at("composer"));
+      await until(`"NO TASK just talk" to be sent`, () => session().live?.learner === "NO TASK just talk", 5000);
+      seen.noTask = { noRow, signals: session().live?.signals ?? null };
+      if (!noRow || session().live?.signals?.confidence || session().live?.signals?.line) throw new Error(`card design: with no task open the line showed or sent a sureness: ${JSON.stringify(seen.noTask)}`);
+      await settled("the reply with no task open");
 
       actions.run("close-session");
       await until("that session to close", () => actions.session() === null, 10_000);
