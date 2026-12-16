@@ -242,7 +242,7 @@ async function runOne(job) {
       const mgErrors = Array.isArray(window.__mgErrors) ? [...window.__mgErrors] : [];
       const field = document.documentElement.dataset.field ?? null;
       const overflowPx = checkOverflow ? Math.round(document.documentElement.scrollWidth - window.innerWidth) : 0;
-      const brokenImgs = Array.from(document.querySelectorAll("img"))
+      const brokenImgs = Array.from(document.querySelectorAll("img[src]"))
         .filter((img) => img.complete && img.naturalWidth === 0)
         .map((img) => img.getAttribute("src") ?? "img");
       return { mgErrors, field, overflowPx, brokenImgs };
