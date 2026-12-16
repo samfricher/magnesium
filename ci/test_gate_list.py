@@ -70,6 +70,20 @@ class GateListTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "test")
         self.assertEqual(self.parts(), APP + ["rust", "core", "headless"])
 
+    def test_a_change_the_base_already_has_by_squash_needs_no_part(self):
+        commit = ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm"]
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "main.rs").write_text("x\n")
+        self.git("add", ".")
+        self.git(*commit, "feature")
+        self.git("checkout", "-q", "base")
+        self.git("checkout", "-q", "@{-1}", "--", "src/main.rs")
+        self.git(*commit, "feature (#1)")
+        self.git("checkout", "-q", "-")
+        self.assertEqual(self.parts(), [])
+        (self.repo / "src" / "main.rs").write_text("y\n")
+        self.assertEqual(self.parts(), APP + ["rust", "core", "headless"])
+
     def test_an_unknown_base_says_to_fetch(self):
         done = subprocess.run(["sh", "scripts/gate.sh", "--list", "nowhere"], cwd=self.repo, env=self.env,
                               capture_output=True, text=True)

@@ -13,7 +13,8 @@ cd "$ROOT"
 
 BASE_COMMIT=$(git rev-parse -q --verify "$BASE^{commit}") || { echo "gate: no commit named $BASE (try: git fetch origin)" >&2; exit 1; }
 FROM=$(git merge-base HEAD "$BASE_COMMIT") || { echo "gate: HEAD shares no history with $BASE" >&2; exit 1; }
-CHANGED=$( (git diff --name-only --no-renames "$FROM"; git ls-files -o --exclude-standard) | sort -u)
+DIFFER=$(git diff --name-only --no-renames "$BASE_COMMIT")
+CHANGED=$( (git diff --name-only --no-renames "$FROM" | grep -Fx -e "$DIFFER" || true; git ls-files -o --exclude-standard) | sort -u)
 has() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
 
 WANT=" "
