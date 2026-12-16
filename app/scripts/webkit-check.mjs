@@ -176,15 +176,26 @@ async function launchBrowser() {
   if (options.engine === "chrome") {
     return { browser: await chromium.launch({ channel: "chrome", headless: true }), engine: "chrome" };
   }
-  try {
-    return { browser: await webkit.launch({ headless: true }), engine: "webkit" };
-  } catch {
-    const cached = await findCachedWebkit();
-    if (cached) {
-      return { browser: await webkit.launch({ executablePath: cached, headless: true }), engine: `webkit (${cached})` };
+  const causes = [];
+  for (const find of [() => undefined, findCachedWebkit]) {
+    const executablePath = await find();
+    if (executablePath === null) continue;
+    try {
+      const browser = await webkit.launch({ executablePath, headless: true });
+      return { browser, engine: executablePath ? `webkit (${executablePath})` : "webkit" };
+    } catch (error) {
+      causes.push(String(error?.message ?? error).split("╔")[0].trim());
     }
-    return { browser: await chromium.launch({ channel: "chrome", headless: true }), engine: "chrome (webkit fallback)" };
   }
+  console.error(
+    [
+      "webkit-check: WebKit could not start, so nothing was checked",
+      ...causes,
+      `install it: cd ${APP} && npx playwright-core install webkit`,
+      "to check in Chrome instead, which is not the window's engine: --engine chrome",
+    ].join("\n"),
+  );
+  process.exit(1);
 }
 
 const started = performance.now();
@@ -198,6 +209,11 @@ for (const entry of selected) {
   }
 }
 
+if (!["webkit", "chrome"].includes(options.engine)) {
+  console.error(`webkit-check: no engine is named ${options.engine}`);
+  process.exit(64);
+}
+
 if (jobs.length === 0) {
   console.error(`webkit-check: no states matched ${options.only ?? ""}`);
   process.exit(64);
@@ -205,6 +221,7 @@ if (jobs.length === 0) {
 
 if (options.out) await mkdir(options.out, { recursive: true });
 
+const { browser, engine } = await launchBrowser();
 const server = await createServer({
   root: APP,
   server: { host: "127.0.0.1", port: 0, strictPort: false },
@@ -212,7 +229,6 @@ const server = await createServer({
 });
 await server.listen();
 const baseUrl = server.resolvedUrls.local[0];
-const { browser, engine } = await launchBrowser();
 
 const problems = [];
 let completed = 0;
