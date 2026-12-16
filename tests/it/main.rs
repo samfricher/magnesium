@@ -26,6 +26,7 @@ mod lifecycle;
 mod mcp_headless;
 mod mcp_host_metadata;
 mod metrics;
+mod noticed;
 mod paper_build;
 mod pass_receipts;
 mod pending_chronology;

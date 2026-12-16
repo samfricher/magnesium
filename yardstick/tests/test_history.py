@@ -165,13 +165,13 @@ class Arms(unittest.TestCase):
             text = check_history.system_prompt(self.history, arm, "FACT LINE")
             self.assertIn("Thursday 05 March 2026, 21:30", text)
             self.assertEqual("FACT LINE" in text, "facts" in arm, arm)
-            self.assertEqual("record tools" in text, arm in ("log", "log+facts"), arm)
+            self.assertEqual("record tools" in text, arm.startswith("log"), arm)
             self.assertEqual("memory tool" in text, arm == "memories", arm)
 
     def test_each_arm_reaches_only_its_own_server(self):
         found = {arm: check_history.servers(arm, self.adapter, self.setup, self.place)["mcpServers"] for arm in check_history.ARMS}
         self.assertEqual({arm: sorted(s) for arm, s in found.items()},
-                         {"memories": ["magnesium"], "log": ["record"], "facts": [], "log+facts": ["record"]})
+                         {"memories": ["magnesium"], "log": ["record"], "facts": [], "log+facts": ["record"], "log+facts+noticed": ["record"]})
         self.assertEqual(found["memories"]["magnesium"]["env"]["MAGNESIUM_SESSION"], "on")
         self.assertEqual(found["log"]["record"]["args"][-2:], ["serve", str(self.setup["log"])])
 
@@ -238,7 +238,7 @@ class Results(unittest.TestCase):
                                             FakeJudge(), None, 1.0, False)
         self.assertIn("R R R R", text)
         self.assertEqual([s["questions"] for s in result["subsets"]], [3, 1])
-        self.assertEqual(result["record_calls"], {"search_record": 32})
+        self.assertEqual(result["record_calls"], {"search_record": 40})
         self.assertEqual(result["summary"][0]["score"], 1.0)
 
     def test_reading_observations_or_events_counts_as_below_the_memories(self):
@@ -277,6 +277,45 @@ class Results(unittest.TestCase):
     def test_an_unknown_verdict_counts_as_wrong(self):
         run = check_history.judged(run_of("d1", "log", "m", None), fake_history().questions[0], FakeJudge({"verdict": "maybe"}))
         self.assertEqual(run["verdict"], "wrong")
+
+
+class FromTheRecord(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.record = Path(self.dir.name) / "record.sqlite"
+        with closing(sqlite3.connect(self.record)) as db:
+            db.executescript(
+                "CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, kind TEXT, help TEXT, at_ms INTEGER);"
+                "CREATE TABLE marks(answer_no INTEGER, item TEXT, mark TEXT);"
+                "INSERT INTO answers VALUES (1, 'practice', 'none', 1767312000000), (2, 'practice', 'hint', 1767398400000), "
+                "(3, 'test', 'none', 1767398400000);"
+                "INSERT INTO marks VALUES (1, 'pairs', 'wrong'), (2, 'pairs', 'right'), (3, 'pairs', 'right');")
+        rows = [{"saw": "gap", "words": "why does order not matter?", "day": "2026-01-02", "struck": False},
+                {"saw": "explained", "words": "three coins, " + "x" * 200, "day": "2026-01-02", "after": "broke", "struck": False},
+                {"saw": "used", "words": "counted each pair once", "day": "2026-01-01", "struck": True}]
+        self.views = [{"items": [{"id": "pairs", "title": "Counting pairs", "record": "2 answers, no pass", "evidence": {"noticed": rows}},
+                                 {"id": "rest", "title": "Never met", "record": "never asked", "evidence": {}}]}]
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_facts_list_the_practice_answers_and_leave_the_rows_out(self):
+        text = history_record.record_facts(self.record, self.views, "UTC")
+        self.assertIn("- pairs (Counting pairs): 2 answers, no pass. Answers: 01-02 00:00 wrong; 01-03 00:00 right (hint).", text)
+        self.assertNotIn("why does order", text)
+        self.assertNotIn("Never met", text)
+
+    def test_the_rows_follow_their_item_cut_short_and_without_the_struck(self):
+        text = history_record.record_facts(self.record, self.views, "UTC", noticed=True)
+        self.assertIn("    2026-01-02 lacked: why does order not matter?", text)
+        self.assertIn("…; then missed", text)
+        self.assertNotIn("counted each pair once", text)
+
+    def test_the_arm_with_the_rows_reads_them_and_the_log(self):
+        history = SimpleNamespace(course="Counting", as_of="2026-01-03T10:00:00")
+        prompt = check_history.system_prompt(history, check_history.NOTICED, "the rows")
+        self.assertIn("FACTS\nthe rows", prompt)
+        self.assertIn("search_record", prompt)
 
 
 if __name__ == "__main__":

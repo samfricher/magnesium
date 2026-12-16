@@ -919,7 +919,7 @@ impl NoticeHook {
     const fn turn_notice_limit(self) -> usize {
         match self {
             Self::SessionStart { .. } => 4096,
-            Self::UserPromptSubmit => 1024,
+            Self::UserPromptSubmit => 1536,
         }
     }
 }

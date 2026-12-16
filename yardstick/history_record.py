@@ -418,6 +418,49 @@ def facts(store: Path, zone_name: str | None = None, progress: dict | None = Non
     return "\n".join(lines)
 
 
+NOTICED_LINES = 6
+NOTICED_CHARS = 120
+AFTER = {"right": "then right", "broke": "then missed", "again": "then explained again", "nothing": "nothing on it since"}
+
+
+def noticed_lines(rows: list[dict] | None) -> list[str]:
+    lines = []
+    for row in [r for r in rows or [] if not r.get("struck")][:NOTICED_LINES]:
+        words = " ".join(row["words"].split())
+        words = words if len(words) <= NOTICED_CHARS else words[:NOTICED_CHARS - 1].rstrip() + "…"
+        if row["saw"] == "explained":
+            lines.append(f"{row['day']} explained as: {words}; {AFTER[row['after']]}")
+        else:
+            lines.append(f"{row['day']} {'lacked' if row['saw'] == 'gap' else 'used right'}: {words}")
+    return lines
+
+
+def record_facts(record: Path, views: list[dict], zone_name: str | None = None, noticed: bool = False) -> str:
+    zone = zone_of(zone_name)
+    items = {}
+    for view in views:
+        for item in view.get("items") or []:
+            items.setdefault(item["id"], item)
+    with closing(read_only(record)) as db:
+        answers: dict[str, list[str]] = defaultdict(list)
+        for row in db.execute("SELECT m.item, a.at_ms, m.mark, a.help FROM marks m JOIN answers a USING (answer_no) "
+                              "WHERE a.kind = 'practice' ORDER BY a.at_ms, a.answer_no"):
+            answers[row["item"]].append(f"{stamp(row['at_ms'], zone)[5:16]} {row['mark']}" + (f" ({row['help']})" if row["help"] != "none" else ""))
+    lines = ["Items with anything on the record. For each: what Magnesium computes, then each answer in turn as month-day time, mark, help."]
+    if noticed:
+        lines[0] += (" Then, newest first, what his messages showed on it outside its own marks (lacked, or used right), and the form each "
+                     "explanation took with what came after it.")
+    for ident, item in items.items():
+        seen = noticed_lines((item.get("evidence") or {}).get("noticed")) if noticed else []
+        if not answers.get(ident) and not seen and item.get("record") in (None, "never asked"):
+            continue
+        line = f"- {ident} ({item.get('title') or ''}): {item.get('record') or 'never asked'}"
+        if answers.get(ident):
+            line += ". Answers: " + "; ".join(answers[ident])
+        lines += [line + "."] + [f"    {one}" for one in seen]
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "serve":
         serve(Path(sys.argv[2]))

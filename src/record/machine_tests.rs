@@ -42,7 +42,10 @@ enum Step {
         source: Option<&'static str>,
         slip: bool,
         posed: &'static str,
+        step: Option<(usize, &'static str)>,
     },
+    Notice(usize, &'static str),
+    Strike(i64, bool),
     TestMark(usize, &'static str),
     Amend(&'static str, Option<usize>),
     Correct(usize, &'static str),
@@ -108,8 +111,12 @@ impl ReferenceStateMachine for Told {
             ),
             proptest::bool::weighted(0.3),
             prop_oneof![3 => Just("as_source"), 2 => Just("new_setting"), 1 => Just("step_supplied")],
+            proptest::option::weighted(
+                0.4,
+                (item.clone(), prop_oneof![3 => Just("used"), 1 => Just("gap")]),
+            ),
         )
-            .prop_map(|(item, mark, help, sure, source, slip, posed)| Step::Answer {
+            .prop_map(|(item, mark, help, sure, source, slip, posed, step)| Step::Answer {
                 item,
                 mark,
                 help,
@@ -117,6 +124,7 @@ impl ReferenceStateMachine for Told {
                 source,
                 slip,
                 posed,
+                step,
             });
         let mut steps = vec![
             (
@@ -150,6 +158,18 @@ impl ReferenceStateMachine for Told {
                     .boxed(),
             ),
             (9, answer.boxed()),
+            (
+                2,
+                (item.clone(), prop_oneof![Just("used"), Just("gap")])
+                    .prop_map(|(item, saw)| Step::Notice(item, saw))
+                    .boxed(),
+            ),
+            (
+                1,
+                (1_i64..12, proptest::bool::ANY)
+                    .prop_map(|(line, struck)| Step::Strike(line, struck))
+                    .boxed(),
+            ),
             (
                 1,
                 (item.clone(), mark.clone())
@@ -200,7 +220,15 @@ impl ReferenceStateMachine for Told {
                 state.shown.insert(*item, state.now);
                 state.kinds.push(("explain", false));
             }
-            Step::Pose(_, _) | Step::Correct(_, _) | Step::Dispute(_) | Step::End => {
+            Step::Strike(_, _) => {
+                state.now += MINUTE;
+                return state;
+            }
+            Step::Pose(_, _)
+            | Step::Notice(_, _)
+            | Step::Correct(_, _)
+            | Step::Dispute(_)
+            | Step::End => {
                 state.now += MINUTE;
                 state.kinds.push(("talk", false));
             }
@@ -330,6 +358,7 @@ impl StateMachineTest for Record {
                 source,
                 slip,
                 posed,
+                step,
             } => {
                 let id = ITEMS[item];
                 let (before, _) = passes_of(&record.conn, id, at);
@@ -347,7 +376,7 @@ impl StateMachineTest for Record {
                 let committed = written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "answer", "answers": [answer]}),
+                    &json!({"message": "answer", "answers": [answer], "noticed": step.iter().map(|(step, saw)| json!({"item": ITEMS[*step], "saw": saw, "words": "in the answer", "in_answer": "it"})).collect::<Vec<_>>()}),
                     false,
                     at,
                 );
@@ -382,6 +411,29 @@ impl StateMachineTest for Record {
                     other => panic!("a practice answer was recorded as {other}"),
                 }
                 record.answer_ids.push(committed.answers[0].id.clone());
+            }
+            Step::Notice(item, saw) => {
+                let before = passes_of(&record.conn, ITEMS[item], at);
+                written(
+                    &mut record.conn,
+                    n,
+                    &json!({"message": "talk", "noticed": [{"item": ITEMS[item], "saw": saw, "words": "in talk"}]}),
+                    false,
+                    at,
+                );
+                assert_eq!(passes_of(&record.conn, ITEMS[item], at), before);
+            }
+            Step::Strike(line, struck) => {
+                let there: bool = record
+                    .conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM observations WHERE observation_no = ?1)",
+                        [line],
+                        |r| r.get(0),
+                    )
+                    .expect("a count");
+                let done = super::noticed::strike(&mut record.conn, line, struck, at);
+                assert_eq!(done.is_ok(), there);
             }
             Step::TestMark(item, mark) => {
                 let committed = written(
@@ -454,11 +506,7 @@ impl StateMachineTest for Record {
         conn.execute_batch("ROLLBACK TO rebuilt; RELEASE rebuilt")
             .expect("the rebuild is undone");
         assert_eq!(kept, rebuilt, "the kept projections differ from a rebuild");
-        let model = state::Model::load(conn);
-        let replayed: BTreeMap<String, state::ItemState> = state::events(conn, i64::MAX)
-            .into_iter()
-            .map(|(item, list)| (item, state::fold(&list, &model)))
-            .collect();
+        let replayed = state::replay(conn, i64::MAX);
         assert_eq!(
             state::projected(conn).expect("the projections read"),
             replayed
@@ -478,7 +526,10 @@ impl StateMachineTest for Record {
         assert_eq!(explains as usize, expected, "{:?}", told.kinds);
         let schedule = super::schedule::compute(conn, None, told.now, told.now);
         for (item, plan) in &schedule.items {
-            let state = &replayed[item];
+            let Some(state) = replayed.get(item).filter(|state| state.last.is_some()) else {
+                assert!(plan.gap.is_some() && !plan.settled);
+                continue;
+            };
             let needed = if state.reset { 3 } else { 2 };
             assert_eq!(plan.needed, needed);
             assert_eq!(

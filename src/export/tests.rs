@@ -68,12 +68,10 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
     assert_eq!(data["record"]["earlier_answers"], json!([]));
     assert_eq!(data["map"]["files"][0]["path"], "notes.txt");
     assert_eq!(data["captured"], json!([]));
-    for older in [
-        "learner_memories",
-        "observations",
-        "review_items",
-        "attempts",
-    ] {
+    assert_eq!(data["record"]["observations"], json!([]));
+    assert_eq!(data["record"]["standing"], json!([]));
+    assert!(data.get("observations").is_none());
+    for older in ["learner_memories", "review_items", "attempts"] {
         assert!(data.get(older).is_none() && data["record"].get(older).is_none());
     }
     let manifest: Value =
@@ -98,6 +96,10 @@ fn export_holds_every_row_of_the_record_and_the_map_and_says_what_it_leaves_out(
         "{readme}"
     );
     assert!(readme.contains("state.sqlite"), "{readme}");
+    assert!(
+        readme.contains("The ones for every study folder are kept once"),
+        "{readme}"
+    );
     assert!(!destination.join("sittings.json").exists());
 }
 #[test]

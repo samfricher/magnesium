@@ -2,7 +2,7 @@ import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
 import { CHECKS_WORDS } from "./lesson";
-import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
 import { pageOf } from "./ahead";
 
@@ -76,6 +76,14 @@ let notSetUp = has("not-set-up");
 let folders = firstOpen ? [] : [FOLDER, "/Users/you/Study/Linear-Algebra", "/Users/you/Study/Statistics"];
 let open: string | null = FOLDER;
 const DAY_MS = 86_400_000;
+let requests: StandingWish[] = [];
+const requested = (change?: StandingChange): StandingWish[] => {
+  const ended = change?.end ?? change?.move;
+  const words = change?.add ?? requests.find((wish) => wish.id === change?.move)?.words;
+  requests = requests.filter((wish) => wish.id !== ended);
+  if (words) requests = [...requests, { id: `${change?.every_course ? "e" : "s"}${Date.now()}`, words, every_course: change?.every_course === true, at_ms: Date.now() }];
+  return requests;
+};
 const openedMs: Record<string, number> = {
   [FOLDER]: Date.now() - (week ? 7 : 2) * DAY_MS,
   "/Users/you/Study/Linear-Algebra": Date.now() - (week ? 9 : 3) * DAY_MS,
@@ -593,6 +601,9 @@ export function demoCore(): Core {
     materialList: async () => ({ names: materialNames, files: materialNames.length + 4, keys: 1 }),
     marks: async () => [...keptMarks(), ...marks],
     courseMap: async () => null,
+    strikeLine: async () => {},
+    standing: async (_folder, change) => requested(change),
+    loggedMessage: async () => Promise.reject(new Error("that message is not in this folder’s log")),
     answersOnly: async () => has("answers-only"),
     onDrop: async () => () => {},
     source: async (path): Promise<Source> => {

@@ -1969,7 +1969,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2482,7 +2482,7 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
         .unwrap();
     assert_eq!(
         (version.as_str(), corrections, opinion.as_str()),
-        ("7", 1, "the sign")
+        ("8", 1, "the sign")
     );
     for item in ["latched", "fixed"] {
         assert_eq!(
@@ -3283,4 +3283,83 @@ fn seven_is_the_first_count_from_which_chance_seldom_makes_a_sound_sure_look_lik
     let first = (1..=60u64).find(|from| (*from..=60).all(rare)).unwrap();
     assert_eq!(first, super::evidence::LATER_CHECKS_FOR_A_SENTENCE);
     assert!(!rare(6), "{}", half_or_fewer_hold(6, sure));
+}
+
+#[test]
+fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_once() {
+    let old = store::in_memory_as_made_before_the_open_record().unwrap();
+    old.execute_batch(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:lesson', 1000, '2026-12-01', 'answer', '{}');
+         INSERT INTO answers(answer_no, answer_id, turn_no, kind, posed, help, source, at_ms, day) VALUES
+           (1, 'a1', 1, 'practice', 'as_source', 'none', 'closed', 1000, '2026-12-01');
+         INSERT INTO answer_items(answer_no, item, mark, outcome, why) VALUES
+           (1, 'variance', 'right', 'pass', 'from memory');",
+    )
+    .unwrap();
+    let conn = store::brought_up_to_date(old).unwrap();
+    let conn = store::brought_up_to_date(conn).unwrap();
+    assert_eq!(
+        marks_of(&conn, "a1", "variance"),
+        ("right".to_owned(), "pass".to_owned())
+    );
+    let (version, empty): (String, i64) = conn
+        .query_row(
+            "SELECT (SELECT value FROM meta WHERE key = 'version'),
+                    (SELECT count(*) FROM standing) + (SELECT count(*) FROM standing_ends)
+                    + (SELECT count(*) FROM observations) + (SELECT count(*) FROM observation_strikes)
+                    + (SELECT count(*) FROM explained_as) + (SELECT count(*) FROM answer_strikes)
+                    + (SELECT count(*) FROM explained_strikes)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((version.as_str(), empty), ("8", 0));
+    conn.execute_batch(
+        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
+         INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",
+    )
+    .unwrap();
+    for refused in [
+        "DELETE FROM answer_strikes",
+        "UPDATE answer_strikes SET struck = 0",
+        "DELETE FROM observations",
+        "UPDATE observations SET kind = 'used'",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
+    let root = std::env::temp_dir().join(crate::learner::store::new_id("later-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
+        .unwrap()
+        .unwrap();
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute_batch(&format!(
+            "UPDATE meta SET value = '{}' WHERE key = 'version'; DROP VIEW turn_kinds;",
+            store::VERSION + 1
+        ))
+        .unwrap();
+    }
+    let path = store::path(&workspace);
+    let before = std::fs::read(&path).unwrap();
+    let refused = store::open(&workspace).err().unwrap();
+    assert!(refused.contains("newer Magnesium"), "{refused}");
+    let unread = store::open_read(&workspace).err().unwrap();
+    assert_eq!(unread, refused);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let raw = Connection::open(&path).unwrap();
+    let still_gone: bool = raw
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'turn_kinds')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(still_gone);
 }

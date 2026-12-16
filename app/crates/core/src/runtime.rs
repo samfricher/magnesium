@@ -220,10 +220,10 @@ pub fn record_checks(folder: &Path) -> Option<RecordChecks> {
 pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
     let out = run(folder, &["map", "--json"], Duration::from_secs(10)).ok()?;
     let overview: Value = serde_json::from_str(&out).ok()?;
-    if overview["map"] == "none" {
-        return Some(json!({"map": "none"}));
-    }
     let targets = overview["targets"].as_array().cloned().unwrap_or_default();
+    if overview["map"] == "none" || targets.is_empty() {
+        return Some(json!({"map": "none", "noticed_beside": overview["noticed_beside"]}));
+    }
     let slug = target
         .filter(|wanted| {
             targets
@@ -241,6 +241,75 @@ pub fn course_map(folder: &Path, target: Option<&str>) -> Option<Value> {
     let mut view: Value = serde_json::from_str(&out).ok()?;
     view["targets"] = Value::Array(targets);
     Some(view)
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Struck {
+    pub line: Option<i64>,
+    pub turn: Option<i64>,
+    pub item: Option<String>,
+    pub struck: bool,
+}
+
+pub fn strike(folder: &Path, asked: &Struck) -> Result<(), String> {
+    let mut args = vec!["_internal".to_owned(), "strike".to_owned()];
+    match (asked.line, asked.turn, &asked.item) {
+        (Some(line), _, _) => args.push(format!("--line={line}")),
+        (None, Some(turn), Some(item)) => {
+            args.push(format!("--explained={turn}"));
+            args.push(format!("--item={item}"));
+        }
+        _ => return Err("nothing was named to strike".to_owned()),
+    }
+    if !asked.struck {
+        args.push("--back".to_owned());
+    }
+    asked_of(folder, &args).map(drop)
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct StandingChange {
+    pub add: Option<String>,
+    pub end: Option<String>,
+    #[serde(rename = "move")]
+    pub moved: Option<String>,
+    #[serde(default)]
+    pub every_course: bool,
+}
+
+pub fn standing(folder: &Path, change: &StandingChange) -> Result<Value, String> {
+    let mut args = vec!["_internal".to_owned(), "standing".to_owned()];
+    for (name, value) in [
+        ("add", &change.add),
+        ("end", &change.end),
+        ("move", &change.moved),
+    ] {
+        if let Some(value) = value {
+            args.push(format!("--{name}={value}"));
+        }
+    }
+    if change.every_course {
+        args.push("--every-course".to_owned());
+    }
+    asked_of(folder, &args).map(|value| value["standing"].clone())
+}
+
+pub fn message(folder: &Path, event: &str) -> Result<Value, String> {
+    asked_of(
+        folder,
+        &[
+            "_internal".to_owned(),
+            "message".to_owned(),
+            format!("--event={event}"),
+        ],
+    )
+}
+
+fn asked_of(folder: &Path, args: &[String]) -> Result<Value, String> {
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let out = run(folder, &args, Duration::from_secs(10))
+        .map_err(|e| e.trim_start_matches("magnesium: ").to_owned())?;
+    serde_json::from_str(&out).map_err(|e| format!("its answer was not readable ({e})"))
 }
 
 pub fn nearest_target(targets: &[Value]) -> Option<String> {
@@ -343,7 +412,7 @@ pub fn upgrade(root: &Path) -> Result<(), String> {
     .map(|_| ())
 }
 
-pub const WINDOW_FEATURES_NEEDED: u64 = 6;
+pub const WINDOW_FEATURES_NEEDED: u64 = 7;
 
 pub fn window_features(program: &Path) -> Option<u64> {
     let mut command = command(program);

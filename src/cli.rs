@@ -303,6 +303,43 @@ pub(crate) fn command() -> ClapCommand {
                 .subcommand(ClapCommand::new("extract-pdf"))
                 .subcommand(ClapCommand::new("index"))
                 .subcommand(
+                    ClapCommand::new("strike")
+                        .arg(
+                            Arg::new("line")
+                                .long("line")
+                                .value_parser(value_parser!(i64))
+                                .required_unless_present("explained"),
+                        )
+                        .arg(
+                            Arg::new("explained")
+                                .long("explained")
+                                .value_parser(value_parser!(i64))
+                                .requires("item")
+                                .conflicts_with("line"),
+                        )
+                        .arg(Arg::new("item").long("item"))
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue)),
+                )
+                .subcommand(
+                    ClapCommand::new("message")
+                        .arg(Arg::new("event").long("event").required(true)),
+                )
+                .subcommand(
+                    ClapCommand::new("standing")
+                        .arg(Arg::new("add").long("add").allow_hyphen_values(true))
+                        .arg(Arg::new("end").long("end").conflicts_with("add"))
+                        .arg(
+                            Arg::new("move")
+                                .long("move")
+                                .conflicts_with_all(["add", "end"]),
+                        )
+                        .arg(
+                            Arg::new("every-course")
+                                .long("every-course")
+                                .action(ArgAction::SetTrue),
+                        ),
+                )
+                .subcommand(
                     ClapCommand::new("hook")
                         .arg(Arg::new("plugin-version").long("plugin-version"))
                         .arg(Arg::new("adapter-protocol-version").long("adapter-protocol-version"))

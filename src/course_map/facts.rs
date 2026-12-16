@@ -771,6 +771,7 @@ impl Evidence {
         json!({
             "answers": d.answers,
             "passes": d.passes,
+            "steps": d.steps,
             "practised": d.practised,
             "helped": d.helped,
             "missed": d.missed,
@@ -781,6 +782,7 @@ impl Evidence {
             "last_shown_day": day(d.last_shown_ms),
             "choice": d.choice,
             "note": d.note,
+            "noticed": d.noticed,
             "due": d.due,
         })
     }

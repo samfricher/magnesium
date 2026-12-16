@@ -23,7 +23,7 @@ pub(crate) enum RecordAction {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordRequest {
     #[schemars(
-        description = "search finds the learner's messages, your replies and the notes on missed parts that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
+        description = "search finds the learner's messages, your replies and the notes on marks that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
     )]
     pub(crate) action: RecordAction,
     #[serde(default)]
@@ -42,12 +42,12 @@ pub(crate) struct RecordRequest {
     pub(crate) count: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices."
+        description = "query: one SELECT. The verbatim log is learning_events (speaker, kind, text, captured_at_ms, host_thread_id); attempts holds the older marks; the per-item record is record.turns, record.touches, record.tasks, record.task_items, record.answers, record.answer_items, record.marks (each answer item's mark and outcome after any correction), record.corrections, record.disputes (marks the learner disputed), record.notes, record.choices, record.noticed (item, saw, words: what a message showed, gap or used, or how it was explained; none the learner struck)."
     )]
     pub(crate) sql: Option<String>,
 }
 
-fn open_log(workspace: &Workspace) -> Result<Connection, String> {
+pub(super) fn open_log(workspace: &Workspace) -> Result<Connection, String> {
     let path = workspace.store_path();
     crate::workspace::reject_symlink_components(&path, workspace.control()).map_err(fail)?;
     let conn =
@@ -237,17 +237,21 @@ fn search(workspace: &Workspace, request: &RecordRequest) -> Result<Value, Strin
     Ok(out)
 }
 
-pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
+pub(super) fn event_message(workspace: &Workspace, event: &str) -> Option<(String, String)> {
     open_log(workspace)
         .ok()?
         .query_row(
-            "SELECT text FROM learning_events WHERE event_id = ?1",
+            "SELECT speaker, text FROM learning_events WHERE event_id = ?1",
             [event],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .ok()
         .flatten()
+}
+
+pub(super) fn event_text(workspace: &Workspace, event: &str) -> Option<String> {
+    event_message(workspace, event).map(|(_, text)| text)
 }
 
 pub(super) fn event_said(workspace: &Workspace, event: &str) -> Option<crate::learner::WindowSaid> {

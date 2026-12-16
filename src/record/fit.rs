@@ -76,7 +76,8 @@ pub(crate) fn lapses(reviews: &[(FSRSReview, NaiveDate, i64)]) -> u32 {
 
 pub(crate) fn checks(conn: &Connection, now_ms: i64) -> Vec<FSRSItem> {
     let mut out: Vec<(i64, FSRSItem)> = Vec::new();
-    for list in events(conn, now_ms).into_values() {
+    for mut list in events(conn, now_ms).into_values() {
+        list.retain(|event| !event.step);
         let reviews = reviews(&list);
         for end in 1..reviews.len() {
             if reviews[end].0.delta_t >= 1.0 {

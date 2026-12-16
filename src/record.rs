@@ -5,8 +5,10 @@ mod evidence;
 mod facts;
 mod fit;
 mod metrics;
+mod noticed;
 mod schedule;
 mod search;
+mod standing;
 mod state;
 pub(crate) mod store;
 mod turn;
@@ -19,11 +21,15 @@ mod machine_tests;
 #[cfg(test)]
 mod metrics_tests;
 #[cfg(test)]
+mod noticed_tests;
+#[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
 mod schedule_tests;
+#[cfg(test)]
+mod standing_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -50,7 +56,14 @@ pub(crate) fn evidence(
     now_ms: i64,
 ) -> Option<RecordEvidence> {
     let conn = store::open_read(workspace).ok()??;
-    Some(evidence::read(&conn, view, target, now_ms))
+    let log = search::open_log(workspace).ok();
+    Some(evidence::read_beside(
+        &conn,
+        log.as_ref(),
+        view,
+        target,
+        now_ms,
+    ))
 }
 
 pub(crate) fn errors(workspace: &Workspace, view: Option<&crate::course_map::RecordView>) -> Value {
@@ -489,7 +502,7 @@ pub(crate) fn turn_facts(
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let Some(conn) = store::open_read(workspace).ok().flatten() else {
-        return Vec::new();
+        return facts::requests_fact(None, &[]).into_iter().collect();
     };
     let view = crate::course_map::record_view(workspace);
     facts::turn_facts(
@@ -610,6 +623,76 @@ pub(crate) fn metrics_value(workspace: &Workspace, now_ms: i64) -> Result<Value,
     };
     let view = crate::course_map::record_view(workspace);
     Ok(metrics::read(&conn, view.as_ref(), now_ms))
+}
+
+pub(crate) fn by_hand(
+    change: impl FnOnce(&Workspace, i64) -> Result<Value, String>,
+) -> std::process::ExitCode {
+    let done = std::env::current_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|cwd| workspace_at(&cwd))
+        .and_then(|workspace| change(&workspace, crate::learner::store::now_ms()));
+    match done {
+        Ok(value) => {
+            println!("{value}");
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn strike_by_hand(
+    workspace: &Workspace,
+    line: Option<i64>,
+    explained: Option<(i64, String)>,
+    struck: bool,
+    now_ms: i64,
+) -> Result<Value, String> {
+    let mut conn = store::open(workspace)?;
+    let item = match (line, explained) {
+        (Some(line), _) => noticed::strike(&mut conn, line, struck, now_ms)?,
+        (None, Some((turn, item))) => noticed::strike_form(&mut conn, turn, &item, struck, now_ms)?,
+        (None, None) => return Err("name a line, or a turn and its item".to_owned()),
+    };
+    Ok(json!({"item": item, "struck": struck}))
+}
+
+pub(crate) fn message_by_hand(workspace: &Workspace, event: &str) -> Result<Value, String> {
+    search::event_message(workspace, event)
+        .map(|(speaker, text)| json!({"speaker": speaker, "text": text}))
+        .ok_or_else(|| "that message is not in this folder's log".to_owned())
+}
+
+pub(crate) fn standing_by_hand(
+    workspace: &Workspace,
+    add: Option<&str>,
+    end: Option<&str>,
+    moved: Option<&str>,
+    every_course: bool,
+    now_ms: i64,
+) -> Result<Value, String> {
+    if add.is_none() && end.is_none() && moved.is_none() {
+        let conn = store::open_read(workspace)?;
+        return Ok(json!({"standing": standing::to_json(conn.as_ref())}));
+    }
+    let mut conn = store::open(workspace)?;
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(store::fail)?;
+    if let Some(words) = add {
+        standing::add(&tx, None, words, every_course, now_ms)?;
+    }
+    let ending = match (end, moved) {
+        (Some(id), _) => standing::end(&tx, id, now_ms)?.1,
+        (None, Some(id)) => standing::rescope(&tx, id, every_course, now_ms)?.1,
+        (None, None) => standing::Ending::default(),
+    };
+    tx.commit().map_err(store::fail)?;
+    ending.finish(now_ms)?;
+    Ok(json!({"standing": standing::to_json(Some(&conn))}))
 }
 
 pub(crate) fn print_metrics(as_json: bool) -> std::process::ExitCode {

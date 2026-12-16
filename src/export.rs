@@ -113,7 +113,7 @@ fn readable(record: &Value, map: &Value, captured: usize) -> String {
         "## Messages\n\n{captured} messages and replies kept word for word, in `captured`.\n\n"
     ));
     text.push_str(&format!(
-        "## Not in this export\n\nAn earlier version of Magnesium kept its notes about the learner, its review list, its practice items and its lesson checkpoints in `{}/state.sqlite`. That file stays in the study folder, unchanged, and is not copied here. Its marked answers are here, as `earlier_answers`.\n",
+        "## Not in this export\n\nAn earlier version of Magnesium kept its notes about the learner, its review list, its practice items and its lesson checkpoints in `{}/state.sqlite`. That file stays in the study folder, unchanged, and is not copied here. Its marked answers are here, as `earlier_answers`.\n\nThe standing requests for this folder are here, in `standing`. The ones for every study folder are kept once for this computer, in Magnesium's own folder, and are not copied here.\n",
         crate::workspace::CONTROL_DIR
     ));
     text
