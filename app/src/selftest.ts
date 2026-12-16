@@ -1784,7 +1784,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       seen.startsOff = !memoryOn();
       const onLine = await sendFrom("composer", "LINE ANSWER one");
       seen.onLine = onLine;
-      if (memoryOn() || onLine?.source !== "open" || !onLine.line || onLine.answer || onLine.confidence) throw new Error(`card design: words typed on the line under an open task did not carry the source and where they were typed: ${JSON.stringify(seen)}`);
+      if (memoryOn() || onLine?.source !== undefined || !onLine?.line || onLine.answer || onLine.confidence) throw new Error(`card design: words typed on the line under an untouched practice task did not say where they were typed, or claimed a source: ${JSON.stringify(seen)}`);
       await settled("the reply to the words on the line");
 
       const link = () => document.querySelector<HTMLElement>(".session.in-front article.turn .tutor a.source, .session.in-front [data-role='answer-card'] a.source");

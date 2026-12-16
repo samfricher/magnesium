@@ -43,14 +43,15 @@ assert.deepEqual(
   "lines the learner pasted stay in their words and what they chose goes beside them",
 );
 
-const chat = (more = {}) => line({ role: "chat", confidence: "sure", expr: "x", taskOpen: false, ...more });
+const chat = (more = {}) => line({ role: "chat", confidence: "sure", expr: "x", taskOpen: false, besideTask: true, ...more });
 assert.deepEqual(
   sentWords(chat({ text: "x = 2" })),
   { text: "x = 2", signals: { source: "closed", line: true } },
   "an answer typed by habit under the card carries what the window saw and where it was typed, and no sureness: the line has none",
 );
 assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: "peeked" })), { text: "why n - 1?", signals: { source: "peeked", line: true } }, "so does a question: the tutor judges which it is");
-assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: null })), { text: "why n - 1?", signals: {} }, "with no task open the line says nothing");
+assert.deepEqual(sentWords(chat({ text: "x = 2", source: null })), { text: "x = 2", signals: { line: true } }, "with no source known, the line still says where it was typed");
+assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: null, besideTask: false })), { text: "why n - 1?", signals: {} }, "with no task open the line says nothing");
 assert.deepEqual(
   sentWords(chat({ text: "my work", files: photo })),
   { text: "my work\n\nA file for you to read: Study/handed-in/working.png. It may be my working or material I’m learning from.", signals: { source: "closed", line: true } },
@@ -62,10 +63,11 @@ assert.deepEqual(sentWords(chat({ text: "/ is division?" })).signals, { source: 
 assert.deepEqual(sentWords(chat({ text: "no idea" })), { text: "no idea", signals: { source: "closed", line: true } }, "help words say where they were typed and what was seen too");
 assert.deepEqual(sentWords(line({ text: "no idea" })), { text: "no idea", signals: { source: "closed" } }, "from the card, help words carry no answer label and no sureness");
 
-const one = (more = {}) => line({ role: "line", ...more });
+const one = (more = {}) => line({ role: "line", besideTask: true, ...more });
 assert.deepEqual(sentWords(one({ text: "x = 2", confidence: "guess" })), { text: "x = 2", signals: { confidence: "guess", source: "closed", line: true } }, "the one line says what was chosen and where, and never that it is an answer");
 assert.deepEqual(sentWords(one({ text: "x = 2", taskOpen: false, confidence: "guess" })), { text: "x = 2", signals: { source: "closed", line: true } }, "while the tutor asks its own question, the task is still open and its source still known");
-assert.deepEqual(sentWords(one({ text: "start on week 5", taskOpen: false, source: null, confidence: "sure" })), { text: "start on week 5", signals: {} }, "with no task open there is nothing to be sure of");
+assert.deepEqual(sentWords(one({ text: "start on week 5", taskOpen: false, besideTask: false, source: null, confidence: "sure" })), { text: "start on week 5", signals: {} }, "with no task open there is nothing to be sure of");
+assert.deepEqual(sentWords(one({ text: "x = 2", source: null })), { text: "x = 2", signals: { line: true } }, "an untouched practice task sends no source, and the line still says where");
 assert.deepEqual(sentWords(one({ text: "/magnesium:papers" })), { text: "/magnesium:papers" });
 assert.deepEqual(sentWords(line({ text: "start", role: "rest", taskOpen: false })), { text: "start" }, "a line outside a lesson carries no fields");
 
@@ -94,7 +96,9 @@ assert.equal(fromMemory(check, null), true, "a check is from memory until the le
 assert.equal(fromMemory(practice, null), false);
 assert.equal(sourceOf(null, null), null);
 assert.equal(sourceOf(check, null), "closed");
-assert.equal(sourceOf(practice, null), "open", "From memory off is open book, on any task");
+assert.equal(sourceOf(practice, null), null, "the window did not see what was open beside a practice task whose switch was never touched");
+assert.equal(sourceOf(practice, turnMemory(practice, turnMemory(practice, null, true), false)), "open", "turned off by the learner, the answer is open book");
+assert.equal(sourceOf(practice, turnMemory(practice, null, true)), "closed", "turned on for a practice task, it is from memory");
 const off = turnMemory(check, null, false);
 assert.equal(fromMemory(check, off), false);
 assert.equal(sourceOf(check, off), "open", "turned off, the answer is practice with the source open");

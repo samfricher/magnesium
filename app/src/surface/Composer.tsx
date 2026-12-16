@@ -80,6 +80,7 @@ type Props = {
   busy: boolean;
   paused: boolean;
   taskOpen: boolean;
+  besideTask?: boolean;
   memory?: MemoryControl | null;
   source?: SourceState | null;
   label?: string | null;
@@ -278,7 +279,7 @@ export const Composer = memo(
         expr = line.trim() === "" ? drawn.expr : null;
         line = [line.trim(), "$" + drawn.tex + "$"].filter((each) => each !== "").join(" ");
       }
-      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen }), role, draft: given });
+      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen, besideTask: latest.current.besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
       setQueued(false);
@@ -724,8 +725,8 @@ export const Composer = memo(
     const field = <MathsField key={fieldMade} ref={mathsField} label="Your answer in maths" initial={fieldStart} takes={fieldTakes.current} onChange={fieldChanged} onKey={onFieldKey} />;
     const help = (words: string) => {
       setMenu(null);
-      const { role, source, taskOpen } = latest.current;
-      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen }).signals ?? {});
+      const { role, source, taskOpen, besideTask } = latest.current;
+      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen, besideTask }).signals ?? {});
     };
     const keep_ = (event: React.MouseEvent) => event.preventDefault();
 

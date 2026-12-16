@@ -2064,6 +2064,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       busy={isBusy}
                       paused={paused}
                       taskOpen={task !== null && session.cards.length === 0}
+                      besideTask={task !== null}
                       memory={cards || session.cards.length > 0 ? null : memory}
                       source={sourceOf(task, memoryKept)}
                       label={cards ? null : label}

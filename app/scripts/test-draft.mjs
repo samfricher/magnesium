@@ -90,7 +90,7 @@ assert.equal(unanswered({ ok: true, interrupted: false }, false), false);
   assert.equal(reduce(state, { type: "unsent", ms: 9 }), state);
 }
 
-const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, ...more });
+const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, besideTask: true, ...more });
 for (const role of ["answer", "line"])
   for (const text of ["I don't know", "I don’t know.", "idk", "Hint", "can I have a hint?", "I’m lost", "no idea", "No idea!", "skip", "?", "??", "I'm stuck", "I’M STUCK.", "i am stuck"])
     assert.deepEqual(sentWords(line({ role, text })), { text, signals: role === "line" ? { source: "closed", line: true } : { source: "closed" } }, `${role}: ${text} asks for help, however it is typed, and is not called an answer`);

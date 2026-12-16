@@ -469,6 +469,7 @@ export type Line = {
   source: SourceState | null;
   expr?: string | null;
   taskOpen: boolean;
+  besideTask?: boolean;
 };
 
 export const bareLine = (text: string) => /^[\s$]*$/.test(text);
@@ -501,8 +502,8 @@ export function sourceOf(task: OpenNow, kept: Memory | null): SourceState | null
   if (task === null) return null;
   const own = keptFor(task, kept);
   if (own?.opened) return "peeked";
-  if (!fromMemory(task, kept)) return "open";
-  return own?.seen ? "peeked" : "closed";
+  if (own === null) return task.check === true ? "closed" : null;
+  return own.on ? (own.seen ? "peeked" : "closed") : "open";
 }
 
 export function linksOpenBeside(state: Pick<SessionState, "task" | "taskUntold">, memory: boolean): boolean {
@@ -521,7 +522,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
   const signals: Signals = {};
   if (line.source) signals.source = line.source;
-  if (line.source && line.role !== "answer") signals.line = true;
+  if (line.besideTask && line.role !== "answer") signals.line = true;
   if (asksForHelp(text)) return { text, signals };
   if (line.role === "answer") signals.answer = true;
   if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
