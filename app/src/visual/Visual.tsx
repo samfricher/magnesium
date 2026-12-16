@@ -78,6 +78,9 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
 
   const drawn = shown.drawing !== null || shown.error !== null;
   const live = drawn && (near || height === null);
+  const stood = height ?? visual.height() ?? UNDRAWN;
+  const [laidOut, setLaidOut] = useState(false);
+  useLayoutEffect(() => setLaidOut(live), [live]);
   const keepHeight = useCallback(
     (tallNow: number) => {
       if (box.current && pastLimit(box.current)) {
@@ -93,7 +96,7 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
 
   if (!live)
     return (
-      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual" data-picture={visual.key}>
+      <figure ref={box} className="vis waiting" style={{ height: stood }} data-role="visual" data-picture={visual.key}>
         {!drawn && <Waiting title={titleIn(source)} />}
       </figure>
     );
@@ -115,7 +118,7 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
     );
   const gated = Boolean(shown.about?.predict) && shown.said === null;
   return (
-    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-picture={visual.key} data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
+    <figure ref={box} className={tall ? "vis tall" : "vis"} style={laidOut ? undefined : { minHeight: stood }} data-role="visual" data-picture={visual.key} data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
       {(title || onBeside) && (
         <figcaption className="vis-top">
           <Words className="vis-title" text={title} />
