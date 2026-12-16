@@ -1753,6 +1753,31 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       steps.whatTheWindowSaw = seen;
       const { tellStruck } = await import("./itemMarks");
 
+      await actions.session()!.say("Both boxes.\n\n**Task.** What is 3 + 3?");
+      await until("a task to queue an answer to", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true && at("answer") !== null, 15_000);
+      await sendFrom("composer", "WAIT while both boxes queue");
+      await typeInto("answer", "QUEUED CARD 6");
+      await typeInto("composer", "QUEUED LINE why six?");
+      await wait(200);
+      const queuedNow = document.querySelectorAll(".session.in-front .line.lesson .queued").length;
+      const lessonWords = async () => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.map((turn) => turn.learner);
+      await untilSo("both queued messages kept in the lesson", async () => {
+        const words = await lessonWords();
+        return words.includes("QUEUED CARD 6") && words.includes("QUEUED LINE why six?");
+      }, 30_000);
+      await settled("the replies to both queued messages");
+      const words = await lessonWords();
+      const order = [words.indexOf("WAIT while both boxes queue"), words.indexOf("QUEUED CARD 6"), words.indexOf("QUEUED LINE why six?")];
+      actions.run("close-session");
+      await until("the session to close before it is opened again", () => actions.session() === null, 10_000);
+      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
+      await until("the session opened again", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
+      await wait(400);
+      const drawn = Array.from(document.querySelectorAll(".session.in-front .you")).map((each) => each.textContent ?? "");
+      const shownAgain = ["QUEUED CARD 6", "QUEUED LINE why six?"].map((words) => drawn.some((each) => each.startsWith(words)));
+      seen.queued = { queuedNow, order, shownAgain };
+      if (queuedNow !== 2 || !(order[0] >= 0 && order[0] < order[1] && order[1] < order[2]) || shownAgain.includes(false)) throw new Error(`card design: two messages queued in both boxes did not both reach the saved lesson, in order: ${JSON.stringify(seen.queued)}`);
+
       await actions.session()!.say("For the source.\n\n**Task.** What is on the first slide of [Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1)?");
       await until("a practice task that cites a source", () => idle() && actions.session()?.probe().task?.includes("first slide") === true && at("answer") !== null, 15_000);
       const asked = actions.session()!.probe().task!;
@@ -1783,30 +1808,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await settled("the reply to the answer given again");
       document.querySelector<HTMLElement>(".session.in-front [data-role='side-panel'] .side-tab.here .side-close")?.click();
 
-      await actions.session()!.say("Both boxes.\n\n**Task.** What is 3 + 3?");
-      await until("a task to queue an answer to", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true && at("answer") !== null, 15_000);
-      await sendFrom("composer", "WAIT while both boxes queue");
-      await typeInto("answer", "QUEUED CARD 6");
-      await typeInto("composer", "QUEUED LINE why six?");
-      await wait(200);
-      const queuedNow = document.querySelectorAll(".session.in-front .line.lesson .queued").length;
-      const lessonWords = async () => (await api.lessonPage(folder, sessions[0].session, null, 400)).turns.map((turn) => turn.learner);
-      await untilSo("both queued messages kept in the lesson", async () => {
-        const words = await lessonWords();
-        return words.includes("QUEUED CARD 6") && words.includes("QUEUED LINE why six?");
-      }, 30_000);
-      await settled("the replies to both queued messages");
-      const words = await lessonWords();
-      const order = [words.indexOf("WAIT while both boxes queue"), words.indexOf("QUEUED CARD 6"), words.indexOf("QUEUED LINE why six?")];
-      actions.run("close-session");
-      await until("the session to close before it is opened again", () => actions.session() === null, 10_000);
-      actions.openSession(folder, sessions[0].session, sessions[0].title ?? "");
-      await until("the session opened again", () => document.querySelector(".session.in-front .now.lesson") !== null, 10_000);
-      await wait(400);
-      const drawn = Array.from(document.querySelectorAll(".session.in-front .you")).map((each) => each.textContent ?? "");
-      const shownAgain = ["QUEUED CARD 6", "QUEUED LINE why six?"].map((words) => drawn.some((each) => each.startsWith(words)));
-      seen.queued = { queuedNow, order, shownAgain };
-      if (queuedNow !== 2 || !(order[0] >= 0 && order[0] < order[1] && order[1] < order[2]) || shownAgain.includes(false)) throw new Error(`card design: two messages queued in both boxes did not both reach the saved lesson, in order: ${JSON.stringify(seen.queued)}`);
       actions.run("close-session");
       await until("that session to close", () => actions.session() === null, 10_000);
     }
