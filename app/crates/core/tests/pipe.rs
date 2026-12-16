@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use mg_core::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
-    Harness, NoticeKind, Payment, StartOptions,
+    Harness, NoticeKind, Payment, Signals, StartOptions, Sureness,
 };
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store};
@@ -1759,6 +1759,56 @@ fn a_clean_conversation_that_dies_before_it_takes_the_message_leaves_it_to_the_o
         assert_ne!(second, id);
         assert_eq!(said, format!("This is turn 1 of {second}."));
     }
+}
+
+#[test]
+fn a_message_the_clean_conversation_dies_on_reaches_the_one_it_had_saying_where_it_was_typed_and_how_sure()
+ {
+    let mut lesson = Lesson::begun("Sampling");
+    lesson.hours_pass(2);
+    lesson.program_is_there(false);
+    let written = std::process::Command::new("/bin/sh")
+        .args([
+            "-c",
+            "printf '%s\\n' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+            "sh",
+            "#!/bin/sh\nwhile read -r line; do case $line in *HISTORY*) exit 1 ;; esac; done",
+        ])
+        .arg(&lesson.bench.program)
+        .status()
+        .unwrap();
+    assert!(written.success());
+    let chosen = Signals {
+        line: true,
+        confidence: Some(Sureness::Unsure),
+        ..Signals::default()
+    };
+    lesson
+        .manager
+        .send_beside("HISTORY", Some(chosen.clone()))
+        .unwrap();
+    assert!(ended_well(&lesson.events.turn_end()));
+    lesson.all_seen();
+    assert_eq!(lesson.conversation(), lesson.id);
+    let told = lesson
+        .bench
+        .logged("received")
+        .into_iter()
+        .filter(|message| message["type"] == "user")
+        .map(|message| message.to_string())
+        .next_back()
+        .unwrap_or_default();
+    assert!(
+        told.contains("HISTORY")
+            && told.contains("Sent from: the line")
+            && told.contains("Confidence: unsure"),
+        "{told}"
+    );
+    let kept = lesson
+        .manager
+        .lesson_turns(Some(&lesson.folder), &lesson.id)
+        .unwrap();
+    assert_eq!(kept.last().unwrap().signals, Some(chosen));
 }
 
 #[derive(Default)]
