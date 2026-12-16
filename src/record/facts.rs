@@ -968,14 +968,23 @@ pub(crate) fn result(
         out["opening"] = json!(words);
     }
     if let Some(task) = request.reply.as_ref().and_then(|reply| reply.task.as_ref())
-        && let Some(written) = written_openings(conn, since)
-            .into_iter()
-            .find(|written| written.reference == task.reference.trim())
+        && let Some((reference, text, key)) = committed.task.and_then(|task_no| {
+            conn.query_row(
+                "SELECT o.ref, o.text, o.key FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
+                  WHERE l.task_no = ?1 AND lower(trim(o.ref)) = lower(?2)
+                  ORDER BY o.opening_no DESC LIMIT 1",
+                rusqlite::params![task_no, task.reference.trim()],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        })
     {
         out["written"] = json!({
-            "ref": written.reference,
-            "task": written.text,
-            "key": written.key,
+            "ref": reference,
+            "task": text,
+            "key": key,
             "note": "Pose it in these words and mark the answer against this key.",
         });
     }

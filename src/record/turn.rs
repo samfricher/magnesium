@@ -1440,6 +1440,7 @@ pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
+    pub(crate) task: Option<i64>,
     pub(crate) turn_id: TurnId,
     pub(crate) first: bool,
     pub(crate) amended: bool,
@@ -1717,9 +1718,10 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
-    if let Some(reply) = &request.reply {
-        write_reply(&tx, thread, turn_no, reply)?;
-    }
+    let posed_task = match &request.reply {
+        Some(reply) => write_reply(&tx, thread, turn_no, reply)?,
+        None => None,
+    };
     let noticed: Vec<Noticed> = request
         .noticed
         .iter()
@@ -1803,6 +1805,20 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    let mut asking: Vec<i64> = {
+        let mut statement = tx
+            .prepare("SELECT task_no FROM tasks WHERE turn_no = ?1")
+            .map_err(fail)?;
+        statement
+            .query_map([turn_no], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?
+    };
+    asking.extend(posed_task.filter(|task| !asking.contains(task)));
+    for task in asking {
+        super::check::link(&tx, task, turn_no, now_ms)?;
+    }
     let mut touched: BTreeSet<String> = answered
         .iter()
         .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
@@ -1823,6 +1839,7 @@ pub(crate) fn write(
         corrected,
         disputed,
         turn_no,
+        task: posed_task,
         turn_id,
         first,
         amended,
@@ -1877,7 +1894,7 @@ fn write_reply(
     thread: &str,
     turn_no: i64,
     reply: &ReplyRecord,
-) -> Result<(), String> {
+) -> Result<Option<i64>, String> {
     for explained in reply
         .explained
         .iter()
@@ -1923,7 +1940,7 @@ fn write_reply(
                 )
                 .map_err(fail)?;
             }
-            return Ok(());
+            return Ok(Some(task_no));
         }
         tx.execute(
             "UPDATE tasks SET closed_turn = ?1 WHERE closed_turn IS NULL AND thread = ?2",
@@ -1943,8 +1960,9 @@ fn write_reply(
             )
             .map_err(fail)?;
         }
+        return Ok(Some(task_no));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn plan_only(request: &TurnRequest) -> bool {
@@ -2634,7 +2652,7 @@ fn commit_turn(
     } else {
         None
     };
-    let prepared = super::check::prepare(&conn, &thread, &request, now_ms)?;
+    let prepared = super::check::prepare(&conn, &thread, &request)?;
     let turn_id = TurnId::new()?;
     let captured = match &unsent {
         Some(unsent) => Captured {
