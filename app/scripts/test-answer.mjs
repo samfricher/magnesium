@@ -43,12 +43,18 @@ assert.deepEqual(
   "lines the learner pasted stay in their words and what they chose goes beside them",
 );
 
-const chat = (more = {}) => line({ role: "chat", confidence: "sure", expr: "x", taskOpen: false, besideTask: true, ...more });
+const chat = (more = {}) => line({ role: "chat", confidence: null, expr: "x", taskOpen: false, besideTask: true, ...more });
 assert.deepEqual(
   sentWords(chat({ text: "x = 2" })),
   { text: "x = 2", signals: { source: "closed", line: true } },
-  "an answer typed by habit under the card carries what the window saw and where it was typed, and no sureness: the line has none",
+  "an answer typed under the card carries what the window saw and where it was typed",
 );
+assert.deepEqual(
+  sentWords(chat({ text: "x = 2", confidence: "unsure" })),
+  { text: "x = 2", signals: { confidence: "unsure", source: "closed", line: true } },
+  "Unsure picked on the line under the card goes with the message beside where it was typed",
+);
+assert.deepEqual(sentWords(chat({ text: "x = 2", confidence: "guess", source: null, besideTask: false })), { text: "x = 2", signals: {} }, "with no task open the line sends no sureness");
 assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: "peeked" })), { text: "why n - 1?", signals: { source: "peeked", line: true } }, "so does a question: the tutor judges which it is");
 assert.deepEqual(sentWords(chat({ text: "x = 2", source: null })), { text: "x = 2", signals: { line: true } }, "with no source known, the line still says where it was typed");
 assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: null, besideTask: false })), { text: "why n - 1?", signals: {} }, "with no task open the line says nothing");
@@ -82,7 +88,8 @@ assert.deepEqual(sentWords(line({ text: "start", role: "rest", taskOpen: false }
   assert.equal(leftAt([set, told("10")]), 0, "words typed on the line close nothing by themselves: the tutor judges them");
   assert.equal(leftAt([set, told("10", "", { marks: [mark()] })]), -1, "an answer typed on the line closes the task once the tutor has marked it");
   assert.equal(leftAt([set, told("10", "", { said: "answer", marks: [mark({ struck: true })] })]), 0, "a mark taken out opens the task again");
-  assert.equal(leftAt([set, told("is it 10?", "", { signals: { confidence: "guess" } })]), -1, "how sure he is says it is an answer, whatever it ends with");
+  assert.equal(leftAt([set, told("why ten?", "", { signals: { confidence: "guess", line: true } })]), 0, "a question sent from the line with Guess picked leaves the task open: a pick does not say what a message is");
+  assert.equal(leftAt([set, told("10", "", { signals: { confidence: "sure" } })]), 0, "nor does a pick alone close a task; the record's mark does");
   const onRecord = { ...set, posed: "What is 5 + 5?" };
   assert.equal(leftAt([onRecord, told("10")]), -1, "a task the record set and has closed is not opened again from its words");
   assert.equal(leftAt([onRecord], false), 0, "until the record has been read, its words are what there is");

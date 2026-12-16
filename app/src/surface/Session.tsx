@@ -1593,7 +1593,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const writingElsewhere = other?.holds() === true && writing !== null && writing.classList.contains("for-answer") !== (card !== null);
     const take = !paused && !writingElsewhere;
     if (card && take) setSide("answer");
-    to.put(together(card || !cards ? sent.draft : { ...sent.draft, confidence: null }, to.draft()), take);
+    to.put(together(card || !cards || sent.role === "chat" ? sent.draft : { ...sent.draft, confidence: null }, to.draft()), take);
     settleSent(sent);
   });
   useEffect(() => {

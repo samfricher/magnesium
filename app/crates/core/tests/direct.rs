@@ -1959,7 +1959,8 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
 }
 
 #[test]
-fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw() {
+fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw_and_the_sureness_picked_there()
+ {
     let (_script, path) = scripted(&json!([
         {"learner": "/magnesium:learn brackets",
          "tutor": "Expand (x+1)^2.",
@@ -1976,19 +1977,27 @@ fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw() 
     let typed = "x^2+2x+1 TYPED";
     let chosen = Signals {
         line: true,
+        confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         ..Signals::default()
     };
     manager.send_beside(typed, Some(chosen.clone())).unwrap();
     assert!(ended_well(&done(&manager, &mut events)));
-    let source: Option<String> = bench
+    let (source, confidence): (Option<String>, Option<String>) = bench
         .record()
-        .query_row("SELECT source FROM answers", [], |r| r.get(0))
+        .query_row("SELECT source, confidence FROM answers", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .unwrap();
     assert_eq!(
         source.as_deref(),
         Some("peeked"),
         "the mark stands on what the window saw"
+    );
+    assert_eq!(
+        confidence.as_deref(),
+        Some("unsure"),
+        "the attempt carries the sureness picked on the line"
     );
     assert_eq!(
         bench.learner_words().last().map(String::as_str),
@@ -2001,10 +2010,9 @@ fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw() 
     );
     let told = bench.logged("message");
     assert!(
-        told.last().unwrap()["learner"]
-            .as_str()
-            .unwrap()
-            .ends_with("TYPED\n\n(Study window)\nSent from: the line\nSource: peeked"),
+        told.last().unwrap()["learner"].as_str().unwrap().ends_with(
+            "TYPED\n\n(Study window)\nSent from: the line\nConfidence: unsure\nSource: peeked"
+        ),
         "the tutor is told where it was typed and what the window saw: {told:#?}"
     );
     manager.shut_down();

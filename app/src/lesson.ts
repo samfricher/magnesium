@@ -398,7 +398,7 @@ export function opening(text: string): { stoppedAt: string | null; topic: string
 
 function closesTask(turn: LessonTurn): boolean {
   if (turn.marks && turn.marks.length > 0) return turn.marks.some((mark) => !mark.struck);
-  return turn.said === "answer" || Boolean(turn.signals?.confidence);
+  return turn.said === "answer";
 }
 
 export function taskLeftAt(turns: LessonTurn[], poses: (reply: string) => boolean, noneOnRecord: boolean): number {
@@ -527,7 +527,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.besideTask && line.role !== "answer") signals.line = true;
   if (line.help) return { text, signals: { help: true, ...signals } };
   if (line.role === "answer") signals.answer = true;
-  if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
+  if ((onTask || (line.role === "chat" && line.besideTask)) && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
   if (onTask && line.expr && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
   return { text, signals };
 }

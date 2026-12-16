@@ -245,6 +245,10 @@ export const Composer = memo(
     }, [content]);
 
     const answers = props.role === "answer" || (props.role === "line" && props.taskOpen);
+    const sures = answers || (props.role === "chat" && props.besideTask === true);
+    useEffect(() => {
+      if (!sures && held.current.confidence !== null) set({ confidence: null });
+    }, [sures]);
 
     const send = (force = false) => {
       const { role, busy, taskOpen } = latest.current;
@@ -612,7 +616,7 @@ export const Composer = memo(
     const backToWords = () => (fieldOpen ? mathsField.current?.focus() : box.current?.focus());
 
     const toRow = (): boolean => {
-      const stop = answers ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
+      const stop = sures ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
       stop?.focus();
       return stop !== null && stop !== undefined;
     };
@@ -849,7 +853,7 @@ export const Composer = memo(
       </span>
     );
     const chosenAt = confidence ? CONFIDENCE.indexOf(confidence) : 0;
-    const answerRow = answers && (
+    const answerRow = sures && (
       <div className={`answer-row${content ? " said" : ""}`} ref={row} role="group" aria-label="How you are answering" data-role="answer-row" onKeyDown={onRowKey}>
         {card && plus}
         {props.memory && <MemorySwitch {...props.memory} stop />}
