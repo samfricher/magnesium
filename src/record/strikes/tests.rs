@@ -496,6 +496,67 @@ fn struck_in(history: &[Said]) -> Vec<bool> {
         .collect()
 }
 
+#[test]
+fn one_of_two_answers_struck_takes_its_own_noticed_line_and_leaves_the_other_answers_line_and_note()
+{
+    let given = |item: usize, struck: bool| Given {
+        item,
+        also: None,
+        mark: "right",
+        help: "none",
+        source: "closed",
+        slip: false,
+        posed: "as_source",
+        sure: None,
+        test: false,
+        strike: struck.then_some(0),
+    };
+    let quiet = Said {
+        thread: 0,
+        wait: 2 * MINUTE,
+        answers: Vec::new(),
+        task: None,
+        explained: BTreeSet::new(),
+        correct: None,
+        noticed: None,
+        calls: Calls::One,
+        sent_before: None,
+    };
+    for saw in ["used", "gap"] {
+        for first_struck in [true, false] {
+            for item in 0..ITEMS.len() {
+                let history = [
+                    Said {
+                        answers: vec![given(0, first_struck), given(3, !first_struck)],
+                        noticed: Some((item, saw, true)),
+                        ..quiet.clone()
+                    },
+                    quiet.clone(),
+                ];
+                let struck = struck_in(&history);
+                let (mut whole, mut never) = (Run::new(), Run::new());
+                let mut at = noon();
+                for (n, said) in history.iter().enumerate() {
+                    at += said.wait;
+                    whole.turn(n, said, false, at, false, &struck);
+                    never.turn(n, said, false, at, true, &struck);
+                }
+                let now = at + 5 * MINUTE;
+                let before = derived(&whole.conn, now);
+                let nth = struck.iter().position(|struck| *struck).unwrap();
+                whole.strike(nth, true, false, now);
+                assert_eq!(
+                    same(&whole.conn, &never.conn, now),
+                    Ok(()),
+                    "{saw}, first struck {first_struck}, item {item}"
+                );
+                whole.strike(nth, false, false, now);
+                assert_eq!(derived(&whole.conn, now), before);
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 64, failure_persistence: None, ..ProptestConfig::default() })]
 
