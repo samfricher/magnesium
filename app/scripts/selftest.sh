@@ -11,8 +11,22 @@ if [ "${1:-}" != "--quick" ]; then
   }
 fi
 
+RUNTIME=${MAGNESIUM_TEST_BINARY:-}
+[ -n "$RUNTIME" ] || RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
+echo "selftest: the runtime is $RUNTIME" >&2
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/magnesium-window-check.XXXXXX")
-trap '[ -n "${MAGNESIUM_KEEP_WORK:-}" ] || rm -rf "$WORK"' EXIT
+WIN_PID=""
+cleanup() {
+  if [ -n "$WIN_PID" ]; then
+    kill "$WIN_PID" 2>/dev/null || true
+    sleep 0.2
+    kill -9 "$WIN_PID" 2>/dev/null || true
+  fi
+  [ -n "${MAGNESIUM_KEEP_WORK:-}" ] || rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 mkdir -p "$WORK/Demo-Course" "$WORK/home" "$WORK/window" "$WORK/agent"
 
 cat > "$WORK/claude" <<EOF
@@ -23,24 +37,13 @@ exec python3 '$ROOT/crates/core/tests/stand_in_agent.py' "\$@"
 EOF
 chmod +x "$WORK/claude"
 
-RUNTIME=""
-if [ -n "${MAGNESIUM_TEST_BINARY:-}" ]; then
-  RUNTIME=$MAGNESIUM_TEST_BINARY
-elif [ -x "$ROOT/../target/release/magnesium" ]; then
-  RUNTIME="$ROOT/../target/release/magnesium"
-else
-  RUNTIME=$(command -v magnesium || true)
-fi
-echo "selftest: the runtime is ${RUNTIME:-none}" >&2
-if [ -n "$RUNTIME" ]; then
-  cat > "$WORK/magnesium" <<EOF
+cat > "$WORK/magnesium" <<EOF
 #!/bin/sh
 HOME='$WORK/home' exec '$RUNTIME' "\$@"
 EOF
-  chmod +x "$WORK/magnesium"
-  (cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
-  export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
-fi
+chmod +x "$WORK/magnesium"
+(cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
+export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
 
 mkdir -p "$WORK/Demo-Course/Study/materials"
 {
@@ -79,7 +82,10 @@ MAGNESIUM_APP_SELFTEST="$WORK/report.json" \
 MAGNESIUM_APP_AGENT="$WORK/claude" \
 MAGNESIUM_APP_HOME="$WORK/window" \
 MAGNESIUM_APP_FOLDER="$WORK/Demo-Course" \
-  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 || true
+  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 &
+WIN_PID=$!
+wait "$WIN_PID" || true
+WIN_PID=""
 
 if [ ! -f "$WORK/report.json" ]; then
   echo "the window wrote no report. Its output:" >&2

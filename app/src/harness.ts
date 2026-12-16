@@ -247,11 +247,17 @@ function insert(target: HTMLElement, text: string): void {
   }
 }
 
-type MathsField = HTMLElement & { executeCommand: (command: unknown) => boolean };
+type MathsField = HTMLElement & { executeCommand: (command: unknown) => boolean; hasFocus: () => boolean };
 
 function mathsField(): MathsField | null {
   const active = document.activeElement;
   return active instanceof HTMLElement && active.tagName === "MATH-FIELD" ? (active as MathsField) : null;
+}
+
+async function pressTaken(): Promise<void> {
+  await sleep(0);
+  const arriving = () => Array.from(document.querySelectorAll<MathsField>("math-field")).some((field) => field !== document.activeElement && field.hasFocus?.());
+  for (let i = 0; i < 40 && arriving(); i++) await sleep(5);
 }
 
 const SHIFTED: Record<string, string> = { "(": "Digit9", ")": "Digit0", _: "Minus", "^": "Digit6", "<": "Comma", ">": "Period", "|": "Backslash", "+": "Equal", "*": "Digit8", "!": "Digit1", "%": "Digit5", "{": "BracketLeft", "}": "BracketRight" };
@@ -703,23 +709,39 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "key": {
+      const repeat = Math.max(1, Math.min(200, Math.floor(Number(op.repeat ?? 1)) || 1));
       if (op.native) {
         const { key, meta, shift, alt, ctrl } = op as { key?: string; meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean };
-        try {
-          await invoke("harness_press", { key: String(key ?? ""), held: { meta: !!meta, shift: !!shift, alt: !!alt, ctrl: !!ctrl } });
-        } catch (error) {
-          return { ok: false, error: String(error) };
+        for (let i = 0; i < repeat; i++) {
+          try {
+            await invoke("harness_press", { key: String(key ?? ""), held: { meta: !!meta, shift: !!shift, alt: !!alt, ctrl: !!ctrl } });
+          } catch (error) {
+            return { ok: false, error: String(error) };
+          }
+          await nextPaint();
         }
-        await nextPaint();
         return { ok: true, focused: describe(document.activeElement) };
       }
-      const maths = mathsField();
-      if (maths && op.key === "Tab" && !op.meta && !op.ctrl && !op.alt) {
-        maths.executeCommand(op.shift ? "moveToPreviousGroup" : "moveToNextGroup");
-        return { ok: true, focused: describe(document.activeElement) };
+      for (let i = 0; i < repeat; i++) {
+        if (i > 0) await pressTaken();
+        const maths = mathsField();
+        if (maths && op.key === "Tab" && !op.meta && !op.ctrl && !op.alt) {
+          maths.executeCommand(op.shift ? "moveToPreviousGroup" : "moveToNextGroup");
+        } else {
+          press(String(op.key ?? ""), op as { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean });
+        }
       }
-      press(String(op.key ?? ""), op as { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean });
       return { ok: true, focused: describe(document.activeElement) };
+    }
+    case "batch": {
+      const ops = Array.isArray(op.ops) ? (op.ops as Op[]) : [];
+      const results: Result[] = [];
+      for (const each of ops) {
+        const res = await run(each);
+        results.push(res);
+        if (!res.ok && !op.continue_on_error) return { ok: false, error: res.error, results };
+      }
+      return { ok: true, results };
     }
     case "switch": {
       const element = find(String(op.target ?? ""), op.by === "drive");
@@ -1481,12 +1503,15 @@ function describe(element: Element | null): string | null {
 }
 
 async function driveLoop(): Promise<void> {
+  let idle = 0;
   for (;;) {
     const op = await invoke<Op | null>("harness_next").catch(() => null);
     if (!op) {
-      await sleep(100);
+      idle = Math.min(idle + 1, 20);
+      await sleep(idle < 8 ? 10 : 40);
       continue;
     }
+    idle = 0;
     if (op.op === "quit") {
       await invoke("harness_done", { id: op.id, result: { ok: true } }).catch(() => {});
       await invoke("harness_quit");

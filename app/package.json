@@ -9,7 +9,8 @@
     "check": "tsc --noEmit",
     "tauri": "tauri",
     "app": "tauri dev",
-    "shots": "node scripts/shots.mjs"
+    "shots": "node scripts/shots.mjs",
+    "check:webkit": "node scripts/webkit-check.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",

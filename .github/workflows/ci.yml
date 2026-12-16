@@ -73,8 +73,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
       - name: Run canonical core checks
-        run: python ci/check.py core
+        run: python ci/check.py core --nextest
 
   window-pages:
     name: "Window pages (TypeScript, build, JS tests)"

@@ -16,45 +16,33 @@ esac
 
 if [ "$PART" != "--rust" ]; then
   [ -d node_modules ] || npm ci
-  npm run build
-  node scripts/test-task-line.mjs
-  node scripts/test-setup.mjs
-  node scripts/test-next.mjs
-  node scripts/test-record-sign.mjs
-  node scripts/test-paper-time.mjs
-  node scripts/test-prefs.mjs
-  node scripts/test-formats.mjs
-  node scripts/test-visual.mjs
-  node scripts/test-visual-engine.mjs
-  node scripts/test-visual-store.mjs
-  node scripts/test-earlier.mjs
-  node scripts/test-work-lines.mjs
-  node scripts/test-not-tried.mjs
-  node scripts/test-noticed.mjs
-  node scripts/test-step-head.mjs
-  node scripts/test-words-batch.mjs
-  node scripts/test-reveal.mjs
-  node scripts/test-quote.mjs
-  node scripts/test-dispute.mjs
-  node scripts/test-docs.mjs
-  node scripts/test-reading.mjs
-  node scripts/test-answer.mjs
-  node scripts/test-open-task.mjs
-  node scripts/test-held-answer.mjs
-  node scripts/test-draft.mjs
-  node scripts/test-blocks.mjs
-  node scripts/test-cite.mjs
-  node scripts/test-prove.mjs
-  node scripts/test-maths.mjs
-  node scripts/test-pages.mjs
+  LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/mg-pages-check.XXXXXX")
+  trap 'rm -rf "$LOGDIR"' EXIT
+  npx tsc --noEmit >"$LOGDIR/tsc.log" 2>&1 &
+  P_TSC=$!
+  npx vite build >"$LOGDIR/vite.log" 2>&1 &
+  P_VITE=$!
+  node scripts/run-tests.mjs >"$LOGDIR/tests.log" 2>&1 &
+  P_TESTS=$!
+  FAIL=0
+  wait "$P_TSC" || { cat "$LOGDIR/tsc.log" >&2; FAIL=1; }
+  wait "$P_VITE" || { cat "$LOGDIR/vite.log" >&2; FAIL=1; }
+  wait "$P_TESTS" || { cat "$LOGDIR/tests.log" >&2; FAIL=1; }
+  if [ "$FAIL" != 0 ]; then exit 1; fi
+  cat "$LOGDIR/tests.log"
 fi
 if [ "$PART" != "--pages" ]; then
   [ -d dist ] || npm run build
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo test --locked -p mg-core
-  cargo test --locked -p magnesium-window
-  cargo test --locked -p mg-headless
+  RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
+  if command -v cargo-nextest >/dev/null 2>&1; then
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo nextest run --locked -p mg-core -p magnesium-window -p mg-headless --status-level=fail
+  else
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p mg-core
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p magnesium-window
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo test --locked -p mg-headless
+  fi
 fi
 
 if [ "$PART" = "--window" ]; then
