@@ -5,7 +5,7 @@ import { wholeTex } from "./tex";
 export type Ask = { about?: true; values?: Record<string, unknown>; step?: number };
 export type Answer = { error: string } | Record<string, unknown>;
 
-const FRAME = "visual://localhost/";
+const FRAME = (globalThis as { __MG_VISUAL_FRAME__?: string }).__MG_VISUAL_FRAME__ ?? "visual://localhost/";
 const FIRST_MS = 5000;
 const EACH_MS = 2000;
 const IDLE_MS = 12_000;
