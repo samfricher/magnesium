@@ -1907,6 +1907,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
         picture: Some("Power of a z-test: now at n = 40".into()),
         answer: true,
         line: false,
+        help: false,
         confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         dispute: None,

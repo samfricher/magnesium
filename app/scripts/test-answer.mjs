@@ -60,8 +60,8 @@ assert.deepEqual(
 assert.deepEqual(sentWords(chat({ text: "what is this?", quote: "the standard error" })), { text: "> the standard error\n\nwhat is this?", signals: { source: "closed", line: true } });
 assert.deepEqual(sentWords(chat({ text: "/magnesium:papers" })), { text: "/magnesium:papers" }, "a command goes as it is");
 assert.deepEqual(sentWords(chat({ text: "/ is division?" })).signals, { source: "closed", line: true }, "a slash alone is no command");
-assert.deepEqual(sentWords(chat({ text: "no idea" })), { text: "no idea", signals: { source: "closed", line: true } }, "help words say where they were typed and what was seen too");
-assert.deepEqual(sentWords(line({ text: "no idea" })), { text: "no idea", signals: { source: "closed" } }, "from the card, help words carry no answer label and no sureness");
+assert.deepEqual(sentWords(chat({ text: "I'm lost", help: true })), { text: "I'm lost", signals: { help: true, source: "closed", line: true } }, "a help press says where it was made and what was seen too");
+assert.deepEqual(sentWords(line({ text: "I'm lost", help: true, confidence: "sure" })), { text: "I'm lost", signals: { help: true, source: "closed" } }, "from the card, a help press carries no answer label and no sureness");
 
 const one = (more = {}) => line({ role: "line", besideTask: true, ...more });
 assert.deepEqual(sentWords(one({ text: "x = 2", confidence: "guess" })), { text: "x = 2", signals: { confidence: "guess", source: "closed", line: true } }, "the one line says what was chosen and where, and never that it is an answer");

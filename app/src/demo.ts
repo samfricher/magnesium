@@ -1,8 +1,7 @@
 import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
-import { HELP } from "./help";
-import { CHECKS_WORDS } from "./lesson";
+import { CHECKS_WORDS, STUCK } from "./lesson";
 import type { Account, Added, AgentEvent, Card, Core, Engine, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
 import { boxOf } from "./lineBox";
 import { pageOf } from "./ahead";
@@ -409,15 +408,15 @@ async function respond(text: string, signals?: Signals) {
     emit({ type: "turn_ended", ok: false, interrupted: false, error: null });
     return;
   }
-  if (text.trim() === HELP.hint) {
+  if (text.trim() === STUCK.hint) {
     helpAsked = true;
     return reply(HINT);
   }
-  if (text.trim() === HELP.lost) {
+  if (text.trim() === STUCK.lost) {
     helpAsked = true;
     return reply(LOST);
   }
-  if (text.trim() === HELP.unknown) {
+  if (text.trim() === STUCK.unknown) {
     await reply(`That's fine. The slope is $\\frac{K_m}{V_{max}}$, so $K_m = 0.5 \\times 4 = 2$ µM.\n\n${KM_TASK.replace("0.5", "0.25")}`);
     return addMark("declined");
   }

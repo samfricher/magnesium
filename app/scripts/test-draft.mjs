@@ -91,19 +91,17 @@ assert.equal(unanswered({ ok: true, interrupted: false }, false), false);
 }
 
 const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, besideTask: true, ...more });
-for (const role of ["answer", "line"])
-  for (const text of ["I don't know", "I don’t know.", "idk", "Hint", "can I have a hint?", "I’m lost", "no idea", "No idea!", "skip", "?", "??", "I'm stuck", "I’M STUCK.", "i am stuck"])
-    assert.deepEqual(sentWords(line({ role, text })), { text, signals: role === "line" ? { source: "closed", line: true } : { source: "closed" } }, `${role}: ${text} asks for help, however it is typed, and is not called an answer`);
-assert.equal(sentWords(line({ text: "I don't know the mean but x = 2" })).signals.answer, true);
-for (const text of ["x = 2", "2", "is it 2?", "/help", "skip to b: x = 2", "...", "stuck at x = 2"]) assert.equal(sentWords(line({ text })).signals.answer, true, `${text} is an answer`);
 {
-  const { HELP, asksForHelp } = await import("../src/help.ts");
+  const typed = ["idk", "no sé", "hint please", "I don't know", "?"].map((text) => sentWords(line({ text })));
+  for (const [at, sent] of typed.entries()) assert.deepEqual(sent.signals, { answer: true, confidence: "sure", source: "closed" }, `${["idk", "no sé", "hint please", "I don't know", "?"][at]}: what is typed in the card goes as the answer it is sent as, in any language`);
+  const pressed = sentWords(line({ text: "Can I have a hint?", help: true }));
+  assert.deepEqual(pressed, { text: "Can I have a hint?", signals: { help: true, source: "closed" } }, "a press of Stuck asks for help, with no answer label and no sureness");
+  assert.deepEqual(sentWords(line({ role: "line", text: "I'm lost", help: true })).signals, { help: true, source: "closed", line: true }, "from the line it also says where it was pressed");
   const { rebuild } = await import("../src/rebuild.ts");
-  for (const words of Object.values(HELP)) assert.equal(asksForHelp(words), true, `${words}, sent from Stuck, asks for help`);
-  const saved = (learner) => ({ session: "s", ms: 1, learner, tutor: "ok", interrupted: false });
-  assert.deepEqual(["no idea", "skip", "?", "I'm stuck"].map((words) => rebuild([saved(words)], null, "s")[0].said), ["help", "help", "help", "help"], "a lesson shown again reads help words as the window sent them");
+  const saved = (learner, more = {}) => ({ session: "s", ms: 1, learner, tutor: "ok", interrupted: false, ...more });
+  assert.equal(rebuild([saved("Ayúdame, no lo entiendo", { signals: { help: true } })], null, "s")[0].said, "help", "a Stuck press is drawn quietly after a reload, whatever its words");
+  assert.equal(rebuild([saved("idk")], null, "s")[0].said, undefined, "an old turn with no flag is drawn as it was sent");
 }
-assert.equal(sentWords(line({ text: "I don't know", files: ["work.png"] })).signals.answer, true, "with working beside it there is something to mark");
 
 const { keepPlace, movePlace, placeKey, placeOf } = await import("../src/prefs.ts");
 stored.set("mg.place", JSON.stringify({ by: { "/a#s": { draft: "typed in an older window", answerDraft: "an answer", seenMs: 5 } } }));

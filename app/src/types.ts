@@ -59,6 +59,7 @@ export type Activity = { today: string; days: string[]; run: number; studied_tod
 export type Signals = {
   answer?: boolean;
   line?: boolean;
+  help?: boolean;
   confidence?: "sure" | "unsure" | "guess" | null;
   source?: "closed" | "open" | "peeked" | null;
   dispute?: string | null;

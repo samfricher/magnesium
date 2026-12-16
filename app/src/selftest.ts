@@ -1712,11 +1712,12 @@ export async function run(api: Core, actions: Actions): Promise<void> {
           boxIn(design)!.focus();
           await wait(150);
           key({ key: "Enter" });
-          await until("the typed words that ask for help", () => session().live?.learner === "I don\u2019t know.", 5000);
-          const helped = { said: session().live?.said ?? null, signals: session().live?.signals ?? null };
-          ways[`${design}: help, typed`] = helped;
-          if (helped.said !== "help" || helped.signals?.answer || helped.signals?.confidence) throw new Error(`${design} design: typed words that ask for help were sent as an answer: ${JSON.stringify(helped)}`);
-          await settled("the reply to the typed help");
+          await until("the typed words that decline", () => session().live?.learner === "I don\u2019t know.", 5000);
+          const declined = { said: session().live?.said ?? null, signals: session().live?.signals ?? null };
+          ways[`${design}: a decline, typed`] = declined;
+          const asTyped = design === "card" ? declined.said === "answer" && declined.signals?.answer === true : declined.said === null && !declined.signals?.answer;
+          if (!asTyped || declined.signals?.help) throw new Error(`${design} design: typed words were not sent as what they were typed in: ${JSON.stringify(declined)}`);
+          await settled("the reply to the typed decline");
         }
       } finally {
         Object.assign(api, { openSession: openIt, send: sendIt, marks: marksIt });

@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { asksForHelp } from "../help";
 import { asShown, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
@@ -204,7 +203,7 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
   const marks = turn.marks ?? [];
   const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says={!tag} /> : null;
   const said = tag && allStruck(marks.filter((mark) => mark.record)) ? `${tag}, ${NOT_COUNTED.toLowerCase()}` : tag;
-  const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && asksForHelp(text));
+  const quiet = turn.pick || turn.said === "help";
   return (
     <>
       {showQuestion && marks.length > 0 && turn.question && (

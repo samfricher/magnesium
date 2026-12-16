@@ -1,4 +1,3 @@
-import { asksForHelp } from "./help";
 import type { Memory } from "./prefs";
 import type { Answer, AgentEvent, Mark, NoticeKind, Question, Signals, StepBegun, Struck, Turn } from "./types";
 import type { PlanDiff } from "./words";
@@ -418,6 +417,8 @@ export function saidByTheWindow(text: string): boolean {
   return opening(text) !== null || HANDED_IN.test(text.trim());
 }
 
+export const STUCK = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
+
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
 }
@@ -470,6 +471,7 @@ export type Line = {
   expr?: string | null;
   taskOpen: boolean;
   besideTask?: boolean;
+  help?: boolean;
 };
 
 export const bareLine = (text: string) => /^[\s$]*$/.test(text);
@@ -523,7 +525,7 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   const signals: Signals = {};
   if (line.source) signals.source = line.source;
   if (line.besideTask && line.role !== "answer") signals.line = true;
-  if (asksForHelp(text)) return { text, signals };
+  if (line.help) return { text, signals: { help: true, ...signals } };
   if (line.role === "answer") signals.answer = true;
   if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
   if (onTask && line.expr && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;

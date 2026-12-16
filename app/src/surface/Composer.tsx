@@ -3,8 +3,7 @@ import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 import { CONFIDENCE, holdsWords, NO_DRAFT, onTheLine, saysSomething, type Confidence, type Draft } from "../draft";
-import { HELP } from "../help";
-import { bareLine as bare, sentWords, type Role, type SourceState } from "../lesson";
+import { bareLine as bare, sentWords, STUCK, type Role, type SourceState } from "../lesson";
 import type { Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";
@@ -726,7 +725,7 @@ export const Composer = memo(
     const help = (words: string) => {
       setMenu(null);
       const { role, source, taskOpen, besideTask } = latest.current;
-      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen, besideTask }).signals ?? {});
+      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen, besideTask, help: true }).signals ?? {});
     };
     const keep_ = (event: React.MouseEvent) => event.preventDefault();
 
@@ -745,9 +744,9 @@ export const Composer = memo(
     const card = props.role === "answer";
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
-      { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
-      { id: "lost", label: "I’m lost", keys: key("lost"), group: "help", disabled: noHelp, run: () => help(HELP.lost) },
-      { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(HELP.unknown) },
+      { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(STUCK.hint) },
+      { id: "lost", label: "I’m lost", keys: key("lost"), group: "help", disabled: noHelp, run: () => help(STUCK.lost) },
+      { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(STUCK.unknown) },
     ];
     const moreRows: LineRow[] = [
       ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),

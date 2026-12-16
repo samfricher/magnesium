@@ -116,6 +116,8 @@ pub struct Signals {
     pub answer: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub line: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub help: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<Sureness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
