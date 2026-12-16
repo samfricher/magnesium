@@ -28,7 +28,7 @@ fn info_reports_the_records_counts_and_instruction_identity_without_writes() {
     assert_eq!(report["runtime_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         report["record"],
-        json!({"version": 9, "messages": 0, "turns": 0, "answers": 0, "earlier_answers": 0,
+        json!({"version": 10, "messages": 0, "turns": 0, "answers": 0, "earlier_answers": 0,
                "earlier_stores": [], "earlier_store_waits": null})
     );
     assert_eq!(fs::read(path).unwrap(), before);
@@ -45,7 +45,8 @@ fn a_kept_message_is_counted_and_its_words_are_not_shown() {
     assert!(!report.to_string().contains("What does b mean?"));
 }
 #[test]
-fn a_file_that_is_not_a_record_is_refused_and_a_record_from_a_later_version_is_read_as_it_is() {
+fn a_file_that_is_not_a_record_and_a_record_from_a_later_version_are_refused_and_left_as_they_are()
+{
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
     let path = e
@@ -59,7 +60,13 @@ fn a_file_that_is_not_a_record_is_refused_and_a_record_from_a_later_version_is_r
         ))
         .unwrap();
     let before = fs::read(&path).unwrap();
-    assert_eq!(info(&e)["record"]["version"], 99);
+    let o = e.command().args(["info", "--json"]).output().unwrap();
+    assert!(!o.status.success(), "{o:?}");
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        said.contains("written by a newer Magnesium (record version 99"),
+        "{said}"
+    );
     assert_eq!(fs::read(&path).unwrap(), before);
 
     v2::record(&e)
