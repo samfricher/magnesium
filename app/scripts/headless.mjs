@@ -160,7 +160,7 @@ async function once(browser, given, n) {
     failure: report?.failure ?? report?.error ?? (report ? null : `no report; the host ended with ${JSON.stringify(ended)}`),
     errors: report?.errors ?? [],
     steps: report?.steps ? Object.keys(report.steps).length : 0,
-    skipped: report?.steps ? Object.entries(report.steps).filter(([, value]) => value && typeof value === "object" && "skipped" in value).map(([name]) => name) : [],
+    skipped: report?.steps ? Object.entries(report.steps).filter(([, value]) => value && typeof value === "object" && "skipped" in value).map(([name, value]) => `${name}: ${value.skipped}`) : [],
     ms: { listen: listening - started, load: loaded - listening, run: finished - loaded, whole: finished - started },
     work,
   };
@@ -184,11 +184,14 @@ function script(given, n) {
   return new Promise((done) =>
     child.on("exit", (code) => {
       let steps = 0;
+      let skipped = [];
       try {
-        steps = JSON.parse(readFileSync(join(out, "out/run.json"), "utf8")).steps.length;
+        const kept = JSON.parse(readFileSync(join(out, "out/run.json"), "utf8"));
+        steps = kept.steps.length;
+        skipped = (kept.skipped ?? []).map((each) => `${each.what}: ${each.why}`);
       } catch {
       }
-      const result = { copy: n, script: given.script, ok: code === 0, code, steps, problems: said.trim().split("\n").filter(Boolean).slice(0, 12), ms: Date.now() - started, out };
+      const result = { copy: n, script: given.script, ok: code === 0, code, steps, skipped, problems: said.trim().split("\n").filter(Boolean).slice(0, 12), ms: Date.now() - started, out };
       if (result.ok && !given.keep) rmSync(out, { recursive: true, force: true });
       done(result);
     }),

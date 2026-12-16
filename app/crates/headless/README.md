@@ -34,17 +34,22 @@ After a change to the pages only, `npm run build` is the whole rebuild.
 
 ## What it does not cover
 
+The host tells the page it is headless through `harness_config`.
+What this tier cannot judge is skipped by name, with the reason, in the result:
+
+- The camera. The self-test skips `latePhoto` and `latePhotoLine` ("on the Mac only").
+- Timing. Playwright's WebKit lays out a long lesson slower than WKWebView.
+  The self-test runs `longLesson` and keeps its numbers, but does not judge its time limit.
+- The page's memory, which the window reads from the WebKit process.
+  `visuals-locked.mjs` skips its memory checks; a growing picture must still be stopped.
+- A worker's own error words. `visuals-locked.mjs` does not judge the words of a block that is not a script.
+
+Not covered at all:
+
 - Native menus, the menu bar and their keys. A script that clicks a menu uses its fallback.
-- The camera. The self-test skips its two camera steps.
 - Window size and place as AppKit sets them. `frame` sets the page's viewport.
 - The real `visual://` and `firstframe://` schemes, the WKWebView process, and painting on the GPU.
 - Focus and keys as macOS delivers them. The drive ops send synthetic events in both.
-- The page's memory, which the window reads from the WebKit process. `visual_memory` answers nothing here,
-  so the three memory checks in `visuals-locked.mjs` fail.
-- A worker's own error words. A block that is not a script says "the block did not run" here,
-  not the SyntaxError the real window shows.
-- Timing. Playwright's WebKit build is slower than WKWebView at some layout work.
-  The self-test's `longLesson` step fails here for that reason alone, and passes in the real window.
 
 ## Why the real window still gates a merge
 
