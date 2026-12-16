@@ -23,6 +23,10 @@ function options(argv) {
     else if (flag === "--keep") given.keep = true;
     else if (flag === "--scale") given.scale = Number(value()) || 2;
     else if (flag === "selftest") given.what = "selftest";
+    else if (flag === "script") {
+      given.what = "script";
+      given.script = value();
+    }
     else {
       console.error(`headless: unknown argument ${flag}`);
       process.exit(64);
@@ -164,9 +168,36 @@ async function once(browser, given, n) {
   return result;
 }
 
+function script(given, n) {
+  const started = Date.now();
+  mkdirSync(given.runs, { recursive: true });
+  const out = mkdtempSync(join(given.runs, `${given.script.replace(/\.mjs$/, "")}-`));
+  const env = { ...clean(process.env), MAGNESIUM_HEADLESS_RUNS: out, MAGNESIUM_HEADLESS_DIST: given.dist };
+  const child = spawn(process.execPath, ["--import", join(APP, "scripts/headless-hook.mjs"), join(APP, "scripts", given.script), given.host, join(out, "out"), given.runtime], { cwd: APP, env, stdio: ["ignore", "pipe", "pipe"] });
+  const log = createWriteStream(join(out, "script.log"));
+  let said = "";
+  child.stdout.on("data", (chunk) => log.write(chunk));
+  child.stderr.on("data", (chunk) => {
+    log.write(chunk);
+    said += chunk;
+  });
+  return new Promise((done) =>
+    child.on("exit", (code) => {
+      let steps = 0;
+      try {
+        steps = JSON.parse(readFileSync(join(out, "out/run.json"), "utf8")).steps.length;
+      } catch {
+      }
+      const result = { copy: n, script: given.script, ok: code === 0, code, steps, problems: said.trim().split("\n").filter(Boolean).slice(0, 12), ms: Date.now() - started, out };
+      if (result.ok && !given.keep) rmSync(out, { recursive: true, force: true });
+      done(result);
+    }),
+  );
+}
+
 const given = options(process.argv.slice(2));
-if (given.what !== "selftest") {
-  console.error("usage: node scripts/headless.mjs selftest [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--keep]");
+if (given.what !== "selftest" && given.what !== "script") {
+  console.error("usage: node scripts/headless.mjs selftest|script <name.mjs> [--copies N] [--runs <dir>] [--host <mg-headless>] [--dist <dir>] [--runtime <magnesium>] [--keep]");
   process.exit(64);
 }
 for (const [name, path] of [["host", given.host], ["pages", given.dist && join(given.dist, "index.html")], ["runtime", given.runtime]]) {
@@ -176,6 +207,13 @@ for (const [name, path] of [["host", given.host], ["pages", given.dist && join(g
   }
 }
 const began = Date.now();
+if (given.what === "script") {
+  const done = await Promise.all(Array.from({ length: given.copies }, (_, n) => script(given, n + 1)));
+  for (const result of done) console.log(JSON.stringify(result));
+  const passed = done.filter((result) => result.ok).length;
+  console.log(`headless ${given.script}: ${passed} of ${done.length} passed in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+  process.exit(passed === done.length ? 0 : 1);
+}
 const browser = await webkit.launch({ headless: true });
 const results = await Promise.all(Array.from({ length: given.copies }, (_, n) => once(browser, given, n + 1)));
 await browser.close();
