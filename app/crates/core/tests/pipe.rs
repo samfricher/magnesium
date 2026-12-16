@@ -1723,45 +1723,68 @@ fn a_clean_conversation_is_begun_once_whatever_the_clock_does() {
 }
 
 #[test]
-fn a_clean_conversation_that_dies_on_its_first_message_is_begun_again_with_the_next() {
-    let mut lesson = Lesson::begun("Sampling");
-    let id = lesson.id.clone();
-    lesson.hours_pass(2);
-    lesson.program_is_there(false);
-    let written = std::process::Command::new("/bin/sh")
-        .args([
-            "-c",
-            "printf '%s\\n' \"$1\" > \"$2\" && chmod 755 \"$2\"",
-            "sh",
-            "#!/bin/sh\nwhile read -r line; do case $line in *HISTORY*) exit 1 ;; esac; done",
-        ])
-        .arg(&lesson.bench.program)
-        .status()
-        .unwrap();
-    assert!(written.success());
-    let _ = lesson.manager.send("HISTORY");
-    lesson.events.until("exit", |e| {
-        matches!(
-            e,
-            AgentEvent::Exited {
-                expected: false,
-                ..
-            }
-        )
-    });
-    lesson.events.seen.clear();
-    fs::remove_file(&lesson.bench.program).unwrap();
-    lesson.program_is_there(true);
-    let said = lesson.say("HISTORY");
-    let second = lesson.conversation();
-    assert_ne!(second, id);
-    assert_eq!(said, format!("This is turn 1 of {second}."));
+fn a_clean_conversation_that_dies_before_it_takes_the_message_leaves_it_to_the_one_it_had() {
+    for dies in [
+        "#!/bin/sh\nexit 1",
+        "#!/bin/sh\nwhile read -r line; do case $line in *HISTORY*) exit 1 ;; esac; done",
+    ] {
+        let mut lesson = Lesson::begun("Sampling");
+        let id = lesson.id.clone();
+        lesson.hours_pass(2);
+        lesson.program_is_there(false);
+        let written = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '%s\\n' \"$1\" > \"$2\" && chmod 755 \"$2\"",
+                "sh",
+                dies,
+            ])
+            .arg(&lesson.bench.program)
+            .status()
+            .unwrap();
+        assert!(written.success());
+        assert_eq!(
+            lesson.say("HISTORY"),
+            format!("This is turn 2 of {id}."),
+            "the tutor who is there answers: {dies}"
+        );
+        lesson.all_seen();
+        assert!(lesson.left_out_of_the_window(), "{:#?}", lesson.events.seen);
+        assert_eq!(lesson.conversation(), id);
+        assert_eq!(lesson.learner(), ["first", "HISTORY"]);
+
+        fs::remove_file(&lesson.bench.program).unwrap();
+        lesson.program_is_there(true);
+        lesson.hours_pass(2);
+        let said = lesson.say("HISTORY");
+        let second = lesson.conversation();
+        assert_ne!(second, id);
+        assert_eq!(said, format!("This is turn 1 of {second}."));
+    }
 }
 
-struct Quiet;
+#[derive(Default)]
+struct Heard(
+    Mutex<Vec<EventSink>>,
+    Mutex<Vec<(usize, String)>>,
+    Mutex<Vec<usize>>,
+);
 
-impl Conversation for Quiet {
-    fn send(&mut self, _text: &str) -> AgentResult<()> {
+struct Kept {
+    heard: Arc<Heard>,
+    at: usize,
+}
+
+impl Conversation for Kept {
+    fn send(&mut self, text: &str) -> AgentResult<()> {
+        if self.heard.2.lock().unwrap().contains(&self.at) {
+            return Err(AgentError("closed".into()));
+        }
+        self.heard
+            .1
+            .lock()
+            .unwrap()
+            .push((self.at, text.to_owned()));
         Ok(())
     }
 
@@ -1777,13 +1800,25 @@ impl Conversation for Quiet {
         Ok(())
     }
 
-    fn close(&mut self) {}
+    fn close(&mut self) {
+        self.heard.2.lock().unwrap().push(self.at);
+    }
 }
 
-#[derive(Default)]
-struct Heard(Mutex<Vec<EventSink>>);
-
 impl Heard {
+    fn sent(&self) -> Vec<(usize, String)> {
+        self.1
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(at, text)| (*at, text.lines().next().unwrap_or_default().to_owned()))
+            .collect()
+    }
+
+    fn closed(&self) -> Vec<usize> {
+        self.2.lock().unwrap().clone()
+    }
+
     fn says(&self, conversation: usize, event: AgentEvent) {
         let sink = Arc::clone(&self.0.lock().unwrap()[conversation]);
         sink(event);
@@ -1802,8 +1837,12 @@ impl Harness for ByHand {
     }
 
     fn start(&self, _options: StartOptions, sink: EventSink) -> AgentResult<Box<dyn Conversation>> {
-        self.0.0.lock().unwrap().push(sink);
-        Ok(Box::new(Quiet))
+        let mut sinks = self.0.0.lock().unwrap();
+        sinks.push(sink);
+        Ok(Box::new(Kept {
+            heard: Arc::clone(&self.0),
+            at: sinks.len() - 1,
+        }))
     }
 
     fn new_lesson(&self, goal: &str) -> String {
@@ -1863,4 +1902,81 @@ fn the_end_of_a_sitting_on_time_or_heard_late_leaves_the_conversation_going() {
     let notes = manager.store().folder(&folder).sessions;
     assert_eq!(notes["first"].over, None);
     assert_eq!(notes["second"].over, None);
+}
+
+#[test]
+fn the_earlier_conversation_is_closed_only_once_the_new_one_has_taken_the_message() {
+    for dies in ["at the send", "after the send", "after it began"] {
+        let base = tempfile::tempdir().unwrap();
+        let folder = base.path().join("study");
+        fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let heard = Arc::new(Heard::default());
+        let manager = Manager::new(
+            Arc::new(Store::at(base.path().join("home"))),
+            Arc::new(ByHand(Arc::clone(&heard))),
+            Arc::new(|_| {}),
+        )
+        .with_quiet(Duration::ZERO);
+        let ready = |conversation: usize, id: &str| {
+            heard.says(
+                conversation,
+                AgentEvent::Ready {
+                    session_id: id.into(),
+                    problems: Vec::new(),
+                    plugin_missing: false,
+                    model: None,
+                },
+            );
+        };
+        manager.open_folder(&folder).unwrap();
+        manager.open_session(false).unwrap();
+        manager.send("one").unwrap();
+        ready(0, "first");
+        heard.says(
+            0,
+            AgentEvent::TurnEnded {
+                ok: true,
+                interrupted: false,
+                error: None,
+            },
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        if dies == "at the send" {
+            heard.2.lock().unwrap().push(1);
+        }
+        manager.send("two").unwrap();
+        assert_eq!(heard.started(), 2, "{dies}");
+        assert!(!heard.closed().contains(&0), "{dies}");
+        if dies == "after it began" {
+            ready(1, "second");
+            assert!(heard.closed().contains(&0), "{dies}");
+        }
+        heard.says(
+            1,
+            AgentEvent::Exited {
+                expected: false,
+                detail: None,
+            },
+        );
+        let waited = Instant::now();
+        while dies != "after it began"
+            && !heard.sent().contains(&(0, "two".to_owned()))
+            && waited.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let to_the_first = heard
+            .sent()
+            .into_iter()
+            .filter(|(at, _)| *at == 0)
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>();
+        if dies == "after it began" {
+            assert_eq!(to_the_first, ["one"], "{dies}");
+        } else {
+            assert_eq!(to_the_first, ["one", "two"], "{dies}");
+            assert!(!heard.closed().contains(&0), "{dies}");
+        }
+    }
 }
