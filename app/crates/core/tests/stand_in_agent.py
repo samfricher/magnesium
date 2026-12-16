@@ -12,6 +12,21 @@ LOG = os.environ.get("STAND_IN_LOG")
 STATE = os.environ.get("STAND_IN_STATE")
 NO_PLUGIN = os.environ.get("STAND_IN_NO_PLUGIN") == "1"
 
+
+def clock():
+    try:
+        factor = float(os.environ.get("MAGNESIUM_TEST_CLOCK", "1"))
+    except ValueError:
+        return 1.0
+    return factor if 0 < factor < 1 else 1.0
+
+
+CLOCK = clock()
+
+
+def paced(seconds):
+    return seconds if CLOCK >= 1 else min(seconds, max(0.3, seconds * CLOCK))
+
 write_lock = threading.Lock()
 replies = {}
 reply_ready = threading.Condition()
@@ -388,7 +403,8 @@ def turn(text):
         return
 
     if "WAIT" in text:
-        for _ in range(100):
+        until = time.monotonic() + paced(5.0)
+        while time.monotonic() < until:
             if interrupted.is_set():
                 stopped()
                 return
@@ -480,7 +496,7 @@ def turn(text):
         return
     if "SAVING" in text:
         use_tool("mcp__plugin_magnesium_magnesium__turn", {})
-        time.sleep(1.5)
+        time.sleep(paced(1.5))
     result(answer)
     if quits(text, "after"):
         time.sleep(0.3)

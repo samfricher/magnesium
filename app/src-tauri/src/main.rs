@@ -8,6 +8,7 @@ use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::{self, named, Out};
 use mg_core::direct::DirectTutor;
+use mg_core::drive::SELFTEST_ENV;
 use mg_core::{Manager, Store};
 use serde::Serialize;
 use serde_json::Value;
@@ -26,7 +27,6 @@ mod share;
 mod still;
 mod visual;
 
-const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
 
 pub(crate) struct Shell {

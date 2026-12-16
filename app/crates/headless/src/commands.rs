@@ -6,7 +6,7 @@ use mg_core::commands::{Handler, Reply, json, named};
 use mg_core::{Manager, commands, drive};
 use serde_json::{Value, json};
 
-pub const SELFTEST_ENV: &str = "MAGNESIUM_APP_SELFTEST";
+pub use mg_core::drive::SELFTEST_ENV;
 const FOLDER_ENV: &str = "MAGNESIUM_APP_FOLDER";
 const NOTED_ENV: &str = "MAGNESIUM_HEADLESS_NOTED";
 const FIRST_FRAME_AT_MOST: Duration = Duration::from_millis(500);

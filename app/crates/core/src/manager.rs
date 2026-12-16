@@ -1933,8 +1933,9 @@ fn settle(
                 if look >= BUSY_LOOKS {
                     release(&mut counted);
                 }
+                let at = crate::drive::scaled_ms(*at);
                 std::thread::sleep(Duration::from_millis(at - waited));
-                waited = *at;
+                waited = at;
                 if lock(&settling.watch).seq != seq || !live() {
                     cut = true;
                     break;
