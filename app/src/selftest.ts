@@ -1756,8 +1756,8 @@ export async function run(api: Core, actions: Actions): Promise<void> {
         await wait(350);
       };
       const typeInto = async (drive: string, words: string) => {
-        boxOf(at(drive))!.put(words);
         at(drive)!.focus();
+        boxOf(at(drive))!.put(words);
         await wait(150);
         key({ key: "Enter" });
       };
