@@ -101,7 +101,7 @@ type Props = {
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
   onPasteImage?: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
   onPick: () => Promise<string[]>;
-  onHelp?: (words: string) => void;
+  onHelp?: (words: string, signals: Signals) => void;
   onStop?: () => void;
   stopWords?: string;
   cardWaits?: boolean;
@@ -711,7 +711,8 @@ export const Composer = memo(
     const field = <MathsField key={fieldMade} ref={mathsField} label="Your answer in maths" initial={fieldStart} takes={fieldTakes.current} onChange={fieldChanged} onKey={onFieldKey} />;
     const help = (words: string) => {
       setMenu(null);
-      latest.current.onHelp?.(words);
+      const { role, source, taskOpen } = latest.current;
+      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen }).signals ?? {});
     };
     const keep_ = (event: React.MouseEvent) => event.preventDefault();
 

@@ -114,6 +114,8 @@ pub enum SourceSeen {
 pub struct Signals {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub answer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<Sureness>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -172,6 +174,9 @@ impl Signals {
         let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
         if self.answer {
             sent.push_str("\nSent as: answer");
+        }
+        if self.line {
+            sent.push_str("\nSent from: the line");
         }
         if let Some(sure) = self.confidence {
             sent.push_str(match sure {

@@ -733,7 +733,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const askHelp = useCallback((words: string) => void sayRef.current(words, "help", undefined, undefined, {}), []);
+  const askHelp = useCallback((words: string, signals: Signals) => void sayRef.current(words, "help", undefined, undefined, signals), []);
   const [askedMark, setAskedMark] = useState<string | null>(null);
   const openMark = useCallback((mark: Mark) => {
     setAskedMark(mark.id);
@@ -962,7 +962,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       const { phase } = now.current;
       if (command === "hint" || command === "lost" || command === "unknown") {
         if (phase !== "lesson") return false;
-        if (!isBusyNow(now.current.session)) askHelp(HELP[command]);
+        if (!isBusyNow(now.current.session)) {
+          const source = sourceOf(now.current.task, memoryNow.current);
+          askHelp(HELP[command], source ? { source } : {});
+        }
         return true;
       }
       if (command === "attach" || command === "photo") {
@@ -1221,7 +1224,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const sending = { ...held, sending: true };
     const drawn = props.prefs.maths === "built" ? sentMaths(held.words) : { text: held.words, expr: null };
     const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
-    const source = sourceOf(task, null);
+    const source = sourceOf(task, memoryNow.current);
     setHomeAnswer(sending);
     const sent = sendsFrom(goes === "answer" ? "answer" : "line", drawn.text, { ...NO_DRAFT, text: held.words });
     onItsWay.current = sent;
@@ -2042,7 +2045,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       paused={paused}
                       taskOpen={task !== null && session.cards.length === 0}
                       memory={cards || session.cards.length > 0 ? null : memory}
-                      source={cards ? null : sourceOf(task, memoryKept)}
+                      source={sourceOf(task, memoryKept)}
                       label={cards ? null : label}
                       placeholder={cardUp ? "Ask or say anything" : undefined}
                       maths={props.prefs.maths}

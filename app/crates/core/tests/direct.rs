@@ -1906,6 +1906,7 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
     let chosen = Signals {
         picture: Some("Power of a z-test: now at n = 40".into()),
         answer: true,
+        line: false,
         confidence: Some(Sureness::Unsure),
         source: Some(SourceSeen::Peeked),
         dispute: None,
@@ -1952,6 +1953,58 @@ fn what_the_learner_chose_travels_beside_their_words_and_lines_they_pasted_stay_
             )
             .is_err(),
         "a dispute that names no answer and item is refused before it is sent"
+    );
+    manager.shut_down();
+}
+
+#[test]
+fn an_answer_typed_on_the_line_under_a_task_carries_the_source_the_window_saw() {
+    let (_script, path) = scripted(&json!([
+        {"learner": "/magnesium:learn brackets",
+         "tutor": "Expand (x+1)^2.",
+         "turn": {"message": "talk", "reply": {"explained": ["expanding"],
+                  "task": {"ref": "expand.q1", "items": ["expanding"], "posed": "as_source", "text": "Expand (x+1)^2."}}}},
+        {"starts": "x^2+2x+1 TYPED", "tutor": "Right.",
+         "turn": {"message": "answer", "answers": [{"help": "none", "items": [{"item": "expanding", "mark": "right"}]}]}},
+    ]));
+    let bench = Bench::new(None, &[("STAND_IN_SCRIPT", &path)]);
+    let (manager, mut events) = bench.manager();
+    manager.open_session(false).unwrap();
+    manager.send_new_lesson("brackets").unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let typed = "x^2+2x+1 TYPED";
+    let chosen = Signals {
+        line: true,
+        source: Some(SourceSeen::Peeked),
+        ..Signals::default()
+    };
+    manager.send_beside(typed, Some(chosen.clone())).unwrap();
+    assert!(ended_well(&done(&manager, &mut events)));
+    let source: Option<String> = bench
+        .record()
+        .query_row("SELECT source FROM answers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        source.as_deref(),
+        Some("peeked"),
+        "the mark stands on what the window saw"
+    );
+    assert_eq!(
+        bench.learner_words().last().map(String::as_str),
+        Some(typed),
+        "the record keeps only the learner's words"
+    );
+    assert_eq!(
+        manager.saved_turns().unwrap().last().unwrap().signals,
+        Some(chosen)
+    );
+    let told = bench.logged("message");
+    assert!(
+        told.last().unwrap()["learner"]
+            .as_str()
+            .unwrap()
+            .ends_with("TYPED\n\n(Study window)\nSent from: the line\nSource: peeked"),
+        "the tutor is told where it was typed and what the window saw: {told:#?}"
     );
     manager.shut_down();
 }

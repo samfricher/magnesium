@@ -519,11 +519,12 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.files.length > 0) parts.push(attachedWords(line.files, onTask && line.quote === null));
   const text = parts.filter((part) => part !== "").join("\n\n");
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
-  if (asksForHelp(text)) return { text, signals: {} };
   const signals: Signals = {};
+  if (line.source) signals.source = line.source;
+  if (line.source && line.role !== "answer") signals.line = true;
+  if (asksForHelp(text)) return { text, signals };
   if (line.role === "answer") signals.answer = true;
   if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
-  if (onTask && line.source) signals.source = line.source;
   if (onTask && line.expr && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
   return { text, signals };
 }

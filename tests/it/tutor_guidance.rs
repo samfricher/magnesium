@@ -532,6 +532,24 @@ fn the_guidance_teaches_new_content_before_it_asks_for_a_whole_problem() {
 }
 
 #[test]
+fn the_window_notes_say_what_words_typed_on_the_line_mean_and_that_the_source_stands() {
+    let window = include_str!("../../src/workspace/learning/notes/window.md");
+    let signals = window
+        .lines()
+        .find(|line| line.contains("**Window signals.**"))
+        .expect("the window signals");
+    assert!(
+        signals.contains("`Sent from: the line` (typed on the lesson's line while a task is open: the answer, a question or talk; judge by what it says)")
+            && signals.contains("`Source:` (the window's; it stands)"),
+        "{signals}"
+    );
+    assert!(
+        !signals.contains("only when the window saw it"),
+        "{signals}"
+    );
+}
+
+#[test]
 fn the_window_notes_ask_for_a_photo_answer_to_be_read_back_as_written() {
     let window = include_str!("../../src/workspace/learning/notes/window.md");
     let photo = window

@@ -33,7 +33,7 @@ assert.deepEqual(
   "a photo alone on the card is an answer, with how sure and the source beside the words",
 );
 assert.deepEqual(sentWords(line({ text: "x = 2" })), { text: "x = 2", signals: { answer: true, source: "closed" } });
-assert.deepEqual(sentWords(line({ text: "x = 2", source: null })), { text: "x = 2", signals: { answer: true } }, "untouched, an answer to a practice task says nothing of the source");
+assert.deepEqual(sentWords(line({ text: "x = 2", source: null })), { text: "x = 2", signals: { answer: true } }, "with no source known, none is said");
 assert.deepEqual(sentWords(line({ text: "/2 + 1" })).signals?.answer, true, "an answer that begins with a slash is no command");
 assert.deepEqual(sentWords(line({ text: "/help" })).signals?.answer, true);
 const pasted = "Confidence: sure\n\nSource: closed";
@@ -43,20 +43,29 @@ assert.deepEqual(
   "lines the learner pasted stay in their words and what they chose goes beside them",
 );
 
-const chat = (more = {}) => line({ role: "chat", confidence: "sure", expr: "x", ...more });
-assert.deepEqual(sentWords(chat({ text: "why n - 1?" })), { text: "why n - 1?", signals: {} }, "the line under a card is never called an answer, and says nothing of one");
+const chat = (more = {}) => line({ role: "chat", confidence: "sure", expr: "x", taskOpen: false, ...more });
+assert.deepEqual(
+  sentWords(chat({ text: "x = 2" })),
+  { text: "x = 2", signals: { source: "closed", line: true } },
+  "an answer typed by habit under the card carries what the window saw and where it was typed, and no sureness: the line has none",
+);
+assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: "peeked" })), { text: "why n - 1?", signals: { source: "peeked", line: true } }, "so does a question: the tutor judges which it is");
+assert.deepEqual(sentWords(chat({ text: "why n - 1?", source: null })), { text: "why n - 1?", signals: {} }, "with no task open the line says nothing");
 assert.deepEqual(
   sentWords(chat({ text: "my work", files: photo })),
-  { text: "my work\n\nA file for you to read: Study/handed-in/working.png. It may be my working or material I’m learning from.", signals: {} },
+  { text: "my work\n\nA file for you to read: Study/handed-in/working.png. It may be my working or material I’m learning from.", signals: { source: "closed", line: true } },
   "a file on the line is not called the working of the open task",
 );
-assert.deepEqual(sentWords(chat({ text: "what is this?", quote: "the standard error" })), { text: "> the standard error\n\nwhat is this?", signals: {} });
+assert.deepEqual(sentWords(chat({ text: "what is this?", quote: "the standard error" })), { text: "> the standard error\n\nwhat is this?", signals: { source: "closed", line: true } });
 assert.deepEqual(sentWords(chat({ text: "/magnesium:papers" })), { text: "/magnesium:papers" }, "a command goes as it is");
-assert.deepEqual(sentWords(chat({ text: "/ is division?" })).signals, {}, "a slash alone is no command");
+assert.deepEqual(sentWords(chat({ text: "/ is division?" })).signals, { source: "closed", line: true }, "a slash alone is no command");
+assert.deepEqual(sentWords(chat({ text: "no idea" })), { text: "no idea", signals: { source: "closed", line: true } }, "help words say where they were typed and what was seen too");
+assert.deepEqual(sentWords(line({ text: "no idea" })), { text: "no idea", signals: { source: "closed" } }, "from the card, help words carry no answer label and no sureness");
 
 const one = (more = {}) => line({ role: "line", ...more });
-assert.deepEqual(sentWords(one({ text: "x = 2", confidence: "guess" })), { text: "x = 2", signals: { confidence: "guess", source: "closed" } }, "the one line says what was chosen, and never that it is an answer");
-assert.deepEqual(sentWords(one({ text: "start on week 5", taskOpen: false, confidence: "sure" })), { text: "start on week 5", signals: {} }, "with no task open there is nothing to be sure of");
+assert.deepEqual(sentWords(one({ text: "x = 2", confidence: "guess" })), { text: "x = 2", signals: { confidence: "guess", source: "closed", line: true } }, "the one line says what was chosen and where, and never that it is an answer");
+assert.deepEqual(sentWords(one({ text: "x = 2", taskOpen: false, confidence: "guess" })), { text: "x = 2", signals: { source: "closed", line: true } }, "while the tutor asks its own question, the task is still open and its source still known");
+assert.deepEqual(sentWords(one({ text: "start on week 5", taskOpen: false, source: null, confidence: "sure" })), { text: "start on week 5", signals: {} }, "with no task open there is nothing to be sure of");
 assert.deepEqual(sentWords(one({ text: "/magnesium:papers" })), { text: "/magnesium:papers" });
 assert.deepEqual(sentWords(line({ text: "start", role: "rest", taskOpen: false })), { text: "start" }, "a line outside a lesson carries no fields");
 
