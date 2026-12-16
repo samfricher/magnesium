@@ -5,6 +5,7 @@ import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, 
 import { sourceRef } from "../sources";
 import { isVisual, pictureAt } from "../visual/known";
 import { materialKind, materialTitle } from "../words";
+import { MemorySwitch, type MemoryControl } from "./Composer";
 import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
 
@@ -25,7 +26,7 @@ type Props = {
   handle?: (handle: DocHandle | null) => void;
   picking: boolean;
   onPicking: (picking: boolean) => void;
-  onPeek?: () => void;
+  memory?: MemoryControl | null;
   id?: string;
 };
 
@@ -126,7 +127,8 @@ export const SidePanel = memo(function SidePanel(props: Props) {
   };
   const picture = shown !== null && isVisual(shown.path) ? pictureAt(shown.path) : null;
   const isPdf = shown !== null && kind.pages !== null && picture === null;
-  const covered = shown !== null && props.onPeek !== undefined;
+  const memory = shown === null ? null : (props.memory ?? null);
+  const covered = memory !== null;
   const docBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
     docBox.current?.toggleAttribute("inert", covered);
@@ -244,12 +246,10 @@ export const SidePanel = memo(function SidePanel(props: Props) {
         ) : (
           props.plan
         )}
-        {covered && (
+        {memory && (
           <div className="side-covered" data-role="doc-covered">
-            <p>Hidden while you answer this check.</p>
-            <button type="button" className="mg-act side-peek" data-drive="peek" onClick={props.onPeek}>
-              Peek
-            </button>
+            <p>Hidden while you answer</p>
+            <MemorySwitch {...memory} />
           </div>
         )}
       </div>

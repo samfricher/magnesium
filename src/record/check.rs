@@ -680,7 +680,7 @@ fn judge_answers(
             _ => judge(&found.check, expr),
         };
         let _ = conn.execute(
-            "INSERT OR IGNORE INTO answer_checks(answer_no, check_no, given, verdict, expected, why, at_ms)
+            "INSERT OR IGNORE INTO main.answer_checks(answer_no, check_no, given, verdict, expected, why, at_ms)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 answer_no,

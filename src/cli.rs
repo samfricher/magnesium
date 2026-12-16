@@ -340,6 +340,11 @@ pub(crate) fn command() -> ClapCommand {
                         ),
                 )
                 .subcommand(
+                    ClapCommand::new("strike-answer")
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue))
+                        .arg(Arg::new("answer").required(true)),
+                )
+                .subcommand(
                     ClapCommand::new("hook")
                         .arg(Arg::new("plugin-version").long("plugin-version"))
                         .arg(Arg::new("adapter-protocol-version").long("adapter-protocol-version"))

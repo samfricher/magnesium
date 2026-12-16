@@ -177,6 +177,7 @@ export function firstWords(text: string, limit = 90): string {
   const question = [...sentences].reverse().find((each) => each.endsWith("?"));
   if (question && question.length <= limit) return question;
   let cut = plain.slice(0, limit - 1);
+  if (/\S/.test(plain[limit - 1]) && cut.lastIndexOf(" ") > limit / 2) cut = cut.slice(0, cut.lastIndexOf(" "));
   if ((cut.match(/(?<!\\)\$/g)?.length ?? 0) % 2 === 1) cut = cut.slice(0, cut.lastIndexOf("$"));
   return `${cut.trimEnd()}…`;
 }

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{
     Account, AgentError, AgentEvent, AgentResult, Answer, Conversation, Decision, EventSink,
-    Harness, Intent, NoticeKind, Payment, StartOptions,
+    Harness, NoticeKind, Payment, StartOptions,
 };
 use crate::claude::{self, ClaudeCode};
 use crate::helpers::{self, Helpers};
@@ -1390,13 +1390,6 @@ struct DirectConversation {
 }
 
 impl Conversation for DirectConversation {
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        match intent {
-            Some(Intent::Talk) => self.send(&format!("{}\n\n{text}", claude::TALK_LEAD)),
-            Some(Intent::Answer) | None => self.send(text),
-        }
-    }
-
     fn send(&mut self, text: &str) -> AgentResult<()> {
         if lock(&self.shared.stdin).is_none() {
             return Err(AgentError("The tutor is not running.".into()));

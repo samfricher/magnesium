@@ -4,9 +4,12 @@ import { fieldShortcuts } from "../maths";
 
 export type MathsFieldHandle = {
   focus: () => void;
-  latex: () => string;
-  clear: () => void;
+  latex: () => string | null;
+  toPlaceholder: (back: boolean) => boolean;
+  type: (char: string) => boolean;
 };
+
+type Selected = { ranges: [number, number][] };
 
 type Field = HTMLElement & {
   mathVirtualKeyboardPolicy: string;
@@ -14,8 +17,10 @@ type Field = HTMLElement & {
   menuItems: unknown[];
   popoverPolicy: string;
   smartMode: boolean;
-  getValue: (format: string) => string;
+  getValue: ((format: string) => string) & ((range: Selected, format: string) => string);
   setValue: (value: string) => void;
+  selection: Selected;
+  position: number;
   executeCommand: (command: unknown) => boolean;
 };
 
@@ -37,6 +42,7 @@ export function loadMathsField(): Promise<void> {
 type Props = {
   label: string;
   initial?: string;
+  takes?: boolean;
   onChange: (latex: string) => void;
   onKey: (event: KeyboardEvent, empty: boolean) => void;
 };
@@ -72,11 +78,11 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
     }
     const onInput = () => latest.current.onChange(el.getValue("latex"));
     const onKey = (event: KeyboardEvent) => latest.current.onKey(event, el.getValue("latex").trim() === "");
-    let tries = 40;
+    let tries = latest.current.takes === false ? 0 : 40;
     let frame = 0;
     const take = () => {
       frame = 0;
-      if (document.activeElement === el || tries-- <= 0) return;
+      if (tries-- <= 0 || document.activeElement === el) return;
       el.focus();
       if (document.activeElement !== el) el.shadowRoot?.querySelector<HTMLElement>("[part=keyboard-sink]")?.focus({ preventScroll: true });
       if (document.activeElement !== el) frame = requestAnimationFrame(take);
@@ -95,10 +101,32 @@ export const MathsField = forwardRef<MathsFieldHandle, Props>(function MathsFiel
 
   useImperativeHandle(ref, () => ({
     focus: () => field.current?.focus(),
-    latex: () => field.current?.getValue("latex") ?? "",
-    clear: () => {
-      field.current?.setValue("");
-      latest.current.onChange("");
+    latex: () => field.current?.getValue("latex") ?? null,
+    toPlaceholder: (back) => {
+      const el = field.current;
+      if (!el) return false;
+      const at = el.selection;
+      let left = false;
+      const stay = (event: Event) => {
+        left = true;
+        event.preventDefault();
+      };
+      el.addEventListener("move-out", stay);
+      const moved = el.executeCommand(back ? "moveToPreviousPlaceholder" : "moveToNextPlaceholder");
+      el.removeEventListener("move-out", stay);
+      if (moved && !left) return true;
+      el.selection = at;
+      return false;
+    },
+    type: (char) => {
+      const el = field.current;
+      if (!el) return false;
+      el.focus();
+      const chosen = el.selection;
+      const ends = chosen.ranges.flat();
+      if (Math.min(...ends) !== Math.max(...ends) && !/^\\placeholder\{[^{}]*\}$/.test(el.getValue(chosen, "latex"))) el.position = Math.max(...ends);
+      el.executeCommand(["typedText", char, { focus: true, feedback: false, simulateKeystroke: true }]);
+      return true;
     },
   }));
 

@@ -9,7 +9,7 @@ use chrono::{Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 
 use crate::activity;
-use crate::agent::{Intent, Payment, Permissions, Signals};
+use crate::agent::{Payment, Permissions, Signals};
 use crate::models::{ModelOption, Pick};
 use crate::paths;
 
@@ -238,8 +238,6 @@ pub struct Turn {
     pub tutor: String,
     #[serde(default)]
     pub interrupted: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent: Option<Intent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signals: Option<Signals>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -655,6 +653,20 @@ impl Store {
         append_line(&self.task_notes(folder), &note);
     }
 
+    pub fn note_task_again(&self, folder: &Path, session: &str, task: &NotedTask) {
+        if let Some(turn) = self.turns(folder, session).last() {
+            let posed = turn.posed && turn.task == task.task;
+            self.note_task(
+                folder,
+                session,
+                turn.ms,
+                task.task.as_deref(),
+                posed,
+                task.check,
+            );
+        }
+    }
+
     pub fn note_marks(&self, folder: &Path, session: &str, ms: i64, ids: &[String]) {
         let note = MarksNote {
             session: session.to_owned(),
@@ -985,7 +997,10 @@ mod tests {
                 ms: 1,
                 learner: "hi".into(),
                 tutor: "hello".into(),
-                intent: Some(Intent::Answer),
+                signals: Some(Signals {
+                    answer: true,
+                    ..Signals::default()
+                }),
                 ..Turn::default()
             },
         );
@@ -1009,10 +1024,36 @@ mod tests {
         let turns = again.turns(folder.path(), "abc");
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].tutor, "hello");
-        assert_eq!(turns[0].intent, Some(Intent::Answer));
+        assert!(turns[0].signals.as_ref().is_some_and(|said| said.answer));
         assert_eq!(turns[0].task.as_deref(), Some("What is b?"));
         assert!(turns[0].posed && turns[0].noted && turns[0].check);
         assert!(page_of(turns, None, 2).last_noted.unwrap().check);
+    }
+
+    #[test]
+    fn a_press_of_stuck_is_kept_with_its_turn_and_tells_the_tutor_nothing_more() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        let pressed: Signals = serde_json::from_value(serde_json::json!({"help": true})).unwrap();
+        assert_eq!(pressed.after("Ayúdame"), "Ayúdame\n\n(Study window)");
+        store.append_turn(
+            folder.path(),
+            &Turn {
+                session: "abc".into(),
+                ms: 1,
+                learner: "Ayúdame".into(),
+                tutor: "Start from the first line.".into(),
+                signals: Some(pressed),
+                ..Turn::default()
+            },
+        );
+        let again = Store::at(home.path().to_path_buf());
+        let turns = again.turns(folder.path(), "abc");
+        assert_eq!(
+            serde_json::to_value(&turns[0].signals).unwrap(),
+            serde_json::json!({"help": true})
+        );
     }
 
     #[test]
@@ -1050,7 +1091,10 @@ mod tests {
             ms,
             learner: "6".into(),
             tutor: tutor.into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             ..Turn::default()
         };
         store.append_turn(folder.path(), &turn(1, "**Your turn.** What is 3 + 3?"));
@@ -1074,7 +1118,10 @@ mod tests {
             ms,
             learner: learner.into(),
             tutor: tutor.into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             task: Some("Find $\\sigma$.".into()),
             mark_ids: Some(vec!["a".into()]),
             ..Turn::default()
@@ -1118,7 +1165,10 @@ mod tests {
             ms,
             learner: "an answer".into(),
             tutor: "…".into(),
-            intent: Some(Intent::Answer),
+            signals: Some(Signals {
+                answer: true,
+                ..Signals::default()
+            }),
             ..Turn::default()
         };
         for ms in [1, 2, 3] {

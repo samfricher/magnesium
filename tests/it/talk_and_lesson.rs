@@ -2,7 +2,6 @@ use crate::support::{TestEnvironment, run_hook_with_host_flag, v2};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
 const TASK: &str = "**Task.** Solve x² − 7x + 10 = 0.";
 
 fn prompt(e: &TestEnvironment, prompt_id: &str, text: &str) -> String {
@@ -97,47 +96,19 @@ fn lesson_with_a_task(e: &TestEnvironment) {
 }
 
 #[test]
-fn talk_is_kept_without_the_windows_line_and_refuses_an_attempt() {
+fn a_question_asked_while_a_task_is_open_leaves_the_task_open_for_its_answer() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     lesson_with_a_task(&e);
 
-    let notice = prompt(
-        &e,
-        "p-2",
-        &format!("{TALK_LEAD}\n\nwhy do we factorise first?"),
-    );
-    let talk = current_event(&notice);
-    let (text, metadata): (String, String) = store(&e)
-        .query_row(
-            "SELECT text,metadata_json FROM learning_events WHERE event_id=?1",
-            [&talk],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(text, "why do we factorise first?");
-    assert_eq!(
-        serde_json::from_str::<Value>(&metadata).unwrap()["intent"],
-        "talk"
-    );
-
-    let refused = step_output(&e, answer("on-talk", &talk));
-    assert_eq!(
-        refused["error"]["recovery"]["field_path"], "observations[0].events[0]",
-        "{refused}"
-    );
-    assert!(refused.to_string().contains("as talk"), "{refused}");
+    let asked = current_event(&prompt(&e, "p-2", "why do we factorise first?"));
     let noted = step(
         &e,
         json!({"schema":"learner-model/v2","action":"update","request_id":"question",
             "observations":[{"client_ref":"q","kind":"learner_question","description":"Asked why factorise.",
-                "events":[{"event_id":talk,"role":"learner_response"}]}],
-            "event_dispositions":[{"event_id":talk,"outcome":"processed"}]}),
+                "events":[{"event_id":asked,"role":"learner_response"}]}],
+            "event_dispositions":[{"event_id":asked,"outcome":"processed"}]}),
     );
     assert_eq!(noted["update_status"], "committed", "{noted}");
-    let attempts: i64 = store(&e)
-        .query_row("SELECT count(*) FROM attempts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(attempts, 0);
     assert_eq!(
         lesson(&e, &["--conversation", "conv"])["open_task"]["text"],
         format!("Let's begin.\n\n{TASK}")

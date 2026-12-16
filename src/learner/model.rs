@@ -91,7 +91,7 @@ protocol_enum!(ChangeKind { NewObservation => "new_observation", Reinterpretatio
 protocol_enum!(Disposition { Processed => "processed", NoChange => "no_change" });
 protocol_enum!(ReviewStatus { Suggested => "suggested", Done => "done", Dismissed => "dismissed" });
 protocol_enum!(Delivery { Proposed => "proposed", Observed => "observed", Unknown => "unknown" });
-protocol_enum!(MessageIntent { Talk => "talk" });
+protocol_enum!(MessageIntent { Talk => "talk", Answer => "answer" });
 protocol_enum!(FirstTry { Right => "right", Partly => "partly", Wrong => "wrong", Declined => "declined" });
 protocol_enum!(Confidence { Sure => "sure", Unsure => "unsure", Guess => "guess" });
 protocol_enum!(SourceSeen { Closed => "closed", Open => "open", Peeked => "peeked" });
@@ -816,7 +816,7 @@ pub struct EventMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage: Option<String>,
     #[schemars(
-        description = "Set by the host alone, from how the learner sent the message: talk is\nnever an answer, so no attempt may cite it. Absent from the tool\nschema, and refused on a model-reported event."
+        description = "Set by the host alone, from how the learner sent the message. Absent from the tool\nschema, and refused on a model-reported event."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]

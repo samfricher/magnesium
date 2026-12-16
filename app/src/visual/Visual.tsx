@@ -46,7 +46,7 @@ function Fallen({ visual }: { visual: Held }) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => visual.stand(box.current!), [visual]);
   return (
-    <figure ref={box} className="vis failed" data-role="visual" data-failed="it could not be shown">
+    <figure ref={box} className="vis failed" data-role="visual" data-picture={visual.key} data-failed="it could not be shown">
       <p>{undrawn(titleIn(visual.source))}</p>
     </figure>
   );
@@ -93,14 +93,14 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
 
   if (!live)
     return (
-      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual">
+      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual" data-picture={visual.key}>
         {!drawn && <Waiting title={titleIn(source)} />}
       </figure>
     );
   const title = shown.about?.title ?? titleIn(source);
   if (!shown.drawing)
     return (
-      <figure ref={box} className="vis failed" data-role="visual" data-failed={shown.error ?? ""}>
+      <figure ref={box} className="vis failed" data-role="visual" data-picture={visual.key} data-failed={shown.error ?? ""}>
         {shown.stopped ? (
           <p>
             {`${title ? `“${title}”` : "A picture here"} was left undrawn, because the window closed while it was starting. `}
@@ -115,7 +115,7 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
     );
   const gated = Boolean(shown.about?.predict) && shown.said === null;
   return (
-    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
+    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-picture={visual.key} data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
       {(title || onBeside) && (
         <figcaption className="vis-top">
           <Words className="vis-title" text={title} />

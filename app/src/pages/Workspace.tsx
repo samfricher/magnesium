@@ -3,10 +3,11 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { readAheadTurns } from "../ahead";
 import { loadSide, type SideKit } from "../later";
 import { fileStatus } from "../courseMap";
-import { docsOf, keepDocs, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
+import { docsOf, keepDocs, tellLooked, withClosed, withOpened, workspaceDocsKey, type Docs } from "../docs";
 import { checksAlone, namedSessions, openedDay } from "../next";
 import { DISC_R, discFill, shareLeft } from "../paperTime";
 import type { DocHandle } from "../surface/DocView";
+import { onStruck } from "../itemMarks";
 import { Line } from "../surface/Line";
 import { strikeOf } from "../noticed";
 import { sourceRef } from "../sources";
@@ -370,6 +371,14 @@ export function WorkspacePage(props: Props) {
   useEffect(() => {
     if (front) read(true);
   }, [front, read, props.refresh]);
+  useEffect(
+    () =>
+      onStruck(folder, () => {
+        void readMap(api, folder, known.get(folder)?.map?.target ?? null);
+        void readHome(api, folder, false);
+      }),
+    [api, folder],
+  );
 
   const noticedActs: NoticedActs = {
     onStrike: async (line, struck) => {
@@ -490,6 +499,11 @@ export function WorkspacePage(props: Props) {
   const shownSessions = allSessions ? named : named.slice(0, SESSIONS_SHOWN);
   const listed = materials !== null && materials !== "none" && materials.files > 0 ? materials : null;
   const papers = home?.papers ?? [];
+  const reading = front && withDocs ? (docs.shown ?? docs.open[0]?.path ?? null) : null;
+  const readingNotes = reading !== null && !papers.some((paper) => paper.path === reading) && !/(^|\/)papers?\//i.test(reading);
+  useEffect(() => {
+    if (readingNotes) tellLooked(folder);
+  }, [readingNotes, reading, folder]);
   const blocked = home !== null && ["not_set_up", "needs_upgrade", "no_runtime", "unreadable"].includes(home.state);
   const [chosen, setChosen] = useState<string>("new");
 

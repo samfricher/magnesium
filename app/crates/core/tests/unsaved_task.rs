@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Intent};
+use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store, runtime};
 use serde_json::{Value, json};
@@ -112,14 +112,14 @@ fn a_task_the_record_does_not_name_may_still_be_found_by_its_bold_word() {
     let events = Events(receiver);
     let task = "A task, please.\n\n**Task.** What is 2 + 2?";
 
-    manager.send_with(task, Some(Intent::Talk)).expect("sent");
+    manager.send(task).expect("sent");
     assert!(events.says_nothing_of_the_task());
 
     record_says(
         &folder,
         json!({"goal": "Mental sums", "steps": [], "open_task": null}),
     );
-    manager.send_with(task, Some(Intent::Talk)).expect("sent");
+    manager.send(task).expect("sent");
     assert_eq!(events.open_task(), (None, true));
 
     record_says(
@@ -127,7 +127,7 @@ fn a_task_the_record_does_not_name_may_still_be_found_by_its_bold_word() {
         json!({"goal": "Mental sums", "steps": [], "open_task":
             {"kind": "task", "text": "What is 2 + 2?", "posed_at_ms": i64::MAX, "whole_reply": false}}),
     );
-    manager.send_with(task, Some(Intent::Talk)).expect("sent");
+    manager.send(task).expect("sent");
     assert_eq!(
         events.open_task(),
         (Some("What is 2 + 2?".to_owned()), false)

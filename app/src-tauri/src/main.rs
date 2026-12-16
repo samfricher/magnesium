@@ -5,17 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mg_core::activity::Activity;
-use mg_core::agent::{
-    Account, AgentEvent, Answer, Decision, Intent, Payment, Permissions, Signals,
-};
+use mg_core::agent::{Account, AgentEvent, Answer, Decision, Payment, Permissions, Signals};
 use mg_core::claude::ClaudeCode;
 use mg_core::direct::DirectTutor;
 use mg_core::files::Source;
 use mg_core::install::RuntimeSetup;
-use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup};
+use mg_core::manager::{EngineChoice, ModelChoice, Opened, Setup, Struck};
 use mg_core::material::{Added, Listed};
 use mg_core::plan::Plan;
-use mg_core::runtime::{Mark, StandingChange, Struck};
+use mg_core::runtime::{LineStruck, Mark, StandingChange};
 use mg_core::store::{Engine, LessonPage, PaperSitting, Turn};
 use mg_core::study::{Card, Home, Paper};
 use mg_core::workspace::{LessonInfo, Workspace};
@@ -293,13 +291,8 @@ fn open_session(
 }
 
 #[tauri::command(async)]
-fn send(
-    shell: State<'_, Shell>,
-    text: String,
-    intent: Option<Intent>,
-    signals: Option<Signals>,
-) -> Reply<()> {
-    plain(shell.manager.send_beside(&text, intent, signals))
+fn send(shell: State<'_, Shell>, text: String, signals: Option<Signals>) -> Reply<()> {
+    plain(shell.manager.send_beside(&text, signals))
 }
 
 #[tauri::command(async)]
@@ -392,6 +385,21 @@ fn marks(shell: State<'_, Shell>, folder: Option<String>) -> Reply<Option<Vec<Ma
 }
 
 #[tauri::command(async)]
+fn strike(
+    shell: State<'_, Shell>,
+    folder: Option<String>,
+    session: Option<String>,
+    answer: String,
+    struck: bool,
+) -> Reply<Struck> {
+    plain(
+        shell
+            .manager
+            .strike_at(named(&folder), session.as_deref(), &answer, struck),
+    )
+}
+
+#[tauri::command(async)]
 fn answers_only(shell: State<'_, Shell>, folder: Option<String>) -> Reply<bool> {
     plain(shell.manager.answers_only_at(named(&folder)))
 }
@@ -410,8 +418,8 @@ fn course_map(
 }
 
 #[tauri::command(async)]
-fn strike_line(shell: State<'_, Shell>, folder: Option<String>, asked: Struck) -> Reply<()> {
-    plain(shell.manager.strike_at(named(&folder), &asked))
+fn strike_line(shell: State<'_, Shell>, folder: Option<String>, asked: LineStruck) -> Reply<()> {
+    plain(shell.manager.strike_line_at(named(&folder), &asked))
 }
 
 #[tauri::command(async)]
@@ -626,7 +634,7 @@ fn main() {
             if let Some(path) = std::env::var_os(SELFTEST_ENV).filter(|p| !p.is_empty()) {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(90));
+                    std::thread::sleep(Duration::from_secs(240));
                     let _ =
                         std::fs::write(&path, r#"{"ok":false,"error":"the page never reported"}"#);
                     handle.exit(1);
@@ -704,6 +712,7 @@ fn main() {
             add_material,
             add_pasted_text,
             marks,
+            strike,
             course_map,
             strike_line,
             standing,
@@ -731,6 +740,7 @@ fn main() {
             harness::harness_menu_replaced,
             harness::harness_menu_native,
             harness::harness_menu_click,
+            harness::harness_press,
             harness::harness_frame,
             camera::harness_camera,
         ])

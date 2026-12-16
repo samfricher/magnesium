@@ -1878,6 +1878,18 @@ pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<V
         .unwrap_or_default()
 }
 
+pub(crate) fn names_items(workspace: &Workspace) -> bool {
+    MapStore::open_existing(workspace)
+        .ok()
+        .flatten()
+        .is_some_and(|store| {
+            store
+                .conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM items)", [], |r| r.get(0))
+                .unwrap_or(false)
+        })
+}
+
 pub(crate) fn record_view(workspace: &Workspace) -> Option<RecordView> {
     let store = MapStore::open_existing(workspace).ok()??;
     let map = Map::load(&store.conn).ok()?;

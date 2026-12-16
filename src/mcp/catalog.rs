@@ -74,7 +74,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
-            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over record.* tables and learning_events).".to_owned(),
+            "Look up prior turns and verbatim history: search, read, or query (read-only SQL SELECT over record.* tables and learning_events).".to_owned(),
             generated_schema::<crate::record::RecordRequest>(),
         ),
         "compute" => (

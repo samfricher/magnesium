@@ -184,6 +184,8 @@ CREATE VIEW IF NOT EXISTS noticed AS
     FROM observations o
    WHERE coalesce((SELECT s.struck FROM observation_strikes s
                     WHERE s.observation_no = o.observation_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
+     AND coalesce((SELECT s.struck FROM answer_strikes s
+                    WHERE s.answer_no = o.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0
   UNION ALL
   SELECT e.turn_no, e.item, 'explained', e.form, t.at_ms
     FROM explained_as e JOIN turns t ON t.turn_no = e.turn_no
@@ -628,7 +630,11 @@ pub(crate) fn open(workspace: &Workspace) -> Result<Connection, String> {
     create_private(&path)?;
     let conn =
         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(fail)?;
-    prepare(conn)
+    prepare(conn, || own_ids(workspace))
+}
+
+fn own_ids(workspace: &Workspace) -> bool {
+    !crate::course_map::names_items(workspace)
 }
 
 fn version(conn: &Connection) -> Result<i64, String> {
@@ -663,22 +669,26 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
             .or_else(|_| Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
             .map_err(fail)?;
         conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
-        conn.execute_batch("PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")
+        conn.execute_batch("PRAGMA temp_store=MEMORY;")
             .map_err(fail)?;
         Ok(conn)
     };
     let conn = read()?;
-    if refuse_later(&conn)? == VERSION {
-        return Ok(Some(conn));
-    }
-    drop(conn);
-    drop(open(workspace)?);
-    read().map(Some)
+    let conn = if refuse_later(&conn)? == VERSION {
+        conn
+    } else {
+        drop(conn);
+        drop(open(workspace)?);
+        read()?
+    };
+    super::strikes::leave_out(&conn, || own_ids(workspace))?;
+    conn.execute_batch("PRAGMA query_only=ON;").map_err(fail)?;
+    Ok(Some(conn))
 }
 
 #[cfg(test)]
 pub(crate) fn in_memory() -> Result<Connection, String> {
-    prepare(Connection::open_in_memory().map_err(fail)?)
+    prepare(Connection::open_in_memory().map_err(fail)?, || true)
 }
 
 #[cfg(test)]
@@ -717,7 +727,7 @@ pub(crate) fn in_memory_as_made_before_tasks_named_their_checks() -> Result<Conn
 
 #[cfg(test)]
 pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String> {
-    prepare(conn)
+    prepare(conn, || true)
 }
 
 fn refuse_later(conn: &Connection) -> Result<i64, String> {
@@ -740,7 +750,7 @@ fn tune(conn: &Connection) -> Result<(), String> {
     crate::workspace::apply_sync_policy(conn).map_err(fail)
 }
 
-fn prepare(mut conn: Connection) -> Result<Connection, String> {
+fn prepare(mut conn: Connection, own_ids: impl FnOnce() -> bool) -> Result<Connection, String> {
     conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
     refuse_later(&conn)?;
     tune(&conn)?;
@@ -752,6 +762,7 @@ fn prepare(mut conn: Connection) -> Result<Connection, String> {
     conn.execute_batch(CHECK_TABLES).map_err(fail)?;
     conn.execute_batch(ITEM_MOVES).map_err(fail)?;
     conn.execute_batch(TASK_OPENINGS).map_err(fail)?;
+    super::strikes::leave_out(&conn, own_ids)?;
     if !super::state::projections_current(&conn) {
         super::state::rebuild_projections(&mut conn)?;
     }

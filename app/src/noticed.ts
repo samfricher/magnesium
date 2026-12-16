@@ -1,4 +1,4 @@
-import type { NoticedBeside, NoticedLine, StandingWish, Struck } from "./types";
+import type { LineStruck, NoticedBeside, NoticedLine, StandingWish } from "./types";
 
 export const NOTICED_SHOWN = 5;
 
@@ -25,7 +25,7 @@ const CREDIT: Record<string, string> = {
 
 export const noticedAfter = (line: NoticedLine): string | null => (line.saw === "explained" ? AFTER[line.after ?? ""] : CREDIT[line.credit ?? ""]) ?? null;
 
-export const strikeOf = (line: NoticedLine, struck: boolean): Struck =>
+export const strikeOf = (line: NoticedLine, struck: boolean): LineStruck =>
   line.line !== undefined ? { line: line.line, struck } : { turn: line.turn, item: line.item, struck };
 
 export const besideName = (item: NoticedBeside): string => {

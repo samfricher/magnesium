@@ -2,7 +2,7 @@ import { core } from "./bridge";
 import { takeIpcLog } from "./ipcLog";
 import { marks, onReady, shared, type Config } from "./boot";
 import { boxOf } from "./lineBox";
-import type { AgentEvent, Intent, Signals } from "./types";
+import type { AgentEvent, Signals } from "./types";
 
 type Op = { id: number; op: string; [key: string]: unknown };
 type Result = { ok: boolean; error?: string; [key: string]: unknown };
@@ -111,7 +111,7 @@ function visible(element: Element): boolean {
 }
 
 function composer(): HTMLElement | null {
-  const found = ["composer", "talk", "answer"]
+  const found = ["answer", "composer"]
     .map((name) => Array.from(document.querySelectorAll<HTMLElement>(`[data-drive="${name}"]`)).find(visible) ?? null)
     .find((element) => element !== null);
   if (!found) return null;
@@ -133,11 +133,11 @@ function editable(element: Element | null): HTMLElement | null {
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 const CLICKABLE = "button, a[href], [role=button], [role=link], [role=tab], [role=menuitem], [role=option], label, summary, input, select, textarea, [tabindex], [data-drive]";
 
-function find(target: string, driveOnly = false): HTMLElement | null {
+function find(target: string, driveOnly = false, last = false): HTMLElement | null {
   const all_ = Array.from(document.querySelectorAll<HTMLElement>(`[data-drive="${CSS.escape(target)}"]`));
   const named = all_.filter(visible);
   if (named.length === 0 && /^tab-\d+$/.test(target)) return all_.find((element) => element.closest(".tabs[hidden]")) ?? null;
-  if (named.length > 0 || driveOnly) return named[0] ?? null;
+  if (named.length > 0 || driveOnly) return named[last ? named.length - 1 : 0] ?? null;
   const wanted = collapse(target).toLowerCase();
   const all = Array.from(document.body.querySelectorAll<HTMLElement>("*")).filter(
     (element) => !["SCRIPT", "STYLE", "TEMPLATE"].includes(element.tagName) && visible(element),
@@ -165,9 +165,9 @@ const named = (element: Element): number => {
 };
 const pictures = () => Array.from(document.querySelectorAll<HTMLElement>('.session.in-front [data-role="visual"]'));
 
-function wanted(op: Op): HTMLElement | null {
+function wanted(op: Op, last = false): HTMLElement | null {
   if (typeof op.picture === "number") return pictures()[op.picture]?.querySelector<HTMLElement>(`[data-drive="${CSS.escape(String(op.target))}"]`) ?? null;
-  return find(String(op.target ?? ""), op.by === "drive");
+  return find(String(op.target ?? ""), op.by === "drive", last);
 }
 
 function focusName(): string | null {
@@ -405,7 +405,7 @@ let stepsBegun = 0;
 let marksSeen = 0;
 
 type Entry =
-  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; intent: Intent | null; sent?: string; from?: string; signals?: Signals; refused?: true }
+  | { at: string; kind: "send" | "new_lesson" | "shown"; text: string; sent?: string; from?: string; signals?: Signals; refused?: true }
   | { at: string; kind: "reply"; text: string; ok: boolean; interrupted: boolean; error: string | null }
   | { at: string; kind: "marked"; mark: unknown }
   | { at: string; kind: "plan_changed"; what: string[] }
@@ -465,18 +465,18 @@ async function listen(): Promise<void> {
   const send = c.send.bind(c);
   const sendNewLesson = c.sendNewLesson.bind(c);
   const sendShown = c.sendShown.bind(c);
-  c.send = (text: string, intent?: Intent, signals?: Signals) => {
+  c.send = (text: string, signals?: Signals) => {
     const refused = refusing > 0;
     if (refused) refusing -= 1;
-    transcript.push({ at: new Date().toISOString(), kind: "send", text, intent: intent ?? null, ...(signals ? { signals } : {}), ...(refused ? { refused } : {}) });
-    return refused ? Promise.reject(new Error("The message could not be sent.")) : send(text, intent, signals);
+    transcript.push({ at: new Date().toISOString(), kind: "send", text, ...(signals ? { signals } : {}), ...(refused ? { refused } : {}) });
+    return refused ? Promise.reject(new Error("The message could not be sent.")) : send(text, signals);
   };
   c.sendNewLesson = (goal: string) => {
-    transcript.push({ at: new Date().toISOString(), kind: "new_lesson", text: goal, intent: null, from: new Error().stack?.split("\n").slice(1, 9).join(" | ") });
+    transcript.push({ at: new Date().toISOString(), kind: "new_lesson", text: goal, from: new Error().stack?.split("\n").slice(1, 9).join(" | ") });
     return sendNewLesson(goal);
   };
   c.sendShown = (shown: string, sent: string) => {
-    transcript.push({ at: new Date().toISOString(), kind: "shown", text: shown, intent: null, sent });
+    transcript.push({ at: new Date().toISOString(), kind: "shown", text: shown, sent });
     return sendShown(shown, sent);
   };
   await c.onEvent((event) => {
@@ -703,6 +703,16 @@ async function run(op: Op): Promise<Result> {
       return { ok: true };
     }
     case "key": {
+      if (op.native) {
+        const { key, meta, shift, alt, ctrl } = op as { key?: string; meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean };
+        try {
+          await invoke("harness_press", { key: String(key ?? ""), held: { meta: !!meta, shift: !!shift, alt: !!alt, ctrl: !!ctrl } });
+        } catch (error) {
+          return { ok: false, error: String(error) };
+        }
+        await nextPaint();
+        return { ok: true, focused: describe(document.activeElement) };
+      }
       const maths = mathsField();
       if (maths && op.key === "Tab" && !op.meta && !op.ctrl && !op.alt) {
         maths.executeCommand(op.shift ? "moveToPreviousGroup" : "moveToNextGroup");
@@ -767,7 +777,7 @@ async function run(op: Op): Promise<Result> {
       };
     }
     case "click": {
-      const element = wanted(op);
+      const element = wanted(op, op.last === true);
       if (!element) return { ok: false, error: `nothing visible is named ${JSON.stringify(op.target)}` };
       if (!op.timed) {
         click(element);
@@ -884,6 +894,7 @@ async function run(op: Op): Promise<Result> {
         const box = each.getBoundingClientRect();
         return {
           title: collapse(each.querySelector(".vis-title")?.textContent ?? ""),
+          picture: each.dataset.picture ?? null,
           made: named(each),
           covered: ["vis-title", "vis-controls", "vis-predict"].filter((name) => {
             const box = each.querySelector(`.${name}`)?.getBoundingClientRect();
@@ -926,7 +937,7 @@ async function run(op: Op): Promise<Result> {
         window_focused: document.hasFocus(),
         field_load_ms: performance.getEntriesByName("maths-field-load")[0]?.duration ?? null,
         look: document.documentElement.dataset.field ?? null,
-        line: boxOf(line?.querySelector("[data-drive=composer]") ?? null)?.value() ?? null,
+        line: boxOf(line?.querySelector("[data-drive=answer], [data-drive=composer]") ?? null)?.value() ?? null,
         drawn: Array.from(line?.querySelectorAll<HTMLElement>(".field .line-maths") ?? []).map((each) => each.dataset.src ?? ""),
         above: line?.querySelector(".maths-echo") != null,
         as_typed: line?.querySelector("[data-role=maths-as-typed]") != null,
@@ -952,6 +963,10 @@ async function run(op: Op): Promise<Result> {
       await nextPaint();
       return { ok: true };
     }
+    case "prefer":
+      if (!shared.probe?.prefer((op.change ?? {}) as Record<string, unknown>)) return { ok: false, error: "the window takes no preferences here" };
+      await nextPaint();
+      return { ok: true };
     case "ready":
       return { ok: true, ready: shared.readyAt !== null, startup_ms: perfResult.startup_ms };
     case "errors":

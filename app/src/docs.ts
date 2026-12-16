@@ -125,6 +125,19 @@ export function moveDocs(from: string, to: string): void {
   flush();
 }
 
+const lookers = new Map<string, Set<() => void>>();
+
+export function onLooked(folder: string, look: () => void): () => void {
+  const all = lookers.get(folder) ?? new Set();
+  all.add(look);
+  lookers.set(folder, all);
+  return () => void all.delete(look);
+}
+
+export function tellLooked(folder: string): void {
+  lookers.get(folder)?.forEach((look) => look());
+}
+
 export function withOpened(docs: Docs, path: string, page: number | null): Docs {
   const found = docs.open.find((doc) => doc.path === path);
   const open = found

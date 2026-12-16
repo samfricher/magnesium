@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -336,6 +337,17 @@ def own_error(said, code, status):
     })
 
 
+def quits(text, when):
+    found = re.search(rf"QUITS {when}(\w*)", text)
+    if not found or not STATE:
+        return False
+    once = os.path.join(STATE, f"quits-{when}{found.group(1)}-once")
+    if os.path.exists(once):
+        return False
+    open(once, "w").close()
+    return True
+
+
 def turn(text):
     emit(init_message())
     history = load_history()
@@ -349,10 +361,23 @@ def turn(text):
         own_error("Failed to authenticate: OAuth session expired and could not be refreshed",
                   "authentication_failed", 401)
         return
+    if "DROPPED" in text and STATE and not os.path.exists(os.path.join(STATE, "dropped-once")):
+        open(os.path.join(STATE, "dropped-once"), "w").close()
+        own_error("API Error: 529 Overloaded", "overloaded_error", 529)
+        return
     if "NOMODEL" in text:
         own_error("There's an issue with the selected model (claude-opus-4-6). It may not exist or you may not "
                   "have access to it. Run --model to pick a different model.", "model_not_found", 404)
         return
+
+    if quits(text, "before"):
+        os._exit(3)
+    if quits(text, "during"):
+        stream({"type": "message_start", "message": {"id": "msg_cut"}})
+        stream({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+        stream({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The first words of a reply"}})
+        time.sleep(0.3)
+        os._exit(3)
 
     open_record(text)
 
@@ -457,6 +482,9 @@ def turn(text):
         use_tool("mcp__plugin_magnesium_magnesium__learning_step", {})
         time.sleep(1.5)
     result(answer)
+    if quits(text, "after"):
+        time.sleep(0.3)
+        os._exit(3)
 
 
 def turn_after(earlier, text):

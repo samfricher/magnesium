@@ -84,4 +84,21 @@ const steps = [
 const kept = steps.reduce(reduce, { ...emptySession, open: true }).earlier.map((turn) => [turn.learner, turn.lost === true]);
 assert.deepEqual(kept, [["a", false], ["b", true], ["c", true], ["d", false]], "a turn the record never kept still counts toward the place of the pictures after it");
 
-console.log("visual store: a picture's news goes once it has been delivered, and it belongs to its place");
+const { pictureGoing } = await import("../src/visual/going.ts");
+const going = pictureGoing();
+const message = () => {
+  const news = visualNews(lesson);
+  going.with(news);
+  return news?.line ?? null;
+};
+shown(block("Tide"), "a\u00009#0").predict("it comes in");
+assert.match(message() ?? "", /Tide: predicted "it comes in"/);
+going.with(null);
+assert.match(message() ?? "", /Tide: predicted "it comes in"/, "a message that came back unsent marked the picture's news told");
+going.ended(false);
+assert.match(message() ?? "", /Tide: predicted "it comes in"/, "a turn the tutor never answered marked the picture's news told");
+going.ended(true);
+assert.equal(message(), null, "the message queued behind an answered turn carried the picture's news again");
+going.ended(true);
+
+console.log("visual store: a picture's news goes once it has been delivered, and it belongs to its place; a queued message carries it once and one that comes back keeps it");

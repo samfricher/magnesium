@@ -12,6 +12,12 @@ const STRUCK: &str = "coalesce((SELECT s.struck FROM observation_strikes s
 const ANSWER_STRUCK: &str = "coalesce((SELECT s.struck FROM answer_strikes s
    WHERE s.answer_no = a.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0)";
 
+pub(crate) const MARKED_BESIDE: &str =
+    "EXISTS(SELECT 1 FROM answer_items i JOIN answers b ON b.answer_no = i.answer_no
+   WHERE b.turn_no = o.turn_no AND i.item = o.item
+     AND coalesce((SELECT s.struck FROM answer_strikes s
+                    WHERE s.answer_no = b.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0)";
+
 const SOURCE: &str = "(SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1)";
 
 fn marked_instead(conn: &Connection, moves: &Moves) -> Result<BTreeSet<(i64, String)>, String> {
@@ -96,7 +102,7 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 coalesce(a.at_ms < t.at_ms, 0)
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
-          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL)
+          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL) AND NOT {MARKED_BESIDE}
           ORDER BY o.turn_no, o.observation_no"
     )) else {
         return out;
@@ -296,17 +302,6 @@ pub(crate) fn write(
                 continue;
             }
             let item = one.item.trim();
-            let marked: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-                                    WHERE a.turn_no = ?1 AND i.item = ?2)",
-                    params![turn_no, item],
-                    |r| r.get(0),
-                )
-                .map_err(fail)?;
-            if marked {
-                continue;
-            }
             let added = tx
                 .execute(
                     "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)

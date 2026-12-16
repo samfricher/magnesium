@@ -12,6 +12,7 @@ mod search;
 mod standing;
 mod state;
 pub(crate) mod store;
+mod strikes;
 mod turn;
 mod untried;
 
@@ -978,6 +979,101 @@ pub(crate) fn answer_rows(
         rows[last]["new_setting"] = json!(found.new_setting_needed);
     }
     Ok(Some(rows))
+}
+
+pub(crate) fn struck_rows(workspace: &Workspace) -> Result<Vec<Value>, String> {
+    let Some(conn) = store::open_read(workspace)? else {
+        return Ok(Vec::new());
+    };
+    let view = crate::course_map::record_view(workspace);
+    strikes::struck(&conn)?
+        .into_iter()
+        .map(|row| {
+            let title = view
+                .as_ref()
+                .and_then(|v| v.items.get(&row.item))
+                .unwrap_or(&row.item);
+            let on_test = row.test.is_some();
+            let asked = row
+                .reference
+                .as_ref()
+                .filter(|asked| !on_test && !asked.trim().is_empty() && **asked != row.item)
+                .unwrap_or(title);
+            Ok(json!({
+                "attempt_id": format!("{}:{}", row.answer, row.item),
+                "answered_at": crate::attempts::local_time(row.at_ms),
+                "question": asked,
+                "paper": row.test,
+                "paper_question": row.reference.as_ref().filter(|_| on_test),
+                "mark": if row.mark == "blank" { "wrong" } else { row.mark.as_str() },
+                "marks": Value::Null,
+                "out_of": Value::Null,
+                "help": row.help,
+                "confidence": row.confidence,
+                "cold": false,
+                "seconds": Value::Null,
+                "label": title,
+                "kind": Value::Null,
+                "no_start": false,
+                "from": "record",
+                "item": row.item,
+                "source": row.source,
+                "day": row.day,
+                "struck": true,
+            }))
+        })
+        .collect()
+}
+
+pub(crate) fn strike(
+    workspace: &Workspace,
+    answer: &str,
+    struck: bool,
+    now_ms: i64,
+) -> Result<bool, String> {
+    let own_ids = !crate::course_map::names_items(workspace);
+    strikes::strike(
+        &mut store::open(workspace)?,
+        answer,
+        struck,
+        own_ids,
+        now_ms,
+    )
+}
+
+fn conversation_of(workspace: &Workspace, answer: &str) -> Option<String> {
+    let thread: String = store::open_read(workspace)
+        .ok()??
+        .query_row(
+            "SELECT t.thread FROM main.answers a JOIN main.turns t ON t.turn_no = a.turn_no WHERE a.answer_id = ?1",
+            [answer.trim()],
+            |r| r.get(0),
+        )
+        .ok()?;
+    thread.rsplit_once(':').map(|(_, id)| id.to_owned())
+}
+
+pub(crate) fn print_strike(answer: &str, struck: bool) -> std::process::ExitCode {
+    let result = std::env::current_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|cwd| workspace_at(&cwd))
+        .and_then(|workspace| {
+            let changed = strike(&workspace, answer, struck, crate::learner::store::now_ms())?;
+            Ok((changed, conversation_of(&workspace, answer)))
+        });
+    match result {
+        Ok((changed, conversation)) => {
+            println!(
+                "{}",
+                json!({"struck": struck, "changed": changed, "conversation": conversation})
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 pub(crate) fn earlier_answers(workspace: &Workspace) -> Result<Vec<Value>, String> {

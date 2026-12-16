@@ -333,14 +333,24 @@ fn due_checks_written_together_are_not_parts_of_the_first_one_posed() {
     assert!(refused.contains("c2"), "{refused}");
 }
 
+fn looking_again(answer: &str, item: &str, nothing_else: bool) -> turn::Said {
+    let mark = turn::Dispute {
+        item: item.into(),
+        answer: Some(answer.into()),
+    };
+    turn::Said {
+        looked_again: turn::LookedAgain {
+            marks: vec![mark],
+            nothing_else,
+        },
+        ..Default::default()
+    }
+}
+
 #[test]
-fn a_message_sent_as_talk_carries_no_marks_but_keeps_everything_else() {
+fn a_look_at_a_mark_again_corrects_it_and_records_no_answer() {
     let mut conn = store::in_memory().unwrap();
     let lesson = "claude:lesson";
-    let talk = || turn::Said {
-        talk: true,
-        ..Default::default()
-    };
     said_in(
         &mut conn,
         lesson,
@@ -355,33 +365,78 @@ fn a_message_sent_as_talk_carries_no_marks_but_keeps_everything_else() {
         json!({"message": "answer", "answers": [{"items": [closed("x", "wrong")], "help": "none", "source": "closed"}]}),
         noon() + DAY,
     );
-    let refused = sent_with(
-        &mut conn,
-        lesson,
-        3,
-        json!({"message": "answer", "answers": [{"items": [closed("x", "right")], "help": "none", "source": "closed"}]}),
-        talk(),
-        noon() + DAY + MINUTE,
-    )
-    .err()
-    .expect("talk is not an answer");
-    assert_eq!(refused, turn::SENT_AS_TALK);
+    let id = first.answers[0].id.clone();
+    for (n, item) in [(3, "x"), (4, "y")] {
+        let refused = sent_with(
+            &mut conn,
+            lesson,
+            n,
+            json!({"message": "answer", "answers": [{"items": [closed(item, "right")], "help": "none", "source": "closed"}]}),
+            looking_again(&id, "x", true),
+            noon() + DAY + MINUTE,
+        )
+        .err()
+        .expect("a look at a mark is no new answer");
+        assert_eq!(refused, turn::LOOK_AGAIN);
+    }
     let kept = sent_with(
         &mut conn,
         lesson,
-        4,
-        json!({"message": "talk", "correct": [{"answer": first.answers[0].id, "item": "x", "mark": "partly"}],
-               "dispute": [{"item": "x"}], "leave": [{"item": "x", "choice": "set_aside"}]}),
-        talk(),
+        5,
+        json!({"message": "talk", "correct": [{"answer": id, "item": "x", "mark": "partly"}]}),
+        looking_again(&id, "x", true),
         noon() + DAY + 2 * MINUTE,
     )
     .unwrap();
     assert_eq!(kept.corrected.len(), 1);
-    assert_eq!(kept.disputed.len(), 1);
     let answers: i64 = conn
         .query_row("SELECT count(*) FROM answers", [], |r| r.get(0))
         .unwrap();
     assert_eq!(answers, 1);
+}
+
+#[test]
+fn a_look_at_a_mark_beside_a_new_answer_refuses_only_the_same_work() {
+    let mut conn = store::in_memory().unwrap();
+    let lesson = "claude:lesson";
+    said_in(
+        &mut conn,
+        lesson,
+        1,
+        pose("d1", &["x"], "as_source"),
+        noon(),
+    );
+    let first = said_in(
+        &mut conn,
+        lesson,
+        2,
+        json!({"message": "answer", "answers": [{"items": [closed("x", "wrong")], "help": "none", "source": "closed"}],
+               "reply": {"explained": [], "task": {"ref": "d2", "items": ["x"], "posed": "new_setting"}}}),
+        noon() + DAY,
+    );
+    let id = first.answers[0].id.clone();
+    let again = |reference: Option<&str>| json!({"message": "answer", "answers": [{"ref": reference, "items": [closed("x", "right")], "help": "none", "source": "closed"}]});
+    let refused = sent_with(
+        &mut conn,
+        lesson,
+        3,
+        again(Some("d1")),
+        looking_again(&id, "x", false),
+        noon() + DAY + MINUTE,
+    )
+    .err()
+    .expect("d1 has its mark");
+    assert_eq!(refused, turn::LOOK_AGAIN);
+    let marked = sent_with(
+        &mut conn,
+        lesson,
+        4,
+        again(Some("d2")),
+        looking_again(&id, "x", false),
+        noon() + DAY + 2 * MINUTE,
+    )
+    .unwrap();
+    assert_eq!(marked.answers[0].question.as_deref(), Some("d2"));
 }
 
 #[test]
