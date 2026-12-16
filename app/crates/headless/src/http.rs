@@ -77,7 +77,6 @@ fn decode(path: &str) -> String {
 pub fn respond(
     stream: &mut TcpStream,
     status: u16,
-    kind: &str,
     headers: &[(&str, String)],
     body: &[u8],
 ) -> io::Result<()> {
@@ -90,7 +89,7 @@ pub fn respond(
         _ => "Error",
     };
     let mut head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
         body.len()
     );
     for (name, value) in headers {

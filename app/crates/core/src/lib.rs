@@ -20,6 +20,7 @@ pub mod plan;
 pub mod runtime;
 pub mod store;
 pub mod study;
+pub mod visual;
 pub mod workspace;
 
 pub use agent::{Account, AgentEvent, Answer, Decision, EventSink, Harness, Payment};

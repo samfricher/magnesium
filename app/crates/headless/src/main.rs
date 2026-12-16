@@ -1,5 +1,6 @@
 mod commands;
 mod http;
+mod pages;
 mod ws;
 
 use std::io::Write;
@@ -13,20 +14,19 @@ use mg_core::agent::AgentEvent;
 use mg_core::claude::ClaudeCode;
 use mg_core::commands::Out;
 use mg_core::direct::DirectTutor;
-use mg_core::{Manager, Store, drive};
+use mg_core::{Manager, Store, drive, visual};
 use serde_json::{Value, json};
 
 use commands::Host;
 
-const FRAME_PAGE: &str = include_str!("../../../src-tauri/visual/frame.html");
-const FRAME_SCRIPT: &str = include_str!("../../../src-tauri/visual/frame.js");
-const SHIM: &str = include_str!("shim.js");
+const CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const SELFTEST_LIMIT: Duration = Duration::from_secs(240);
 
 struct Served {
     dist: PathBuf,
     origin: String,
     frame: String,
+    policy: String,
 }
 
 static CLIENTS: Mutex<Vec<Arc<ws::Writer>>> = Mutex::new(Vec::new());
@@ -36,6 +36,11 @@ fn broadcast(event: &str, payload: Value) {
     let text = json!({ "event": event, "payload": payload }).to_string();
     let mut clients = CLIENTS.lock().unwrap_or_else(|p| p.into_inner());
     clients.retain(|client| client.text(&text).is_ok());
+}
+
+fn refuse(why: String) -> ! {
+    eprintln!("mg-headless: {why}");
+    std::process::exit(1)
 }
 
 fn main() {
@@ -61,16 +66,20 @@ fn main() {
     let app = TcpListener::bind(("127.0.0.1", port)).expect("the pages' port could not be opened");
     let frames =
         TcpListener::bind(("127.0.0.1", 0)).expect("the pictures' port could not be opened");
+    let address = |listener: &TcpListener| {
+        let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+        format!("127.0.0.1:{port}")
+    };
+    let origin = address(&app);
+    let frame = format!("http://{}", address(&frames));
+    let policy = pages::check(&dist)
+        .and_then(|()| pages::policy(CONFIG, &origin, &frame))
+        .unwrap_or_else(|why| refuse(why));
     let served = Arc::new(Served {
         dist,
-        origin: format!(
-            "127.0.0.1:{}",
-            app.local_addr().map(|a| a.port()).unwrap_or(0)
-        ),
-        frame: format!(
-            "http://127.0.0.1:{}",
-            frames.local_addr().map(|a| a.port()).unwrap_or(0)
-        ),
+        origin,
+        frame,
+        policy,
     });
 
     mg_core::paths::warm_up();
@@ -120,14 +129,6 @@ fn main() {
     }
 }
 
-fn page_policy(served: &Served) -> String {
-    format!(
-        "default-src 'self'; script-src 'self'; worker-src 'self' blob:; frame-src {frame}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://{origin}",
-        frame = served.frame,
-        origin = served.origin,
-    )
-}
-
 fn serve_app(mut stream: TcpStream, served: &Served) {
     let Ok(request) = http::read_request(&mut stream) else {
         return;
@@ -135,105 +136,33 @@ fn serve_app(mut stream: TcpStream, served: &Served) {
     if request.path == "/__ipc" {
         return socket(stream, &request, served);
     }
-    if request.method != "GET" && request.method != "HEAD" {
-        let _ = http::respond(&mut stream, 405, "text/plain", &[], b"");
+    if request.path == "/__headless/firstframe/held.js"
+        && let Some(host) = HOST.get()
+    {
+        host.hold_first_frame();
+        let headers = [("Content-Type", "text/javascript; charset=utf-8".to_owned())];
+        let _ = http::respond(&mut stream, 200, &headers, b"");
         return;
     }
-    let path = request.path.as_str();
-    if path == "/__headless/shim.js" {
-        let body = SHIM.replace("__FRAME__", &format!("{}/", served.frame));
-        let _ = http::respond(
-            &mut stream,
-            200,
-            "text/javascript; charset=utf-8",
-            &[],
-            body.as_bytes(),
-        );
-        return;
+    let found = pages::find(&served.dist, &request.path, &served.frame);
+    let (status, (kind, body)) = match (request.method.as_str(), found) {
+        ("GET" | "HEAD", Some(found)) => (200, found),
+        ("GET" | "HEAD", None) => (404, ("text/plain", Vec::new())),
+        _ => (405, ("text/plain", Vec::new())),
+    };
+    let mut headers = vec![("Content-Type", kind.to_owned())];
+    if kind.starts_with("text/html") {
+        headers.push(("Content-Security-Policy", served.policy.clone()));
     }
-    if path == "/__headless/firstframe/held.js" {
-        if let Some(host) = HOST.get() {
-            host.hold_first_frame();
-        }
-        let _ = http::respond(&mut stream, 200, "text/javascript; charset=utf-8", &[], b"");
-        return;
-    }
-    if path == "/" || path == "/index.html" {
-        let Ok(page) = std::fs::read_to_string(served.dist.join("index.html")) else {
-            let _ = http::respond(&mut stream, 404, "text/plain", &[], b"");
-            return;
-        };
-        let page = page
-            .replacen(
-                "<head>",
-                "<head>\n    <script src=\"/__headless/shim.js\"></script>",
-                1,
-            )
-            .replace("firstframe://localhost/", "/__headless/firstframe/");
-        let policy = page_policy(served);
-        let _ = http::respond(
-            &mut stream,
-            200,
-            "text/html; charset=utf-8",
-            &[("Content-Security-Policy", policy)],
-            page.as_bytes(),
-        );
-        return;
-    }
-    match http::inside(&served.dist, path).filter(|file| file.is_file()) {
-        Some(file) => match std::fs::read(&file) {
-            Ok(body) => {
-                let _ = http::respond(&mut stream, 200, http::kind_of(&file), &[], &body);
-            }
-            Err(_) => {
-                let _ = http::respond(&mut stream, 404, "text/plain", &[], b"");
-            }
-        },
-        None => {
-            let _ = http::respond(&mut stream, 404, "text/plain", &[], b"");
-        }
-    }
+    let _ = http::respond(&mut stream, status, &headers, &body);
 }
 
 fn serve_frame(mut stream: TcpStream, served: &Served) {
     let Ok(request) = http::read_request(&mut stream) else {
         return;
     };
-    let policy = format!(
-        "default-src 'none'; script-src {frame}/frame.js; worker-src blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts",
-        frame = served.frame
-    );
-    let headers = [
-        ("Content-Security-Policy", policy),
-        ("Referrer-Policy", "no-referrer".to_owned()),
-    ];
-    match request.path.as_str() {
-        "/" => {
-            let page = FRAME_PAGE.replace("visual://localhost/frame.js", "/frame.js");
-            let _ = http::respond(
-                &mut stream,
-                200,
-                "text/html; charset=utf-8",
-                &headers,
-                page.as_bytes(),
-            );
-        }
-        "/frame.js" => {
-            let script = std::env::var_os("MAGNESIUM_APP_VISUAL_FRAME")
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .unwrap_or_else(|| FRAME_SCRIPT.to_owned());
-            let _ = http::respond(
-                &mut stream,
-                200,
-                "text/javascript; charset=utf-8",
-                &headers,
-                script.as_bytes(),
-            );
-        }
-        _ => {
-            let _ = http::respond(&mut stream, 404, "text/plain; charset=utf-8", &headers, b"");
-        }
-    }
+    let given = visual::serve(&request.path, &format!("{}/", served.frame));
+    let _ = http::respond(&mut stream, given.status, &given.headers, &given.body);
 }
 
 fn own_page(origin: Option<&str>, served: &str) -> bool {
@@ -245,7 +174,7 @@ fn socket(mut stream: TcpStream, request: &http::Request, served: &Served) {
         .header("sec-websocket-key")
         .filter(|_| own_page(request.header("origin"), &served.origin))
     else {
-        let _ = http::respond(&mut stream, 403, "text/plain", &[], b"");
+        let _ = http::respond(&mut stream, 403, &[], b"");
         return;
     };
     let answer = format!(

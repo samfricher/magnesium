@@ -1,6 +1,5 @@
 (() => {
   if (window.top !== window || window.__TAURI_INTERNALS__) return;
-  window.__MG_VISUAL_FRAME__ = "__FRAME__";
   const socket = new WebSocket(`ws://${location.host}/__ipc`);
   socket.binaryType = "arraybuffer";
   const opened = new Promise((done, fail) => {
