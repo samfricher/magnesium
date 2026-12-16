@@ -1157,6 +1157,51 @@ fn a_right_answer_with_the_notes_open_does_not_clear_a_gap_shown_since() {
 }
 
 #[test]
+fn a_gap_that_has_closed_stays_closed_whatever_is_answered_later() {
+    for later in ["open", "slip"] {
+        let mut conn = store::in_memory().unwrap();
+        let view = map(&[("big", "step")], &["big", "step"]);
+        let mut n = 0;
+        pass_on(&mut conn, &mut n, "big", noon() - 4 * DAY, "as_source");
+        say(&mut conn, 20, asked("step", "gap"), noon());
+        say(
+            &mut conn,
+            21,
+            json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "right"}], "help": "none", "posed": "as_source"}]}),
+            noon() + DAY,
+        );
+        let shown = |conn: &Connection, at: i64| {
+            let plan = on(conn, &view, at);
+            (
+                plan.items["step"].gap,
+                plan.items["big"].foundation_risk.len(),
+            )
+        };
+        assert_eq!(shown(&conn, noon() + DAY + MINUTE), (None, 0));
+        let ninth = match later {
+            "open" => {
+                json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "right"}], "help": "none", "source": "open", "posed": "as_source"}]})
+            }
+            _ => {
+                json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "wrong", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]})
+            }
+        };
+        say(&mut conn, 22, ninth, noon() + 8 * DAY);
+        assert_eq!(
+            shown(&conn, noon() + 8 * DAY + MINUTE),
+            (None, 0),
+            "a later {later} answer"
+        );
+        same_when_rebuilt(&conn);
+        say(&mut conn, 23, asked("step", "gap"), noon() + 9 * DAY);
+        assert_eq!(
+            shown(&conn, noon() + 9 * DAY + MINUTE).0,
+            Some(crate::sittings::local_day(noon() + 9 * DAY))
+        );
+    }
+}
+
+#[test]
 fn a_mark_and_a_step_that_become_one_item_are_one_answer_however_the_state_is_built() {
     for (marked, stepped) in [("new", "old"), ("old", "new")] {
         for apart in [false, true] {

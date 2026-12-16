@@ -29,7 +29,6 @@ const LATER_NAMED: usize = 5;
 const NOTE_CHARS: usize = 120;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
-use super::noticed::Seen;
 pub(crate) use super::state::Last;
 use super::state::{ItemState, Kind, Memory, Model, Rating};
 use super::untried::{self, Untried};
@@ -161,19 +160,16 @@ pub(crate) struct Unsure {
 fn unsure_under(
     view: Option<&RecordView>,
     states: &BTreeMap<String, ItemState>,
-    seen: &BTreeMap<String, Seen>,
     item: &str,
 ) -> Vec<Unsure> {
     view.and_then(|v| v.uses.get(item))
         .into_iter()
         .flatten()
         .filter_map(|used| {
-            let state = states.get(used);
-            let seen = seen.get(used).copied().unwrap_or_default();
-            let missed = seen.missed_since(state);
-            (missed || seen.gap_since(state)).then(|| Unsure {
+            let state = states.get(used)?;
+            (state.missed_since || state.gap_since).then(|| Unsure {
                 item: used.clone(),
-                missed,
+                missed: state.missed_since,
             })
         })
         .collect()
@@ -185,13 +181,11 @@ pub(crate) fn unsure_under_now(
     items: &[String],
     now_ms: i64,
 ) -> Vec<Unsure> {
-    let moves = super::state::Moves::load(conn);
     let states = super::state::states(conn, now_ms);
-    let seen = super::noticed::seen(conn, &moves, now_ms);
     let mut named = BTreeSet::new();
     items
         .iter()
-        .flat_map(|item| unsure_under(view, &states, &seen, item))
+        .flat_map(|item| unsure_under(view, &states, item))
         .filter(|one| named.insert(one.item.clone()))
         .collect()
 }
@@ -594,15 +588,11 @@ pub(crate) fn compute_in(
     };
     let mut items = BTreeMap::new();
     let states = super::state::states(conn, now_ms);
-    let seen = super::noticed::seen(conn, &moves, now_ms);
     let notes = notes_on_misses(conn, &moves, now_ms);
-    let never_answered = ItemState::default();
     let no_map = view.is_none_or(|v| v.items.is_empty());
-    let named: BTreeSet<&String> = states.keys().chain(seen.keys()).collect();
-    for item in named {
-        let state = states.get(item).unwrap_or(&never_answered);
+    for (item, state) in &states {
         let on_map = view.is_some_and(|v| v.items.contains_key(item));
-        let shown_gap = seen.get(item).and_then(|seen| seen.open_gap(state));
+        let shown_gap = state.shown_gap;
         if state.last.is_none() && (shown_gap.is_none() || !(on_map || no_map)) {
             continue;
         }
@@ -666,7 +656,7 @@ pub(crate) fn compute_in(
         });
         let memory = held.as_ref();
         let forecast = forecast(&model, memory, today, then);
-        let foundation_risk = unsure_under(view, &states, &seen, &item);
+        let foundation_risk = unsure_under(view, &states, &item);
         let confusable = view
             .and_then(|v| v.confusable.get(&item))
             .cloned()

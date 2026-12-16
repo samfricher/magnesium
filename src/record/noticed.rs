@@ -151,71 +151,32 @@ pub(crate) fn open_own_messages(log: &Connection, rows: &mut BTreeMap<String, Ve
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Seen {
-    pub(crate) gap: Option<(i64, NaiveDate)>,
-    pub(crate) used: Option<i64>,
-    pub(crate) step: Option<(i64, NaiveDate)>,
-}
-
-pub(crate) fn seen_in(rows: &[Row]) -> Seen {
-    let mut seen = Seen::default();
-    for row in rows.iter().filter(|row| !row.struck) {
-        match row.saw {
-            Saw::Gap => seen.gap = seen.gap.max(Some((row.at, row.day))),
-            Saw::Used if row.own_work() => {
-                seen.used = seen.used.max(Some(row.at));
-                if row.recalled() {
-                    seen.step = seen.step.max(Some((row.at, row.day)));
-                }
-            }
-            Saw::Used => {}
-        }
-    }
-    seen
-}
-
-pub(crate) fn seen(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<String, Seen> {
-    rows(conn, moves, now_ms)
-        .into_iter()
-        .map(|(item, rows)| (item, seen_in(&rows)))
-        .filter(|(_, seen)| *seen != Seen::default())
-        .collect()
-}
-
-impl Seen {
-    pub(crate) fn open_gap(&self, state: &ItemState) -> Option<(i64, NaiveDate)> {
-        let (at, day) = self.gap?;
-        let later = |other: Option<i64>| other.is_some_and(|other| other > at);
-        let right_on_a_later_day = state.last.as_ref().is_some_and(|last| {
-            last.day > day && last.mark == "right" && last.help == "none" && !last.looked
-        });
-        let closed = later(state.last_gap_at)
-            || later(state.last_pass_at)
-            || right_on_a_later_day
-            || self.step.is_some_and(|(_, step)| step > day);
-        (!closed).then_some((at, day))
-    }
-
-    pub(crate) fn missed_since(&self, state: Option<&ItemState>) -> bool {
-        let missed = state
-            .filter(|state| state.passes.is_empty())
-            .and_then(|state| state.last_gap_at);
-        missed.is_some_and(|at| self.step.is_none_or(|(step, _)| step <= at))
-    }
-
-    pub(crate) fn gap_since(&self, state: Option<&ItemState>) -> bool {
-        let right = state.and_then(|state| {
-            state
-                .last
-                .as_ref()
-                .filter(|last| last.mark == "right" && last.help == "none" && !last.looked)
-                .map(|last| last.at)
-                .max(state.last_pass_at)
-        });
-        self.gap
-            .is_some_and(|(at, _)| self.used.max(right).is_none_or(|since| since <= at))
-    }
+pub(crate) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
+    let kept = || rows.iter().filter(|row| !row.struck);
+    let steps: Vec<(i64, NaiveDate)> = kept()
+        .filter(|row| row.saw == Saw::Used && row.recalled())
+        .map(|row| (row.at, row.day))
+        .collect();
+    let right = |event: &Event| event.mark == "right" && event.help == "none" && !event.looked;
+    let gap = kept()
+        .filter(|row| row.saw == Saw::Gap)
+        .map(|row| (row.at, row.day))
+        .max();
+    state.shown_gap = gap.filter(|(at, day)| {
+        !events.iter().any(|event| {
+            event.at > *at && (event.kind != Kind::Neutral || (event.day > *day && right(event)))
+        }) && !steps.iter().any(|(_, step)| step > day)
+    });
+    state.gap_since = gap.is_some_and(|(at, _)| {
+        !kept().any(|row| row.saw == Saw::Used && row.own_work() && row.at > at)
+            && !events
+                .iter()
+                .any(|event| event.at > at && (event.kind == Kind::Pass || right(event)))
+    });
+    state.missed_since = state.passes.is_empty()
+        && state
+            .last_gap_at
+            .is_some_and(|at| !steps.iter().any(|(step, _)| *step > at));
 }
 
 const MAPPED_FROM: &str = "mapped_from_turn";
