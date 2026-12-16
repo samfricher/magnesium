@@ -12,7 +12,7 @@ if [ "${1:-}" != "--quick" ]; then
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/magnesium-window-check.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+trap '[ -n "${MAGNESIUM_KEEP_WORK:-}" ] || rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/Demo-Course" "$WORK/home" "$WORK/window" "$WORK/agent"
 
 cat > "$WORK/claude" <<EOF

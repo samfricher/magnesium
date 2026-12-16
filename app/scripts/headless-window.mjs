@@ -1,28 +1,17 @@
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createWriteStream, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { webkit } from "playwright-core";
 
 import { drive } from "./drive.mjs";
+import { openPage, scratchEnv } from "./headless-host.mjs";
 
 export const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export const ownCopy = (binary) => binary;
 
-const VIEW = { width: 1040, height: 720 };
-const hosts = new Set();
-let browser = null;
-process.on("exit", () => {
-  for (const child of hosts) child.kill("SIGKILL");
-});
-
-function clean(env) {
-  const kept = { ...env };
-  for (const key of Object.keys(kept)) if (/^(CLAUDE|ANTHROPIC)/.test(key) || /^MAGNESIUM_APP_/.test(key)) delete kept[key];
-  return kept;
-}
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
 
 export function openRun({ binary, out, stem = (name) => name, runtimeProgram, map = false }) {
   mkdirSync(out, { recursive: true });
@@ -33,17 +22,10 @@ export function openRun({ binary, out, stem = (name) => name, runtimeProgram, ma
   };
   const save = () => writeFileSync(join(out, "run.json"), JSON.stringify(run, null, 2));
 
-  const base = process.env.MAGNESIUM_HEADLESS_RUNS || tmpdir();
-  mkdirSync(base, { recursive: true });
-  const scratch = mkdtempSync(join(base, "mg-pages-"));
+  const scratch = mkdtempSync(join(tmpdir(), "mg-pages-"));
   run.scratch = scratch;
-  const home = join(scratch, "home");
-  const bin = join(scratch, "bin");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(bin, { recursive: true });
-  for (const name of ["open", "xdg-open"]) writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(scratch, "opened.log")}'\n`, { mode: 0o755 });
-  const base_env = { ...clean(process.env), HOME: home, PATH: `${bin}:${process.env.PATH}` };
-  const courseEnv = runtimeProgram ? { ...base_env, MAGNESIUM_TEST_BINARY: runtimeProgram } : base_env;
+  const base = scratchEnv(scratch);
+  const courseEnv = runtimeProgram ? { ...base, MAGNESIUM_TEST_BINARY: runtimeProgram } : base;
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), scratch], { encoding: "utf8", env: courseEnv });
   if (map) execFileSync("python3", [join(APP, "scripts/scratch-map.py"), scratch], { encoding: "utf8", env: courseEnv });
   const runtime = join(scratch, "magnesium");
@@ -58,44 +40,15 @@ export function openRun({ binary, out, stem = (name) => name, runtimeProgram, ma
     `#!/bin/sh\nexport STAND_IN_LOG='${join(scratch, "agent.log")}'\nexport STAND_IN_STATE='${join(scratch, "agent")}'\nexec python3 '${join(APP, "crates/core/tests/stand_in_agent.py")}' "$@"\n`,
     { mode: 0o755 },
   );
-  const dist = process.env.MAGNESIUM_HEADLESS_DIST || join(APP, "dist");
   const kept = { port: 0, state: undefined };
 
-  async function launch(name, windowHome, withAgent = agent, more = {}) {
+  async function launch(name, home, withAgent = agent, more = {}) {
     const driveDir = join(scratch, "drive", name);
     mkdirSync(driveDir, { recursive: true });
-    const env = {
-      ...base_env,
-      MAGNESIUM_APP_HOME: windowHome,
-      MAGNESIUM_APP_RUNTIME: runtime,
-      MAGNESIUM_APP_DRIVE: driveDir,
-      MAGNESIUM_APP_AGENT: withAgent,
-      MAGNESIUM_APP_INSTALL_TO: join(scratch, "installed", "magnesium"),
-      MAGNESIUM_HEADLESS_NOTED: join(scratch, "noted.log"),
-      ...more,
-    };
+    const env = { ...base, MAGNESIUM_APP_HOME: home, MAGNESIUM_APP_RUNTIME: runtime, MAGNESIUM_APP_DRIVE: driveDir, MAGNESIUM_APP_AGENT: withAgent, ...more };
     const log = createWriteStream(join(out, `window-${stem(name)}.log`));
-    const child = spawn(binary, ["--dist", dist, "--port", String(kept.port)], { env, stdio: ["ignore", "pipe", "pipe"] });
-    hosts.add(child);
-    child.stderr.pipe(log);
-    const exited = new Promise((done) => child.on("exit", (code) => (hosts.delete(child), done(code))));
-    const url = await new Promise((done, fail) => {
-      let seen = "";
-      child.stdout.on("data", (chunk) => {
-        log.write(chunk);
-        seen += chunk;
-        const found = /mg-headless (http:\/\/\S+)/.exec(seen);
-        if (found) done(found[1]);
-      });
-      child.on("exit", () => fail(new Error(`${name}: the host ended before it listened`)));
-    });
+    const { child, exited, url, context, page } = await openPage(binary, { env, log, port: kept.port, storageState: kept.state });
     kept.port = Number(new URL(url).port);
-    browser ??= await webkit.launch();
-    const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, storageState: kept.state });
-    const page = await context.newPage();
-    page.on("console", (message) => log.write(`page ${message.type()}: ${message.text()}\n`));
-    page.on("pageerror", (error) => log.write(`page error: ${error.message}\n`));
-    await page.goto(url);
     const queue = (op, options) => drive(driveDir, op, options);
     const window = {
       name,
