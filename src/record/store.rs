@@ -920,7 +920,7 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
     }
 }
 
-fn refuse_later(conn: &Connection) -> Result<i64, String> {
+pub(crate) fn refuse_later(conn: &Connection) -> Result<i64, String> {
     let found = version(conn)?;
     if found > VERSION {
         return Err(fail(format!(

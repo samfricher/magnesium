@@ -3068,3 +3068,32 @@ fn a_task_a_new_schedule_replaced_with_another_on_the_same_form_does_not_come_ba
         "{dropped}"
     );
 }
+
+#[test]
+fn a_move_that_reads_the_record_refuses_a_record_a_later_version_wrote() {
+    let (mut store, folder) = course();
+    std::fs::create_dir_all(folder.root.join(".magnesium")).unwrap();
+    rusqlite::Connection::open(folder.root.join(".magnesium/record.sqlite"))
+        .unwrap()
+        .execute_batch(&format!(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES('version', '{}');
+             CREATE TABLE tasks(task_no INTEGER PRIMARY KEY, ref TEXT);
+             CREATE TABLE answers(answer_no INTEGER PRIMARY KEY, ref TEXT, task_no INTEGER);
+             CREATE TABLE answer_items(answer_no INTEGER, item TEXT);
+             INSERT INTO answers VALUES(1, 'warm-up', NULL);
+             INSERT INTO answer_items VALUES(1, 'old-name');",
+            crate::record::store::VERSION + 1
+        ))
+        .unwrap();
+    let refused = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "move_items": {"old-name": "lec08.1"}}),
+    )
+    .unwrap_err();
+    assert!(
+        refused.contains("written by a newer Magnesium"),
+        "{refused}"
+    );
+}
