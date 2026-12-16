@@ -4,7 +4,19 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-if [ "${1:-}" != "--quick" ]; then
+QUICK=""
+ONLY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quick) QUICK=1 ;;
+    --only) [ $# -gt 1 ] || { echo "selftest: --only needs a name; see --list" >&2; exit 64; }; ONLY="$2"; shift ;;
+    --list) grep -o 'section("[a-z-]*"' src/selftest.ts | cut -d'"' -f2; exit 0 ;;
+    *) echo "usage: selftest.sh [--quick] [--only <name>[,<name>...]] [--list]" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+if [ -z "$QUICK" ]; then
   npx tauri build --debug --no-bundle >/dev/null 2>&1 || {
     echo "the window did not build; run: npx tauri build --debug --no-bundle" >&2
     exit 1
@@ -77,6 +89,8 @@ body += "xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + "".join("%010d 0
 body += "trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, catalog, xref)
 open(sys.argv[1], "wb").write(body.encode("latin-1"))
 PY
+
+[ -z "$ONLY" ] || printf '%s\n' "$ONLY" > "$WORK/Demo-Course/selftest-only.txt"
 
 MAGNESIUM_APP_SELFTEST="$WORK/report.json" \
 MAGNESIUM_APP_AGENT="$WORK/claude" \
