@@ -11,7 +11,7 @@ const VIEW = { width: 1040, height: 720 };
 const LIMIT_MS = 300_000;
 
 function options(argv) {
-  const given = { copies: 1, keep: false, runs: process.env.HEADLESS_RUNS || tmpdir() };
+  const given = { copies: 1, keep: false, scale: 2, runs: process.env.HEADLESS_RUNS || tmpdir() };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const value = () => argv[++i];
@@ -21,6 +21,7 @@ function options(argv) {
     else if (flag === "--runtime") given.runtime = resolve(value());
     else if (flag === "--runs") given.runs = resolve(value());
     else if (flag === "--keep") given.keep = true;
+    else if (flag === "--scale") given.scale = Number(value()) || 2;
     else if (flag === "selftest") given.what = "selftest";
     else {
       console.error(`headless: unknown argument ${flag}`);
@@ -130,7 +131,7 @@ async function once(browser, given, n) {
   const host = startHost(given, work);
   const url = await host.address;
   const listening = Date.now();
-  const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2 });
+  const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: given.scale });
   const page = await context.newPage();
   const console_ = createWriteStream(join(work, "page.log"));
   page.on("console", (message) => console_.write(`${message.type()}: ${message.text()}\n`));
