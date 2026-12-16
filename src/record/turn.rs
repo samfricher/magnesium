@@ -817,6 +817,16 @@ struct OpenTask {
 
 pub(super) const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
 
+pub(crate) fn tasks_of(thread: &str, earlier: &str) -> String {
+    if crate::mcp::catalog::window_surface() {
+        format!("k.thread = {thread}")
+    } else {
+        format!(
+            "(k.thread = {thread} OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = {thread}{earlier}))"
+        )
+    }
+}
+
 impl OpenTask {
     fn takes(&self, tx: &Connection, reference: Option<&str>) -> Result<bool, String> {
         let Some(reference) = reference else {
@@ -874,10 +884,13 @@ fn posed_from(text: &str) -> Posed {
 
 fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenTask>, String> {
     tx.query_row(
-        "SELECT task_no, turn_no, ref, posed FROM tasks k
-          WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
-            AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2 AND m.turn_no < ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT task_no, turn_no, ref, posed FROM tasks k
+              WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
+                AND {}
+              ORDER BY k.task_no DESC LIMIT 1",
+            tasks_of("?2", " AND m.turn_no < ?1")
+        ),
         params![turn_no, thread],
         |r| {
             Ok(OpenTask {

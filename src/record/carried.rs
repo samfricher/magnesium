@@ -27,17 +27,15 @@ struct Task {
     task_no: i64,
     reference: String,
     posed: String,
-    thread: String,
     at_ms: i64,
     set_by: Option<String>,
 }
 
 fn open_task(conn: &Connection, thread: &str) -> Option<Task> {
     conn.query_row(
-        "SELECT k.task_no, k.ref, k.posed, k.thread, t.at_ms, t.reply_event
+        "SELECT k.task_no, k.ref, k.posed, t.at_ms, t.reply_event
            FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-          WHERE k.closed_turn IS NULL
-            AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+          WHERE k.closed_turn IS NULL AND k.thread = ?1
           ORDER BY k.task_no DESC LIMIT 1",
         [thread],
         |r| {
@@ -45,9 +43,8 @@ fn open_task(conn: &Connection, thread: &str) -> Option<Task> {
                 task_no: r.get(0)?,
                 reference: r.get(1)?,
                 posed: r.get(2)?,
-                thread: r.get(3)?,
-                at_ms: r.get(4)?,
-                set_by: r.get(5)?,
+                at_ms: r.get(3)?,
+                set_by: r.get(4)?,
             })
         },
     )
@@ -511,12 +508,8 @@ pub(super) fn text(
                     when(task.at_ms, now_ms)
                 ));
             }
-            let mut threads = vec![task.thread.as_str()];
-            if task.thread != thread {
-                threads.push(thread);
-            }
             match task.set_by.as_deref() {
-                Some(event) => said(workspace, &threads, Some(event)),
+                Some(event) => said(workspace, &[thread], Some(event)),
                 None => after,
             }
         }

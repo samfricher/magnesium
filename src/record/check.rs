@@ -476,9 +476,11 @@ fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
 
 fn open_task(conn: &Connection, thread: &str) -> Option<(i64, String)> {
     conn.query_row(
-        "SELECT k.task_no, k.ref FROM tasks k WHERE k.closed_turn IS NULL
-            AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT k.task_no, k.ref FROM tasks k WHERE k.closed_turn IS NULL AND {}
+              ORDER BY k.task_no DESC LIMIT 1",
+            super::turn::tasks_of("?1", "")
+        ),
         [thread],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )

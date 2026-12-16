@@ -236,9 +236,12 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
 
 fn open_task_row(conn: &Connection, thread: Option<&str>) -> Option<(i64, String, String)> {
     conn.query_row(
-        "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
-            AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
+                AND (?1 IS NULL OR {})
+              ORDER BY k.task_no DESC LIMIT 1",
+            super::turn::tasks_of("?1", "")
+        ),
         [thread],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
