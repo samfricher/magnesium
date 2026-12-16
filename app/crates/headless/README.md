@@ -28,6 +28,10 @@ One part of one of them, from a fresh start, with what it needs set up by the sh
 
 The self-test's report gives the time each part took, and every wait of a second or more.
 
+Headless runs set `MAGNESIUM_TEST_CLOCK=0.1`: the product's own timers (the mark looks, the typing pause, a picture's idle stop) and the stand-in tutor's waits run at a tenth of their length, never under 300 ms.
+The core honours it only under the self-test or the drive harness; a normal launch ignores it. `--real-time` runs them at full length.
+The real window's self-test (`check.sh --window`) runs in real time, so the install gate meets the timers as the learner does.
+
 Each run builds the host, the pages and the runtime first, so nothing stale is run.
 The pages go into a folder of the run, not into `dist`.
 `--host`, `--dist` and `--runtime` name a ready-made one instead, and the last line says so.

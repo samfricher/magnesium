@@ -1,4 +1,5 @@
 import { core } from "../bridge";
+import { scaled } from "../clock";
 import kit from "./kit.js?raw";
 import { wholeTex } from "./tex";
 
@@ -162,7 +163,7 @@ async function askOnce(key: string, source: string, what: Ask): Promise<Answer> 
     const settled = (answer: Answer) => {
       if (running.get(key) === held && held.waiting.size === 0) {
         window.clearTimeout(held.idle);
-        held.idle = window.setTimeout(() => stop(key), IDLE_MS);
+        held.idle = window.setTimeout(() => stop(key), scaled(IDLE_MS));
       }
       done(answer);
     };

@@ -1,7 +1,8 @@
 import { isDemo } from "./bridge";
+import { setClock } from "./clock";
 import { stopIpcLog } from "./ipcLog";
 
-export type Config = { drive: boolean; perf: boolean; started_ms: number; headless?: boolean };
+export type Config = { drive: boolean; perf: boolean; started_ms: number; clock?: number; headless?: boolean };
 export type Probe = { session: () => unknown; attach: (paths: string[]) => boolean; prefer: (change: Record<string, unknown>) => boolean };
 
 export const marks: Record<string, number> = {};
@@ -36,6 +37,7 @@ if (!isDemo)
     .then((tauri) => tauri.invoke<Config>("harness_config"))
     .then((found) => {
       shared.config = found;
+      setClock(found.clock);
       if (found.drive || found.perf) void import("./harness").then((harness) => harness.start(found));
       else stopIpcLog();
     })
