@@ -6,7 +6,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-const VERSION: i64 = 8;
+pub(crate) const VERSION: i64 = 8;
 
 #[cfg(test)]
 const SCHEMA_1: &str = include_str!("schema_1.sql");
@@ -649,7 +649,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Connection>, Str
         Ok(conn)
     };
     let conn = read()?;
-    if version(&conn)? == VERSION {
+    if refuse_later(&conn)? == VERSION {
         return Ok(Some(conn));
     }
     drop(conn);
@@ -696,8 +696,17 @@ pub(crate) fn brought_up_to_date(conn: Connection) -> Result<Connection, String>
     prepare(conn)
 }
 
+fn refuse_later(conn: &Connection) -> Result<i64, String> {
+    let found = version(conn)?;
+    if found > VERSION {
+        return Err(fail(format!(
+            "this folder's record was written by a newer Magnesium (record version {found}; this one reads {VERSION} and older). Update Magnesium to go on."
+        )));
+    }
+    Ok(found)
+}
+
 fn tune(conn: &Connection) -> Result<(), String> {
-    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
     conn.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
         .map_err(fail)?;
     conn.execute_batch(
@@ -708,6 +717,8 @@ fn tune(conn: &Connection) -> Result<(), String> {
 }
 
 fn prepare(mut conn: Connection) -> Result<Connection, String> {
+    conn.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+    refuse_later(&conn)?;
     tune(&conn)?;
     bring_up_to_date(&mut conn)?;
     conn.execute_batch(SCHEMA).map_err(fail)?;
