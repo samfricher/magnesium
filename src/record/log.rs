@@ -238,7 +238,6 @@ fn since_the_turn_before(
     before: Option<Place>,
 ) -> Result<Vec<String>, String> {
     let thread = super::turn::thread_key(host);
-    let of_a_turn = before.is_some();
     let end = before.unwrap_or((i64::MAX, i64::MAX, i64::MAX));
     let dealt_with_to: Option<Place> = conn
         .query_row(
@@ -257,15 +256,13 @@ fn since_the_turn_before(
         "SELECT event_id FROM {IN_PLACE} m
           WHERE thread = ?1 AND speaker = 'learner' AND kind = 'message'
             AND ({OLDEST_FIRST}) > (?2, ?3, ?4) AND ({OLDEST_FIRST}) < (?5, ?6, ?7)
-            AND (?8 OR NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id))
+            AND NOT EXISTS (SELECT 1 FROM earlier_handled h WHERE h.event_id = m.event_id)
           ORDER BY {NEWEST_FIRST}"
     ))
     .and_then(|mut statement| {
         statement
             .query_map(
-                params![
-                    thread, start.0, start.1, start.2, end.0, end.1, end.2, of_a_turn
-                ],
+                params![thread, start.0, start.1, start.2, end.0, end.1, end.2],
                 |r| r.get(0),
             )?
             .collect()

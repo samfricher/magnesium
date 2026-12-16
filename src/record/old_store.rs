@@ -27,7 +27,7 @@ const IN_USE: &str = "another program has it open";
 pub(super) const TABLES: &str = r#"
 CREATE TABLE IF NOT EXISTS earlier_handled(
   event_id TEXT PRIMARY KEY REFERENCES messages(event_id),
-  outcome TEXT NOT NULL CHECK (outcome IN ('processed','no_change')),
+  outcome TEXT NOT NULL CHECK (outcome IN ('processed','no_change','moved')),
   request TEXT
 ) STRICT;
 CREATE TRIGGER IF NOT EXISTS earlier_handled_kept BEFORE DELETE ON earlier_handled
@@ -83,7 +83,6 @@ const KEEP_MESSAGE: &str =
        kind, origin, text, metadata, occurred_ms, captured_ms, message_no)
      VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
 const KEY_AT: usize = 3;
-const METADATA_AT: usize = 8;
 const CAPTURED_AT: usize = 10;
 
 #[derive(Debug)]
@@ -111,7 +110,6 @@ struct Source {
     lessons: Vec<(String, String, String, i64, bool)>,
     answers: Vec<Older>,
     why: Option<String>,
-    unreadable: bool,
 }
 
 pub(super) fn path(workspace: &Workspace) -> PathBuf {
@@ -201,9 +199,9 @@ fn move_over(
     let folder = room_to_keep(workspace)?;
     let old = hold(workspace, path)?;
     reached("held");
-    let source = read(&old)?;
+    let mut source = read(&old)?;
     reached("read");
-    let kept_as = copy(&tx, &folder, &source, now_ms)?;
+    let kept_as = copy(&tx, &folder, &mut source, now_ms)?;
     reached("copied");
     tx.commit()?;
     reached("committed");
@@ -372,7 +370,6 @@ fn owner(old: &Connection) -> rusqlite::Result<Option<(String, String)>> {
 
 fn read(old: &Old) -> Result<Source, Trouble> {
     let mut source = Source {
-        unreadable: old.broken.is_some(),
         why: old.broken.clone(),
         ..Default::default()
     };
@@ -450,45 +447,46 @@ fn read(old: &Old) -> Result<Source, Trouble> {
             |row: &Older| Value::Text(row.answer.clone()),
         )?;
     }
-    if source.unreadable {
-        let found: std::collections::BTreeSet<String> = source
-            .messages
-            .iter()
-            .filter_map(|row| match &row[0] {
-                Value::Text(id) => Some(id.clone()),
-                _ => None,
-            })
-            .collect();
-        source.handled.retain(|(event, _, _)| found.contains(event));
-    }
     Ok(source)
 }
 
 fn message(r: &Row<'_>) -> rusqlite::Result<Vec<Value>> {
-    let row: Vec<Value> = (0..MESSAGE_COLUMNS.len())
-        .map(|at| r.get(at))
-        .collect::<Result<_, _>>()?;
-    let holds = row[..CAPTURED_AT - 1]
-        .iter()
-        .all(|value| matches!(value, Value::Text(_)))
-        && matches!(&row[METADATA_AT], Value::Text(json) if serde_json::from_str::<serde::de::IgnoredAny>(json).is_ok());
-    if holds {
-        Ok(row)
-    } else {
-        Err(rusqlite::Error::InvalidQuery)
-    }
+    (0..MESSAGE_COLUMNS.len()).map(|at| r.get(at)).collect()
 }
+
+const NAMED: usize = 10;
 
 impl Source {
     fn damaged(&mut self, error: &rusqlite::Error) {
-        self.unreadable = true;
         self.why = Some(format!("the file is damaged: {error}"));
     }
 
     fn left_out(&mut self, rows: usize) {
-        self.unreadable = true;
         self.why
             .get_or_insert_with(|| format!("rows whose bytes are damaged were left out: {rows}"));
+    }
+
+    fn refused(&mut self, rows: &[String]) {
+        if rows.is_empty() {
+            return;
+        }
+        let mut named = rows
+            .iter()
+            .take(NAMED)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        if rows.len() > NAMED {
+            named.push_str(", …");
+        }
+        let said = format!(
+            "rows the record's rules refuse were left out: {} ({named})",
+            rows.len()
+        );
+        self.why = Some(match self.why.take() {
+            Some(before) => format!("{before}; {said}"),
+            None => said,
+        });
     }
 
     fn outcome(&self) -> &'static str {
@@ -597,10 +595,13 @@ fn every<T>(
     Ok(found)
 }
 
-fn copy(tx: &Connection, folder: &Path, source: &Source, now_ms: i64) -> Result<String, Trouble> {
-    let digest = source.digest();
+fn copy(
+    tx: &Connection,
+    folder: &Path,
+    source: &mut Source,
+    now_ms: i64,
+) -> Result<String, Trouble> {
     let mut sent = Vec::with_capacity(source.messages.len());
-    let mut new = Vec::new();
     {
         let mut clash = tx.prepare(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
@@ -616,27 +617,81 @@ fn copy(tx: &Connection, folder: &Path, source: &Source, now_ms: i64) -> Result<
             {
                 *key = format!("{key}#{event}");
             }
-            if !held.query_row([&row[0]], |r| r.get::<_, bool>(0))? {
-                new.push(sent.len());
-            }
-            sent.push(row);
+            let new = !held.query_row([&row[0]], |r| r.get::<_, bool>(0))?;
+            sent.push((row, new));
         }
     }
-    let first = place(tx, new.first().map(|at| &sent[*at][CAPTURED_AT]), new.len())?;
+    let new = sent.iter().filter(|(_, new)| *new).count();
+    let first = sent
+        .iter()
+        .find(|(_, new)| *new)
+        .map(|(row, _)| &row[CAPTURED_AT]);
+    let mut numbers = place(tx, first, new)?..;
+    let mut kept_rows = Vec::with_capacity(sent.len());
+    let mut refused = Vec::new();
     {
+        let handled: std::collections::HashMap<&str, (&str, Option<&str>)> = source
+            .handled
+            .iter()
+            .map(|(event, outcome, request)| {
+                (event.as_str(), (outcome.as_str(), request.as_deref()))
+            })
+            .collect();
         let mut message = tx.prepare(KEEP_MESSAGE)?;
-        for (number, at) in (first..).zip(new) {
-            let mut row = sent[at].clone();
-            row.push(Value::Integer(number));
-            message.execute(rusqlite::params_from_iter(row))?;
-        }
-        let mut handled = tx.prepare(
+        let mut kept = tx.prepare(KEPT_MESSAGE)?;
+        let mut dealt_with = tx.prepare(
             "INSERT OR IGNORE INTO earlier_handled(event_id, outcome, request) VALUES(?1, ?2, ?3)",
         )?;
-        for (event, outcome, request) in &source.handled {
-            handled.execute(params![event, outcome, request])?;
+        for (at, (row, new)) in sent.iter().enumerate() {
+            let number = new.then(|| numbers.next()).flatten();
+            let whole = one_row(tx, || {
+                if let Some(number) = number {
+                    message.execute(rusqlite::params_from_iter(
+                        row.iter().cloned().chain([Value::Integer(number)]),
+                    ))?;
+                }
+                let held: Option<Vec<Value>> = kept
+                    .query_row([&row[0]], |r| {
+                        (0..MESSAGE_COLUMNS.len()).map(|at| r.get(at)).collect()
+                    })
+                    .optional()?;
+                if held.as_ref() != Some(row) {
+                    return Ok(false);
+                }
+                let (outcome, request) = match &row[0] {
+                    Value::Text(event) => handled.get(event.as_str()).copied(),
+                    _ => None,
+                }
+                .unwrap_or(("moved", None));
+                dealt_with.execute(params![row[0], outcome, request])?;
+                Ok(true)
+            })?;
+            if whole {
+                kept_rows.push(at);
+            } else {
+                refused.push(name(&row[0]));
+            }
         }
     }
+    let mut messages = std::mem::take(&mut source.messages);
+    source.messages = kept_rows
+        .into_iter()
+        .map(|at| std::mem::take(&mut messages[at]))
+        .collect();
+    let brought: std::collections::HashSet<String> =
+        source.messages.iter().map(|row| name(&row[0])).collect();
+    source
+        .handled
+        .retain(|(event, _, _)| brought.contains(event));
+    let mut answers = Vec::with_capacity(source.answers.len());
+    for answer in std::mem::take(&mut source.answers) {
+        if one_row(tx, || earlier::keep(tx, &answer, now_ms))? {
+            answers.push(answer);
+        } else {
+            refused.push(answer.answer);
+        }
+    }
+    source.answers = answers;
     for (thread, session, goal, opened, open) in &source.lessons {
         tx.execute(
             "INSERT OR IGNORE INTO earlier_lessons(thread, session, goal, opened_ms) VALUES(?1, ?2, ?3, ?4)",
@@ -649,8 +704,8 @@ fn copy(tx: &Connection, folder: &Path, source: &Source, now_ms: i64) -> Result<
             )?;
         }
     }
-    earlier::keep(tx, &source.answers, now_ms)?;
-    check(tx, source, &sent)?;
+    source.refused(&refused);
+    let digest = source.digest();
     if let Some(kept) = kept_before(tx, &digest)?
         && !folder.join(&kept).exists()
     {
@@ -677,6 +732,30 @@ fn copy(tx: &Connection, folder: &Path, source: &Source, now_ms: i64) -> Result<
     Ok(kept)
 }
 
+fn name(event: &Value) -> String {
+    match event {
+        Value::Text(event) => event.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn one_row(
+    tx: &Connection,
+    keep: impl FnOnce() -> rusqlite::Result<bool>,
+) -> Result<bool, Trouble> {
+    tx.execute_batch("SAVEPOINT one_row")?;
+    let whole = match keep() {
+        Ok(whole) => whole,
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => false,
+        Err(error) => return Err(error.into()),
+    };
+    if !whole {
+        tx.execute_batch("ROLLBACK TO one_row")?;
+    }
+    tx.execute_batch("RELEASE one_row")?;
+    Ok(whole)
+}
+
 fn kept_before(tx: &Connection, digest: &str) -> Result<Option<String>, Trouble> {
     Ok(tx
         .query_row(
@@ -700,33 +779,6 @@ fn place(tx: &Connection, captured: Option<&Value>, count: usize) -> Result<i64,
         Some(Value::Integer(captured)) if *captured < latest => lowest - count as i64,
         _ => highest + 1,
     })
-}
-
-fn check(tx: &Connection, source: &Source, sent: &[Vec<Value>]) -> Result<(), Trouble> {
-    let mut kept = tx.prepare(KEPT_MESSAGE)?;
-    for row in sent {
-        let held: Option<Vec<Value>> = kept
-            .query_row([&row[0]], |r| {
-                (0..MESSAGE_COLUMNS.len()).map(|at| r.get(at)).collect()
-            })
-            .optional()?;
-        if held.as_ref() != Some(row) {
-            return Err(Trouble::Waiting(format!(
-                "the copy of message {:?} differs from the original, so nothing was copied",
-                row[0]
-            )));
-        }
-    }
-    let answers = earlier::held(tx)?;
-    for answer in &source.answers {
-        if answers.get(&answer.answer) != Some(answer) {
-            return Err(Trouble::Waiting(format!(
-                "the copy of answer {} differs from the original, so nothing was copied",
-                answer.answer
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn set_aside(workspace: &Workspace, path: &Path, kept: &Path, old: Old) -> Result<(), Trouble> {

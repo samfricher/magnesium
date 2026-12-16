@@ -1,6 +1,4 @@
-use std::collections::BTreeMap;
-
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
 use super::store::{self, fail};
@@ -127,81 +125,76 @@ const AS_IT_STANDS: &str = "
   LEFT JOIN earlier_corrections c ON c.answer = a.answer
    AND c.correction_no = (SELECT max(d.correction_no) FROM earlier_corrections d WHERE d.answer = a.answer)";
 
-pub(super) fn held(conn: &Connection) -> Result<BTreeMap<String, Older>, String> {
-    conn.prepare(&format!(
-        "SELECT a.answer, a.answered_ms, a.question, a.paper, a.paper_question, a.label,
-                coalesce(c.mark, a.mark), CASE WHEN c.correction_no IS NULL THEN a.marks ELSE c.marks END,
-                a.out_of, coalesce(c.help, a.help), a.confidence, coalesce(c.cold, a.cold),
-                coalesce(c.slow, a.slow), a.seconds,
-                CASE WHEN c.correction_no IS NULL THEN a.kind ELSE c.kind END,
-                coalesce(c.no_start, a.no_start), a.learner_event, a.observation, a.session{AS_IT_STANDS}"
-    ))
-    .and_then(|mut statement| {
-        statement
-            .query_map([], |r| older(r).map(|row| (row.answer.clone(), row)))?
-            .collect()
-    })
-    .map_err(fail)
+fn held(conn: &Connection, answer: &str) -> rusqlite::Result<Option<Older>> {
+    conn.query_row(
+        &format!(
+            "SELECT a.answer, a.answered_ms, a.question, a.paper, a.paper_question, a.label,
+                    coalesce(c.mark, a.mark), CASE WHEN c.correction_no IS NULL THEN a.marks ELSE c.marks END,
+                    a.out_of, coalesce(c.help, a.help), a.confidence, coalesce(c.cold, a.cold),
+                    coalesce(c.slow, a.slow), a.seconds,
+                    CASE WHEN c.correction_no IS NULL THEN a.kind ELSE c.kind END,
+                    coalesce(c.no_start, a.no_start), a.learner_event, a.observation, a.session{AS_IT_STANDS}
+              WHERE a.answer = ?1"
+        ),
+        [answer],
+        older,
+    )
+    .optional()
 }
 
-pub(super) fn keep(tx: &Connection, rows: &[Older], now_ms: i64) -> Result<(), String> {
-    let held = held(tx)?;
-    for row in rows {
-        let state = &row.state;
-        match held.get(&row.answer) {
-            None => {
-                tx.execute(
-                    "INSERT INTO earlier_answers(answer, answered_ms, question, paper, paper_question, label,
-                            mark, marks, out_of, help, confidence, cold, slow, seconds, kind, no_start,
-                            learner_event, observation, session, imported_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
-                    params![
-                        row.answer,
-                        row.answered_ms,
-                        row.question,
-                        row.paper,
-                        row.paper_question,
-                        row.label,
-                        state.mark,
-                        state.marks,
-                        row.out_of,
-                        state.help,
-                        row.confidence,
-                        state.cold,
-                        state.slow,
-                        row.seconds,
-                        state.kind,
-                        state.no_start,
-                        row.learner_event,
-                        row.observation,
-                        row.session,
-                        now_ms
-                    ],
-                )
-                .map_err(fail)?;
-            }
-            Some(standing) if standing.state != *state => {
-                tx.execute(
-                    "INSERT INTO earlier_corrections(answer, mark, marks, help, cold, slow, kind, no_start, imported_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                    params![
-                        row.answer,
-                        state.mark,
-                        state.marks,
-                        state.help,
-                        state.cold,
-                        state.slow,
-                        state.kind,
-                        state.no_start,
-                        now_ms
-                    ],
-                )
-                .map_err(fail)?;
-            }
-            Some(_) => {}
+pub(super) fn keep(tx: &Connection, row: &Older, now_ms: i64) -> rusqlite::Result<bool> {
+    let state = &row.state;
+    match held(tx, &row.answer)? {
+        None => {
+            tx.execute(
+                "INSERT INTO earlier_answers(answer, answered_ms, question, paper, paper_question, label,
+                        mark, marks, out_of, help, confidence, cold, slow, seconds, kind, no_start,
+                        learner_event, observation, session, imported_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                params![
+                    row.answer,
+                    row.answered_ms,
+                    row.question,
+                    row.paper,
+                    row.paper_question,
+                    row.label,
+                    state.mark,
+                    state.marks,
+                    row.out_of,
+                    state.help,
+                    row.confidence,
+                    state.cold,
+                    state.slow,
+                    row.seconds,
+                    state.kind,
+                    state.no_start,
+                    row.learner_event,
+                    row.observation,
+                    row.session,
+                    now_ms
+                ],
+            )?;
         }
+        Some(standing) if standing.state != *state => {
+            tx.execute(
+                "INSERT INTO earlier_corrections(answer, mark, marks, help, cold, slow, kind, no_start, imported_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    row.answer,
+                    state.mark,
+                    state.marks,
+                    state.help,
+                    state.cold,
+                    state.slow,
+                    state.kind,
+                    state.no_start,
+                    now_ms
+                ],
+            )?;
+        }
+        Some(_) => {}
     }
-    Ok(())
+    Ok(held(tx, &row.answer)?.as_ref() == Some(row))
 }
 
 pub(crate) fn read(conn: &Connection) -> Result<Vec<Value>, String> {

@@ -395,7 +395,7 @@ fn every_message_and_mark_of_every_old_version_is_copied_field_by_field_and_the_
         assert_eq!(
             table(
                 &conn,
-                "SELECT event_id, outcome FROM earlier_handled ORDER BY event_id"
+                "SELECT event_id, outcome FROM earlier_handled WHERE outcome <> 'moved' ORDER BY event_id"
             ),
             [
                 ["e-0", "processed"].map(|v| Value::Text(v.into())).to_vec(),
@@ -404,9 +404,11 @@ fn every_message_and_mark_of_every_old_version_is_copied_field_by_field_and_the_
                     .to_vec()
             ]
         );
-        let waiting = log::waiting(&conn, &host()).unwrap();
-        assert_eq!(waiting.len(), 148);
-        assert_eq!(waiting[0], "e-298");
+        let handled: i64 = conn
+            .query_row("SELECT count(*) FROM earlier_handled", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(handled, 300);
+        assert!(log::waiting(&conn, &host()).unwrap().is_empty());
         assert!(log::lesson_open(&conn, &host()).unwrap());
         assert!(
             !log::lesson_open(
@@ -907,9 +909,128 @@ fn one_message_whose_bytes_were_damaged_does_not_hold_back_the_others() {
         })
         .unwrap();
     assert_eq!(outcome, "part");
-    assert!(why.contains('2'), "{why}");
+    assert!(why.contains("damaged were left out: 1"), "{why}");
+    assert!(why.contains("refuse were left out: 1"), "{why}");
     assert_eq!(std::fs::read(&backups(&workspace)[0]).unwrap(), bytes);
     drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+fn waits_in(conn: &Connection) -> Vec<String> {
+    log::waiting(conn, &host()).unwrap()
+}
+
+#[test]
+fn nothing_brought_in_from_the_old_file_waits_for_a_turn_even_after_a_second_move() {
+    let (root, workspace) = folder("old-store-dealt-with");
+    let path = seed(&workspace, 5, 200);
+    let learner: i64 = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM learning_events WHERE speaker = 'learner' AND processing = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(learner, 98);
+    let conn = store::open(&workspace).unwrap();
+    let (lessons, turns): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT count(*) FROM earlier_lessons WHERE thread = 'claude:conv'),
+                    (SELECT count(*) FROM turns)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((lessons, turns), (1, 0));
+    assert!(waits_in(&conn).is_empty(), "{:?}", waits_in(&conn).len());
+    drop(conn);
+    let after = say(&workspace, "after", 50_000).unwrap();
+    let conn = store::open(&workspace).unwrap();
+    assert_eq!(waits_in(&conn), std::slice::from_ref(&after));
+    drop(conn);
+    super::super::turn::commit(
+        &workspace,
+        &host(),
+        serde_json::from_value(serde_json::json!({"message": "talk"})).unwrap(),
+        60_000,
+    )
+    .unwrap();
+    let conn = store::open(&workspace).unwrap();
+    let taken: String = conn
+        .query_row(
+            "SELECT learner_event FROM turns WHERE thread = 'claude:conv'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(taken, after);
+    assert!(
+        log::waiting_before(&conn, &host(), &after)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(waits_in(&conn).is_empty());
+    drop(conn);
+    let again = seed(&workspace, 5, 0);
+    Connection::open(&again)
+        .unwrap()
+        .execute_batch(&insert("late-1", 70_000))
+        .unwrap();
+    let conn = store::open(&workspace).unwrap();
+    assert_eq!(receipts(&conn).len(), 2);
+    assert!(waits_in(&conn).is_empty());
+    drop(conn);
+    let next = say(&workspace, "next", 80_000).unwrap();
+    let conn = store::open(&workspace).unwrap();
+    assert_eq!(waits_in(&conn), [next]);
+    drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_row_the_record_refuses_is_left_out_and_named_and_the_rest_is_moved() {
+    let (root, workspace) = folder("old-store-refused-row");
+    let path = seed(&workspace, 5, 30);
+    let old = Connection::open(&path).unwrap();
+    old.execute_batch(
+        "PRAGMA ignore_check_constraints = ON;
+         UPDATE learning_events SET speaker = 'narrator' WHERE event_id = 'e-7';
+         UPDATE attempts SET mark = 'excellent' WHERE attempt_id = 'a-1';",
+    )
+    .unwrap();
+    let before = old_messages(&old);
+    drop(old);
+    let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+    assert_eq!(waiting, None);
+    assert!(!path.exists());
+    let kept = kept_messages(&conn);
+    let refused = Value::Text("e-7".into());
+    assert_eq!(
+        kept,
+        before
+            .iter()
+            .filter(|row| row[0] != refused)
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+    let answers = table(&conn, "SELECT answer FROM earlier_answers ORDER BY answer");
+    assert_eq!(
+        answers,
+        [["a-0"], ["a-2"]].map(|row| row.map(|v| Value::Text(v.into())).to_vec())
+    );
+    let (outcome, messages, answers, why): (String, i64, i64, String) = conn
+        .query_row(
+            "SELECT outcome, messages, answers, why FROM earlier_stores",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((outcome.as_str(), messages, answers), ("part", 29, 2));
+    assert!(why.contains("e-7") && why.contains("a-1"), "{why}");
+    assert_eq!(backups(&workspace).len(), 1);
+    drop(conn);
+    say(&workspace, "after", 9_000_000).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
 
