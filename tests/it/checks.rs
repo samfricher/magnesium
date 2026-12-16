@@ -695,3 +695,45 @@ fn a_task_posed_before_tasks_named_their_checks_is_still_checked_against_its_own
         9
     );
 }
+
+#[test]
+fn an_answer_is_checked_by_its_own_task_and_a_step_seen_in_it_is_read_in_that_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    let opening = |text: &str, value: &str| json!([{"ref": "Q1", "items": ["halving"], "text": text, "key": format!("x = {value}"), "check_expr": value}]);
+    let pose =
+        json!({"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}});
+    prompt(&e, "p1", "/magnesium:learn halving");
+    turn(
+        &e,
+        json!({"message": "talk", "opening": opening("Solve 2x = 6.", "3"), "reply": pose}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    prompt(&e, "p2", "Q1: I divided by 2 and got x = 4. P2: 7");
+    let marked = turn(
+        &e,
+        json!({"message": "answer",
+            "answers": [
+                {"ref": "Q1", "items": [{"item": "halving", "mark": "right"}], "help": "none", "source": "closed", "expr": "4"},
+                {"ref": "P2", "items": [{"item": "adding", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}],
+            "noticed": [{"item": "dividing", "saw": "used", "words": "divided both sides by 2", "in_answer": "Q1"}],
+            "opening": opening("Solve 3x = 15.", "5"), "reply": pose}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{marked}"
+    );
+    let seen_in: Option<String> = record(&e)
+        .query_row(
+            "SELECT a.ref FROM observations o JOIN answers a ON a.answer_no = o.answer_no WHERE o.item = 'dividing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen_in.as_deref(), Some("Q1"), "{marked}");
+}
