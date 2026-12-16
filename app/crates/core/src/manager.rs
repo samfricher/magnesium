@@ -899,7 +899,7 @@ impl Manager {
                 }
                 AgentEvent::Ready { .. } if live => {
                     if let Some(mut proven) = earlier_for(&earlier, generation) {
-                        proven.conversation.close();
+                        std::thread::spawn(move || proven.conversation.close());
                     }
                 }
                 _ => {}

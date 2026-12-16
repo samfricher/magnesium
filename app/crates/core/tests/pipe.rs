@@ -1768,6 +1768,8 @@ struct Heard(
     Mutex<Vec<EventSink>>,
     Mutex<Vec<(usize, String)>>,
     Mutex<Vec<usize>>,
+    AtomicBool,
+    Mutex<Vec<usize>>,
 );
 
 struct Kept {
@@ -1801,6 +1803,17 @@ impl Conversation for Kept {
     }
 
     fn close(&mut self) {
+        if self.heard.3.load(Ordering::SeqCst) {
+            let sink = Arc::clone(&self.heard.0.lock().unwrap()[self.at]);
+            let (delivered, heard) = channel();
+            std::thread::spawn(move || {
+                sink(AgentEvent::SittingEnded);
+                let _ = delivered.send(());
+            });
+            if heard.recv_timeout(Duration::from_secs(3)).is_err() {
+                self.heard.4.lock().unwrap().push(self.at);
+            }
+        }
         self.heard.2.lock().unwrap().push(self.at);
     }
 }
@@ -1817,6 +1830,17 @@ impl Heard {
 
     fn closed(&self) -> Vec<usize> {
         self.2.lock().unwrap().clone()
+    }
+
+    fn comes_to_close(&self, at: usize) -> bool {
+        let waited = Instant::now();
+        while waited.elapsed() < Duration::from_secs(10) {
+            if self.closed().contains(&at) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     fn says(&self, conversation: usize, event: AgentEvent) {
@@ -1950,7 +1974,7 @@ fn the_earlier_conversation_is_closed_only_once_the_new_one_has_taken_the_messag
         assert!(!heard.closed().contains(&0), "{dies}");
         if dies == "after it began" {
             ready(1, "second");
-            assert!(heard.closed().contains(&0), "{dies}");
+            assert!(heard.comes_to_close(0), "{dies}");
         }
         heard.says(
             1,
@@ -1979,4 +2003,58 @@ fn the_earlier_conversation_is_closed_only_once_the_new_one_has_taken_the_messag
             assert!(!heard.closed().contains(&0), "{dies}");
         }
     }
+}
+
+#[test]
+fn an_earlier_conversation_still_delivering_an_event_when_it_is_closed_holds_up_nothing() {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join("study");
+    fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let heard = Arc::new(Heard::default());
+    let manager = Manager::new(
+        Arc::new(Store::at(base.path().join("home"))),
+        Arc::new(ByHand(Arc::clone(&heard))),
+        Arc::new(|_| {}),
+    )
+    .with_quiet(Duration::ZERO);
+    let ready = |conversation: usize, id: &str| {
+        heard.says(
+            conversation,
+            AgentEvent::Ready {
+                session_id: id.into(),
+                problems: Vec::new(),
+                plugin_missing: false,
+                model: None,
+            },
+        );
+    };
+    manager.open_folder(&folder).unwrap();
+    manager.open_session(false).unwrap();
+    manager.send("one").unwrap();
+    ready(0, "first");
+    heard.says(
+        0,
+        AgentEvent::TurnEnded {
+            ok: true,
+            interrupted: false,
+            error: None,
+        },
+    );
+    std::thread::sleep(Duration::from_millis(20));
+    manager.send("two").unwrap();
+    assert_eq!(heard.started(), 2);
+    heard.3.store(true, Ordering::SeqCst);
+    let began = Instant::now();
+    ready(1, "second");
+    assert!(heard.comes_to_close(0));
+    assert!(
+        heard.4.lock().unwrap().is_empty(),
+        "the close waited on an event it could not deliver"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
 }
