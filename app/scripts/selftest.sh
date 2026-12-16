@@ -11,6 +11,10 @@ if [ "${1:-}" != "--quick" ]; then
   }
 fi
 
+RUNTIME=${MAGNESIUM_TEST_BINARY:-}
+[ -n "$RUNTIME" ] || RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
+echo "selftest: the runtime is $RUNTIME" >&2
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/magnesium-window-check.XXXXXX")
 WIN_PID=""
 cleanup() {
@@ -33,32 +37,13 @@ exec python3 '$ROOT/crates/core/tests/stand_in_agent.py' "\$@"
 EOF
 chmod +x "$WORK/claude"
 
-RUNTIME=""
-if [ -n "${MAGNESIUM_TEST_BINARY:-}" ]; then
-  RUNTIME=$MAGNESIUM_TEST_BINARY
-elif [ -x "$ROOT/../target/debug/magnesium" ] && [ -x "$ROOT/../target/release/magnesium" ]; then
-  if [ "$ROOT/../target/debug/magnesium" -nt "$ROOT/../target/release/magnesium" ]; then
-    RUNTIME="$ROOT/../target/debug/magnesium"
-  else
-    RUNTIME="$ROOT/../target/release/magnesium"
-  fi
-elif [ -x "$ROOT/../target/debug/magnesium" ]; then
-  RUNTIME="$ROOT/../target/debug/magnesium"
-elif [ -x "$ROOT/../target/release/magnesium" ]; then
-  RUNTIME="$ROOT/../target/release/magnesium"
-else
-  RUNTIME=$(command -v magnesium || true)
-fi
-echo "selftest: the runtime is ${RUNTIME:-none}" >&2
-if [ -n "$RUNTIME" ]; then
-  cat > "$WORK/magnesium" <<EOF
+cat > "$WORK/magnesium" <<EOF
 #!/bin/sh
 HOME='$WORK/home' exec '$RUNTIME' "\$@"
 EOF
-  chmod +x "$WORK/magnesium"
-  (cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
-  export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
-fi
+chmod +x "$WORK/magnesium"
+(cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
+export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
 
 mkdir -p "$WORK/Demo-Course/Study/materials"
 {
