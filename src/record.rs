@@ -371,10 +371,12 @@ fn open_task_words(
 ) -> Option<String> {
     let (event, set_at): (Option<String>, i64) = conn
         .query_row(
-            "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL
-                AND (?1 IS NULL OR k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-              ORDER BY k.task_no DESC LIMIT 1",
+            &format!(
+                "SELECT t.reply_event, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+                  WHERE k.closed_turn IS NULL AND (?1 IS NULL OR {})
+                  ORDER BY k.task_no DESC LIMIT 1",
+                turn::tasks_of("?1", "")
+            ),
             [thread],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -453,8 +455,7 @@ pub(crate) fn lesson_value(
     let task: Option<(Option<String>, i64, i64, String)> = conn
         .query_row(
             "SELECT t.reply_event, t.at_ms, k.task_no, k.posed FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-              WHERE k.closed_turn IS NULL
-                AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+              WHERE k.closed_turn IS NULL AND k.thread = ?1
               ORDER BY k.task_no DESC LIMIT 1",
             [&thread],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),

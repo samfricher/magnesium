@@ -3,9 +3,10 @@ import { forwardRef, startTransition, useCallback, useEffect, useImperativeHandl
 import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { sentMaths } from "../maths";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, isHelp, linksOpenBeside, openingWords, opening, pickedWords, reduce, sourceOf, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
-import { actionOf, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
+import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
 import { sentHomeDraft } from "../homeDraft";
@@ -13,6 +14,7 @@ import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAn
 import { setupReady } from "../setup";
 import type { SourceRef } from "../sources";
 import { isVisual, sourceAt, visualNews } from "../visual/known";
+import { pictureGoing } from "../visual/going";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Struck, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
 import { firstDue } from "../next";
@@ -23,7 +25,7 @@ import { tabId } from "../pages/Tabs";
 import { PlanPanel } from "./PlanPanel";
 import { SidePanel } from "./SidePanel";
 import type { Cited, DocHandle } from "./DocView";
-import { docsOf, keepDocs, moveDocs, sessionDocsKey, withClosed, withOpened, type Docs } from "../docs";
+import { docsOf, keepDocs, moveDocs, onLooked, sessionDocsKey, tellLooked, withClosed, withOpened, type Docs } from "../docs";
 import { Line, Rich } from "./Rich";
 import type { LineRow } from "./LineMenu";
 import { useModelPicker } from "./ModelPicker";
@@ -254,6 +256,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const box = useRef<HTMLDivElement>(null);
   const lineRef = useRef<ComposerHandle>(null);
   const cardRef = useRef<ComposerHandle>(null);
+  const waiting = useRef(NONE_WAITING);
+  const cardWaits = useCallback((on: boolean) => void (waiting.current = waits(waiting.current, "card", on)), []);
+  const lineWaits = useCallback((on: boolean) => void (waiting.current = waits(waiting.current, "line", on)), []);
   const [side, setSideState] = useState<"answer" | "chat">("answer");
   const sideNow = useRef(side);
   const setSide = useCallback((next: "answer" | "chat") => {
@@ -274,6 +279,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const comingBack = useRef<Sent | null>(null);
   const [, setReturns] = useState(0);
   const [deciding, setDeciding] = useState(false);
+  const [going] = useState(pictureGoing);
   const modelAt = useMemo(() => ({ folder, session: props.tab.session, live: props.live }), [folder, props.tab.session, props.live]);
   const picker = useModelPicker({ api, at: modelAt, onClose: () => front()?.focus() });
   const spot = useRef(readingSpot(() => surface.current, () => nowRef.current)).current;
@@ -497,6 +503,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     if (onItsWay.current?.ms === sent.ms) onItsWay.current = null;
     cardRef.current?.unqueue();
     lineRef.current?.unqueue();
+    waiting.current = NONE_WAITING;
     comingBack.current = sent;
     dispatch({ type: "unsent", ms: sent.ms });
     setReturns((n) => n + 1);
@@ -511,6 +518,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     onItsWay.current = null;
     cardRef.current?.unqueue();
     lineRef.current?.unqueue();
+    waiting.current = NONE_WAITING;
     if (sent.role === "answer" || sent.role === "line") {
       setDeciding(true);
       const marks = await Promise.race([api.marks(folder).catch(() => null), new Promise<null>((done) => window.setTimeout(() => done(null), 2000))]);
@@ -534,6 +542,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const { props } = now.current;
     if (sent && unheard) void reachedNoTutor(sent);
     else if (sent && event.type === "turn_ended") settleSent(sent);
+    if (event.type === "turn_ended" || event.type === "exited") going.ended(event.type === "turn_ended" && !unheard);
     if (event.type === "ready") {
       if (event.plugin_missing) void api.interrupt().catch(() => {});
       if (event.session_id && event.session_id !== props.tab.session) props.onSession(props.tab.key, event.session_id);
@@ -671,7 +680,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const say = async (text: string, said?: Said, question?: string, held?: Held, signals?: Signals, sent?: Sent): Promise<boolean> => {
     const { session, props } = now.current;
     const picture = signals ? visualNews(box.current) : null;
-    if (picture) signals = { ...signals, picture };
+    if (picture) signals = { ...signals, picture: picture.line };
     if (!held) withdrawHomeAnswer();
     setOtherCheck(null);
     const fromHome = held ?? (withdrawn.current && [withdrawn.current.words, sentMaths(withdrawn.current.words).text].includes(text.trim()) ? withdrawn.current : null);
@@ -688,12 +697,14 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       dispatch({ type: "sent", shown: text, now: sent?.ms ?? Date.now(), ...(said ? { said } : {}), ...(question ? { question } : {}), ...(signals ? { signals } : {}), ...(held ? { held: held.key } : {}) });
       shown = true;
       act();
+      going.with(picture);
       await api.send(text, signals);
       if (fromHome) {
         sentHomeDraft(folder, fromHome.question, fromHome.words);
         if (fromHome === withdrawn.current) withdrawn.current = null;
       }
     } catch (problem) {
+      going.with(null);
       if (shown) dispatch({ type: "failed", error: String(problem) });
       else note(String(problem));
       dispatch({ type: "released" });
@@ -721,7 +732,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       return;
     }
     setRaised(false);
-    void sayRef.current(text, isHelp(text) ? "help" : role === "answer" ? "answer" : undefined, now.current.task?.text, undefined, signals, sent ?? undefined);
+    void sayRef.current(text, role === "answer" ? "answer" : undefined, now.current.task?.text, undefined, signals, sent ?? undefined);
   }, [setRaised]);
   const sendsFromRef = useRef(sendsFrom);
   sendsFromRef.current = sendsFrom;
@@ -732,7 +743,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const sayRef = useRef(say);
   sayRef.current = say;
 
-  const askHelp = useCallback((words: string) => void sayRef.current(words, "help", undefined, undefined, {}), []);
+  const askHelp = useCallback((words: string, signals: Signals) => void sayRef.current(words, "help", undefined, undefined, signals), []);
   const [askedMark, setAskedMark] = useState<string | null>(null);
   const openMark = useCallback((mark: Mark) => {
     setAskedMark(mark.id);
@@ -961,7 +972,10 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
       const { phase } = now.current;
       if (command === "hint" || command === "lost" || command === "unknown") {
         if (phase !== "lesson") return false;
-        if (!isBusyNow(now.current.session)) askHelp(command === "hint" ? "Can I have a hint?" : command === "lost" ? "I'm lost" : "I don't know");
+        if (!isBusyNow(now.current.session)) {
+          const source = sourceOf(now.current.task, memoryNow.current);
+          askHelp(STUCK[command], { help: true, ...(source ? { source } : {}) });
+        }
         return true;
       }
       if (command === "attach" || command === "photo") {
@@ -1220,7 +1234,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const sending = { ...held, sending: true };
     const drawn = props.prefs.maths === "built" ? sentMaths(held.words) : { text: held.words, expr: null };
     const expr = drawn.expr !== null && new TextEncoder().encode(drawn.expr).length <= 400 ? { expr: drawn.expr } : {};
-    const source = sourceOf(task, null);
+    const source = sourceOf(task, memoryNow.current);
     setHomeAnswer(sending);
     const sent = sendsFrom(goes === "answer" ? "answer" : "line", drawn.text, { ...NO_DRAFT, text: held.words });
     onItsWay.current = sent;
@@ -1273,6 +1287,19 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const cardUp = cardTask !== null && !answering && session.cards.length === 0;
   cardUpNow.current = cardUp;
   const isBusy = ownBusy || deciding || props.elsewhereBusy;
+  useEffect(() => {
+    if (ownBusy) {
+      waiting.current = reached(waiting.current);
+      return;
+    }
+    const free = (box: Box) => !isBusy && (box === "line" || comes === null);
+    for (;;) {
+      const { waiting: next, box } = nextToGo(waiting.current, free);
+      waiting.current = next;
+      if (box === null || (box === "card" ? cardRef : lineRef).current?.go()) return;
+      waiting.current = reached(waiting.current);
+    }
+  });
   const page: AnswerPage = phase === "lesson" && task !== null && !ownBusy && session.cards.length === 0 ? (onlyTask ? "folded" : "open") : null;
   const folded = page === "folded";
   now.current.page = page;
@@ -1571,7 +1598,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const writingElsewhere = other?.holds() === true && writing !== null && writing.classList.contains("for-answer") !== (card !== null);
     const take = !paused && !writingElsewhere;
     if (card && take) setSide("answer");
-    to.put(together(card || !cards ? sent.draft : { ...sent.draft, confidence: null }, to.draft()), take);
+    to.put(together(card || !cards || sent.role === "chat" ? sent.draft : { ...sent.draft, confidence: null }, to.draft()), take);
     settleSent(sent);
   });
   useEffect(() => {
@@ -1689,17 +1716,34 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const paperList = (home?.papers ?? []).map((paper) => paper.path).join("\0");
   const paperPaths = useMemo(() => new Set(paperList === "" ? [] : paperList.split("\0")), [paperList]);
   const isPaper = useCallback((path: string) => paperPaths.has(path) || /(^|\/)papers?\//i.test(path), [paperPaths]);
+  const memoryNow = useRef(memoryKept);
   const keepMemory = (next: Memory | null) => {
+    memoryNow.current = next;
     setMemoryKept(next);
     keepPlace(now.current.place, { memory: next });
+    flushPlaces();
   };
   useEffect(() => {
-    if (phase === "lesson" && !ownBusy && !settling && memoryKept !== null && memoryKept.task !== taskText_) keepMemory(null);
+    if (phase === "lesson" && !ownBusy && !settling && keptThrough(memoryKept, taskText_) !== memoryKept) keepMemory(null);
   }, [phase, ownBusy, settling, memoryKept, taskText_]);
+  const looked = useRef(() => {});
+  looked.current = () => {
+    const open = now.current.task;
+    if (!open) return;
+    const kept = memoryNow.current;
+    const next = lookedAt(open, kept);
+    if (next !== kept) keepMemory(next);
+  };
+  useEffect(() => onLooked(folder, () => looked.current()), [folder]);
   const memoryOn = fromMemory(task, memoryKept);
-  const memory = task === null ? null : { on: memoryOn, practice: task.check === true && !memoryOn, turn: (on: boolean) => keepMemory(turnMemory(task, memoryKept, on)) };
+  const memory = task === null ? null : { on: memoryOn, practice: task.check === true && !memoryOn, turn: (on: boolean) => keepMemory(turnMemory(task, memoryNow.current, on)) };
   const linksBeside = linksOpenBeside(session, memoryOn);
-  const checkHoldsDoc = memoryOn && phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
+  const docBeside = phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
+  const checkHoldsDoc = memoryOn && docBeside;
+  const looking = docBeside && !memoryOn && props.panel && props.active;
+  useEffect(() => {
+    if (looking) tellLooked(folder);
+  }, [looking, taskText_, folder]);
   const checkHolds = useRef(checkHoldsDoc);
   checkHolds.current = checkHoldsDoc;
   const checkCovers = checkHoldsDoc && props.panel;
@@ -1744,6 +1788,12 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const drawFrom = shownFrom;
   const sittingTurns = phase === "lesson" ? turns.slice(drawFrom) : [];
   const firstIndex = unloaded;
+  const recorded = useMemo(() => {
+    const before = [0];
+    for (const turn of turns) before.push(before[before.length - 1] + (turn.lost ? 0 : 1));
+    return before;
+  }, [turns]);
+  const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${firstIndex + recorded[at]}`;
   const olderIfNear = useRef<() => void>(() => {});
   olderIfNear.current = () => {
     const held = loaded.current;
@@ -1930,7 +1980,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && !cards && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && front()?.focus()}>
-                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} />
+                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={openAt >= 0 ? placeOfTurn(openAt) : undefined} />
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
@@ -1955,6 +2005,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       onMark={openMark}
                       onStrike={strike}
                       waiting={homeAnswer !== null && !homeAnswerSent && turn.held === homeAnswer.key}
+                      place={placeOfTurn(index)}
                     />
                   );
                 })}
@@ -2008,6 +2059,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                           onHelp={askHelp}
                           onAcross={toChat}
                           onGone={leaveWords}
+                          onQueue={cardWaits}
                           onTakePhoto={camera ? onTakePhoto : undefined}
                           {...lineProps}
                         />
@@ -2023,8 +2075,9 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       busy={isBusy}
                       paused={paused}
                       taskOpen={task !== null && session.cards.length === 0}
+                      besideTask={task !== null}
                       memory={cards || session.cards.length > 0 ? null : memory}
-                      source={cards ? null : sourceOf(task, memoryKept)}
+                      source={sourceOf(task, memoryKept)}
                       label={cards ? null : label}
                       placeholder={cardUp ? "Ask or say anything" : undefined}
                       maths={props.prefs.maths}
@@ -2041,6 +2094,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                       stopWords={session.cards.length > 0 ? "stop the tutor" : "stop the reply"}
                       cardWaits={session.cards.length > 0}
                       onAcross={cardUp ? toCard : undefined}
+                      onQueue={lineWaits}
                       {...lineProps}
                     />
                   </div>

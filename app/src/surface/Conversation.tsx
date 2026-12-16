@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 
-import { asShown, isHelp, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
+import { asShown, opening, splitAttached, splitQuote, type Card, type LessonTurn, type Live, type Notice } from "../lesson";
 import { largeTex } from "../maths";
 import { renderPlain } from "../render";
 import type { SourceRef } from "../sources";
@@ -203,7 +203,7 @@ function Learner({ turn, showQuestion, onMark, onStrike }: { turn: LessonTurn; s
   const marks = turn.marks ?? [];
   const notAnswer = onStrike && marks.some((mark) => mark.record) ? <NotAnswer marks={marks} onStrike={onStrike} says={!tag} /> : null;
   const said = tag && allStruck(marks.filter((mark) => mark.record)) ? `${tag}, ${NOT_COUNTED.toLowerCase()}` : tag;
-  const quiet = turn.pick || turn.said === "help" || (turn.said === undefined && isHelp(text));
+  const quiet = turn.pick || turn.said === "help";
   return (
     <>
       {showQuestion && marks.length > 0 && turn.question && (
@@ -256,9 +256,10 @@ type TurnProps = {
   onMark?: (mark: Mark) => void;
   onStrike?: Strike;
   waiting?: boolean;
+  place: string;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting, place }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
@@ -277,7 +278,7 @@ export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, ope
       )}
       {reply.trim() !== "" && (
         <div className="tutor">
-          <Rich text={reply} final={!writing} stopped={turn.interrupted} linksOpen={linksOpen} opensNow={opensNow} onSource={onSource} onNote={onNote} task={task ?? turn.posed} caret={writing} />
+          <Rich text={reply} final={!writing} stopped={turn.interrupted} linksOpen={linksOpen} opensNow={opensNow} onSource={onSource} onNote={onNote} task={task ?? turn.posed} caret={writing} place={place} />
         </div>
       )}
       {turn.interrupted && <p className="record quiet stopped">Stopped.</p>}

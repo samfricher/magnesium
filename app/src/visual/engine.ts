@@ -15,11 +15,12 @@ const LOOKED_MS = 250;
 const SETTLE_MS = 700;
 const GROWN_AT_MOST = 400 * 2 ** 20;
 const ERROR_AT_MOST = 300;
+const UNSAID = "the block did not run";
 const GREEDY = { error: "it took too much memory and was stopped" };
 const CROWDED = { error: "stopped while another picture took too much memory" };
 
-type Waiting = { n: number; since: number; done: (answer: Answer) => void; timer: number };
-type Running = { waiting: Map<number, Waiting>; answered: boolean; idle: number };
+type Waiting = { n: number; since: number; drawing: boolean; done: (answer: Answer) => void; timer: number };
+type Running = { waiting: Map<number, Waiting>; drawn: boolean; idle: number };
 
 let frame: HTMLIFrameElement | null = null;
 let ready: Promise<void> | null = null;
@@ -32,17 +33,18 @@ function hear(event: MessageEvent): void {
   const one = typeof id === "string" ? running.get(id) : undefined;
   if (!one || typeof answer !== "object" || answer === null) return;
   const given = answer as Record<string, unknown>;
-  if (typeof given.n === "number") return finish(one, given.n, given);
-  for (const n of [...one.waiting.keys()]) finish(one, n, { error: given.error ?? "the block did not run" });
+  const failed = "error" in given ? { error: typeof given.error === "string" ? given.error.slice(0, ERROR_AT_MOST) : UNSAID } : null;
+  if (typeof given.n === "number") return finish(one, given.n, failed ?? given);
+  for (const n of [...one.waiting.keys()]) finish(one, n, failed ?? { error: UNSAID });
 }
 
 function finish(one: Running, n: number, answer: Answer): void {
   const found = one.waiting.get(n);
   if (!found) return;
   one.waiting.delete(n);
-  one.answered = true;
+  if (found.drawing && !("error" in answer)) one.drawn = true;
   window.clearTimeout(found.timer);
-  found.done("error" in answer ? { error: String(answer.error).slice(0, ERROR_AT_MOST) } : answer);
+  found.done(answer);
 }
 
 function open(): Promise<void> {
@@ -149,7 +151,7 @@ async function askOnce(key: string, source: string, what: Ask): Promise<Answer> 
       least = Infinity;
       looked = -Infinity;
     }
-    one = { waiting: new Map(), answered: false, idle: 0 };
+    one = { waiting: new Map(), drawn: false, idle: 0 };
     running.set(key, one);
     say({ id: key, source: `${kit}\n${wholeTex(source)}` });
   }
@@ -164,8 +166,8 @@ async function askOnce(key: string, source: string, what: Ask): Promise<Answer> 
       }
       done(answer);
     };
-    const timer = window.setTimeout(() => stop(key, { error: "it ran for too long and was stopped" }), held.answered ? EACH_MS : FIRST_MS);
-    held.waiting.set(n, { n, since: performance.now(), done: settled, timer });
+    const timer = window.setTimeout(() => stop(key, { error: "it ran for too long and was stopped" }), held.drawn ? EACH_MS : FIRST_MS);
+    held.waiting.set(n, { n, since: performance.now(), drawing: !what.about, done: settled, timer });
     say({ id: key, ask: { ...what, n } });
     void look();
   });

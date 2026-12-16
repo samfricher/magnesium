@@ -24,7 +24,7 @@ pub(crate) enum RecordAction {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordRequest {
     #[schemars(
-        description = "search finds the learner's messages, your replies and the notes on missed parts that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
+        description = "search finds the learner's messages, your replies and the notes on marks that hold every one of the words; read returns a run of messages and replies as written, from an event id or the latest; query runs one read-only SQL SELECT over the record."
     )]
     pub(crate) action: RecordAction,
     #[serde(default)]

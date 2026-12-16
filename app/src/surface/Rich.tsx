@@ -255,6 +255,7 @@ type Props = {
   stopped?: boolean;
   task?: string;
   caret?: boolean;
+  place?: string;
 };
 
 function withCaret(html: string): string {
@@ -268,10 +269,16 @@ function withCaret(html: string): string {
   return holder.innerHTML;
 }
 
-type Spot = { holder: HTMLElement; source: string };
+type Spot = { holder: HTMLElement; source: string; nth: number };
 
 function visualSpots(root: HTMLElement): Spot[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(`.visual[data-source]${OWN}`), (holder) => ({ holder, source: holder.dataset.source ?? "" }));
+  const seen = new Map<string, number>();
+  return Array.from(root.querySelectorAll<HTMLElement>(`.visual[data-source]${OWN}`), (holder) => {
+    const source = holder.dataset.source ?? "";
+    const nth = seen.get(source) ?? 0;
+    seen.set(source, nth + 1);
+    return { holder, source, nth };
+  });
 }
 
 function sayPartial(root: HTMLElement, cut: boolean) {
@@ -282,7 +289,7 @@ function sayPartial(root: HTMLElement, cut: boolean) {
   });
 }
 
-export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false }: Props) {
+export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, opensNow, onSource, stopped = false, task, caret = false, place = "" }: Props) {
   const held = useMemo(() => (final && !stopped ? { text, wait: false } : holdBack(text)), [text, final, stopped]);
   const whole = useMemo(() => renderMarkdown(held.text, final && !stopped), [held.text, final, stopped]);
   const html = useMemo(() => {
@@ -312,7 +319,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
     const root = ref.current;
     if (!root) return;
     const next = html.includes('<div class="visual" data-') ? visualSpots(root) : [];
-    setSpots((was) => (was.length === next.length && was.every((spot, n) => spot.holder === next[n].holder) ? was : next));
+    setSpots((was) => (was.length === next.length && was.every((spot, n) => spot.holder === next[n].holder && spot.nth === next[n].nth) ? was : next));
     if (html.includes("data-partial=")) sayPartial(root, final);
   }, [html, final]);
 
@@ -385,7 +392,7 @@ export const Rich = memo(function Rich({ text, final, onNote, linksOpen = true, 
       {spots.map((spot, n) =>
         createPortal(
           <Suspense fallback={null}>
-            <Visual source={spot.source} onBeside={onBeside} />
+            <Visual source={spot.source} place={`${place}#${spot.nth}`} onBeside={onBeside} />
           </Suspense>,
           spot.holder,
           `${n}`,

@@ -159,7 +159,7 @@ pub(crate) struct TurnRequest {
     pub(crate) plan: Option<PlanBrief>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
-        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or, in an answer, a step on another item done right or slipped. Nothing for a bare ok."
+        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or a step on another item done right or slipped. Nothing for a bare ok."
     )]
     pub(crate) noticed: Vec<Noticed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -201,6 +201,20 @@ pub(crate) struct Noticed {
     pub(crate) saw: Saw,
     #[schemars(description = "One line, in their words where you can.")]
     pub(crate) words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Ref of the answer the step was done in (any word if one answer); omit for talk."
+    )]
+    pub(crate) in_answer: Option<String>,
+}
+
+impl Noticed {
+    pub(crate) fn named_answer(&self) -> Option<&str> {
+        self.in_answer
+            .as_deref()
+            .map(str::trim)
+            .filter(|named| !named.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -825,6 +839,16 @@ pub(super) struct OpenTask {
 
 pub(super) const PART_MARKS: [char; 7] = ['.', ' ', ':', '/', '-', '_', '#'];
 
+pub(crate) fn tasks_of(thread: &str, earlier: &str) -> String {
+    if crate::mcp::catalog::window_surface() {
+        format!("k.thread = {thread}")
+    } else {
+        format!(
+            "(k.thread = {thread} OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = {thread}{earlier}))"
+        )
+    }
+}
+
 impl OpenTask {
     pub(super) fn of(task_no: i64, turn_no: i64, reference: &str, posed: Posed) -> Self {
         Self {
@@ -891,10 +915,13 @@ fn posed_from(text: &str) -> Posed {
 
 fn open_task(tx: &Connection, thread: &str, turn_no: i64) -> Result<Option<OpenTask>, String> {
     tx.query_row(
-        "SELECT task_no, turn_no, ref, posed FROM tasks k
-          WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
-            AND (k.thread = ?2 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?2 AND m.turn_no < ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT task_no, turn_no, ref, posed FROM tasks k
+              WHERE k.turn_no < ?1 AND (k.closed_turn IS NULL OR k.closed_turn = ?1)
+                AND {}
+              ORDER BY k.task_no DESC LIMIT 1",
+            tasks_of("?2", " AND m.turn_no < ?1")
+        ),
         params![turn_no, thread],
         |r| {
             Ok(OpenTask {
@@ -1380,6 +1407,7 @@ pub(crate) struct Committed {
     pub(crate) corrected: Vec<Corrected>,
     pub(crate) disputed: Vec<Disputed>,
     pub(crate) turn_no: i64,
+    pub(crate) task: Option<i64>,
     pub(crate) turn_id: TurnId,
     pub(crate) first: bool,
     pub(crate) amended: bool,
@@ -1530,6 +1558,7 @@ pub(crate) fn write(
     };
     let mut warnings = Vec::new();
     let mut answered = Vec::new();
+    let mut stored_as = Vec::new();
     let open = open_task(&tx, thread, turn_no)?;
     let mut answered_open = false;
     let single = request.answers.len() == 1;
@@ -1589,6 +1618,7 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
         let answer_no = tx.last_insert_rowid();
+        stored_as.push((question_of(answer).map(str::to_owned), answer_no));
         let mut marks = Vec::new();
         for item in &answer.items {
             let posing = Posing {
@@ -1625,10 +1655,16 @@ pub(crate) fn write(
                 ],
             )
             .map_err(fail)?;
+            let agrees = |saw: Saw| (saw == Saw::Used) == (item.mark == Mark::Right);
             let seen = request
                 .noticed
                 .iter()
-                .find(|noticed| noticed.item.trim() == item.item.trim())
+                .filter(|noticed| {
+                    noticed
+                        .named_answer()
+                        .is_none_or(|named| single || question_of(answer) == Some(named))
+                })
+                .find(|noticed| noticed.item.trim() == item.item.trim() && agrees(noticed.saw))
                 .map(|noticed| noticed.words.trim());
             if let Some(note) = item
                 .note
@@ -1656,9 +1692,10 @@ pub(crate) fn write(
     if let Some(task) = open.as_ref().map(|t| t.task_no).filter(|_| answered_open) {
         super::strikes::close_task(&tx, task, turn_no)?;
     }
-    if let Some(reply) = &request.reply {
-        write_reply(&tx, thread, turn_no, reply)?;
-    }
+    let posed_task = match &request.reply {
+        Some(reply) => write_reply(&tx, thread, turn_no, reply)?,
+        None => None,
+    };
     let noticed: Vec<Noticed> = request
         .noticed
         .iter()
@@ -1668,7 +1705,32 @@ pub(crate) fn write(
     if !said.own_ids {
         super::noticed::mark_mapped(&tx, turn_no)?;
     }
-    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed)?;
+    for one in &noticed {
+        let Some(named) = one.named_answer() else {
+            continue;
+        };
+        if stored_as.len() == 1
+            || stored_as
+                .iter()
+                .any(|(question, _)| question.as_deref() == Some(named))
+        {
+            continue;
+        }
+        let refs: Vec<&str> = stored_as.iter().filter_map(|(q, _)| q.as_deref()).collect();
+        warnings.push(if stored_as.is_empty() {
+            format!(
+                "noticed on {} named in_answer {named}, but this call has no answers; it is kept as said beside an answer",
+                one.item
+            )
+        } else {
+            format!(
+                "noticed on {} named in_answer {named}, none of this call's answers ({}); it is kept as said beside them",
+                one.item,
+                refs.join(", ")
+            )
+        });
+    }
+    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed, &stored_as)?;
     let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,
@@ -1742,6 +1804,20 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    let mut asking: Vec<i64> = {
+        let mut statement = tx
+            .prepare("SELECT task_no FROM tasks WHERE turn_no = ?1")
+            .map_err(fail)?;
+        statement
+            .query_map([turn_no], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?
+    };
+    asking.extend(posed_task.filter(|task| !asking.contains(task)));
+    for task in asking {
+        super::check::link(&tx, task, turn_no, now_ms)?;
+    }
     let mut touched: BTreeSet<String> = answered
         .iter()
         .flat_map(|answer| answer.marks.iter().map(|(item, _, _, _)| item.clone()))
@@ -1763,6 +1839,7 @@ pub(crate) fn write(
         corrected,
         disputed,
         turn_no,
+        task: posed_task,
         turn_id,
         first,
         amended,
@@ -1817,7 +1894,7 @@ fn write_reply(
     thread: &str,
     turn_no: i64,
     reply: &ReplyRecord,
-) -> Result<(), String> {
+) -> Result<Option<i64>, String> {
     for explained in reply
         .explained
         .iter()
@@ -1863,7 +1940,7 @@ fn write_reply(
                 )
                 .map_err(fail)?;
             }
-            return Ok(());
+            return Ok(Some(task_no));
         }
         super::strikes::close_thread(tx, thread, turn_no)?;
         tx.execute(
@@ -1879,8 +1956,9 @@ fn write_reply(
             )
             .map_err(fail)?;
         }
+        return Ok(Some(task_no));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn plan_only(request: &TurnRequest) -> bool {
@@ -2608,7 +2686,7 @@ fn commit_turn(
     } else {
         None
     };
-    let prepared = super::check::prepare(&conn, &thread, &request, now_ms)?;
+    let prepared = super::check::prepare(&conn, &thread, &request)?;
     let turn_id = TurnId::new()?;
     let captured = match &unsent {
         Some(unsent) => Captured {

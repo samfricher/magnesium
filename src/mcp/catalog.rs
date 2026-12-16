@@ -44,11 +44,11 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::course_map::CourseMapRequest>(),
         ),
         "turn" => (
-            "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Turn 1 returns lesson guidance. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
+            "Record each learner turn before replying: message, answers, reply, noticed, standing, leave, dispute, correct, opening, end_sitting, just_checks, or plan. Call again before replying to amend the same message. Example: {\"message\":\"answer\",\"answers\":[{\"items\":[{\"item\":\"lec04.s2\",\"mark\":\"wrong\",\"error\":\"gap\",\"note\":\"used sample sd without sqrt(n)\"}],\"help\":\"none\",\"confidence\":\"sure\",\"source\":\"closed\"}],\"reply\":{\"explained\":[{\"item\":\"lec04.s2\",\"form\":\"four heights, spread of their means\"}],\"task\":{\"ref\":\"d2\",\"items\":[\"lec04.s2\"],\"posed\":\"new_setting\"}}}.".to_owned(),
             generated_schema::<crate::record::TurnRequest>(),
         ),
         "record" => (
-            "Look up prior turns and verbatim history: search (all words must match), read (messages from event id or latest), or query (read-only SQL SELECT over the tables this tool's sql field names).".to_owned(),
+            "Look up prior turns and verbatim history: search, read, or query.".to_owned(),
             generated_schema::<crate::record::RecordRequest>(),
         ),
         "compute" => (

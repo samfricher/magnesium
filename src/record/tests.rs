@@ -2009,7 +2009,7 @@ fn a_record_from_before_error_kinds_is_brought_up_to_date_and_keeps_every_row() 
             r.get(0)
         })
         .unwrap();
-    assert_eq!(version, "9");
+    assert_eq!(version, "10");
     let (mark, error): (String, Option<String>) = conn
         .query_row("SELECT mark, error FROM marks WHERE item = 'x'", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -2544,7 +2544,7 @@ fn a_record_made_before_a_source_could_be_corrected_is_brought_up_to_date_and_ca
         .unwrap();
     assert_eq!(
         (version.as_str(), corrections, opinion.as_str()),
-        ("9", 1, "the sign")
+        ("10", 1, "the sign")
     );
     for item in ["latched", "fixed"] {
         assert_eq!(
@@ -3376,7 +3376,7 @@ fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_on
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), empty), ("9", 0));
+    assert_eq!((version.as_str(), empty), ("10", 0));
     conn.execute_batch(
         "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES (1, 1, 2000);
          INSERT INTO observations(turn_no, item, kind, text, at_ms) VALUES (1, 'bias', 'gap', 'mixes it up with variance', 2000);",
@@ -3390,4 +3390,96 @@ fn a_record_made_before_the_open_record_keeps_every_mark_and_gains_its_tables_on
     ] {
         assert!(conn.execute(refused, []).is_err(), "{refused}");
     }
+}
+
+#[test]
+fn a_record_made_before_tasks_named_their_checks_links_each_open_task_to_the_one_it_asks() {
+    let old = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
+    let at = noon();
+    old.execute_batch(&format!(
+        "INSERT INTO turns(turn_no, turn_id, thread, at_ms, day, message, record_json) VALUES
+           (1, 't1', 'claude:one', {at}, '2026-12-01', 'talk', '{{}}'),
+           (2, 't2', 'claude:two', {}, '2026-12-01', 'talk', '{{}}');
+         INSERT INTO openings(opening_no, turn_no, ref, items_json, text, key, at_ms) VALUES
+           (1, 1, 'Q1', '[\"halving\"]', 'Solve 2x = 6.', 'x = 3', {at}),
+           (2, 2, 'Q1', '[\"halving\"]', 'Solve 2x = 10.', 'x = 5', {});
+         INSERT INTO tasks(task_no, turn_no, thread, ref, posed) VALUES
+           (1, 1, 'claude:one', 'Q1', 'as_source'),
+           (2, 2, 'claude:two', 'Q1', 'as_source');
+         INSERT INTO task_items(task_no, item) VALUES (1, 'halving'), (2, 'halving');",
+        at + MINUTE,
+        at + MINUTE
+    ))
+    .unwrap();
+    let conn = store::brought_up_to_date(old).unwrap();
+    let conn = store::brought_up_to_date(conn).unwrap();
+    let links: Vec<(i64, i64)> = conn
+        .prepare("SELECT task_no, opening_no FROM task_openings ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(links, [(1, 1), (2, 2)]);
+    let version: String = conn
+        .query_row("SELECT value FROM meta WHERE key = 'version'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(version, "10");
+    for refused in [
+        "DELETE FROM task_openings",
+        "UPDATE task_openings SET opening_no = 2",
+    ] {
+        assert!(conn.execute(refused, []).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
+    let root = std::env::temp_dir().join(crate::ids::new_id("later-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
+        .unwrap()
+        .unwrap();
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute_batch(&format!(
+            "UPDATE meta SET value = '{}' WHERE key = 'version'; DROP VIEW turn_kinds;",
+            store::VERSION + 1
+        ))
+        .unwrap();
+    }
+    let path = store::path(&workspace);
+    let before = std::fs::read(&path).unwrap();
+    let refused = store::open(&workspace).err().unwrap();
+    assert!(
+        refused.contains(&format!(
+            "record version {}; this one reads {} and older",
+            store::VERSION + 1,
+            store::VERSION
+        )),
+        "{refused}"
+    );
+    let unread = store::open_read(&workspace).err().unwrap();
+    assert_eq!(unread, refused);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let raw = Connection::open(&path).unwrap();
+    let still_gone: bool = raw
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'turn_kinds')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(still_gone);
+    let later = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
+    later
+        .execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'version'",
+            [(store::VERSION + 1).to_string()],
+        )
+        .unwrap();
+    assert!(store::brought_up_to_date(later).is_err());
 }

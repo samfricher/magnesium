@@ -172,8 +172,8 @@ fn derived(conn: &Connection, now: i64) -> Vec<(String, String)> {
         .collect();
     say("what was noticed", format!("{unnumbered:?}"));
     say(
-        "what was noticed, as the schedule reads it",
-        format!("{:?}", noticed::seen(conn, &moves, now)),
+        "each item's state, open gaps and steps with it",
+        format!("{:?}", state::states(conn, now)),
     );
     say(
         "what followed each explanation",
@@ -214,7 +214,7 @@ struct Said {
     task: Option<(usize, BTreeSet<usize>, &'static str)>,
     explained: BTreeSet<usize>,
     correct: Option<Fixed>,
-    noticed: Option<(usize, &'static str)>,
+    noticed: Option<(usize, &'static str, bool)>,
     calls: Calls,
     sent_before: Option<i64>,
 }
@@ -315,7 +315,7 @@ fn said() -> impl Strategy<Value = Said> {
                     source,
                 }),
         ),
-        proptest::option::weighted(0.4, (0..ITEMS.len(), prop_oneof![Just("gap"), Just("used")])),
+        proptest::option::weighted(0.4, (0..ITEMS.len(), prop_oneof![Just("gap"), Just("used")], any::<bool>())),
         prop_oneof![5 => Just(Calls::One), 2 => Just(Calls::ReplyLater), 2 => Just(Calls::AnswersLater)],
         proptest::option::weighted(0.3, 1..8_i64),
     )
@@ -420,14 +420,23 @@ impl Run {
             request["correct"] = json!([{"answer": id, "item": item, "mark": fix.mark,
                 "error": fix.error, "source": fix.source}]);
         }
-        if let Some((item, saw)) = said
-            .noticed
-            .filter(|_| !several && (said.answers.is_empty() || keep(0)))
-        {
-            let with_its_answer = matches!(said.calls, Calls::One | Calls::ReplyLater);
-            let words = json!([{"item": ITEMS[item], "saw": saw, "words": "seen in it"}]);
-            if said.answers.is_empty() || with_its_answer {
-                request["noticed"] = words;
+        let mut named = Vec::new();
+        if let Some((item, saw, in_answer)) = said.noticed {
+            if in_answer && !said.answers.is_empty() {
+                for nth in (0..said.answers.len()).filter(|nth| keep(*nth)) {
+                    let reference = if several {
+                        format!("{}.{nth}", REFS[nth % REFS.len()])
+                    } else {
+                        "it".to_owned()
+                    };
+                    named.push(
+                        json!({"item": ITEMS[(item + nth) % ITEMS.len()], "saw": saw,
+                        "words": "seen in it", "in_answer": reference}),
+                    );
+                }
+            } else {
+                request["noticed"] =
+                    json!([{"item": ITEMS[item], "saw": saw, "words": "said beside it"}]);
             }
         }
         let thread = THREADS[said.thread];
@@ -440,6 +449,11 @@ impl Run {
                 .collect();
             Value::Object(taken)
         };
+        if !named.is_empty() && !matches!(said.calls, Calls::AnswersLater) {
+            let mut lines = request["noticed"].as_array().cloned().unwrap_or_default();
+            lines.extend(named.iter().cloned());
+            request["noticed"] = json!(lines);
+        }
         let committed = match said.calls {
             Calls::ReplyLater => {
                 let reply = later(&mut request, &["reply"]);
@@ -449,7 +463,10 @@ impl Run {
                 committed
             }
             Calls::AnswersLater if request["answers"].is_array() => {
-                let answers = later(&mut request, &["answers", "reply"]);
+                let mut answers = later(&mut request, &["answers", "reply"]);
+                if !named.is_empty() {
+                    answers["noticed"] = json!(named);
+                }
                 request["message"] = json!("talk");
                 send_late(&mut self.conn, thread, n, request, own_ids, at, sent).unwrap();
                 add(&mut self.conn, thread, answers, own_ids, at + 1000, sent)
@@ -477,6 +494,67 @@ fn struck_in(history: &[Said]) -> Vec<bool> {
         .iter()
         .flat_map(|said| said.answers.iter().map(|given| given.strike.is_some()))
         .collect()
+}
+
+#[test]
+fn one_of_two_answers_struck_takes_its_own_noticed_line_and_leaves_the_other_answers_line_and_note()
+{
+    let given = |item: usize, struck: bool| Given {
+        item,
+        also: None,
+        mark: "right",
+        help: "none",
+        source: "closed",
+        slip: false,
+        posed: "as_source",
+        sure: None,
+        test: false,
+        strike: struck.then_some(0),
+    };
+    let quiet = Said {
+        thread: 0,
+        wait: 2 * MINUTE,
+        answers: Vec::new(),
+        task: None,
+        explained: BTreeSet::new(),
+        correct: None,
+        noticed: None,
+        calls: Calls::One,
+        sent_before: None,
+    };
+    for saw in ["used", "gap"] {
+        for first_struck in [true, false] {
+            for item in 0..ITEMS.len() {
+                let history = [
+                    Said {
+                        answers: vec![given(0, first_struck), given(3, !first_struck)],
+                        noticed: Some((item, saw, true)),
+                        ..quiet.clone()
+                    },
+                    quiet.clone(),
+                ];
+                let struck = struck_in(&history);
+                let (mut whole, mut never) = (Run::new(), Run::new());
+                let mut at = noon();
+                for (n, said) in history.iter().enumerate() {
+                    at += said.wait;
+                    whole.turn(n, said, false, at, false, &struck);
+                    never.turn(n, said, false, at, true, &struck);
+                }
+                let now = at + 5 * MINUTE;
+                let before = derived(&whole.conn, now);
+                let nth = struck.iter().position(|struck| *struck).unwrap();
+                whole.strike(nth, true, false, now);
+                assert_eq!(
+                    same(&whole.conn, &never.conn, now),
+                    Ok(()),
+                    "{saw}, first struck {first_struck}, item {item}"
+                );
+                whole.strike(nth, false, false, now);
+                assert_eq!(derived(&whole.conn, now), before);
+            }
+        }
+    }
 }
 
 proptest! {
@@ -719,8 +797,8 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
         "noticed": [{"item": "c", "saw": "gap", "words": "said on its own"}]});
     send(&mut conn, lesson, 1, explained, false, noon()).unwrap();
     let carried = json!({"message": "answer", "answers": [answer("a", "right")],
-        "noticed": [{"item": "b", "saw": "used", "words": "used it as a step"},
-                    {"item": "d", "saw": "gap", "words": "divided by n"}]});
+        "noticed": [{"item": "b", "saw": "used", "words": "used it as a step", "in_answer": "it"},
+                    {"item": "d", "saw": "gap", "words": "divided by n", "in_answer": "it"}]});
     let question = send(&mut conn, lesson, 2, carried, false, noon() + DAY).unwrap();
     let later = noon() + DAY + MINUTE;
     let view = |conn: &Connection| {
@@ -729,8 +807,10 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
         let forms = noticed::forms(conn, &moves, &rows, later);
         (
             rows.keys().cloned().collect::<Vec<_>>(),
-            noticed::seen(conn, &moves, later)
-                .into_keys()
+            state::states(conn, later)
+                .into_iter()
+                .filter(|(_, state)| state.shown_gap.is_some())
+                .map(|(item, _)| item)
                 .collect::<Vec<_>>(),
             format!("{:?}", forms["b"][0].after),
             text_of(
@@ -741,7 +821,7 @@ fn what_was_noticed_in_a_struck_answer_goes_with_it_and_comes_back_with_it() {
     };
     let before = view(&conn);
     assert_eq!(before.0, ["b", "c", "d"]);
-    assert_eq!(before.1, ["b", "c", "d"]);
+    assert_eq!(before.1, ["c", "d"]);
     assert_eq!(before.2, "Right");
     assert_eq!(
         before.3,

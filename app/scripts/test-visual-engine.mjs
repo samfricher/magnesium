@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import vm from "node:vm";
 
 const inline = (code) => ({ url: `data:text/javascript,${encodeURIComponent(code)}`, shortCircuit: true });
 registerHooks({
@@ -41,7 +43,7 @@ const frame = {
     if (!ask || !worker) return;
     worker.asked = clock;
     const given = answerOf(worker.source, ask);
-    if (given) setTimeout(() => workers.get(id) === worker && tell({ id, answer: { n: ask.n, ...given } }), 5);
+    if (given) setTimeout(() => workers.get(id) === worker && tell({ id, answer: { n: ask.n, ...given } }), worker.source.startsWith("slow") && !ask.about ? 3000 : 5);
   },
 };
 const tell = (data) => hearers.forEach((hear) => hear({ source: frame, data }));
@@ -87,6 +89,17 @@ await pass(6000);
 assert.deepEqual([third.answer.pieces, workers.get("a")?.made], [["a draws"], before], "a worker started again was stopped by the timer of the one before it");
 await pass(12_000);
 assert.deepEqual([alive(), workers.size], [0, 0], "an idle worker is not put away");
+
+const asksFirst = asked("s", "slow to draw", { about: true });
+await pass(100);
+assert.deepEqual(asksFirst.answer.about, { title: "slow to draw" });
+const drawsFirst = asked("s", "slow to draw");
+await pass(3100);
+assert.deepEqual(drawsFirst.answer?.pieces, ["slow to draw"], `a first drawing of 3 s, after the question about the picture, was stopped: ${JSON.stringify(drawsFirst.answer)}`);
+const drawsNext = asked("s", "slow to draw");
+await pass(2100);
+assert.match(drawsNext.answer?.error ?? "", /too long/, "a later drawing of 3 s was given the first drawing's time");
+await pass(13_000);
 
 const slow = asked("a", "hang");
 await pass(4900);
@@ -144,5 +157,34 @@ await pass(10);
 tell({ id: "e", answer: { error: "x".repeat(1e6) } });
 await settle();
 assert.equal(long.answer.error.length, 300);
+const listed = asked("e", "hang");
+await pass(10);
+tell({ id: "e", answer: { error: Array.from({ length: 1e5 }, () => "x") } });
+await settle();
+assert.equal(listed.answer.error, "the block did not run", "an error that is not words was turned into words by the window");
+
+const upward = [];
+const framed = [];
+let frameHears = null;
+const up = { postMessage: (data) => upward.push(data) };
+vm.runInNewContext(readFileSync(new URL("../src-tauri/visual/frame.js", import.meta.url), "utf8"), {
+  window: { parent: up, addEventListener: (_name, hear) => (frameHears = hear) },
+  Worker: class {
+    constructor() {
+      framed.push(this);
+    }
+    postMessage() {}
+    terminate() {}
+  },
+  Blob: class {},
+  URL: { createObjectURL: () => "blob:", revokeObjectURL() {} },
+  setTimeout: () => 0,
+});
+frameHears({ source: up, data: { id: "f", source: "visual({})" } });
+const huge = "y".repeat(33e6);
+framed[0].onmessage({ data: { n: 1, error: huge } });
+framed[0].onerror({ message: huge, preventDefault() {} });
+const failures = upward.filter((each) => each.answer);
+assert.deepEqual(failures.map((each) => [each.id, each.answer.n, each.answer.error.length]), [["f", 1, 300], ["f", undefined, 300]], "the frame passed a failure on at full length");
 
 console.log("visual engine: what is started is stopped once, in time and within its memory");

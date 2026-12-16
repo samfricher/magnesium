@@ -12,6 +12,12 @@ const STRUCK: &str = "coalesce((SELECT s.struck FROM observation_strikes s
 const ANSWER_STRUCK: &str = "coalesce((SELECT s.struck FROM answer_strikes s
    WHERE s.answer_no = a.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0)";
 
+pub(crate) const MARKED_BESIDE: &str =
+    "EXISTS(SELECT 1 FROM answer_items i JOIN answers b ON b.answer_no = i.answer_no
+   WHERE b.turn_no = o.turn_no AND i.item = o.item
+     AND coalesce((SELECT s.struck FROM answer_strikes s
+                    WHERE s.answer_no = b.answer_no ORDER BY s.strike_no DESC LIMIT 1), 0) = 0)";
+
 const SOURCE: &str = "(SELECT m.source FROM marks m WHERE m.answer_no = a.answer_no LIMIT 1)";
 
 fn marked_instead(conn: &Connection, moves: &Moves) -> Result<BTreeSet<(i64, String)>, String> {
@@ -96,7 +102,7 @@ pub(crate) fn rows(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<St
                 coalesce(a.at_ms < t.at_ms, 0)
            FROM observations o JOIN turns t ON t.turn_no = o.turn_no
            LEFT JOIN answers a ON a.answer_no = o.answer_no AND {ANSWER_STRUCK} = 0
-          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL)
+          WHERE o.at_ms <= ?1 AND (o.answer_no IS NULL OR a.answer_no IS NOT NULL) AND NOT {MARKED_BESIDE}
           ORDER BY o.turn_no, o.observation_no"
     )) else {
         return out;
@@ -151,71 +157,32 @@ pub(crate) fn open_own_messages(conn: &Connection, rows: &mut BTreeMap<String, V
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Seen {
-    pub(crate) gap: Option<(i64, NaiveDate)>,
-    pub(crate) used: Option<i64>,
-    pub(crate) step: Option<(i64, NaiveDate)>,
-}
-
-pub(crate) fn seen_in(rows: &[Row]) -> Seen {
-    let mut seen = Seen::default();
-    for row in rows.iter().filter(|row| !row.struck) {
-        match row.saw {
-            Saw::Gap => seen.gap = seen.gap.max(Some((row.at, row.day))),
-            Saw::Used if row.own_work() => {
-                seen.used = seen.used.max(Some(row.at));
-                if row.recalled() {
-                    seen.step = seen.step.max(Some((row.at, row.day)));
-                }
-            }
-            Saw::Used => {}
-        }
-    }
-    seen
-}
-
-pub(crate) fn seen(conn: &Connection, moves: &Moves, now_ms: i64) -> BTreeMap<String, Seen> {
-    rows(conn, moves, now_ms)
-        .into_iter()
-        .map(|(item, rows)| (item, seen_in(&rows)))
-        .filter(|(_, seen)| *seen != Seen::default())
-        .collect()
-}
-
-impl Seen {
-    pub(crate) fn open_gap(&self, state: &ItemState) -> Option<(i64, NaiveDate)> {
-        let (at, day) = self.gap?;
-        let later = |other: Option<i64>| other.is_some_and(|other| other > at);
-        let right_on_a_later_day = state.last.as_ref().is_some_and(|last| {
-            last.day > day && last.mark == "right" && last.help == "none" && !last.looked
-        });
-        let closed = later(state.last_gap_at)
-            || later(state.last_pass_at)
-            || right_on_a_later_day
-            || self.step.is_some_and(|(_, step)| step > day);
-        (!closed).then_some((at, day))
-    }
-
-    pub(crate) fn missed_since(&self, state: Option<&ItemState>) -> bool {
-        let missed = state
-            .filter(|state| state.passes.is_empty())
-            .and_then(|state| state.last_gap_at);
-        missed.is_some_and(|at| self.step.is_none_or(|(step, _)| step <= at))
-    }
-
-    pub(crate) fn gap_since(&self, state: Option<&ItemState>) -> bool {
-        let right = state.and_then(|state| {
-            state
-                .last
-                .as_ref()
-                .filter(|last| last.mark == "right" && last.help == "none" && !last.looked)
-                .map(|last| last.at)
-                .max(state.last_pass_at)
-        });
-        self.gap
-            .is_some_and(|(at, _)| self.used.max(right).is_none_or(|since| since <= at))
-    }
+pub(crate) fn gaps(rows: &[Row], events: &[Event], state: &mut ItemState) {
+    let kept = || rows.iter().filter(|row| !row.struck);
+    let steps: Vec<(i64, NaiveDate)> = kept()
+        .filter(|row| row.saw == Saw::Used && row.recalled())
+        .map(|row| (row.at, row.day))
+        .collect();
+    let right = |event: &Event| event.mark == "right" && event.help == "none" && !event.looked;
+    let gap = kept()
+        .filter(|row| row.saw == Saw::Gap)
+        .map(|row| (row.at, row.day))
+        .max();
+    state.shown_gap = gap.filter(|(at, day)| {
+        !events.iter().any(|event| {
+            event.at > *at && (event.kind != Kind::Neutral || (event.day > *day && right(event)))
+        }) && !steps.iter().any(|(_, step)| step > day)
+    });
+    state.gap_since = gap.is_some_and(|(at, _)| {
+        !kept().any(|row| row.saw == Saw::Used && row.own_work() && row.at > at)
+            && !events
+                .iter()
+                .any(|event| event.at > at && (event.kind == Kind::Pass || right(event)))
+    });
+    state.missed_since = state.passes.is_empty()
+        && state
+            .last_gap_at
+            .is_some_and(|at| !steps.iter().any(|(step, _)| *step > at));
 }
 
 const MAPPED_FROM: &str = "mapped_from_turn";
@@ -315,17 +282,18 @@ pub(crate) fn write(
     turn_no: i64,
     at_ms: i64,
     found: &[super::turn::Noticed],
+    answers: &[(Option<String>, i64)],
 ) -> Result<BTreeSet<String>, String> {
-    let answer: Option<i64> = tx
-        .query_row(
-            "SELECT answer_no FROM answers WHERE turn_no = ?1
-              ORDER BY (help = 'none' AND coalesce(guess, 0) = 0 AND posed IS NOT 'step_supplied') DESC,
-                       (source IS 'closed') DESC, answer_no LIMIT 1",
-            [turn_no],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(fail)?;
+    let answer_of = |one: &super::turn::Noticed| {
+        let named = one.named_answer()?;
+        match answers {
+            [(_, only)] => Some(*only),
+            several => several
+                .iter()
+                .find(|(question, _)| question.as_deref() == Some(named))
+                .map(|(_, answer)| *answer),
+        }
+    };
     let mut written = BTreeSet::new();
     for wanted in ["gap", "used"] {
         for one in found {
@@ -334,22 +302,11 @@ pub(crate) fn write(
                 continue;
             }
             let item = one.item.trim();
-            let marked: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM answer_items i JOIN answers a ON a.answer_no = i.answer_no
-                                    WHERE a.turn_no = ?1 AND i.item = ?2)",
-                    params![turn_no, item],
-                    |r| r.get(0),
-                )
-                .map_err(fail)?;
-            if marked {
-                continue;
-            }
             let added = tx
                 .execute(
                     "INSERT OR IGNORE INTO observations(turn_no, answer_no, item, kind, text, at_ms)
                      VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![turn_no, answer, item, kind, one.words.trim(), at_ms],
+                    params![turn_no, answer_of(one), item, kind, one.words.trim(), at_ms],
                 )
                 .map_err(fail)?;
             if added > 0 {

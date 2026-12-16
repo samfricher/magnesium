@@ -311,9 +311,7 @@ struct Asked {
     task_no: Option<i64>,
     task_ref: Option<String>,
     question: Option<String>,
-    items: Vec<String>,
     alone: bool,
-    since: i64,
 }
 
 impl Asked {
@@ -334,50 +332,122 @@ impl Asked {
     }
 }
 
-fn written_since(conn: &Connection, task_no: Option<i64>, now_ms: i64) -> i64 {
-    let set_ms = task_no.and_then(|task_no| {
-        conn.query_row(
-            "SELECT t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no WHERE k.task_no = ?1",
-            [task_no],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-    });
-    super::facts::sitting_start(conn, set_ms.unwrap_or(now_ms))
+struct Candidate {
+    opening_no: i64,
+    reference: String,
+    turn_no: i64,
+    thread: String,
+    shared: bool,
+    asked: bool,
 }
 
-pub(super) const FOR_A_FORM_POSED_BEFORE: &str = "EXISTS(SELECT 1 FROM tasks k JOIN tasks b
-       ON b.ref = o.ref COLLATE NOCASE AND b.turn_no >= o.turn_no AND b.turn_no < k.turn_no
-    WHERE k.task_no = ?1 AND k.posed = 'new_setting')";
+pub(super) fn link(
+    conn: &Connection,
+    task_no: i64,
+    upto_turn: i64,
+    now_ms: i64,
+) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| super::store::fail(e);
+    let Some((reference, turn_no, thread, posed)) = conn
+        .query_row(
+            "SELECT ref, turn_no, thread, posed FROM tasks WHERE task_no = ?1",
+            [task_no],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(fail)?
+    else {
+        return Ok(());
+    };
+    let since = super::facts::sitting_start(conn, now_ms);
+    let mut statement = conn
+        .prepare(
+            "SELECT o.opening_no, o.ref, o.turn_no, w.thread,
+                    EXISTS(SELECT 1 FROM json_each(o.items_json) i JOIN task_items t ON t.item = i.value
+                            WHERE t.task_no = ?1),
+                    EXISTS(SELECT 1 FROM tasks b WHERE b.task_no < ?1 AND b.turn_no >= o.turn_no
+                              AND (b.ref = o.ref COLLATE NOCASE OR b.ref = ?2 COLLATE NOCASE))
+               FROM openings o JOIN turns w ON w.turn_no = o.turn_no
+              WHERE o.turn_no <= ?3 AND o.at_ms >= ?4
+              ORDER BY o.turn_no = ?5 DESC, w.thread = ?6 DESC, o.opening_no DESC",
+        )
+        .map_err(fail)?;
+    let candidates = statement
+        .query_map(
+            params![task_no, reference, upto_turn, since, turn_no, thread],
+            |r| {
+                Ok(Candidate {
+                    opening_no: r.get(0)?,
+                    reference: r.get(1)?,
+                    turn_no: r.get(2)?,
+                    thread: r.get(3)?,
+                    shared: r.get(4)?,
+                    asked: r.get(5)?,
+                })
+            },
+        )
+        .map_err(fail)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(fail)?;
+    let whole = reference.trim().to_lowercase();
+    let named = |name: &str| {
+        name == whole
+            || name
+                .strip_prefix(&whole)
+                .is_some_and(|rest| rest.starts_with(super::turn::PART_MARKS))
+    };
+    let paper = !candidates
+        .iter()
+        .any(|c| c.turn_no == turn_no && c.reference.trim().to_lowercase() == whole);
+    let mut taken = std::collections::BTreeSet::new();
+    for candidate in candidates {
+        let name = candidate.reference.trim().to_lowercase();
+        let asks = if paper && candidate.turn_no == turn_no {
+            true
+        } else {
+            named(&name)
+                && candidate.shared
+                && (!candidate.asked || (posed != "new_setting" && candidate.thread == thread))
+        };
+        if asks && taken.insert(name) {
+            conn.execute(
+                "INSERT OR IGNORE INTO task_openings(task_no, opening_no) VALUES(?1, ?2)",
+                params![task_no, candidate.opening_no],
+            )
+            .map_err(fail)?;
+        }
+    }
+    Ok(())
+}
 
-fn opening_of(conn: &Connection, asked: &Asked) -> Option<i64> {
-    let reference = asked.opening_ref()?;
-    conn.query_row(
-        &format!(
-            "SELECT o.opening_no FROM openings o WHERE o.ref = ?2 COLLATE NOCASE AND o.at_ms >= ?3
-                AND EXISTS(SELECT 1 FROM json_each(o.items_json) i
-                            WHERE i.value IN (SELECT value FROM json_each(?4))
-                               OR i.value IN (SELECT item FROM task_items WHERE task_no = ?1))
-                AND NOT {FOR_A_FORM_POSED_BEFORE}
-              ORDER BY o.opening_no DESC LIMIT 1"
-        ),
-        params![
-            asked.task_no,
-            reference,
-            asked.since,
-            json!(asked.items).to_string()
-        ],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
+pub(super) fn link_open_tasks(conn: &Connection) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| super::store::fail(e);
+    let open = conn
+        .prepare(
+            "SELECT k.task_no, k.turn_no, t.at_ms FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
+              WHERE k.closed_turn IS NULL ORDER BY k.task_no",
+        )
+        .map_err(fail)?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
+        .map_err(fail)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(fail)?;
+    for (task_no, turn_no, at_ms) in open {
+        link(conn, task_no, turn_no, at_ms)?;
+    }
+    Ok(())
 }
 
 fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
-    if let Some(task_no) = asked.own_task()
+    let task_no = asked.task_no?;
+    if asked.own_task().is_some()
         && let Some(found) = conn
             .query_row(
                 "SELECT check_no, kind, source FROM checks WHERE task_no = ?1",
@@ -390,10 +460,13 @@ fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
     {
         return Some(found);
     }
-    let opening_no = opening_of(conn, asked)?;
     conn.query_row(
-        "SELECT check_no, kind, source FROM checks WHERE opening_no = ?1",
-        [opening_no],
+        "SELECT c.check_no, c.kind, c.source FROM task_openings l
+           JOIN openings o ON o.opening_no = l.opening_no
+           JOIN checks c ON c.opening_no = o.opening_no
+          WHERE l.task_no = ?1 AND lower(trim(o.ref)) = lower(?2)
+          ORDER BY o.opening_no DESC LIMIT 1",
+        params![task_no, asked.opening_ref()?],
         stored,
     )
     .optional()
@@ -403,9 +476,11 @@ fn check_for(conn: &Connection, asked: &Asked) -> Option<Stored> {
 
 fn open_task(conn: &Connection, thread: &str) -> Option<(i64, String)> {
     conn.query_row(
-        "SELECT k.task_no, k.ref FROM tasks k WHERE k.closed_turn IS NULL
-            AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
-          ORDER BY k.task_no DESC LIMIT 1",
+        &format!(
+            "SELECT k.task_no, k.ref FROM tasks k WHERE k.closed_turn IS NULL AND {}
+              ORDER BY k.task_no DESC LIMIT 1",
+            super::turn::tasks_of("?1", "")
+        ),
         [thread],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
@@ -430,7 +505,6 @@ pub(crate) fn prepare(
     conn: &Connection,
     thread: &str,
     request: &TurnRequest,
-    now_ms: i64,
 ) -> Result<Prepared, String> {
     let task = request.reply.as_ref().and_then(|r| r.task.as_ref());
     let task_check = task.and_then(|t| chosen(t.check_expr.as_deref(), t.check_script.as_deref()));
@@ -446,7 +520,6 @@ pub(crate) fn prepare(
     };
     let alone = request.answers.len() == 1;
     let open = open_task(conn, thread);
-    let since = written_since(conn, open.as_ref().map(|(task_no, _)| *task_no), now_ms);
     let guesses: Vec<Option<Stored>> = request
         .answers
         .iter()
@@ -464,13 +537,7 @@ pub(crate) fn prepare(
                                 .filter(|_| alone)
                                 .map(|(_, reference)| reference.clone())
                         }),
-                    items: answer
-                        .items
-                        .iter()
-                        .map(|item| item.item.trim().to_owned())
-                        .collect(),
                     alone,
-                    since,
                 },
             )
         })
@@ -603,13 +670,7 @@ fn judge_answers(
                 task_no,
                 task_ref,
                 question: answered.question.clone(),
-                items: answered
-                    .marks
-                    .iter()
-                    .map(|(item, ..)| item.clone())
-                    .collect(),
                 alone,
-                since: written_since(conn, task_no, now_ms),
             },
         ) else {
             continue;
@@ -650,26 +711,17 @@ fn keep_posed(
     prepared: &Prepared,
     now_ms: i64,
 ) {
-    if let Some(task) = request.reply.as_ref().and_then(|r| r.task.as_ref()) {
-        let task_no: Option<i64> = conn
-            .query_row(
-                "SELECT task_no FROM tasks WHERE closed_turn IS NULL AND ref = ?1 AND thread = ?2 ORDER BY task_no DESC LIMIT 1",
-                params![task.reference.trim(), committed.thread],
-                |r| r.get(0),
-            )
-            .optional()
-            .ok()
-            .flatten();
-        if let Some(task_no) = task_no {
-            if let Some(text) = given(task.text.as_deref()) {
-                let _ = conn.execute(
-                    "INSERT OR IGNORE INTO task_words(task_no, text, at_ms) VALUES(?1, ?2, ?3)",
-                    params![task_no, text, now_ms],
-                );
-            }
-            if let Some(kept) = &prepared.task {
-                keep_check(conn, "task_no", task_no, kept, now_ms);
-            }
+    if let Some(task) = request.reply.as_ref().and_then(|r| r.task.as_ref())
+        && let Some(task_no) = committed.task
+    {
+        if let Some(text) = given(task.text.as_deref()) {
+            let _ = conn.execute(
+                "INSERT OR IGNORE INTO task_words(task_no, text, at_ms) VALUES(?1, ?2, ?3)",
+                params![task_no, text, now_ms],
+            );
+        }
+        if let Some(kept) = &prepared.task {
+            keep_check(conn, "task_no", task_no, kept, now_ms);
         }
     }
     for (opening, kept) in request.opening.iter().zip(&prepared.openings) {

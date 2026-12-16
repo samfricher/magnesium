@@ -606,5 +606,5 @@ fn a_record_from_version_five_gains_the_moves_table() {
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!((version.as_str(), triggers), ("9", 2));
+    assert_eq!((version.as_str(), triggers), ("10", 2));
 }

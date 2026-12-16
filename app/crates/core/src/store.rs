@@ -1031,6 +1031,32 @@ mod tests {
     }
 
     #[test]
+    fn a_press_of_stuck_is_kept_with_its_turn_and_tells_the_tutor_nothing_more() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::at(home.path().to_path_buf());
+        let pressed: Signals = serde_json::from_value(serde_json::json!({"help": true})).unwrap();
+        assert_eq!(pressed.after("Ayúdame"), "Ayúdame\n\n(Study window)");
+        store.append_turn(
+            folder.path(),
+            &Turn {
+                session: "abc".into(),
+                ms: 1,
+                learner: "Ayúdame".into(),
+                tutor: "Start from the first line.".into(),
+                signals: Some(pressed),
+                ..Turn::default()
+            },
+        );
+        let again = Store::at(home.path().to_path_buf());
+        let turns = again.turns(folder.path(), "abc");
+        assert_eq!(
+            serde_json::to_value(&turns[0].signals).unwrap(),
+            serde_json::json!({"help": true})
+        );
+    }
+
+    #[test]
     fn a_task_noted_before_checks_were_kept_is_read_back_as_no_check() {
         let home = tempfile::tempdir().unwrap();
         let folder = tempfile::tempdir().unwrap();

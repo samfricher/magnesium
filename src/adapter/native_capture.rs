@@ -258,7 +258,7 @@ fn window_block(text: &str) -> Option<WindowBlock<'_>> {
             .filter(|expression| !expression.is_empty())
         {
             said.expression = Some(expression.to_owned());
-        } else if !line.starts_with("Picture: ") {
+        } else if !line.starts_with("Picture: ") && line != "Sent from: the line" {
             return None;
         }
     }

@@ -8,7 +8,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use crate::workspace::Workspace;
 
 pub(crate) const STORE_FILE: &str = "record.sqlite";
-pub(crate) const VERSION: i64 = 9;
+pub(crate) const VERSION: i64 = 10;
 pub(super) const WAIT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
@@ -25,6 +25,9 @@ const SCHEMA_7: &str = include_str!("schema_7.sql");
 
 #[cfg(test)]
 const SCHEMA_8: &str = include_str!("schema_8.sql");
+
+#[cfg(test)]
+const SCHEMA_9: &str = include_str!("schema_9.sql");
 
 const FROM_1_TO_2: &str = r#"
 DROP VIEW IF EXISTS marks;
@@ -92,8 +95,24 @@ UPDATE meta SET value = '8' WHERE key = 'version';
 "#;
 
 const FROM_8_TO_9: &str = r#"
-DROP VIEW IF EXISTS noticed;
 UPDATE meta SET value = '9' WHERE key = 'version';
+"#;
+
+const TASK_OPENINGS: &str = r#"
+CREATE TABLE IF NOT EXISTS task_openings(
+  task_no INTEGER NOT NULL REFERENCES tasks(task_no),
+  opening_no INTEGER NOT NULL REFERENCES openings(opening_no),
+  PRIMARY KEY(task_no, opening_no)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS task_openings_kept BEFORE DELETE ON task_openings
+BEGIN SELECT RAISE(ABORT, 'the record keeps which written task each task asks'); END;
+CREATE TRIGGER IF NOT EXISTS task_openings_written_once BEFORE UPDATE ON task_openings
+BEGIN SELECT RAISE(ABORT, 'which written task a task asks is written once'); END;
+"#;
+
+const FROM_9_TO_10: &str = r#"
+DROP VIEW IF EXISTS noticed;
+UPDATE meta SET value = '10' WHERE key = 'version';
 "#;
 
 const OPEN_RECORD: &str = r#"
@@ -261,7 +280,7 @@ BEGIN SELECT RAISE(ABORT, 'a correction of an earlier answer is written once; a 
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-INSERT OR IGNORE INTO meta VALUES('version', '9');
+INSERT OR IGNORE INTO meta VALUES('version', '10');
 
 CREATE TABLE IF NOT EXISTS turns(
   turn_no INTEGER PRIMARY KEY,
@@ -813,7 +832,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
     };
     if !earlier {
         let conn = read()?;
-        if version(&conn)? >= VERSION {
+        if refuse_later(&conn)? == VERSION {
             if let Some(id) = folder_id(workspace)? {
                 owned(&conn, &id)?;
             }
@@ -865,8 +884,13 @@ pub(crate) fn in_memory_as_made_before_the_open_record() -> Result<Connection, S
 }
 
 #[cfg(test)]
-pub(crate) fn in_memory_as_made_before_the_log() -> Result<Connection, String> {
+pub(crate) fn in_memory_as_made_before_tasks_named_their_checks() -> Result<Connection, String> {
     in_memory_as(SCHEMA_8)
+}
+
+#[cfg(test)]
+pub(crate) fn in_memory_as_made_before_the_log() -> Result<Connection, String> {
+    in_memory_as(SCHEMA_9)
 }
 
 #[cfg(test)]
@@ -896,6 +920,16 @@ fn keep_a_write_ahead_log(conn: &Connection) -> rusqlite::Result<()> {
     }
 }
 
+fn refuse_later(conn: &Connection) -> Result<i64, String> {
+    let found = version(conn)?;
+    if found > VERSION {
+        return Err(fail(format!(
+            "this folder's record was written by a newer Magnesium (record version {found}; this one reads {VERSION} and older). Update Magnesium to go on."
+        )));
+    }
+    Ok(found)
+}
+
 fn tune(conn: &Connection) -> Result<(), String> {
     crate::locks::wait(conn, WAIT).map_err(fail)?;
     keep_a_write_ahead_log(conn).map_err(fail)?;
@@ -908,7 +942,7 @@ fn tune(conn: &Connection) -> Result<(), String> {
 
 fn prepare(mut conn: Connection, own_ids: impl FnOnce() -> bool) -> Result<Connection, String> {
     tune(&conn)?;
-    if version(&conn)? < VERSION {
+    if refuse_later(&conn)? < VERSION {
         bring_up_to_date(&mut conn)?;
     }
     super::strikes::leave_out(&conn, own_ids)?;
@@ -923,6 +957,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(fail)?;
     refuse_another_programs_file(&tx)?;
+    refuse_later(&tx)?;
     if version(&tx)? == 1 {
         tx.execute_batch(FROM_1_TO_2).map_err(fail)?;
     }
@@ -957,7 +992,12 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         tx.execute_batch(FROM_7_TO_8).map_err(fail)?;
     }
     if version(&tx)? == 8 {
+        tx.execute_batch(TASK_OPENINGS).map_err(fail)?;
+        super::check::link_open_tasks(&tx)?;
         tx.execute_batch(FROM_8_TO_9).map_err(fail)?;
+    }
+    if version(&tx)? == 9 {
+        tx.execute_batch(FROM_9_TO_10).map_err(fail)?;
     }
     for tables in [
         SCHEMA,
@@ -965,6 +1005,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
         EARLIER_ANSWERS,
         CHECK_TABLES,
         ITEM_MOVES,
+        TASK_OPENINGS,
         super::log::TABLES,
         super::old_store::TABLES,
     ] {

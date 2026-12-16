@@ -18,15 +18,16 @@ fn asked(item: &str, saw: &str) -> Value {
 
 fn larger(carrier: &str, step: &str, saw: &str, help: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": carrier, "mark": "right"}], "help": help, "source": "closed", "posed": "as_source"}],
-           "noticed": [{"item": step, "saw": saw, "words": "the step inside it"}]})
+           "noticed": [{"item": step, "saw": saw, "words": "the step inside it", "in_answer": carrier}]})
 }
 
 fn inside(step: &str, answers: &[(&str, &str, Value)]) -> Value {
+    let named = answers.last().map(|(item, _, _)| *item);
     let answers: Vec<Value> = answers
         .iter()
         .map(|(item, help, source)| json!({"ref": item, "items": [{"item": item, "mark": "right"}], "help": help, "source": source, "posed": "as_source"}))
         .collect();
-    json!({"message": "answer", "answers": answers, "noticed": [{"item": step, "saw": "used", "words": "the step inside it"}]})
+    json!({"message": "answer", "answers": answers, "noticed": [{"item": step, "saw": "used", "words": "the step inside it", "in_answer": named}]})
 }
 
 fn same_when_rebuilt(conn: &Connection) {
@@ -63,12 +64,15 @@ fn on(conn: &Connection, view: &RecordView, at: i64) -> Schedule {
 }
 
 fn lines(conn: &Connection) -> Vec<(String, String, String)> {
-    conn.prepare("SELECT item, kind, text FROM observations ORDER BY observation_no")
-        .unwrap()
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .unwrap()
-        .flatten()
-        .collect()
+    conn.prepare(&format!(
+        "SELECT o.item, o.kind, o.text FROM observations o WHERE NOT {} ORDER BY o.observation_no",
+        super::noticed::MARKED_BESIDE
+    ))
+    .unwrap()
+    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    .unwrap()
+    .flatten()
+    .collect()
 }
 
 fn said(conn: &mut Connection, n: u32, request: Value, text: &str, at: i64) -> turn::Committed {
@@ -133,6 +137,31 @@ fn a_mark_is_the_evidence_for_the_item_it_marks_and_takes_the_words_as_its_note(
         .query_row("SELECT text FROM notes WHERE item = 'a'", [], |r| r.get(0))
         .unwrap();
     assert_eq!(note, "chose the method unprompted");
+}
+
+#[test]
+fn noticed_words_become_a_marks_note_only_when_they_agree_with_the_mark() {
+    let note_of = |mark: &str, saw: &str| {
+        let mut conn = store::in_memory().unwrap();
+        say(
+            &mut conn,
+            1,
+            json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark}], "help": "none", "source": "closed", "posed": "as_source"}],
+                   "noticed": [{"item": "a", "saw": saw, "words": "set up the integral correctly"}]}),
+            noon(),
+        );
+        conn.query_row("SELECT text FROM notes WHERE item = 'a'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+    };
+    let words = Some("set up the integral correctly".to_owned());
+    assert_eq!(note_of("right", "used"), words);
+    assert_eq!(note_of("partly", "gap"), words);
+    assert_eq!(note_of("wrong", "gap"), words);
+    assert_eq!(note_of("partly", "used"), None);
+    assert_eq!(note_of("wrong", "used"), None);
+    assert_eq!(note_of("right", "gap"), None);
 }
 
 #[test]
@@ -767,43 +796,140 @@ fn a_renamed_item_keeps_what_was_noticed_under_its_old_name() {
 }
 
 #[test]
-fn a_step_in_a_message_of_several_answers_is_read_in_the_one_that_was_unaided() {
-    for (first, second) in [
-        (
+fn a_remark_beside_an_answer_is_discussion_and_earns_no_pass_day() {
+    for named in [false, true] {
+        let mut conn = store::in_memory().unwrap();
+        say(&mut conn, 1, set("chain", "d1"), noon());
+        say(&mut conn, 2, wrong("chain"), noon() + MINUTE);
+        say(&mut conn, 3, set("a", "d2"), noon() + 2 * MINUTE);
+        let mut sent = json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed"}],
+            "noticed": [{"item": "chain", "saw": "used", "words": "so the chain rule just means multiply by the inner derivative?"}]});
+        if named {
+            sent["noticed"][0]["in_answer"] = json!("A");
+        }
+        say(&mut conn, 4, sent, noon() + DAY);
+        let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+        let row = &rows["chain"][0];
+        assert_eq!(row.saw, noticed::Saw::Used);
+        assert_eq!(row.in_an_answer, named);
+        let passes = state::states(&conn, i64::MAX)["chain"].passes.len();
+        assert_eq!(passes, usize::from(named), "named in the answer: {named}");
+        same_when_rebuilt(&conn);
+    }
+}
+
+#[test]
+fn a_step_is_read_in_the_answer_it_names_and_barred_by_that_answers_help() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("step", "d1"), noon());
+    say(&mut conn, 2, wrong("step"), noon() + MINUTE);
+    let mut sent = inside(
+        "step",
+        &[
             ("p1", "hint", json!("closed")),
             ("p2", "none", json!("closed")),
-        ),
-        (
-            ("p1", "none", json!("closed")),
-            ("p2", "hint", json!("closed")),
-        ),
-        (
-            ("p1", "none", json!("open")),
-            ("p2", "none", json!("closed")),
-        ),
-        (("p1", "hint", json!(null)), ("p2", "none", json!(null))),
+        ],
+    );
+    sent["noticed"][0]["in_answer"] = json!("p1");
+    say(&mut conn, 3, sent, noon() + DAY);
+    let tied: String = conn
+        .query_row(
+            "SELECT i.item FROM observations o JOIN answer_items i ON i.answer_no = o.answer_no",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tied, "p1");
+    let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+    assert_eq!(rows["step"][0].barred.as_deref(), Some("helped"));
+    assert!(state::states(&conn, i64::MAX)["step"].passes.is_empty());
+}
+
+#[test]
+fn a_step_naming_no_answer_of_the_call_is_kept_as_discussion_and_the_tutor_is_told() {
+    let several = json!([
+        {"ref": "q1", "items": [{"item": "a", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"},
+        {"ref": "q2", "items": [{"item": "b", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}]);
+    for (answers, named, told) in [
+        (several.clone(), "q3", Some("q1, q2")),
+        (json!([]), "q1", Some("no answers")),
+        (several, " q2 ", None),
     ] {
         let mut conn = store::in_memory().unwrap();
-        let clean = if first.1 == "none" && first.2 != json!("open") {
-            "p1"
+        say(&mut conn, 1, set("s", "d1"), noon());
+        say(&mut conn, 2, wrong("s"), noon() + MINUTE);
+        let message = if answers == json!([]) {
+            "talk"
         } else {
-            "p2"
+            "answer"
         };
-        say(
+        let sent = say(
             &mut conn,
-            1,
-            inside("step", &[first.clone(), second.clone()]),
-            noon(),
+            3,
+            json!({"message": message, "answers": answers,
+                   "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": named}]}),
+            noon() + DAY,
         );
-        let tied: String = conn
-            .query_row(
-                "SELECT i.item FROM observations o JOIN answer_items i ON i.answer_no = o.answer_no",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(tied, clean, "{first:?} then {second:?}");
+        let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+        assert_eq!(rows["s"][0].in_an_answer, told.is_none(), "{named}");
+        match told {
+            Some(listed) => assert!(
+                sent.warnings.iter().any(|w| w.contains(listed)),
+                "{:?}",
+                sent.warnings
+            ),
+            None => assert!(sent.warnings.is_empty(), "{:?}", sent.warnings),
+        }
     }
+    let one = json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": "right"}], "help": "none", "posed": "as_source"}],
+        "noticed": [{"item": "s", "saw": "used", "words": "did it", "in_answer": "the answer"}]});
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, one, noon());
+    assert!(noticed::rows(&conn, &Moves::load(&conn), i64::MAX)["s"][0].in_an_answer);
+}
+
+#[test]
+fn striking_one_answer_of_a_paper_takes_exactly_the_lines_seen_in_it() {
+    let mut conn = store::in_memory().unwrap();
+    say(&mut conn, 1, set("s1", "d1"), noon());
+    say(&mut conn, 2, set("s2", "d2"), noon() + MINUTE);
+    let answers: Vec<Value> = ["q1", "q2", "q3"]
+        .iter()
+        .map(|q| json!({"ref": q, "items": [{"item": format!("{q}-item"), "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}))
+        .collect();
+    let sent = say(
+        &mut conn,
+        3,
+        json!({"message": "answer", "answers": answers, "noticed": [
+            {"item": "s1", "saw": "used", "words": "used s1", "in_answer": "q1"},
+            {"item": "s2", "saw": "gap", "words": "slipped on s2", "in_answer": "q2"}]}),
+        noon() + DAY,
+    );
+    let answer_no = |id: &str| -> i64 {
+        conn.query_row(
+            "SELECT answer_no FROM answers WHERE answer_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let numbers: Vec<i64> = sent.answers.iter().map(|a| answer_no(&a.id)).collect();
+    let on = |n: usize| noticed::items_on(&conn, numbers[n]).unwrap();
+    assert_eq!(
+        (on(0), on(1), on(2)),
+        (vec!["s1".to_owned()], vec!["s2".to_owned()], vec![])
+    );
+    assert_eq!(state::states(&conn, i64::MAX)["s1"].passes.len(), 1);
+    conn.execute(
+        "INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES(?1, 1, ?2)",
+        [numbers[0], noon() + DAY + MINUTE],
+    )
+    .unwrap();
+    let rows = noticed::rows(&conn, &Moves::load(&conn), i64::MAX);
+    assert!(!rows.contains_key("s1"), "{rows:?}");
+    assert!(rows["s2"][0].in_an_answer);
+    let states = state::states(&conn, i64::MAX);
+    assert!(states.get("s1").is_none_or(|s1| s1.passes.is_empty()));
 }
 
 #[test]
@@ -1059,6 +1185,66 @@ fn a_right_answer_with_the_notes_open_does_not_clear_a_gap_shown_since() {
 }
 
 #[test]
+fn a_gap_that_has_closed_stays_closed_whatever_is_answered_later() {
+    for later in ["open", "slip"] {
+        let mut conn = store::in_memory().unwrap();
+        let view = map(&[("big", "step")], &["big", "step"]);
+        let mut n = 0;
+        pass_on(&mut conn, &mut n, "big", noon() - 4 * DAY, "as_source");
+        say(&mut conn, 20, asked("step", "gap"), noon());
+        say(
+            &mut conn,
+            21,
+            json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "right"}], "help": "none", "posed": "as_source"}]}),
+            noon() + DAY,
+        );
+        let shown = |conn: &Connection, at: i64| {
+            let plan = on(conn, &view, at);
+            (
+                plan.items["step"].gap,
+                plan.items["big"].foundation_risk.len(),
+            )
+        };
+        assert_eq!(shown(&conn, noon() + DAY + MINUTE), (None, 0));
+        let ninth = match later {
+            "open" => {
+                json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "right"}], "help": "none", "source": "open", "posed": "as_source"}]})
+            }
+            _ => {
+                json!({"message": "answer", "answers": [{"items": [{"item": "step", "mark": "wrong", "error": "slip"}], "help": "none", "source": "closed", "posed": "as_source"}]})
+            }
+        };
+        say(&mut conn, 22, ninth, noon() + 8 * DAY);
+        assert_eq!(
+            shown(&conn, noon() + 8 * DAY + MINUTE),
+            (None, 0),
+            "a later {later} answer"
+        );
+        same_when_rebuilt(&conn);
+        say(&mut conn, 23, asked("step", "gap"), noon() + 9 * DAY);
+        assert_eq!(
+            shown(&conn, noon() + 9 * DAY + MINUTE).0,
+            Some(crate::sittings::local_day(noon() + 9 * DAY))
+        );
+    }
+}
+
+#[test]
+fn a_step_moves_no_check_of_what_its_item_rests_on() {
+    let mut conn = store::in_memory().unwrap();
+    let view = map(&[("b", "c")], &["a", "b", "c"]);
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "c", noon() - 10 * DAY, "as_source");
+    let due = |conn: &Connection| on(conn, &view, noon() + DAY).items["c"].due;
+    let before = due(&conn);
+    say(&mut conn, 20, larger("a", "b", "used", "none"), noon());
+    let b = &state::states(&conn, i64::MAX)["b"];
+    assert_eq!(b.passes.len(), 1, "the step counts for b");
+    assert_eq!(on(&conn, &view, noon() + DAY).items["c"].credit, None);
+    assert_eq!(due(&conn), before);
+}
+
+#[test]
 fn a_mark_and_a_step_that_become_one_item_are_one_answer_however_the_state_is_built() {
     for (marked, stepped) in [("new", "old"), ("old", "new")] {
         for apart in [false, true] {
@@ -1102,7 +1288,7 @@ fn a_step_met_for_the_first_time_counts_on_a_course_map_and_waits_a_day_without_
             (
                 2,
                 json!({"message": "answer", "answers": [{"items": [{"item": "big", "mark": "right"}], "help": "none", "source": "closed"}],
-                       "noticed": [{"item": "step", "saw": "used", "words": "the step"}]}),
+                       "noticed": [{"item": "step", "saw": "used", "words": "the step", "in_answer": "d1"}]}),
                 noon() + 5 * MINUTE,
             ),
         ] {
@@ -1204,7 +1390,14 @@ proptest::proptest! {
                         .map(|(q, (item, mark))| json!({"ref": format!("q{q}"), "items": [{"item": name(*item), "mark": mark}],
                             "help": if q == 0 { help } else { "none" }, "source": source, "posed": "as_source"}))
                         .collect();
-                    let sent = say(&mut conn, n, json!({"message": "answer", "answers": answers, "noticed": lines(&noticed)}), at);
+                    let mut seen = lines(&noticed);
+                    for (place, line) in seen.iter_mut().enumerate() {
+                        let named = place % (answers.len() + 1);
+                        if named < answers.len() {
+                            line["in_answer"] = json!(format!("q{named}"));
+                        }
+                    }
+                    let sent = say(&mut conn, n, json!({"message": "answer", "answers": answers, "noticed": seen}), at);
                     last = Some((sent.answers[0].id.clone(), name(marks[0].0)));
                 }
                 Did::Talked(item, saw) => {

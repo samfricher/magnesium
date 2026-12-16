@@ -490,3 +490,250 @@ fn a_name_used_again_in_a_sitting_is_not_judged_by_the_check_of_the_question_bef
     assert!(form.get("recheck").is_none(), "nor for this form: {form}");
     assert_eq!(count(&e, "SELECT count(*) FROM answer_checks"), 1);
 }
+
+fn prompt_in(e: &TestEnvironment, thread: &str, id: &str, text: &str) {
+    let input = json!({"session_id": thread, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": id});
+    let output = run_hook_off(e, "user-prompt-submit", input);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn stop_in(e: &TestEnvironment, thread: &str, id: &str, said: &str) {
+    let input = json!({"session_id": thread, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": id, "stop_hook_active": false, "last_assistant_message": said});
+    let output = run_hook_off(e, "stop", input);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn verdicts(e: &TestEnvironment) -> Vec<(String, String, Option<String>)> {
+    record(e)
+        .prepare("SELECT given, verdict, expected FROM answer_checks ORDER BY answer_no")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn says(item: &str, expr: &str) -> Value {
+    json!([{"items": [{"item": item, "mark": "right"}], "help": "none", "source": "closed", "expr": expr}])
+}
+
+#[test]
+fn an_answer_is_checked_when_the_same_call_writes_the_next_task_under_its_name() {
+    for paper in [false, true] {
+        let e = TestEnvironment::from_fixture("basic").unwrap();
+        v2::init(&e);
+        if !sympy(&e) {
+            return;
+        }
+        let task = |sheet: &str| {
+            let reference = if paper { sheet } else { "Q1" };
+            json!({"explained": [], "task": {"ref": reference, "items": ["halving"], "posed": "as_source"}})
+        };
+        let opening = |text: &str, value: &str| json!([{"ref": "Q1", "items": ["halving"], "text": text, "key": format!("x = {value}"), "check_expr": value}]);
+        prompt(&e, "p1", "/magnesium:learn halving");
+        turn(
+            &e,
+            json!({"message": "talk", "opening": opening("Solve 2x = 6.", "3"), "reply": task("Sheet 1")}),
+        );
+        stop(&e, "p1", "Q1. Solve 2x = 6.");
+        prompt(&e, "p2", "Q1: x = 4");
+        let mut answer = says("halving", "4");
+        answer[0]["ref"] = json!("Q1");
+        let marked = turn(
+            &e,
+            json!({"message": "answer", "answers": answer,
+                "opening": opening("Solve 3x = 15.", "5"), "reply": task("Sheet 2")}),
+        );
+        assert!(
+            marked["recheck"]
+                .as_str()
+                .is_some_and(|words| words.contains("expected 3")),
+            "paper {paper}: {marked}"
+        );
+        assert_eq!(
+            verdicts(&e),
+            [("4".to_owned(), "fail".to_owned(), Some("3".to_owned()))],
+            "paper {paper}"
+        );
+    }
+}
+
+#[test]
+fn a_lesson_answer_is_checked_by_its_own_lesson_check_not_by_a_newer_one_of_the_same_name() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    prompt_in(&e, "one", "o1", "/magnesium:learn halving");
+    v2::tool(
+        &e,
+        "claude",
+        "one",
+        "turn",
+        json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 6.", "key": "x = 3", "check_expr": "3"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}}}),
+    );
+    stop_in(&e, "one", "o1", "Q1. Solve 2x = 6.");
+    prompt_in(&e, "two", "t1", "/magnesium:learn halving again");
+    v2::tool(
+        &e,
+        "claude",
+        "two",
+        "turn",
+        json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 10.", "key": "x = 5", "check_expr": "5"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}}}),
+    );
+    stop_in(&e, "two", "t1", "Q1. Solve 2x = 10.");
+    prompt_in(&e, "one", "o2", "x = 3");
+    let marked = v2::tool(
+        &e,
+        "claude",
+        "one",
+        "turn",
+        json!({"message": "answer", "answers": says("halving", "3")}),
+    );
+    assert!(marked.get("recheck").is_none(), "{marked}");
+    assert_eq!(
+        verdicts(&e),
+        [("3".to_owned(), "pass".to_owned(), Some("3".to_owned()))]
+    );
+}
+
+#[test]
+fn an_opening_check_asked_two_tasks_later_is_still_the_check_for_its_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    let pose = |reference: &str, item: &str| json!({"explained": [], "task": {"ref": reference, "items": [item], "posed": "as_source"}});
+    prompt(&e, "p1", "/magnesium:learn three checks");
+    turn(
+        &e,
+        json!({"message": "talk",
+            "opening": [
+                {"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 6.", "key": "x = 3", "check_expr": "3"},
+                {"ref": "Q2", "items": ["adding"], "text": "Solve x - 4 = 1.", "key": "x = 5", "check_expr": "5"},
+                {"ref": "Q3", "items": ["halving"], "text": "Solve 2x = 14.", "key": "x = 7", "check_expr": "7"}],
+            "reply": pose("Q1", "halving")}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    prompt(&e, "p2", "x = 3");
+    turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "3"), "reply": pose("Q2", "adding")}),
+    );
+    stop(&e, "p2", "Q2. Solve x - 4 = 1.");
+    prompt(&e, "p3", "x = 5");
+    turn(
+        &e,
+        json!({"message": "answer", "answers": says("adding", "5"), "reply": pose("Q3", "halving")}),
+    );
+    stop(&e, "p3", "Q3. Solve 2x = 14.");
+    prompt(&e, "p4", "x = 6");
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "6")}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 7")),
+        "{marked}"
+    );
+    assert_eq!(
+        verdicts(&e),
+        [
+            ("3".to_owned(), "pass".to_owned(), Some("3".to_owned())),
+            ("5".to_owned(), "pass".to_owned(), Some("5".to_owned())),
+            ("6".to_owned(), "fail".to_owned(), Some("7".to_owned())),
+        ]
+    );
+}
+
+#[test]
+fn a_task_posed_before_tasks_named_their_checks_is_still_checked_against_its_own() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    prompt(&e, "p1", "/magnesium:learn halving");
+    turn(
+        &e,
+        json!({"message": "talk",
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 2x = 6.", "key": "x = 3", "check_expr": "3"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}}}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    record(&e)
+        .execute_batch(
+            "DROP TABLE task_openings; UPDATE meta SET value = '8' WHERE key = 'version';",
+        )
+        .unwrap();
+    prompt(&e, "p2", "x = 4");
+    let marked = turn(
+        &e,
+        json!({"message": "answer", "answers": says("halving", "4"),
+            "opening": [{"ref": "Q1", "items": ["halving"], "text": "Solve 3x = 15.", "key": "x = 5", "check_expr": "5"}],
+            "reply": {"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "new_setting"}}}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{marked}"
+    );
+    assert_eq!(
+        count(
+            &e,
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'version'"
+        ),
+        9
+    );
+}
+
+#[test]
+fn an_answer_is_checked_by_its_own_task_and_a_step_seen_in_it_is_read_in_that_answer() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    if !sympy(&e) {
+        return;
+    }
+    let opening = |text: &str, value: &str| json!([{"ref": "Q1", "items": ["halving"], "text": text, "key": format!("x = {value}"), "check_expr": value}]);
+    let pose =
+        json!({"explained": [], "task": {"ref": "Q1", "items": ["halving"], "posed": "as_source"}});
+    prompt(&e, "p1", "/magnesium:learn halving");
+    turn(
+        &e,
+        json!({"message": "talk", "opening": opening("Solve 2x = 6.", "3"), "reply": pose}),
+    );
+    stop(&e, "p1", "Q1. Solve 2x = 6.");
+    prompt(&e, "p2", "Q1: I divided by 2 and got x = 4. P2: 7");
+    let marked = turn(
+        &e,
+        json!({"message": "answer",
+            "answers": [
+                {"ref": "Q1", "items": [{"item": "halving", "mark": "right"}], "help": "none", "source": "closed", "expr": "4"},
+                {"ref": "P2", "items": [{"item": "adding", "mark": "right"}], "help": "none", "source": "closed", "posed": "as_source"}],
+            "noticed": [{"item": "dividing", "saw": "used", "words": "divided both sides by 2", "in_answer": "Q1"}],
+            "opening": opening("Solve 3x = 15.", "5"), "reply": pose}),
+    );
+    assert!(
+        marked["recheck"]
+            .as_str()
+            .is_some_and(|words| words.contains("expected 3")),
+        "{marked}"
+    );
+    let seen_in: Option<String> = record(&e)
+        .query_row(
+            "SELECT a.ref FROM observations o JOIN answers a ON a.answer_no = o.answer_no WHERE o.item = 'dividing'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen_in.as_deref(), Some("Q1"), "{marked}");
+}

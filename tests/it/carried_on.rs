@@ -938,3 +938,52 @@ fn a_message_sent_again_is_not_called_an_earlier_one_left_off_the_record() {
         "{rows:?}"
     );
 }
+
+#[test]
+fn a_lesson_with_no_task_of_its_own_is_handed_none_from_another_lesson() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    course(&e);
+    let old = Chat { e: &e, id: LESSON };
+    old.says("p1", "/magnesium:learn the drills");
+    old.turn(json!({"message": "talk", "reply": {"explained": []}}));
+    old.replied(
+        "p1",
+        "Dividing undoes multiplying, and that is all for today.",
+    );
+
+    let other = "another-lesson";
+    let hook = |event: &str, input: Value| {
+        let output = run_hook_in_window_with(&e, event, input, &WINDOW);
+        assert!(output.status.success(), "{output:?}");
+    };
+    hook(
+        "user-prompt-submit",
+        json!({"session_id": other, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "/magnesium:learn drill two", "prompt_id": "n1"}),
+    );
+    let posed = v2::tool_output_with(
+        &e,
+        "claude",
+        other,
+        "turn",
+        json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "OTHER-TASK", "items": ["task.d2"], "posed": "as_source", "text": "Solve 3x = 12."}}}),
+        &WINDOW,
+    );
+    assert!(posed.status.success(), "{posed:?}");
+    hook(
+        "stop",
+        json!({"session_id": other, "cwd": e.workspace, "hook_event_name": "Stop", "prompt_id": "n1", "stop_hook_active": false, "last_assistant_message": "OTHER-TASK. Solve 3x = 12."}),
+    );
+
+    nights_pass(&e, 1);
+    let handed = Chat { e: &e, id: SECOND }.says("p2", "can we go on?\n\n(Study window)");
+    assert!(handed.contains(FROM_A_NEW_ONE), "{handed}");
+    assert!(
+        !handed.contains("OTHER-TASK") && !handed.contains("3x = 12"),
+        "{handed}"
+    );
+    assert!(
+        handed.contains("No task is open.")
+            && handed.contains("Dividing undoes multiplying, and that is all for today."),
+        "{handed}"
+    );
+}

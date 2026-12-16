@@ -90,12 +90,18 @@ assert.equal(unanswered({ ok: true, interrupted: false }, false), false);
   assert.equal(reduce(state, { type: "unsent", ms: 9 }), state);
 }
 
-const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, ...more });
-for (const role of ["answer", "line"])
-  for (const text of ["I don't know", "I don’t know.", "idk", "Hint", "can I have a hint?", "I’m lost"])
-    assert.deepEqual(sentWords(line({ role, text })), { text, signals: {} }, `${role}: ${text} asks for help, however it is typed, and is not called an answer`);
-assert.equal(sentWords(line({ text: "I don't know the mean but x = 2" })).signals.answer, true);
-assert.equal(sentWords(line({ text: "I don't know", files: ["work.png"] })).signals.answer, true, "with working beside it there is something to mark");
+const line = (more = {}) => ({ role: "answer", text: "", files: [], quote: null, confidence: "sure", source: "closed", taskOpen: true, besideTask: true, ...more });
+{
+  const typed = ["idk", "no sé", "hint please", "I don't know", "?"].map((text) => sentWords(line({ text })));
+  for (const [at, sent] of typed.entries()) assert.deepEqual(sent.signals, { answer: true, confidence: "sure", source: "closed" }, `${["idk", "no sé", "hint please", "I don't know", "?"][at]}: what is typed in the card goes as the answer it is sent as, in any language`);
+  const pressed = sentWords(line({ text: "Can I have a hint?", help: true }));
+  assert.deepEqual(pressed, { text: "Can I have a hint?", signals: { help: true, source: "closed" } }, "a press of Stuck asks for help, with no answer label and no sureness");
+  assert.deepEqual(sentWords(line({ role: "line", text: "I'm lost", help: true })).signals, { help: true, source: "closed", line: true }, "from the line it also says where it was pressed");
+  const { rebuild } = await import("../src/rebuild.ts");
+  const saved = (learner, more = {}) => ({ session: "s", ms: 1, learner, tutor: "ok", interrupted: false, ...more });
+  assert.equal(rebuild([saved("Ayúdame, no lo entiendo", { signals: { help: true } })], null, "s")[0].said, "help", "a Stuck press is drawn quietly after a reload, whatever its words");
+  assert.equal(rebuild([saved("idk")], null, "s")[0].said, undefined, "an old turn with no flag is drawn as it was sent");
+}
 
 const { keepPlace, movePlace, placeKey, placeOf } = await import("../src/prefs.ts");
 stored.set("mg.place", JSON.stringify({ by: { "/a#s": { draft: "typed in an older window", answerDraft: "an answer", seenMs: 5 } } }));
@@ -113,3 +119,46 @@ keepPlace(first, { sent });
 movePlace(first, placeKey("/a", "s2", "t"));
 assert.deepEqual(placeOf(placeKey("/a", "s2", "t")).sent, sent, "the message on its way goes with the session when it gets its name");
 console.log("what is typed, sent and brought back: ok");
+
+{
+  const { NONE_WAITING, nextToGo, reached, waits } = await import("../src/sendQueue.ts");
+  const program = { buffer: null, saved: [], busy: false };
+  const send = (words) => {
+    program.buffer = words;
+    program.busy = true;
+  };
+  const replyEnds = () => {
+    program.saved.push(program.buffer);
+    program.buffer = null;
+    program.busy = false;
+  };
+  const typed = { card: "x = 2", line: "why n - 1?" };
+  let waiting = NONE_WAITING;
+  send("first message");
+  waiting = waits(waiting, "card", true);
+  waiting = waits(waiting, "line", true);
+  waiting = waits(waiting, "card", true);
+  assert.deepEqual(waiting.boxes, ["card", "line"], "one queue for the lesson, in the order the boxes asked");
+  const release = () => {
+    const { waiting: next, box } = nextToGo(waiting, () => !program.busy);
+    waiting = next;
+    if (box) send(typed[box]);
+    if (program.busy) waiting = reached(waiting);
+    return box;
+  };
+  assert.equal(release(), null, "nothing goes while the tutor replies");
+  replyEnds();
+  assert.equal(release(), "card");
+  assert.equal(release(), null, "the second waits for the reply to the first");
+  replyEnds();
+  assert.equal(release(), "line");
+  replyEnds();
+  assert.deepEqual(program.saved, ["first message", "x = 2", "why n - 1?"], "every word reaches the saved lesson");
+  const held = waits(waits(NONE_WAITING, "card", true), "line", true);
+  assert.deepEqual(waits(held, "card", false).boxes, ["line"], "a box that takes its message back leaves the queue");
+  assert.equal(nextToGo(held, (box) => box === "line").box, null, "the first in the queue goes first, even when only the other could");
+  const going = nextToGo(held, () => true).waiting;
+  assert.equal(nextToGo(going, () => true).box, null, "one at a time until the first has reached the tutor");
+  assert.equal(nextToGo(reached(going), () => true).box, "line");
+}
+console.log("one queue for both boxes: ok");

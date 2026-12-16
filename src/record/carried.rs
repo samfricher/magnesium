@@ -2,10 +2,8 @@ use std::collections::BTreeSet;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use super::check::FOR_A_FORM_POSED_BEFORE;
-use super::facts::{phrase, rows, sitting_start, when};
+use super::facts::{phrase, rows, when};
 use super::log::{self, Spoken};
-use super::turn::PART_MARKS;
 use crate::course_map::RecordView;
 
 const REPLY: usize = 4000;
@@ -25,32 +23,27 @@ const SAID_SINCE: &str = "Said since, oldest first:";
 pub(super) const GOES_ON: &str = "This lesson goes on from an earlier conversation, now closed. The learner sees one unbroken lesson with one tutor, so answer what they just said as you would have there: no recap they did not ask for, no word about a new conversation, and no question the record answers. What was said before is in the log: when they refer to something that is not below, find it with record (search, then read) before you reply.";
 
 struct Task {
-    turn_no: i64,
     task_no: i64,
     reference: String,
     posed: String,
-    thread: String,
     at_ms: i64,
     set_by: Option<String>,
 }
 
 fn open_task(conn: &Connection, thread: &str) -> Option<Task> {
     conn.query_row(
-        "SELECT k.turn_no, k.task_no, k.ref, k.posed, k.thread, t.at_ms, t.reply_event
+        "SELECT k.task_no, k.ref, k.posed, t.at_ms, t.reply_event
            FROM tasks k JOIN turns t ON t.turn_no = k.turn_no
-          WHERE k.closed_turn IS NULL
-            AND (k.thread = ?1 OR NOT EXISTS(SELECT 1 FROM tasks m WHERE m.thread = ?1))
+          WHERE k.closed_turn IS NULL AND k.thread = ?1
           ORDER BY k.task_no DESC LIMIT 1",
         [thread],
         |r| {
             Ok(Task {
-                turn_no: r.get(0)?,
-                task_no: r.get(1)?,
-                reference: r.get(2)?,
-                posed: r.get(3)?,
-                thread: r.get(4)?,
-                at_ms: r.get(5)?,
-                set_by: r.get(6)?,
+                task_no: r.get(0)?,
+                reference: r.get(1)?,
+                posed: r.get(2)?,
+                at_ms: r.get(3)?,
+                set_by: r.get(4)?,
             })
         },
     )
@@ -111,49 +104,26 @@ struct Key {
 
 fn keys(conn: &Connection, task: &Task) -> Vec<Key> {
     let reference = task.reference.trim();
-    let whole = reference.to_lowercase();
     let written = rows(
         conn,
-        &format!(
-            "SELECT o.opening_no, o.ref, o.key, o.turn_no = ?2,
-                    EXISTS(SELECT 1 FROM json_each(o.items_json) i JOIN task_items k ON k.item = i.value
-                            WHERE k.task_no = ?1),
-                    (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
-               FROM openings o
-              WHERE o.turn_no <= ?2 AND o.at_ms >= ?3 AND NOT {FOR_A_FORM_POSED_BEFORE}
-              ORDER BY o.opening_no DESC"
-        ),
-        rusqlite::params![task.task_no, task.turn_no, sitting_start(conn, task.at_ms)],
+        "SELECT o.opening_no, o.ref, o.key, (SELECT c.expected FROM checks c WHERE c.opening_no = o.opening_no)
+           FROM task_openings l JOIN openings o ON o.opening_no = l.opening_no
+          WHERE l.task_no = ?1
+          ORDER BY o.opening_no DESC",
+        [task.task_no],
         |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
-                r.get::<_, bool>(3)?,
-                r.get::<_, bool>(4)?,
-                r.get::<_, Option<String>>(5)?,
+                r.get::<_, Option<String>>(3)?,
             ))
         },
     );
-    let named = |reference: &str| {
-        let reference = reference.trim().to_lowercase();
-        reference == whole
-            || reference
-                .strip_prefix(&whole)
-                .is_some_and(|rest| rest.starts_with(PART_MARKS))
-    };
-    let by_name = written
-        .iter()
-        .any(|(_, reference, _, with_task, shared, _)| named(reference) && (*with_task || *shared));
     let mut taken = BTreeSet::new();
     let mut found = Vec::new();
-    for (opening, reference, key, with_task, shared, expected) in written {
-        let its_own = if by_name {
-            named(&reference) && (with_task || shared)
-        } else {
-            with_task && shared
-        };
-        if !its_own || !taken.insert(reference.trim().to_lowercase()) {
+    for (opening, reference, key, expected) in written {
+        if !taken.insert(reference.trim().to_lowercase()) {
             continue;
         }
         let expected = expected
@@ -530,12 +500,8 @@ pub(super) fn text(
                     when(task.at_ms, now_ms)
                 ));
             }
-            let mut threads = vec![task.thread.as_str()];
-            if task.thread != thread {
-                threads.push(thread);
-            }
             match task.set_by.as_deref() {
-                Some(event) => said(conn, &threads, Some(event)),
+                Some(event) => said(conn, &[thread], Some(event)),
                 None => after,
             }
         }

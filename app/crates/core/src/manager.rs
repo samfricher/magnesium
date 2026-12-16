@@ -56,6 +56,72 @@ struct Inner {
     engine: Engine,
 }
 
+struct Sent {
+    shown: String,
+    sent: String,
+    typed: bool,
+    signals: Option<Signals>,
+}
+
+struct Earlier {
+    conversation: Box<dyn Conversation>,
+    buffer: Arc<Mutex<Buffer>>,
+    generation: u64,
+    after: u64,
+    sent: Vec<Sent>,
+}
+
+fn earlier_for(earlier: &Mutex<Option<Earlier>>, after: u64) -> Option<Earlier> {
+    let mut slot = lock(earlier);
+    if slot.as_ref().is_some_and(|kept| kept.after == after) {
+        slot.take()
+    } else {
+        None
+    }
+}
+
+fn waits_on(earlier: &Mutex<Option<Earlier>>, after: u64) -> bool {
+    lock(earlier)
+        .as_ref()
+        .is_some_and(|kept| kept.after == after && !lock(&kept.buffer).ended)
+}
+
+fn hand_to(buffer: &Mutex<Buffer>, message: &Sent) {
+    let mut buffer = lock(buffer);
+    buffer.learner.clone_from(&message.shown);
+    buffer.typed = message.typed;
+    buffer.sent += 1;
+    buffer.signals.clone_from(&message.signals);
+}
+
+fn fall_back(
+    inner: &Mutex<Inner>,
+    earlier: &Mutex<Option<Earlier>>,
+    current: &Mutex<u64>,
+    turn_running: &AtomicBool,
+    after: u64,
+) {
+    let mut inner = lock(inner);
+    let Some(kept) = earlier_for(earlier, after) else {
+        return;
+    };
+    *lock(current) = kept.generation;
+    let dead = inner.conversation.replace(kept.conversation);
+    inner.buffer = kept.buffer;
+    for message in &kept.sent {
+        hand_to(&inner.buffer, message);
+        let sent = inner
+            .conversation
+            .as_mut()
+            .is_some_and(|conversation| conversation.send(&message.sent).is_ok());
+        turn_running.store(sent, Ordering::SeqCst);
+    }
+    drop(inner);
+    if let Some(mut dead) = dead {
+        dead.close();
+    }
+}
+
 #[derive(Default)]
 struct Watch {
     seq: u64,
@@ -96,7 +162,8 @@ pub struct Manager {
     harness: Arc<dyn Harness>,
     direct: Option<Arc<dyn Harness>>,
     sink: EventSink,
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    earlier: Arc<Mutex<Option<Earlier>>>,
     current: Arc<Mutex<u64>>,
     started: AtomicU64,
     settling: Settling,
@@ -156,12 +223,13 @@ impl Manager {
             harness,
             direct: None,
             sink,
-            inner: Mutex::new(Inner {
+            inner: Arc::new(Mutex::new(Inner {
                 folder: None,
                 conversation: None,
                 buffer: Arc::new(Mutex::new(Buffer::default())),
                 engine: Engine::Plugin,
-            }),
+            })),
+            earlier: Arc::new(Mutex::new(None)),
             current: Arc::new(Mutex::new(0)),
             started: AtomicU64::new(0),
             settling: Settling {
@@ -476,6 +544,10 @@ impl Manager {
         self.make_current();
         if let Some(mut conversation) = inner.conversation.take() {
             conversation.close();
+        }
+        let kept = lock(&self.earlier).take();
+        if let Some(mut kept) = kept {
+            kept.conversation.close();
         }
         self.settling.turn_running.store(false, Ordering::SeqCst);
     }
@@ -835,9 +907,36 @@ impl Manager {
         let out = Arc::clone(&self.sink);
         let current = Arc::clone(&self.current);
         let settling = self.settling.clone();
+        let inner = Arc::clone(&self.inner);
+        let earlier = Arc::clone(&self.earlier);
         Arc::new(move |mut event: AgentEvent| {
             let now = lock(&current);
             let live = *now == generation;
+            let unproven = live
+                && !matches!(event, AgentEvent::Ready { .. })
+                && waits_on(&earlier, generation)
+                && !lock(&buffer).ready;
+            match &event {
+                AgentEvent::TurnEnded { .. } if unproven => return,
+                AgentEvent::Exited { .. } if unproven => {
+                    let (inner, earlier, current) = (
+                        Arc::clone(&inner),
+                        Arc::clone(&earlier),
+                        Arc::clone(&current),
+                    );
+                    let turn_running = Arc::clone(&settling.turn_running);
+                    std::thread::spawn(move || {
+                        fall_back(&inner, &earlier, &current, &turn_running, generation);
+                    });
+                    return;
+                }
+                AgentEvent::Ready { .. } if live => {
+                    if let Some(mut proven) = earlier_for(&earlier, generation) {
+                        std::thread::spawn(move || proven.conversation.close());
+                    }
+                }
+                _ => {}
+            }
             let mut kept_turn: Option<(String, i64)> = None;
             let mut also: Option<AgentEvent> = None;
             match &mut event {
@@ -962,16 +1061,8 @@ impl Manager {
                         kept_turn = Some((session, ms));
                     }
                 }
-                AgentEvent::SittingEnded => {
-                    if live {
-                        lock(&settling.watch).sitting_ended = true;
-                    }
-                    let buffer = lock(&buffer);
-                    if let (Some(lesson), Some(conversation)) =
-                        (&buffer.session, &buffer.conversation)
-                    {
-                        store.conversation_over(&folder, lesson, conversation);
-                    }
+                AgentEvent::SittingEnded if live => {
+                    lock(&settling.watch).sitting_ended = true;
                 }
                 AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += *count,
                 AgentEvent::OpenTask {
@@ -1191,6 +1282,10 @@ impl Manager {
             ..Buffer::default()
         }));
         let waiter = Arc::new(Mutex::new(None));
+        let stale = lock(&self.earlier).take();
+        if let Some(mut stale) = stale {
+            stale.conversation.close();
+        }
         let (generation, before) = self.make_current();
         let started = self.harness_for(engine).start(
             StartOptions {
@@ -1250,7 +1345,34 @@ impl Manager {
             _ => return,
         };
         let engine = inner.engine;
-        let _ = self.start_in(inner, &folder, engine, Some(&lesson), title, allowed);
+        let generation = *lock(&self.current);
+        let buffer = Arc::clone(&inner.buffer);
+        let kept = inner.conversation.take();
+        if self
+            .start_in(inner, &folder, engine, Some(&lesson), title, allowed)
+            .is_err()
+        {
+            inner.conversation = kept;
+            return;
+        }
+        let Some(conversation) = kept else {
+            return;
+        };
+        let current = lock(&self.current);
+        let mut kept = Some(Earlier {
+            conversation,
+            buffer,
+            generation,
+            after: *current,
+            sent: Vec::new(),
+        });
+        if !lock(&inner.buffer).ready {
+            std::mem::swap(&mut *lock(&self.earlier), &mut kept);
+        }
+        drop(current);
+        if let Some(mut proven) = kept {
+            proven.conversation.close();
+        }
     }
 
     fn start_again_if_it_ended(&self, inner: &mut Inner) -> AgentResult<()> {
@@ -1291,19 +1413,19 @@ impl Manager {
         typed: bool,
         signals: Option<Signals>,
     ) -> AgentResult<()> {
+        let message = Sent {
+            shown: shown.to_owned(),
+            sent: sent.to_owned(),
+            typed,
+            signals,
+        };
         let (buffer, folder) = {
             let mut inner = lock(&self.inner);
             self.go_on_clean_after_a_break(&mut inner);
             self.start_again_if_it_ended(&mut inner)?;
             (Arc::clone(&inner.buffer), inner.folder.clone())
         };
-        {
-            let mut buffer = lock(&buffer);
-            buffer.learner = shown.to_owned();
-            buffer.typed = typed;
-            buffer.sent += 1;
-            buffer.signals = signals;
-        }
+        hand_to(&buffer, &message);
         if let Some(folder) = &folder {
             let before = runtime::marks(folder).map(|rows| {
                 rows.into_iter()
@@ -1327,7 +1449,41 @@ impl Manager {
             }
         }
         self.settling.turn_running.store(true, Ordering::SeqCst);
-        let sent = self.with_conversation(|conversation| conversation.send(sent));
+        let (sent, waiting) = {
+            let mut inner = lock(&self.inner);
+            if !Arc::ptr_eq(&buffer, &inner.buffer) {
+                hand_to(&inner.buffer, &message);
+            }
+            let generation = *lock(&self.current);
+            let waiting = {
+                let mut slot = lock(&self.earlier);
+                match slot.as_mut().filter(|kept| kept.after == generation) {
+                    Some(kept) => {
+                        kept.sent.push(message);
+                        Some(generation)
+                    }
+                    None => None,
+                }
+            };
+            let ended = lock(&inner.buffer).ended;
+            let sent = match inner.conversation.as_mut().filter(|_| !ended) {
+                Some(conversation) => conversation.send(sent),
+                None => Err(AgentError(
+                    "The tutor is not running. Send your message again to start it.".into(),
+                )),
+            };
+            (sent, waiting)
+        };
+        if let (Err(_), Some(after)) = (&sent, waiting) {
+            fall_back(
+                &self.inner,
+                &self.earlier,
+                &self.current,
+                &self.settling.turn_running,
+                after,
+            );
+            return Ok(());
+        }
         if sent.is_err() {
             self.settling.turn_running.store(false, Ordering::SeqCst);
         }

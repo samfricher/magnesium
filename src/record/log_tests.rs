@@ -545,8 +545,13 @@ fn the_query_named_for_the_rest_of_a_long_key_runs_and_gives_it() {
         [],
     )
     .unwrap();
+    conn.execute(
+        "INSERT INTO task_openings(task_no, opening_no) VALUES(1, 1)",
+        [],
+    )
+    .unwrap();
     drop(conn);
-    let said = super::carried(&workspace, &host("next"), 20, 2_000).unwrap();
+    let said = super::carried(&workspace, &host("lesson"), 20, 2_000).unwrap();
     let sql = said
         .split_once("read it with record (query): ")
         .unwrap()

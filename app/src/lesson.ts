@@ -19,6 +19,7 @@ export type LessonTurn = Omit<Turn, "posed"> & {
   question?: string;
   closing?: string[];
   held?: string;
+  lost?: true;
 };
 
 export type Live = {
@@ -40,6 +41,7 @@ export type Live = {
   closing?: string[];
   step?: StepBegun;
   held?: string;
+  lost?: true;
 };
 
 export type Notice = { kind: NoticeKind; text: string };
@@ -117,6 +119,7 @@ export function turnOf(live: Live): LessonTurn {
     ...(live.closing ? { closing: live.closing } : {}),
     ...(live.step ? { step: live.step } : {}),
     ...(live.held ? { held: live.held } : {}),
+    ...(live.lost ? { lost: true } : {}),
   };
 }
 
@@ -195,7 +198,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return {
         ...state,
         cards: [],
-        live: { ...live, done, streaming: "", status: "idle", error: event.error, interrupted: event.interrupted },
+        live: { ...live, done, streaming: "", status: "idle", error: event.error, interrupted: event.interrupted, ...(unanswered(event, tutorText(live) !== "") && live.learner.trim() !== "" ? { lost: true as const } : {}) },
         notices: event.error ? addNotice(state.notices.filter((n) => !waitingOut(n.text)), { kind: "turn", text: event.error }) : state.notices.filter((n) => !waitingOut(n.text)),
       };
     }
@@ -359,7 +362,7 @@ export function reduce(state: SessionState, action: Action): SessionState {
     case "failed":
       return {
         ...state,
-        live: state.live ? { ...state.live, status: "idle", error: action.error } : null,
+        live: state.live ? { ...state.live, status: "idle", error: action.error, ...(tutorText(state.live) === "" && !state.live.interrupted ? { lost: true as const } : {}) } : null,
         notices: addNotice(state.notices, { kind: "turn", text: action.error }),
       };
     case "unsent": {
@@ -398,7 +401,7 @@ export function opening(text: string): { stoppedAt: string | null; topic: string
 
 function closesTask(turn: LessonTurn): boolean {
   if (turn.marks && turn.marks.length > 0) return turn.marks.some((mark) => !mark.struck);
-  return turn.said === "answer" || Boolean(turn.signals?.confidence);
+  return turn.said === "answer";
 }
 
 export function taskLeftAt(turns: LessonTurn[], poses: (reply: string) => boolean, noneOnRecord: boolean): number {
@@ -417,7 +420,7 @@ export function saidByTheWindow(text: string): boolean {
   return opening(text) !== null || HANDED_IN.test(text.trim());
 }
 
-export const HELP = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
+export const STUCK = { hint: "Can I have a hint?", unknown: "I don't know", lost: "I'm lost" } as const;
 
 export function withQuote(quote: string, words: string): string {
   return `> ${quote}\n\n${words}`;
@@ -450,16 +453,6 @@ export function asShown(turn: { learner: string; signals?: Signals | null }): { 
   return turn.signals ? { text: turn.learner, signals: turn.signals } : writtenBefore(turn.learner);
 }
 
-export function isHint(text: string): boolean {
-  return text.trim() === HELP.hint;
-}
-
-const ASKS_FOR_HELP = new Set(["can i have a hint", "a hint", "hint", "hint please", "i don't know", "i dont know", "don't know", "dont know", "idk", "i'm lost", "im lost", "i am lost"]);
-
-export function isHelp(text: string): boolean {
-  return ASKS_FOR_HELP.has(writtenBefore(text).text.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\s.,!?\u2026]+/g, " ").trim());
-}
-
 export function pickedWords(answers: Answer[]): string {
   return answers
     .map((answer) => answer.chosen.join(", "))
@@ -480,6 +473,8 @@ export type Line = {
   source: SourceState | null;
   expr?: string | null;
   taskOpen: boolean;
+  besideTask?: boolean;
+  help?: boolean;
 };
 
 export const bareLine = (text: string) => /^[\s$]*$/.test(text);
@@ -495,12 +490,23 @@ export function fromMemory(task: OpenNow, kept: Memory | null): boolean {
 
 export function turnMemory(task: NonNullable<OpenNow>, kept: Memory | null, on: boolean): Memory {
   const was = keptFor(task, kept);
-  return { task: task.text, on, seen: was?.seen === true || !on };
+  return { task: task.text, on, seen: was?.seen === true || !on, ...(was?.opened ? { opened: true } : {}) };
+}
+
+export function lookedAt(task: NonNullable<OpenNow>, kept: Memory | null): Memory {
+  const was = keptFor(task, kept);
+  if (was?.opened) return was;
+  return { task: task.text, on: fromMemory(task, kept), seen: was?.seen === true, opened: true };
+}
+
+export function keptThrough(kept: Memory | null, task: string | null): Memory | null {
+  return kept === null || task === null || kept.task === task ? kept : null;
 }
 
 export function sourceOf(task: OpenNow, kept: Memory | null): SourceState | null {
   if (task === null) return null;
   const own = keptFor(task, kept);
+  if (own?.opened) return "peeked";
   if (own === null) return task.check === true ? "closed" : null;
   return own.on ? (own.seen ? "peeked" : "closed") : "open";
 }
@@ -519,11 +525,12 @@ export function sentWords(line: Line): { text: string; signals?: Signals } {
   if (line.files.length > 0) parts.push(attachedWords(line.files, onTask && line.quote === null));
   const text = parts.filter((part) => part !== "").join("\n\n");
   if (line.role === "rest" || (line.role !== "answer" && line.quote === null && COMMAND.test(words))) return { text };
-  if (isHelp(text)) return { text, signals: {} };
   const signals: Signals = {};
+  if (line.source) signals.source = line.source;
+  if (line.besideTask && line.role !== "answer") signals.line = true;
+  if (line.help) return { text, signals: { help: true, ...signals } };
   if (line.role === "answer") signals.answer = true;
-  if (onTask && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
-  if (onTask && line.source) signals.source = line.source;
+  if ((onTask || (line.role === "chat" && line.besideTask)) && line.confidence) signals.confidence = line.confidence as Signals["confidence"];
   if (onTask && line.expr && line.files.length === 0 && new TextEncoder().encode(line.expr).length <= EXPR_BYTES) signals.expr = line.expr;
   return { text, signals };
 }

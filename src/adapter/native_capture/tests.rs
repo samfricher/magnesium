@@ -218,6 +218,27 @@ fn an_answer_sent_from_the_windows_card_says_so_in_its_closing_block_and_only_th
 }
 
 #[test]
+fn words_typed_on_the_line_while_a_task_is_open_carry_the_source_and_say_where_they_were_typed() {
+    use crate::message::SourceSeen;
+    let host = HostContext {
+        host_kind: "claude".into(),
+        host_thread_id: "magnesium-h1:claude:conversation".into(),
+    };
+    let sent = format!("x = 2\n\n{WINDOW_SAYS}\nSent from: the line\nSource: peeked");
+    assert_eq!(learner_text(&host, &sent), "x = 2");
+    assert_eq!(
+        said(&host, &sent).and_then(|said| said.source),
+        Some(SourceSeen::Peeked)
+    );
+    assert_eq!(intent(&host, &sent), None, "the line is no label of intent");
+    assert_eq!(
+        said(&host, &format!("x\n\n{WINDOW_SAYS}\nSent from: the card")),
+        None,
+        "only the window's own words are read"
+    );
+}
+
+#[test]
 fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
     use crate::message::{Confidence, SourceSeen, WindowDispute, WindowSaid};
     let host = HostContext {

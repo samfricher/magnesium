@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 
 import { CONFIDENCE, holdsWords, NO_DRAFT, onTheLine, saysSomething, type Confidence, type Draft } from "../draft";
-import { HELP, bareLine as bare, sentWords, type Role, type SourceState } from "../lesson";
+import { bareLine as bare, sentWords, STUCK, type Role, type SourceState } from "../lesson";
 import type { Signals } from "../types";
 import { buildUp, enclosed, fieldFromLine, fieldMaths, findSymbols, lineFromTex, mathsAmongWords, previewOf, putFor, sentMaths, typeOnto, wordsFor, type MathsFound } from "../maths";
 import { takeWords } from "../lineWords";
@@ -67,6 +67,7 @@ export type ComposerHandle = {
   draft: () => Draft;
   put: (draft: Draft, take: boolean) => void;
   unqueue: () => void;
+  go: () => boolean;
   holds: () => boolean;
 };
 
@@ -78,6 +79,7 @@ type Props = {
   busy: boolean;
   paused: boolean;
   taskOpen: boolean;
+  besideTask?: boolean;
   memory?: MemoryControl | null;
   source?: SourceState | null;
   label?: string | null;
@@ -96,11 +98,12 @@ type Props = {
   shown?: boolean;
   stopKey?: string;
   onSend: (sending: Sending) => void;
+  onQueue?: (waiting: boolean) => void;
   onNote: (text: string) => void;
   onAttach: (paths: string[], working: boolean) => Promise<string[]>;
   onPasteImage?: (name: string, bytes: Uint8Array, working: boolean) => Promise<string>;
   onPick: () => Promise<string[]>;
-  onHelp?: (words: string) => void;
+  onHelp?: (words: string, signals: Signals) => void;
   onStop?: () => void;
   stopWords?: string;
   cardWaits?: boolean;
@@ -242,6 +245,10 @@ export const Composer = memo(
     }, [content]);
 
     const answers = props.role === "answer" || (props.role === "line" && props.taskOpen);
+    const sures = answers || (props.role === "chat" && props.besideTask === true);
+    useEffect(() => {
+      if (!sures && held.current.confidence !== null) set({ confidence: null });
+    }, [sures]);
 
     const send = (force = false) => {
       const { role, busy, taskOpen } = latest.current;
@@ -253,10 +260,12 @@ export const Composer = memo(
       if (busy && !force) {
         going.current = true;
         setQueued(true);
+        latest.current.onQueue?.(true);
         backToWords();
         return;
       }
       going.current = false;
+      latest.current.onQueue?.(false);
       const { source } = latest.current;
       let line = text;
       let expr: string | null = null;
@@ -273,7 +282,7 @@ export const Composer = memo(
         expr = line.trim() === "" ? drawn.expr : null;
         line = [line.trim(), "$" + drawn.tex + "$"].filter((each) => each !== "").join(" ");
       }
-      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen }), role, draft: given });
+      latest.current.onSend({ ...sentWords({ role, text: line, files, quote, confidence, source: source ?? null, expr, taskOpen, besideTask: latest.current.besideTask }), role, draft: given });
       set(NO_DRAFT);
       flushPlaces();
       setQueued(false);
@@ -291,14 +300,11 @@ export const Composer = memo(
       }
     };
 
-    useEffect(() => {
-      if (queued && going.current && !props.busy) send(true);
-    });
-
     useLayoutEffect(() => {
       gone.current = false;
       return () => {
         gone.current = true;
+        latest.current.onQueue?.(false);
         if (holdsWords(held.current)) latest.current.onGone?.(held.current);
       };
     }, []);
@@ -360,6 +366,7 @@ export const Composer = memo(
         const next = way === "plain" ? onTheLine(given) : given;
         going.current = false;
         setQueued(false);
+        latest.current.onQueue?.(false);
         setSymbols(false);
         setQuery("");
         set(next);
@@ -380,6 +387,17 @@ export const Composer = memo(
       unqueue: () => {
         going.current = false;
         setQueued(false);
+        latest.current.onQueue?.(false);
+      },
+      go: () => {
+        if (!going.current) return false;
+        if (!content) {
+          going.current = false;
+          setQueued(false);
+          return false;
+        }
+        send(true);
+        return true;
       },
       holds: () => holdsWords(held.current),
     }));
@@ -598,7 +616,7 @@ export const Composer = memo(
     const backToWords = () => (fieldOpen ? mathsField.current?.focus() : box.current?.focus());
 
     const toRow = (): boolean => {
-      const stop = answers ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
+      const stop = sures ? row.current?.querySelector<HTMLElement>("[data-stop]") : null;
       stop?.focus();
       return stop !== null && stop !== undefined;
     };
@@ -710,7 +728,8 @@ export const Composer = memo(
     const field = <MathsField key={fieldMade} ref={mathsField} label="Your answer in maths" initial={fieldStart} takes={fieldTakes.current} onChange={fieldChanged} onKey={onFieldKey} />;
     const help = (words: string) => {
       setMenu(null);
-      latest.current.onHelp?.(words);
+      const { role, source, taskOpen, besideTask } = latest.current;
+      latest.current.onHelp?.(words, sentWords({ role, text: words, files: [], quote: null, confidence: null, source: source ?? null, taskOpen, besideTask, help: true }).signals ?? {});
     };
     const keep_ = (event: React.MouseEvent) => event.preventDefault();
 
@@ -729,9 +748,9 @@ export const Composer = memo(
     const card = props.role === "answer";
     const noHelp = props.busy;
     const stuckRows: LineRow[] = [
-      { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(HELP.hint) },
-      { id: "lost", label: "I’m lost", keys: key("lost"), group: "help", disabled: noHelp, run: () => help(HELP.lost) },
-      { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(HELP.unknown) },
+      { id: "hint", label: "Hint", keys: key("hint"), group: "help", disabled: noHelp, run: () => help(STUCK.hint) },
+      { id: "lost", label: "I’m lost", keys: key("lost"), group: "help", disabled: noHelp, run: () => help(STUCK.lost) },
+      { id: "dont-know", label: "I don’t know", keys: key("unknown"), group: "help", disabled: noHelp, run: () => help(STUCK.unknown) },
     ];
     const moreRows: LineRow[] = [
       ...(props.onTakePhoto ? [{ id: "take-photo", label: "Take photo", icon: "camera", group: "attach", run: takePhoto }] : []),
@@ -834,7 +853,7 @@ export const Composer = memo(
       </span>
     );
     const chosenAt = confidence ? CONFIDENCE.indexOf(confidence) : 0;
-    const answerRow = answers && (
+    const answerRow = sures && (
       <div className={`answer-row${content ? " said" : ""}`} ref={row} role="group" aria-label="How you are answering" data-role="answer-row" onKeyDown={onRowKey}>
         {card && plus}
         {props.memory && <MemorySwitch {...props.memory} stop />}
