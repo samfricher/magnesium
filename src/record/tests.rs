@@ -3392,7 +3392,14 @@ fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
     let path = store::path(&workspace);
     let before = std::fs::read(&path).unwrap();
     let refused = store::open(&workspace).err().unwrap();
-    assert!(refused.contains("newer Magnesium"), "{refused}");
+    assert!(
+        refused.contains(&format!(
+            "record version {}; this one reads {} and older",
+            store::VERSION + 1,
+            store::VERSION
+        )),
+        "{refused}"
+    );
     let unread = store::open_read(&workspace).err().unwrap();
     assert_eq!(unread, refused);
     assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -3405,4 +3412,12 @@ fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
         )
         .unwrap();
     assert!(still_gone);
+    let later = store::in_memory_as_made_before_tasks_named_their_checks().unwrap();
+    later
+        .execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'version'",
+            [(store::VERSION + 1).to_string()],
+        )
+        .unwrap();
+    assert!(store::brought_up_to_date(later).is_err());
 }
