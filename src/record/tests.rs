@@ -3372,3 +3372,37 @@ fn a_record_made_before_tasks_named_their_checks_links_each_open_task_to_the_one
         assert!(conn.execute(refused, []).is_err(), "{refused}");
     }
 }
+
+#[test]
+fn a_record_written_by_a_later_version_is_refused_and_left_as_it_was() {
+    let root = std::env::temp_dir().join(crate::learner::store::new_id("later-test").unwrap());
+    std::fs::create_dir_all(root.join(".magnesium")).unwrap();
+    let _folder = Folder(root.clone());
+    let workspace = crate::workspace::Workspace::discover(&root)
+        .unwrap()
+        .unwrap();
+    {
+        let conn = store::open(&workspace).unwrap();
+        conn.execute_batch(&format!(
+            "UPDATE meta SET value = '{}' WHERE key = 'version'; DROP VIEW turn_kinds;",
+            store::VERSION + 1
+        ))
+        .unwrap();
+    }
+    let path = store::path(&workspace);
+    let before = std::fs::read(&path).unwrap();
+    let refused = store::open(&workspace).err().unwrap();
+    assert!(refused.contains("newer Magnesium"), "{refused}");
+    let unread = store::open_read(&workspace).err().unwrap();
+    assert_eq!(unread, refused);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    let raw = Connection::open(&path).unwrap();
+    let still_gone: bool = raw
+        .query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'turn_kinds')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(still_gone);
+}

@@ -263,8 +263,8 @@ fn a_standing_request_reaches_every_message_and_one_for_every_course_reaches_ano
     let notice = prompt(&e, "p2", "next");
     assert!(notice.contains("Standing requests"), "{notice}");
     assert!(
-        notice.contains("e1 \"I program, use code examples\"")
-            && notice.contains("s1 \"use the course's notation\""),
+        notice.contains("e1 \"I program, use code examples.\"")
+            && notice.contains("s1 \"And here use the course's notation.\""),
         "{notice}"
     );
     let planned = turn(

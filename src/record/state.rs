@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::store::fail;
 
-pub(crate) const PROJECTION_VERSION: &str = "2";
+pub(crate) const PROJECTION_VERSION: &str = "3";
 const WEIGHTS_KEY: &str = "fsrs_weights";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,6 +110,14 @@ pub(crate) struct ItemState {
     pub(crate) last_pass_at: Option<i64>,
     pub(crate) last_gap_at: Option<i64>,
     pub(crate) memory: Option<Memory>,
+    #[serde(default)]
+    pub(crate) answer_passed: Option<NaiveDate>,
+    #[serde(default)]
+    pub(crate) shown_gap: Option<(i64, NaiveDate)>,
+    #[serde(default)]
+    pub(crate) gap_since: bool,
+    #[serde(default)]
+    pub(crate) missed_since: bool,
 }
 
 pub(crate) struct Model {
@@ -521,7 +529,7 @@ fn memory_of(list: &[Event], model: &Model) -> Option<Memory> {
     })
 }
 
-pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
+pub(crate) fn fold(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> ItemState {
     let mut state = ItemState::default();
     for event in list {
         let right = event.mark == "right";
@@ -554,6 +562,9 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             Kind::Pass => {
                 state.sure_wrong = false;
                 state.last_pass_at = Some(event.at);
+                if !event.step {
+                    state.answer_passed = state.answer_passed.max(Some(event.day));
+                }
                 match state.passes.iter_mut().find(|(d, _)| *d == event.day) {
                     Some(found) => found.1 |= event.new_setting,
                     None => state.passes.push((event.day, event.new_setting)),
@@ -562,6 +573,7 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
             Kind::Reset => {
                 state.reset = true;
                 state.passes.clear();
+                state.answer_passed = None;
                 state.anchor = Some(event.day);
                 state.last_gap_at = Some(event.at);
             }
@@ -586,6 +598,7 @@ pub(crate) fn fold(list: &[Event], model: &Model) -> ItemState {
         state.earlier_at = earlier.iter().map(|event| event.at).max();
     }
     state.memory = memory_of(list, model);
+    super::noticed::gaps(seen, list, &mut state);
     state
 }
 
@@ -613,21 +626,29 @@ fn calibration(list: &[Event]) -> BTreeMap<&'static str, Calibration> {
     out
 }
 
-fn put(conn: &Connection, item: &str, list: &[Event], model: &Model) -> Result<(), String> {
+fn worth_keeping(list: &[Event], seen: &[super::noticed::Row], model: &Model) -> Option<ItemState> {
+    let state = fold(list, seen, model);
+    (!list.is_empty() || state != ItemState::default()).then_some(state)
+}
+
+fn put(
+    conn: &Connection,
+    item: &str,
+    list: &[Event],
+    seen: &[super::noticed::Row],
+    model: &Model,
+) -> Result<(), String> {
     conn.execute("DELETE FROM calibration_proj WHERE item = ?1", [item])
         .map_err(fail)?;
-    if list.is_empty() {
+    let Some(state) = worth_keeping(list, seen, model) else {
         conn.execute("DELETE FROM item_state_proj WHERE item = ?1", [item])
             .map_err(fail)?;
         return Ok(());
-    }
+    };
     conn.execute(
         "INSERT INTO item_state_proj(item, state) VALUES(?1, ?2)
          ON CONFLICT(item) DO UPDATE SET state = excluded.state",
-        params![
-            item,
-            serde_json::to_string(&fold(list, model)).map_err(fail)?
-        ],
+        params![item, serde_json::to_string(&state).map_err(fail)?],
     )
     .map_err(fail)?;
     for (confidence, row) in calibration(list) {
@@ -684,12 +705,14 @@ pub(crate) fn refresh(
     }
     let model = Model::load(conn);
     let moves = Moves::load(conn);
+    let seen = super::noticed::rows(conn, &moves, i64::MAX);
     let touched: BTreeSet<String> = items
         .iter()
         .flat_map(|item| [item.clone(), moves.home(item)])
         .collect();
     for item in &touched {
-        put(conn, item, &events_of(conn, &moves, item)?, &model)?;
+        let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
+        put(conn, item, &events_of(conn, &moves, item)?, rows, &model)?;
     }
     stamp(conn)
 }
@@ -706,8 +729,15 @@ pub(crate) fn rebuild_in(conn: &Connection) -> Result<(), String> {
     conn.execute_batch("DELETE FROM item_state_proj; DELETE FROM calibration_proj;")
         .map_err(fail)?;
     let model = Model::load(conn);
-    for (item, list) in events(conn, i64::MAX) {
-        put(conn, &item, &list, &model)?;
+    let (events, seen) = evidence(conn, i64::MAX);
+    for item in events.keys().chain(seen.keys()).collect::<BTreeSet<_>>() {
+        put(
+            conn,
+            item,
+            events.get(item).map_or(&[][..], Vec::as_slice),
+            seen.get(item).map_or(&[][..], Vec::as_slice),
+            &model,
+        )?;
     }
     stamp(conn)
 }
@@ -765,10 +795,39 @@ pub(crate) fn projection_text(conn: &Connection) -> Result<String, String> {
     Ok(out)
 }
 
+type Evidence = (
+    BTreeMap<String, Vec<Event>>,
+    BTreeMap<String, Vec<super::noticed::Row>>,
+);
+
+fn evidence(conn: &Connection, now_ms: i64) -> Evidence {
+    (
+        events(conn, now_ms),
+        super::noticed::rows(conn, &Moves::load(conn), now_ms),
+    )
+}
+
+pub(crate) fn replay(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemState> {
+    let model = Model::load(conn);
+    let (events, seen) = evidence(conn, now_ms);
+    events
+        .keys()
+        .chain(seen.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|item| {
+            let list = events.get(item).map_or(&[][..], Vec::as_slice);
+            let rows = seen.get(item).map_or(&[][..], Vec::as_slice);
+            Some((item.clone(), worth_keeping(list, rows, &model)?))
+        })
+        .collect()
+}
+
 pub(crate) fn states(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemState> {
     let ahead: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM answers WHERE at_ms > ?1)",
+            "SELECT EXISTS(SELECT 1 FROM answers WHERE at_ms > ?1)
+                 OR EXISTS(SELECT 1 FROM observations WHERE at_ms > ?1)",
             [now_ms],
             |r| r.get(0),
         )
@@ -779,9 +838,5 @@ pub(crate) fn states(conn: &Connection, now_ms: i64) -> BTreeMap<String, ItemSta
     {
         return found;
     }
-    let model = Model::load(conn);
-    events(conn, now_ms)
-        .into_iter()
-        .map(|(item, list)| (item, fold(&list, &model)))
-        .collect()
+    replay(conn, now_ms)
 }

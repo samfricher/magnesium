@@ -221,7 +221,7 @@ fn steps_to_watch(
         .collect::<Vec<_>>();
     (!watched.is_empty()).then(|| {
         format!(
-            " It rests on {}, still unsure: if the answer does that step, say in noticed how it went, right or not.",
+            " It rests on {}, still unsure: if the answer does that step, say in noticed, with in_answer, how it went, right or not.",
             watched.join(", ")
         )
     })

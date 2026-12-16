@@ -159,7 +159,7 @@ pub(crate) struct TurnRequest {
     pub(crate) plan: Option<PlanBrief>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(
-        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or, in an answer, a step on another item done right or slipped. Nothing for a bare ok."
+        description = "What this message showed about items it does not mark, one entry an item: a question that shows what they lack, an idea applied or restated right unprompted, or a step on another item done right or slipped. Nothing for a bare ok."
     )]
     pub(crate) noticed: Vec<Noticed>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -201,6 +201,20 @@ pub(crate) struct Noticed {
     pub(crate) saw: Saw,
     #[schemars(description = "One line, in their words where you can.")]
     pub(crate) words: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Ref of the answer the step was done in (any word if one answer); omit for talk."
+    )]
+    pub(crate) in_answer: Option<String>,
+}
+
+impl Noticed {
+    pub(crate) fn named_answer(&self) -> Option<&str> {
+        self.in_answer
+            .as_deref()
+            .map(str::trim)
+            .filter(|named| !named.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
@@ -1604,6 +1618,7 @@ pub(crate) fn write(
     };
     let mut warnings = Vec::new();
     let mut answered = Vec::new();
+    let mut stored_as = Vec::new();
     let open = open_task(&tx, thread, turn_no)?;
     let mut answered_open = false;
     let single = request.answers.len() == 1;
@@ -1660,6 +1675,7 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
         let answer_no = tx.last_insert_rowid();
+        stored_as.push((question_of(answer).map(str::to_owned), answer_no));
         let mut marks = Vec::new();
         for item in &answer.items {
             let posing = Posing {
@@ -1696,10 +1712,11 @@ pub(crate) fn write(
                 ],
             )
             .map_err(fail)?;
+            let agrees = |saw: Saw| (saw == Saw::Used) == (item.mark == Mark::Right);
             let seen = request
                 .noticed
                 .iter()
-                .find(|noticed| noticed.item.trim() == item.item.trim())
+                .find(|noticed| noticed.item.trim() == item.item.trim() && agrees(noticed.saw))
                 .map(|noticed| noticed.words.trim());
             if let Some(note) = item
                 .note
@@ -1744,7 +1761,32 @@ pub(crate) fn write(
     if !said.own_ids {
         super::noticed::mark_mapped(&tx, turn_no)?;
     }
-    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed)?;
+    for one in &noticed {
+        let Some(named) = one.named_answer() else {
+            continue;
+        };
+        if stored_as.len() == 1
+            || stored_as
+                .iter()
+                .any(|(question, _)| question.as_deref() == Some(named))
+        {
+            continue;
+        }
+        let refs: Vec<&str> = stored_as.iter().filter_map(|(q, _)| q.as_deref()).collect();
+        warnings.push(if stored_as.is_empty() {
+            format!(
+                "noticed on {} named in_answer {named}, but this call has no answers; it is kept as said beside an answer",
+                one.item
+            )
+        } else {
+            format!(
+                "noticed on {} named in_answer {named}, none of this call's answers ({}); it is kept as said beside them",
+                one.item,
+                refs.join(", ")
+            )
+        });
+    }
+    let noticed = super::noticed::write(&tx, turn_no, sent_at, &noticed, &stored_as)?;
     let (mut standing, ended) = super::standing::from_turn(
         &tx,
         turn_no,
