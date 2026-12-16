@@ -989,6 +989,43 @@ fn nothing_brought_in_from_the_old_file_waits_for_a_turn_even_after_a_second_mov
 }
 
 #[test]
+fn a_message_whose_mark_the_record_refuses_is_left_out_and_named_and_never_waits() {
+    let (root, workspace) = folder("old-store-mark-refused");
+    drop(store::open(&workspace).unwrap());
+    Connection::open(store::path(&workspace))
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER earlier_handled_kept;
+             DROP TRIGGER earlier_handled_written_once;
+             DROP TABLE earlier_handled;
+             CREATE TABLE earlier_handled(
+               event_id TEXT PRIMARY KEY REFERENCES messages(event_id),
+               outcome TEXT NOT NULL CHECK (outcome IN ('processed','no_change')),
+               request TEXT
+             ) STRICT;",
+        )
+        .unwrap();
+    seed(&workspace, 5, 6);
+    let (conn, waiting) = store::open_and_say(&workspace).unwrap();
+    assert_eq!(waiting, None);
+    assert!(waits_in(&conn).is_empty(), "{:?}", waits_in(&conn));
+    let kept: Vec<Value> = kept_messages(&conn)
+        .into_iter()
+        .map(|row| row[0].clone())
+        .collect();
+    assert_eq!(kept, [Value::Text("e-0".into()), Value::Text("e-2".into())]);
+    let (outcome, why): (String, String) = conn
+        .query_row("SELECT outcome, why FROM earlier_stores", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(outcome, "part");
+    assert!(why.contains("4 (e-1, e-3, e-4, e-5)"), "{why}");
+    drop(conn);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_row_the_record_refuses_is_left_out_and_named_and_the_rest_is_moved() {
     let (root, workspace) = folder("old-store-refused-row");
     let path = seed(&workspace, 5, 30);

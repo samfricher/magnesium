@@ -640,7 +640,8 @@ fn copy(
         let mut message = tx.prepare(KEEP_MESSAGE)?;
         let mut kept = tx.prepare(KEPT_MESSAGE)?;
         let mut dealt_with = tx.prepare(
-            "INSERT OR IGNORE INTO earlier_handled(event_id, outcome, request) VALUES(?1, ?2, ?3)",
+            "INSERT INTO earlier_handled(event_id, outcome, request) VALUES(?1, ?2, ?3)
+             ON CONFLICT(event_id) DO NOTHING",
         )?;
         for (at, (row, new)) in sent.iter().enumerate() {
             let number = new.then(|| numbers.next()).flatten();
