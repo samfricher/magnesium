@@ -9,6 +9,31 @@ import { drive } from "./drive.mjs";
 export const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+const liveChildren = new Set();
+let reapWired = false;
+function wireReap() {
+  if (reapWired) return;
+  reapWired = true;
+  const reapAll = () => {
+    for (const child of liveChildren) {
+      if (child.exitCode === null && !child.killed) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+        }
+      }
+    }
+    liveChildren.clear();
+  };
+  process.on("exit", reapAll);
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      reapAll();
+      process.exit(130);
+    });
+  }
+}
+
 export function ownCopy(binary, { keep = false } = {}) {
   const name = `magnesium-window-run-${process.pid}-${Date.now().toString(36)}`;
   const copy = join(dirname(binary), name);
@@ -63,8 +88,15 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
     delete env.MAGNESIUM_APP_SELFTEST;
     delete env.MAGNESIUM_APP_FOLDER;
     const log = openSync(join(out, `window-${stem(name)}.log`), "w");
+    wireReap();
     const child = spawn(program, [], { env, stdio: ["ignore", log, log] });
-    const exited = new Promise((done) => child.on("exit", (code) => done(code)));
+    if (!keep) liveChildren.add(child);
+    const exited = new Promise((done) =>
+      child.on("exit", (code) => {
+        liveChildren.delete(child);
+        done(code);
+      }),
+    );
     const window = { name, child, exited, driveDir, op: (op, options) => drive(driveDir, op, options) };
     const start = Date.now();
     for (;;) {

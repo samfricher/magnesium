@@ -12,7 +12,17 @@ if [ "${1:-}" != "--quick" ]; then
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/magnesium-window-check.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+WIN_PID=""
+cleanup() {
+  if [ -n "$WIN_PID" ]; then
+    kill "$WIN_PID" 2>/dev/null || true
+    sleep 0.2
+    kill -9 "$WIN_PID" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 mkdir -p "$WORK/Demo-Course" "$WORK/home" "$WORK/window" "$WORK/agent"
 
 cat > "$WORK/claude" <<EOF
@@ -26,6 +36,14 @@ chmod +x "$WORK/claude"
 RUNTIME=""
 if [ -n "${MAGNESIUM_TEST_BINARY:-}" ]; then
   RUNTIME=$MAGNESIUM_TEST_BINARY
+elif [ -x "$ROOT/../target/debug/magnesium" ] && [ -x "$ROOT/../target/release/magnesium" ]; then
+  if [ "$ROOT/../target/debug/magnesium" -nt "$ROOT/../target/release/magnesium" ]; then
+    RUNTIME="$ROOT/../target/debug/magnesium"
+  else
+    RUNTIME="$ROOT/../target/release/magnesium"
+  fi
+elif [ -x "$ROOT/../target/debug/magnesium" ]; then
+  RUNTIME="$ROOT/../target/debug/magnesium"
 elif [ -x "$ROOT/../target/release/magnesium" ]; then
   RUNTIME="$ROOT/../target/release/magnesium"
 else
@@ -79,7 +97,10 @@ MAGNESIUM_APP_SELFTEST="$WORK/report.json" \
 MAGNESIUM_APP_AGENT="$WORK/claude" \
 MAGNESIUM_APP_HOME="$WORK/window" \
 MAGNESIUM_APP_FOLDER="$WORK/Demo-Course" \
-  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 || true
+  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 &
+WIN_PID=$!
+wait "$WIN_PID" || true
+WIN_PID=""
 
 if [ ! -f "$WORK/report.json" ]; then
   echo "the window wrote no report. Its output:" >&2

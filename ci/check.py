@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -13,13 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("core", "python", "docs")
 
 
-def commands(scope: str) -> list[list[str]]:
+def commands(scope: str, *, fast: bool = False) -> list[list[str]]:
     python = sys.executable
+    test_cmd = (
+        ["cargo", "nextest", "run", "--locked", "--status-level=fail"]
+        if fast and shutil.which("cargo-nextest")
+        else ["cargo", "test", "--locked"]
+    )
     return {
         "core": [
             ["cargo", "fmt", "--all", "--check"],
             ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"],
-            ["cargo", "test", "--locked"],
+            test_cmd,
         ],
         "python": [
             [python, "-m", "unittest", "discover", "-s", "ci", "-p", "test_*.py"],
@@ -39,11 +46,13 @@ def selected_scopes(requested: list[str]) -> list[str]:
     return [scope for scope in SCOPES if scope in selected]
 
 
-def environment(*, offline: bool) -> dict[str, str]:
+def environment(*, offline: bool, fast: bool = False) -> dict[str, str]:
     env = os.environ.copy()
     env.pop("MAGNESIUM_TEST_BINARY", None)
     if offline:
         env["CARGO_NET_OFFLINE"] = "true"
+    if fast and "PROPTEST_CASES" not in env:
+        env["PROPTEST_CASES"] = "16"
     return env
 
 
@@ -66,22 +75,42 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("scopes", nargs="*", metavar="SCOPE", help="all (default), core, python, or docs")
     parser.add_argument("--list", action="store_true", help="show the commands without running them")
     parser.add_argument("--offline", action="store_true", help="require Cargo's cached dependencies")
+    parser.add_argument("--fast", action="store_true", help="use cargo-nextest, fewer proptest cases, and parallel python/docs checks")
     args = parser.parse_args(argv)
     unknown = set(args.scopes) - {"all", *SCOPES}
     if unknown:
         parser.error(f"unknown scope: {', '.join(sorted(unknown))}")
-    steps = [command for scope in selected_scopes(args.scopes) for command in commands(scope)]
+    scopes = selected_scopes(args.scopes)
+    steps = [command for scope in scopes for command in commands(scope, fast=args.fast)]
     if args.list:
         for command in steps:
             print(shlex.join(command))
         return 0
-    env = environment(offline=args.offline)
+    env = environment(offline=args.offline, fast=args.fast)
     started = time.monotonic()
-    for command in steps:
-        failure = run(command, env)
-        if failure:
-            print(failure, file=sys.stderr)
-            return 1
+    if args.fast:
+        non_core = [cmd for scope in scopes if scope != "core" for cmd in commands(scope, fast=True)]
+        core_cmds = commands("core", fast=True) if "core" in scopes else []
+        futures = []
+        with ThreadPoolExecutor(max_workers=max(1, len(non_core))) as pool:
+            for cmd in non_core:
+                futures.append(pool.submit(run, cmd, env))
+            for cmd in core_cmds:
+                failure = run(cmd, env)
+                if failure:
+                    print(failure, file=sys.stderr)
+                    return 1
+            for fut in futures:
+                failure = fut.result()
+                if failure:
+                    print(failure, file=sys.stderr)
+                    return 1
+    else:
+        for command in steps:
+            failure = run(command, env)
+            if failure:
+                print(failure, file=sys.stderr)
+                return 1
     print(f"\nSelected local checks passed in {time.monotonic() - started:.0f} s. Live-model checks are separate.")
     return 0
 

@@ -83,6 +83,14 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertNotIn("MAGNESIUM_TEST_BINARY", env)
             self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
 
+    def test_fast_mode_sets_proptest_cases_and_uses_nextest_when_installed(self):
+        with mock.patch.object(check.shutil, "which", return_value="/opt/homebrew/bin/cargo-nextest"):
+            code, _, _, calls = run_check("core", "--fast")
+        self.assertEqual(code, 0)
+        self.assertIn(["cargo", "nextest", "run", "--locked", "--status-level=fail"], [cmd for cmd, _, _ in calls])
+        for _, _, env in calls:
+            self.assertEqual(env["PROPTEST_CASES"], "16")
+
 
 if __name__ == "__main__":
     unittest.main()

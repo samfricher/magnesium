@@ -642,7 +642,7 @@ const session = (actions: Actions) => {
 
 async function lesson(actions: Actions) {
   actions.continueRecent();
-  await wait(200);
+  for (let n = 0; n < 60 && !actions.session(); n++) await wait(50);
   await settle();
 }
 

@@ -10,37 +10,54 @@ esac
 
 if [ "$PART" != "--rust" ]; then
   [ -d node_modules ] || npm ci
-  npm run build
-  node scripts/test-task-line.mjs
-  node scripts/test-setup.mjs
-  node scripts/test-next.mjs
-  node scripts/test-record-sign.mjs
-  node scripts/test-paper-time.mjs
-  node scripts/test-prefs.mjs
-  node scripts/test-formats.mjs
-  node scripts/test-earlier.mjs
-  node scripts/test-work-lines.mjs
-  node scripts/test-not-tried.mjs
-  node scripts/test-step-head.mjs
-  node scripts/test-words-batch.mjs
-  node scripts/test-reveal.mjs
-  node scripts/test-quote.mjs
-  node scripts/test-dispute.mjs
-  node scripts/test-docs.mjs
-  node scripts/test-reading.mjs
-  node scripts/test-answer.mjs
-  node scripts/test-held-answer.mjs
-  node scripts/test-blocks.mjs
-  node scripts/test-cite.mjs
-  node scripts/test-prove.mjs
-  node scripts/test-maths.mjs
-  node scripts/test-pages.mjs
+  LOGDIR=$(mktemp -d "${TMPDIR:-/tmp}/mg-pages-check.XXXXXX")
+  trap 'rm -rf "$LOGDIR"' EXIT
+  npx tsc --noEmit >"$LOGDIR/tsc.log" 2>&1 &
+  P_TSC=$!
+  npx vite build >"$LOGDIR/vite.log" 2>&1 &
+  P_VITE=$!
+  node scripts/run-tests.mjs \
+    scripts/test-task-line.mjs \
+    scripts/test-setup.mjs \
+    scripts/test-next.mjs \
+    scripts/test-record-sign.mjs \
+    scripts/test-paper-time.mjs \
+    scripts/test-prefs.mjs \
+    scripts/test-formats.mjs \
+    scripts/test-earlier.mjs \
+    scripts/test-work-lines.mjs \
+    scripts/test-not-tried.mjs \
+    scripts/test-step-head.mjs \
+    scripts/test-words-batch.mjs \
+    scripts/test-reveal.mjs \
+    scripts/test-quote.mjs \
+    scripts/test-dispute.mjs \
+    scripts/test-docs.mjs \
+    scripts/test-reading.mjs \
+    scripts/test-answer.mjs \
+    scripts/test-held-answer.mjs \
+    scripts/test-blocks.mjs \
+    scripts/test-cite.mjs \
+    scripts/test-prove.mjs \
+    scripts/test-maths.mjs \
+    scripts/test-pages.mjs >"$LOGDIR/tests.log" 2>&1 &
+  P_TESTS=$!
+  FAIL=0
+  wait "$P_TSC" || { cat "$LOGDIR/tsc.log" >&2; FAIL=1; }
+  wait "$P_VITE" || { cat "$LOGDIR/vite.log" >&2; FAIL=1; }
+  wait "$P_TESTS" || { cat "$LOGDIR/tests.log" >&2; FAIL=1; }
+  if [ "$FAIL" != 0 ]; then exit 1; fi
+  cat "$LOGDIR/tests.log"
 fi
 if [ "$PART" != "--pages" ]; then
   [ -d dist ] || npm run build
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
-  cargo test --locked -p mg-core
+  if command -v cargo-nextest >/dev/null 2>&1; then
+    cargo nextest run --locked -p mg-core --status-level=fail
+  else
+    cargo test --locked -p mg-core
+  fi
 fi
 
 if [ "$PART" = "--window" ]; then
