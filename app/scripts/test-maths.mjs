@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(name, context, next) {
+    try {
+      return next(name, context);
+    } catch (error) {
+      if (name.startsWith(".") && !name.endsWith(".ts")) return next(`${name}.ts`, context);
+      throw error;
+    }
+  },
+});
 const { buildUp, enclosed, fieldFromLine, fieldMaths, fieldShortcuts, findSymbols, fromTex, lineFromTex, mathsAmongWords, previewOf, putFor, readLine, sentMaths, symbolRows, typeOnto, wordsFor } =
   await import("../src/maths.ts");
 const { sentWords } = await import("../src/lesson.ts");
 const { cleanPrefs } = await import("../src/prefs.ts");
 const { closeScripts } = await import("../src/spacing.ts");
+const { drawFormula } = await import("../src/render.ts");
 
 const { default: temml } = await import("temml");
 const draw = (tex, displayMode = false) => temml.renderToString(tex, { displayMode, wrap: displayMode ? "none" : "tex", throwOnError: true, trust: false });
@@ -22,9 +35,20 @@ for (const sign of ["\\le", "<", "=", "\\to", "\\vdash", "\\mid", "\\subseteq", 
         const drawn = draw(around(`${sign}${script}`), displayMode);
         const closed = closeScripts(drawn);
         assert.equal(unspaced(closed), unspaced(drawn), around(`${sign}${script}`));
+        assert.equal(drawFormula(around(`${sign}${script}`), displayMode), closed, around(`${sign}${script}`));
         if (closed !== drawn) spacings += 1;
       }
 assert.ok(spacings > 2000, `${spacings} formulas were spaced`);
+
+const EM = { em: 1, rem: 1, ex: 0.5, ch: 0.5, mu: 1 / 18, px: 1 / 16, pt: 1 / 12, bp: 1 / 12, pc: 1, in: 6, cm: 6 / 2.54, mm: 0.6 / 2.54 };
+const lengths = (drawn) => [...drawn.matchAll(/<[^>]+>/g)].flatMap(([tag]) => [...tag.matchAll(/="([^"]*)"/g)]).flatMap(([, value]) => [...value.matchAll(/([+-]?)(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+)(em|rem|ex|ch|mu|px|pt|bp|pc|in|cm|mm)(?![a-z])/g)].map(([, , size, unit]) => Number(size) * EM[unit]));
+for (const tex of ["\\rule{1cm}{17000cm}", "\\rule{1in}{43000in}", "\\rule{1mm}{1699mm}", "\\rule[-9000em]{1em}{1em}", "\\raisebox{-9000em}{x}", "\\raisebox{20cm}{x}", "\\hspace{17000cm}", "\\kern-9000em x", "\\lower 900cm x", "\\raise 900cm x", "a \\above 900cm b", "\\genfrac{(}{)}{900cm}{0}{a}{b}", "\\rule{1cm}{1000000000000000000000000cm}", "\\def\\arraystretch{900}\\begin{matrix} a \\\\ b \\end{matrix}", "\\mkern9000mu x", "\\rule{9000pt}{1pc}"])
+  for (const display of [false, true]) {
+    const most = Math.max(...lengths(drawFormula(tex, display)));
+    assert.ok(most <= 50.0001, `${tex} draws a length of ${most} em`);
+  }
+for (const [tex, kept] of [["\\rule{1px}{451px}", 'height="451px"'], ["\\rule{1px}{-451px}", 'height="-451px"'], ["\\rule{2em}{3pt}", 'width="2em" height="2.9888pt"'], ["\\rule{20cm}{1mm}", 'width="20cm"'], ["\\text{900cm}", "<mtext>900cm</mtext>"]]) assert.ok(drawFormula(tex, false).includes(kept), `${tex}: ${drawFormula(tex, false)}`);
+for (const tex of ["\\frac{a}{b} \\le_p \\sum_i x_i", "\\begin{aligned} A &= B \\\\ &\\le C \\end{aligned}", "\\Big( x \\Big)", "x\\;y\\!z\\quad w", "\\boxed{x}", "\\colorbox{red}{x}", "\\begin{array}{c} a \\\\ b \\end{array}"]) assert.equal(drawFormula(tex, true), closeScripts(draw(tex, true)), tex);
 
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
 assert.equal(answers.length, 8);
