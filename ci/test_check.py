@@ -3,6 +3,7 @@ import io
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -111,12 +112,61 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertIn("Missing prerequisite: cargo-nextest", err)
 
 
+RUST_TEST = re.compile(
+    r"^[ \t]*#\[(?:\w+::)*test(?:\(.*\))?\]\n"
+    r"(?:[ \t]*#\[.*\]\n)*"
+    r"[ \t]*(?:pub(?:\(.*?\))? )?(?:async )?fn (\w+)",
+    re.M,
+)
+
+
 def rust_tests(folder):
     return {
         "::".join((*path.relative_to(folder).with_suffix("").parts, name)): path
         for path in sorted(folder.rglob("*.rs"))
-        for name in re.findall(r"^#\[test\]\n(?:#\[.*\]\n)*fn (\w+)", path.read_text(encoding="utf-8"), re.M)
+        for name in RUST_TEST.findall(path.read_text(encoding="utf-8"))
     }
+
+
+class RustTestNamesTests(unittest.TestCase):
+    def test_indented_async_and_public_tests_are_found_and_helpers_are_not(self):
+        source = """
+#[test]
+#[cfg(unix)]
+fn at_the_top() {}
+
+#[tokio::test]
+async fn waits() {}
+
+#[cfg(test)]
+fn helper() {}
+
+#[cfg(test)]
+mod tests {
+    fn indented_helper() {}
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "slow"]
+    fn in_a_module() {}
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waits_in_a_module() {}
+
+    #[test]
+    pub fn public() {}
+
+    #[test]
+    pub(crate) fn public_in_the_crate() {}
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "outer" / "inner.rs"
+            path.parent.mkdir()
+            path.write_text(source, encoding="utf-8")
+            found = rust_tests(Path(folder))
+        self.assertEqual(found, {f"outer::inner::{name}": path for name in (
+            "at_the_top", "waits", "in_a_module", "waits_in_a_module", "public", "public_in_the_crate")})
 
 
 class NextestConfigTests(unittest.TestCase):
