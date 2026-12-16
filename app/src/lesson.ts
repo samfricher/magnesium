@@ -19,6 +19,7 @@ export type LessonTurn = Omit<Turn, "posed"> & {
   question?: string;
   closing?: string[];
   held?: string;
+  lost?: true;
 };
 
 export type Live = {
@@ -40,6 +41,7 @@ export type Live = {
   closing?: string[];
   step?: StepBegun;
   held?: string;
+  lost?: true;
 };
 
 export type Notice = { kind: NoticeKind; text: string };
@@ -117,6 +119,7 @@ export function turnOf(live: Live): LessonTurn {
     ...(live.closing ? { closing: live.closing } : {}),
     ...(live.step ? { step: live.step } : {}),
     ...(live.held ? { held: live.held } : {}),
+    ...(live.lost ? { lost: true } : {}),
   };
 }
 
@@ -195,7 +198,7 @@ function onEvent(state: SessionState, event: AgentEvent): SessionState {
       return {
         ...state,
         cards: [],
-        live: { ...live, done, streaming: "", status: "idle", error: event.error, interrupted: event.interrupted },
+        live: { ...live, done, streaming: "", status: "idle", error: event.error, interrupted: event.interrupted, ...(unanswered(event, tutorText(live) !== "") && live.learner.trim() !== "" ? { lost: true as const } : {}) },
         notices: event.error ? addNotice(state.notices.filter((n) => !waitingOut(n.text)), { kind: "turn", text: event.error }) : state.notices.filter((n) => !waitingOut(n.text)),
       };
     }
@@ -359,7 +362,7 @@ export function reduce(state: SessionState, action: Action): SessionState {
     case "failed":
       return {
         ...state,
-        live: state.live ? { ...state.live, status: "idle", error: action.error } : null,
+        live: state.live ? { ...state.live, status: "idle", error: action.error, ...(tutorText(state.live) === "" && !state.live.interrupted ? { lost: true as const } : {}) } : null,
         notices: addNotice(state.notices, { kind: "turn", text: action.error }),
       };
     case "unsent": {

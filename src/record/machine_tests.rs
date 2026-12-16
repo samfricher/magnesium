@@ -376,7 +376,7 @@ impl StateMachineTest for Record {
                 let committed = written(
                     &mut record.conn,
                     n,
-                    &json!({"message": "answer", "answers": [answer], "noticed": step.iter().map(|(step, saw)| json!({"item": ITEMS[*step], "saw": saw, "words": "in the answer"})).collect::<Vec<_>>()}),
+                    &json!({"message": "answer", "answers": [answer], "noticed": step.iter().map(|(step, saw)| json!({"item": ITEMS[*step], "saw": saw, "words": "in the answer", "in_answer": "it"})).collect::<Vec<_>>()}),
                     false,
                     at,
                 );
@@ -506,11 +506,7 @@ impl StateMachineTest for Record {
         conn.execute_batch("ROLLBACK TO rebuilt; RELEASE rebuilt")
             .expect("the rebuild is undone");
         assert_eq!(kept, rebuilt, "the kept projections differ from a rebuild");
-        let model = state::Model::load(conn);
-        let replayed: BTreeMap<String, state::ItemState> = state::events(conn, i64::MAX)
-            .into_iter()
-            .map(|(item, list)| (item, state::fold(&list, &model)))
-            .collect();
+        let replayed = state::replay(conn, i64::MAX);
         assert_eq!(
             state::projected(conn).expect("the projections read"),
             replayed

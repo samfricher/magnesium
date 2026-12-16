@@ -256,9 +256,10 @@ type TurnProps = {
   onMark?: (mark: Mark) => void;
   onStrike?: Strike;
   waiting?: boolean;
+  place: string;
 };
 
-export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting }: TurnProps) {
+export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, opensNow, writing, divider, task, showQuestion, onSource, onNote, onMark, onStrike, waiting, place }: TurnProps) {
   const reply = turn.tutor;
   return (
     <article className={`turn${open ? " open" : ""}${first ? " first" : ""}${last ? " last" : ""}`} data-ms={turn.ms}>
@@ -277,7 +278,7 @@ export const Turn = memo(function Turn({ turn, first, last, open, linksOpen, ope
       )}
       {reply.trim() !== "" && (
         <div className="tutor">
-          <Rich text={reply} final={!writing} stopped={turn.interrupted} linksOpen={linksOpen} opensNow={opensNow} onSource={onSource} onNote={onNote} task={task ?? turn.posed} caret={writing} />
+          <Rich text={reply} final={!writing} stopped={turn.interrupted} linksOpen={linksOpen} opensNow={opensNow} onSource={onSource} onNote={onNote} task={task ?? turn.posed} caret={writing} place={place} />
         </div>
       )}
       {turn.interrupted && <p className="record quiet stopped">Stopped.</p>}

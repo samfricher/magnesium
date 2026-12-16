@@ -34,6 +34,10 @@ const turns = [
     starts: "Now closures",
     tutor: reply("A closure carries the environment it was made in. Here is a program where that decides the answer.", "evaluate", "Under dynamic scope, the call would extend $\\rho_3$ instead, and the answer would be $15$."),
   },
+  {
+    starts: "Power again",
+    tutor: reply("Here is the same picture as before. Predict once more before you move it.", "power", "Compare what you say now with what you said then."),
+  },
 ].map((each) => ({ ...each, turn: talk("week6-intervals.3") }));
 for (const each of turns) delete each.turn.reply.task;
 writeFileSync(script, JSON.stringify(turns));
@@ -84,7 +88,15 @@ if (both.filter((each) => /0\.775/.test(each.text)).length !== 2) problem(`the s
 const closePane = () => step(w, "close the pane", { op: "click", target: "plan-toggle", by: "drive" });
 await closePane();
 
+await step(w, "the next send fails", { op: "refuse_sends", count: 1 });
+await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
+await step(w, "Next, reductions", { op: "type", text: "Next, reductions", replace: true });
+await step(w, "send, and fail", { op: "key", key: "Enter" });
+await settle(w, 1200);
 await say("Next, reductions");
+const sends = ((await w.op({ op: "transcript" })).transcript ?? []).filter((each) => each.kind === "send" && each.text === "Next, reductions");
+const carried = sends.map((each) => [each.refused === true, /predicted "it rises, but not four times"; now at n = 36/.test(each.signals?.picture ?? "")]);
+if (JSON.stringify(carried) !== JSON.stringify([[true, true], [false, true]])) problem(`the prediction did not go again after a send that failed: ${JSON.stringify(sends)}`);
 await inView(1);
 for (let n = 0; n < 3; n++) await step(w, "next", { op: "click", target: "visual-next", picture: 1 });
 await settle(w, 500);
@@ -107,6 +119,18 @@ await step(w, "open beside", { op: "click", target: "visual-beside", picture: 2 
 await settle(w, 900);
 await shoot(w, "evaluate-beside", "in the side pane", schemes);
 
+await closePane();
+await say("Power again");
+await inView(3);
+const [first, , , second] = await seen();
+if (!second?.asked || second.typed !== "" || /0\.775/.test(second.text)) problem(`the same picture in a later reply did not ask again: ${JSON.stringify(second)}`);
+if (first?.asked || first?.said !== "You predicted it rises, but not four times" || !/0\.775/.test(first?.text ?? "")) problem(`the earlier picture lost its prediction: ${JSON.stringify(first)}`);
+await shoot(w, "power-again", "the same picture asked again in a later reply", schemes);
+await step(w, "predict again", { op: "focus", target: "visual-predict", picture: 3 });
+await step(w, "predict again", { op: "type", text: "it rises again", replace: true });
+await step(w, "try it again", { op: "click", target: "visual-try", picture: 3 });
+await settle(w, 400);
+
 const all = await seen();
 writeFileSync(join(out, "visuals.json"), JSON.stringify(all, null, 2));
 for (const each of all) {
@@ -118,5 +142,18 @@ if (errors.errors?.length > 0) problem(`the page had errors: ${JSON.stringify(er
 const told = readFileSync(join(scratch, "model.log"), "utf8");
 if (!told.includes('Picture: How likely is this test to notice the difference?: predicted \\"it rises, but not four times\\"; now at n = 36')) problem("the tutor was not told the prediction and where the picture stood");
 await quit(w);
+
+const r = await launch("visuals-again", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
+await step(r, "size", { op: "frame", width: 1180, height: 860 });
+await settle(r, 1500);
+await step(r, "scroll to the first picture", { op: "scroll", picture: 0 });
+await settle(r, 1500);
+const kept = ((await r.op({ op: "visuals" })).visuals ?? [])[0];
+if (kept?.asked || kept?.said !== "You predicted it rises, but not four times" || !/0\.775/.test(kept?.text ?? "")) problem(`the picture did not keep its prediction and place when the lesson opened again: ${JSON.stringify(kept)}`);
+await step(r, "scroll to the later copy", { op: "scroll", picture: 3 });
+await settle(r, 1500);
+const later = ((await r.op({ op: "visuals" })).visuals ?? [])[3];
+if (later?.asked || later?.said !== "You predicted it rises again") problem(`the later copy, after a send that failed, did not keep its own prediction when the lesson opened again: ${JSON.stringify(later)}`);
+await quit(r);
 console.log(run.problems.length === 0 ? `the pictures are in ${out}` : `${run.problems.length} problems`);
 process.exit(run.problems.length === 0 ? 0 : 1);

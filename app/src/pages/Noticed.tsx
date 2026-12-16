@@ -32,7 +32,7 @@ function Message({ event, day, acts }: { event: string; day: string; acts: Notic
     return (
       <div className="map-message" data-role="noticed-message">
         <p className="map-message-who">The tutor wrote, {shortDay(day)}</p>
-        <Rich text={message.text} final onSource={(source) => acts.onRead(source.path, source.page)} onNote={acts.onNote} />
+        <Rich text={message.text} final onSource={(source) => acts.onRead(source.path, source.page)} onNote={acts.onNote} place={`noticed\u0000${event}`} />
       </div>
     );
   const quoted = splitQuote(asShown({ learner: message.text }).text);

@@ -42,6 +42,8 @@ const lesson = [
   ["grows at once", `Before.\n\n${fence('visual({ title: "Grows at once", draw: () => "x" });\nconst held = [];\nwhile (true) held.push({ n: held.length, tape: "0110" });')}\n\nAfter the twelfth.`],
   ["grows when moved", `Before.\n\n${fence('visual({ title: "Grows when moved", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => { const held = []; while (n > 0) held.push(new Array(1000).fill(n)); return `n is ${n}`; } });')}\n\nAfter the thirteenth.`],
   ["asks at once", `Before.\n\n${fence('visual({ title: "Asks at once", controls: { n: [0, 3, 0, 1] }, draw: ({ n }) => `n is ${n ? new Float64Array(3e8).fill(1).length : 0}` });')}\n\nAfter the fourteenth.`],
+  ["tall question", `Before.\n\n${fence(`visual({ title: "Tall question", predict: String.raw\`$\\def\\arraystretch{40}\\begin{matrix} ${Array(10).fill("a").join(" \\\\ ")} \\end{matrix}$\`, draw: () => "x" });`)}\n\nAfter the tall one.`],
+  ["slow to start", `Before.\n\n${fence('visual({ title: "Slow to start", draw: () => { const end = Date.now() + 3000; while (Date.now() < end) {} return "drawn after three seconds"; } });')}\n\nAfter the slow one.`],
 ];
 const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
@@ -203,6 +205,18 @@ const large = await ended(14);
 if (!/too much memory at once/.test(large?.failed ?? "")) problem(`one call was given 2.4 GB: ${JSON.stringify(large)}`);
 await settle(w, 1500);
 run.memory = { atRest, grew, later: Math.round(((await all()).memory ?? 0) / 2 ** 20) };
+
+await say("tall question");
+const tall = await one(15);
+await settle(w, 800);
+const clamped = await one(15);
+if (!/too tall/.test(clamped?.failed ?? "") || clamped.height > 5002) problem(`a question that makes the card too tall was not refused: ${JSON.stringify(clamped ?? tall)}`);
+await shoot(w, "tall-question", "a card too tall to show", ["light"]);
+
+await say("slow to start");
+let slowly = await one(16);
+for (const began = Date.now(); slowly?.failed === null && !/three seconds/.test(slowly?.text ?? "") && Date.now() - began < 9000; slowly = await one(16));
+if (slowly?.failed !== null || !/drawn after three seconds/.test(slowly?.text ?? "")) problem(`a first drawing of 3 s was stopped: ${JSON.stringify(slowly)}`);
 
 await settle(w, 500);
 const state = await w.op({ op: "errors" });

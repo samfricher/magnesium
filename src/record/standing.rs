@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::store::fail;
 
@@ -338,72 +339,102 @@ pub(crate) fn rescope(
     Ok((moved, ending))
 }
 
-#[derive(Debug, PartialEq)]
-enum Said {
-    Word(String),
-    Stop(char),
+fn word_of(text: &str) -> Option<String> {
+    let word = text.trim_matches(['\'', '\u{2019}']);
+    (!word.is_empty()).then(|| word.to_lowercase().replace('\u{2019}', "'"))
 }
 
-fn said_in(text: &str) -> Vec<Said> {
-    let text = text.to_lowercase().replace('\u{2019}', "'");
-    let mut said = Vec::new();
-    let mut word = String::new();
-    for c in text.chars().chain([' ']) {
-        if c.is_alphanumeric() || c == '\'' {
-            word.push(c);
-            continue;
+struct Said<'a> {
+    words: Vec<(String, usize, std::ops::Range<usize>)>,
+    sentences: Vec<(usize, &'a str)>,
+}
+
+fn words_of(text: &str) -> Said<'_> {
+    let mut said = Said {
+        words: Vec::new(),
+        sentences: Vec::new(),
+    };
+    for (from, sentence) in text.split_sentence_bound_indices() {
+        for (at, word) in sentence.unicode_word_indices() {
+            if let Some(found) = word_of(word) {
+                let at = from + at;
+                said.words
+                    .push((found, said.sentences.len(), at..at + word.len()));
+            }
         }
-        let whole = std::mem::take(&mut word);
-        let whole = whole.trim_matches('\'');
-        if !whole.is_empty() {
-            said.push(Said::Word(whole.to_owned()));
-        }
-        if ",.;:!?\n\u{2014}\u{2013}".contains(c) {
-            said.push(Said::Stop(c));
-        }
+        said.sentences.push((from, sentence));
     }
     said
 }
 
-const AGAINST: [&str; 16] = [
-    "no", "not", "never", "nor", "without", "stop", "quit", "avoid", "cannot", "dont", "hate",
-    "dislike", "less", "fewer", "instead", "rather",
-];
-
-fn against(said: &Said) -> bool {
-    matches!(said, Said::Word(word) if AGAINST.contains(&word.as_str()) || word.ends_with("n't"))
+fn fits(words: &str) -> bool {
+    one_line(words).len() <= WORDS_BYTES
 }
 
-fn turned_against(before: &[Said]) -> bool {
-    let clause = before
-        .iter()
-        .enumerate()
-        .rev()
-        .take_while(|(at, said)| match said {
-            Said::Word(word) => word != "but",
-            Said::Stop(',') => {
-                let last = at.checked_sub(1).map(|last| &before[last]);
-                last.is_some_and(|last| against(last) && *last != Said::Word("no".to_owned()))
-            }
-            Said::Stop(_) => false,
-        });
-    clause.into_iter().any(|(_, said)| against(said))
+fn around(own: &str, said: &Said, run: std::ops::RangeInclusive<usize>) -> Option<String> {
+    let (first, last) = (said.words[*run.start()].1, said.words[*run.end()].1);
+    let within: Vec<usize> = (0..said.words.len())
+        .filter(|at| (first..=last).contains(&said.words[*at].1))
+        .collect();
+    let (start, end) = (within[0], within[within.len() - 1]);
+    let text = |lo: usize, hi: usize| {
+        format!(
+            "{}{}{}",
+            if lo > start { "\u{2026}" } else { "" },
+            &own[said.words[lo].2.start..said.words[hi].2.end],
+            if hi < end { "\u{2026}" } else { "" }
+        )
+    };
+    let (mut lo, mut hi) = (*run.start(), *run.end());
+    if !fits(&text(lo, hi)) {
+        return None;
+    }
+    loop {
+        let before = (lo > start && fits(&text(lo - 1, hi))).then(|| lo -= 1);
+        let after = (hi < end && fits(&text(lo, hi + 1))).then(|| hi += 1);
+        if before.is_none() && after.is_none() {
+            return Some(text(lo, hi));
+        }
+    }
 }
 
-fn copied_from(words: &str, message: &str) -> bool {
-    let wanted: Vec<Said> = said_in(words)
+fn sentences_holding(words: &str, message: &str) -> Result<String, String> {
+    let not_theirs = || "send the learner's own words, copied from this message".to_owned();
+    let wanted: Vec<String> = words_of(words)
+        .words
         .into_iter()
-        .filter(|said| matches!(said, Said::Word(_)))
+        .map(|(word, _, _)| word)
         .collect();
-    let message = said_in(super::turn::own_words(message));
-    let places: Vec<usize> = (0..message.len())
-        .filter(|at| matches!(message[*at], Said::Word(_)))
+    if wanted.is_empty() {
+        return Err(not_theirs());
+    }
+    let own = super::turn::own_words(message);
+    let said = words_of(own);
+    let runs: Vec<std::ops::RangeInclusive<usize>> = said
+        .words
+        .windows(wanted.len())
+        .enumerate()
+        .filter(|(_, run)| run.iter().map(|(word, _, _)| word).eq(&wanted))
+        .map(|(at, _)| at..=at + wanted.len() - 1)
         .collect();
-    let mut runs = places
-        .windows(wanted.len().max(1))
-        .filter(|run| run.iter().map(|at| &message[*at]).eq(&wanted))
-        .peekable();
-    runs.peek().is_some() && runs.all(|run| !turned_against(&message[..run[0]]))
+    let Some(first) = runs.first() else {
+        return Err(not_theirs());
+    };
+    let held: BTreeSet<usize> = runs
+        .iter()
+        .flat_map(|run| said.words[*run.start()].1..=said.words[*run.end()].1)
+        .collect();
+    let whole = held
+        .iter()
+        .map(|at| said.sentences[*at].1.trim())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if fits(&whole) {
+        return Ok(whole);
+    }
+    around(own, &said, first.clone()).ok_or_else(|| {
+        format!("the words sent are longer than {WORDS_BYTES} bytes; send the part of theirs that is the request")
+    })
 }
 
 pub(crate) fn from_turn(
@@ -419,11 +450,18 @@ pub(crate) fn from_turn(
     for wish in sent {
         let words = wish.words.as_deref().map(str::trim).unwrap_or_default();
         if !words.is_empty() {
-            if !message.is_some_and(|message| copied_from(words, message)) {
-                warnings.push("the standing request was not kept: send the learner's own whole sentence, copied from this message".to_owned());
-                continue;
-            }
-            match add(tx, Some(turn_no), words, wish.every_course, now_ms) {
+            let words = match message.map(|message| sentences_holding(words, message)) {
+                Some(Ok(words)) => words,
+                Some(Err(why)) => {
+                    warnings.push(format!("the standing request was not kept: {why}"));
+                    continue;
+                }
+                None => {
+                    warnings.push("the standing request was not kept: send the learner's own words, copied from this message".to_owned());
+                    continue;
+                }
+            };
+            match add(tx, Some(turn_no), &words, wish.every_course, now_ms) {
                 Ok(kept) => told.push(format!(
                     "kept for {}, until they remove it: {}",
                     if kept.every_course {
