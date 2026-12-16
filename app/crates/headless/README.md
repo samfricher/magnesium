@@ -20,6 +20,14 @@ One of them, from `app/`:
     node scripts/headless.mjs selftest --copies 4 --runs <scratch dir>
     node scripts/headless.mjs script visuals.mjs --copies 4 --runs <scratch dir>
 
+One part of one of them, from a fresh start, with what it needs set up by the shortest path:
+
+    node scripts/headless.mjs selftest --list
+    node scripts/headless.mjs selftest --only what-the-window-saw --runs <scratch dir>
+    node scripts/headless.mjs script visuals-use.mjs --only reopen --runs <scratch dir>
+
+The self-test's report gives the time each part took, and every wait of a second or more.
+
 Each run builds the host, the pages and the runtime first, so nothing stale is run.
 The pages go into a folder of the run, not into `dist`.
 `--host`, `--dist` and `--runtime` name a ready-made one instead, and the last line says so.

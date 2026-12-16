@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { APP, openRun } from "./window.mjs";
+import { APP, openRun, sleep } from "./window.mjs";
 
 for (const key of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC)/.test(key)) delete process.env[key];
 const [binary, outArg, runtimeProgram] = process.argv.slice(2);
@@ -48,6 +48,11 @@ writeFileSync(script, JSON.stringify(turns));
 
 const w = await launch("visuals", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
 const seen = async () => (await w.op({ op: "visuals" })).visuals ?? [];
+const until = async (what, test, ms) => {
+  for (const began = Date.now(); Date.now() - began < ms; await sleep(100)) if (await test()) return true;
+  problem(`${what}: not so within ${ms / 1000} s`);
+  return false;
+};
 const say = async (words) => {
   await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
   await step(w, words, { op: "type", text: words, replace: true });
@@ -69,7 +74,7 @@ await settle(w, 800);
 await step(w, "focus", { op: "focus", target: "composer", by: "drive" });
 await step(w, "start", { op: "key", key: "Enter" });
 await step(w, "taught", { op: "wait_idle", timeout_ms: 60_000, quiet_ms: 2000 });
-await settle(w, 1200);
+await until("the first picture drawn", async () => (await seen())[0]?.waiting === false, 10_000);
 
 const schemes = ["light", "dark"];
 await inView(0);
@@ -103,7 +108,7 @@ await step(w, "the next send fails", { op: "refuse_sends", count: 1 });
 await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
 await step(w, "Next, reductions", { op: "type", text: "Next, reductions", replace: true });
 await step(w, "send, and fail", { op: "key", key: "Enter" });
-await settle(w, 1200);
+await until("the refused send kept, and the window idle", async () => ((await w.op({ op: "transcript" })).transcript ?? []).some((each) => each.kind === "send" && each.text === "Next, reductions" && each.refused === true) && (await w.op({ op: "wait_idle", timeout_ms: 1, quiet_ms: 0 })).ok, 10_000);
 await say("Next, reductions");
 const sends = ((await w.op({ op: "transcript" })).transcript ?? []).filter((each) => each.kind === "send" && each.text === "Next, reductions");
 const carried = sends.map((each) => [each.refused === true, /predicted "it rises, but not four times"; now at n = 36/.test(each.signals?.picture ?? "")]);
