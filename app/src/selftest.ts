@@ -1802,6 +1802,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await settled("the reply to the words on the line");
 
       const link = () => document.querySelector<HTMLElement>(".session.in-front article.turn .tutor a.source, .session.in-front [data-role='answer-card'] a.source");
+      await until("the engine to say whether the task is a check", () => session().taskUntold !== true, 30_000);
       await until("the task's link to the slides", () => link() !== null, 5000);
       link()!.click();
       await until("the slides beside the lesson", () => document.querySelector(".session.in-front [data-role='side-panel'] .side-tab.here") !== null, 5000);
