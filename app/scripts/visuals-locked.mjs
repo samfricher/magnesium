@@ -190,41 +190,45 @@ const growing = async (n, name) => {
     found = now.visuals?.[n];
     if (found?.failed) break;
   }
-  if (!(headless ? found?.failed : /too much memory/.test(found?.failed ?? ""))) problem(`${name} was not stopped by its memory: ${JSON.stringify(found)}`);
+  if (!/too much memory/.test(found?.failed ?? "")) problem(`${name} was not stopped by its memory: ${JSON.stringify(found)}`);
   if (most > 1.5 * 2 ** 30) problem(`${name} took the page to ${Math.round(most / 2 ** 20)} MB`);
   return { after: Date.now() - begun, most: Math.round(most / 2 ** 20) };
 };
 const atRest = Math.round(((await all()).memory ?? 0) / 2 ** 20);
-if (headless) skip("the page's memory, and that a growing picture is stopped by it", "the window reads it from the WebKit process; mg-headless cannot");
-else if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
-await say("grows at once");
-const grew = [await growing(12, "a picture that grows at once")];
+const grew = [];
+if (headless) skip("the page's memory, and that a growing picture is stopped by it", "only the window can read the WebKit process's memory; unwatched, each of the two pictures takes gigabytes until its time is up");
+else {
+  if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
+  await say("grows at once");
+  grew.push(await growing(12, "a picture that grows at once"));
+  await say("grows when moved");
+  await one(13);
+  await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
+  grew.push(await growing(13, "a picture that grows when moved"));
+  const working = await w.op({ op: "smooth", ms: 1500, scroll_by: 4 });
+  if (working.longestGapMs > 250) problem(`a picture that took too much memory held the page for ${working.longestGapMs} ms`);
+}
+const next = 12 + grew.length;
+await say("asks at once");
 const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
 if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
-await say("grows when moved");
-await one(13);
-await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
-grew.push(await growing(13, "a picture that grows when moved"));
-const working = await w.op({ op: "smooth", ms: 1500, scroll_by: 4 });
-if (working.longestGapMs > 250) problem(`a picture that took too much memory held the page for ${working.longestGapMs} ms`);
-await say("asks at once");
-await one(14);
-await w.op({ op: "slide", target: "visual-n", picture: 14, value: 1 });
-const large = await ended(14);
+await one(next);
+await w.op({ op: "slide", target: "visual-n", picture: next, value: 1 });
+const large = await ended(next);
 if (!/too much memory at once/.test(large?.failed ?? "")) problem(`one call was given 2.4 GB: ${JSON.stringify(large)}`);
 await settle(w, 1500);
 run.memory = { atRest, grew, later: Math.round(((await all()).memory ?? 0) / 2 ** 20) };
 
 await say("tall question");
-const tall = await one(15);
+const tall = await one(next + 1);
 await settle(w, 800);
-const clamped = await one(15);
+const clamped = await one(next + 1);
 if (!/too tall/.test(clamped?.failed ?? "") || clamped.height > 5002) problem(`a question that makes the card too tall was not refused: ${JSON.stringify(clamped ?? tall)}`);
 await shoot(w, "tall-question", "a card too tall to show", ["light"]);
 
 await say("slow to start");
-let slowly = await one(16);
-for (const began = Date.now(); slowly?.failed === null && !/three seconds/.test(slowly?.text ?? "") && Date.now() - began < 9000; slowly = await one(16));
+let slowly = await one(next + 2);
+for (const began = Date.now(); slowly?.failed === null && !/three seconds/.test(slowly?.text ?? "") && Date.now() - began < 9000; slowly = await one(next + 2));
 if (slowly?.failed !== null || !/drawn after three seconds/.test(slowly?.text ?? "")) problem(`a first drawing of 3 s was stopped: ${JSON.stringify(slowly)}`);
 
 await settle(w, 500);
