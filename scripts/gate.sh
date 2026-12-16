@@ -20,10 +20,20 @@ has() { printf '%s\n' "$CHANGED" | grep -Eq "$1"; }
 WANT=" "
 want() { for part in "$@"; do case "$WANT" in *" $part "*) ;; *) WANT="$WANT$part " ;; esac; done; }
 
-if has '^app/src/|^app/scripts/|^app/package|^app/index\.html$|^app/vite'; then want pages smoke headless; fi
-if has '^app/(crates/|src-tauri/|Cargo\.)'; then want rust headless; fi
-if has '^src/|^tests/|^Cargo\.|^build\.rs$|^claude-plugin/'; then want core rust headless; fi
-if has '^ci/|^scripts/|^yardstick/|^workers/|^docs/|\.md$|^\.github/'; then want words; fi
+PAGES_RULE='^app/src/|^app/scripts/|^app/package|^app/index\.html$|^app/vite'
+APP_RUST_RULE='^app/(crates/|src-tauri/|Cargo\.)'
+CORE_RULE='^src/|^tests/|^Cargo\.|^build\.rs$|^claude-plugin/'
+WORDS_RULE='^ci/|^scripts/|^yardstick/|^workers/|^docs/|\.md$|^\.github/'
+if has "$PAGES_RULE"; then want pages smoke headless; fi
+if has "$APP_RUST_RULE"; then want rust headless; fi
+if has "$CORE_RULE"; then want core rust headless; fi
+if has "$WORDS_RULE"; then want words; fi
+UNRULED=$(printf '%s\n' "$CHANGED" | grep -v '^$' | grep -Ev "$PAGES_RULE|$APP_RUST_RULE|$CORE_RULE|$WORDS_RULE" || true)
+UNRULED_LINE=""
+if [ -n "$UNRULED" ]; then
+  want words pages smoke rust core headless
+  UNRULED_LINE="gate: every part runs because no rule covers $(printf '%s\n' "$UNRULED" | grep -c .) changed file(s), such as: $(printf '%s\n' "$UNRULED" | head -n 5 | tr '\n' ' ')"
+fi
 case "$WANT" in
   *" pages "*|*" smoke "*|*" rust "*|*" headless "*)
     if [ ! -d app/node_modules ] || has '^app/package'; then want npm-ci; fi ;;
@@ -52,6 +62,7 @@ NEVER="gate: never runs the real window (check.sh --window, prove.sh, selftest.s
 COUNT=$(printf '%s\n' "$CHANGED" | grep -c . || true)
 
 if [ "$LIST" = 1 ]; then
+  [ -z "$UNRULED_LINE" ] || echo "$UNRULED_LINE"
   for part in $PARTS; do echo "$part: $(command_of "$part")"; done
   [ -n "$PARTS" ] || echo "gate: $COUNT file(s) differ from $BASE and none needs a part, so nothing would run"
   exit 0
@@ -64,6 +75,7 @@ CLEAN=1
 [ -z "$(git status --porcelain)" ] || CLEAN=0
 echo "gate: tree $TREE against $BASE ($BASE_COMMIT), $COUNT file(s) differ"
 [ "$CLEAN" = 1 ] || echo "gate: the worktree has uncommitted changes, so a pass writes no stamp; commit them first to get one"
+[ -z "$UNRULED_LINE" ] || echo "$UNRULED_LINE"
 echo "$NEVER"
 
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")

@@ -51,12 +51,26 @@ class GateListTests(unittest.TestCase):
             (["src/main.rs"], APP + ["rust", "core", "headless"]),
             (["claude-plugin/skills/x.md"], APP + ["words", "rust", "core", "headless"]),
             (["app/src/a.ts", "Cargo.toml", "docs/x.md"], APP + ["words", "pages", "smoke", "rust", "core", "headless"]),
-            (["assets/logo.png"], []),
+            (["assets/logo.png"], APP + ["words", "pages", "smoke", "rust", "core", "headless"]),
             ([], []),
         ]
         for changed, expected in cases:
             with self.subTest(changed=changed):
                 self.assertEqual(self.parts(*changed), expected)
+
+    def test_a_file_no_rule_covers_runs_every_part_and_is_named(self):
+        for name in ("assets/x", "app/README", "newdir/a.txt"):
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("x\n")
+        done = subprocess.run(["sh", "scripts/gate.sh", "--list", "base"], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        names = [line.split(":")[0] for line in done.stdout.splitlines() if not line.startswith("gate:")]
+        self.assertEqual(names, APP + ["words", "pages", "smoke", "rust", "core", "headless"])
+        said = [line for line in done.stdout.splitlines() if "no rule covers" in line]
+        self.assertEqual(len(said), 1)
+        for name in ("assets/x", "app/README", "newdir/a.txt"):
+            self.assertIn(name, said[0])
 
     def test_npm_ci_runs_only_without_node_modules_or_with_a_new_lock(self):
         (self.repo / "app" / "node_modules").mkdir(parents=True)
