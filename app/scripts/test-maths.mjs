@@ -48,6 +48,9 @@ for (const tex of ["\\rule{1cm}{17000cm}", "\\rule{1in}{43000in}", "\\rule{1mm}{
     assert.ok(most <= 50.0001, `${tex} draws a length of ${most} em`);
   }
 for (const [tex, kept] of [["\\rule{1px}{451px}", 'height="451px"'], ["\\rule{1px}{-451px}", 'height="-451px"'], ["\\rule{2em}{3pt}", 'width="2em" height="2.9888pt"'], ["\\rule{20cm}{1mm}", 'width="20cm"'], ["\\text{900cm}", "<mtext>900cm</mtext>"]]) assert.ok(drawFormula(tex, false).includes(kept), `${tex}: ${drawFormula(tex, false)}`);
+const row = Array.from({ length: 16 }, (_, n) => `a_{${n}}`).join(" & ");
+for (const tex of [`\\begin{pmatrix} ${Array(16).fill(row).join(" \\\\ ")} \\end{pmatrix}`, `\\begin{aligned} ${Array.from({ length: 40 }, (_, n) => `f_{${n}}(x) &= \\int_0^x g(t)\\,dt + ${n} \\\\`).join(" ")} \\end{aligned}`, "\\def\\arraystretch{3}\\begin{array}{c|c|c} 1 & 2 & 3 \\\\ \\hline 4 & 5 & 6 \\end{array}", "\\mathrm{CH_3COOH} \\xrightarrow[\\text{a long condition written under the arrow}]{\\mathrm{H_2SO_4},\\ \\Delta} \\mathrm{CH_3COOC_2H_5}", "V_{out} = V_{in}\\,\\frac{R_2}{R_1 + R_2} \\qquad\\qquad\\qquad I = \\frac{V}{R}", "\\hspace{10cm} x \\rule{20cm}{0.4pt} \\rule[-2cm]{1pt}{6cm} \\raisebox{3cm}{x} \\kern-2em y"])
+  for (const display of [false, true]) assert.equal(drawFormula(tex, display), closeScripts(draw(tex, display)), tex.slice(0, 60));
 for (const tex of ["\\frac{a}{b} \\le_p \\sum_i x_i", "\\begin{aligned} A &= B \\\\ &\\le C \\end{aligned}", "\\Big( x \\Big)", "x\\;y\\!z\\quad w", "\\boxed{x}", "\\colorbox{red}{x}", "\\begin{array}{c} a \\\\ b \\end{array}"]) assert.equal(drawFormula(tex, true), closeScripts(draw(tex, true)), tex);
 
 const { answers } = JSON.parse(readFileSync(new URL("../../tests/fixtures/typed-maths-answers.json", import.meta.url), "utf8"));
