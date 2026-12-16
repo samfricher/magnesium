@@ -1662,10 +1662,11 @@ pub(crate) fn write(
                 ],
             )
             .map_err(fail)?;
+            let agrees = |saw: Saw| (saw == Saw::Used) == (item.mark == Mark::Right);
             let seen = request
                 .noticed
                 .iter()
-                .find(|noticed| noticed.item.trim() == item.item.trim())
+                .find(|noticed| noticed.item.trim() == item.item.trim() && agrees(noticed.saw))
                 .map(|noticed| noticed.words.trim());
             if let Some(note) = item
                 .note

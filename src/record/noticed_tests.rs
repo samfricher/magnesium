@@ -136,6 +136,31 @@ fn a_mark_is_the_evidence_for_the_item_it_marks_and_takes_the_words_as_its_note(
 }
 
 #[test]
+fn noticed_words_become_a_marks_note_only_when_they_agree_with_the_mark() {
+    let note_of = |mark: &str, saw: &str| {
+        let mut conn = store::in_memory().unwrap();
+        say(
+            &mut conn,
+            1,
+            json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark}], "help": "none", "source": "closed", "posed": "as_source"}],
+                   "noticed": [{"item": "a", "saw": saw, "words": "set up the integral correctly"}]}),
+            noon(),
+        );
+        conn.query_row("SELECT text FROM notes WHERE item = 'a'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .ok()
+    };
+    let words = Some("set up the integral correctly".to_owned());
+    assert_eq!(note_of("right", "used"), words);
+    assert_eq!(note_of("partly", "gap"), words);
+    assert_eq!(note_of("wrong", "gap"), words);
+    assert_eq!(note_of("partly", "used"), None);
+    assert_eq!(note_of("wrong", "used"), None);
+    assert_eq!(note_of("right", "gap"), None);
+}
+
+#[test]
 fn a_note_is_kept_whatever_the_outcome_and_only_a_miss_says_what_broke() {
     let mut conn = store::in_memory().unwrap();
     let marked = |mark: &str, note: &str| json!({"message": "answer", "answers": [{"items": [{"item": "a", "mark": mark, "note": note}], "help": "none", "source": "closed", "posed": "as_source"}]});
