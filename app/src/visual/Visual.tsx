@@ -78,6 +78,11 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
   const live = drawn && (near || height === null);
   const keepHeight = useCallback(
     (tallNow: number) => {
+      const card = box.current;
+      if (card && card.scrollHeight > card.clientHeight + 1) {
+        requestAnimationFrame(() => visual.refuse("the picture is too tall to show"));
+        return;
+      }
       setHeight(tallNow);
       if (!tall) visual.sized(tallNow);
     },

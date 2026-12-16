@@ -210,9 +210,8 @@ await say("tall question");
 const tall = await one(15);
 await settle(w, 800);
 const clamped = await one(15);
-if (!clamped || clamped.failed !== null || !clamped.asked) problem(`the tall question was not shown: ${JSON.stringify(tall)}`);
-if (clamped?.height > 5002) problem(`a question makes the card ${clamped.height} px tall`);
-await shoot(w, "tall-question", "a card held to its height", ["light"]);
+if (!/too tall/.test(clamped?.failed ?? "") || clamped.height > 5002) problem(`a question that makes the card too tall was not refused: ${JSON.stringify(clamped ?? tall)}`);
+await shoot(w, "tall-question", "a card too tall to show", ["light"]);
 
 await say("slow to start");
 let slowly = await one(16);
