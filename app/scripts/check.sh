@@ -30,7 +30,8 @@ if [ "$PART" != "--pages" ]; then
   cargo fmt --all --check
   cargo clippy --locked --workspace --all-targets -- -D warnings
   if command -v cargo-nextest >/dev/null 2>&1; then
-    cargo nextest run --locked -p mg-core -p magnesium-window --status-level=fail
+    RUNTIME=$(sh scripts/window-build.sh --runtime)
+    MAGNESIUM_TEST_BINARY="$RUNTIME" cargo nextest run --locked -p mg-core -p magnesium-window --status-level=fail
   else
     cargo test --locked -p mg-core
     cargo test --locked -p magnesium-window
