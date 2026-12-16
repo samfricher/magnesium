@@ -218,6 +218,66 @@ const problems = [];
 let completed = 0;
 let cursor = 0;
 
+const CONTROLS = [
+  "a[href], button, input:not([type=hidden]), textarea, select, summary, math-field, [contenteditable]:not([contenteditable=false])",
+  ...["button", "link", "checkbox", "radio", "switch", "tab", "option", "menuitem", "slider", "textbox", "combobox"].map((role) => `[role=${role}]`),
+].join(", ");
+
+function cutControls(controls) {
+  const size = { left: window.innerWidth, right: window.innerWidth, top: window.innerHeight, bottom: window.innerHeight };
+  const holder = (element, style) => (style.position === "fixed" ? null : style.position === "absolute" ? element.offsetParent : element.parentElement);
+  const past = (box) => ({ left: -box.left, right: box.right - size.right, top: -box.top, bottom: box.bottom - size.bottom });
+  const scrolls = (overflow) => overflow === "auto" || overflow === "scroll";
+  const found = [];
+  for (const control of document.querySelectorAll(controls)) {
+    if (control.closest("[inert]") || !control.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true })) continue;
+    const box = control.getBoundingClientRect();
+    const shown = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+    const cut = past(box);
+    const reach = (element, start, end, at, whole, part) => {
+      cut[start] -= element[at];
+      cut[end] -= element[whole] - element[part] - element[at];
+    };
+    let seen = true;
+    let style = getComputedStyle(control);
+    let up = holder(control, style);
+    for (; up && up !== document.body; up = holder(up, style)) {
+      style = getComputedStyle(up);
+      const edge = up.getBoundingClientRect();
+      const beyond = past(edge);
+      for (const [overflow, start, end, ...scroll] of [
+        [style.overflowX, "left", "right", "scrollLeft", "scrollWidth", "clientWidth"],
+        [style.overflowY, "top", "bottom", "scrollTop", "scrollHeight", "clientHeight"],
+      ]) {
+        if (overflow === "visible") continue;
+        if (edge[end] - edge[start] <= 1) seen = false;
+        if (scrolls(overflow)) reach(up, start, end, ...scroll);
+        else {
+          if (beyond[start] < 0) shown[start] = Math.max(shown[start], edge[start]);
+          if (beyond[end] < 0) shown[end] = Math.min(shown[end], edge[end]);
+        }
+      }
+    }
+    if (!seen || shown.right - shown.left <= 1 || shown.bottom - shown.top <= 1) continue;
+    if (up) {
+      const html = getComputedStyle(document.documentElement);
+      const page = html.overflowX === "visible" && html.overflowY === "visible" ? getComputedStyle(up) : html;
+      if (page.overflowX === "visible" || scrolls(page.overflowX)) reach(document.scrollingElement, "left", "right", "scrollLeft", "scrollWidth", "clientWidth");
+      if (page.overflowY === "visible" || scrolls(page.overflowY)) reach(document.scrollingElement, "top", "bottom", "scrollTop", "scrollHeight", "clientHeight");
+    }
+    const tag = control.tagName.toLowerCase();
+    const words = (control.getAttribute("aria-label") || control.innerText || control.title || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const drive = control.getAttribute("data-drive");
+    const name = [tag, drive && `[data-drive=${drive}]`, words && ` "${words}"`].filter(Boolean).join("");
+    for (const edge of ["left", "right", "top", "bottom"]) {
+      if (cut[edge] < 1 || cut[edge] > size[edge]) continue;
+      const long = edge === "left" || edge === "right" ? box.width : box.height;
+      found.push(`the window's ${edge} edge cuts ${Math.round(Math.min(cut[edge], long))} of ${Math.round(long)}px off ${name}`);
+    }
+  }
+  return found;
+}
+
 async function runOne(job) {
   const context = await browser.newContext({
     viewport: job.viewport,
@@ -251,6 +311,7 @@ async function runOne(job) {
       problems.push(`${tag}: expected line=${job.look}, got ${audit.field}`);
     }
     for (const err of audit.mgErrors) problems.push(`${tag}: ${err}`);
+    for (const cut of await page.evaluate(cutControls, CONTROLS)) problems.push(`${tag}: ${cut}`);
     for (const src of audit.brokenImgs) problems.push(`${tag}: broken image ${src}`);
     if (options.overflow && audit.overflowPx > 2) {
       problems.push(`${tag}: horizontal overflow ${audit.overflowPx}px at ${job.viewport.width}x${job.viewport.height}`);
