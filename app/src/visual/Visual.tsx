@@ -61,6 +61,8 @@ export default memo(function Visual(props: Props) {
   );
 });
 
+const pastLimit = (card: HTMLElement): boolean => card.scrollHeight > parseFloat(getComputedStyle(card).maxHeight);
+
 const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
 function Picture({ source, place, tall = false, onBeside }: Props) {
@@ -78,9 +80,8 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
   const live = drawn && (near || height === null);
   const keepHeight = useCallback(
     (tallNow: number) => {
-      const card = box.current;
-      if (card && card.scrollHeight > card.clientHeight + 1) {
-        requestAnimationFrame(() => visual.refuse("the picture is too tall to show"));
+      if (box.current && pastLimit(box.current)) {
+        requestAnimationFrame(() => box.current && pastLimit(box.current) && visual.refuse("the picture is too tall to show"));
         return;
       }
       setHeight(tallNow);

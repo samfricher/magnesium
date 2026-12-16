@@ -1794,6 +1794,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return before;
   }, [turns]);
   const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${firstIndex + recorded[at]}`;
+  const placeOfTask = (at: number) => (at >= 0 ? placeOfTurn(at) : undefined);
   const olderIfNear = useRef<() => void>(() => {});
   olderIfNear.current = () => {
     const held = loaded.current;
@@ -1980,7 +1981,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && !cards && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && front()?.focus()}>
-                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={openAt >= 0 ? placeOfTurn(openAt) : undefined} />
+                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={placeOfTask(openAt)} />
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
@@ -2040,6 +2041,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                         onSource={onSource}
                         onNote={note}
                         onAsk={toCard}
+                        place={placeOfTask(cardTask.at)}
                       >
                         <Composer
                           key={`answer-${tab.key}-${cardWas.current.n}`}
