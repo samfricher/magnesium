@@ -49,7 +49,7 @@ const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
 
 const w = await launch("locked", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
-const headless = (await w.op({ op: "ready" })).headless === true;
+const headless = run.headless === true;
 const skip = (what, why) => {
   run.skipped = [...(run.skipped ?? []), { what, why }];
   console.log(`skipped: ${what}: ${why}`);
@@ -196,11 +196,16 @@ const growing = async (n, name) => {
 };
 const atRest = Math.round(((await all()).memory ?? 0) / 2 ** 20);
 const grew = [];
+const predictionTold = () => {
+  const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
+  if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
+};
 if (headless) skip("the page's memory, and that a growing picture is stopped by it", "only the window can read the WebKit process's memory; unwatched, each of the two pictures takes gigabytes until its time is up");
 else {
   if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
   await say("grows at once");
   grew.push(await growing(12, "a picture that grows at once"));
+  predictionTold();
   await say("grows when moved");
   await one(13);
   await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
@@ -210,8 +215,7 @@ else {
 }
 const next = 12 + grew.length;
 await say("asks at once");
-const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
-if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
+if (headless) predictionTold();
 await one(next);
 await w.op({ op: "slide", target: "visual-n", picture: next, value: 1 });
 const large = await ended(next);
