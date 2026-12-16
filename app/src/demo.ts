@@ -422,7 +422,7 @@ async function respond(text: string, signals?: Signals) {
   }
   if (lower.includes("back to")) return reply(BACK_TO());
   if (base) return reply(base, () => demoAfterTurn(text, emit), holdStream && lower.includes("change the plan"));
-  if (demoMayMark(text) && (signals?.answer || signals?.confidence || (/\d/.test(text) && !text.trim().endsWith("?")))) {
+  if (demoMayMark(text) && (signals?.answer || (/\d/.test(text) && !text.trim().endsWith("?")))) {
     const { words, mark } = answerReply(text);
     await reply(words);
     if (mark) addMark(mark);

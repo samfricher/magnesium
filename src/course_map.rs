@@ -1832,6 +1832,14 @@ pub(crate) fn found_on_the_map(
     find::found(workspace, query, path_prefix)
 }
 
+pub(crate) fn nearest_items(
+    items: &BTreeMap<String, String>,
+    name: &str,
+    at_most: usize,
+) -> Vec<String> {
+    find::nearest(items, name, at_most)
+}
+
 pub(crate) fn facts_changed_since(workspace: &Workspace, since_ms: i64) -> Vec<Value> {
     MapStore::open_existing(workspace)
         .ok()

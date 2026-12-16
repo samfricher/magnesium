@@ -255,7 +255,7 @@ type Props = {
   stopped?: boolean;
   task?: string;
   caret?: boolean;
-  place?: string;
+  place: string | undefined;
 };
 
 function withCaret(html: string): string {

@@ -932,9 +932,21 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     lessonLine().focus();
     lessonLine().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     await until("the reply to the answer sent again", () => idle() && (session().live?.learner ?? "") === "EXPIRED 10" && (session().live?.done.join(" ").includes("You said") ?? false), 15_000);
-    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: boxOf(lessonLine())!.value() };
+    const signalsAgain = session().live?.signals ?? null;
+    const sentAgain = { kept: (await keptTurns()) - keptBefore, task: actions.session()?.probe().task ?? null, onLine: boxOf(lessonLine())!.value(), line: signalsAgain?.line === true, unsure: signalsAgain?.confidence === "unsure", closed: false };
+    const resentMark: Mark = { id: "resent-10:sum", at: minuteOf(Date.now()), label: "5 + 5", mark: "right", help: "none", cold: true, paper: null, record: true };
+    const { marks: marksBeforeResent } = api;
+    api.marks = async (inFolder) => [...((await marksBeforeResent.call(api, inFolder)) ?? []), resentMark];
+    try {
+      actions.session()!.event({ type: "marked", mark: resentMark });
+      await until("the task to close when the mark on the answer sent again comes in", () => actions.session()?.probe().task === null, 3000).catch(() => {});
+      sentAgain.closed = actions.session()?.probe().task === null;
+    } finally {
+      api.marks = marksBeforeResent;
+    }
     steps.sentAgain = sentAgain;
-    if (sentAgain.kept !== 1 || sentAgain.task !== null || sentAgain.onLine !== "") throw new Error(`the answer sent again after the sign-in was not taken as one answer: ${JSON.stringify(sentAgain)}`);
+    if (sentAgain.kept !== 1 || !sentAgain.task?.includes("5 + 5") || sentAgain.onLine !== "" || !sentAgain.line || !sentAgain.unsure || !sentAgain.closed)
+      throw new Error(`the answer sent again after the sign-in was not taken as one message from the line, kept open until its mark came in and closed by it: ${JSON.stringify(sentAgain)}`);
 
     {
       void actions.session()!.say("[Week 1 slides, p. 1](Study/materials/Week%201%20slides.pdf#page=1&q=words+on+page+two)");
@@ -1790,6 +1802,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       await settled("the reply to the words on the line");
 
       const link = () => document.querySelector<HTMLElement>(".session.in-front article.turn .tutor a.source, .session.in-front [data-role='answer-card'] a.source");
+      await until("the engine to say whether the task is a check", () => session().taskUntold !== true, 30_000);
       await until("the task's link to the slides", () => link() !== null, 5000);
       link()!.click();
       await until("the slides beside the lesson", () => document.querySelector(".session.in-front [data-role='side-panel'] .side-tab.here") !== null, 5000);
@@ -1808,6 +1821,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       seen.again = again;
       if (again?.source !== "peeked") throw new Error(`card design: the answer given again after Not an answer forgot the slides were opened: ${JSON.stringify(again)}`);
       await settled("the reply to the answer given again");
+      actions.session()!.event({ type: "open_task", task: null, posed: false, fallback: true });
       document.querySelector<HTMLElement>(".session.in-front [data-role='side-panel'] .side-tab.here .side-close")?.click();
 
       const lineSure = (which: string) => document.querySelector<HTMLElement>(`.session.in-front [data-line="chat"] [data-drive="sure-${which}"]`);

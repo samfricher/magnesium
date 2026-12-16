@@ -192,7 +192,7 @@ export const Composer = memo(
       if (!el) return;
       const active = document.activeElement;
       if (el.focused()) return;
-      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words, .answer-row")) return;
+      if (active && active !== document.body && active.closest(".card, .line-tools, .line-menu, .model-list, .symbols, .attached, .panel.side, .maths-field, .maths-words, .answer-row, .vis")) return;
       if (selecting()) return;
       if (fieldOpen) return mathsField.current?.focus();
       el.focus();

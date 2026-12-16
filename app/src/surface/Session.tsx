@@ -4,11 +4,12 @@ import { DRAWN_AT_MOST, FIRST_PAGE, OLDER_PAGE, takeTurns } from "../ahead";
 import { holdsWords, keptAmong, markedSince, marksSoFar, NO_DRAFT, sameDraft, together, type Draft, type Sent } from "../draft";
 import { sentMaths } from "../maths";
 import { NONE_WAITING, nextToGo, reached, waits, type Box } from "../sendQueue";
-import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, taskLeftAt, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
+import { busy as isBusyNow, CHECKS_WORDS, disputeWords, emptySession, fromMemory, keptThrough, linksOpenBeside, lookedAt, openingWords, opening, pickedWords, reduce, sourceOf, STUCK, turnMemory, turnOf, tutorText, unanswered, withMark, type LessonTurn, type Said, type SessionState } from "../lesson";
 import { drawHeadNow, stillHeld } from "../stepHead";
 import { actionOf, flushPlaces, keepChange, keyName, keepPlace, movePlace, placeKey as keyOf, placeOf, type KeyAction, type Memory, type Prefs } from "../prefs";
 import { answerLabel } from "../formats";
 import { coverage, hasTask, heldAnswerGoes, liftMath, poses, renderMarkdown } from "../render";
+import { openTaskOf, taskText, type OpenTask } from "../openTask";
 import { sentHomeDraft } from "../homeDraft";
 import { becameTurn, giveToLine, hold, turnKey, withHeld, type Held, type HomeAnswer } from "../heldAnswer";
 import { setupReady } from "../setup";
@@ -101,8 +102,6 @@ export { setupReady };
 const CARD_SEEN = 64;
 const PART_SEEN = 96;
 
-export type OpenTask = { text: string; at: number; check?: boolean };
-
 function AnswersOnly() {
   return (
     <p className="answers-only" data-role="answers-only">
@@ -111,25 +110,8 @@ function AnswersOnly() {
   );
 }
 
-export function openTaskOf(session: SessionState, turns: LessonTurn[]): OpenTask | null {
-  if (session.task !== undefined && !(session.task.text === null && session.task.fallback)) {
-    const text = session.task.text;
-    if (!text) return null;
-    const check = session.task.check === true ? { check: true } : {};
-    for (let i = turns.length - 1; i >= 0; i--) if (turns[i].posed === text || poses(turns[i].tutor, text)) return { text, at: i, ...check };
-    return { text, at: -1, ...check };
-  }
-  const at = taskLeftAt(turns, hasTask, session.task !== undefined);
-  return at >= 0 ? { text: taskText(turns[at].tutor), at } : null;
-}
-
 export function taskMayBeOpen(session: SessionState): boolean {
   return session.task === undefined || session.task.fallback === true;
-}
-
-function taskText(reply: string): string {
-  const found = [...reply.matchAll(/\*\*(?:task|check|quick check|question|your turn|try it|try this|redo|paper redo|now you)\b/gi)].pop();
-  return found?.index !== undefined ? reply.slice(found.index) : reply;
 }
 
 type Loaded = { id: string | null; turns: SavedTurn[]; start: PageStart; marks: Mark[] | null; asking: boolean };
@@ -1274,7 +1256,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const cards = props.prefs.answer === "card";
   const lastTurn = turns[turns.length - 1];
   const comes = useMemo(
-    () => (cards && settling && !ownBusy && lastTurn && !lastTurn.interrupted && hasTask(lastTurn.tutor) && !(task && poses(lastTurn.tutor, task.text)) ? { text: taskText(lastTurn.tutor), at: turns.length - 1 } : null),
+    () => (cards && settling && !ownBusy && lastTurn && !lastTurn.interrupted && hasTask(lastTurn.tutor) && !(task && poses(lastTurn.tutor, task.text)) ? { text: taskText(lastTurn.tutor), at: turns.length - 1, known: false } : null),
     [cards, settling, ownBusy, lastTurn?.tutor, task, turns.length],
   );
   const cardTask: OpenTask | null = cards ? (comes ?? task) : null;
@@ -1740,7 +1722,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
   const linksBeside = linksOpenBeside(session, memoryOn);
   const docBeside = phase === "lesson" && docs.shown !== null && !isPaper(docs.shown) && !(isVisual(docs.shown) && (turns[openAt]?.tutor ?? "").includes(sourceAt(docs.shown) ?? docs.shown));
   const checkHoldsDoc = memoryOn && docBeside;
-  const looking = docBeside && !memoryOn && props.panel && props.active;
+  const looking = docBeside && !memoryOn && props.panel && props.active && task?.known === true;
   useEffect(() => {
     if (looking) tellLooked(folder);
   }, [looking, taskText_, folder]);
@@ -1794,6 +1776,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     return before;
   }, [turns]);
   const placeOfTurn = (at: number) => `${folder}\u0000${tab.session ?? ""}\u0000${firstIndex + recorded[at]}`;
+  const placeOfTask = (at: number) => (at >= 0 ? placeOfTurn(at) : undefined);
   const olderIfNear = useRef<() => void>(() => {});
   olderIfNear.current = () => {
     const held = loaded.current;
@@ -1980,7 +1963,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                 {(shownFrom > 0 || (unloaded > 0 && turns.length >= DRAWN_AT_MOST)) && <p className="record quiet earlier-note">Earlier turns of this session are kept, and not drawn here.</p>}
                 {folded && task && !cards && (
                   <div className="answer-task" data-role="answer-task" onClick={(event) => !(event.target as HTMLElement).closest("a, button") && !selecting() && front()?.focus()}>
-                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={openAt >= 0 ? placeOfTurn(openAt) : undefined} />
+                    <Rich text={askOf(task.text)} final linksOpen={linksBeside} opensNow={isPaper} onSource={onSource} onNote={note} place={placeOfTask(openAt)} />
                   </div>
                 )}
                 {withHeld(sittingTurns, homeAnswer && props.prefs.maths === "built" ? { ...homeAnswer, words: sentMaths(homeAnswer.words).text } : homeAnswer, session).map((turn, at, drawn) => {
@@ -2040,6 +2023,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
                         onSource={onSource}
                         onNote={note}
                         onAsk={toCard}
+                        place={placeOfTask(cardTask.at)}
                       >
                         <Composer
                           key={`answer-${tab.key}-${cardWas.current.n}`}

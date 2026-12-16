@@ -383,6 +383,10 @@ export function busy(state: SessionState): boolean {
   return state.live !== null && state.live.status !== "idle";
 }
 
+export function taskKindKnown(state: SessionState): boolean {
+  return state.taskUntold !== true || (state.task === undefined && !busy(state));
+}
+
 export function openingWords(last: { stoppedAt: string | null; studiedBefore: boolean; title: string }, skipChecks: boolean): string {
   if (skipChecks) return "No checks right now. Let's continue where I stopped.";
   if (last.stoppedAt) return `I'm back. Let's continue. I stopped at: ${last.stoppedAt}`;
@@ -479,7 +483,7 @@ export type Line = {
 
 export const bareLine = (text: string) => /^[\s$]*$/.test(text);
 
-type OpenNow = { text: string; check?: boolean } | null;
+type OpenNow = { text: string; check?: boolean; known?: boolean } | null;
 
 const keptFor = (task: NonNullable<OpenNow>, kept: Memory | null): Memory | null => (kept !== null && kept.task === task.text ? kept : null);
 
@@ -493,7 +497,8 @@ export function turnMemory(task: NonNullable<OpenNow>, kept: Memory | null, on: 
   return { task: task.text, on, seen: was?.seen === true || !on, ...(was?.opened ? { opened: true } : {}) };
 }
 
-export function lookedAt(task: NonNullable<OpenNow>, kept: Memory | null): Memory {
+export function lookedAt(task: NonNullable<OpenNow>, kept: Memory | null): Memory | null {
+  if (task.known === false) return kept;
   const was = keptFor(task, kept);
   if (was?.opened) return was;
   return { task: task.text, on: fromMemory(task, kept), seen: was?.seen === true, opened: true };

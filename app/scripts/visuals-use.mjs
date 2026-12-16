@@ -116,6 +116,8 @@ for (let n = 0; n < 160; n++) {
   await pause(80);
 }
 await taught();
+const keys = (await w.op({ op: "maths" })).focused ?? "";
+expect(/visual-predict/.test(keys), `a prediction being typed loses the keys when the reply around it ends: ${keys}`);
 const settled = (await seen()).find((one) => /Round 200/.test(one.title));
 inTask.made.add(settled?.made);
 run.inTask = { looks: inTask.looks, made: inTask.made.size, heights: inTask.words.size, typed: settled?.typed };
@@ -153,7 +155,8 @@ await pause(14_000);
 const resting = await state();
 run.running.resting = resting.running;
 expect(resting.running === 0, `${resting.running} pictures still run with nobody moving them`);
-expect(resting.visuals.length === 3 + 2 * ROUNDS, `${resting.visuals.length} pictures stand in the lesson`);
+const standing = new Set(resting.visuals.map((each) => each.picture)).size;
+expect(standing === 3 + 2 * ROUNDS, `${standing} pictures stand in the lesson, drawn in ${resting.visuals.length} places`);
 const drawn = (each) => !each.waiting;
 run.drawnAtRest = resting.visuals.filter(drawn).length;
 expect(run.drawnAtRest < 10, `${run.drawnAtRest} pictures are drawn at once`);

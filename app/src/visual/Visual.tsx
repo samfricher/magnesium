@@ -46,7 +46,7 @@ function Fallen({ visual }: { visual: Held }) {
   const box = useRef<HTMLElement>(null);
   useEffect(() => visual.stand(box.current!), [visual]);
   return (
-    <figure ref={box} className="vis failed" data-role="visual" data-failed="it could not be shown">
+    <figure ref={box} className="vis failed" data-role="visual" data-picture={visual.key} data-failed="it could not be shown">
       <p>{undrawn(titleIn(visual.source))}</p>
     </figure>
   );
@@ -60,6 +60,8 @@ export default memo(function Visual(props: Props) {
     </Shelter>
   );
 });
+
+const pastLimit = (card: HTMLElement): boolean => card.scrollHeight > parseFloat(getComputedStyle(card).maxHeight);
 
 const undrawn = (title: string) => `${title ? `The picture “${title}”` : "A picture here"} could not be drawn. The tutor is told with your next message.`;
 
@@ -78,9 +80,8 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
   const live = drawn && (near || height === null);
   const keepHeight = useCallback(
     (tallNow: number) => {
-      const card = box.current;
-      if (card && card.scrollHeight > card.clientHeight + 1) {
-        requestAnimationFrame(() => visual.refuse("the picture is too tall to show"));
+      if (box.current && pastLimit(box.current)) {
+        requestAnimationFrame(() => box.current && pastLimit(box.current) && visual.refuse("the picture is too tall to show"));
         return;
       }
       setHeight(tallNow);
@@ -92,14 +93,14 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
 
   if (!live)
     return (
-      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual">
+      <figure ref={box} className="vis waiting" style={{ height: height ?? visual.height() ?? UNDRAWN }} data-role="visual" data-picture={visual.key}>
         {!drawn && <Waiting title={titleIn(source)} />}
       </figure>
     );
   const title = shown.about?.title ?? titleIn(source);
   if (!shown.drawing)
     return (
-      <figure ref={box} className="vis failed" data-role="visual" data-failed={shown.error ?? ""}>
+      <figure ref={box} className="vis failed" data-role="visual" data-picture={visual.key} data-failed={shown.error ?? ""}>
         {shown.stopped ? (
           <p>
             {`${title ? `“${title}”` : "A picture here"} was left undrawn, because the window closed while it was starting. `}
@@ -114,7 +115,7 @@ function Picture({ source, place, tall = false, onBeside }: Props) {
     );
   const gated = Boolean(shown.about?.predict) && shown.said === null;
   return (
-    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
+    <figure ref={box} className={tall ? "vis tall" : "vis"} data-role="visual" data-picture={visual.key} data-failed={shown.error ?? undefined} aria-label={title || "An interactive picture"}>
       {(title || onBeside) && (
         <figcaption className="vis-top">
           <Words className="vis-title" text={title} />
@@ -262,21 +263,23 @@ function Steps({ visual, step, steps, inView, held }: { visual: Held; step: numb
       <button type="button" className="vis-step strong" aria-label="Next step" data-drive="visual-next" disabled={held || last} onClick={() => go(step + 1)}>
         Next
       </button>
-      <Slider label="Step" value={step} min={0} max={steps - 1} step={1} spoken={`Step ${step + 1} of ${steps}`} off={held} onChange={go} />
-      <span className="vis-count">{`${step + 1} of ${steps}`}</span>
-      <button
-        type="button"
-        className="vis-act"
-        data-drive="visual-play"
-        disabled={held}
-        aria-pressed={playing}
-        onClick={() => {
-          if (!playing && last) visual.go(0);
-          setPlaying(!playing);
-        }}
-      >
-        {playing ? "Pause" : "Play"}
-      </button>
+      <span className="vis-run">
+        <Slider label="Step" value={step} min={0} max={steps - 1} step={1} spoken={`Step ${step + 1} of ${steps}`} off={held} onChange={go} />
+        <span className="vis-count">{`${step + 1} of ${steps}`}</span>
+        <button
+          type="button"
+          className="vis-act"
+          data-drive="visual-play"
+          disabled={held}
+          aria-pressed={playing}
+          onClick={() => {
+            if (!playing && last) visual.go(0);
+            setPlaying(!playing);
+          }}
+        >
+          {playing ? "Pause" : "Play"}
+        </button>
+      </span>
     </div>
   );
 }

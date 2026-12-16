@@ -374,7 +374,7 @@ pub(crate) struct AnswerRecord {
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ItemMark {
-    #[schemars(description = "Map item id (or stable short id if unmapped).")]
+    #[schemars(description = "Map item id (a stable short id if no map yet).")]
     pub(crate) item: String,
     pub(crate) mark: Mark,
     #[serde(default)]
@@ -1109,7 +1109,6 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         }
     }
     named.extend(request.leave.iter().map(|l| l.item.as_str()));
-    named.extend(request.noticed.iter().map(|n| n.item.as_str()));
     let mut ids = BTreeSet::new();
     for name in named {
         ids.insert(ItemId::parse(name).map_err(|why| format!("turn: {why}"))?);
@@ -1140,6 +1139,50 @@ pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Resu
         return Ok(());
     }
     Err(why.join(" "))
+}
+
+pub(crate) fn unplaced_noticed(request: &mut TurnRequest, valid: &Validation<'_>) -> Vec<String> {
+    let known = valid.items.filter(|items| !items.is_empty());
+    let mut told = Vec::new();
+    request.noticed.retain(|one| {
+        let why = match ItemId::parse(&one.item) {
+            Err(_) => "not an item id",
+            Ok(id) => match known {
+                Some(items)
+                    if !items.contains_key(&*id)
+                        && !valid.kept.is_some_and(|kept| kept.answerable(&id)) =>
+                {
+                    if valid.kept.is_some_and(|kept| kept.removed(&id)) {
+                        "removed from the course map"
+                    } else {
+                        "not on the course map"
+                    }
+                }
+                _ => return true,
+            },
+        };
+        let near = known
+            .map(|items| crate::course_map::nearest_items(items, &one.item, 3))
+            .unwrap_or_default();
+        let next = if near.is_empty() {
+            "find its id with course_map read".to_owned()
+        } else {
+            let named: Vec<String> = near
+                .iter()
+                .map(|id| match known.and_then(|items| items.get(id)) {
+                    Some(title) => format!("{id} ({title})"),
+                    None => id.clone(),
+                })
+                .collect();
+            format!("nearest: {}", named.join("; "))
+        };
+        told.push(format!(
+            "noticed on {:?} was not kept: {why}; send it again with the next turn on a map item, {next}",
+            one.item.trim()
+        ));
+        false
+    });
+    told
 }
 
 pub(crate) struct Shaped<'a>(&'a TurnRequest);
@@ -2655,7 +2698,8 @@ fn commit_turn(
         targets: &targets,
         kept: Some(&kept),
     };
-    let request = moved_ids(request, &kept, valid.items);
+    let mut request = moved_ids(request, &kept, valid.items);
+    let unplaced = unplaced_noticed(&mut request, &valid);
     let checked = Shaped::of(&request)?.on_the_map(&valid)?;
     let own_ids = valid.items.is_none_or(|items| items.is_empty());
     let tests: Vec<MapTest> = view
@@ -2751,6 +2795,7 @@ fn commit_turn(
             .unwrap_or(false)
         });
     committed.first |= carried_on.is_some();
+    committed.warnings.extend(unplaced);
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
             committed.warnings.push(format!(

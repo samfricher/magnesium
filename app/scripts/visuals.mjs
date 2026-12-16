@@ -38,6 +38,10 @@ const turns = [
     starts: "Power again",
     tutor: reply("Here is the same picture as before. Predict once more before you move it.", "power", "Compare what you say now with what you said then."),
   },
+  {
+    starts: "Too tall",
+    tutor: `A question that cannot fit.\n\n\`\`\`visual\nvisual({ title: "Tall question", predict: String.raw\`$\\def\\arraystretch{40}\\begin{matrix} ${Array(10).fill("a").join(" \\\\ ")} \\end{matrix}$\`, draw: () => "x" });\n\`\`\`\n\nAfter the tall one.`,
+  },
 ].map((each) => ({ ...each, turn: talk("week6-intervals.3") }));
 for (const each of turns) delete each.turn.reply.task;
 writeFileSync(script, JSON.stringify(turns));
@@ -85,6 +89,13 @@ await settle(w, 900);
 await shoot(w, "power-beside", "in the side pane", schemes);
 const both = await seen();
 if (both.filter((each) => /0\.775/.test(each.text)).length !== 2) problem(`the side pane does not hold the same state: ${JSON.stringify(both.map((each) => [each.beside, each.text]))}`);
+await step(w, "hold the pane's edge", { op: "focus", target: "panel-grip", by: "drive" });
+for (const [way, presses] of [["ArrowRight", 30], ["ArrowLeft", 45], ["ArrowRight", 12]]) {
+  for (let n = 0; n < presses; n++) await w.op({ op: "key", key: way });
+  await settle(w, 700);
+  const resized = await seen();
+  if (resized.length !== 2 || resized.some((each) => each.failed !== null || !/0\.775/.test(each.text))) problem(`an ordinary picture was refused when the pane was made ${way === "ArrowRight" ? "narrower" : "wider"}: ${JSON.stringify(resized.map((each) => [each.beside, each.failed, each.height]))}`);
+}
 const closePane = () => step(w, "close the pane", { op: "click", target: "plan-toggle", by: "drive" });
 await closePane();
 
@@ -122,9 +133,12 @@ await shoot(w, "evaluate-beside", "in the side pane", schemes);
 await closePane();
 await say("Power again");
 await inView(3);
-const [first, , , second] = await seen();
+const second = (await seen())[3];
+await inView(0);
+const first = (await seen())[0];
 if (!second?.asked || second.typed !== "" || /0\.775/.test(second.text)) problem(`the same picture in a later reply did not ask again: ${JSON.stringify(second)}`);
 if (first?.asked || first?.said !== "You predicted it rises, but not four times" || !/0\.775/.test(first?.text ?? "")) problem(`the earlier picture lost its prediction: ${JSON.stringify(first)}`);
+await inView(3);
 await shoot(w, "power-again", "the same picture asked again in a later reply", schemes);
 await step(w, "predict again", { op: "focus", target: "visual-predict", picture: 3 });
 await step(w, "predict again", { op: "type", text: "it rises again", replace: true });
@@ -141,6 +155,40 @@ const errors = await w.op({ op: "errors" });
 if (errors.errors?.length > 0) problem(`the page had errors: ${JSON.stringify(errors.errors).slice(0, 600)}`);
 const told = readFileSync(join(scratch, "model.log"), "utf8");
 if (!told.includes('Picture: How likely is this test to notice the difference?: predicted \\"it rises, but not four times\\"; now at n = 36')) problem("the tutor was not told the prediction and where the picture stood");
+await say("Too tall");
+await inView(4);
+await settle(w, 800);
+const tall = (await seen())[4];
+if (!/too tall/.test(tall?.failed ?? "") || !(tall.height <= 5002)) problem(`a card taller than 5,000 px was not refused: ${JSON.stringify(tall)}`);
+await shoot(w, "tall-refused", "a card too tall to show", ["light"]);
+
+await step(w, "the smallest window", { op: "frame", width: 720, height: 860 });
+await settle(w, 600);
+await step(w, "open the closures beside", { op: "click", target: "visual-beside", picture: 2 });
+await settle(w, 900);
+await step(w, "hold the pane's edge", { op: "focus", target: "panel-grip", by: "drive" });
+for (let n = 0; n < 40; n++) await w.op({ op: "key", key: "ArrowLeft" });
+await settle(w, 900);
+const room = ((await w.op({ op: "boxes", selector: ".session.in-front > .surface" })).boxes ?? [])[0];
+console.log(`the lesson's room at the widest pane: ${JSON.stringify(room)}`);
+const narrow = [];
+for (const n of [0, 1, 2, 3]) {
+  await inView(n);
+  const fit = ((await w.op({ op: "fit" })).cards ?? []).find((each) => each.picture === n);
+  if (fit) narrow.push(fit);
+}
+run.narrow = narrow;
+console.log(`at the narrowest lesson column: ${JSON.stringify(narrow)}`);
+if (narrow.length !== 4) problem(`only ${narrow.length} of 4 cards were measured at the narrowest lesson column`);
+for (const fit of narrow) {
+  if (fit.spills) problem(`${fit.title} spills out of its card at ${fit.width} px`);
+  for (const track of fit.tracks) if (track.width < 80) problem(`${fit.title}: a slider in its ${track.in} is ${track.width} px long at a ${fit.width} px card`);
+  if (fit.lines > 1 && fit.words / fit.lines < 3) problem(`${fit.title}: the title takes ${fit.lines} lines for ${fit.words} words at a ${fit.width} px card`);
+}
+await inView(2);
+await shoot(w, "narrow-steps", "a card with steps at the narrowest lesson column", schemes);
+await inView(0);
+await shoot(w, "narrow-controls", "a card with sliders at the narrowest lesson column", schemes);
 await quit(w);
 
 const r = await launch("visuals-again", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
