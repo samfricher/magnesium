@@ -1,7 +1,7 @@
 import { isDemo } from "./bridge";
 import { stopIpcLog } from "./ipcLog";
 
-export type Config = { drive: boolean; perf: boolean; started_ms: number };
+export type Config = { drive: boolean; perf: boolean; started_ms: number; headless?: boolean };
 export type Probe = { session: () => unknown; attach: (paths: string[]) => boolean; prefer: (change: Record<string, unknown>) => boolean };
 
 export const marks: Record<string, number> = {};

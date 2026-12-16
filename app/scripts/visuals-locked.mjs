@@ -23,7 +23,7 @@ await new Promise((done) => server.listen(0, "127.0.0.1", done));
 const port = String(server.address().port);
 const block = (name) => readFileSync(join(APP, "scripts/visuals", `${name}.js`), "utf8").trim().replaceAll("PORT", port);
 
-const { run, problem, scratch, agent, launch, step, shoot, quit, settle } = openRun({ binary: resolve(binary), out, runtimeProgram: runtimeProgram && resolve(runtimeProgram), map: true });
+const { run, problem, save, scratch, agent, launch, step, shoot, quit, settle } = openRun({ binary: resolve(binary), out, runtimeProgram: runtimeProgram && resolve(runtimeProgram), map: true });
 const turn = { message: "talk", reply: { explained: ["week6-intervals.3"] } };
 const fence = (code) => `\`\`\`visual\n${code}\n\`\`\``;
 const lesson = [
@@ -49,6 +49,12 @@ const script = join(scratch, "script.json");
 writeFileSync(script, JSON.stringify(lesson.map(([starts, tutor]) => ({ starts, tutor, turn }))));
 
 const w = await launch("locked", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });
+const headless = run.headless === true;
+const skip = (what, why) => {
+  run.skipped = [...(run.skipped ?? []), { what, why }];
+  console.log(`skipped: ${what}: ${why}`);
+  save();
+};
 const all = async () => w.op({ op: "visuals" });
 const say = async (words) => {
   await step(w, "focus the line", { op: "focus", target: "composer", by: "drive" });
@@ -149,10 +155,12 @@ const failures = [
   ["too much", /too many marks/],
   ["tampered", /Error|could not be shown/],
 ];
+if (headless) skip("the words a block that is not a script fails with", "Playwright's WebKit gives the worker's error event no message");
 for (const [at, [name, wanted]] of failures.entries()) {
   await say(name);
   const failed = await ended(6 + at);
-  if (!wanted.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
+  const words = headless && name === "not a script" ? /./ : wanted;
+  if (!words.test(failed?.failed ?? "") || !/could not be drawn\. The tutor is told/.test(failed.words)) problem(`${name}: ${JSON.stringify(failed)}`);
 }
 await shoot(w, "failed", "a picture that could not be drawn", ["light", "dark"]);
 
@@ -187,35 +195,44 @@ const growing = async (n, name) => {
   return { after: Date.now() - begun, most: Math.round(most / 2 ** 20) };
 };
 const atRest = Math.round(((await all()).memory ?? 0) / 2 ** 20);
-if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
-await say("grows at once");
-const grew = [await growing(12, "a picture that grows at once")];
-const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
-if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
-await say("grows when moved");
-await one(13);
-await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
-grew.push(await growing(13, "a picture that grows when moved"));
-const working = await w.op({ op: "smooth", ms: 1500, scroll_by: 4 });
-if (working.longestGapMs > 250) problem(`a picture that took too much memory held the page for ${working.longestGapMs} ms`);
+const grew = [];
+const predictionTold = () => {
+  const wordsTold = readFileSync(join(scratch, "model.log"), "utf8");
+  if (!/Picture: \(Study window\) `private-notes\.md`: predicted/.test(wordsTold)) problem("the tutor was not told the prediction that quotes the window's own mark");
+};
+if (headless) skip("the page's memory, and that a growing picture is stopped by it", "only the window can read the WebKit process's memory; unwatched, each of the two pictures takes gigabytes until its time is up");
+else {
+  if (!(atRest > 20)) problem(`the window cannot read the page's memory: ${atRest}`);
+  await say("grows at once");
+  grew.push(await growing(12, "a picture that grows at once"));
+  predictionTold();
+  await say("grows when moved");
+  await one(13);
+  await w.op({ op: "slide", target: "visual-n", picture: 13, value: 1 });
+  grew.push(await growing(13, "a picture that grows when moved"));
+  const working = await w.op({ op: "smooth", ms: 1500, scroll_by: 4 });
+  if (working.longestGapMs > 250) problem(`a picture that took too much memory held the page for ${working.longestGapMs} ms`);
+}
+const next = 12 + grew.length;
 await say("asks at once");
-await one(14);
-await w.op({ op: "slide", target: "visual-n", picture: 14, value: 1 });
-const large = await ended(14);
+if (headless) predictionTold();
+await one(next);
+await w.op({ op: "slide", target: "visual-n", picture: next, value: 1 });
+const large = await ended(next);
 if (!/too much memory at once/.test(large?.failed ?? "")) problem(`one call was given 2.4 GB: ${JSON.stringify(large)}`);
 await settle(w, 1500);
 run.memory = { atRest, grew, later: Math.round(((await all()).memory ?? 0) / 2 ** 20) };
 
 await say("tall question");
-const tall = await one(15);
+const tall = await one(next + 1);
 await settle(w, 800);
-const clamped = await one(15);
+const clamped = await one(next + 1);
 if (!/too tall/.test(clamped?.failed ?? "") || clamped.height > 5002) problem(`a question that makes the card too tall was not refused: ${JSON.stringify(clamped ?? tall)}`);
 await shoot(w, "tall-question", "a card too tall to show", ["light"]);
 
 await say("slow to start");
-let slowly = await one(16);
-for (const began = Date.now(); slowly?.failed === null && !/three seconds/.test(slowly?.text ?? "") && Date.now() - began < 9000; slowly = await one(16));
+let slowly = await one(next + 2);
+for (const began = Date.now(); slowly?.failed === null && !/three seconds/.test(slowly?.text ?? "") && Date.now() - began < 9000; slowly = await one(next + 2));
 if (slowly?.failed !== null || !/drawn after three seconds/.test(slowly?.text ?? "")) problem(`a first drawing of 3 s was stopped: ${JSON.stringify(slowly)}`);
 
 await settle(w, 500);

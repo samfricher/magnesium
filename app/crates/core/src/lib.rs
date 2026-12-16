@@ -2,7 +2,9 @@ pub mod activity;
 pub mod agent;
 pub mod asks;
 pub mod claude;
+pub mod commands;
 pub mod direct;
+pub mod drive;
 pub mod files;
 pub mod find;
 pub mod gaplog;
@@ -18,6 +20,7 @@ pub mod plan;
 pub mod runtime;
 pub mod store;
 pub mod study;
+pub mod visual;
 pub mod workspace;
 
 pub use agent::{Account, AgentEvent, Answer, Decision, EventSink, Harness, Payment};

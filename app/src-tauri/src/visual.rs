@@ -1,38 +1,17 @@
-use std::borrow::Cow;
-
-use tauri::http::{Request, Response, StatusCode};
+use tauri::http::{Request, Response};
 
 pub const SCHEME: &str = "visual";
 
-const PAGE: &str = include_str!("../visual/frame.html");
-const SCRIPT: &str = include_str!("../visual/frame.js");
-const POLICY: &str = "default-src 'none'; script-src visual://localhost/frame.js; worker-src blob:; base-uri 'none'; form-action 'none'; sandbox allow-scripts";
-
-#[cfg(debug_assertions)]
-fn script() -> Cow<'static, str> {
-    std::env::var_os("MAGNESIUM_APP_VISUAL_FRAME")
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map_or(Cow::Borrowed(SCRIPT), Cow::Owned)
-}
-
-#[cfg(not(debug_assertions))]
-fn script() -> Cow<'static, str> {
-    Cow::Borrowed(SCRIPT)
-}
-
 pub fn serve(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    let (status, kind, body) = match request.uri().path() {
-        "/" => (StatusCode::OK, "text/html", Cow::Borrowed(PAGE)),
-        "/frame.js" => (StatusCode::OK, "text/javascript", script()),
-        _ => (StatusCode::NOT_FOUND, "text/plain", Cow::Borrowed("")),
-    };
-    Response::builder()
-        .status(status)
-        .header("Content-Type", format!("{kind}; charset=utf-8"))
-        .header("Content-Security-Policy", POLICY)
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Referrer-Policy", "no-referrer")
-        .body(body.into_owned().into_bytes())
+    let given = mg_core::visual::serve(request.uri().path(), mg_core::visual::WINDOW);
+    given
+        .headers
+        .into_iter()
+        .fold(
+            Response::builder().status(given.status),
+            |response, (name, value)| response.header(name, value),
+        )
+        .body(given.body)
         .unwrap_or_default()
 }
 
@@ -120,6 +99,8 @@ fn page_memory(_window: &tauri::WebviewWindow) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    use tauri::http::StatusCode;
+
     use super::*;
 
     fn asked(uri: &str) -> Response<Vec<u8>> {
