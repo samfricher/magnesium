@@ -928,16 +928,8 @@ impl Manager {
                         kept_turn = Some((session, ms));
                     }
                 }
-                AgentEvent::SittingEnded => {
-                    if live {
-                        lock(&settling.watch).sitting_ended = true;
-                    }
-                    let buffer = lock(&buffer);
-                    if let (Some(lesson), Some(conversation)) =
-                        (&buffer.session, &buffer.conversation)
-                    {
-                        store.conversation_over(&folder, lesson, conversation);
-                    }
+                AgentEvent::SittingEnded if live => {
+                    lock(&settling.watch).sitting_ended = true;
                 }
                 AgentEvent::QueuedDropped { count } => lock(&buffer).ended_turns += *count,
                 AgentEvent::OpenTask {

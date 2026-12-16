@@ -658,7 +658,10 @@ fn flag(start: &Value, name: &str) -> Option<String> {
 }
 
 fn hours_pass(store: &Store, home: &Path, folder: &Path, hours: i64) {
-    let back = hours * 3_600_000;
+    time_passes(store, home, folder, hours * 3_600_000);
+}
+
+fn time_passes(store: &Store, home: &Path, folder: &Path, back: i64) {
     for file in fs::read_dir(home.join("transcripts")).unwrap() {
         let path = file.unwrap().path();
         let text: String = fs::read_to_string(&path)
@@ -715,6 +718,10 @@ impl Lesson {
 
     fn hours_pass(&self, hours: i64) {
         hours_pass(self.manager.store(), &self.bench.home, &self.folder, hours);
+    }
+
+    fn a_minute_passes(&self) {
+        time_passes(self.manager.store(), &self.bench.home, &self.folder, 60_000);
     }
 
     fn say(&mut self, words: &str) -> String {
@@ -889,21 +896,31 @@ fn a_lesson_quit_and_reopened_resumes_its_newest_conversation_within_the_hour_an
 }
 
 #[test]
-fn the_message_after_a_sitting_ends_starts_a_clean_conversation_at_once() {
+fn an_ended_sitting_goes_on_in_the_same_conversation_until_the_quiet_hour_has_passed() {
     let mut lesson = Lesson::begun("Intervals");
+    let id = lesson.id.clone();
     lesson.say("DONE FOR TODAY");
-    assert_eq!(lesson.conversation(), lesson.id);
-    assert!(lesson.say("HISTORY").starts_with("This is turn 1 of "));
-    let second = lesson.conversation();
-    assert_ne!(second, lesson.id);
+    lesson.a_minute_passes();
     assert_eq!(
         lesson.say("HISTORY"),
-        format!("This is turn 2 of {second}.")
+        format!("This is turn 3 of {id}."),
+        "a word a minute later goes to the tutor who closed the sitting"
     );
 
     lesson.say("DONE FOR TODAY");
     lesson.quit_and_reopen();
+    assert_eq!(lesson.say("HISTORY"), format!("This is turn 5 of {id}."));
+    assert_eq!(lesson.bench.logged("start").len(), 2);
+
+    lesson.say("DONE FOR TODAY");
+    lesson.hours_pass(2);
     assert!(lesson.say("HISTORY").starts_with("This is turn 1 of "));
+    let second = lesson.conversation();
+    assert_ne!(second, id);
+    assert_eq!(
+        lesson.say("HISTORY"),
+        format!("This is turn 2 of {second}.")
+    );
     assert_eq!(lesson.bench.logged("start").len(), 3);
 }
 
@@ -1807,7 +1824,7 @@ impl Harness for ByHand {
 }
 
 #[test]
-fn the_end_of_a_sitting_heard_late_is_the_end_of_the_conversation_it_came_from() {
+fn the_end_of_a_sitting_on_time_or_heard_late_leaves_the_conversation_going() {
     let base = tempfile::tempdir().unwrap();
     let folder = base.path().join("study");
     fs::create_dir_all(&folder).unwrap();
@@ -1835,20 +1852,15 @@ fn the_end_of_a_sitting_heard_late_is_the_end_of_the_conversation_it_came_from()
     manager.send("done for today").unwrap();
     heard.says(0, AgentEvent::SittingEnded);
     manager.send("one more thing").unwrap();
-    assert_eq!(heard.started(), 2, "that sitting was over");
-    ready(1, "second");
-    heard.says(0, AgentEvent::SittingEnded);
-    manager.send("and another").unwrap();
-    manager.send("and one more").unwrap();
-    assert_eq!(heard.started(), 2, "this one is not");
+    assert_eq!(heard.started(), 1);
 
     manager.stop(None).unwrap();
     manager.open_session(false).unwrap();
-    ready(2, "third");
-    heard.says(1, AgentEvent::SittingEnded);
+    ready(1, "second");
+    heard.says(0, AgentEvent::SittingEnded);
     manager.send("hello").unwrap();
-    assert_eq!(heard.started(), 3);
+    assert_eq!(heard.started(), 2);
     let notes = manager.store().folder(&folder).sessions;
-    assert_eq!(notes["first"].over.as_deref(), Some("second"));
-    assert_eq!(notes["third"].over, None);
+    assert_eq!(notes["first"].over, None);
+    assert_eq!(notes["second"].over, None);
 }
