@@ -34,7 +34,7 @@ import { SessionRecord } from "./Record";
 import { pageClock, wordsBatch, type WordsBatch } from "../wordsBatch";
 import { onStruck, tellStruck } from "../itemMarks";
 import { onCopyMaths, quotable, selectedWords, selecting } from "../selection";
-import { readingSpot } from "../reading";
+import { AT_FOOT, fromFootOf, readingSpot } from "../reading";
 import { rebuild, type PageStart } from "../rebuild";
 import { liftTask, setDown, taskBox } from "../taskRule";
 import { askInShort, askOf, parkedAsk } from "../taskLine";
@@ -1136,7 +1136,7 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     olderIfNear.current();
     if (spot.scrolled()) setCopy(wantedCopy.current());
     const view = surface.current;
-    if (now.current.raised && cardUpNow.current && view && view.scrollHeight - view.clientHeight - view.scrollTop < 2) setRaised(false);
+    if (now.current.raised && cardUpNow.current && view && fromFootOf(view) < AT_FOOT) setRaised(false);
     const end = measureEnd();
     if (end === false && !now.current.raised && !front()?.holds() && document.activeElement?.closest(".session.in-front .line.lesson")) {
       (document.activeElement as HTMLElement).blur();
