@@ -161,6 +161,34 @@ await settle(w, 800);
 const tall = (await seen())[4];
 if (!/too tall/.test(tall?.failed ?? "") || !(tall.height <= 5002)) problem(`a card taller than 5,000 px was not refused: ${JSON.stringify(tall)}`);
 await shoot(w, "tall-refused", "a card too tall to show", ["light"]);
+
+await step(w, "the smallest window", { op: "frame", width: 720, height: 860 });
+await settle(w, 600);
+await step(w, "open the closures beside", { op: "click", target: "visual-beside", picture: 2 });
+await settle(w, 900);
+await step(w, "hold the pane's edge", { op: "focus", target: "panel-grip", by: "drive" });
+for (let n = 0; n < 40; n++) await w.op({ op: "key", key: "ArrowLeft" });
+await settle(w, 900);
+const room = ((await w.op({ op: "boxes", selector: ".session.in-front > .surface" })).boxes ?? [])[0];
+console.log(`the lesson's room at the widest pane: ${JSON.stringify(room)}`);
+const narrow = [];
+for (const n of [0, 1, 2, 3]) {
+  await inView(n);
+  const fit = ((await w.op({ op: "fit" })).cards ?? []).find((each) => each.picture === n);
+  if (fit) narrow.push(fit);
+}
+run.narrow = narrow;
+console.log(`at the narrowest lesson column: ${JSON.stringify(narrow)}`);
+if (narrow.length !== 4) problem(`only ${narrow.length} of 4 cards were measured at the narrowest lesson column`);
+for (const fit of narrow) {
+  if (fit.spills) problem(`${fit.title} spills out of its card at ${fit.width} px`);
+  for (const track of fit.tracks) if (track.width < 80) problem(`${fit.title}: a slider in its ${track.in} is ${track.width} px long at a ${fit.width} px card`);
+  if (fit.lines > 1 && fit.words / fit.lines < 3) problem(`${fit.title}: the title takes ${fit.lines} lines for ${fit.words} words at a ${fit.width} px card`);
+}
+await inView(2);
+await shoot(w, "narrow-steps", "a card with steps at the narrowest lesson column", schemes);
+await inView(0);
+await shoot(w, "narrow-controls", "a card with sliders at the narrowest lesson column", schemes);
 await quit(w);
 
 const r = await launch("visuals-again", join(scratch, "window"), agent, { STAND_IN_SCRIPT: script });

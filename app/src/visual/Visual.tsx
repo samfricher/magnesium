@@ -263,21 +263,23 @@ function Steps({ visual, step, steps, inView, held }: { visual: Held; step: numb
       <button type="button" className="vis-step strong" aria-label="Next step" data-drive="visual-next" disabled={held || last} onClick={() => go(step + 1)}>
         Next
       </button>
-      <Slider label="Step" value={step} min={0} max={steps - 1} step={1} spoken={`Step ${step + 1} of ${steps}`} off={held} onChange={go} />
-      <span className="vis-count">{`${step + 1} of ${steps}`}</span>
-      <button
-        type="button"
-        className="vis-act"
-        data-drive="visual-play"
-        disabled={held}
-        aria-pressed={playing}
-        onClick={() => {
-          if (!playing && last) visual.go(0);
-          setPlaying(!playing);
-        }}
-      >
-        {playing ? "Pause" : "Play"}
-      </button>
+      <span className="vis-run">
+        <Slider label="Step" value={step} min={0} max={steps - 1} step={1} spoken={`Step ${step + 1} of ${steps}`} off={held} onChange={go} />
+        <span className="vis-count">{`${step + 1} of ${steps}`}</span>
+        <button
+          type="button"
+          className="vis-act"
+          data-drive="visual-play"
+          disabled={held}
+          aria-pressed={playing}
+          onClick={() => {
+            if (!playing && last) visual.go(0);
+            setPlaying(!playing);
+          }}
+        >
+          {playing ? "Pause" : "Play"}
+        </button>
+      </span>
     </div>
   );
 }
