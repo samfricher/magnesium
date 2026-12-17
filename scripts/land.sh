@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 USAGE="usage: scripts/land.sh [--dry-run] [--body-dir <dir>] <pr number>...
-       scripts/land.sh --continue"
+       scripts/land.sh --continue
+       exits 75 when the Mac slept through a failing gate; the land is kept, so scripts/land.sh --continue gates again"
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 cd "$ROOT"
@@ -137,17 +138,26 @@ gate_phase() {
     say "the gate already passed on tree $gated at $BASE, so it is not run again"
   else
     say "gate on tree $gated against $BASE"
+    code=0
     if [ -n "${MAGNESIUM_LAND_GATE:-}" ]; then
-      (cd "$SCRATCH" && sh -c "$MAGNESIUM_LAND_GATE \"\$1\"" land-gate "$BASE") || gate_failed
+      (cd "$SCRATCH" && sh -c "$MAGNESIUM_LAND_GATE \"\$1\"" land-gate "$BASE") || code=$?
     else
-      (cd "$SCRATCH" && sh "$HERE/gate.sh" "$BASE") || gate_failed
+      (cd "$SCRATCH" && sh "$HERE/gate.sh" "$BASE") || code=$?
     fi
+    [ "$code" != 75 ] || gate_slept
+    [ "$code" = 0 ] || gate_failed
   fi
   [ -f "$stamp" ] || die "the gate left no stamp for tree $gated; it stamps only a clean worktree, so check $SCRATCH"
   [ "$(stamp_field "$stamp" tree)" = "$gated" ] || die "the stamp $stamp is not for tree $gated; run land --continue to gate again"
   [ "$(stamp_field "$stamp" base)" = "$BASE" ] || die "the stamp $stamp was made against $(stamp_field "$stamp" base), not $BASE; remove it and run land --continue"
   PHASE=land
   save
+}
+
+gate_slept() {
+  echo "land: the Mac went to sleep during the gate, so its result means nothing; nothing was pushed or merged" >&2
+  echo "land: the land is kept; with the lid open, run scripts/land.sh --continue to gate again" >&2
+  exit 75
 }
 
 gate_failed() {

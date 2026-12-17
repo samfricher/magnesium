@@ -63,6 +63,7 @@ GATE = '''#!/bin/sh
 set -eu
 echo "$1" >>"$GATE_LOG"
 [ "${GATE_FAILS:-0}" = 0 ] || exit 1
+[ -z "${GATE_CODE:-}" ] || exit "$GATE_CODE"
 d="$(git rev-parse --git-common-dir)/magnesium-gate"
 mkdir -p "$d"
 t=$(git rev-parse 'HEAD^{tree}')
@@ -207,6 +208,23 @@ class LandTests(unittest.TestCase):
         self.assertIn("nothing was pushed", done.stderr)
         self.assertEqual(self.refs(), before)
         self.assertEqual(self.gh_calls("merge"), [])
+
+    def test_a_gate_the_mac_slept_through_keeps_the_land_and_continue_gates_again(self):
+        self.open_pr(1, "one", {"a.txt": "a one\n"})
+        self.clone()
+        before = self.refs()
+        done = self.land("1", GATE_CODE="75")
+        self.assertEqual(done.returncode, 75, done.stdout + done.stderr)
+        self.assertIn("went to sleep during the gate", done.stderr)
+        self.assertIn("scripts/land.sh --continue", done.stderr)
+        self.assertNotIn("the gate failed", done.stderr)
+        self.assertEqual(self.refs(), before)
+        self.assertTrue((self.repo / ".git" / "magnesium-land" / "state").exists())
+        done = self.land("--continue")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(len(self.gate_log.read_text().splitlines()), 2)
+        self.assertEqual(self.bare_git("show", "refs/heads/rebuild:a.txt"), "a one")
+        self.assertFalse((self.repo / ".git" / "magnesium-land").exists())
 
     def test_a_head_that_moved_since_the_gate_is_refused(self):
         self.open_pr(1, "one", {"a.txt": "a one\n"})

@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-USAGE="usage: scripts/gate.sh [--list] [base]"
+USAGE="usage: scripts/gate.sh [--list] [base]
+       holds off idle sleep with caffeinate -i while it runs; a closed lid still sleeps the Mac, and a failure the Mac slept through exits 75: run it again"
 LIST=0
 case "${1:-}" in
   --list) LIST=1; shift ;;
@@ -8,6 +9,7 @@ case "${1:-}" in
 esac
 [ $# -le 1 ] || { echo "$USAGE" >&2; exit 64; }
 BASE=${1:-origin/rebuild}
+HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "gate: run me inside a checkout of this repository" >&2; exit 1; }
 cd "$ROOT"
 
@@ -68,6 +70,8 @@ if [ "$LIST" = 1 ]; then
   exit 0
 fi
 
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ >/dev/null 2>&1 & fi
+
 for name in $(env | grep -E '^(CLAUDE|ANTHROPIC)[A-Za-z0-9_]*=' | cut -d= -f1); do unset "$name"; done
 
 TREE=$(git rev-parse 'HEAD^{tree}')
@@ -80,6 +84,7 @@ echo "$NEVER"
 
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/mg-gate.XXXXXX")
 STARTED=$(date +%s)
+SINCE=$(date '+%Y-%m-%d %H:%M:%S')
 FAIL=0
 DONE=""
 
@@ -126,6 +131,10 @@ if [ -z "$PARTS" ]; then
   echo "gate: $COUNT file(s) differ from $BASE and none needs a part, so nothing ran"
 fi
 if [ "$FAIL" != 0 ]; then
+  if SLEPT=$(sh "$HERE/slept-since.sh" "$SINCE"); then
+    echo "gate: the Mac went to sleep during the run ($SLEPT), so this result means nothing and nothing was stamped; run the gate again with the lid open" >&2
+    exit 75
+  fi
   echo "gate: FAILED in $ELAPSED s; nothing was stamped" >&2
   exit 1
 fi
