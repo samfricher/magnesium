@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-gate.sh"
+SLEPT = Path(__file__).resolve().parents[1] / "scripts" / "slept-since.sh"
 GH = """#!/usr/bin/env python3
 import os, subprocess, sys
 args = sys.argv[1:]
@@ -44,8 +46,11 @@ class InstallGateTests(unittest.TestCase):
         self.program(self.bin / "gh", GH)
         self.program(self.bin / "magnesium", MAGNESIUM)
         shutil.copy(SCRIPT, self.repo / "scripts")
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.env.update(PATH=f"{self.bin}{os.pathsep}{self.env['PATH']}", GH_FIXTURES=str(self.fixtures),
+        shutil.copy(SLEPT, self.repo / "scripts")
+        self.sleep_log = base / "pmset.log"
+        self.sleep_log.write_text("")
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "MAGNESIUM_"))}
+        self.env.update(MAGNESIUM_SLEEP_LOG=str(self.sleep_log),PATH=f"{self.bin}{os.pathsep}{self.env['PATH']}", GH_FIXTURES=str(self.fixtures),
                         INSTALL_GATE_PROVE="echo proved-here", MAGNESIUM_COMMIT="0000000")
         subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True, env=self.env)
         self.git("init", "-q", "-b", "rebuild")
@@ -144,6 +149,38 @@ class InstallGateTests(unittest.TestCase):
         code, said = self.gate("--no-hosted")
         self.assertEqual(code, 1, said)
         self.assertIn(f"scripts/find-break.sh {self.first} -- false", said)
+
+    def slept(self, minutes, kind="Sleep", text="Entering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active"):
+        moment = datetime.datetime.now().replace(microsecond=0) + datetime.timedelta(minutes=minutes)
+        self.sleep_log.write_text(f"{moment:%Y-%m-%d %H:%M:%S} -0500 {kind:<20}\t{text}\n")
+        return moment
+
+    def test_a_window_failure_the_mac_slept_through_is_void_and_exits_75(self):
+        self.env.update(INSTALL_GATE_PROVE="false")
+        moment = self.slept(5)
+        code, said = self.gate("--no-hosted")
+        self.assertEqual(code, 75, said)
+        self.assertIn(f"the Mac went to sleep during the real-window run (Clamshell Sleep at {moment:%H:%M:%S})", said)
+        self.assertNotIn("find-break", said)
+        self.assertFalse(self.stamp(self.head).exists())
+
+    def test_a_sleep_before_the_window_or_a_dark_wake_leaves_a_plain_failure(self):
+        self.env.update(INSTALL_GATE_PROVE="false")
+        for minutes, kind, text in ((-10, "Sleep", "Entering Sleep state due to 'Clamshell Sleep':"),
+                                    (5, "DarkWake", "DarkWake from Deep Idle [CDNP] : due to smc.sysState.Wake")):
+            with self.subTest(kind=kind):
+                self.slept(minutes, kind, text)
+                code, said = self.gate("--no-hosted")
+                self.assertEqual(code, 1, said)
+                self.assertIn("failed the local gate", said)
+                self.assertNotIn("went to sleep", said)
+
+    def test_a_window_pass_the_mac_slept_through_still_stamps(self):
+        self.slept(5)
+        code, said = self.gate("--no-hosted")
+        self.assertEqual(code, 0, said)
+        self.assertIn("safe to install", said)
+        self.assertTrue(self.stamp(self.head).exists())
 
 
 if __name__ == "__main__":

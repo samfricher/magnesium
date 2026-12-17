@@ -7,11 +7,12 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --no-hosted) HOSTED=""; shift ;;
     --no-window) WINDOW=""; shift ;;
-    *) echo "install-gate: unknown argument $1 (usage: scripts/install-gate.sh [--no-hosted] [--no-window])" >&2; exit 64 ;;
+    *) echo "install-gate: unknown argument $1 (usage: scripts/install-gate.sh [--no-hosted] [--no-window]; it holds off idle sleep with caffeinate -i, but a closed lid still sleeps the Mac, and a failure the Mac slept through exits 75: run it again)" >&2; exit 64 ;;
   esac
 done
 PROVE=${INSTALL_GATE_PROVE:-sh app/scripts/prove.sh --all}
 TAB=$(printf '\t')
+if command -v caffeinate >/dev/null 2>&1; then caffeinate -i -w $$ >/dev/null 2>&1 & fi
 
 cd "$ROOT"
 git fetch -q origin || { echo "install-gate: git fetch origin failed; check the network and try again" >&2; exit 1; }
@@ -115,9 +116,14 @@ if [ -z "$WINDOW" ]; then
 fi
 
 echo "install-gate: the real window is about to take the screen for about five minutes; leave the Mac alone until it finishes"
+SINCE=$(date '+%Y-%m-%d %H:%M:%S')
 code=0
 sh -c "$PROVE" || code=$?
 if [ "$code" != 0 ]; then
+  if SLEPT=$(sh "$ROOT/scripts/slept-since.sh" "$SINCE"); then
+    echo "install-gate: the Mac went to sleep during the real-window run ($SLEPT), so this result means nothing and nothing was stamped; run this again with the lid open" >&2
+    exit 75
+  fi
   echo "install-gate: $SHA failed the local gate; do not install" >&2
   echo "install-gate: to find the commit that broke it, run:" >&2
   echo "  scripts/find-break.sh $(good_commit) -- $PROVE" >&2
