@@ -18,6 +18,7 @@ import { boxOf } from "./lineBox";
 import { CONFIDENCE } from "./draft";
 import { scaled } from "./clock";
 import { TYPING_MS } from "./surface/Conversation";
+import { setUpLessons } from "./selftestLessons";
 
 const wait = (ms: number) => new Promise((done) => window.setTimeout(done, ms));
 const ONLY_FILE = "selftest-only.txt";
@@ -232,7 +233,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const lesson = document.querySelector<HTMLElement>(".session.in-front main.surface");
       return lesson ? Math.round(lesson.scrollHeight - lesson.clientHeight - lesson.scrollTop) : null;
     };
-    const c: { kept?: string; toRead?: string; lesson?: { session: string; title: string }; leftOnTask?: boolean } = {};
+    const c: { kept?: string; toRead?: string; leftOnTask?: boolean } = {};
     const attached = async () => {
       if (c.kept === undefined) {
         const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
@@ -241,30 +242,24 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       }
       return { kept: c.kept, toRead: c.toRead ?? "" };
     };
-    const inLesson = async () => {
-      if (actions.session() !== null) return;
-      actions.continueRecent();
-      await until("a session's tab", () => actions.session() !== null, 5000);
-      await until("the first reply", idle);
-    };
-    const keptLesson = async () => {
-      if (c.lesson === undefined) {
-        await inLesson();
-        actions.run("close-session");
-        await until("the set-up lesson's tab to close", () => actions.session() === null, 10_000);
-        const [first] = await api.lessons(folder);
-        if (!first) throw new Error("the set-up lesson was not kept");
-        c.lesson = { session: first.session, title: first.title ?? "" };
-      }
-      return c.lesson;
-    };
+    const { inLesson, keptLesson, noneOpen } = setUpLessons({
+      open: () => actions.session() !== null,
+      inFront: () => {
+        const tab = actions.tabs().find((each) => each.key === actions.active());
+        return tab?.session ? { session: tab.session, title: tab.title } : null;
+      },
+      reopen: (lesson) => actions.openSession(folder, lesson.session, lesson.title),
+      start: () => actions.newSession(folder, { kind: "start" }),
+      close: () => actions.run("close-session"),
+      answered: idle,
+      until,
+    });
     const leftOnTask = async () => {
       if (!c.leftOnTask) {
         await inLesson();
         const long = Array.from({ length: 12 }, (_, n) => `Set-up paragraph ${n + 1} runs long, so that the lesson is taller than one screen.`).join("\n\n");
         await actions.session()!.say(`${long}\n\n**Task.** What is 3 + 3?`);
         await until("the task the set-up lesson is left with", () => idle() && actions.session()?.probe().task?.includes("3 + 3") === true, 10_000);
-        c.lesson = undefined;
         c.leftOnTask = true;
       }
       return keptLesson();
@@ -505,6 +500,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     });
 
     section("new-session", async () => {
+      await noneOpen();
       actions.newSession(folder);
       await until("a new session's first line, ending in More", () => front('[data-line="rest"] [data-drive="more"]') !== null, 10_000);
       const newTab = document.querySelector('[role="tab"][aria-selected="true"] .tab-name')?.textContent?.trim() ?? null;
@@ -838,7 +834,6 @@ export async function run(api: Core, actions: Actions): Promise<void> {
       const turns = (await api.lessonPage(folder, sessions[0].session, null, 400)).turns;
       if (turns.length === 0) throw new Error("the session's turns were not kept to be read again");
       if (turns.some((turn) => turn.signals?.answer)) throw new Error("a kept turn from the one line says it was sent as an answer");
-      c.lesson = { session: sessions[0].session, title: sessions[0].title ?? "" };
       c.leftOnTask = true;
     });
 
@@ -1366,6 +1361,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     });
 
     section("long-lesson", async () => {
+      await noneOpen();
       const frame = () => within("drawing the window's next frame (a covered window draws none)", new Promise<void>((done) => requestAnimationFrame(() => done())), 10_000);
       const skipped = document.createElement("div");
       skipped.style.cssText = "position: absolute; left: -9999px; top: 0; width: 200px; content-visibility: hidden";
@@ -1509,6 +1505,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     });
 
     section("start-line", async () => {
+      await noneOpen();
       actions.newSession(folder);
       const word = await openModelRow("a new session's model, under More", () => true, 10_000);
       modelRow()!.click();
@@ -1954,6 +1951,7 @@ export async function run(api: Core, actions: Actions): Promise<void> {
     });
 
     section("check-far-above", async () => {
+      await noneOpen();
       const FAR = "selftest-check-far-above";
       const FAR_TURNS = 40;
       const at = Date.now() - 2 * 3_600_000;

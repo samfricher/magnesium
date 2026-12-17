@@ -60,7 +60,7 @@ export type Actions = {
   openSession: (folder: string, session: string, title: string) => void;
   goWorkspace: (folder: string | null) => void;
   session: () => SessionHandle | null;
-  tabs: () => { key: string; kind: Tab["kind"]; title: string }[];
+  tabs: () => { key: string; kind: Tab["kind"]; title: string; session: string | null }[];
   active: () => string;
   workspaces: () => Workspace[];
   reload: () => Promise<void>;
@@ -941,7 +941,7 @@ export function App() {
       const tab = now.current.tabs.find((each) => each.key === now.current.active);
       return tab?.kind === "session" ? (handles.current[tab.key] ?? null) : null;
     },
-    tabs: () => now.current.tabs.map((tab) => ({ key: tab.key, kind: tab.kind, title: tab.kind === "session" ? tab.title : tab.kind })),
+    tabs: () => now.current.tabs.map((tab) => ({ key: tab.key, kind: tab.kind, title: tab.kind === "session" ? tab.title : tab.kind, session: tab.kind === "session" ? tab.session : null })),
     active: () => now.current.active,
     workspaces: () => now.current.workspaces ?? [],
     reload: loadWorkspaces,
