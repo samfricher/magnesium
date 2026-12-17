@@ -75,8 +75,12 @@ exec 3>&1
 ) >"$TMP/bisect.out" 2>&1 || true
 grep -E '^There are only' "$TMP/bisect.out" || true
 
-FIRST=$(sed -n 's/^\([0-9a-f]\{40\}\) is the first bad commit$/\1/p' "$TMP/bisect.out" | head -1)
-if [ -z "$FIRST" ]; then
+FIRST=$(git -C "$TREE" rev-parse --verify -q refs/bisect/bad) || FIRST=
+LEFT=0
+if [ -n "$FIRST" ]; then
+  LEFT=$(git -C "$TREE" for-each-ref --format='^%(objectname)' 'refs/bisect/good-*' | git -C "$TREE" rev-list --first-parent --count --stdin "$FIRST")
+fi
+if [ -z "$FIRST" ] || [ "$LEFT" != 1 ]; then
   echo
   tail -20 "$TMP/bisect.out"
   show_log
