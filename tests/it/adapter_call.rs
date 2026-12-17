@@ -36,6 +36,17 @@ fn guidance_is_served_before_init_without_making_the_folder_a_study_folder() {
     assert_eq!(served["status"], "served", "{served}");
 }
 #[test]
+fn a_refused_call_that_exits_before_its_input_is_written_still_reports_its_failure() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    let mut child = spawn_call(&e, "claude", "thread", "learning_step", &[]);
+    let stdin = child.stdin.take();
+    assert!(!child.wait().unwrap().success());
+    child.stdin = stdin;
+    let output = feed(child, &json!({}));
+    assert!(!output.status.success(), "{output:?}");
+    assert!(!output.stderr.is_empty(), "{output:?}");
+}
+#[test]
 fn cli_and_mcp_read_the_same_record_and_reading_writes_no_message() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     init(&e);

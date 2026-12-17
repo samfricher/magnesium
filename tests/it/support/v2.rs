@@ -1,8 +1,8 @@
 use super::TestEnvironment;
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Output, Stdio};
+use std::io::{ErrorKind, Write};
+use std::process::{Child, Output, Stdio};
 
 pub fn init(environment: &TestEnvironment) {
     let output = environment.command().arg("init").output().unwrap();
@@ -31,11 +31,23 @@ pub fn tool_output_with(
     request: Value,
     variables: &[(&str, &str)],
 ) -> Output {
+    feed(
+        spawn_call(environment, host, thread, tool, variables),
+        &request,
+    )
+}
+pub fn spawn_call(
+    environment: &TestEnvironment,
+    host: &str,
+    thread: &str,
+    tool: &str,
+    variables: &[(&str, &str)],
+) -> Child {
     let mut command = environment.command();
     for (name, value) in variables {
         command.env(name, value);
     }
-    let mut child = command
+    command
         .env(host_env(host), thread)
         .args([
             "adapter",
@@ -50,14 +62,22 @@ pub fn tool_output_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .unwrap();
-    child
+        .unwrap()
+}
+pub fn feed(mut child: Child, request: &Value) -> Output {
+    let written = child
         .stdin
         .take()
         .unwrap()
-        .write_all(&serde_json::to_vec(&request).unwrap())
-        .unwrap();
-    child.wait_with_output().unwrap()
+        .write_all(&serde_json::to_vec(request).unwrap());
+    let output = child.wait_with_output().unwrap();
+    if let Err(error) = written {
+        assert!(
+            error.kind() == ErrorKind::BrokenPipe && !output.status.success(),
+            "writing the request failed: {error}; {output:?}"
+        );
+    }
+    output
 }
 pub fn tool(
     environment: &TestEnvironment,
