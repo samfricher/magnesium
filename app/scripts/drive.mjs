@@ -12,18 +12,26 @@ function highest(dir) {
     .reduce((max, match) => Math.max(max, Number(match[1])), 0);
 }
 
+const seqByDir = new Map();
+
 export async function drive(dir, op, { timeoutMs } = {}) {
   const inbox = join(dir, "in");
   const outbox = join(dir, "out");
-  mkdirSync(inbox, { recursive: true });
-  mkdirSync(outbox, { recursive: true });
-  const n = Math.max(highest(inbox), highest(outbox)) + 1;
+  let prev = seqByDir.get(dir);
+  if (prev === undefined) {
+    mkdirSync(inbox, { recursive: true });
+    mkdirSync(outbox, { recursive: true });
+    prev = Math.max(highest(inbox), highest(outbox));
+  }
+  const n = prev + 1;
+  seqByDir.set(dir, n);
   const partial = join(inbox, `${n}.json.partial`);
   writeFileSync(partial, JSON.stringify(op));
   renameSync(partial, join(inbox, `${n}.json`));
   const limit = timeoutMs ?? Number(op.timeout_ms ?? op.ms ?? 30_000) + 30_000;
   const answer = join(outbox, `${n}.json`);
   const start = Date.now();
+  let polls = 0;
   while (Date.now() - start < limit) {
     if (existsSync(answer)) {
       try {
@@ -31,7 +39,8 @@ export async function drive(dir, op, { timeoutMs } = {}) {
       } catch {
       }
     }
-    await sleep(50);
+    polls += 1;
+    await sleep(polls < 20 ? 5 : polls < 60 ? 15 : 40);
   }
   return { ok: false, error: `no answer to ${op.op} within ${limit} ms`, timed_out: true };
 }

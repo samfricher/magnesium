@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::agent::{AgentError, AgentResult, Applied};
 
@@ -290,13 +290,13 @@ pub(crate) fn change(
     ask(json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}))
         .map_err(|why| AgentError(format!("Claude Code did not change the effort: {why}.")))?;
     let now = applied(&ask)?;
-    if let Some(wanted) = effort {
-        if now.effort.as_deref() != Some(wanted) {
-            return Err(AgentError(format!(
-                "Claude Code runs this session at {}, not {wanted}.",
-                now.effort.as_deref().unwrap_or("no effort level")
-            )));
-        }
+    if let Some(wanted) = effort
+        && now.effort.as_deref() != Some(wanted)
+    {
+        return Err(AgentError(format!(
+            "Claude Code runs this session at {}, not {wanted}.",
+            now.effort.as_deref().unwrap_or("no effort level")
+        )));
     }
     Ok(now)
 }

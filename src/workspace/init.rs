@@ -9,8 +9,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::learner::store::LearnerStore;
-
 use super::config::{ConfigError, WorkspaceConfig};
 use super::{
     CONTROL_DIR, GlobalPaths, create_private_dir_all, os_random_hex, restrict_private_path,
@@ -22,7 +20,11 @@ const CONTROL_DIRS: &[&str] = &["index", "cache", "scratch", "backups"];
 pub(crate) fn run_init(requested_path: Option<&Path>, upgrade_instructions: bool) -> ExitCode {
     match initialize(requested_path, upgrade_instructions) {
         Ok(report) => {
+            let root = report.root.clone();
             report.print();
+            if crate::retrieval::start_background_index(&root) == "started" {
+                println!("Search: indexing this folder's files in the background");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -37,6 +39,9 @@ pub(crate) fn run_init_json(requested_path: Option<&Path>, upgrade_instructions:
     match init_report_json(requested_path, upgrade_instructions) {
         Ok(mut value) => {
             value["ok"] = json!(true);
+            if let Some(root) = value["root"].as_str().map(PathBuf::from) {
+                value["indexing"] = json!(crate::retrieval::start_background_index(&root));
+            }
             println!(
                 "{}",
                 serde_json::to_string(&value).expect("init report is JSON-serializable")
@@ -91,47 +96,50 @@ fn initialize(
         path: config_path.clone(),
         source,
     })?;
-    let config = if config_existed {
-        let config = WorkspaceConfig::load(&config_path)?;
+    if config_existed {
+        WorkspaceConfig::load(&config_path)?;
         report.verified(&config_path);
-        config
     } else {
-        let workspace_id = generate_workspace_id()?;
-        let mut config = WorkspaceConfig::new(config_path.clone(), &workspace_id)?;
-        config.save()?;
+        WorkspaceConfig::new(config_path.clone(), &generate_workspace_id()?)?.save()?;
         report.created(&config_path);
-        config
-    };
+    }
 
     let global_paths = GlobalPaths::resolve().map_err(|source| InitError::Io {
         action: "resolve platform data directory",
         path: root.clone(),
         source,
     })?;
-    let state_path = control.join("state.sqlite");
-    report.learner_state = if state_path.try_exists().map_err(|source| InitError::Io {
-        action: "inspect canonical store",
-        path: state_path.clone(),
-        source,
-    })? {
-        LearnerStore::open(&state_path, config.workspace_id())
-            .map_err(|error| InitError::Invalid(error.to_string()))?;
-        report.verified(&state_path);
-        LearnerState::Preserved
-    } else {
-        let connection = LearnerStore::initialize(&state_path, config.workspace_id())
-            .map_err(|error| InitError::Invalid(error.to_string()))?;
-        drop(connection);
-        report.created(&state_path);
-        report_sqlite_sidecars(&state_path, &mut report)?;
-        LearnerState::Empty
-    };
-
-    crate::adapter::native_capture::initialize(&super::Workspace {
+    let folder = super::Workspace {
         root: root.clone(),
         control: control.clone(),
-    })
-    .map_err(|message| InitError::Invalid(format!("native capture initialization: {message}")))?;
+    };
+    let record_path = crate::record::path(&folder);
+    let record_existed = record_path.try_exists().map_err(|source| InitError::Io {
+        action: "inspect the record",
+        path: record_path.clone(),
+        source,
+    })?;
+    let begun = crate::record::set_up(&folder).map_err(InitError::Invalid)?;
+    if record_existed {
+        report.verified(&record_path);
+    } else {
+        report.created(&record_path);
+        report_sqlite_sidecars(&record_path, &mut report)?;
+    }
+    report.learner_state = if record_existed || begun.any_lesson {
+        LearnerState::Preserved
+    } else {
+        LearnerState::Empty
+    };
+    if let Some(why) = begun.earlier_waits {
+        report.warnings.push(format!(
+            "warning: the history an earlier version of Magnesium kept here is not in the record yet: {why}. Nothing is lost, and Magnesium tries again each time it opens this folder."
+        ));
+    }
+
+    crate::adapter::native_capture::initialize(&folder).map_err(|message| {
+        InitError::Invalid(format!("native capture initialization: {message}"))
+    })?;
 
     let search_path = control.join("index/source-search.sqlite");
     ensure_empty_search_database(&search_path, &mut report)?;
@@ -287,6 +295,9 @@ fn reject_managed_file_symlinks(control: &Path) -> Result<(), InitError> {
     for relative in [
         "config.toml",
         "INSTRUCTIONS.md",
+        "record.sqlite",
+        "record.sqlite-wal",
+        "record.sqlite-shm",
         "state.sqlite",
         "state.sqlite-wal",
         "state.sqlite-shm",
@@ -674,6 +685,12 @@ fn non_empty_env(name: &str) -> Option<OsString> {
 
 const CLAUDE_PLUGIN_ID: &str = "magnesium@magnesium";
 const CLAUDE_MCP_RULE: &str = "mcp__plugin_magnesium_magnesium__*";
+const RETIRED_CLAUDE_PLUGIN_FILES: &[&str] = &[
+    "agents/marker.md",
+    "agents/second-marker.md",
+    "skills/papers/templates/gap-log.md",
+];
+
 const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
     (
         ".claude-plugin/marketplace.json",
@@ -697,18 +714,6 @@ const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
         include_str!("../../claude-plugin/skills/papers/SKILL.md"),
     ),
     (
-        "skills/papers/templates/plan.md",
-        include_str!("../../claude-plugin/skills/papers/templates/plan.md"),
-    ),
-    (
-        "skills/papers/templates/gap-log.md",
-        include_str!("../../claude-plugin/skills/papers/templates/gap-log.md"),
-    ),
-    (
-        "skills/papers/templates/graph.yaml",
-        include_str!("../../claude-plugin/skills/papers/templates/graph.yaml"),
-    ),
-    (
         "skills/papers/templates/drills.md",
         include_str!("../../claude-plugin/skills/papers/templates/drills.md"),
     ),
@@ -727,6 +732,10 @@ const CLAUDE_PLUGIN_FILES: &[(&str, &str)] = &[
     (
         "skills/papers/templates/paper.md",
         include_str!("../../claude-plugin/skills/papers/templates/paper.md"),
+    ),
+    (
+        "agents/planner.md",
+        include_str!("../../claude-plugin/agents/planner.md"),
     ),
     (
         "skills/checks/SKILL.md",
@@ -984,7 +993,17 @@ fn write_claude_plugin_files(plugin_dir: &Path) -> Result<(), String> {
     }
     writes
         .finish()
-        .map_err(|e| format!("could not flush {}: {e}", plugin_dir.display()))
+        .map_err(|e| format!("could not flush {}: {e}", plugin_dir.display()))?;
+    for relative in RETIRED_CLAUDE_PLUGIN_FILES {
+        let gone = plugin_dir.join(relative);
+        crate::workspace::reject_symlink_components(&gone, plugin_dir)
+            .map_err(|e| format!("could not remove {}: {e}", gone.display()))?;
+        if fs::symlink_metadata(&gone).is_ok_and(|m| m.file_type().is_file()) {
+            fs::remove_file(&gone)
+                .map_err(|e| format!("could not remove {}: {e}", gone.display()))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn refresh_claude_plugin(plugin_dir: &Path) -> Result<bool, String> {
@@ -1198,7 +1217,9 @@ impl InitReport {
                 "instructions: upgraded to this version's teaching instructions (earlier bundle {previous} kept unchanged)"
             );
         }
-        println!("tracking: enabled by default");
+        println!(
+            "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks"
+        );
         match self.learner_state {
             LearnerState::Empty => println!("learner state: empty"),
             LearnerState::Preserved => println!("learner state: preserved"),
@@ -1218,7 +1239,7 @@ impl InitReport {
             "created": strings(&self.created),
             "modified": strings(&self.modified),
             "verified": strings(&self.verified),
-            "tracking": "enabled_by_default",
+            "sessions": "off_until_a_study_command",
             "learner_state": match self.learner_state {
                 LearnerState::Empty => "empty",
                 LearnerState::Preserved => "preserved",

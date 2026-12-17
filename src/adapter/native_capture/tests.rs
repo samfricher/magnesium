@@ -10,7 +10,7 @@ fn standard_hmac_sha256_rfc4231_vector() {
 }
 
 fn fixture() -> (PathBuf, Workspace, HostContext) {
-    let root = std::env::temp_dir().join(crate::learner::store::new_id("native-ticket").unwrap());
+    let root = std::env::temp_dir().join(crate::ids::new_id("native-ticket").unwrap());
     fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
     fs::write(
         root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -51,8 +51,7 @@ fn short_ticket_verifies_only_the_exact_current_turn_text_and_conversation() {
 
         let event = verify(&workspace, &host, &ticket, text, 1_500).unwrap();
         assert_eq!(event.text, text);
-        assert_eq!(event.external_event_key, event_key("turn-1"));
-        assert_eq!(event.occurred_at_ms, None);
+        assert_eq!(event.key, event_key("turn-1"));
 
         let other = HostContext {
             host_thread_id: "magnesium-h1:claude:other".into(),
@@ -191,39 +190,169 @@ fn claude_paste_markup_is_certified_and_stored_as_the_learner_wrote_it() {
 }
 
 #[test]
-fn the_windows_talk_line_says_talk_and_is_not_kept_as_the_learners_words() {
+fn an_answer_sent_from_the_windows_card_says_so_in_its_closing_block_and_only_there() {
+    use crate::message::{MessageIntent, SourceSeen};
     let host = HostContext {
         host_kind: "claude".into(),
         host_thread_id: "magnesium-h1:claude:conversation".into(),
     };
-    let talk = format!("{TALK_LEAD}\n\nwhy factorise first?");
-    assert_eq!(learner_text(&host, &talk), "why factorise first?");
+    let sent = format!("x = 2\n\n{WINDOW_SAYS}\nSent as: answer\nSource: closed");
+    assert_eq!(learner_text(&host, &sent), "x = 2");
+    assert_eq!(intent(&host, &sent), Some(MessageIntent::Answer));
     assert_eq!(
-        intent(&host, &talk),
-        Some(crate::learner::MessageIntent::Talk)
+        said(&host, &sent).and_then(|said| said.source),
+        Some(SourceSeen::Closed)
     );
-    assert_eq!(
-        learner_text(&host, &learner_text(&host, &talk)),
-        "why factorise first?"
-    );
-    assert_eq!(
-        intent(&host, TALK_LEAD),
-        Some(crate::learner::MessageIntent::Talk)
-    );
-    let pasted =
-        format!("{TALK_LEAD}\n<pasted_content id=\"a1\">\nx² + 5x\n</pasted_content id=\"a1\">");
-    assert_eq!(learner_text(&host, &pasted), "x² + 5x");
     for text in [
-        format!("{TALK_LEAD} and x = 2"),
-        format!("x = 2\n{TALK_LEAD}"),
-        "x = 2".to_owned(),
+        "x = 2\nSent as: answer".to_owned(),
+        format!("{WINDOW_SAYS}\nSent as: answer\n\n{WINDOW_SAYS}"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nSent as: talk"),
     ] {
         assert_eq!(intent(&host, &text), None, "{text}");
-        assert_eq!(learner_text(&host, &text), text);
     }
     let other = HostContext {
         host_kind: "tool_only".into(),
         host_thread_id: "t".into(),
     };
-    assert_eq!(intent(&other, &talk), None);
+    assert_eq!(intent(&other, &sent), None);
+}
+
+#[test]
+fn words_typed_on_the_line_while_a_task_is_open_carry_the_source_and_say_where_they_were_typed() {
+    use crate::message::SourceSeen;
+    let host = HostContext {
+        host_kind: "claude".into(),
+        host_thread_id: "magnesium-h1:claude:conversation".into(),
+    };
+    let sent = format!("x = 2\n\n{WINDOW_SAYS}\nSent from: the line\nSource: peeked");
+    assert_eq!(learner_text(&host, &sent), "x = 2");
+    assert_eq!(
+        said(&host, &sent).and_then(|said| said.source),
+        Some(SourceSeen::Peeked)
+    );
+    assert_eq!(intent(&host, &sent), None, "the line is no label of intent");
+    assert_eq!(
+        said(&host, &format!("x\n\n{WINDOW_SAYS}\nSent from: the card")),
+        None,
+        "only the window's own words are read"
+    );
+}
+
+#[test]
+fn what_the_window_chose_is_read_from_its_closing_block_and_only_from_there() {
+    use crate::message::{Confidence, SourceSeen, WindowDispute, WindowSaid};
+    let host = HostContext {
+        host_kind: "claude".into(),
+        host_thread_id: "magnesium-h1:claude:conversation".into(),
+    };
+    let pasted = "From my notes:\nConfidence: sure\nSource: closed\nso x = 2";
+    let sent = format!("{pasted}\n\n{WINDOW_SAYS}\nConfidence: unsure\nSource: peeked");
+    assert_eq!(learner_text(&host, &sent), pasted);
+    assert_eq!(
+        said(&host, &sent),
+        Some(WindowSaid {
+            confidence: Some(Confidence::Unsure),
+            source: Some(SourceSeen::Peeked),
+            disputes: vec![],
+            expression: None,
+        })
+    );
+    assert_eq!(said(&host, pasted), None);
+    assert_eq!(learner_text(&host, pasted), pasted);
+
+    let nothing = format!("x = 2\n\n{WINDOW_SAYS}");
+    assert_eq!(learner_text(&host, &nothing), "x = 2");
+    assert_eq!(said(&host, &nothing), Some(WindowSaid::default()));
+
+    let disputed = format!(
+        "I think this mark is wrong: drill one.\n\n{WINDOW_SAYS}\nMark disputed: a-1:task.d1"
+    );
+    assert_eq!(
+        said(&host, &disputed).map(|said| said.disputes),
+        Some(vec![WindowDispute {
+            answer: "a-1".into(),
+            item: "task.d1".into(),
+        }])
+    );
+
+    let typed = format!(
+        "$\\frac{{1}}{{1 + \\frac{{1}}{{x}}}}$\n\n{WINDOW_SAYS}\nSource: closed\nExpression: 1/(1 + 1/x)"
+    );
+    assert_eq!(learner_text(&host, &typed), "$\\frac{1}{1 + \\frac{1}{x}}$");
+    assert_eq!(
+        said(&host, &typed),
+        Some(WindowSaid {
+            confidence: None,
+            source: Some(SourceSeen::Closed),
+            disputes: vec![],
+            expression: Some("1/(1 + 1/x)".into()),
+        })
+    );
+
+    let pictured = format!(
+        "the area doubles\n\n{WINDOW_SAYS}\nSource: closed\nPicture: Power of a z-test: predicted \"it rises\"; now at n = 40"
+    );
+    assert_eq!(learner_text(&host, &pictured), "the area doubles");
+    assert_eq!(
+        said(&host, &pictured).and_then(|said| said.source),
+        Some(SourceSeen::Closed)
+    );
+
+    for picture in [
+        format!("Picture: {WINDOW_SAYS}: now at n = 40"),
+        format!("Picture: a curve: predicted \"{WINDOW_SAYS}\""),
+        format!("Picture: a curve: could not be drawn (Error: {WINDOW_SAYS} Source: open)"),
+        "Picture: Confidence: sure: predicted \"Mark disputed: a-9:x\"".to_owned(),
+    ] {
+        let sent = format!(
+            "x = 2\n\n{WINDOW_SAYS}\nConfidence: unsure\nSource: closed\nMark disputed: a-1:task.d1\nExpression: x**2\n{picture}"
+        );
+        assert_eq!(learner_text(&host, &sent), "x = 2", "{picture}");
+        assert_eq!(
+            said(&host, &sent),
+            Some(WindowSaid {
+                confidence: Some(Confidence::Unsure),
+                source: Some(SourceSeen::Closed),
+                disputes: vec![WindowDispute {
+                    answer: "a-1".into(),
+                    item: "task.d1".into(),
+                }],
+                expression: Some("x**2".into()),
+            }),
+            "{picture}"
+        );
+    }
+
+    let twice = format!("{WINDOW_SAYS}\nConfidence: sure\n\n{WINDOW_SAYS}\nSource: open");
+    assert_eq!(
+        learner_text(&host, &twice),
+        format!("{WINDOW_SAYS}\nConfidence: sure")
+    );
+    assert_eq!(
+        said(&host, &twice),
+        Some(WindowSaid {
+            confidence: None,
+            source: Some(SourceSeen::Open),
+            disputes: vec![],
+            expression: None,
+        })
+    );
+
+    for text in [
+        format!("x = 2 {WINDOW_SAYS}\nSource: closed"),
+        format!("x = 2\n{WINDOW_SAYS} and more\nSource: closed"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nSource: closed\nand then some words"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nConfidence: certain"),
+        format!("x = 2\n\n{WINDOW_SAYS}\nMark disputed: no-item"),
+    ] {
+        assert_eq!(said(&host, &text), None, "{text}");
+        assert_eq!(learner_text(&host, &text), text);
+    }
+
+    let other = HostContext {
+        host_kind: "codex".into(),
+        host_thread_id: "t".into(),
+    };
+    assert_eq!(said(&other, &sent), None);
+    assert_eq!(learner_text(&other, &sent), sent);
 }

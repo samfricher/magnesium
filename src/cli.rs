@@ -19,29 +19,35 @@ const PUBLIC_COMMANDS: [(&str, &str); 13] = [
     ),
     (
         "lesson",
-        "Show the lesson a conversation is in: its goal, steps, status and the task open now",
+        "Show the lesson a conversation is in: what it is for, the day it was last studied and the task open now",
     ),
     (
         "progress",
-        "Show each skill's passes, the level, what is due, and the days with a marked answer",
+        "Show, for each test on the course map, the days each idea has a pass on, what is due, and the days with a marked answer",
+    ),
+    (
+        "map",
+        "Show the course map for a test or goal: every item in scope, what each uses, and what was never asked",
+    ),
+    (
+        "schedule",
+        "Show the ask-again list for a test or goal: what is due, each item's passes and last result, and the order they are asked in",
     ),
     (
         "closing",
         "Show what today earned and when each skill answered today can count next, as a sitting's end shows it",
     ),
     (
+        "metrics",
+        "Show how well sureness matches marks, how well the forecast predicts recall, how often the tutor gave a solution unasked or a check caught a mark, and the days studied",
+    ),
+    (
         "searchable",
         "Report whether the tutor's source search will read each named file, and why not",
     ),
-    ("export", "Export a readable scope-safe learner-data copy"),
-    ("memory", "Maintain workspace learner-memory search"),
     (
-        "core-rules",
-        "Turn on or off the core teaching rules the runtime restates after a compaction",
-    ),
-    (
-        "opener",
-        "Turn on or off the quick checks and paper redos that open each sitting",
+        "export",
+        "Export a readable, scope-safe copy of the record of answers and the course map",
     ),
 ];
 
@@ -90,7 +96,12 @@ pub(crate) fn command() -> ClapCommand {
                             .help("Switch a workspace set up by an earlier Magnesium version to this version's teaching instructions; unedited earlier instructions are kept on disk")
                             .action(ArgAction::SetTrue),
                     )
-            } else if name == "info" || name == "attempts" || name == "progress" || name == "closing" {
+            } else if name == "info"
+                || name == "attempts"
+                || name == "progress"
+                || name == "closing"
+                || name == "metrics"
+            {
                 subcommand.arg(
                     Arg::new("json")
                         .long("json")
@@ -98,10 +109,64 @@ pub(crate) fn command() -> ClapCommand {
                             "info" => "Print the status as JSON on one line instead of pretty-printed",
                             "attempts" => "Print the answers as JSON instead of text",
                             "closing" => "Print the lines, their facts and the current sitting as JSON instead of text",
-                            _ => "Print the skills, the level and the days as JSON instead of text",
+                            "metrics" => "Print every count and score as JSON instead of text",
+                            _ => "Print the tests, their ideas, what is due and the days as JSON instead of text",
                         })
                         .action(ArgAction::SetTrue),
                 )
+            } else if name == "map" {
+                subcommand
+                    .arg(
+                        Arg::new("target")
+                            .long("target")
+                            .value_name("TARGET")
+                            .help("The test or goal, by its folder name under Study/"),
+                    )
+                    .arg(
+                        Arg::new("as-of")
+                            .long("as-of")
+                            .value_name("TIME")
+                            .help("Print the test date, hours, cuts and other facts as the map held them at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), instead of the map as it is now"),
+                    )
+                    .arg(
+                        Arg::new("json")
+                            .long("json")
+                            .help("Print the map as JSON, with every item in scope, instead of text")
+                            .action(ArgAction::SetTrue),
+                    )
+                    .arg(
+                        Arg::new("write-pages")
+                            .long("write-pages")
+                            .help("Write map.md and plan.md again from the map before printing")
+                            .action(ArgAction::SetTrue),
+                    )
+            } else if name == "schedule" {
+                subcommand
+                    .arg(
+                        Arg::new("target")
+                            .long("target")
+                            .value_name("TARGET")
+                            .help("The test or goal, by its folder name under Study/; without it, the one the last turn used"),
+                    )
+                    .arg(
+                        Arg::new("as-of")
+                            .long("as-of")
+                            .value_name("TIME")
+                            .help("Work the schedule out as it stood at this time (RFC 3339, such as 2026-11-21T14:00:00-05:00), from the record up to then"),
+                    )
+                    .arg(
+                        Arg::new("json")
+                            .long("json")
+                            .help("Print the schedule as JSON, with every item, instead of text")
+                            .action(ArgAction::SetTrue),
+                    )
+                    .arg(
+                        Arg::new("fit")
+                            .long("fit")
+                            .help("First fit the spacing weights to this record's own checks; they replace the standard ones only if they predict the latest fifth of the checks better")
+                            .conflicts_with("as-of")
+                            .action(ArgAction::SetTrue),
+                    )
             } else if name == "lesson" {
                 subcommand
                     .arg(
@@ -159,25 +224,6 @@ pub(crate) fn command() -> ClapCommand {
                             .help("Replace an existing destination")
                             .action(ArgAction::SetTrue),
                     )
-            } else if name == "core-rules" {
-                subcommand.arg(
-                    Arg::new("state")
-                        .value_name("STATE")
-                        .value_parser(["on", "off"])
-                        .required(true)
-                        .help("off asks the tutor to reload its instructions after a compaction instead, as before"),
-                )
-            } else if name == "opener" {
-                subcommand.arg(
-                    Arg::new("state")
-                        .value_name("STATE")
-                        .value_parser(["on", "off", "block"])
-                        .required(true)
-                        .help("block also refuses new teaching stages until each quick check is posed or declined"),
-                )
-            } else if name == "memory" {
-                subcommand.subcommand_required(true)
-                    .subcommand(ClapCommand::new("reindex").about("Rebuild local learner-memory FTS indexes"))
             } else {
                 subcommand
             };
@@ -195,7 +241,7 @@ pub(crate) fn command() -> ClapCommand {
                         .arg(
                             Arg::new("operation")
                                 .required(true)
-                                .value_parser(crate::mcp::catalog::CANONICAL_OPERATIONS),
+                                .value_parser(crate::mcp::catalog::TOOLS),
                         )
                         .arg(
                             Arg::new("protocol-version")
@@ -227,6 +273,49 @@ pub(crate) fn command() -> ClapCommand {
                         ),
                 )
                 .subcommand(ClapCommand::new("extract-pdf"))
+                .subcommand(ClapCommand::new("index"))
+                .subcommand(
+                    ClapCommand::new("strike")
+                        .arg(
+                            Arg::new("line")
+                                .long("line")
+                                .value_parser(value_parser!(i64))
+                                .required_unless_present("explained"),
+                        )
+                        .arg(
+                            Arg::new("explained")
+                                .long("explained")
+                                .value_parser(value_parser!(i64))
+                                .requires("item")
+                                .conflicts_with("line"),
+                        )
+                        .arg(Arg::new("item").long("item"))
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue)),
+                )
+                .subcommand(
+                    ClapCommand::new("message")
+                        .arg(Arg::new("event").long("event").required(true)),
+                )
+                .subcommand(
+                    ClapCommand::new("standing")
+                        .arg(Arg::new("add").long("add").allow_hyphen_values(true))
+                        .arg(Arg::new("end").long("end").conflicts_with("add"))
+                        .arg(
+                            Arg::new("move")
+                                .long("move")
+                                .conflicts_with_all(["add", "end"]),
+                        )
+                        .arg(
+                            Arg::new("every-course")
+                                .long("every-course")
+                                .action(ArgAction::SetTrue),
+                        ),
+                )
+                .subcommand(
+                    ClapCommand::new("strike-answer")
+                        .arg(Arg::new("back").long("back").action(ArgAction::SetTrue))
+                        .arg(Arg::new("answer").required(true)),
+                )
                 .subcommand(
                     ClapCommand::new("hook")
                         .arg(Arg::new("plugin-version").long("plugin-version"))
@@ -242,9 +331,9 @@ pub(crate) fn command() -> ClapCommand {
                             "user-prompt-submit",
                             "stop",
                             "session-end",
-                            "post-tool-use",
                             crate::hooks::RETIRED_EVENTS[0],
                             crate::hooks::RETIRED_EVENTS[1],
+                            crate::hooks::RETIRED_EVENTS[2],
                         ])),
                 ),
         )

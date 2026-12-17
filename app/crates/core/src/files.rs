@@ -1,6 +1,9 @@
-use std::fs;
+use std::ffi::OsStr;
+use std::fs::{self, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use chrono::Local;
@@ -13,6 +16,8 @@ const IMAGES: [&str; 9] = [
     "heic", "heif", "jpg", "jpeg", "png", "tif", "tiff", "webp", "bmp",
 ];
 const MAX_BYTES: u64 = 200 * 1024 * 1024;
+const MOST_COPIES: u32 = 10_000;
+static SCRATCH: AtomicU64 = AtomicU64::new(0);
 const DOCUMENTS: [&str; 11] = [
     "pdf", "png", "jpg", "jpeg", "gif", "webp", "md", "tex", "txt", "csv", "html",
 ];
@@ -42,15 +47,32 @@ fn safe_name(text: &str) -> String {
     }
 }
 
-fn free_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
-    let first = dir.join(format!("{stem}.{ext}"));
-    if !first.exists() {
-        return first;
+fn claim(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let candidates = std::iter::once(dir.join(format!("{stem}.{ext}")))
+        .chain((2..MOST_COPIES).map(|n| dir.join(format!("{stem}-{n}.{ext}"))));
+    for candidate in candidates {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(_) => return Ok(candidate),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("This space could not be written to: {e}.")),
+        }
     }
-    (2..)
-        .map(|n| dir.join(format!("{stem}-{n}.{ext}")))
-        .find(|candidate| !candidate.exists())
-        .unwrap_or(first)
+    Err("This space already holds too many files of that name.".into())
+}
+
+fn copy_to(source: &Path, dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let target = claim(dir, stem, ext)?;
+    match fs::copy(source, &target) {
+        Ok(_) => Ok(target),
+        Err(e) => {
+            let _ = fs::remove_file(&target);
+            Err(format!("The file could not be copied: {e}."))
+        }
+    }
 }
 
 pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String> {
@@ -79,18 +101,15 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
             .unwrap_or_default(),
     );
     let target = if is_image {
-        let target = free_path(&dir, &stem, "jpg");
-        if !shrink(source, &target) {
-            let target = free_path(&dir, &stem, &ext);
-            fs::copy(source, &target).map_err(|e| format!("The file could not be copied: {e}."))?;
+        let target = claim(&dir, &stem, "jpg")?;
+        if shrink(source, &target) {
             target
         } else {
-            target
+            let _ = fs::remove_file(&target);
+            copy_to(source, &dir, &stem, &ext)?
         }
     } else {
-        let target = free_path(&dir, &stem, "pdf");
-        fs::copy(source, &target).map_err(|e| format!("The file could not be copied: {e}."))?;
-        target
+        copy_to(source, &dir, &stem, "pdf")?
     };
     let name = target
         .file_name()
@@ -116,9 +135,10 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
             .unwrap_or_else(|| "pasted".into()),
     );
     let scratch = std::env::temp_dir().join(format!(
-        "magnesium-paste-{}-{}",
+        "magnesium-paste-{}-{}-{}",
         std::process::id(),
-        Local::now().timestamp_millis()
+        Local::now().timestamp_millis(),
+        SCRATCH.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&scratch).map_err(|e| format!("The image could not be kept: {e}."))?;
     let file = scratch.join(format!(
@@ -154,15 +174,48 @@ fn shrink(source: &Path, target: &Path) -> bool {
         .arg(source)
         .arg("--out")
         .arg(target);
-    paths::run(command, Duration::from_secs(60)).is_ok() && target.is_file()
+    paths::run(command, Duration::from_secs(60)).is_ok()
+        && fs::metadata(target).is_ok_and(|kept| kept.is_file() && kept.len() > 0)
+}
+
+fn without_a_folder_put_in_front(root: &Path, given: &Path) -> Option<PathBuf> {
+    let parts: Vec<&OsStr> = given
+        .components()
+        .map(|part| match part {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    let called = |at: usize, name: Option<&OsStr>| {
+        parts
+            .get(at)
+            .zip(name)
+            .is_some_and(|(part, name)| part.eq_ignore_ascii_case(name))
+    };
+    let own = usize::from(called(0, root.file_name()));
+    let study = if called(own, Some(OsStr::new("Study"))) {
+        2
+    } else {
+        0
+    };
+    (1..=own + study)
+        .filter(|skipped| *skipped < parts.len())
+        .find_map(|skipped| {
+            let rest: PathBuf = parts[skipped..].iter().collect();
+            let named = skipped + usize::from(parts.len() - skipped > 1);
+            let folder: PathBuf = parts[..named].iter().collect();
+            let place = root.join(rest);
+            (!root.join(folder).exists() && place.is_file()).then_some(place)
+        })
 }
 
 pub fn inside(root: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path.trim());
-    let joined = if given.is_absolute() {
-        given.to_path_buf()
+    let joined = root.join(given);
+    let joined = if joined.exists() {
+        joined
     } else {
-        root.join(given)
+        without_a_folder_put_in_front(root, given).unwrap_or(joined)
     };
     let resolved = joined
         .canonicalize()
@@ -210,7 +263,17 @@ pub fn launch(resolved: &Path) -> Result<(), String> {
     Ok(())
 }
 
-const TEXT_SOURCES: [&str; 8] = ["txt", "md", "tex", "csv", "html", "htm", "json", "rst"];
+const TEXT_SOURCES: [&str; 18] = [
+    "txt", "md", "markdown", "mdx", "qmd", "rmd", "tex", "csv", "html", "htm", "json", "rst",
+    "adoc", "ipynb", "toml", "xml", "yaml", "yml",
+];
+const CODE_SOURCES: [&str; 56] = [
+    "hs", "lhs", "elm", "ml", "mli", "rkt", "scm", "lisp", "clj", "ex", "exs", "erl", "scala",
+    "lean", "v", "agda", "pl", "py", "r", "jl", "m", "java", "kt", "c", "h", "cc", "cpp", "hpp",
+    "cs", "go", "rs", "swift", "js", "jsx", "ts", "tsx", "rb", "php", "sql", "s", "asm", "bib",
+    "bash", "cjs", "css", "cts", "fish", "kts", "less", "mjs", "mts", "ps1", "scss", "sh", "zsh",
+    "cabal",
+];
 const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -264,7 +327,7 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
         }
         return Ok(head("pdf"));
     }
-    if TEXT_SOURCES.contains(&ext.as_str()) {
+    if TEXT_SOURCES.contains(&ext.as_str()) || CODE_SOURCES.contains(&ext.as_str()) {
         let size = fs::metadata(&file).map_err(|e| e.to_string())?.len();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(
@@ -290,7 +353,10 @@ pub fn source(root: &Path, path: &str) -> Result<Source, String> {
             ..head("image")
         });
     }
-    Err("The window shows PDFs, text and images beside a lesson. Other files stay closed.".into())
+    Err(
+        "The window shows PDFs, text, code and images beside a lesson. Other files stay closed."
+            .into(),
+    )
 }
 
 pub fn source_pdf(root: &Path, path: &str) -> Result<Vec<u8>, String> {
@@ -382,6 +448,36 @@ mod tests {
     }
 
     #[test]
+    fn pictures_saved_at_once_never_share_a_name() {
+        let root = tempfile::tempdir().unwrap();
+        let png: &[u8] = &[
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50, 0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9,
+            0x8c, 0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ];
+        let saved: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| hand_in_bytes(root.path(), "attached", "Photo.png", png)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap().unwrap())
+                .collect()
+        });
+        let distinct: std::collections::HashSet<&String> = saved.iter().collect();
+        assert_eq!(distinct.len(), saved.len(), "{saved:?}");
+        for path in &saved {
+            let kept = fs::metadata(root.path().join(path)).unwrap();
+            assert!(kept.len() > 0, "{path} is empty");
+        }
+        let day_dir = root.path().join(&saved[0]);
+        let listed = fs::read_dir(day_dir.parent().unwrap()).unwrap().count();
+        assert_eq!(listed, saved.len(), "no empty claims are left behind");
+    }
+
+    #[test]
     fn other_kinds_of_file_are_refused() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("notes.docx");
@@ -399,11 +495,13 @@ mod tests {
             outside.path().file_name().unwrap().to_string_lossy()
         );
         assert!(inside(root.path(), &escape).is_err());
-        assert!(inside(
-            root.path(),
-            &outside.path().join("secret.png").to_string_lossy()
-        )
-        .is_err());
+        assert!(
+            inside(
+                root.path(),
+                &outside.path().join("secret.png").to_string_lossy()
+            )
+            .is_err()
+        );
 
         fs::create_dir_all(root.path().join("Study/m/papers")).unwrap();
         fs::write(root.path().join("Study/m/papers/PaperB-key.pdf"), b"x").unwrap();
@@ -568,33 +666,151 @@ mod tests {
                 "{key}: {refused_pdf}"
             );
         }
-        assert!(source(root.path(), "Study/stats/innocent.pdf")
-            .unwrap_err()
-            .contains("answer key"));
+        assert!(
+            source(root.path(), "Study/stats/innocent.pdf")
+                .unwrap_err()
+                .contains("answer key")
+        );
 
         assert!(source(root.path(), "../secret.pdf").is_err());
-        assert!(source(
-            root.path(),
-            &outside.path().join("secret.pdf").to_string_lossy()
-        )
-        .is_err());
-        assert!(source(root.path(), "Study/stats/link.pdf")
-            .unwrap_err()
-            .contains("outside"));
+        assert!(
+            source(
+                root.path(),
+                &outside.path().join("secret.pdf").to_string_lossy()
+            )
+            .is_err()
+        );
+        assert!(
+            source(root.path(), "Study/stats/link.pdf")
+                .unwrap_err()
+                .contains("outside")
+        );
         assert!(source_pdf(root.path(), "Study/stats/link.pdf").is_err());
         assert!(source(root.path(), "Study/stats/missing.pdf").is_err());
         assert!(source(root.path(), "Study/stats").is_err());
     }
 
     #[test]
+    fn a_cited_source_is_found_when_folders_were_put_in_front_of_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("Materials/Lecture Slides")).unwrap();
+        fs::write(
+            root.path().join("Materials/Lecture Slides/Lecture 3.pdf"),
+            b"%PDF-1.4",
+        )
+        .unwrap();
+        fs::write(root.path().join("Materials/answer-key.txt"), b"x").unwrap();
+        fs::write(outside.path().join("secret.pdf"), b"%PDF-1.4").unwrap();
+        for cited in [
+            "Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/Materials/Lecture Slides/Lecture 3.pdf",
+            "Study/final/Materials/Lecture Slides/Lecture 3.pdf",
+        ] {
+            assert!(source(root.path(), cited).is_ok(), "{cited}");
+        }
+        assert!(
+            source(root.path(), "Study/Lecture 4.pdf")
+                .unwrap_err()
+                .contains("does not exist")
+        );
+        assert!(
+            source(root.path(), "Study/Materials/answer-key.txt")
+                .unwrap_err()
+                .contains("answer key")
+        );
+        let around = format!(
+            "Study/../../{}/secret.pdf",
+            outside.path().file_name().unwrap().to_string_lossy()
+        );
+        assert!(source(root.path(), &around).is_err());
+    }
+
+    #[test]
+    fn a_path_that_names_no_file_opens_no_other_file_of_that_name() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("Statistics");
+        for (path, text) in [
+            ("notes.md", "the root's"),
+            ("papers/A.pdf", "%PDF-1.4"),
+            ("Study/final/papers/B.pdf", "%PDF-1.4"),
+            ("Materials/Week 5/slides.md", "week five"),
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        for cited in [
+            "Week 5/notes.md",
+            "Materials/notes.md",
+            "Study/notes.md",
+            "Study/final/notes.md",
+            "Study/final/papers/A.pdf",
+            "Study/final/papers/2025/A.pdf",
+            "Other/Materials/Week 5/slides.md",
+            "Study/Materials",
+        ] {
+            let refused = source(&root, cited).unwrap_err();
+            assert!(refused.contains("does not exist"), "{cited}: {refused}");
+        }
+        for (cited, text) in [
+            ("Study/stats/notes.md", "the root's"),
+            ("Statistics/notes.md", "the root's"),
+            ("Study/Materials/Week 5/slides.md", "week five"),
+            ("Study/final/Materials/Week 5/slides.md", "week five"),
+            ("Statistics/Materials/Week 5/slides.md", "week five"),
+            (
+                "statistics/study/final/Materials/Week 5/slides.md",
+                "week five",
+            ),
+        ] {
+            assert_eq!(
+                source(&root, cited).unwrap().text.as_deref(),
+                Some(text),
+                "{cited}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_file_a_lesson_cites_is_shown_as_its_text() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("labs")).unwrap();
+        fs::write(root.path().join("labs/State.hs"), "next = STC step\n").unwrap();
+        let shown = source(root.path(), "labs/State.hs").unwrap();
+        assert_eq!(
+            (shown.kind, shown.text.as_deref()),
+            ("text", Some("next = STC step\n"))
+        );
+    }
+
+    #[test]
+    fn a_web_page_or_a_script_is_shown_as_the_text_it_is_written_in() {
+        let root = tempfile::tempdir().unwrap();
+        let page = "<script src=\"https://example.com/x.js\"></script><p>Bayes</p>";
+        fs::write(root.path().join("week4.html"), page).unwrap();
+        fs::write(root.path().join("run.sh"), "echo hi\n").unwrap();
+        for (name, text) in [("week4.html", page), ("run.sh", "echo hi\n")] {
+            let shown = source(root.path(), name).unwrap();
+            assert_eq!((shown.kind, shown.text.as_deref()), ("text", Some(text)));
+        }
+        assert!(
+            openable(root.path(), "run.sh").is_err(),
+            "reading a script beside a lesson never lets the system open it"
+        );
+    }
+
+    #[test]
     fn a_source_that_is_not_a_pdf_text_or_image_stays_closed() {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("run.sh"), b"echo").unwrap();
+        fs::write(root.path().join("run.command"), b"echo").unwrap();
         fs::write(root.path().join("deck.pptx"), b"x").unwrap();
-        for name in ["run.sh", "deck.pptx"] {
-            assert!(source(root.path(), name)
-                .unwrap_err()
-                .contains("Other files stay closed"));
+        for name in ["run.command", "deck.pptx"] {
+            assert!(
+                source(root.path(), name)
+                    .unwrap_err()
+                    .contains("Other files stay closed")
+            );
         }
     }
 

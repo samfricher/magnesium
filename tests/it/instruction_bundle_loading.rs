@@ -5,22 +5,10 @@ use std::time::SystemTime;
 
 use crate::support::TestEnvironment;
 use crate::support::mcp::McpClient;
-use crate::support::snapshot::DatabaseSnapshot;
+use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-const CURRENT_TABLES: &[&str] = &[
-    "learning_sessions",
-    "host_bindings",
-    "learning_events",
-    "observations",
-    "learner_memories",
-    "memory_changes",
-    "operation_receipts",
-    "review_items",
-    "context_receipts",
-];
 
 fn initialize(environment: &TestEnvironment) {
     let output = environment
@@ -99,7 +87,7 @@ fn event_count(database: &std::path::Path) -> i64 {
         Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("open learner store read-only");
     connection
-        .query_row("SELECT COUNT(*) FROM learning_events", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
         .expect("count learner events")
 }
 
@@ -195,21 +183,21 @@ fn fresh_initialization_installs_instructions_and_preserves_study_materials() {
     initialize(&environment);
     let response = cli_instruction_request(
         &environment,
-        &json!({"action":"instructions","stage":"orient_and_probe","host":"claude"}),
+        &json!({"action":"instructions","stage":"lesson","host":"claude"}),
     );
     assert_eq!(response["status"], "served");
     assert!(
         response["files"]
             .as_array()
             .unwrap()
-            .contains(&json!("workflows/orient-and-probe.md"))
+            .contains(&json!("lesson.md"))
     );
     assert!(response.get("stage_metadata").is_none());
     assert!(
         environment
             .workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite")
+            .join("record.sqlite")
             .is_file()
     );
     assert_same_filesystem(
@@ -230,10 +218,10 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     let database = environment
         .workspace
         .join(crate::support::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     let events_before = event_count(&database);
     let state_before =
-        DatabaseSnapshot::capture(&database, CURRENT_TABLES).expect("snapshot learner records");
+        DatabaseSnapshot::capture(&database, RECORD_TABLES).expect("snapshot learner records");
     let filesystem_before =
         workspace_file_snapshot(&environment.workspace.join(crate::support::CONTROL_DIR));
     let bridge = std::fs::read(
@@ -265,7 +253,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     );
     let request = json!({
         "action": "instructions",
-        "stage": "teach_and_practice",
+        "stage": "lesson",
         "host": "claude"
     });
 
@@ -277,7 +265,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     );
     assert_eq!(event_count(&database), events_before);
     assert_eq!(
-        DatabaseSnapshot::capture(&database, CURRENT_TABLES,)
+        DatabaseSnapshot::capture(&database, RECORD_TABLES,)
             .expect("snapshot learner records after CLI read"),
         state_before
     );
@@ -285,7 +273,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     mcp.initialize();
     mcp.request(2, "tools/list", json!({}));
     let mcp_events_before = event_count(&database);
-    let mcp_state_before = DatabaseSnapshot::capture(&database, CURRENT_TABLES)
+    let mcp_state_before = DatabaseSnapshot::capture(&database, RECORD_TABLES)
         .expect("snapshot learner records after MCP startup");
     let mcp_filesystem_before =
         workspace_file_snapshot(&environment.workspace.join(crate::support::CONTROL_DIR));
@@ -297,7 +285,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
     );
     assert_eq!(event_count(&database), mcp_events_before);
     assert_eq!(
-        DatabaseSnapshot::capture(&database, CURRENT_TABLES,)
+        DatabaseSnapshot::capture(&database, RECORD_TABLES,)
             .expect("snapshot learner records after MCP instruction read"),
         mcp_state_before
     );
@@ -308,12 +296,12 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
         "CLI and MCP must return the same semantic response"
     );
     assert_eq!(cli["status"], "served");
-    assert_eq!(cli["recommended_stage"], "teach_and_practice");
+    assert_eq!(cli["recommended_stage"], "lesson");
     assert!(cli.get("stage_metadata").is_none());
     assert!(
         cli["text"]
             .as_str()
-            .is_some_and(|text| text.contains("# Magnesium")),
+            .is_some_and(|text| text.contains("# Lesson")),
         "approved v2 text must be served"
     );
     assert_eq!(event_count(&database), events_before);
@@ -328,7 +316,7 @@ fn cli_and_mcp_serve_the_same_approved_bundle_without_mutation() {
         bridge
     );
     assert_eq!(
-        DatabaseSnapshot::capture(&database, CURRENT_TABLES,)
+        DatabaseSnapshot::capture(&database, RECORD_TABLES,)
             .expect("snapshot learner records after"),
         state_before
     );

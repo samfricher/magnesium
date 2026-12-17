@@ -1,3 +1,5 @@
+import { NO_DRAFT, readDraft, readSent, type Draft, type Sent } from "./draft";
+
 export type Face = string;
 export type Scheme = "system" | "light" | "dark";
 
@@ -31,6 +33,9 @@ export type KeyAction =
   | "zoom-fit-document"
   | "share-document";
 
+export type Answering = "card" | "line";
+export const ANSWERING: Answering[] = ["card", "line"];
+
 export type Prefs = {
   face: Face;
   voice: Face;
@@ -45,12 +50,16 @@ export type Prefs = {
   textDark: string;
   hints: boolean;
   line: LineLook;
+  maths: MathsWay;
+  answer: Answering;
   glass: number;
   keys: Record<KeyAction, string>;
 };
 
 export type LineLook = "bare" | "ruled" | "soft";
 export const LINE_LOOKS: LineLook[] = ["bare", "ruled", "soft"];
+export type MathsWay = "plain" | "built";
+export const MATHS_WAYS: MathsWay[] = ["plain", "built"];
 
 export const KEY_ACTIONS: [KeyAction, string][] = [
   ["home", "Home"],
@@ -96,7 +105,9 @@ export const DEFAULTS: Prefs = {
   text: "",
   textDark: "",
   hints: true,
-  line: "soft",
+  line: "bare",
+  maths: "built",
+  answer: "card",
   glass: 0,
   keys: {
     home: "cmd+1",
@@ -235,6 +246,8 @@ export function cleanPrefs(raw: Partial<Prefs>): Prefs {
     textDark: str(raw.textDark, ""),
     hints: typeof raw.hints === "boolean" ? raw.hints : DEFAULTS.hints,
     line: LINE_LOOKS.includes(raw.line as LineLook) ? (raw.line as LineLook) : DEFAULTS.line,
+    maths: MATHS_WAYS.includes(raw.maths as MathsWay) ? (raw.maths as MathsWay) : DEFAULTS.maths,
+    answer: ANSWERING.includes(raw.answer as Answering) ? (raw.answer as Answering) : DEFAULTS.answer,
     glass: num(raw.glass, -10, 10, DEFAULTS.glass),
     keys,
   };
@@ -272,6 +285,7 @@ export function applyPrefs(prefs: Prefs, schemeChanged = false): void {
   set("--text-d", colour(prefs.textDark, true));
   root.dataset.hints = prefs.hints ? "on" : "off";
   root.dataset.field = prefs.line;
+  root.dataset.maths = prefs.maths;
   if (prefs.scheme !== "system") root.dataset.scheme = prefs.scheme;
   else if (schemeChanged) delete root.dataset.scheme;
 }
@@ -327,18 +341,22 @@ export function keyName(combo: string): string {
   return `${order.filter((mod) => parsed.mods.has(mod)).map((mod) => marks[mod]).join("")}${key}`;
 }
 
+export type Memory = { task: string; on: boolean; seen: boolean; opened?: boolean };
+
 export type Place = {
-  draft: string;
-  answerDraft: string;
-  line: "task" | "talk";
+  line: Draft;
+  answer: Draft;
+  sent: Sent | null;
   fromFoot: number;
   inLesson: boolean;
+  memory: Memory | null;
   seenMs: number;
 };
 
-type Places = { by: Record<string, Place> };
+type OlderPlace = { draft?: string; answerDraft?: string };
+type Places = { by: Record<string, Partial<Place> & OlderPlace> };
 
-const blankPlace: Place = { draft: "", answerDraft: "", line: "talk", fromFoot: 0, inLesson: false, seenMs: 0 };
+const blankPlace: Place = { line: NO_DRAFT, answer: NO_DRAFT, sent: null, fromFoot: 0, inLesson: false, memory: null, seenMs: 0 };
 
 let places: Places | null = null;
 
@@ -350,7 +368,10 @@ function allPlaces(): Places {
 export const placeKey = (folder: string, session: string | null, tab: string) => `${folder}#${session ?? tab}`;
 
 export function placeOf(key: string): Place {
-  return { ...blankPlace, ...(allPlaces().by[key] ?? {}) };
+  const kept = allPlaces().by[key];
+  if (!kept) return blankPlace;
+  const { draft, answerDraft, ...place } = kept;
+  return { ...blankPlace, ...place, line: readDraft(place.line ?? draft), answer: readDraft(place.answer ?? answerDraft), sent: readSent(place.sent) };
 }
 
 export function movePlace(from: string, to: string): void {
@@ -368,7 +389,7 @@ export function keepPlace(key: string, change: Partial<Place>): void {
   all.by[key] = { ...placeOf(key), ...change, seenMs: Date.now() };
   const keys = Object.keys(all.by);
   if (keys.length > 200) {
-    keys.sort((a, b) => all.by[a].seenMs - all.by[b].seenMs);
+    keys.sort((a, b) => (all.by[a].seenMs ?? 0) - (all.by[b].seenMs ?? 0));
     for (const old of keys.slice(0, keys.length - 200)) delete all.by[old];
   }
   if (timer !== null) window.clearTimeout(timer);
@@ -393,8 +414,12 @@ export function keepChange(session: string, learner: string, tutor: string, chan
   writeJson(CHANGES, all);
 }
 
-export function changeOf(session: string, learner: string, tutor: string): unknown {
-  return readJson<Record<string, { at: number; change: unknown }>>(CHANGES)?.[changeKey(session, learner, tutor)]?.change ?? null;
+export function changesOf(session: string): (learner: string, tutor: string) => unknown {
+  const all = readJson<Record<string, { at: number; change: unknown }>>(CHANGES);
+  if (!all) return () => null;
+  const prefix = `${session}\u241f`;
+  if (!Object.keys(all).some((key) => key.startsWith(prefix))) return () => null;
+  return (learner, tutor) => all[changeKey(session, learner, tutor)]?.change ?? null;
 }
 
 export const SITTING_GAP_MS = 3 * 60 * 60 * 1000;

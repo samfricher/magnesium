@@ -30,13 +30,12 @@ impl rmcp::transport::Transport<RoleServer> for TestTransport {
 }
 struct Fixture {
     root: std::path::PathBuf,
-    store: crate::learner::LearnerStore,
-    host: crate::learner::HostContext,
+    workspace: crate::workspace::Workspace,
+    host: crate::message::HostContext,
 }
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir()
-            .join(crate::learner::store::new_id("mcp-request-lifetime").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("mcp-request-lifetime").unwrap());
         std::fs::create_dir_all(root.join(crate::workspace::CONTROL_DIR)).unwrap();
         std::fs::write(
             root.join(crate::workspace::CONTROL_DIR).join("config.toml"),
@@ -46,14 +45,16 @@ impl Fixture {
         let workspace = crate::workspace::Workspace::discover(&root)
             .unwrap()
             .unwrap();
-        let store =
-            crate::learner::LearnerStore::initialize(&workspace.store_path(), "mcp-lifetime")
-                .unwrap();
         let host = crate::adapter::host_context(
             &crate::adapter::HostIdentity::claude("mcp-lifetime-thread").unwrap(),
         );
-        store.update(&host, json!({"schema":crate::learner::SCHEMA,"action":"update","request_id":"start","session":{"operation":"start","client_ref":"s","goal":"request lifetime"}})).unwrap();
-        Self { root, store, host }
+        crate::record::open_lesson(&workspace, &host).unwrap();
+        crate::adapter::host::turn_on(&workspace, &host.host_thread_id).unwrap();
+        Self {
+            root,
+            workspace,
+            host,
+        }
     }
     fn server(&self, hook: RequestCheckpoint) -> MagnesiumServer {
         MagnesiumServer {
@@ -110,11 +111,21 @@ fn serve(server: MagnesiumServer) -> ServedFixture {
         outgoing,
     )
 }
-fn control() -> CallToolRequestParams {
+fn turn() -> CallToolRequestParams {
     request(
-        "learning_step",
-        json!({"schema":crate::learner::SCHEMA,"action":"control","request_id":"off","control":"recording_off","reported_event":{"external_event_key":"off-input","speaker":"learner","kind":"message","text":"Stop recording"}}),
+        "turn",
+        json!({"message": "talk", "learner_text": "independent raw input"}),
     )
+}
+fn kept(fixture: &Fixture) -> (i64, i64) {
+    crate::record::store::open(&fixture.workspace)
+        .unwrap()
+        .query_row(
+            "SELECT (SELECT count(*) FROM turns), (SELECT count(*) FROM messages)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
 }
 fn response_json(response: CallToolResponse) -> Value {
     serde_json::to_value(rmcp::model::ServerResult::from(response)).unwrap()
@@ -145,7 +156,7 @@ impl Drop for Release {
 }
 
 #[test]
-fn saturated_ordinary_handlers_do_not_delay_control_or_async_frames() {
+fn saturated_ordinary_handlers_do_not_delay_async_frames() {
     let _serial = super::runtime_bounds_tests::SERIAL
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -192,19 +203,6 @@ fn saturated_ordinary_handlers_do_not_delay_control_or_async_frames() {
             .unwrap()
             .unwrap();
         assert_eq!(serde_json::to_value(frame).unwrap()["id"], 100);
-        let reply = tokio::time::timeout(
-            Duration::from_secs(2),
-            server.call_tool(control(), context(service.peer(), 101)),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        let value = response_json(reply);
-        assert_ne!(value["isError"], true, "{value}");
-        assert!(
-            !fixture.store.binding(&fixture.host).unwrap().2,
-            "control must commit before ordinary jobs are released"
-        );
         _release.0.release();
         for job in jobs {
             job.await.unwrap().unwrap();
@@ -233,13 +231,7 @@ fn cancelled_queued_handler_never_starts_ordinary_work() {
         }
         let context = context(service.peer(), 1);
         let cancelled = context.ct.clone();
-        let mut call = Box::pin(service.service().call_tool(
-            request(
-                "memory",
-                json!({"schema":crate::learner::SCHEMA,"action":"browse"}),
-            ),
-            context,
-        ));
+        let mut call = Box::pin(service.service().call_tool(turn(), context));
         std::future::poll_fn(|cx| {
             assert!(call.as_mut().poll(cx).is_pending());
             std::task::Poll::Ready(())
@@ -256,200 +248,19 @@ fn cancelled_queued_handler_never_starts_ordinary_work() {
                 .contains("request_cancelled")
         );
         assert_eq!(starts.load(Ordering::Relaxed), 0);
+        assert_eq!(kept(&fixture), (0, 0));
         drop(permits);
         assert_eq!(blocking_worker_available_permits(), 8);
     });
 }
 
-fn add_memories(fixture: &Fixture) {
-    fixture.store.conn.execute_batch("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<2048) INSERT INTO learner_memories(memory_id,title,scope,summary,state_text,current_basis_json,lifecycle,revision,created_at_ms,updated_at_ms) SELECT printf('m-%04d',x),'algebra','scope','Search target summary','whole state','[]','active',1,0,0 FROM n;").unwrap();
-    crate::learner::search::reindex(&fixture.store.conn).unwrap();
-}
-
 #[test]
-fn cancelled_running_handler_interrupts_ranked_sqlite_scan() {
+fn a_turn_cancelled_before_it_starts_writes_nothing_and_one_already_running_is_kept_once() {
     let _serial = super::runtime_bounds_tests::SERIAL
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let fixture = Fixture::new();
-    add_memories(&fixture);
-    runtime().block_on(async {
-        let gate = Arc::new(Gate::default()); let _release = Release(gate.clone());
-        let (entered, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
-        let ranking = AtomicBool::new(false);
-        let paused = AtomicBool::new(false);
-        let hook = Arc::new(move |_: &str, phase| {
-            if phase == "learner_ranking" { ranking.store(true, Ordering::Relaxed); }
-            if phase == "learner_read_progress" && ranking.load(Ordering::Relaxed) && !paused.swap(true, Ordering::Relaxed) { entered.send(()).unwrap(); gate.wait(); }
-        });
-        let (service, _incoming, _outgoing) = serve(fixture.server(hook.clone()));
-        let server = Arc::new(fixture.server(hook));
-        let context = context(service.peer(), 1); let cancelled = context.ct.clone();
-        let task = tokio::spawn(async move { server.call_tool(request("memory", json!({"schema":crate::learner::SCHEMA,"action":"search","intents":[{"id":"algebra","purpose":"matching","queries":[{"any_of":["algebra"]}]}]})), context).await });
-        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv()).await.unwrap().unwrap();
-        cancelled.cancel(); tokio::task::yield_now().await;
-        _release.0.release();
-        let reply = tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
-        assert!(response_json(reply).to_string().contains("request_cancelled"));
-        assert_eq!(fixture.store.conn.query_row("SELECT count(*) FROM context_receipts", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
-    });
-}
-
-#[test]
-fn handler_cancellation_at_semantic_and_commit_boundaries_keeps_receipts_truthful() {
-    let _serial = super::runtime_bounds_tests::SERIAL
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    for phase in ["before_semantic", "before_commit", "after_commit"] {
+    for (phase, written) in [("routing", false), ("dispatch", true)] {
         let fixture = Fixture::new();
-        runtime().block_on(async {
-            let gate = Arc::new(Gate::default()); let _release = Release(gate.clone());
-            let (entered, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
-            let hook = Arc::new(move |_: &str, observed| { if observed == phase { entered.send(()).unwrap(); gate.wait(); } });
-            let (service, _incoming, _outgoing) = serve(fixture.server(hook.clone()));
-            let server = Arc::new(fixture.server(hook));
-            let context = context(service.peer(), 1); let cancelled = context.ct.clone();
-            let payload = json!({"schema":crate::learner::SCHEMA,"action":"update","request_id":"cancellable-update","reported_events":[{"external_event_key":"cancellable-event","speaker":"learner","kind":"message","text":"independent raw input"}]});
-            let sent = payload.clone();
-            let task = tokio::spawn(async move { server.call_tool(request("learning_step", sent), context).await });
-            tokio::time::timeout(Duration::from_secs(2), entered_rx.recv()).await.unwrap().unwrap();
-            cancelled.cancel(); tokio::task::yield_now().await;
-            _release.0.release();
-            let reply = tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
-            let reply = response_json(reply);
-            let receipts: i64 = fixture.store.conn.query_row("SELECT count(*) FROM operation_receipts WHERE request_id='cancellable-update'", [], |r| r.get(0)).unwrap();
-            assert_eq!(fixture.store.conn.query_row("SELECT count(*) FROM learning_events WHERE external_event_key='cancellable-event' AND processing='pending'", [], |r| r.get::<_,i64>(0)).unwrap(), 1);
-            if phase == "after_commit" {
-                assert!(!reply.to_string().contains("request_cancelled"), "{reply}");
-                assert_eq!(receipts, 1);
-                let replay = fixture.store.update(&fixture.host, payload).unwrap();
-                assert_eq!(replay.update_status, "committed");
-                assert_eq!(replay.captured_event_ids.len(), 1);
-            } else {
-                assert!(reply.to_string().contains("request_cancelled"), "{reply}");
-                assert_eq!(receipts, 0);
-            }
-            assert!(fixture.store.binding(&fixture.host).unwrap().2);
-        });
-    }
-}
-
-#[test]
-fn dropped_admitted_control_finishes_safety_and_releases_reserved_permit() {
-    let _serial = super::runtime_bounds_tests::SERIAL
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    let fixture = Fixture::new();
-    runtime().block_on(async {
-        let gate = Arc::new(Gate::default());
-        let _release = Release(gate.clone());
-        let (entered, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (finished, mut finished_rx) = tokio::sync::mpsc::unbounded_channel();
-        let hook = Arc::new(move |_: &str, phase| {
-            if phase == "dispatch" {
-                entered.send(()).unwrap();
-                gate.wait();
-            }
-            if phase == "worker_finished" {
-                finished.send(()).unwrap();
-            }
-        });
-        let (service, _incoming, _outgoing) = serve(fixture.server(hook.clone()));
-        let server = Arc::new(fixture.server(hook));
-        let context = context(service.peer(), 1);
-        let task = tokio::spawn(async move { server.call_tool(control(), context).await });
-        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(control_worker_semaphore().available_permits(), 1);
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        assert_eq!(
-            control_worker_semaphore().available_permits(),
-            1,
-            "dropped caller cannot free a running worker's permit"
-        );
-        _release.0.release();
-        tokio::time::timeout(Duration::from_secs(2), finished_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(!fixture.store.binding(&fixture.host).unwrap().2);
-        let one = control_worker_semaphore().acquire().await.unwrap();
-        let two = control_worker_semaphore().acquire().await.unwrap();
-        drop((one, two));
-        assert_eq!(control_worker_semaphore().available_permits(), 2);
-    });
-}
-
-#[test]
-fn handler_cancellation_before_trace_skips_optional_persistence() {
-    let _serial = super::runtime_bounds_tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let fixture = Fixture::new();
-    runtime().block_on(async {
-        let gate = Arc::new(Gate::default());
-        let _release = Release(gate.clone());
-        let (entered, mut entered_rx) = tokio::sync::mpsc::unbounded_channel();
-        let hook = Arc::new(move |_: &str, phase| {
-            if phase == "before_trace" {
-                entered.send(()).unwrap();
-                gate.wait();
-            }
-        });
-        let (service, _incoming, _outgoing) = serve(fixture.server(hook.clone()));
-        let server = Arc::new(fixture.server(hook));
-        let context = context(service.peer(), 1);
-        let cancelled = context.ct.clone();
-        let task = tokio::spawn(async move {
-            server
-                .call_tool(
-                    request(
-                        "context",
-                        json!({"schema":crate::learner::SCHEMA,"action":"status"}),
-                    ),
-                    context,
-                )
-                .await
-        });
-        tokio::time::timeout(Duration::from_secs(2), entered_rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        cancelled.cancel();
-        tokio::task::yield_now().await;
-        _release.0.release();
-        let reply = task.await.unwrap().unwrap();
-        let packet: Value =
-            serde_json::from_str(response_json(reply)["content"][0]["text"].as_str().unwrap())
-                .unwrap();
-        assert_eq!(packet["trace_status"], "disabled");
-        assert_eq!(
-            fixture
-                .store
-                .conn
-                .query_row("SELECT count(*) FROM context_receipts", [], |r| r
-                    .get::<_, i64>(0))
-                .unwrap(),
-            0
-        );
-    });
-}
-
-#[test]
-fn cancelled_recording_on_does_not_expand_capture_permission() {
-    let _serial = super::runtime_bounds_tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    for phase in ["before_control_grant", "before_control_commit"] {
-        let fixture = Fixture::new();
-        fixture
-            .store
-            .conn
-            .execute("UPDATE host_bindings SET recording_enabled=0", [])
-            .unwrap();
         runtime().block_on(async {
             let gate = Arc::new(Gate::default());
             let _release = Release(gate.clone());
@@ -464,38 +275,33 @@ fn cancelled_recording_on_does_not_expand_capture_permission() {
             let server = Arc::new(fixture.server(hook));
             let context = context(service.peer(), 1);
             let cancelled = context.ct.clone();
-            let mut on = control();
-            on.arguments
-                .as_mut()
-                .unwrap()
-                .insert("control".into(), json!("recording_on"));
-            let task = tokio::spawn(async move { server.call_tool(on, context).await });
+            let task = tokio::spawn(async move { server.call_tool(turn(), context).await });
             tokio::time::timeout(Duration::from_secs(2), entered_rx.recv())
                 .await
                 .unwrap()
                 .unwrap();
             cancelled.cancel();
-            tokio::task::yield_now().await;
-            _release.0.release();
-            let reply = task.await.unwrap().unwrap();
-            assert!(
-                response_json(reply)
-                    .to_string()
-                    .contains("request_cancelled")
-            );
-            assert!(!fixture.store.binding(&fixture.host).unwrap().2);
-            assert_eq!(
-                fixture
-                    .store
-                    .conn
-                    .query_row(
-                        "SELECT count(*) FROM operation_receipts WHERE request_id='off'",
-                        [],
-                        |r| r.get::<_, i64>(0)
-                    )
-                    .unwrap(),
-                0
-            );
+            while !task.is_finished() {
+                tokio::task::yield_now().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                _release.0.release();
+            }
+            let reply = response_json(task.await.unwrap().unwrap()).to_string();
+            if written {
+                assert!(!reply.contains("request_cancelled"), "{reply}");
+                assert_eq!(kept(&fixture), (1, 1));
+                let again = fixture.server(Arc::new(|_, _| {}));
+                let again = again
+                    .call_tool(turn(), self::context(service.peer(), 2))
+                    .await
+                    .unwrap();
+                let again = response_json(again).to_string();
+                assert!(again.contains("replayed"), "{again}");
+                assert_eq!(kept(&fixture), (1, 1));
+            } else {
+                assert!(reply.contains("request_cancelled"), "{reply}");
+                assert_eq!(kept(&fixture), (0, 0));
+            }
         });
     }
 }
@@ -519,7 +325,7 @@ fn canonical_connection_binding_rejects_retargeted_root_symlink() {
         let (service, _incoming, _outgoing) = serve(server);
         let reply = service
             .service()
-            .call_tool(control(), context(service.peer(), 1))
+            .call_tool(turn(), context(service.peer(), 1))
             .await
             .unwrap();
         assert!(
@@ -527,47 +333,7 @@ fn canonical_connection_binding_rejects_retargeted_root_symlink() {
                 .to_string()
                 .contains("workspace_route_invalid")
         );
-        assert!(first.store.binding(&first.host).unwrap().2);
-        assert!(second.store.binding(&second.host).unwrap().2);
-    });
-}
-
-#[test]
-fn malformed_control_does_not_use_reserved_capacity() {
-    let _serial = super::runtime_bounds_tests::SERIAL
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let fixture = Fixture::new();
-    runtime().block_on(async {
-        let (service, _incoming, _outgoing) = serve(fixture.server(Arc::new(|_, _| {
-            panic!("cancelled malformed control must never reach a worker")
-        })));
-        let mut permits = vec![];
-        for _ in 0..8 {
-            permits.push(blocking_worker_semaphore().acquire().await.unwrap());
-        }
-        let context = context(service.peer(), 1);
-        let cancelled = context.ct.clone();
-        let mut malformed = control();
-        malformed
-            .arguments
-            .as_mut()
-            .unwrap()
-            .remove("reported_event");
-        let mut call = Box::pin(service.service().call_tool(malformed, context));
-        std::future::poll_fn(|cx| {
-            assert!(call.as_mut().poll(cx).is_pending());
-            std::task::Poll::Ready(())
-        })
-        .await;
-        assert_eq!(control_worker_semaphore().available_permits(), 2);
-        cancelled.cancel();
-        let reply = call.await.unwrap();
-        assert!(
-            response_json(reply)
-                .to_string()
-                .contains("request_cancelled")
-        );
-        drop(permits);
+        assert_eq!(kept(&first), (0, 0));
+        assert_eq!(kept(&second), (0, 0));
     });
 }

@@ -1,18 +1,22 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { core } from "../bridge";
 import { docTitle, fitPanelWidth, PANEL_MIN, withClosed, withOpened, withPlace, type Docs, type OpenDoc } from "../docs";
 import { sourceRef } from "../sources";
+import { isVisual, pictureAt } from "../visual/known";
 import { materialKind, materialTitle } from "../words";
-import { DocView, type DocHandle } from "./DocView";
+import { MemorySwitch, type MemoryControl } from "./Composer";
+import { DocView, type Cited, type DocHandle } from "./DocView";
 import { Layer, type Row } from "./Layer";
 
+const Visual = lazy(() => import("../visual/Visual"));
 
 type Props = {
   plan: ReactNode | null;
   docs: Docs;
   folder: string;
   goTo: number;
+  find?: Cited | null;
   width: number;
   expanded: boolean;
   onDocs: (docs: Docs) => void;
@@ -22,7 +26,7 @@ type Props = {
   handle?: (handle: DocHandle | null) => void;
   picking: boolean;
   onPicking: (picking: boolean) => void;
-  closed?: string | null;
+  memory?: MemoryControl | null;
   id?: string;
 };
 
@@ -121,12 +125,14 @@ export const SidePanel = memo(function SidePanel(props: Props) {
       props.onNote(String(problem));
     }
   };
-  const isPdf = shown !== null && kind.pages !== null;
-  const closed = shown !== null && props.closed ? props.closed : null;
+  const picture = shown !== null && isVisual(shown.path) ? pictureAt(shown.path) : null;
+  const isPdf = shown !== null && kind.pages !== null && picture === null;
+  const memory = shown === null ? null : (props.memory ?? null);
+  const covered = memory !== null;
   const docBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    docBox.current?.toggleAttribute("inert", closed !== null);
-  }, [closed, shown?.path]);
+    docBox.current?.toggleAttribute("inert", covered);
+  }, [covered, shown?.path]);
 
   return (
     <>
@@ -192,12 +198,12 @@ export const SidePanel = memo(function SidePanel(props: Props) {
           </button>
         </div>
         <div className="side-tools">
-          {shown && !kind.refused && !closed && (
+          {shown && !kind.refused && !covered && picture === null && (
             <button type="button" className="bar-act" title="Share the document: AirDrop, Mail and the rest" data-drive="share-document" onClick={(event) => void share(shown.path, event.currentTarget)}>
               Share…
             </button>
           )}
-          {isPdf && !closed && (
+          {isPdf && !covered && (
             <span className="side-zoom" role="group" aria-label="Zoom">
               <button type="button" className="bar-act" aria-label="Zoom out" title="Zoom out" data-drive="zoom-out" onClick={() => view.current?.zoom(-1)}>
                 −
@@ -210,30 +216,41 @@ export const SidePanel = memo(function SidePanel(props: Props) {
               </button>
             </span>
           )}
-          <button
-            type="button"
-            className="bar-act"
-            data-drive="panel-expand"
-            aria-pressed={props.expanded}
-            title={props.expanded ? "Back beside the lesson" : "Fill the session"}
-            onClick={() => props.onExpand(!props.expanded)}
-          >
-            {props.expanded ? "Beside" : "Expand"}
-          </button>
+          {!covered && (
+            <button
+              type="button"
+              className="bar-act"
+              data-drive="panel-expand"
+              aria-pressed={props.expanded}
+              title={props.expanded ? "Back beside the lesson" : "Fill the session"}
+              onClick={() => props.onExpand(!props.expanded)}
+            >
+              {props.expanded ? "Beside" : "Expand"}
+            </button>
+          )}
         </div>
       </header>
       <div className="side-body">
         {shown ? (
           <div className="side-doc" ref={docBox}>
-            <DocView key={shown.path} ref={view} doc={shown} folder={props.folder} goTo={props.goTo} onPlace={onPlace} onNote={props.onNote} onKind={onKind} />
+            {picture !== null ? (
+              <div className="side-visual" data-role="side-visual">
+                <Suspense fallback={null}>
+                  <Visual key={shown.path} source={picture.source} place={picture.place} tall />
+                </Suspense>
+              </div>
+            ) : (
+            <DocView key={shown.path} ref={view} doc={shown} folder={props.folder} goTo={props.goTo} find={props.find} onPlace={onPlace} onNote={props.onNote} onKind={onKind} />
+            )}
           </div>
         ) : (
           props.plan
         )}
-        {closed && (
-          <p className="side-closed" data-role="doc-closed">
-            {closed}
-          </p>
+        {memory && (
+          <div className="side-covered" data-role="doc-covered">
+            <p>Hidden while you answer</p>
+            <MemorySwitch {...memory} />
+          </div>
         )}
       </div>
     </aside>

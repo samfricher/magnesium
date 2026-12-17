@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use mg_core::claude::ClaudeCode;
 use mg_core::study::Paper;
-use mg_core::{runtime, Manager, Store};
+use mg_core::{Manager, Store, runtime};
 
 #[test]
 fn a_paper_opens_from_a_folder_inside_the_study_root() {
@@ -28,7 +28,7 @@ fn a_paper_opens_from_a_folder_inside_the_study_root() {
     )
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(runtime::PROGRAM_ENV, &program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &program) };
 
     let manager = Manager::new(
         Arc::new(Store::at(dir.path().join("home"))),

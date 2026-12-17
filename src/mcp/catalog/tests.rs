@@ -20,30 +20,8 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
         }
     }
     for (name, expected) in [
-        (
-            "context",
-            vec![
-                "instructions",
-                "status",
-                "prepare",
-                "session_choices",
-                "pending_events",
-                "pending_work",
-            ],
-        ),
-        (
-            "memory",
-            vec![
-                "search",
-                "browse",
-                "topics",
-                "read",
-                "history",
-                "observations",
-                "reviews",
-                "pending_work",
-            ],
-        ),
+        ("context", vec!["instructions"]),
+        ("record", vec!["search", "read", "query"]),
     ] {
         let tool = get_tool(name).unwrap();
         let mut actual = std::collections::BTreeSet::new();
@@ -57,171 +35,114 @@ fn read_tool_schemas_advertise_their_actual_scoped_actions() {
 }
 
 #[test]
-fn generated_schemas_keep_structured_memory_edits_and_protocol_identity() {
-    let tool = get_tool("learning_step").unwrap();
-    let serialized = serde_json::to_string(&tool.input_schema).unwrap();
-    for expected in [
-        "learner-model/v2",
-        "current_basis",
-        "change_basis",
-        "recording_off",
-        "reported_events",
-    ] {
-        assert!(serialized.contains(expected), "missing {expected}");
+fn every_surface_is_offered_the_same_tools() {
+    let tools = tool_definitions();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name.to_string()).collect();
+    assert_eq!(
+        names,
+        [
+            "context",
+            "search_sources",
+            "sources",
+            "course_map",
+            "turn",
+            "record",
+            "compute"
+        ]
+        .map(String::from)
+        .to_vec()
+    );
+    for gone in ["learning_step", "memory", "reply"] {
+        assert!(get_tool(gone).is_none(), "{gone}");
     }
-    for removed in [
-        "attestation_id",
-        "criterion_id",
-        "verified_correct",
-        "schema_version",
-    ] {
-        assert!(!serialized.contains(removed), "retired {removed}");
-    }
+    let serialized = serde_json::to_string(&tools).unwrap();
+    assert!(
+        serialized.len() < 26_000,
+        "advertised tools/list payload grew to {} bytes",
+        serialized.len()
+    );
 }
 
 #[test]
-fn generated_write_schema_advertises_only_valid_basis_and_closed_choices() {
-    let tool = get_tool("learning_step").unwrap();
-    let root = Value::Object((*tool.input_schema).clone());
-    let update = root["anyOf"]
-        .as_array()
-        .unwrap()
+fn turn_and_compute_declare_every_field_of_their_result_and_no_other_tool_declares_one() {
+    let declared: Vec<String> = TOOLS
         .iter()
-        .find(|branch| branch["properties"]["action"]["enum"] == serde_json::json!(["update"]))
-        .unwrap();
-    let properties = &update["properties"];
-    let observation = &properties["observations"]["items"]["properties"];
-    assert_eq!(
-        observation["kind"]["enum"],
-        serde_json::json!([
-            "learner_work",
-            "learner_question",
-            "self_report",
-            "correction",
-            "teaching_response",
-            "external_check"
-        ])
-    );
-    assert_eq!(
-        observation["events"]["items"]["properties"]["role"]["enum"],
-        serde_json::json!([
-            "learner_response",
-            "task_context",
-            "assistance",
-            "teaching_context",
-            "check_result",
-            "correction_context"
-        ])
-    );
-    assert_eq!(
-        properties["reported_events"]["items"]["properties"]["speaker"]["enum"],
-        serde_json::json!(["learner", "tutor", "tool", "source"])
-    );
-    assert_eq!(
-        properties["event_dispositions"]["items"]["properties"]["outcome"]["enum"],
-        serde_json::json!(["processed", "no_change"])
-    );
-    for branch in properties["memory_edits"]["items"]["oneOf"]
-        .as_array()
-        .unwrap()
-    {
-        let edit = &branch["properties"];
-        let operation = edit["operation"]["const"].as_str().unwrap();
-        if operation == "revise" {
-            assert_eq!(
-                edit["change_kind"]["enum"],
-                serde_json::json!(["new_observation", "reinterpretation", "editorial"])
+        .filter_map(|name| get_tool(name))
+        .filter(|tool| tool.output_schema.is_some())
+        .map(|tool| tool.name.to_string())
+        .collect();
+    assert_eq!(declared, ["turn", "compute"]);
+    for name in ["turn", "compute"] {
+        let schema = Value::Object((*get_tool(name).unwrap().output_schema.unwrap()).clone());
+        assert_eq!(schema["type"], "object", "{name}");
+        assert_eq!(schema["additionalProperties"], false, "{name}");
+        assert!(
+            schema.get("required").is_none(),
+            "{name}: every field is optional"
+        );
+        for (field, declared) in schema["properties"].as_object().unwrap() {
+            let kinds = match &declared["type"] {
+                Value::String(kind) => vec![kind.as_str()],
+                Value::Array(kinds) => kinds.iter().filter_map(Value::as_str).collect(),
+                other => panic!("{name}.{field} has no type: {other}"),
+            };
+            assert!(
+                kinds.iter().all(|kind| {
+                    [
+                        "string", "array", "object", "boolean", "integer", "number", "null",
+                    ]
+                    .contains(kind)
+                }),
+                "{name}.{field}: {kinds:?}"
             );
         }
-        if matches!(operation, "create" | "revise") {
-            let current = &edit["record"]["properties"]["current_basis"];
-            let choices = current["items"]["oneOf"].as_array().unwrap();
-            assert_eq!(choices.len(), 2);
-            assert_eq!(
-                choices[0]["required"],
-                serde_json::json!(["observation_id"])
-            );
-            assert_eq!(
-                choices[1]["required"],
-                serde_json::json!(["new_observation"])
-            );
-            assert_eq!(current["minItems"], 1);
-            assert_eq!(current["maxItems"], 8);
-            assert_eq!(
-                edit["change_basis"]["items"]["oneOf"][2]["required"],
-                serde_json::json!(["event_id"])
-            );
-        }
+        assert_eq!(schema["properties"]["other"]["type"], "object", "{name}");
     }
-    let review_update = properties["review_updates"]["items"]["oneOf"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|branch| branch["properties"]["operation"]["const"] == "update")
-        .unwrap();
+    let turn = Value::Object((*get_tool("turn").unwrap().output_schema.unwrap()).clone());
+    for field in [
+        "turn",
+        "recorded",
+        "open_task",
+        "recheck",
+        "tell_learner",
+        "hypercorrection",
+        "foundation_risk",
+    ] {
+        assert!(turn["properties"].get(field).is_some(), "{field}");
+    }
+    let compute = Value::Object((*get_tool("compute").unwrap().output_schema.unwrap()).clone());
     assert_eq!(
-        review_update["properties"]["status"]["enum"],
-        serde_json::json!(["suggested", "done", "dismissed"])
+        compute["properties"]["exit_code"]["type"],
+        serde_json::json!(["integer", "null"])
     );
 }
 
 #[test]
-fn the_reply_tool_is_offered_only_in_a_session_the_window_starts() {
-    let names = |window: bool| -> Vec<String> {
-        tool_definitions_for(window)
-            .into_iter()
-            .map(|tool| tool.name.into_owned())
-            .collect()
-    };
+fn a_structured_result_always_fits_its_schema_and_loses_nothing() {
+    let whole = serde_json::json!({"turn": "t-1", "recorded": ["mean right"], "answers_only": true,
+        "items": {"mean": "1 answer"}, "recheck": "a-1: marked right"});
+    assert_eq!(structured("turn", &whole), Some(whole.clone()));
+    let timed_out = serde_json::json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "timed out",
+        "timed_out": true, "truncated": false, "libraries": ["sympy"]});
+    assert_eq!(structured("compute", &timed_out), Some(timed_out.clone()));
+
+    let drifted = serde_json::json!({"turn": "t-1", "open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"});
     assert_eq!(
-        names(false),
-        CANONICAL_OPERATIONS.map(String::from).to_vec()
+        structured("turn", &drifted),
+        Some(serde_json::json!({"turn": "t-1",
+            "other": {"open_task": {"ref": "q1"}, "new_fact": [1, 2], "other": "x"}}))
     );
-    let window = names(true);
-    assert_eq!(window.len(), CANONICAL_OPERATIONS.len() + 1);
-    assert_eq!(window.last().map(String::as_str), Some(REPLY_TOOL));
-    let reply = tool_for(REPLY_TOOL, true).unwrap();
-    let schema = serde_json::to_value(&reply.input_schema).unwrap();
-    assert_eq!(schema["required"], serde_json::json!(["text"]));
-    assert!(tool_for(REPLY_TOOL, false).is_none());
-}
-
-#[test]
-fn the_id_an_update_needs_is_said_where_the_tutor_reads_it() {
-    let tool = get_tool("learning_step").unwrap();
-    let root = Value::Object((*tool.input_schema).clone());
-    let mut needing = Vec::new();
-    for branch in root["anyOf"].as_array().unwrap() {
-        let required = branch["required"].as_array().unwrap();
-        if required.iter().any(|field| field == "request_id") {
-            let action = branch["properties"]["action"]["enum"][0].as_str().unwrap();
-            let said = branch["properties"]["request_id"]["description"]
-                .as_str()
-                .unwrap_or_default();
-            assert!(said.starts_with("Required."), "{action}: {said:?}");
-            needing.push(action.to_owned());
-        }
+    assert_eq!(
+        structured("compute", &serde_json::json!("plain")),
+        Some(serde_json::json!({"other": {"value": "plain"}}))
+    );
+    for name in [
+        "context",
+        "search_sources",
+        "sources",
+        "course_map",
+        "record",
+    ] {
+        assert_eq!(structured(name, &whole), None, "{name}");
     }
-    assert_eq!(needing, ["update", "control"]);
-
-    let description = tool.description.as_deref().unwrap();
-    let at = description
-        .find(r#"{"schema":"learner-model/v2","action":"update""#)
-        .expect("the description shows a whole session start");
-    let example = serde_json::Deserializer::from_str(&description[at..])
-        .into_iter::<Value>()
-        .next()
-        .unwrap()
-        .unwrap();
-    let crate::adapter::LearningStepRequest::Update(start) =
-        serde_json::from_value(example).unwrap()
-    else {
-        panic!("the example is not an update")
-    };
-    assert!(!start.request_id.is_empty());
-    assert!(start.native_capture.is_some());
-    assert!(matches!(
-        start.session,
-        Some(crate::learner::SessionEdit::Start(_))
-    ));
 }

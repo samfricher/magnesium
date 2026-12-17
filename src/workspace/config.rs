@@ -10,34 +10,7 @@ use super::{reject_symlink_components, validate_workspace_id, write_private_atom
 
 pub(crate) const CONFIG_SCHEMA_VERSION: i64 = 1;
 const MAX_CONFIG_BYTES: usize = 1024 * 1024;
-const CORE_RULES_KEY: &str = "core_rules";
-const OPENER_KEY: &str = "opener";
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum OpenerMode {
-    On,
-    Off,
-    Block,
-}
-
-impl OpenerMode {
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        match value {
-            "on" => Some(Self::On),
-            "off" => Some(Self::Off),
-            "block" => Some(Self::Block),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Off => "off",
-            Self::Block => "block",
-        }
-    }
-}
+const ROLLOVER_KEY: &str = "rollover_hour";
 
 #[derive(Clone, Debug)]
 pub(crate) struct WorkspaceConfig {
@@ -92,6 +65,17 @@ impl WorkspaceConfig {
         let workspace_id = required_string(&document, path, "workspace_id")?.to_owned();
         validate_workspace_id(&workspace_id)
             .map_err(|source| ConfigError::invalid(path, source.to_string()))?;
+        if let Some(hour) = optional_integer(&document, path, ROLLOVER_KEY)?
+            && crate::study_day::Rollover::new(hour).is_none()
+        {
+            return Err(ConfigError::invalid(
+                path,
+                format!(
+                    "`{ROLLOVER_KEY}` is the hour a study day begins, from 0 to {}; found {hour}",
+                    crate::study_day::LATEST_ROLLOVER_HOUR
+                ),
+            ));
+        }
         Ok(Self {
             path: path.to_path_buf(),
             document,
@@ -103,35 +87,12 @@ impl WorkspaceConfig {
         &self.workspace_id
     }
 
-    pub(crate) fn core_rules(&self) -> bool {
+    pub(crate) fn rollover(&self) -> crate::study_day::Rollover {
         self.document
-            .get(CORE_RULES_KEY)
-            .and_then(toml_edit::Item::as_bool)
-            .unwrap_or(true)
-    }
-
-    pub(crate) fn set_core_rules(&mut self, on: bool) {
-        if on {
-            self.document.remove(CORE_RULES_KEY);
-        } else {
-            self.document[CORE_RULES_KEY] = value(false);
-        }
-    }
-
-    pub(crate) fn opener(&self) -> OpenerMode {
-        self.document
-            .get(OPENER_KEY)
-            .and_then(toml_edit::Item::as_str)
-            .and_then(OpenerMode::parse)
-            .unwrap_or(OpenerMode::On)
-    }
-
-    pub(crate) fn set_opener(&mut self, mode: OpenerMode) {
-        if mode == OpenerMode::On {
-            self.document.remove(OPENER_KEY);
-        } else {
-            self.document[OPENER_KEY] = value(mode.as_str());
-        }
+            .get(ROLLOVER_KEY)
+            .and_then(toml_edit::Item::as_integer)
+            .and_then(crate::study_day::Rollover::new)
+            .unwrap_or_default()
     }
 
     pub(crate) fn save(&mut self) -> Result<(), ConfigError> {

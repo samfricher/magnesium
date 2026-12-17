@@ -4,15 +4,43 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-if [ "${1:-}" != "--quick" ]; then
+QUICK=""
+ONLY=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quick) QUICK=1 ;;
+    --only) [ $# -gt 1 ] || { echo "selftest: --only needs a name; see --list" >&2; exit 64; }; ONLY="$2"; shift ;;
+    --list) grep -o 'section("[a-z-]*"' src/selftest.ts | cut -d'"' -f2; exit 0 ;;
+    *) echo "usage: selftest.sh [--quick] [--only <name>[,<name>...]] [--list]" >&2; exit 64 ;;
+  esac
+  shift
+done
+
+[ -n "${MAGNESIUM_HEADLESS_HOST:-}" ] || unset MAGNESIUM_TEST_CLOCK
+
+if [ -z "$QUICK" ]; then
   npx tauri build --debug --no-bundle >/dev/null 2>&1 || {
     echo "the window did not build; run: npx tauri build --debug --no-bundle" >&2
     exit 1
   }
 fi
 
+RUNTIME=${MAGNESIUM_TEST_BINARY:-}
+[ -n "$RUNTIME" ] || RUNTIME=$(sh scripts/window-build.sh --debug-runtime)
+echo "selftest: the runtime is $RUNTIME" >&2
+
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/magnesium-window-check.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+WIN_PID=""
+cleanup() {
+  if [ -n "$WIN_PID" ]; then
+    kill "$WIN_PID" 2>/dev/null || true
+    sleep 0.2
+    kill -9 "$WIN_PID" 2>/dev/null || true
+  fi
+  [ -n "${MAGNESIUM_KEEP_WORK:-}" ] || rm -rf "$WORK"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 mkdir -p "$WORK/Demo-Course" "$WORK/home" "$WORK/window" "$WORK/agent"
 
 cat > "$WORK/claude" <<EOF
@@ -23,26 +51,20 @@ exec python3 '$ROOT/crates/core/tests/stand_in_agent.py' "\$@"
 EOF
 chmod +x "$WORK/claude"
 
-RUNTIME=""
-if [ -n "${MAGNESIUM_TEST_BINARY:-}" ]; then
-  RUNTIME=$MAGNESIUM_TEST_BINARY
-elif [ -x "$ROOT/../target/release/magnesium" ]; then
-  RUNTIME="$ROOT/../target/release/magnesium"
-else
-  RUNTIME=$(command -v magnesium || true)
-fi
-echo "selftest: the runtime is ${RUNTIME:-none}" >&2
-if [ -n "$RUNTIME" ]; then
-  cat > "$WORK/magnesium" <<EOF
+cat > "$WORK/magnesium" <<EOF
 #!/bin/sh
 HOME='$WORK/home' exec '$RUNTIME' "\$@"
 EOF
-  chmod +x "$WORK/magnesium"
-  (cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
-  export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
-fi
+chmod +x "$WORK/magnesium"
+(cd "$WORK/Demo-Course" && "$WORK/magnesium" init --json >/dev/null 2>&1) || true
+export MAGNESIUM_APP_RUNTIME="$WORK/magnesium"
 
 mkdir -p "$WORK/Demo-Course/Study/materials"
+{
+  printf '# Week 1 notes\n\n'
+  for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24; do printf 'Paragraph %s of the notes, a line of plain words about samples and their means.\n\n' "$n"; done
+  printf 'The standard error is the *spread* of the sample mean from sample to sample.\n'
+} > "$WORK/Demo-Course/Study/materials/Week 1 notes.md"
 python3 -I - "$WORK/Demo-Course/Study/materials/Week 1 slides.pdf" <<'PY'
 import sys
 objs = []
@@ -70,11 +92,16 @@ body += "trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(
 open(sys.argv[1], "wb").write(body.encode("latin-1"))
 PY
 
+[ -z "$ONLY" ] || printf '%s\n' "$ONLY" > "$WORK/Demo-Course/selftest-only.txt"
+
 MAGNESIUM_APP_SELFTEST="$WORK/report.json" \
 MAGNESIUM_APP_AGENT="$WORK/claude" \
 MAGNESIUM_APP_HOME="$WORK/window" \
 MAGNESIUM_APP_FOLDER="$WORK/Demo-Course" \
-  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 || true
+  "${MAGNESIUM_APP_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/debug/magnesium-window}" >"$WORK/window.log" 2>&1 &
+WIN_PID=$!
+wait "$WIN_PID" || true
+WIN_PID=""
 
 if [ ! -f "$WORK/report.json" ]; then
   echo "the window wrote no report. Its output:" >&2

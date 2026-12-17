@@ -52,12 +52,25 @@ impl GlobalPaths {
         self.root.exists()
     }
 
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub(crate) fn greeted_marker(&self) -> PathBuf {
         self.root.join("greeted")
     }
 
     pub(crate) fn claude_plugin(&self) -> PathBuf {
         self.root.join("claude-plugin")
+    }
+
+    pub(crate) fn compute_venv_python(&self) -> PathBuf {
+        if cfg!(windows) {
+            self.root.join("compute-venv/Scripts/python.exe")
+        } else {
+            self.root.join("compute-venv/bin/python3")
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef } from "react";
 
-import { Line } from "../surface/Rich";
+import { Line } from "../surface/Line";
 
 export type TabView = {
   key: string;
@@ -12,21 +12,24 @@ export type TabView = {
   folder: string | null;
 };
 
+export type Crumb = { label: string; title: string; run: () => void };
+
 export const tabId = (key: string) => `tab-${key}`;
 
 type Props = {
   tabs: TabView[];
   active: string;
+  strip: boolean;
+  crumb: Crumb | null;
   plan: boolean | null;
   planKey: string;
   flip: string | null;
   flipKey: string;
   onFlip: () => void;
+  settings: boolean;
   settingsKey: string;
-  newKey: string;
   onPick: (key: string) => void;
   onClose: (key: string) => void;
-  onNew: () => void;
   onPlan: () => void;
   onSettings: () => void;
 };
@@ -36,15 +39,15 @@ export const Tabs = memo(function Tabs(props: Props) {
   const buttons = () => Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
 
   useEffect(() => {
+    if (!props.strip) return;
     list.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [props.active, props.tabs.length]);
+  }, [props.active, props.tabs.length, props.strip]);
 
-  const settingsOpen = props.tabs.some((tab) => tab.kind === "settings");
   const keysOnSettings = useRef(false);
   useEffect(() => {
     if (props.active !== "settings" || !keysOnSettings.current) return;
     keysOnSettings.current = false;
-    document.getElementById(tabId("settings"))?.focus();
+    document.querySelector<HTMLElement>('[data-page="settings"] button, [data-page="settings"] input')?.focus();
   }, [props.active]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, at: number) => {
@@ -61,14 +64,24 @@ export const Tabs = memo(function Tabs(props: Props) {
     else if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       all[at > 0 ? at - 1 : 1]?.focus();
-      props.onClose(props.tabs[at].key);
+      props.onClose(shown[at].key);
     }
   };
 
+  const shown = props.tabs.filter((tab) => tab.kind !== "settings");
+
   return (
-    <header className="tabbar" data-tauri-drag-region onMouseDown={(event) => event.preventDefault()}>
-      <div className="tabs" role="tablist" aria-label="Open tabs" ref={list} data-tauri-drag-region>
-        {props.tabs.map((tab, at) => {
+    <header className={`bar${props.strip ? " with-strip" : ""}`} data-tauri-drag-region onMouseDown={(event) => event.preventDefault()}>
+      {props.crumb && (
+        <button type="button" className="crumb" data-drive="crumb" title={props.crumb.title} onClick={props.crumb.run}>
+          <span className="crumb-mark" aria-hidden="true">
+            ‹
+          </span>
+          <Line text={props.crumb.label} />
+        </button>
+      )}
+      <div className="tabs" role="tablist" aria-label="Open tabs" ref={list} hidden={!props.strip} data-tauri-drag-region>
+        {shown.map((tab, at) => {
           const here = tab.key === props.active;
           return (
             <span key={tab.key} className={`tab${here ? " here" : ""}${tab.kind === "home" ? " home" : ""}`} data-kind={tab.kind}>
@@ -86,36 +99,23 @@ export const Tabs = memo(function Tabs(props: Props) {
                 onAuxClick={(event) => event.button === 1 && props.onClose(tab.key)}
               >
                 {tab.asking ? <span className="ask-dot" aria-hidden="true" /> : tab.busy && <span className="live-dot" aria-hidden="true" />}
-                {tab.kind === "home" ? (
-                  <span className="tab-name" data-drive="home">
-                    <Line text={tab.title} />
-                  </span>
-                ) : (
-                  <span className="tab-name">
-                    <Line text={tab.title} />
-                  </span>
-                )}
+                <span className="tab-name">
+                  <Line text={tab.title} />
+                </span>
                 {tab.asking ? <span className="visually-hidden">, the tutor waits for you</span> : tab.busy && <span className="visually-hidden">, the tutor is writing</span>}
               </button>
-              <button type="button" className="tab-close" data-drive={`close-tab-${at + 1}`} aria-hidden="true" tabIndex={-1} title="Close   ⌘W" onClick={() => props.onClose(tab.key)}>
-                ×
-              </button>
+              {tab.kind !== "home" && (
+                <button type="button" className="tab-close" data-drive={`close-tab-${at + 1}`} aria-hidden="true" tabIndex={-1} title="Close   ⌘W" onClick={() => props.onClose(tab.key)}>
+                  ×
+                </button>
+              )}
             </span>
           );
         })}
       </div>
-      <button type="button" className="tab-new" data-drive="new-tab" aria-label="New tab" title={`New tab   ${props.newKey}`} onClick={props.onNew}>
-        +
-      </button>
-      <div className="tabbar-end">
+      <div className="bar-end">
         {props.flip !== null && (
-          <button
-            type="button"
-            className="bar-act"
-            data-drive="flip"
-            title={`Switch to the ${props.flip.toLowerCase()}   ${props.flipKey}`}
-            onClick={props.onFlip}
-          >
+          <button type="button" className="bar-act" data-drive="flip" title={`Switch to the ${props.flip.toLowerCase()}   ${props.flipKey}`} onClick={props.onFlip}>
             {props.flip}
           </button>
         )}
@@ -126,13 +126,13 @@ export const Tabs = memo(function Tabs(props: Props) {
             data-drive="plan-toggle"
             aria-expanded={props.plan}
             aria-controls={props.plan ? "plan-panel" : undefined}
-            title={`${props.plan ? "Hide" : "Show"} the plan and the documents open in this session   ${props.planKey}`}
+            title={`${props.plan ? "Hide" : "Show"} the plan, this session’s record and the documents open in it   ${props.planKey}`}
             onClick={props.onPlan}
           >
             Plan
           </button>
         )}
-        {!settingsOpen && (
+        {props.settings && (
           <button
             type="button"
             className="bar-act"

@@ -264,7 +264,7 @@ fn index_workspace(fixture: &WorkspaceFixture) {
     finish_scan(fixture, budget, 256);
 
     for _ in 0..256 {
-        let Some(source) = pending_source_paths(&fixture.index(), Path::new(""), 1)
+        let Some(source) = pending_source_paths(&fixture.index(), Path::new(""), &[], 1)
             .expect("read pending evaluation source")
             .into_iter()
             .next()
@@ -376,7 +376,7 @@ fn measure_recovery(fixture: &WorkspaceFixture, judgments: &WorkspaceJudgments) 
     let canonical = fixture
         .root
         .join(crate::workspace::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     Connection::open(&canonical)
         .expect("open recovery sentinel store")
         .execute_batch(

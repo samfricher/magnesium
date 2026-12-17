@@ -76,7 +76,7 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
   const [older, setOlder] = useState(false);
   const [problem, setProblem] = useState<Refused | null>(null);
   const [changing, setChanging] = useState(false);
-  const [room, setRoom] = useState<{ below: boolean; height: number; scrolls: boolean } | null>(null);
+  const [room, setRoom] = useState<{ below: boolean; height: number; scrolls: boolean; top: number | null; shift: number } | null>(null);
   const [atEnd, setAtEnd] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const where = useRef(at);
@@ -133,13 +133,24 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
     const line = list?.parentElement;
     if (!open || !list || !line) return setRoom(null);
     const box = line.getBoundingClientRect();
-    const top = document.querySelector(".tabs")?.getBoundingClientRect().bottom ?? 0;
+    const top = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0;
     const above = box.top - top - 40;
     const below = window.innerHeight - box.bottom - 16;
-    const wanted = Math.min(list.scrollHeight, window.innerHeight * 0.62);
-    const down = line.classList.contains("first") || (above < wanted && below > above);
-    const height = Math.max(160, down ? below : above);
-    setRoom({ below: down, height, scrolls: list.scrollHeight > height + 1 });
+    const wanted = list.scrollHeight + list.offsetHeight - list.clientHeight;
+    const menu = line.querySelector(":scope > .plus-menu");
+    const down = menu ? menu.classList.contains("below") : line.classList.contains("first") || (above < wanted && below > above);
+    const frame = ((list.offsetParent as HTMLElement | null) ?? line).getBoundingClientRect();
+    const shift = Math.max(0, 8 - (frame.left + list.offsetLeft));
+    const floor = top + 8;
+    const ceiling = window.innerHeight - 16;
+    if (wanted > (down ? below : above) && ceiling - floor > Math.max(below, above)) {
+      const from = Math.max(floor, ceiling - wanted);
+      const height = ceiling - from;
+      setRoom({ below: down, height, scrolls: wanted > height + 1, top: from - frame.top, shift });
+    } else {
+      const height = Math.max(160, down ? below : above);
+      setRoom({ below: down, height, scrolls: wanted > height + 1, top: null, shift });
+    }
     setAtEnd(false);
   }, [open, older, choice]);
 
@@ -245,9 +256,12 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
         data-nav
         data-drive="model-row"
         data-value={row.value}
+        title={row.description || undefined}
         onClick={() => pick(row)}
       >
-        <span className="row-mark" aria-hidden="true" />
+        <span className="row-mark" aria-hidden="true">
+          {row === chosenRow ? "✓" : ""}
+        </span>
         <span className="row-label">
           {row.name}
           {row.description && <span className="model-say">{row.description}</span>}
@@ -286,7 +300,7 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
         const l = e.currentTarget;
         setAtEnd(l.scrollTop + l.clientHeight >= l.scrollHeight - 1);
       }}
-      style={room ? { maxHeight: room.height } : undefined}
+      style={room ? { maxHeight: room.height, ...(room.top === null ? {} : { top: room.top, bottom: "auto" }), ...(room.shift > 0 ? { translate: `${room.shift}px 0` } : {}) } : undefined}
       role="dialog"
       aria-label={label}
       aria-busy={changing}

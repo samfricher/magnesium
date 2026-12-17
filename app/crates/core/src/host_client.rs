@@ -1,21 +1,21 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Stdio};
-use std::sync::mpsc::{channel, Receiver};
 use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::paths;
+use crate::runtime;
 
 const PROTOCOL: &str = "2";
 const HOST_KIND: &str = "claude";
 const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
-const HOOK_LIMIT: Duration = Duration::from_secs(5);
+const HOOKS: &str = include_str!("../../../../claude-plugin/hooks/hooks.json");
 const CALL_LIMIT: Duration = Duration::from_secs(8);
 pub const CALL_LIMIT_ENV: &str = "MAGNESIUM_APP_RUNTIME_CALL_MS";
-const CHECKS_ENV: &str = "MAGNESIUM_SITTING_CHECKS";
+const FACTS_ENV: &str = "MAGNESIUM_FACTS_BEFORE_REPLY";
 const UNKNOWN: &str = "unknown outcome: ";
 
 pub fn unknown(error: &str) -> bool {
@@ -30,13 +30,22 @@ fn call_limit() -> Duration {
         .unwrap_or(CALL_LIMIT)
 }
 
+fn hook_limit(name: &str) -> Result<Duration, String> {
+    serde_json::from_str::<Value>(HOOKS)
+        .ok()
+        .and_then(|told| told["hooks"][name][0]["hooks"][0]["timeout"].as_u64())
+        .map(Duration::from_secs)
+        .ok_or_else(|| format!("the plugin gives no time limit for the {name} hook"))
+}
+
 pub struct HostClient {
     program: PathBuf,
     folder: PathBuf,
     session: String,
+    lesson: Option<String>,
     version: String,
     server: Mutex<Option<Server>>,
-    sitting_ended: std::sync::atomic::AtomicBool,
+    window: bool,
 }
 
 struct Server {
@@ -60,9 +69,32 @@ impl HostClient {
             program,
             folder,
             session,
+            lesson: None,
             version,
             server: Mutex::new(None),
-            sitting_ended: std::sync::atomic::AtomicBool::new(false),
+            window: true,
+        }
+    }
+
+    pub fn within(mut self, lesson: Option<String>) -> Self {
+        self.lesson = lesson;
+        self
+    }
+
+    pub fn in_a_terminal(mut self) -> Self {
+        self.window = false;
+        self
+    }
+
+    fn surface(&self, command: &mut std::process::Command) {
+        command.env_remove(crate::claude::LESSON_ENV);
+        if self.window {
+            command.env(crate::claude::SURFACE_ENV, crate::claude::SURFACE);
+            if let Some(lesson) = &self.lesson {
+                command.env(crate::claude::LESSON_ENV, lesson);
+            }
+        } else {
+            command.env_remove(crate::claude::SURFACE_ENV);
         }
     }
 
@@ -82,6 +114,7 @@ impl HostClient {
     }
 
     pub fn hook(&self, event: &str, name: &str, fields: Value) -> Result<Option<String>, String> {
+        let limit = hook_limit(name)?;
         let mut payload = json!({
             "session_id": self.session,
             "cwd": self.folder,
@@ -90,10 +123,12 @@ impl HostClient {
         if let (Some(payload), Some(fields)) = (payload.as_object_mut(), fields.as_object()) {
             payload.extend(fields.clone());
         }
-        let mut command = paths::light_command(&self.program);
+        let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env_remove(SESSION_ENV)
+            .env(FACTS_ENV, "1")
             .args(["_internal", "hook", event])
             .args(self.flags())
             .stdin(Stdio::piped())
@@ -118,7 +153,7 @@ impl HostClient {
         loop {
             match child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if started.elapsed() > HOOK_LIMIT => {
+                Ok(None) if started.elapsed() > limit => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("the hook took too long".into());
@@ -140,11 +175,11 @@ impl HostClient {
     }
 
     fn start_server(&self) -> Result<Server, String> {
-        let mut command = paths::light_command(&self.program);
+        let mut command = runtime::command(&self.program);
+        self.surface(&mut command);
         command
             .current_dir(&self.folder)
             .env(SESSION_ENV, &self.session)
-            .env(CHECKS_ENV, "1")
             .args(["_internal", "mcp-server"])
             .args(self.flags())
             .stdin(Stdio::piped())
@@ -209,7 +244,17 @@ impl HostClient {
                 break;
             }
             if guard.is_none() {
-                *guard = Some(self.start_server()?);
+                match self.start_server() {
+                    Ok(server) => *guard = Some(server),
+                    Err(error) => {
+                        return Err(match last {
+                            Some(last) if unknown(&last) => {
+                                format!("{last}; the tool server did not start again: {error}")
+                            }
+                            _ => error,
+                        });
+                    }
+                }
             }
             let server = guard.as_mut().expect("started above");
             match server.request(
@@ -218,16 +263,7 @@ impl HostClient {
                 left.min(call_limit()),
             ) {
                 Ok(result) => {
-                    let answered = answer(tool, &result);
-                    if tool == "learning_step"
-                        && answered
-                            .as_ref()
-                            .is_ok_and(|value| value["sitting_ended"] == true)
-                    {
-                        self.sitting_ended
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
-                    return answered;
+                    return answer(tool, &result);
                 }
                 Err(Failure::Refused(error)) => return Err(error),
                 Err(Failure::NotSent(error)) => {
@@ -241,11 +277,6 @@ impl HostClient {
             }
         }
         Err(last.unwrap_or_else(|| "no time was left for the call".to_owned()))
-    }
-
-    pub fn take_sitting_ended(&self) -> bool {
-        self.sitting_ended
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn close(&self) {
@@ -343,21 +374,9 @@ impl Server {
 }
 
 pub fn ticket(notice: &str) -> Option<String> {
-    let start = notice.find("native_capture.ticket=")? + "native_capture.ticket=".len();
-    let ticket: String = notice[start..]
-        .chars()
-        .take_while(|c| !c.is_whitespace() && *c != ';')
-        .collect();
-    (!ticket.is_empty()).then_some(ticket)
-}
-
-pub fn current_event(notice: &str) -> Option<String> {
-    let start = notice.find("current event e-")? + "current event ".len();
-    let id: String = notice[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    (id.len() > 2).then_some(id)
+    let (_, rest) = notice.split_once("with ticket \"")?;
+    let (ticket, _) = rest.split_once('"')?;
+    (!ticket.is_empty()).then(|| ticket.to_owned())
 }
 
 #[cfg(test)]
@@ -365,16 +384,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_prompt_hooks_notices_are_read() {
-        let inactive = "learner-model/v2 native_capture.ticket=f4acccbef9d1724a; start/resume:exact text; compaction:context.prepare; unbound:0.";
-        assert_eq!(ticket(inactive).as_deref(), Some("f4acccbef9d1724a"));
-        assert_eq!(current_event(inactive), None);
-        let active = "Magnesium learner-model/v2; generation 0; pending 1; unbound 0; learning true; recording true; current event e-36c4b639. Read context.prepare. Sitting quick checks: due 2, posed 0.";
-        assert_eq!(current_event(active).as_deref(), Some("e-36c4b639"));
-        assert_eq!(ticket(active), None);
-        assert_eq!(
-            current_event("current event unavailable (use labeled reported events)"),
-            None
-        );
+    fn a_hook_has_the_time_the_plugin_gives_it_in_claude_code() {
+        let seconds = |name| hook_limit(name).map(|limit| limit.as_secs());
+        assert_eq!(seconds("SessionStart"), Ok(30));
+        assert_eq!(seconds("UserPromptSubmit"), Ok(10));
+        assert_eq!(seconds("Stop"), Ok(10));
+        assert!(seconds("Unknown").is_err());
+    }
+
+    #[test]
+    fn the_ticket_in_a_prompts_notice_is_read() {
+        let closed = "Magnesium. No lesson is open here, so this message was not kept. If it is about studying, call turn before you reply, with ticket \"f4acccbef9d1724a\" and learner_text set to the learner's exact words";
+        assert_eq!(ticket(closed).as_deref(), Some("f4acccbef9d1724a"));
+        let open = "Magnesium. A lesson is active: call turn once for this learner message, before you reply";
+        assert_eq!(ticket(open), None);
+        assert_eq!(ticket("with ticket \""), None);
     }
 }

@@ -1,7 +1,10 @@
 import contextlib
 import io
+import re
 import subprocess
 import sys
+import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,6 +85,110 @@ class CheckRunnerTests(unittest.TestCase):
         for _, _, env in calls:
             self.assertNotIn("MAGNESIUM_TEST_BINARY", env)
             self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
+
+    def test_fast_mode_sets_proptest_cases_and_uses_nextest_when_installed(self):
+        with mock.patch.object(check.shutil, "which", return_value="/opt/homebrew/bin/cargo-nextest"):
+            code, _, _, calls = run_check("core", "--fast")
+        self.assertEqual(code, 0)
+        self.assertIn(["cargo", "nextest", "run", "--locked", "--status-level=fail"], [cmd for cmd, _, _ in calls])
+        for _, _, env in calls:
+            self.assertEqual(env["PROPTEST_CASES"], "16")
+
+    def test_nextest_mode_runs_every_random_case_and_every_test_after_a_failure(self):
+        with mock.patch.object(check.shutil, "which", return_value="/opt/homebrew/bin/cargo-nextest"), \
+                mock.patch.dict(check.os.environ):
+            check.os.environ.pop("PROPTEST_CASES", None)
+            code, _, _, calls = run_check("core", "--nextest")
+        self.assertEqual(code, 0)
+        self.assertEqual([cmd for cmd, _, _ in calls],
+                         check.commands("core")[:-1] + [["cargo", "nextest", "run", "--locked", "--no-fail-fast"]])
+        for _, _, env in calls:
+            self.assertNotIn("PROPTEST_CASES", env)
+
+    def test_nextest_mode_fails_before_any_command_when_nextest_is_missing(self):
+        with mock.patch.object(check.shutil, "which", return_value=None):
+            code, _, err, calls = run_check("core", "--nextest")
+        self.assertEqual((code, calls), (1, []))
+        self.assertIn("Missing prerequisite: cargo-nextest", err)
+
+
+RUST_TEST = re.compile(
+    r"^[ \t]*#\[(?:\w+::)*test(?:\(.*\))?\]\n"
+    r"(?:[ \t]*#\[.*\]\n)*"
+    r"[ \t]*(?:pub(?:\(.*?\))? )?(?:async )?fn (\w+)",
+    re.M,
+)
+
+
+def rust_tests(folder):
+    return {
+        "::".join((*path.relative_to(folder).with_suffix("").parts, name)): path
+        for path in sorted(folder.rglob("*.rs"))
+        for name in RUST_TEST.findall(path.read_text(encoding="utf-8"))
+    }
+
+
+class RustTestNamesTests(unittest.TestCase):
+    def test_indented_async_and_public_tests_are_found_and_helpers_are_not(self):
+        source = """
+#[test]
+#[cfg(unix)]
+fn at_the_top() {}
+
+#[tokio::test]
+async fn waits() {}
+
+#[cfg(test)]
+fn helper() {}
+
+#[cfg(test)]
+mod tests {
+    fn indented_helper() {}
+
+    #[test]
+    #[cfg(unix)]
+    #[ignore = "slow"]
+    fn in_a_module() {}
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn waits_in_a_module() {}
+
+    #[test]
+    pub fn public() {}
+
+    #[test]
+    pub(crate) fn public_in_the_crate() {}
+}
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "outer" / "inner.rs"
+            path.parent.mkdir()
+            path.write_text(source, encoding="utf-8")
+            found = rust_tests(Path(folder))
+        self.assertEqual(found, {f"outer::inner::{name}": path for name in (
+            "at_the_top", "waits", "in_a_module", "waits_in_a_module", "public", "public_in_the_crate")})
+
+
+class NextestConfigTests(unittest.TestCase):
+    def setUp(self):
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
+        self.rules = config["profile"]["default"]["overrides"]
+        self.library, self.program = rust_tests(ROOT / "src"), rust_tests(ROOT / "tests/it")
+
+    def test_every_named_test_or_module_is_still_there(self):
+        for rule in self.rules:
+            library, program = rule["filter"].split("binary(it)")
+            for part, names in ((library, self.library), (program, self.program)):
+                for pattern in re.findall(r"test\(/(.+?)/\)", part):
+                    self.assertTrue([name for name in names if re.search(pattern, name)], pattern)
+
+    def test_the_tests_that_take_turns_under_cargo_test_take_turns_under_nextest(self):
+        rule = next(rule for rule in self.rules if rule["test-group"] == "sources")
+        patterns = re.findall(r"test\(/(.+?)/\)", rule["filter"])
+        guarded = [name for name, path in self.program.items() if "source_test_guard()" in path.read_text(encoding="utf-8")]
+        self.assertTrue(guarded)
+        for name in guarded:
+            self.assertTrue(any(re.search(pattern, name) for pattern in patterns), name)
 
 
 if __name__ == "__main__":

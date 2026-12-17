@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -107,7 +107,7 @@ fn payment_notices(events: &[AgentEvent]) -> Vec<String> {
 
 #[test]
 fn the_plan_is_used_even_with_an_api_key_on_the_mac_and_the_window_shows_which() {
-    std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key");
+    unsafe { std::env::set_var("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key") };
     let bench = Bench::new(&[]);
 
     let plan = bench.agent().account(Payment::Plan);
@@ -137,7 +137,7 @@ fn the_plan_is_used_even_with_an_api_key_on_the_mac_and_the_window_shows_which()
     let notices = payment_notices(&helper.lesson(Payment::Plan));
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains("not your Claude plan"), "{notices:?}");
-    std::env::remove_var("ANTHROPIC_API_KEY");
+    unsafe { std::env::remove_var("ANTHROPIC_API_KEY") };
 }
 
 #[test]
@@ -178,9 +178,11 @@ fn without_the_agent_the_window_names_its_install_page() {
     let missing = ClaudeCode::with_program(bench.dir.path().join("not-installed"));
     let account = missing.account(Payment::Plan);
     assert!(!account.installed && !account.signed_in);
-    assert!(account
-        .install_page
-        .unwrap()
-        .starts_with("https://code.claude.com/"));
+    assert!(
+        account
+            .install_page
+            .unwrap()
+            .starts_with("https://code.claude.com/")
+    );
     assert!(missing.sign_in(Payment::Plan).is_err());
 }

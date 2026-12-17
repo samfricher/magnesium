@@ -3,10 +3,12 @@ set -eu
 APP=$(cd "$(dirname "$0")/.." && pwd)
 REF=""
 WHAT=window
+RUNTIME_PROFILE=${MAGNESIUM_RUNTIME_PROFILE:-release}
 while [ $# -gt 0 ]; do
   case "$1" in
     --ref) REF=${2:?--ref needs a commit}; shift 2 ;;
     --runtime) WHAT=runtime; shift ;;
+    --debug-runtime) WHAT=runtime; RUNTIME_PROFILE=debug; shift ;;
     *) echo "window-build.sh: unknown argument $1" >&2; exit 64 ;;
   esac
 done
@@ -23,13 +25,22 @@ build_window() {
   )
 }
 build_runtime() {
-  (cd "$1" && CARGO_TARGET_DIR="$1/target" cargo build --release --locked --bin magnesium >&2)
+  if [ "$RUNTIME_PROFILE" = debug ]; then
+    (cd "$1" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$1/target}" cargo build --locked --bin magnesium >&2)
+  else
+    (cd "$1" && CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$1/target}" cargo build --release --locked --bin magnesium >&2)
+  fi
 }
 
 if [ -z "$REF" ] && [ "$WHAT" = runtime ]; then
   ROOT=$(cd "$APP/.." && pwd)
   build_runtime "$ROOT" || { echo "window-build.sh: the runtime did not build" >&2; exit 1; }
-  echo "$ROOT/target/release/magnesium"
+  TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+  if [ "$RUNTIME_PROFILE" = debug ]; then
+    echo "$TARGET/debug/magnesium"
+  else
+    echo "$TARGET/release/magnesium"
+  fi
   exit 0
 fi
 

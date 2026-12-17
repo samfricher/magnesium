@@ -244,10 +244,10 @@ mod tests {
 
     #[test]
     fn a_plan_with_no_blocks_lists_nothing() {
-        assert!(items(
-            "# A topic\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Topic |\n"
-        )
-        .is_empty());
+        assert!(
+            items("# A topic\n\n## 1. Facts\n\n| Item | Value |\n|---|---|\n| Target | Topic |\n")
+                .is_empty()
+        );
         assert_eq!(slug("Paper B (timed)"), "paper-b-timed");
         assert_eq!(slug("—"), "item");
         let twice = "## Blocks\n\n| Block |\n|---|\n| Redo |\n| Redo |\n";

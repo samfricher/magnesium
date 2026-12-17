@@ -1,7 +1,10 @@
 import type { Actions } from "./App";
 import { demoAfterTurn, demoBaseReply, demoChangePlan, demoMarked, demoMayMark, demoPlan } from "./demoBase";
 import { tinyPdf } from "./demoPdf";
-import type { Account, Added, AgentEvent, Card, Core, Engine, Home, Intent, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, Progress, RuntimeSetup, Setup, Source, Turn, Workspace } from "./types";
+import { CHECKS_WORDS, STUCK } from "./lesson";
+import type { Account, Added, AgentEvent, Card, Core, Engine, Home, LessonInfo, Mark, ModelAt, ModelChoice, ModelOption, Opened, Paper, PaperSitting, Payment, Permissions, Pick, RuntimeSetup, Setup, Signals, Source, StandingChange, StandingWish, Turn, Workspace } from "./types";
+import { boxOf } from "./lineBox";
+import { pageOf } from "./ahead";
 
 const wait = (ms: number) => new Promise<void>((done) => window.setTimeout(done, ms));
 
@@ -14,7 +17,9 @@ const GOAL = "Reading $V_{max}$ and $K_m$ from a Lineweaver–Burk plot";
 const paperB: Paper = { target: "midterm-1", name: "Paper B", path: "Study/midterm-1/papers/Paper B.pdf", minutes: 50, sat: false };
 const paperA: Paper = { target: "midterm-1", name: "Paper A", path: "Study/midterm-1/papers/Paper A.pdf", minutes: 50, sat: true };
 
-const week = has("s5-week", "s5-week-next");
+const week = has("s5-week", "s5-week-next", "s5-week-check");
+const posesHomeCheck = has("s5-week-check");
+const HOME_CHECK = "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?";
 const firstOpen = has("s1-cold-first");
 let signedIn = !has("setup-signed-out");
 let payment: Payment = "plan";
@@ -71,6 +76,14 @@ let notSetUp = has("not-set-up");
 let folders = firstOpen ? [] : [FOLDER, "/Users/you/Study/Linear-Algebra", "/Users/you/Study/Statistics"];
 let open: string | null = FOLDER;
 const DAY_MS = 86_400_000;
+let requests: StandingWish[] = [];
+const requested = (change?: StandingChange): StandingWish[] => {
+  const ended = change?.end ?? change?.move;
+  const words = change?.add ?? requests.find((wish) => wish.id === change?.move)?.words;
+  requests = requests.filter((wish) => wish.id !== ended);
+  if (words) requests = [...requests, { id: `${change?.every_course ? "e" : "s"}${Date.now()}`, words, every_course: change?.every_course === true, at_ms: Date.now() }];
+  return requests;
+};
 const openedMs: Record<string, number> = {
   [FOLDER]: Date.now() - (week ? 7 : 2) * DAY_MS,
   "/Users/you/Study/Linear-Algebra": Date.now() - (week ? 9 : 3) * DAY_MS,
@@ -119,7 +132,7 @@ const VMAX_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM. What
 const KM_TASK = "A Lineweaver-Burk line meets the y-axis at $0.25$ s/µM, so $V_{max} = 4$ µM/s, and its slope is $0.5$ s. What is $K_m$?";
 const CHECK_TASK = "A line meets the y-axis at $0.2$ s/µM. What is $V_{max}$?";
 const NEXT_TASK = "A Lineweaver-Burk line meets the y-axis at $0.5$ s/µM. What is its $V_{max}$?";
-const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK];
+const TASKS = [VMAX_TASK, KM_TASK, CHECK_TASK, NEXT_TASK, HOME_CHECK];
 
 const OPENING =
   "You had the reciprocal form last time:\n\n$$\\frac{1}{v} = \\frac{K_m}{V_{max}}\\cdot\\frac{1}{[S]} + \\frac{1}{V_{max}}$$\n\n" +
@@ -156,9 +169,7 @@ function home(folder: string | null = open): Home {
       exam: null,
       last: name === "Statistics" ? null : { days_ago: 1, goal: "Diagonalising a matrix with a repeated eigenvalue", stopped_at: null, next_action: "Find the eigenvectors for $\\lambda = 2$." },
       checks_due: 0,
-      redos_due: 0,
       opening: null,
-      first_redo: null,
       papers: [],
       can_resume: name !== "Statistics",
       sitting: null,
@@ -172,7 +183,7 @@ function home(folder: string | null = open): Home {
     name: "Biochemistry",
     state: !upgraded ? "needs_upgrade" : notSetUp ? "not_set_up" : "ready",
     message: !upgraded
-      ? "This space’s record is in an older form. Upgrade it to study here. Magnesium keeps a copy of your record before it changes it."
+      ? "This space was set up by an earlier version of Magnesium. Upgrade it to study here. Your whole record is kept."
       : notSetUp
         ? "This space isn’t set up for Magnesium yet. Setting it up adds a hidden folder for the record of your answers and leaves your own files as they are."
         : null,
@@ -180,11 +191,11 @@ function home(folder: string | null = open): Home {
     last: upgraded ? { days_ago: week ? 7 : has("reopen") ? 0 : 2, goal: GOAL, stopped_at: stoppedAt, next_action: "Find $V_{max}$ from the intercept 0.25." } : null,
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
-    redos_due: 0,
-    opening: week ? { checks: 1, redos: 0 } : null,
-    first_check: week ? "An enzyme has $K_m = 2$ mM. At $[S] = 6$ mM, what fraction of $V_{max}$ does it reach?" : null,
+    opening: week ? { checks: 1 } : null,
+    first_due: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7) } : null,
+    pace_minutes: week ? 4 : null,
+    first_check: week ? HOME_CHECK : null,
     can_count_today: week ? 2 : 0,
-    first_redo: "Diagnostic Q4",
     papers: [paperB, paperA],
     can_resume: true,
     sitting,
@@ -199,7 +210,6 @@ const card = (folder: string, more: Partial<Card>): Card => ({
   exam: null,
   goal: null,
   days_ago: null,
-  proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
   due: 0,
   sitting: null,
   ...more,
@@ -252,7 +262,7 @@ function savedTurns(folder: string | null = open, session = "demo"): Turn[] {
     const RECIPROCAL = "Take the reciprocal of both sides.";
     return [
       { session, ms: at, learner: "Let's work on taking reciprocals of the rate equation.", tutor: `Start from $v = \\frac{V_{max}[S]}{K_m + [S]}$. ${RECIPROCAL}`, interrupted: false, ...noted(RECIPROCAL, true) },
-      { session, ms: at + 60_000, learner: "1/v = (K_m + [S]) / (V_max [S])", tutor: "Right. Split the fraction and you have a straight line in $\\frac{1}{[S]}$.", interrupted: false, intent: "answer", ...noted(null) },
+      { session, ms: at + 60_000, learner: "1/v = (K_m + [S]) / (V_max [S])", tutor: "Right. Split the fraction and you have a straight line in $\\frac{1}{[S]}$.", interrupted: false, signals: { answer: true }, ...noted(null) },
     ];
   }
   const at = Date.now() - (week ? 7 : 2) * 86_400_000;
@@ -260,14 +270,14 @@ function savedTurns(folder: string | null = open, session = "demo"): Turn[] {
   const FORM = "Write $\\frac{1}{v}$ in terms of $\\frac{1}{[S]}$.";
   const turns = [
     turn(0, "I'm back. Let's continue.", `Last time ended at the rate equation. Take reciprocals of both sides and see what kind of line it gives.\n\n${FORM}`, noted(FORM, true)),
-    turn(1, "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", { intent: "answer", ...noted(null) }),
+    turn(1, "1/v = (K_m/V_max)(1/[S]) + 1/V_max", "Right, and that is the whole of the Lineweaver–Burk form: a straight line, slope $\\frac{K_m}{V_{max}}$, intercept $\\frac{1}{V_{max}}$.", { signals: { answer: true }, ...noted(null) }),
   ];
   if (has("reopen")) turns.push(turn(2, "I'm back. Let's continue. I stopped at: step 3, what the y-intercept gives", OPENING, noted(VMAX_TASK, true)));
   if (week) {
     turns.push(
       turn(2, "I'm back. Let's continue. I stopped at: step 3, what the y-intercept gives", OPENING, noted(VMAX_TASK, true)),
-      turn(3, "V_max = 4 µM/s", RIGHT, { intent: "answer", ...noted(KM_TASK, true) }),
-      turn(4, "I skipped three days and the midterm moved, change the plan", demoBaseReply("change the plan") ?? "", { intent: "talk", ...noted(KM_TASK) }),
+      turn(3, "V_max = 4 µM/s", RIGHT, { signals: { answer: true }, ...noted(KM_TASK, true) }),
+      turn(4, "I skipped three days and the midterm moved, change the plan", demoBaseReply("change the plan") ?? "", noted(KM_TASK)),
     );
   }
   return turns;
@@ -281,7 +291,7 @@ function keptMarks(): Mark[] {
   };
   return ["demo", "demo-0"].flatMap((session) =>
     savedTurns(FOLDER, session)
-      .filter((turn) => turn.intent === "answer")
+      .filter((turn) => turn.signals?.answer)
       .map((turn, n) => ({ id: `k-${session}-${n}`, at: minute(turn.ms), label: n === 0 ? "taking reciprocals of the rate equation" : "reading $V_{max}$ from the y-intercept", mark: "right", help: "none", cold: true, paper: null })),
   );
 }
@@ -292,7 +302,30 @@ let replying = false;
 let unopenedSaid = false;
 let holdRelease: (() => void) | null = null;
 
-async function reply(text: string, after?: () => void, hold = false) {
+export const STREAM_ASK = "stream the fixed reply";
+export const STREAM_PIECES = 50;
+export const STREAM_REPLY = [
+  "## Reading the plot",
+  "A Lineweaver–Burk plot puts $1/v$ against $1/[S]$, so the rate equation becomes a straight line.",
+  "Start from the rate equation and take reciprocals of both sides:",
+  "$$\\begin{aligned}\nv &= \\frac{V_{max}[S]}{K_m + [S]} \\\\\n\\frac{1}{v} &= \\frac{K_m + [S]}{V_{max}[S]} \\\\\n\\frac{1}{v} &= \\frac{K_m}{V_{max}} \\cdot \\frac{1}{[S]} + \\frac{1}{V_{max}}\n\\end{aligned}$$",
+  "Three things can be read straight off the line:",
+  "1. The **y-intercept** is $1/V_{max}$.\n2. The **slope** is $K_m/V_{max}$.\n3. The **x-intercept** is $-1/K_m$, where $1/v = 0$.",
+  "| Read from the plot | Equals | So |\n|---|---|---|\n| y-intercept $0.25$ | $1/V_{max}$ | $V_{max} = 4$ |\n| slope $0.5$ | $K_m/V_{max}$ | $K_m = 2$ |",
+  "> A competitive inhibitor changes the slope and leaves the y-intercept where it was.",
+  "With an inhibitor the slope is multiplied by a factor $\\alpha$:",
+  "\\[\n\\alpha = 1 + \\frac{[I]}{K_i}\n\\]",
+  "```text\nslope      = Km / Vmax\ny-intercept = 1 / Vmax\n```",
+  "### Now you",
+  "A plot has y-intercept $0.2$ and slope $0.8$. Find $V_{max}$ and $K_m$, and say which one an uncompetitive inhibitor would change.",
+].join("\n\n");
+
+function inPieces(text: string, count: number): string[] {
+  const size = Math.ceil(text.length / count);
+  return text.match(new RegExp(`[\\s\\S]{1,${size}}`, "g")) ?? [];
+}
+
+async function reply(text: string, after?: () => void, hold = false, count?: number) {
   replying = true;
   emit({ type: "turn_started" });
   await wait(has("working") ? 400 : 160);
@@ -301,12 +334,12 @@ async function reply(text: string, after?: () => void, hold = false) {
     await new Promise<void>(() => {});
   }
   let shown = "";
-  const pieces = text.match(/[\s\S]{1,14}/g) ?? [];
+  const pieces = count ? inPieces(text, count) : (text.match(/[\s\S]{1,14}/g) ?? []);
   for (let i = 0; i < pieces.length; i++) {
     if (hold && i === Math.floor(pieces.length * 0.55)) await new Promise<void>((done) => (holdRelease = done));
     shown += pieces[i];
     emit({ type: "text_delta", text: pieces[i] });
-    await wait(8);
+    await wait(count ? 50 : 8);
   }
   emit({ type: "text_done", text: shown });
   emit({ type: "turn_ended", ok: true, interrupted: false, error: null });
@@ -322,7 +355,7 @@ async function reply(text: string, after?: () => void, hold = false) {
   }
   const posed = TASKS.find((each) => text.trim().endsWith(each)) ?? null;
   if (posed) openTask = posed;
-  emit({ type: "open_task", task: openTask, posed: posed !== null });
+  emit({ type: "open_task", task: openTask, posed: posed !== null, ...(openTask && has("check") ? { check: true } : {}) });
   window.setTimeout(() => emit({ type: "settled" }), 500);
   after?.();
 }
@@ -341,7 +374,8 @@ function answerReply(text: string): { words: string; mark: Mark["mark"] | null }
   return { words: `Not quite: multiply the slope by $V_{max}$. $K_m = 0.5 \\times 4$.\n\n${KM_TASK}`, mark: "wrong" };
 }
 
-async function respond(text: string, intent: Intent | undefined) {
+async function respond(text: string, signals?: Signals) {
+  if (text.trim() === STREAM_ASK) return reply(STREAM_REPLY, undefined, false, STREAM_PIECES);
   const lower = text.toLowerCase();
   const base = demoBaseReply(text);
   if (lower.includes("into my plan")) {
@@ -374,27 +408,27 @@ async function respond(text: string, intent: Intent | undefined) {
     emit({ type: "turn_ended", ok: false, interrupted: false, error: null });
     return;
   }
-  if (text.trim() === "Can I have a hint?") {
+  if (text.trim() === STUCK.hint) {
     helpAsked = true;
     return reply(HINT);
   }
-  if (text.trim() === "I'm lost") {
+  if (text.trim() === STUCK.lost) {
     helpAsked = true;
     return reply(LOST);
   }
-  if (text.trim() === "I don't know") {
+  if (text.trim() === STUCK.unknown) {
     await reply(`That's fine. The slope is $\\frac{K_m}{V_{max}}$, so $K_m = 0.5 \\times 4 = 2$ µM.\n\n${KM_TASK.replace("0.5", "0.25")}`);
     return addMark("declined");
   }
   if (lower.includes("back to")) return reply(BACK_TO());
   if (base) return reply(base, () => demoAfterTurn(text, emit), holdStream && lower.includes("change the plan"));
-  if (intent === "answer" && demoMayMark(text, intent)) {
+  if (demoMayMark(text) && (signals?.answer || (/\d/.test(text) && !text.trim().endsWith("?")))) {
     const { words, mark } = answerReply(text);
     await reply(words);
     if (mark) addMark(mark);
     return;
   }
-  return reply(`You said: ${text}\n\nThat is talk, so nothing is marked. Say when you want to go on.`);
+  return reply(`You said: ${text}\n\nYour task is still open when you want it.`);
 }
 
 function demoReceipt(): { receipt?: string } {
@@ -407,14 +441,15 @@ function addMark(mark: Mark["mark"]) {
   window.setTimeout(() => {
     markCount += 1;
     const row: Mark = {
-      id: `m${markCount}`,
+      id: `m${markCount}:item`,
       at: new Date().toISOString().slice(0, 16).replace("T", " "),
       label: task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope",
       mark,
       help: helpAsked ? "hint" : "none",
       cold: !helpAsked,
+      record: true,
       paper: null,
-      ...(mark === "right" && !helpAsked && !marks.some((kept) => kept.pass && kept.label === (task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope")) ? { pass: 1, next_day: dayFromNow(1), ...demoReceipt() } : {}),
+      ...(mark === "right" && !helpAsked && !marks.some((kept) => kept.pass && kept.label === (task === "km" ? "reading $V_{max}$ from the y-intercept" : "reading $K_m$ from the slope")) ? { pass: 1, needed: 2, next_day: dayFromNow(1), ...demoReceipt() } : {}),
     };
     helpAsked = false;
     marks.push(row);
@@ -514,10 +549,12 @@ export function demoCore(): Core {
     },
     about: async () => ({ version: "0.3.0", commit: "4f1c2ad9e0b7" }),
     showWindow: async () => {},
+    firstFrame: async () => {},
     closeWindow: async () => {},
+    visualMemory: async () => null,
     turns: async () => savedTurns(),
     lessons: async (folder) => sessionsOf(folder),
-    lessonTurns: async (folder, session) => savedTurns(folder, session),
+    lessonPage: async (folder, session, before, limit) => pageOf(savedTurns(folder, session), before, limit),
     touchSession: async () => {},
     renameSession: async () => {},
     shareFile: async () => {
@@ -527,12 +564,13 @@ export function demoCore(): Core {
       if (where?.folder) open = where.folder;
       return { resumed: resume, turns: resume ? savedTurns(open, where?.session ?? "demo") : [], engine: engineChosen };
     },
-    send: async (text, intent) => {
-      void respond(text, intent);
+    send: async (text, signals) => {
+      void respond(text, signals);
     },
     sendNewLesson: async (goal) => {
       if (/^(I'm back|No checks|Let's work on)/.test(goal)) void reply(week ? WEEK_OPENING : OPENING);
-      else void respond(goal, "talk");
+      else if (posesHomeCheck && goal === CHECKS_WORDS) void reply(`Quick check 1: ${HOME_CHECK}`, undefined, false, 24);
+      else void respond(goal);
     },
     sendShown: async (shown) => {
       void reply(`Marking ${shown.slice(0, 40)}…`);
@@ -548,32 +586,13 @@ export function demoCore(): Core {
     stop: async (line) => {
       stoppedAt = line;
     },
-    rail: async () => ({ goal: GOAL, steps: demoPlan().steps, next_action: null }),
     plan: async (folder) => plan(folder),
-    progress: async (): Promise<Progress> => ({
-      targets: [],
-      exam: null,
-      confirmed: [{ dots: [2, 2, 2], name: "what $V_{max}$ means", what: "", note: "confirmed", due: false, next_day: null, last_answer: "m0" }],
-      in_progress: [
-        { dots: [0, 0, 0], name: "reading $V_{max}$ from the y-intercept", what: "", note: week ? "due today" : "–", due: week, next_day: week ? dayFromNow(0) : dayFromNow(1), last_answer: "m4" },
-        { dots: [2, 0, 0], name: "units of a rate", what: "", note: "–", due: false, next_day: dayFromNow(0), last_answer: "m1" },
-        { dots: [1, 0, 0], name: "the slope gives $K_m / V_{max}$ when the plot is drawn the other way round", what: "", note: "–", due: false, next_day: dayFromNow(3), last_answer: "m2" },
-        { dots: [0, 0, 0], name: "taking reciprocals of the rate equation", what: "", note: "–", due: false, next_day: dayFromNow(1), last_answer: "m3" },
-      ],
-      untested: [],
-      scores: [{ paper: "Paper A", date: "2026-11-07", score: "31/50", sure_right: null, sure_total: null }],
-      helped: [],
-      helped_count: 0,
-      unreadable: 0,
-      checks_unknown: false,
-      proofs: { earned: 0, total: 0, proven: 0, skills: 0, level: 0, to_next: 0, levelled: false },
-      level_unknown: true,
-      today: null,
-      message: null,
-    }),
     setBlockMinutes: async () => {},
     attach: async (path, group) => `Study/handed-in/${group}/2026-11-12/${path.split("/").pop()}`,
     attachBytes: async (name, _bytes, group) => `Study/handed-in/${group}/2026-11-12/${name}`,
+    cameraDevices: async () => [],
+    takePhoto: async () => [],
+    onPhotos: async () => () => {},
     addMaterial: async (paths): Promise<Added> => {
       const names = paths.map((path) => path.split("/").pop() ?? path);
       materialNames = [...names, ...materialNames];
@@ -582,6 +601,15 @@ export function demoCore(): Core {
     addPastedText: async (): Promise<Added> => ({ saved: ["Study/materials/Pasted text 10.41.txt"], keys: 0, lines: ["Kept the pasted text with the material."] }),
     materialList: async () => ({ names: materialNames, files: materialNames.length + 4, keys: 1 }),
     marks: async () => [...keptMarks(), ...marks],
+    strike: async (_folder, session, answer, struck) => {
+      for (const mark of marks) if (mark.id.split(":")[0] === answer) mark.struck = struck;
+      return { session, marks: [...keptMarks(), ...marks.map((mark) => ({ ...mark }))], task: { task: openTask } };
+    },
+    courseMap: async () => null,
+    strikeLine: async () => {},
+    standing: async (_folder, change) => requested(change),
+    loggedMessage: async () => Promise.reject(new Error("that message is not in this folder’s log")),
+    answersOnly: async () => has("answers-only"),
     onDrop: async () => () => {},
     source: async (path): Promise<Source> => {
       if (/key|solution/i.test(path)) throw new Error("That looks like an answer key, so the window does not open it.");
@@ -630,7 +658,7 @@ const session = (actions: Actions) => {
 
 async function lesson(actions: Actions) {
   actions.continueRecent();
-  await wait(200);
+  for (let n = 0; n < 60 && !actions.session(); n++) await wait(50);
   await settle();
 }
 
@@ -642,14 +670,14 @@ async function answered(actions: Actions) {
 
 async function changed(actions: Actions, hold = false) {
   await answered(actions);
-  await session(actions).say("I skipped three days and the midterm moved, change the plan", "talk");
+  await session(actions).say("I skipped three days and the midterm moved, change the plan");
   if (!hold) await settle(700);
   else await wait(500);
 }
 
 async function offPlan(actions: Actions) {
   await changed(actions);
-  await session(actions).say("By the way, why do some courses use a Hanes–Woolf plot instead?", "talk");
+  await session(actions).say("By the way, why do some courses use a Hanes–Woolf plot instead?");
   await settle();
 }
 
@@ -733,10 +761,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "line-stuck-typing":
       await answered(actions);
       if (has("line-stuck-typing")) {
-        const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+        const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
         if (field) {
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-          field.dispatchEvent(new Event("input", { bubbles: true }));
+          boxOf(field)!.put("Kₘ = 4 × 0.5 =");
         }
         await wait(100);
       }
@@ -744,10 +771,9 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       return wait(150);
     case "line-more-typing": {
       await answered(actions);
-      const field = document.querySelector<HTMLTextAreaElement>(".line.lesson [data-drive='composer']");
+      const field = document.querySelector<HTMLElement>(".line.lesson [data-drive='composer']");
       if (field) {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Kₘ = 4 × 0.5 =");
-        field.dispatchEvent(new Event("input", { bubbles: true }));
+        boxOf(field)!.put("Kₘ = 4 × 0.5 =");
       }
       await wait(100);
       document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
@@ -798,6 +824,7 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "upgrade":
       return actions.goWorkspace(FOLDER);
     case "session-earlier":
+    case "answers-only":
       actions.openSession(FOLDER, "demo-0", "Taking reciprocals of the rate equation");
       return wait(300);
     case "tabs":
@@ -822,21 +849,21 @@ export async function startFromAddress(actions: Actions): Promise<void> {
       return offPlan(actions);
     case "s4-return":
       await offPlan(actions);
-      await session(actions).say("OK, back to the task", "talk");
+      await session(actions).say("OK, back to the task");
       return settle();
     case "working":
       await lesson(actions);
-      void session(actions).say("Why is the intercept the reciprocal?", "talk");
+      void session(actions).say("Why is the intercept the reciprocal?");
       return wait(900);
     case "permission":
     case "permission-command":
     case "permission-unknown":
       await lesson(actions);
-      await session(actions).say("Can you write the lab report into my plan for Friday?", "talk");
+      await session(actions).say("Can you write the lab report into my plan for Friday?");
       return;
     case "model-unavailable":
       await lesson(actions);
-      await session(actions).say("NOMODEL Why is the intercept the reciprocal?", "talk");
+      await session(actions).say("NOMODEL Why is the intercept the reciprocal?");
       return wait(200);
     case "not-set-up":
       return actions.goWorkspace(FOLDER);

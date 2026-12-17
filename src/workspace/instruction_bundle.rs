@@ -25,27 +25,19 @@ include!(concat!(env!("OUT_DIR"), "/learning-manifest.rs"));
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, JsonSchema, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum InstructionStage {
-    OrientAndProbe,
-    PlanAndRoute,
-    TeachAndPractice,
-    InterpretAndRepair,
-    ReviewAndTransfer,
-    ConsolidateAndResume,
-    Papers,
-    PapersLoop,
+    Lesson,
+    Window,
+    WindowEngine,
+    Planning,
 }
 
 impl InstructionStage {
     fn manifest_key(self) -> &'static str {
         match self {
-            Self::OrientAndProbe => "orient-and-probe",
-            Self::PlanAndRoute => "plan-and-route",
-            Self::TeachAndPractice => "teach-and-practice",
-            Self::InterpretAndRepair => "interpret-and-repair",
-            Self::ReviewAndTransfer => "review-and-transfer",
-            Self::ConsolidateAndResume => "consolidate-and-resume",
-            Self::Papers => "papers",
-            Self::PapersLoop => "papers-loop",
+            Self::Lesson => "lesson",
+            Self::Window => "window",
+            Self::WindowEngine => "window-engine",
+            Self::Planning => "planning",
         }
     }
 
@@ -62,30 +54,6 @@ impl InstructionStage {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum InstructionHost {
     Claude,
-}
-
-impl InstructionHost {
-    fn manifest_key(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-        }
-    }
-
-    fn asset(self) -> &'static str {
-        GENERATED_METADATA
-            .iter()
-            .find(|(_, role, _, host)| *role == "adapter" && *host == Some(self.manifest_key()))
-            .map(|(path, _, _, _)| *path)
-            .expect("build validates every runtime host adapter")
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum InstructionOperation {
-    StateAndEvidence,
-    SourceUse,
-    ToolRecipes,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq, Serialize)]
@@ -131,16 +99,6 @@ pub(crate) fn installed_identity(control: &Path) -> Result<InstructionBundleIden
     let bundle = compiled_bundle().map_err(|e| e.to_string())?;
     load_installed(&control.join("instructions"), &bundle).map_err(|e| e.to_string())?;
     current_identity()
-}
-
-impl InstructionOperation {
-    fn asset(self) -> &'static str {
-        match self {
-            Self::StateAndEvidence => "contracts/state-and-evidence.md",
-            Self::SourceUse => "contracts/source-use.md",
-            Self::ToolRecipes => "contracts/tool-recipes.md",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -335,7 +293,7 @@ fn validate_bundle(
         return Err(BundleError::UnsupportedBundle);
     }
     if manifest.minimum_learning_step_schema != SUPPORTED_SCHEMA
-        || manifest.entrypoint != "MAGNESIUM.md"
+        || manifest.entrypoint != "lesson.md"
     {
         return Err(BundleError::UnsupportedSchema);
     }
@@ -900,11 +858,10 @@ fn load_installed(instructions: &Path, expected: &Bundle) -> Result<ValidationWo
 pub(crate) fn load(
     control: &Path,
     stage: InstructionStage,
-    host: InstructionHost,
-    operation: Option<InstructionOperation>,
+    _host: InstructionHost,
     capability_tier: &str,
 ) -> Value {
-    let result = load_inner(control, stage, host, operation, capability_tier);
+    let result = load_inner(control, stage, capability_tier);
     match result {
         Ok(value) => serde_json::to_value(value).expect("instruction response serializes"),
         Err(error) => json!({
@@ -917,11 +874,20 @@ pub(crate) fn load(
     }
 }
 
+pub(crate) fn lesson_guidance(control: &Path, window: bool) -> Result<String, String> {
+    let stage = if window {
+        InstructionStage::Window
+    } else {
+        InstructionStage::Lesson
+    };
+    load_inner(control, stage, "instruction_only")
+        .map(|load| load.text)
+        .map_err(|error| error.to_string())
+}
+
 fn load_inner(
     control: &Path,
     stage: InstructionStage,
-    host: InstructionHost,
-    operation: Option<InstructionOperation>,
     capability_tier: &str,
 ) -> Result<InstructionLoad, BundleError> {
     let expected = compiled_bundle()?;
@@ -930,38 +896,30 @@ fn load_inner(
     }
     let instructions = control.join("instructions");
     let validation = load_installed(&instructions, &expected)?;
-    render(
-        &expected,
-        stage,
-        host,
-        operation,
-        capability_tier,
-        validation,
-        true,
-    )
+    render(&expected, stage, capability_tier, validation, true)
 }
 
 fn render(
     bundle: &Bundle,
     stage: InstructionStage,
-    host: InstructionHost,
-    operation: Option<InstructionOperation>,
     capability_tier: &str,
     validation: ValidationWork,
     immutable_bytes_reused: bool,
 ) -> Result<InstructionLoad, BundleError> {
-    let mut files = vec![
-        "MAGNESIUM.md",
-        "teaching-policy.md",
-        host.asset(),
-        stage.workflow(),
-    ];
-    if let Some(operation) = operation {
-        files.push(operation.asset());
-    }
+    let files = match stage {
+        InstructionStage::Lesson | InstructionStage::Planning => vec![stage.workflow()],
+        InstructionStage::Window => vec![InstructionStage::Lesson.workflow(), stage.workflow()],
+        InstructionStage::WindowEngine => vec![
+            InstructionStage::Lesson.workflow(),
+            InstructionStage::Window.workflow(),
+            stage.workflow(),
+        ],
+    };
+    let schema = (stage == InstructionStage::WindowEngine).then(turn_block_schema);
+    let kept_for_schema = schema.as_ref().map_or(0, |section| 2 + section.len());
     let mut text = String::new();
     let mut paths = Vec::new();
-    let mut deferred_modules = Vec::new();
+    let deferred_modules = Vec::new();
     for path in files {
         let bytes = bundle.files.get(path).ok_or(BundleError::FileMismatch)?;
         let section = std::str::from_utf8(bytes).map_err(|_| BundleError::FileMismatch)?;
@@ -970,23 +928,20 @@ fn render(
             .len()
             .saturating_add(separator_len)
             .saturating_add(section.len())
+            .saturating_add(kept_for_schema)
             > RESPONSE_LIMIT
         {
-            if path == stage.workflow()
-                || path == "MAGNESIUM.md"
-                || path == "teaching-policy.md"
-                || path == host.asset()
-            {
-                return Err(BundleError::RequiredSetTooLarge);
-            }
-            deferred_modules.push(path.to_owned());
-            continue;
+            return Err(BundleError::RequiredSetTooLarge);
         }
         if !text.is_empty() {
             text.push_str("\n\n");
         }
         text.push_str(section);
         paths.push(path.to_owned());
+    }
+    if let Some(section) = schema {
+        text.push_str("\n\n");
+        text.push_str(&section);
     }
     Ok(InstructionLoad {
         status: "served",
@@ -1002,6 +957,21 @@ fn render(
         capability_tier: capability_tier.to_owned(),
         text,
     })
+}
+
+fn turn_block_schema() -> String {
+    let tool = crate::mcp::catalog::get_tool("turn").expect("the catalog defines turn");
+    let mut schema = (*tool.input_schema).clone();
+    schema.remove("$schema");
+    schema.remove("title");
+    if let Some(Value::Object(fields)) = schema.get_mut("properties") {
+        fields.remove("learner_text");
+        fields.remove("ticket");
+    }
+    format!(
+        "## The block's schema\n\n```json\n{}\n```",
+        Value::Object(schema)
+    )
 }
 
 fn error_code(error: &BundleError) -> &'static str {

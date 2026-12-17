@@ -1,86 +1,95 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{Hash, Hasher};
 use std::path::{Component, Path, PathBuf};
 
 use rusqlite::params;
 
 use super::chunking::ChunkKind;
+#[cfg(test)]
+use super::coordinator::prepare_source_query_with_allowlist_and_cancellation;
 use super::coordinator::{
     CoordinatorBudget, IndexCoverage, OperationCancellation, ReconciliationOutcome,
-    prepare_source_query_with_allowlist_and_cancellation,
+    prepare_search_query,
 };
+use super::manifest::ranking::{operator_words, plain_letters};
 use super::manifest::{AnchorKind, ManifestError, SourceCandidate, json_column, sqlite};
 
 const MAX_QUERY_CHARS: usize = 1_024;
 const MAX_QUERY_TERMS: usize = 32;
 pub(crate) const MAX_RESULTS: usize = 64;
+const DEFINITIONS_FIRST: usize = 3;
 
-const SOURCE_QUERY_SQL: &str = r#"WITH ranked_matches AS MATERIALIZED (
-                 SELECT rowid AS candidate_no,
-                        bm25(source_search_ranked, 0.0, 8.0, 4.0, 1.0) AS score
-                 FROM source_search_ranked
-                 WHERE source_search_ranked MATCH ?1
-             )
-             SELECT candidate.candidate_id, manifest.display_path,
-                    candidate.content_sha256, candidate.anchor_kind,
-                    candidate.anchor_start, candidate.anchor_end, candidate.body,
-                    candidate.chunk_kind, candidate.structural_path, candidate.language,
-                    candidate.definitions_json, candidate.imports_json,
-                    candidate.references_json,
-                    manifest.display_path = ?2 AS exact_path_match,
-                    coalesce((candidate.structural_path = ?2 COLLATE NOCASE
-                     OR EXISTS(
-                         SELECT 1 FROM json_each(candidate.definitions_json)
-                         WHERE json_extract(value, '$.name') = ?2 COLLATE NOCASE
-                     )
-                     OR EXISTS(
-                         SELECT 1 FROM json_each(candidate.imports_json) AS source_import
+const PAIR_SHARE: f64 = 0.5;
+const NEIGHBOUR_SHARE: f64 = 0.4;
+const OWN_WORK_SHARE: f64 = 0.6;
+const NEXT_FROM_SAME_FILE: f64 = 0.95;
+const TWIN_SHARE: f64 = 0.8;
+const SHORTEST_TWIN: usize = 8;
+
+const WORDS_SQL: &str = "SELECT rowid, -bm25(source_search, 1.0, 3.0, 1.0, 1.0)
+             FROM source_search WHERE source_search MATCH ?1";
+
+const STEMS_SQL: &str = "SELECT rowid, -bm25(source_search_ranked, 1.0, 3.0, 1.0, 1.0)
+             FROM source_search_ranked WHERE source_search_ranked MATCH ?1";
+
+const SOURCES_SQL: &str = r#"SELECT manifest_id, display_path FROM source_manifest
+             WHERE present = 1 AND index_status = 'indexed'
+               AND (?1 = '' OR display_path = ?1 OR display_path LIKE ?2 ESCAPE '\')
+               AND (?3 = '' OR display_path = ?3 OR display_path LIKE ?4 ESCAPE '\')
+               AND (?5 = 0 OR display_path IN (SELECT value FROM json_each(?6)))"#;
+
+const BEFORE_AN_AVERAGE: &[&str] = &[
+    "the",
+    "a",
+    "an",
+    "its",
+    "sample",
+    "population",
+    "true",
+    "arithmetic",
+    "geometric",
+    "harmonic",
+    "weighted",
+    "trimmed",
+    "conditional",
+    "prior",
+    "posterior",
+    "grand",
+    "group",
+];
+
+const PASSAGES_SQL: &str = "SELECT candidate_no, manifest_id, anchor_start
+             FROM source_candidates INDEXED BY source_candidates_current_by_manifest
+             WHERE status = 'current'
+             ORDER BY manifest_id, content_sha256, anchor_start, candidate_id";
+
+const NAMED_SQL: &str = r#"SELECT candidate_no,
+                    coalesce((structural_path = ?2 COLLATE NOCASE
+                     OR (imports_json != '[]' AND EXISTS(
+                         SELECT 1 FROM json_each(imports_json) AS source_import
                          WHERE json_extract(source_import.value, '$.module') = ?2 COLLATE NOCASE
                             OR EXISTS(
                                 SELECT 1 FROM json_each(source_import.value, '$.names')
                                 WHERE value = ?2 COLLATE NOCASE
                             )
-                     )
-                     OR EXISTS(
-                         SELECT 1 FROM json_each(candidate.references_json)
+                     ))
+                     OR (references_json != '[]' AND EXISTS(
+                         SELECT 1 FROM json_each(references_json)
                          WHERE json_extract(value, '$.name') = ?2 COLLATE NOCASE
-                     )), 0) AS exact_identifier_match,
-                    CASE WHEN source_search_ranked.rowid IS NULL THEN source_search.rowid IN (
-                        SELECT rowid FROM source_search WHERE source_search MATCH ?9
-                    ) ELSE source_search_ranked.rowid IN (
-                        SELECT rowid FROM source_search_ranked
-                        WHERE source_search_ranked MATCH ?9
-                    ) END AS phrase_match,
-                    CASE WHEN source_search_ranked.rowid IS NULL THEN source_search.rowid IN (
-                        SELECT rowid FROM source_search WHERE source_search MATCH ?10
-                    ) ELSE source_search_ranked.rowid IN (
-                        SELECT rowid FROM source_search_ranked
-                        WHERE source_search_ranked MATCH ?10
-                    ) END AS full_token_match
-             FROM source_search
-             JOIN source_candidates candidate
-               ON candidate.candidate_no = source_search.rowid
-             JOIN source_manifest manifest
-               ON manifest.manifest_id = candidate.manifest_id
-             LEFT JOIN source_search_ranked
-               ON source_search_ranked.rowid = candidate.candidate_no
-             LEFT JOIN ranked_matches
-               ON ranked_matches.candidate_no = candidate.candidate_no
-             WHERE source_search MATCH ?1
-               AND candidate.status = 'current'
-               AND manifest.present = 1 AND manifest.index_status = 'indexed'
-               AND (?3 = '' OR manifest.display_path = ?3
-                    OR manifest.display_path LIKE ?4 ESCAPE '\')
-               AND (?5 = '' OR manifest.display_path = ?5
-                    OR manifest.display_path LIKE ?6 ESCAPE '\')
-               AND (?7 = 0 OR manifest.display_path IN (SELECT value FROM json_each(?8)))
-             ORDER BY exact_path_match DESC, exact_identifier_match DESC,
-                      phrase_match DESC, full_token_match DESC,
-                      coalesce(
-                          ranked_matches.score,
-                          bm25(source_search, 0.0, 8.0, 4.0, 1.0)
-                      ),
-                      manifest.display_path COLLATE BINARY,
-                      candidate.anchor_start, candidate.candidate_id"#;
+                     ))), 0) AS named,
+                    (definitions_json != '[]' AND EXISTS(
+                         SELECT 1 FROM json_each(definitions_json)
+                         WHERE json_extract(value, '$.name') = ?2 COLLATE NOCASE
+                     )) AS defines
+             FROM source_candidates
+             WHERE candidate_no IN (
+                 SELECT rowid FROM source_search WHERE source_search MATCH ?1
+             )"#;
+
+const SOURCE_FETCH_SQL: &str = r#"SELECT candidate_id, content_sha256, anchor_kind, anchor_start, anchor_end,
+                    body, chunk_kind, structural_path, language,
+                    definitions_json, imports_json, references_json
+             FROM source_candidates WHERE candidate_no = ?1"#;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct SourceSearchRequest {
@@ -94,8 +103,6 @@ pub(crate) struct LexicalMatchSignals {
     pub(crate) exact_path: bool,
     pub(crate) exact_identifier: bool,
     pub(crate) lexical_rank: u32,
-    pub(crate) phrase_match: bool,
-    pub(crate) full_token_match: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -164,9 +171,16 @@ pub(crate) fn search_workspace_sources_with_allowlist_and_cancellation(
     let likely_paths = if allowed_source_paths.is_some() {
         Vec::new()
     } else {
-        likely_path(workspace_root, query_scope, &request.query)
+        let mut likely = likely_path(workspace_root, query_scope, &request.query);
+        if let Some(prefix) = &request.path_prefix
+            && !prefix.as_os_str().is_empty()
+            && !likely.contains(prefix)
+        {
+            likely.push(prefix.clone());
+        }
+        likely
     };
-    let prepared = prepare_source_query_with_allowlist_and_cancellation(
+    let prepared = prepare_search_query(
         workspace_root,
         index_path,
         query_scope,
@@ -235,7 +249,10 @@ fn validate_request(
     }
     if request.query.trim().is_empty()
         || request.query.chars().count() > MAX_QUERY_CHARS
-        || request.query.chars().any(char::is_control)
+        || request
+            .query
+            .chars()
+            .any(|character| character.is_control() && !character.is_whitespace())
     {
         return Err(ManifestError::Invalid(
             "source search query must be bounded printable text".to_owned(),
@@ -295,7 +312,7 @@ fn query_index_with_cancellation(
         request,
         allowed_source_paths,
         cancellation,
-        std::time::Duration::from_millis(150),
+        std::time::Duration::from_secs(1),
     )
 }
 
@@ -368,94 +385,78 @@ fn query_index_with_budget(
             }),
         );
     }
-    let mut statement = connection.prepare(SOURCE_QUERY_SQL).map_err(|source| {
-        sqlite_or_interrupted(index_path, "prepare lexical source search", source, &reason)
-    })?;
     #[cfg(test)]
     crate::request::test_checkpoint("source_query_ranking");
-    let rows = statement
-        .query_map(
-            params![
-                plan.candidates,
-                raw_query,
-                scope.as_ref(),
-                scope_like,
-                path_prefix.as_ref(),
-                path_prefix_like,
-                allowed_source_paths.is_some(),
-                allowed_paths,
-                plan.phrase,
-                plan.full_tokens,
-            ],
-            |row| {
-                let anchor_kind = row.get::<_, String>(3)?;
-                let chunk_kind = row.get::<_, String>(7)?;
-                Ok((
-                    SourceCandidate {
-                        candidate_id: row.get(0)?,
-                        path: row.get(1)?,
-                        content_sha256: row.get(2)?,
-                        anchor_kind: if anchor_kind == "page" {
-                            AnchorKind::Page
-                        } else {
-                            AnchorKind::Line
-                        },
-                        anchor_start: row.get(4)?,
-                        anchor_end: row.get(5)?,
-                        body: row.get(6)?,
-                        chunk_kind: ChunkKind::parse(&chunk_kind).ok_or_else(|| {
-                            rusqlite::Error::InvalidColumnType(
-                                7,
-                                "chunk_kind".to_owned(),
-                                rusqlite::types::Type::Text,
-                            )
-                        })?,
-                        structural_path: row.get(8)?,
-                        language: row.get(9)?,
-                        definitions: json_column(row, 10)?,
-                        imports: json_column(row, 11)?,
-                        references: json_column(row, 12)?,
-                    },
-                    row.get::<_, bool>(13)?,
-                    row.get::<_, bool>(14)?,
-                    row.get::<_, bool>(15)?,
-                    row.get::<_, bool>(16)?,
-                ))
-            },
-        )
-        .map_err(|source| {
-            sqlite_or_interrupted(index_path, "query lexical source search", source, &reason)
-        })?;
-    let mut hits = Vec::with_capacity(request.limit);
-    for row in rows {
-        let (candidate, exact_path, exact_identifier, phrase_match, full_token_match) = row
-            .map_err(|source| {
-                sqlite_or_interrupted(index_path, "read lexical source search", source, &reason)
-            })?;
+    let failed =
+        |source| sqlite_or_interrupted(index_path, "query lexical source search", source, &reason);
+    let sources: HashMap<i64, String> = connection
+        .prepare(SOURCES_SQL)
+        .and_then(|mut statement| {
+            statement
+                .query_map(
+                    params![
+                        scope.as_ref(),
+                        scope_like,
+                        path_prefix.as_ref(),
+                        path_prefix_like,
+                        allowed_source_paths.is_some(),
+                        allowed_paths,
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?
+                .collect()
+        })
+        .map_err(failed)?;
+    let passages = rank_passages(&connection, &plan, raw_query, &sources).map_err(failed)?;
+    let mut fetch = connection.prepare(SOURCE_FETCH_SQL).map_err(failed)?;
+    let mut answer = Answer::new(request.limit);
+    for passage in passages {
         cancellation.check()?;
         if std::time::Instant::now() >= deadline {
             return Err(ManifestError::BudgetExhausted);
         }
-        if super::source_relative_path_is_excluded(workspace_root, Path::new(&candidate.path))? {
+        let path = passage.path;
+        if super::source_relative_path_is_excluded(workspace_root, Path::new(path))? {
             continue;
         }
         cancellation.check()?;
         if std::time::Instant::now() >= deadline {
             return Err(ManifestError::BudgetExhausted);
         }
-        hits.push(SourceSearchHit {
-            candidate,
-            signals: LexicalMatchSignals {
-                exact_path,
-                exact_identifier,
-                phrase_match,
-                full_token_match,
-                lexical_rank: u32::try_from(hits.len() + 1).map_err(|_| {
-                    ManifestError::Invalid("source search rank overflow".to_owned())
-                })?,
-            },
-        });
-        if hits.len() == request.limit {
+        let candidate = fetch
+            .query_row([passage.candidate_no], |row| {
+                let anchor_kind = row.get::<_, String>(2)?;
+                let chunk_kind = row.get::<_, String>(6)?;
+                Ok(SourceCandidate {
+                    candidate_id: row.get(0)?,
+                    path: path.to_owned(),
+                    content_sha256: row.get(1)?,
+                    anchor_kind: if anchor_kind == "page" {
+                        AnchorKind::Page
+                    } else {
+                        AnchorKind::Line
+                    },
+                    anchor_start: row.get(3)?,
+                    anchor_end: row.get(4)?,
+                    body: row.get(5)?,
+                    chunk_kind: ChunkKind::parse(&chunk_kind).ok_or_else(|| {
+                        rusqlite::Error::InvalidColumnType(
+                            6,
+                            "chunk_kind".to_owned(),
+                            rusqlite::types::Type::Text,
+                        )
+                    })?,
+                    structural_path: row.get(7)?,
+                    language: row.get(8)?,
+                    definitions: json_column(row, 9)?,
+                    imports: json_column(row, 10)?,
+                    references: json_column(row, 11)?,
+                })
+            })
+            .map_err(|source| {
+                sqlite_or_interrupted(index_path, "fetch ranked source candidate", source, &reason)
+            })?;
+        if answer.offer(candidate, passage.tier) {
             break;
         }
     }
@@ -463,7 +464,260 @@ fn query_index_with_budget(
     if std::time::Instant::now() >= deadline {
         return Err(ManifestError::BudgetExhausted);
     }
-    Ok(hits)
+    answer.hits()
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Tier {
+    Path,
+    Name,
+    Words,
+}
+
+struct RankedPassage<'a> {
+    candidate_no: i64,
+    path: &'a str,
+    anchor_start: i64,
+    tier: Tier,
+    score: f64,
+}
+
+fn word_scores(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    words: &str,
+) -> rusqlite::Result<HashMap<i64, f64>> {
+    connection
+        .prepare(sql)?
+        .query_map([words], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
+fn rank_passages<'a>(
+    connection: &rusqlite::Connection,
+    plan: &QueryPlan,
+    raw_query: &str,
+    sources: &'a HashMap<i64, String>,
+) -> rusqlite::Result<Vec<RankedPassage<'a>>> {
+    let exact = word_scores(connection, WORDS_SQL, &plan.words)?;
+    let mut scores = word_scores(connection, STEMS_SQL, &plan.words)?;
+    if plan.exact {
+        scores.retain(|candidate_no, _| exact.contains_key(candidate_no));
+    }
+    for (candidate_no, score) in exact {
+        *scores.entry(candidate_no).or_default() += score;
+    }
+    scores.values_mut().for_each(|score| *score /= 2.0);
+    if let Some(pairs) = &plan.pairs {
+        for (candidate_no, score) in word_scores(connection, STEMS_SQL, pairs)? {
+            *scores.entry(candidate_no).or_default() += score * PAIR_SHARE;
+        }
+    }
+
+    let mut named = BTreeSet::new();
+    let mut defining = BTreeSet::new();
+    let phrase = quoted(raw_query);
+    let mut statement = connection.prepare(NAMED_SQL)?;
+    let mut rows = statement.query(params![
+        format!("{{structural_path symbols}} : {phrase}"),
+        raw_query
+    ])?;
+    while let Some(row) = rows.next()? {
+        let candidate_no: i64 = row.get(0)?;
+        if row.get(1)? {
+            named.insert(candidate_no);
+        } else if row.get(2)? {
+            defining.insert(candidate_no);
+        }
+    }
+
+    let layout = connection
+        .prepare(PASSAGES_SQL)?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(i64, i64, i64)>>>()?;
+    let score_at = |place: Option<usize>, manifest_id: i64| {
+        place
+            .and_then(|place| layout.get(place))
+            .filter(|(_, neighbour, _)| *neighbour == manifest_id)
+            .and_then(|(candidate_no, ..)| scores.get(candidate_no))
+            .copied()
+            .unwrap_or_default()
+    };
+    let mut passages = Vec::with_capacity(scores.len());
+    for (place, &(candidate_no, manifest_id, anchor_start)) in layout.iter().enumerate() {
+        let (Some(&own), Some(path)) = (scores.get(&candidate_no), sources.get(&manifest_id))
+        else {
+            continue;
+        };
+        let beside = score_at(place.checked_sub(1), manifest_id)
+            .max(score_at(place.checked_add(1), manifest_id));
+        let share = if is_magnesiums_own_work(path) {
+            OWN_WORK_SHARE
+        } else {
+            1.0
+        };
+        passages.push(RankedPassage {
+            candidate_no,
+            path,
+            anchor_start,
+            tier: if is_named_by(path, raw_query) {
+                Tier::Path
+            } else if named.contains(&candidate_no) {
+                Tier::Name
+            } else {
+                Tier::Words
+            },
+            score: share * (own + NEIGHBOUR_SHARE * beside.min(2.0 * own)),
+        });
+    }
+    let in_order = |left: &RankedPassage, right: &RankedPassage| {
+        left.tier
+            .cmp(&right.tier)
+            .then_with(|| right.score.total_cmp(&left.score))
+            .then_with(|| left.path.cmp(right.path))
+            .then_with(|| left.anchor_start.cmp(&right.anchor_start))
+            .then_with(|| left.candidate_no.cmp(&right.candidate_no))
+    };
+    passages.sort_unstable_by(in_order);
+    if !defining.is_empty() {
+        passages
+            .iter_mut()
+            .filter(|passage| {
+                passage.tier == Tier::Words && defining.contains(&passage.candidate_no)
+            })
+            .take(DEFINITIONS_FIRST)
+            .for_each(|passage| passage.tier = Tier::Name);
+        passages.sort_unstable_by(in_order);
+    }
+    let mut earlier: HashMap<&str, i32> = HashMap::new();
+    for passage in &mut passages {
+        let before = earlier.entry(passage.path).or_default();
+        passage.score *= NEXT_FROM_SAME_FILE.powi(*before);
+        *before += 1;
+    }
+    passages.sort_unstable_by(in_order);
+    Ok(passages)
+}
+
+fn is_named_by(path: &str, query: &str) -> bool {
+    path == query
+        || path
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|name| name.contains('.') && name.eq_ignore_ascii_case(query))
+}
+
+fn is_magnesiums_own_work(path: &str) -> bool {
+    let mut folders = path.split(['/', '\\']);
+    folders.next() == Some("Study")
+        && folders.all(|folder| folder != "materials" && folder != "past-papers")
+}
+
+struct Answer {
+    limit: usize,
+    first: Vec<(SourceCandidate, Tier, Vec<u64>)>,
+    after: Vec<(SourceCandidate, Tier)>,
+}
+
+impl Answer {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            first: Vec::with_capacity(limit),
+            after: Vec::new(),
+        }
+    }
+
+    fn offer(&mut self, candidate: SourceCandidate, tier: Tier) -> bool {
+        let words = different_words(&candidate.body);
+        if is_book_index(&candidate.body)
+            || self
+                .first
+                .iter()
+                .any(|(_, _, given)| are_twins(given, &words))
+        {
+            self.after.push((candidate, tier));
+        } else {
+            self.first.push((candidate, tier, words));
+        }
+        self.first.len() == self.limit
+            || self.first.len() + self.after.len() >= self.limit.saturating_mul(4)
+    }
+
+    fn hits(self) -> Result<Vec<SourceSearchHit>, ManifestError> {
+        self.first
+            .into_iter()
+            .map(|(candidate, tier, _)| (candidate, tier))
+            .chain(self.after)
+            .take(self.limit)
+            .enumerate()
+            .map(|(place, (candidate, tier))| {
+                Ok(SourceSearchHit {
+                    candidate,
+                    signals: LexicalMatchSignals {
+                        exact_path: tier == Tier::Path,
+                        exact_identifier: tier == Tier::Name,
+                        lexical_rank: u32::try_from(place + 1).map_err(|_| {
+                            ManifestError::Invalid("source search rank overflow".to_owned())
+                        })?,
+                    },
+                })
+            })
+            .collect()
+    }
+}
+
+fn different_words(text: &str) -> Vec<u64> {
+    let mut words: Vec<u64> = words_of(text)
+        .map(|word| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            word.hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect();
+    words.sort_unstable();
+    words.dedup();
+    words
+}
+
+fn are_twins(left: &[u64], right: &[u64]) -> bool {
+    let (few, many) = if left.len() <= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    if few.len() < SHORTEST_TWIN || many.len() > 2 * few.len() {
+        return false;
+    }
+    let shared = few
+        .iter()
+        .filter(|word| many.binary_search(word).is_ok())
+        .count();
+    shared as f64 >= TWIN_SHARE * few.len() as f64
+}
+
+fn is_book_index(text: &str) -> bool {
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let (mut all, mut entries) = (0_usize, 0_usize);
+    for line in lines {
+        all += 1;
+        let words = line.trim_end_matches(|character: char| {
+            character.is_ascii_digit() || matches!(character, '–' | '-' | ',' | ' ')
+        });
+        let ends_in_a_page = line.ends_with(|character: char| character.is_ascii_digit())
+            && line.len() > words.len()
+            && line[words.len()..].starts_with([',', ' ']);
+        if ends_in_a_page
+            && words
+                .chars()
+                .filter(|character| character.is_alphabetic())
+                .count()
+                >= 3
+        {
+            entries += 1;
+        }
+    }
+    all >= 12 && entries * 2 >= all
 }
 
 fn sqlite_or_interrupted(
@@ -482,87 +736,187 @@ fn sqlite_or_interrupted(
     sqlite(index_path, action, source)
 }
 
+const FILLER_WORDS: &[&str] = &[
+    "a", "about", "am", "an", "and", "are", "as", "at", "be", "been", "being", "but", "by", "can",
+    "could", "did", "do", "does", "doing", "don", "for", "from", "get", "got", "had", "has",
+    "have", "he", "her", "here", "his", "how", "i", "if", "in", "into", "is", "isn", "it", "its",
+    "just", "know", "may", "me", "might", "must", "my", "need", "no", "not", "of", "on", "one",
+    "only", "onto", "or", "our", "shall", "she", "should", "so", "still", "than", "that", "the",
+    "their", "them", "then", "there", "these", "they", "this", "those", "to", "use", "used",
+    "using", "was", "we", "were", "what", "when", "where", "which", "who", "whom", "whose", "why",
+    "will", "with", "without", "won", "would", "you", "your",
+];
+const CONTRACTED: &[&str] = &["t", "s", "re", "ll", "ve", "d", "m"];
+
 struct QueryPlan {
-    candidates: String,
-    phrase: String,
-    full_tokens: String,
+    words: String,
+    pairs: Option<String>,
+    exact: bool,
+}
+
+fn is_word_character(character: char) -> bool {
+    character.is_alphanumeric() || character == '_'
+}
+
+fn words_of(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|character| !is_word_character(character))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+}
+
+fn quoted(term: &str) -> String {
+    format!("\"{}\"", term.replace('"', "\"\""))
+}
+
+fn push_new(terms: &mut Vec<String>, term: String) {
+    if !terms.contains(&term) {
+        terms.push(term);
+    }
+}
+
+fn asks_what_it_means(words: &[String], place: usize) -> bool {
+    let asked = &words[..place];
+    place + 1 == words.len()
+        && words[place] == "mean"
+        && asked.iter().any(|word| word == "what")
+        && asked
+            .iter()
+            .any(|word| matches!(word.as_str(), "do" | "does" | "did"))
+        && !asked
+            .last()
+            .is_some_and(|before| BEFORE_AN_AVERAGE.contains(&before.as_str()))
+}
+
+fn words_asked(text: &str) -> (Vec<String>, Vec<usize>) {
+    let mut all = Vec::new();
+    for token in text.split_whitespace() {
+        let mut words = words_of(token).collect::<Vec<_>>();
+        if token.contains(['\'', '’'])
+            && words.len() > 1
+            && words
+                .last()
+                .is_some_and(|end| CONTRACTED.contains(&end.as_str()))
+        {
+            words.pop();
+        }
+        all.extend(words);
+    }
+    let mut asked = (0..all.len())
+        .filter(|place| !FILLER_WORDS.contains(&all[*place].as_str()))
+        .filter(|place| !asks_what_it_means(&all, *place))
+        .collect::<Vec<_>>();
+    if asked.is_empty() {
+        asked = (0..all.len()).collect();
+    }
+    (all, asked)
+}
+
+pub(crate) fn query_words(query: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let (all, asked) = words_asked(&plain_letters(query));
+    for place in asked {
+        push_new(&mut words, all[place].clone());
+    }
+    words
+}
+
+fn plain_plan(query: &str) -> Option<QueryPlan> {
+    let (all, mut asked) = words_asked(query);
+    let operators = operator_words(query);
+    if !operators.is_empty()
+        && asked
+            .iter()
+            .all(|place| FILLER_WORDS.contains(&all[*place].as_str()))
+    {
+        asked.clear();
+    }
+    let mut words = Vec::new();
+    let mut pairs = Vec::new();
+    for &place in &asked {
+        push_new(&mut words, quoted(&all[place]));
+    }
+    for operator in operators {
+        push_new(&mut words, quoted(&operator));
+    }
+    for pair in asked.windows(2) {
+        if pair[1] - pair[0] <= 2 {
+            push_new(&mut pairs, quoted(&all[pair[0]..=pair[1]].join(" ")));
+        }
+    }
+    for token in query.split_whitespace() {
+        let parts = words_of(token).collect::<Vec<_>>();
+        if parts.len() > 1 && !token.contains(['\'', '’']) {
+            push_new(&mut pairs, quoted(&parts.join(" ")));
+        }
+    }
+    words.truncate(MAX_QUERY_TERMS);
+    pairs.truncate(MAX_QUERY_TERMS);
+    (!words.is_empty()).then(|| QueryPlan {
+        words: words.join(" OR "),
+        pairs: (!pairs.is_empty()).then(|| pairs.join(" OR ")),
+        exact: false,
+    })
 }
 
 fn compile_query_plan(query: &str) -> Result<QueryPlan, ManifestError> {
     #[cfg(test)]
     crate::request::test_checkpoint("source_query_compilation");
-    let mut terms = Vec::new();
-    let mut current = String::new();
-    let mut quoted = false;
-    for character in query.trim().chars() {
-        match character {
-            '"' => {
-                if quoted {
-                    push_term(&mut terms, &mut current, false)?;
-                } else if !current.trim().is_empty() {
-                    push_term(&mut terms, &mut current, true)?;
-                }
-                quoted = !quoted;
+    let none = || {
+        ManifestError::Invalid(format!(
+            "source search query must contain one to {MAX_QUERY_TERMS} terms"
+        ))
+    };
+    let query = plain_letters(query);
+    let query = query.as_ref();
+    if !query.contains(['"', '*']) {
+        return plain_plan(query).ok_or_else(none);
+    }
+    let mut phrases = Vec::new();
+    let mut others = Vec::new();
+    for (place, part) in query.split('"').enumerate() {
+        if place % 2 == 1 {
+            if words_of(part).next().is_some() {
+                push_new(&mut phrases, quoted(part.trim()));
             }
-            character if character.is_whitespace() && !quoted => {
-                push_term(&mut terms, &mut current, true)?;
-            }
-            character => current.push(character),
+            continue;
+        }
+        let (prefixes, plain): (Vec<_>, Vec<_>) = part
+            .split_whitespace()
+            .partition(|token| token.ends_with('*') && words_of(token).next().is_some());
+        for token in prefixes {
+            push_new(
+                &mut others,
+                format!("{}*", quoted(token.trim_end_matches('*'))),
+            );
+        }
+        let (all, asked) = words_asked(&plain.join(" "));
+        for place in asked {
+            push_new(&mut others, quoted(&all[place]));
         }
     }
-    if quoted {
+    if query.matches('"').count() % 2 == 1 {
         return Err(ManifestError::Invalid(
             "source search query contains an unterminated phrase".to_owned(),
         ));
     }
-    push_term(&mut terms, &mut current, true)?;
-    if terms.is_empty() || terms.len() > MAX_QUERY_TERMS {
-        return Err(ManifestError::Invalid(format!(
-            "source search query must contain one to {MAX_QUERY_TERMS} terms"
-        )));
+    if phrases.len() + others.len() > MAX_QUERY_TERMS || phrases.is_empty() && others.is_empty() {
+        return Err(none());
     }
-    let full_tokens = terms.join(" AND ");
-    let explicit_phrase = query.contains('"');
-    let phrase = if explicit_phrase || terms.len() == 1 || query.contains('*') {
-        full_tokens.clone()
-    } else {
-        format!(
-            "\"{}\"",
-            query.split_whitespace().collect::<Vec<_>>().join(" ")
-        )
-    };
+    let any = phrases
+        .iter()
+        .chain(&others)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" OR ");
     Ok(QueryPlan {
-        candidates: if explicit_phrase {
-            full_tokens.clone()
+        exact: !phrases.is_empty(),
+        pairs: None,
+        words: if phrases.is_empty() {
+            any
         } else {
-            terms.join(" OR ")
+            format!("({any}) AND {}", phrases.join(" AND "))
         },
-        phrase,
-        full_tokens,
     })
-}
-
-fn push_term(
-    terms: &mut Vec<String>,
-    current: &mut String,
-    allow_prefix: bool,
-) -> Result<(), ManifestError> {
-    let value = current.trim();
-    if value.is_empty() {
-        current.clear();
-        return Ok(());
-    }
-    let prefix = allow_prefix && value.ends_with('*');
-    let value = value.strip_suffix('*').unwrap_or(value);
-    if value.is_empty() || value.contains('*') {
-        return Err(ManifestError::Invalid(
-            "source search wildcard is allowed only after a non-empty term".to_owned(),
-        ));
-    }
-    let escaped = value.replace('"', "\"\"");
-    terms.push(format!("\"{escaped}\"{}", if prefix { "*" } else { "" }));
-    current.clear();
-    Ok(())
 }
 
 fn descendant_pattern(prefix: &str) -> String {

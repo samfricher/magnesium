@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,12 +62,19 @@ pub enum AgentEvent {
     },
     Marked {
         mark: Mark,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     OpenTask {
         task: Option<String>,
         posed: bool,
         #[serde(default)]
         fallback: bool,
+        #[serde(default)]
+        check: bool,
+    },
+    AnswersOnly {
+        on: bool,
     },
     Closing {
         lines: Vec<String>,
@@ -75,9 +83,6 @@ pub enum AgentEvent {
         n: usize,
         of: usize,
         name: String,
-    },
-    RouteRead {
-        steps: Option<Vec<crate::runtime::Step>>,
     },
     QueuedDropped {
         count: u64,
@@ -91,9 +96,118 @@ pub enum AgentEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Intent {
-    Talk,
-    Answer,
+pub enum Sureness {
+    Sure,
+    Unsure,
+    Guess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceSeen {
+    Closed,
+    Open,
+    Peeked,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signals {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answer: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub line: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub help: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Sureness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceSeen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dispute: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+}
+
+const EXPR_LIMIT: usize = 400;
+const PICTURE_LIMIT: usize = 4000;
+
+pub const WINDOW_SAYS: &str = "(Study window)";
+
+impl Signals {
+    pub fn check(&self) -> AgentResult<()> {
+        if let Some(expr) = &self.expr
+            && (expr.trim().is_empty()
+                || expr.len() > EXPR_LIMIT
+                || expr.contains(char::is_control))
+        {
+            return Err(AgentError(
+                "That expression cannot go with the answer: it is not one short line.".into(),
+            ));
+        }
+        if let Some(picture) = &self.picture
+            && (picture.trim().is_empty()
+                || picture.len() > PICTURE_LIMIT
+                || picture.contains(char::is_control))
+        {
+            return Err(AgentError(
+                "What the picture showed cannot go with the message: it is not one short line."
+                    .into(),
+            ));
+        }
+        match self.dispute.as_deref().map(|mark| mark.split_once(':')) {
+            None => Ok(()),
+            Some(Some((answer, item)))
+                if !answer.trim().is_empty()
+                    && !item.trim().is_empty()
+                    && !answer.contains(char::is_control)
+                    && !item.contains(char::is_control) =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(AgentError(
+                "That mark cannot be disputed: it has no id.".into(),
+            )),
+        }
+    }
+
+    pub fn after(&self, words: &str) -> String {
+        let mut sent = format!("{}\n\n{WINDOW_SAYS}", words.trim_end());
+        if self.answer {
+            sent.push_str("\nSent as: answer");
+        }
+        if self.line {
+            sent.push_str("\nSent from: the line");
+        }
+        if let Some(sure) = self.confidence {
+            sent.push_str(match sure {
+                Sureness::Sure => "\nConfidence: sure",
+                Sureness::Unsure => "\nConfidence: unsure",
+                Sureness::Guess => "\nConfidence: guess",
+            });
+        }
+        if let Some(seen) = self.source {
+            sent.push_str(match seen {
+                SourceSeen::Closed => "\nSource: closed",
+                SourceSeen::Open => "\nSource: open",
+                SourceSeen::Peeked => "\nSource: peeked",
+            });
+        }
+        if let Some(mark) = &self.dispute {
+            sent.push_str("\nMark disputed: ");
+            sent.push_str(mark.trim());
+        }
+        if let Some(expr) = &self.expr {
+            sent.push_str("\nExpression: ");
+            sent.push_str(expr.trim());
+        }
+        if let Some(picture) = &self.picture {
+            sent.push_str("\nPicture: ");
+            sent.push_str(picture.trim());
+        }
+        sent
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,7 +281,9 @@ pub struct Account {
 #[derive(Clone, Debug)]
 pub struct StartOptions {
     pub folder: PathBuf,
+    pub lesson: Option<String>,
     pub resume: Option<String>,
+    pub allowed: HashSet<String>,
     pub payment: Payment,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -211,10 +327,6 @@ pub trait Harness: Send + Sync {
 
 pub trait Conversation: Send {
     fn send(&mut self, text: &str) -> AgentResult<()>;
-    fn send_with(&mut self, text: &str, intent: Option<Intent>) -> AgentResult<()> {
-        let _ = intent;
-        self.send(text)
-    }
     fn interrupt(&mut self) -> AgentResult<()>;
     fn decide(&mut self, id: &str, decision: Decision) -> AgentResult<()>;
     fn answer(&mut self, id: &str, answers: &[Answer]) -> AgentResult<()>;
@@ -232,6 +344,12 @@ pub trait Conversation: Send {
         Err(AgentError(
             "This tutor does not say which model it runs on.".into(),
         ))
+    }
+    fn at_work(&self) -> bool {
+        false
+    }
+    fn allowed(&self) -> HashSet<String> {
+        HashSet::new()
     }
     fn close(&mut self);
     fn wait_saved(&self, _limit: std::time::Duration) -> bool {

@@ -25,7 +25,7 @@ const cases = [
   ["the window's packages", ["app/Cargo.lock"], `${WINDOW} rust`],
   ["the runtime", ["src/learner/practice.rs"], ALL],
   ["a runtime test", ["tests/it/sittings.rs"], ALL],
-  ["the tutor's instructions, which the runtime carries", ["src/workspace/learning/workflows/papers.md"], ALL],
+  ["the tutor's instructions, which the runtime carries", ["src/workspace/learning/lesson.md"], ALL],
   ["the plugin's skill, which the runtime carries", ["claude-plugin/skills/learn/SKILL.md"], ALL],
   ["the user guide, which the runtime carries", ["docs/user-guide.md"], ALL],
   ["the runtime's packages", ["Cargo.lock"], ALL],
@@ -45,6 +45,18 @@ const all = parts([], "--all");
 if (all !== ALL) {
   failed += 1;
   console.error(`prove --all picks "${all}"`);
+}
+const webkitCases = [
+  ["nothing differs", [], "words"],
+  ["a page", ["app/src/App.tsx"], "words pages webkit unit"],
+  ["the runtime", ["src/learner/practice.rs"], "words pages webkit rust runtime"],
+];
+for (const [what, files, want] of webkitCases) {
+  const got = parts(files, "--webkit");
+  if (got !== want) {
+    failed += 1;
+    console.error(`prove --webkit picks "${got}" for ${what}, not "${want}"`);
+  }
 }
 
 const root = join(dirname(prove), "..", "..");
@@ -77,4 +89,4 @@ for (const file of [...rust("app/crates/core/tests"), ...rust("app/src-tauri")].
   }
 }
 if (failed > 0) process.exit(1);
-console.log(`prove picks the right parts for ${cases.length + 1} kinds of change, and covers what the sources read`);
+console.log(`prove picks the right parts for ${cases.length + webkitCases.length + 1} kinds of change, and covers what the sources read`);

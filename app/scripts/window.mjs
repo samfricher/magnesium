@@ -1,6 +1,6 @@
 import { spawn, execFileSync } from "node:child_process";
-import { copyFileSync, constants, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { copyFileSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,25 +9,50 @@ import { drive } from "./drive.mjs";
 export const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+const copies = new Set();
+const windows = new Set();
+let reaper = null;
+
+function tellReaper(what) {
+  if (!reaper) {
+    reaper = spawn(process.execPath, [join(APP, "scripts/reaper.mjs")], { detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    reaper.on("error", () => {});
+    reaper.stdin.on("error", () => {});
+    reaper.unref();
+    reaper.stdin.unref();
+    process.on("exit", () => {
+      for (const child of windows) child.kill("SIGKILL");
+    });
+    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
+  }
+  reaper.stdin.write(`${JSON.stringify(what)}\n`);
+}
+
+export function startWindow(binary, args, options) {
+  const program = realpathSync(binary);
+  const child = spawn(program, args, options);
+  windows.add(child);
+  child.on("exit", () => windows.delete(child));
+  if (child.pid && !copies.has(program)) tellReaper({ pid: child.pid, program });
+  return child;
+}
+
 export function ownCopy(binary, { keep = false } = {}) {
   const name = `magnesium-window-run-${process.pid}-${Date.now().toString(36)}`;
-  const copy = join(dirname(binary), name);
   try {
+    const copy = join(realpathSync(dirname(binary)), name);
+    if (!keep) {
+      copies.add(copy);
+      tellReaper({ copy });
+    }
     copyFileSync(binary, copy, constants.COPYFILE_FICLONE);
+    return copy;
   } catch {
     return binary;
   }
-  if (keep) return copy;
-  process.on("exit", () => {
-    for (const path of [copy, join(homedir(), "Library", "WebKit", name), join(homedir(), "Library", "Caches", name)]) {
-      rmSync(path, { recursive: true, force: true });
-    }
-  });
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
-  return copy;
 }
 
-export function openRun({ binary, out, stem = (name) => name, keep = false, runtimeProgram }) {
+export function openRun({ binary, out, stem = (name) => name, keep = false, runtimeProgram, map = false }) {
   mkdirSync(out, { recursive: true });
   const program = ownCopy(binary, { keep });
   const run = { started: new Date().toISOString(), binary, steps: [], problems: [], shots: [] };
@@ -41,6 +66,7 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
   run.scratch = scratch;
   const courseEnv = runtimeProgram ? { ...process.env, MAGNESIUM_TEST_BINARY: runtimeProgram } : process.env;
   execFileSync("sh", [join(APP, "scripts/scratch-course.sh"), scratch], { encoding: "utf8", env: courseEnv });
+  if (map) execFileSync("python3", [join(APP, "scripts/scratch-map.py"), scratch], { encoding: "utf8", env: courseEnv });
   const runtime = join(scratch, "magnesium");
   const agent = join(scratch, "claude");
   const photo = join(scratch, "working-photo.png");
@@ -62,7 +88,7 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
     delete env.MAGNESIUM_APP_SELFTEST;
     delete env.MAGNESIUM_APP_FOLDER;
     const log = openSync(join(out, `window-${stem(name)}.log`), "w");
-    const child = spawn(program, [], { env, stdio: ["ignore", log, log] });
+    const child = (keep ? spawn : startWindow)(program, [], { env, stdio: ["ignore", log, log] });
     const exited = new Promise((done) => child.on("exit", (code) => done(code)));
     const window = { name, child, exited, driveDir, op: (op, options) => drive(driveDir, op, options) };
     const start = Date.now();
@@ -115,8 +141,8 @@ export function openRun({ binary, out, stem = (name) => name, keep = false, runt
   const settle = (window, ms = 500) => window.op({ op: "wait", ms });
 
   async function lineLook(w, look) {
-    const bar = await w.op({ op: "click", target: "settings", by: "drive" });
-    if (!bar.ok) await step(w, `settings for the ${look}`, { op: "click", target: "Settings" });
+    const opened = await w.op({ op: "menu_click", path: ["Magnesium", "Settings…"] });
+    if (!opened.ok) await step(w, `settings for the ${look}`, { op: "click", target: "settings", by: "drive" });
     await step(w, `your line: ${look}`, { op: "click", target: look });
     await step(w, `close Settings after the ${look}`, { op: "key", key: "w", meta: true });
     await settle(w, 300);

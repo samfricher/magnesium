@@ -9,8 +9,7 @@ struct TestEnvironment {
 
 impl TestEnvironment {
     fn basic() -> Self {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("source-unit-test").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("source-unit-test").unwrap());
         let workspace = root.join("workspace");
         fs::create_dir_all(&workspace).unwrap();
         fs::write(
@@ -45,15 +44,20 @@ fn initialized_source_environment() -> TestEnvironment {
         "schema_version=1\nworkspace_id='source-fixture'\n",
     )
     .unwrap();
-    crate::learner::LearnerStore::initialize(
-        &environment
-            .workspace
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        "source-fixture",
-    )
-    .unwrap();
     environment
+}
+
+fn launch_the_built_worker_once_before_anything_is_timed() {
+    let worker = std::env::current_exe().ok().and_then(|test| {
+        Some(test.parent()?.parent()?.join(if cfg!(windows) {
+            "magnesium.exe"
+        } else {
+            "magnesium"
+        }))
+    });
+    if let Some(worker) = worker.filter(|path| path.is_file()) {
+        let _ = std::process::Command::new(worker).arg("--version").output();
+    }
 }
 
 fn exact_inspection(root: &Path, request: &SourcesRequest) -> Value {
@@ -74,6 +78,7 @@ fn direct_inspection_and_pdf_copy_do_zero_lexical_work_with_positive_search_cont
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
+    launch_the_built_worker_once_before_anything_is_timed();
     let environment = initialized_source_environment();
     let root = &environment.workspace;
     let text = b"meaningful lexical positive control\n";
@@ -528,16 +533,9 @@ fn pending_pdf_inspection_keeps_empty_text_and_exact_hashed_physical_page() {
     assert_eq!(inspected["anchor"]["physical_end"], 2);
     assert_eq!(inspected["basis"]["visual_analysis"], false);
 
-    crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        &workspace_id,
-    )
-    .unwrap();
     let writer = Connection::open(&index).unwrap();
     writer.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let resolved = resolve_workspace(root).unwrap();
+    let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
     let resolved = resolved.unwrap();
     let reference = SourcesRequest {
         action: SourceAction::Inspect,
@@ -564,6 +562,97 @@ fn pending_pdf_inspection_keeps_empty_text_and_exact_hashed_physical_page() {
         "pending"
     );
     writer.execute_batch("ROLLBACK").unwrap();
+}
+
+#[test]
+fn sections_of_a_file_not_indexed_yet_say_so_and_how_far_the_folder_is() {
+    let environment = initialized_source_environment();
+    let root = &environment.workspace;
+    fs::create_dir_all(root.join("slides")).unwrap();
+    fs::write(
+        root.join("slides/lec08.qmd"),
+        "# Recurrent Networks\n\n## Parity\n\nbody\n",
+    )
+    .unwrap();
+    let index = crate::workspace::source_index_path(root);
+    retrieve_workspace_sources(
+        root,
+        &index,
+        Path::new(""),
+        &RetrievalRequest {
+            active_workspace_id: "source-fixture".into(),
+            lexical: SourceSearchRequest {
+                query: "lesson".into(),
+                path_prefix: None,
+                limit: 10,
+            },
+        },
+        CoordinatorBudget {
+            max_on_demand: 0,
+            max_duration: std::time::Duration::from_secs(5),
+            ..CoordinatorBudget::default()
+        },
+    )
+    .unwrap();
+    prepare_explicit_source(
+        root,
+        Path::new("lesson.md"),
+        FactsInterest::IdentityOnly,
+        &OperationCancellation::none(),
+    )
+    .unwrap();
+    let status = |path: &str| {
+        read_manifest_row(&index, Path::new(path))
+            .unwrap()
+            .unwrap()
+            .index_status
+    };
+    assert_eq!(status("lesson.md"), "indexed");
+    assert_eq!(status("slides/lec08.qmd"), "pending");
+    let resolved = crate::adapter::helpers::resolve_workspace(root)
+        .unwrap()
+        .unwrap();
+    let reference = SourcesRequest {
+        action: SourceAction::Sections,
+        schema_version: None,
+        path: Some("slides/lec08.qmd".into()),
+        content_sha256: None,
+        anchor_kind: None,
+        anchor_start: None,
+        anchor_end: None,
+    };
+    let writer = Connection::open(&index).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let waiting = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+    writer.execute_batch("ROLLBACK").unwrap();
+
+    assert_eq!(waiting["indexed"], false, "{waiting}");
+    assert_eq!(waiting["sections"], json!([]), "{waiting}");
+    assert_eq!(waiting["folder"]["indexed"], 1, "{waiting}");
+    assert_eq!(waiting["folder"]["readable"], 2, "{waiting}");
+    let note = waiting["note"].as_str().unwrap();
+    assert!(note.contains("not indexed yet"), "{waiting}");
+    assert!(note.contains("1 of 2 readable files"), "{waiting}");
+    assert!(!note.contains("by eye"), "{waiting}");
+
+    let asked = std::time::Instant::now();
+    let listed = loop {
+        let listed = sources_resolved(&resolved, SourceAction::Sections, &reference).unwrap();
+        if listed["indexed"] == true || asked.elapsed() > std::time::Duration::from_secs(30) {
+            break listed;
+        }
+    };
+    assert_eq!(listed["indexed"], true, "{listed}");
+    assert_eq!(
+        listed["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|section| section["heading"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["Recurrent Networks", "Recurrent Networks > Parity"],
+        "{listed}"
+    );
 }
 
 #[test]
@@ -816,13 +905,6 @@ fn pdf_status_and_outside_ranges_verify_bytes_after_manifest_snapshot() {
                     "schema_version = 1\nworkspace_id = \"source-freshness\"\n",
                 )
                 .unwrap();
-                crate::learner::LearnerStore::initialize(
-                    &root
-                        .join(crate::workspace::CONTROL_DIR)
-                        .join("state.sqlite"),
-                    "source-freshness",
-                )
-                .unwrap();
                 let request = RetrievalRequest {
                     active_workspace_id: "source-freshness".to_owned(),
                     lexical: SourceSearchRequest {
@@ -881,7 +963,7 @@ fn pdf_status_and_outside_ranges_verify_bytes_after_manifest_snapshot() {
                     assert!(report.hits.is_empty());
                 }
                 assert!(prepared, "PDF fixture preparation request cap exhausted");
-                let resolved = resolve_workspace(root).unwrap();
+                let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
                 let resolved = resolved.unwrap();
                 let reference = SourcesRequest {
                     action: SourceAction::Inspect,
@@ -962,13 +1044,6 @@ fn source_reader_pins_manifest_and_candidate_generation_in_one_snapshot() {
         "schema_version = 1\nworkspace_id = \"source-snapshot\"\n",
     )
     .unwrap();
-    crate::learner::LearnerStore::initialize(
-        &root
-            .join(crate::workspace::CONTROL_DIR)
-            .join("state.sqlite"),
-        workspace_id,
-    )
-    .unwrap();
     retrieve_workspace_sources(
         root,
         &index,
@@ -984,7 +1059,7 @@ fn source_reader_pins_manifest_and_candidate_generation_in_one_snapshot() {
         CoordinatorBudget::default(),
     )
     .unwrap();
-    let resolved = resolve_workspace(root).unwrap();
+    let resolved = crate::adapter::helpers::resolve_workspace(root).unwrap();
     let resolved = resolved.unwrap();
     let published = Arc::new(AtomicBool::new(false));
     let published_hook = published.clone();

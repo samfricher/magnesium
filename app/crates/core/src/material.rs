@@ -250,7 +250,9 @@ fn search_line(saved: &Saved, verdict: &Value) -> Option<String> {
     let searchable = verdict["searchable"].as_bool().unwrap_or(false);
     let line = match reason {
         None if searchable => return None,
-        Some("scanned") => format!("\"{name}\" is a scan with no text, so its text cannot be searched."),
+        Some("scanned") => {
+            format!("\"{name}\" is a scan with no text, so its text cannot be searched.")
+        }
         Some("scan_converted") => {
             format!("\"{name}\" is a scan with no text. The conversion worker will try to read it.")
         }
@@ -268,17 +270,23 @@ fn search_line(saved: &Saved, verdict: &Value) -> Option<String> {
             if ext.is_empty() {
                 format!("Search does not read \"{name}\". A PDF or a text file can be searched.")
             } else {
-                format!("Search does not read .{ext} files, so \"{name}\" cannot be searched. A PDF of it can be.")
+                format!(
+                    "Search does not read .{ext} files, so \"{name}\" cannot be searched. A PDF of it can be."
+                )
             }
         }
         Some("secret_content") => format!(
             "Search leaves out \"{name}\" because its text looks like it holds a password or key."
         ),
         Some("too_large") => format!("\"{name}\" is too large for search."),
-        Some("unreadable") => format!("The text of \"{name}\" could not be read, so it cannot be searched."),
+        Some("unreadable") => {
+            format!("The text of \"{name}\" could not be read, so it cannot be searched.")
+        }
         _ => format!(
             "\"{name}\": {}",
-            verdict["detail"].as_str().unwrap_or("search will not read it.")
+            verdict["detail"]
+                .as_str()
+                .unwrap_or("search will not read it.")
         ),
     };
     Some(line)
@@ -460,10 +468,11 @@ mod tests {
         fs::write(&slides, b"x").unwrap();
         let (saved, _) = copy_in(root.path(), &[key, slides]);
         assert_eq!(saved.iter().filter(|s| s.key).count(), 1);
-        assert!(root
-            .path()
-            .join("Study/materials/Midterm answer key.pdf")
-            .is_file());
+        assert!(
+            root.path()
+                .join("Study/materials/Midterm answer key.pdf")
+                .is_file()
+        );
 
         let verdicts = [json!({"searchable": true, "reason": null})];
         let added = report(&saved, Vec::new(), Some(&verdicts), false);

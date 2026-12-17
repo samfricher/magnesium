@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mg_core::agent::{AgentEvent, Answer, Decision};
+use mg_core::agent::{AgentEvent, Answer, Decision, Signals, Sureness};
 use mg_core::claude::ClaudeCode;
-use mg_core::{runtime, Manager, Store};
+use mg_core::{Manager, Store, runtime};
 
 struct Live {
     manager: Manager,
@@ -320,9 +320,9 @@ fn the_real_agent_holds_a_lesson_through_the_pipe() {
 }
 
 fn delivered(folder: &Path) -> Vec<String> {
-    let conn = rusqlite::Connection::open(folder.join(".magnesium/state.sqlite")).unwrap();
+    let conn = rusqlite::Connection::open(folder.join(".magnesium/record.sqlite")).unwrap();
     let mut statement = conn
-        .prepare("SELECT text FROM learning_events WHERE speaker='tutor' AND kind='delivery' ORDER BY event_no")
+        .prepare("SELECT text FROM messages WHERE speaker='tutor' AND kind='delivery' ORDER BY message_no")
         .unwrap();
     statement
         .query_map([], |r| r.get::<_, String>(0))
@@ -338,7 +338,6 @@ fn gives_away(line: &str) -> bool {
         "bash",
         "read(",
         "write(",
-        "learning_step",
         "search_sources",
         "latexmk",
         "tectonic",
@@ -474,22 +473,12 @@ fn a_window_lesson_streams_its_reply_names_its_work_and_builds_a_paper() {
 }
 
 fn saved_state(folder: &Path) -> (i64, i64) {
-    let conn = rusqlite::Connection::open(folder.join(".magnesium/state.sqlite")).unwrap();
-    let session: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(revision),0) FROM learning_sessions",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let memories: i64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(revision),0) FROM learner_memories",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    (session, memories)
+    let conn = rusqlite::Connection::open(folder.join(".magnesium/record.sqlite")).unwrap();
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    (count("turns"), count("messages"))
 }
 
 #[test]
@@ -502,20 +491,24 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
     let folder = scratch.join("Course");
     let home = scratch.join("window");
     std::fs::create_dir_all(&home).unwrap();
-    assert!(std::process::Command::new("cp")
-        .arg("-R")
-        .arg(&source)
-        .arg(&folder)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("cp")
+            .arg("-R")
+            .arg(&source)
+            .arg(&folder)
+            .status()
+            .unwrap()
+            .success()
+    );
     println!("study folder: {}", folder.display());
-    assert!(std::process::Command::new("magnesium")
-        .args(["init", "--upgrade-instructions"])
-        .current_dir(&folder)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        std::process::Command::new("magnesium")
+            .args(["init", "--upgrade-instructions"])
+            .current_dir(&folder)
+            .status()
+            .unwrap()
+            .success()
+    );
     let minutes = |n: u64| Duration::from_secs(60 * n);
     let live = Live::new(&folder, &home);
     live.manager
@@ -547,7 +540,11 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                 AgentEvent::Working { doing: Some(doing) }
                     if replied && doing.contains("saving") =>
                 {
-                    println!("\n== {} . notes being saved after the reply, at {} ms; closing the lesson ==", n + 2, started.elapsed().as_millis());
+                    println!(
+                        "\n== {} . notes being saved after the reply, at {} ms; closing the lesson ==",
+                        n + 2,
+                        started.elapsed().as_millis()
+                    );
                     println!("reply: {}", text.chars().take(300).collect::<String>());
                     let before = saved_state(&folder);
                     live.manager.stop(None).unwrap();
@@ -556,7 +553,9 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                         std::thread::sleep(Duration::from_millis(500));
                     }
                     let after = saved_state(&folder);
-                    println!("session and memory revisions before {before:?}, 45 s after the close {after:?}");
+                    println!(
+                        "session and memory revisions before {before:?}, 45 s after the close {after:?}"
+                    );
                     assert_ne!(
                         after, before,
                         "the save in flight was lost when the lesson closed"
@@ -565,7 +564,11 @@ fn a_window_lesson_starts_with_the_record_and_its_notes_save_survives_a_close() 
                     return;
                 }
                 AgentEvent::TurnEnded { ok, .. } => {
-                    println!("\n== {} . a turn that ended with no save after its reply (ok: {ok}), at {} ms ==", n + 2, started.elapsed().as_millis());
+                    println!(
+                        "\n== {} . a turn that ended with no save after its reply (ok: {ok}), at {} ms ==",
+                        n + 2,
+                        started.elapsed().as_millis()
+                    );
                     println!("reply: {}", text.chars().take(300).collect::<String>());
                     break;
                 }
@@ -587,7 +590,9 @@ impl Live {
                 AgentEvent::OpenTask {
                     task: open, posed, ..
                 } => task = Some((open, posed)),
-                AgentEvent::Marked { mark } => marks.push(format!("{} {}", mark.mark, mark.label)),
+                AgentEvent::Marked { mark, .. } => {
+                    marks.push(format!("{} {}", mark.mark, mark.label))
+                }
                 AgentEvent::Settled => return (task, marks),
                 _ => {}
             }
@@ -643,10 +648,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     };
 
     live.manager
-        .send_with(
-            "Before I try: why do we look for two numbers that multiply to the last term?",
-            Some(mg_core::agent::Intent::Talk),
-        )
+        .send("Before I try: why do we look for two numbers that multiply to the last term?")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 2. talk ==\n{}", report.text);
@@ -660,10 +662,7 @@ fn on_claude_code_the_open_task_comes_from_the_record_and_talk_is_not_marked() {
     );
 
     live.manager
-        .send_with(
-            "The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).",
-            Some(mg_core::agent::Intent::Answer),
-        )
+        .send("The numbers are 3 and 4, so x² + 7x + 12 = (x + 3)(x + 4).")
         .unwrap();
     let report = live.turn(minutes(10), None);
     println!("\n== 3. the answer ==\n{}", report.text);
@@ -783,9 +782,7 @@ fn a_window_lessons_skill_names_stay_in_words() {
         println!("== the lesson starts ==\n{}", report.text);
         let (task, _) = live.settled(Duration::from_secs(120));
         println!("open task: {task:?}");
-        live.manager
-            .send_with(answer, Some(mg_core::agent::Intent::Answer))
-            .unwrap();
+        live.manager.send(answer).unwrap();
         let report = live.turn(Duration::from_secs(600), None);
         println!("== the answer's reply ==\n{}", report.text);
         let (task, marks) = live.settled(Duration::from_secs(120));
@@ -836,19 +833,19 @@ fn a_window_lessons_first_call_starts_the_lesson() {
         .unwrap();
     let report = live.turn(Duration::from_secs(600), None);
     println!("\n== the reply ==\n{}", report.text);
-    let calls = learning_steps(&trace);
+    let calls = record_calls(&trace);
     for (input, result) in &calls {
         let shown: String = result.chars().take(200).collect();
-        println!("learning_step {input}\n  -> {shown}");
+        println!("turn {input}\n  -> {shown}");
     }
-    let (input, result) = calls.first().expect("the tutor called learning_step");
+    let (input, result) = calls.first().expect("the tutor called turn");
     assert!(
         !result.starts_with("{\"error\""),
         "the first call was refused: {input}\n{result}"
     );
 }
 
-fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
+fn record_calls(trace: &Path) -> Vec<(serde_json::Value, String)> {
     let text = std::fs::read_to_string(trace).unwrap_or_default();
     let mut calls: Vec<(String, serde_json::Value, String)> = Vec::new();
     for line in text.lines() {
@@ -867,7 +864,7 @@ fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
                 Some("tool_use")
                     if block["name"]
                         .as_str()
-                        .is_some_and(|n| n.ends_with("__learning_step"))
+                        .is_some_and(|n| n.ends_with("__turn"))
                         && !calls.iter().any(|(seen, ..)| *seen == id("id")) =>
                 {
                     calls.push((id("id"), block["input"].clone(), String::new()));
@@ -896,4 +893,126 @@ fn learning_steps(trace: &Path) -> Vec<(serde_json::Value, String)> {
         .into_iter()
         .map(|(_, input, result)| (input, result))
         .collect()
+}
+
+#[test]
+#[ignore = "starts Claude Code on your own subscription; run it yourself"]
+fn questions_work_and_a_dispute_are_judged_with_no_label() {
+    let scratch =
+        std::env::temp_dir().join(format!("magnesium-window-live-card-{}", std::process::id()));
+    let folder = scratch.join("Statistics");
+    let home = scratch.join("window");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    println!("study folder: {}", folder.display());
+    runtime::init(&folder).expect("magnesium sets the folder up");
+    let limit = Duration::from_secs(600);
+    let live = Live::new(&folder, &home);
+    live.manager
+        .set_pick(
+            &std::env::var("MAGNESIUM_LIVE_MODEL").unwrap_or_else(|_| "opus".into()),
+            Some("medium"),
+        )
+        .expect("the model is picked");
+    let marks = || {
+        runtime::marks(&folder)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|mark| mark.record)
+            .collect::<Vec<_>>()
+    };
+    let answers = || {
+        marks()
+            .iter()
+            .map(|mark| mark.id.split(':').next().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let told = |title: &str, words: &str, signals: Option<Signals>| {
+        println!("\n>> learner: {words}\n   beside it: {signals:?}");
+        live.manager.send_beside(words, signals).unwrap();
+        let report = live.turn(limit, None);
+        show(title, &report);
+        let (task, marked) = live.settled(Duration::from_secs(60));
+        println!(
+            "open task: {task:?}\nmarked: {marked:?}\nanswers on the record: {}",
+            answers().len()
+        );
+        assert!(report.ok, "{title}: the turn failed");
+        task
+    };
+
+    live.manager
+        .open_session(false)
+        .expect("Claude Code starts");
+    live.manager
+        .send_new_lesson("the standard error of a mean, from scratch: one short step, then one small task with numbers for me to work out")
+        .unwrap();
+    let opening = live.turn(limit, None);
+    show("1. the lesson opens with a task", &opening);
+    let (task, _) = live.settled(Duration::from_secs(60));
+    println!("open task: {task:?}");
+    let open = task
+        .and_then(|(task, _)| task)
+        .expect("the tutor set a task");
+
+    let task = told(
+        "2. a question on the line while the task is open",
+        "wait, why is it the square root of n and not n?",
+        Some(Signals::default()),
+    );
+    assert_eq!(answers().len(), 0, "a question was marked as an answer");
+    let still = task.and_then(|(task, _)| task);
+    println!(
+        "the same task still open: {}",
+        still.as_deref() == Some(open.as_str())
+    );
+    assert!(still.is_some(), "the question closed the task");
+
+    let _ = told(
+        "3. an answer from the card, the wrong way round",
+        "I divided the standard deviation by n itself, so whatever s over n comes to",
+        Some(Signals {
+            answer: true,
+            confidence: Some(Sureness::Sure),
+            ..Signals::default()
+        }),
+    );
+    assert_eq!(
+        answers().len(),
+        1,
+        "the answer from the card was not recorded once"
+    );
+
+    let mark = marks().pop().unwrap();
+    let _ = told(
+        "4. the mark looked at again",
+        &format!("I think this mark is wrong: {}.", mark.label),
+        Some(Signals {
+            dispute: Some(mark.id.clone()),
+            ..Signals::default()
+        }),
+    );
+    println!(
+        "the mark before: {}, after: {:?}",
+        mark.mark,
+        marks().iter().map(|m| &m.mark).collect::<Vec<_>>()
+    );
+    assert_eq!(answers().len(), 1, "the dispute recorded another answer");
+    live.manager.stop(None).unwrap();
+
+    live.manager
+        .open_session(false)
+        .expect("a second lesson starts");
+    let before = answers().len();
+    let _ = told(
+        "5. work handed in with no task open",
+        "I did this one on paper last night without my notes. A sample of 36 jars has s = 12 grams, find the standard error of the mean. I got 12 / sqrt(36) = 2 grams. Can you check it?",
+        Some(Signals::default()),
+    );
+    println!(
+        "answers recorded for the work handed in: {}",
+        answers().len() - before
+    );
+    live.manager.stop(None).unwrap();
+    println!("\nLook in: {}", folder.display());
 }

@@ -1,5 +1,55 @@
 import assert from "node:assert/strict";
-import { locate, taskPlain, texKey } from "../src/taskLine.ts";
+import { askInShort, askOf, locate, parkedAsk, taskPlain, texKey } from "../src/taskLine.ts";
+
+{
+  const problem = "## Problem 2: same shape, new numbers\n\n> Test $H_0: p = 1/2$ against $H_1: p = 3/4$.\n\nGive the region and the power.";
+  const reply = `**(a) is right.** The rest follows.\n\n## Why\n\nBecause the errors cancel.\n\n---\n\n${problem}`;
+  assert.equal(askOf(reply), problem, "the last section that is headed is the question");
+  assert.equal(askOf(`${reply}\n\n---\n\nSend a photo when you are done.`), `${problem}\n\n---\n\nSend a photo when you are done.`, "a closing remark under a rule does not become the question");
+  assert.equal(askOf("It holds.\n\n---\n\nEvaluate `f 3`."), "Evaluate `f 3`.", "with no heading, what stands under the rule");
+  assert.equal(askOf(`## Problem\n\nFirst.\n\n**Your task:** sit the paper.`), "**Your task:** sit the paper.", "a label after the heading");
+  const code = "Run this:\n\n```\n# not a heading\n---\n**Task.** nor this\n```\n\nWhat does it print?";
+  assert.equal(askOf(code), code, "nothing inside code begins a question");
+  assert.equal(askOf("**What broke:** the sign.\n\nTry the second line again."), "**What broke:** the sign.\n\nTry the second line again.", "a bold lead that is not a label");
+  assert.equal(askOf("Right.\n\n## Next"), "## Next");
+  assert.equal(askOf("It stays.\n\n- **The key:** 1.5.\n\n**Still open:** With 36 values, what is it now?"), "**Still open:** With 36 values, what is it now?");
+  assert.equal(askOf("Yes.\n\n**The other way round:** if $n$ is 36, what is it now?"), "**The other way round:** if $n$ is 36, what is it now?", "a lead of its own that asks");
+  const lettered = "Both parts, from the same sample.\n\n**(a)** What is the mean?\n\n**(b)** What is its error?";
+  assert.equal(askOf(lettered), lettered, "a lettered part is never taken for the whole question");
+  assert.equal(askInShort(reply), "Problem 2: same shape, new numbers", "a long question is named by its heading");
+  assert.equal(askInShort("Good.\n\n## Finish it\n\nGive the variance of the mean."), "Give the variance of the mean.", "a short one by its own words");
+  assert.equal(parkedAsk("Good.\n\n## Finish it\n\nGive the variance of the mean."), "Give the variance of the mean.");
+  assert.equal(askInShort("## Next"), "Next");
+  console.log("ask: ok");
+}
+
+{
+  const earlier = Array.from({ length: 10 }, (_, n) => `Earlier paragraph ${n + 1} says something about the topic.`).join("\n\n");
+  assert.equal(parkedAsk(`${earlier}\n\n**Task.** What is 7 + 7?`), "**Task.** What is 7 + 7?", "a labelled task parks only its own words");
+  assert.equal(parkedAsk("**Quick check 2:** What is $b$ in $x^2 - 5x$?"), "**Quick check 2:** What is $b$ in $x^2 - 5x$?");
+  assert.equal(parkedAsk("Right. **Your turn:** factorise $x^2+7x+12$."), "Right. **Your turn:** factorise $x^2+7x+12$.", "a label inside a sentence is not where the ask starts");
+  assert.equal(parkedAsk("**Task.** First one.\n\nMore teaching.\n\n**Check:** Now expand $(x+1)^2$."), "**Check:** Now expand $(x+1)^2$.", "the last label wins");
+  assert.equal(parkedAsk("Now expand $(x + 4)(x + 5)$ and simplify."), "Now expand $(x + 4)(x + 5)$ and simplify.", "a short reply is its own ask");
+  assert.equal(parkedAsk("Factorise\n$x^2 + 7x + 12$\nand check it."), "Factorise\n$x^2 + 7x + 12$\nand check it.", "one paragraph over several lines");
+
+  const plan = [
+    "Your exam is **Monday, 2–4 pm**. It is cumulative.",
+    "## Order for the content",
+    "| # | Block | Min |\n|---|---|---|\n| 1 | Interpreters | 50 |\n| 2 | Folds | 35 |",
+    "## Block 1, first task",
+    "An expression is a tree:",
+    "```haskell\ndata Expr = ENum Int | EVar String | ELet String Expr Expr\n```",
+    "- **(a)** Write `eval :: Env -> Expr -> Int`, one equation per constructor.\n- **(b)** What does `eval []` return for `let x = 0 in ((let x = 100 in x + 1) + x)`?",
+    "If you can't start, say so and I'll teach it.",
+  ].join("\n\n");
+  assert.equal(parkedAsk(plan), null, "a whole reply of headings, a table, code and a list is never parked");
+  assert.equal(parkedAsk(`${earlier}\n\nWhat is 7 + 7?`), null, "an unlabelled reply of many paragraphs is not parked");
+  assert.equal(parkedAsk("**Task.** Evaluate this:\n```\nlet x = 1 in x\n```"), null, "a task with a code block does not fit on the line");
+  assert.equal(parkedAsk("**Task.** Prove it:\n$$\na^2 + b^2 = c^2\n$$"), null, "nor one with displayed maths");
+  assert.equal(parkedAsk(`**Task.** ${"Explain why this holds. ".repeat(20)}`), null, "nor a task too long to be a reminder");
+  assert.equal(parkedAsk("   "), null);
+  console.log("parked ask: ok");
+}
 
 const t = (text) => ({ text, atomic: false });
 const f = (tex) => ({ text: tex, atomic: true });

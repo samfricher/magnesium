@@ -14,12 +14,14 @@ mod evaluation;
 mod manifest;
 mod readable;
 mod search;
+mod text;
+mod watch;
 pub(crate) use boundary::{RetrievalRequest, retrieve_workspace_sources};
 pub(crate) use coordinator::CoordinatorBudget;
 pub(crate) use coordinator::OperationCancellation;
 pub(crate) use manifest::ManifestError;
 pub(crate) use manifest::convert::worker_status as conversion_worker_status;
-pub(crate) use manifest::extract::sensitive_content;
+pub(crate) use manifest::extract::{real_key_in_note, sensitive_content, text_sensitivity};
 pub(crate) use manifest::run_pdf_extractor;
 pub(crate) use manifest::schema::{
     INDEX_DIAGNOSTIC_BUDGET, INDEX_INITIALIZATION_BUDGET, initialize_index,
@@ -27,13 +29,76 @@ pub(crate) use manifest::schema::{
 };
 pub(crate) use manifest::source::{OpenSource, open_workspace_source};
 pub(crate) use readable::run as run_searchable;
-pub(crate) use search::{MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest};
+pub(crate) use text::decode_text;
+
+pub(crate) const BACKGROUND_INDEX_OFF: &str = "MAGNESIUM_NO_BACKGROUND_INDEX";
+const BACKGROUND_INDEX_LIMIT: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+pub(crate) fn run_index() -> std::process::ExitCode {
+    let started = std::time::Instant::now();
+    let result = std::env::current_dir()
+        .map_err(|error| error.to_string())
+        .and_then(|cwd| {
+            crate::workspace::Workspace::discover(&cwd)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| "this folder has no Magnesium workspace".to_owned())
+        })
+        .and_then(|workspace| {
+            catch_up::index_folder(workspace.root(), BACKGROUND_INDEX_LIMIT)
+                .map_err(|error| error.to_string())
+        });
+    match result {
+        Ok(outcome) => {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "outcome": outcome.as_str(),
+                    "seconds": started.elapsed().as_secs_f64(),
+                })
+            );
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("magnesium: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn background_indexing_on() -> bool {
+    std::env::var_os(BACKGROUND_INDEX_OFF).is_none_or(|value| value != "1")
+}
+
+pub(crate) fn start_background_index(root: &Path) -> &'static str {
+    if !background_indexing_on() {
+        return "off";
+    }
+    let Ok(executable) = std::env::current_exe() else {
+        return "not_started";
+    };
+    let mut command = std::process::Command::new(executable);
+    command
+        .args(["_internal", "index"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    match command.spawn() {
+        Ok(_) => "started",
+        Err(_) => "not_started",
+    }
+}
+pub(crate) use manifest::ranking::plain_letters;
+pub(crate) use search::{MAX_RESULTS as MAX_SEARCH_RESULTS, SourceSearchRequest, query_words};
 
 #[cfg(test)]
 pub(crate) use manifest::status::SpanFact;
 pub(crate) use manifest::status::{
-    CandidateFacts, FactsInterest, Interval, ManifestRow, PreparationDisposition,
-    SOURCES_EXCERPT_CHAR_CAP,
+    CandidateFacts, FactsInterest, FolderFiles, IndexedFile, Interval, ManifestRow,
+    PreparationDisposition, SOURCES_EXCERPT_CHAR_CAP, SectionFact, folder_files, indexed_files,
+    read_sections, sections_at,
 };
 #[cfg(test)]
 pub(crate) mod manifest_test_facts {
@@ -48,33 +113,52 @@ pub(crate) fn prepare_explicit_source(
     interest: FactsInterest,
     cancellation: &OperationCancellation,
 ) -> Result<manifest::status::SelectedSourceSnapshot, ManifestError> {
+    prepare_explicit_source_within(
+        root,
+        relative,
+        interest,
+        CoordinatorBudget::default(),
+        cancellation,
+    )
+}
+
+pub(crate) fn prepare_explicit_source_within(
+    root: &Path,
+    relative: &Path,
+    interest: FactsInterest,
+    budget: CoordinatorBudget,
+    cancellation: &OperationCancellation,
+) -> Result<manifest::status::SelectedSourceSnapshot, ManifestError> {
     cancellation.check()?;
     #[cfg(test)]
     crate::request::test_checkpoint("explicit_source_before_prepare");
     cancellation.check()?;
     let index = crate::workspace::source_index_path(root);
-    let (preparation, published) =
-        match coordinator::prepare_explicit_source_query(root, &index, relative, cancellation) {
-            Ok(prepared) => (
-                match prepared.reconciliation {
-                    coordinator::ReconciliationOutcome::Reconciled => {
-                        PreparationDisposition::Complete
-                    }
-                    coordinator::ReconciliationOutcome::DeferredBudget => {
-                        PreparationDisposition::DeferredBudget
-                    }
-                    coordinator::ReconciliationOutcome::DeferredConcurrentUpdate => {
-                        PreparationDisposition::DeferredConcurrentUpdate
-                    }
-                },
-                None,
-            ),
-            Err(ManifestError::PdfContentPublished(failure)) => {
-                (PreparationDisposition::PdfContentFailure, Some(failure))
-            }
-            Err(ManifestError::SourceFailurePublished(error)) => return Err(*error),
-            Err(error) => return Err(error),
-        };
+    let (preparation, published) = match coordinator::prepare_explicit_source_query(
+        root,
+        &index,
+        relative,
+        budget,
+        cancellation,
+    ) {
+        Ok(prepared) => (
+            match prepared.reconciliation {
+                coordinator::ReconciliationOutcome::Reconciled => PreparationDisposition::Complete,
+                coordinator::ReconciliationOutcome::DeferredBudget => {
+                    PreparationDisposition::DeferredBudget
+                }
+                coordinator::ReconciliationOutcome::DeferredConcurrentUpdate => {
+                    PreparationDisposition::DeferredConcurrentUpdate
+                }
+            },
+            None,
+        ),
+        Err(ManifestError::PdfContentPublished(failure)) => {
+            (PreparationDisposition::PdfContentFailure, Some(failure))
+        }
+        Err(ManifestError::SourceFailurePublished(error)) => return Err(*error),
+        Err(error) => return Err(error),
+    };
     cancellation.check()?;
     manifest::status::read_selected_facts(
         &index,
@@ -96,6 +180,7 @@ pub(crate) const EXPORT_BOUNDARY_MARKER: &str = ".magnesium-export";
 const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".git",
     crate::workspace::CONTROL_DIR,
+    ".learn",
     "node_modules",
     "vendor",
     "target",
@@ -113,17 +198,45 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
     ".nuxt",
     ".gradle",
     "coverage",
+    "dist-newstyle",
+    ".stack-work",
+    ".cabal-sandbox",
+    "_build",
+    "_opam",
+    "elm-stuff",
+    ".lake",
+    ".build",
+    "DerivedData",
+    "CMakeFiles",
+    ".dart_tool",
+    ".terraform",
+    ".eggs",
+    ".ruff_cache",
+    ".ipynb_checkpoints",
+    ".Rproj.user",
+    ".hg",
+    ".svn",
+    "__MACOSX",
+];
+
+const GENERATED_FILES: &[&str] = &[
+    ".DS_Store",
+    "Thumbs.db",
+    "ehthumbs.db",
+    "desktop.ini",
+    "Icon\r",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "go.sum",
 ];
 
 const SUPPORTED_EXTENSIONS: &[&str] = &[
     "adoc", "bash", "c", "cc", "cpp", "css", "csv", "fish", "go", "h", "hpp", "htm", "html",
-    "java", "js", "json", "jsx", "kt", "kts", "less", "md", "mdx", "mjs", "mts", "php", "ps1",
-    "py", "rb", "rs", "rst", "scss", "sh", "sql", "swift", "toml", "ts", "tsx", "txt", "lock",
-    "xml", "yaml", "yml", "zsh", "cjs", "cts",
+    "ipynb", "java", "js", "json", "jsx", "kt", "kts", "less", "md", "mdx", "mjs", "mts", "php",
+    "ps1", "py", "qmd", "rb", "rmd", "rs", "rst", "scss", "sh", "sql", "swift", "tex", "toml",
+    "ts", "tsx", "txt", "xml", "yaml", "yml", "zsh", "cjs", "cts",
 ];
-
-const SUPPORTED_EXTENSIONLESS_NAMES: &[&str] =
-    &["Dockerfile", "Gemfile", "LICENSE", "Makefile", "README"];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum SourceKind {
@@ -443,7 +556,7 @@ fn walk_directory(
         } else if file_type.is_dir() {
             walk_child_directory(root, &relative, &path, rules, entries);
         } else if file_type.is_file() {
-            classify_file(&relative, metadata.len(), rules, entries);
+            classify_file(root, &relative, metadata.len(), rules, entries);
         } else {
             entries.push(excluded(
                 relative,
@@ -527,6 +640,7 @@ fn walk_child_directory(
 }
 
 fn classify_file(
+    root: &Path,
     relative: &Path,
     size: u64,
     rules: &[IgnoreRule],
@@ -548,37 +662,13 @@ fn classify_file(
         ));
         return;
     }
-    let kind = match source_kind(relative) {
-        Some(kind) => kind,
-        None => {
-            let reason = if size > MAX_SOURCE_BYTES as u64 {
-                ExclusionReason::TooLarge {
-                    size,
-                    maximum: MAX_SOURCE_BYTES as u64,
-                }
-            } else {
-                ExclusionReason::Unsupported
-            };
-            entries.push(excluded(relative.to_path_buf(), Some(size), reason));
-            return;
-        }
-    };
-    let maximum = match kind {
-        SourceKind::Text => MAX_SOURCE_BYTES as u64,
-        SourceKind::Pdf => MAX_PDF_SOURCE_BYTES as u64,
-    };
-    if size > maximum {
-        entries.push(excluded(
-            relative.to_path_buf(),
-            Some(size),
-            ExclusionReason::TooLarge { size, maximum },
-        ));
-        return;
-    }
-    entries.push(DiscoveryEntry {
-        relative_path: relative.to_path_buf(),
-        size: Some(size),
-        disposition: DiscoveryDisposition::Source(kind),
+    entries.push(match kind_to_read(&root.join(relative), size) {
+        Ok(kind) => DiscoveryEntry {
+            relative_path: relative.to_path_buf(),
+            size: Some(size),
+            disposition: DiscoveryDisposition::Source(kind),
+        },
+        Err(reason) => excluded(relative.to_path_buf(), Some(size), reason),
     });
 }
 
@@ -636,34 +726,40 @@ fn is_excluded_directory(name: &OsStr) -> bool {
 
 fn classify_sensitivity(path: &Path) -> Option<SensitivityClass> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    if name == ".env" || name.starts_with(".env.") {
+    let extension = extension_of(path);
+    if name == ".env"
+        || name.starts_with(".env.")
+        || name == ".envrc"
+        || extension.as_deref() == Some("env")
+    {
         return Some(SensitivityClass::Environment);
     }
     if matches!(
         name.as_str(),
-        ".netrc" | ".npmrc" | ".pypirc" | ".htpasswd" | "kubeconfig" | "service-account.json"
+        ".netrc"
+            | ".npmrc"
+            | ".pypirc"
+            | ".htpasswd"
+            | ".pgpass"
+            | ".boto"
+            | ".dockercfg"
+            | "kubeconfig"
+            | "service-account.json"
     ) {
         return Some(SensitivityClass::Credential);
     }
-    let extension = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .map(str::to_ascii_lowercase);
-    if extension
-        .as_deref()
-        .is_some_and(|extension| matches!(extension, "key" | "pem" | "p12" | "pfx"))
-        || matches!(
-            name.as_str(),
-            "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+    if extension.as_deref().is_some_and(|extension| {
+        matches!(
+            extension,
+            "key" | "pem" | "p12" | "pfx" | "ppk" | "asc" | "gpg" | "pgp"
         )
-    {
+    }) || matches!(
+        name.as_str(),
+        "id_rsa" | "id_dsa" | "id_ecdsa" | "id_ed25519"
+    ) {
         return Some(SensitivityClass::PrivateKey);
     }
-    if credential_word_in_name(path).is_some() {
-        Some(SensitivityClass::Credential)
-    } else {
-        None
-    }
+    credential_word_in_name(path).map(|_| SensitivityClass::Credential)
 }
 
 const CREDENTIAL_NAME_WORDS: &[&str] = &[
@@ -677,35 +773,83 @@ const CREDENTIAL_NAME_WORDS: &[&str] = &[
     "tokens",
 ];
 
-const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "odp", "xls", "xlsx", "ods",
-    "numbers", "epub", "mobi", "djvu", "png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff",
-    "bmp",
+const NOTE_EXTENSIONS: &[&str] = &[
+    "md", "mdx", "markdown", "tex", "txt", "rst", "adoc", "qmd", "rmd", "htm", "html",
 ];
 
-pub(crate) fn credential_word_in_name(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    let stem = path
-        .file_stem()
-        .and_then(OsStr::to_str)
-        .unwrap_or(&name)
-        .to_ascii_lowercase();
-    let document = path
-        .extension()
-        .and_then(OsStr::to_str)
-        .is_some_and(|extension| {
-            DOCUMENT_EXTENSIONS
-                .iter()
-                .any(|document| extension.eq_ignore_ascii_case(document))
-        });
-    let applies = |word: &str| !document || matches!(word, "key" | "keys");
+const DOCUMENT_EXTENSIONS: &[&str] = &[
+    "pdf", "doc", "docx", "odt", "rtf", "pages", "ppt", "pptx", "odp", "xls", "xlsx", "ods",
+    "numbers", "epub", "mobi", "djvu", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif",
+    "tiff", "bmp", "svg", "eps",
+];
+
+const SHORTEST_KEY: usize = 24;
+
+fn extension_of(path: &Path) -> Option<String> {
+    Some(path.extension()?.to_str()?.to_ascii_lowercase())
+}
+
+fn extension_is_one_of(path: &Path, extensions: &[&str]) -> bool {
+    extension_of(path).is_some_and(|extension| extensions.contains(&extension.as_str()))
+}
+
+fn word_in_name(path: &Path, applies: impl Fn(&str) -> bool) -> Option<&'static str> {
+    let stem = path.file_stem()?.to_str()?.to_ascii_lowercase();
     stem.split(|character: char| !character.is_ascii_alphanumeric())
-        .find_map(|token| {
+        .find_map(|part| {
             CREDENTIAL_NAME_WORDS
                 .iter()
-                .find(|word| **word == token && applies(word))
+                .copied()
+                .find(|word| *word == part && applies(word))
         })
-        .copied()
+}
+
+fn is_key(word: &str) -> bool {
+    matches!(word, "key" | "keys")
+}
+
+fn is_a_note(path: &Path) -> bool {
+    extension_is_one_of(path, NOTE_EXTENSIONS)
+}
+
+pub(crate) fn credential_word_in_name(path: &Path) -> Option<&'static str> {
+    if extension_is_one_of(path, DOCUMENT_EXTENSIONS) {
+        return None;
+    }
+    let note = is_a_note(path);
+    word_in_name(path, |word| !(note && is_key(word)))
+}
+
+pub(crate) fn key_word_in_note_name(path: &Path) -> Option<&'static str> {
+    is_a_note(path)
+        .then(|| word_in_name(path, is_key))
+        .flatten()
+}
+
+pub(crate) fn has_a_line_like_a_key(text: &str) -> bool {
+    text.lines()
+        .map(|line| line.trim().trim_matches(['`', '"', '\'']))
+        .any(|line| {
+            let signed = line.starts_with("eyJ") && line.split('.').count() == 3;
+            line.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric()
+                    || matches!(byte, b'-' | b'_' | b'+' | b'/' | b'=')
+                    || (signed && byte == b'.')
+            }) && line.bytes().filter(u8::is_ascii_alphanumeric).count() >= SHORTEST_KEY
+        })
+}
+
+fn is_left_by_a_program(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    ["._", "~$", ".~lock."]
+        .iter()
+        .any(|start| name.starts_with(start))
+        || extension_is_one_of(path, &["lock"])
+        || GENERATED_FILES
+            .iter()
+            .any(|generated| name.eq_ignore_ascii_case(generated))
 }
 
 fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
@@ -716,27 +860,33 @@ fn classify_sensitive_directory(name: &OsStr) -> Option<SensitivityClass> {
     }
 }
 
-pub(crate) fn source_kind(path: &Path) -> Option<SourceKind> {
-    let extension = match path.extension().and_then(OsStr::to_str) {
-        Some(extension) => extension,
-        None => {
-            let name = path.file_name()?.to_str()?;
-            return SUPPORTED_EXTENSIONLESS_NAMES
-                .iter()
-                .any(|supported| name.eq_ignore_ascii_case(supported))
-                .then_some(SourceKind::Text);
-        }
-    };
-    if extension.eq_ignore_ascii_case("pdf") {
-        return Some(SourceKind::Pdf);
+pub(crate) fn kind_to_read(path: &Path, size: u64) -> Result<SourceKind, ExclusionReason> {
+    if is_left_by_a_program(path) {
+        return Err(ExclusionReason::BuiltIn);
     }
-    if SUPPORTED_EXTENSIONS
-        .iter()
-        .any(|supported| extension.eq_ignore_ascii_case(supported))
-    {
-        return Some(SourceKind::Text);
+    let pdf = extension_is_one_of(path, &["pdf"]);
+    let maximum = if pdf {
+        MAX_PDF_SOURCE_BYTES
+    } else {
+        MAX_SOURCE_BYTES
+    } as u64;
+    if size > maximum {
+        return Err(ExclusionReason::TooLarge { size, maximum });
     }
-    None
+    if pdf {
+        return Ok(SourceKind::Pdf);
+    }
+    if extension_is_one_of(path, SUPPORTED_EXTENSIONS) {
+        return Ok(SourceKind::Text);
+    }
+    if extension_is_one_of(path, DOCUMENT_EXTENSIONS) {
+        return Err(ExclusionReason::Unsupported);
+    }
+    match text::starts_as_text(path) {
+        Ok(true) => Ok(SourceKind::Text),
+        Ok(false) => Err(ExclusionReason::Unsupported),
+        Err(error) => Err(ExclusionReason::Unreadable(error.kind())),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -949,8 +1099,7 @@ mod learner_workspace_boundary_tests {
     use super::*;
     #[test]
     fn nested_initialized_workspace_is_not_parent_source_material() {
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("source-scope").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("source-scope").unwrap());
         fs::create_dir_all(root.join("course").join(crate::workspace::CONTROL_DIR)).unwrap();
         fs::write(root.join("course/private.md"), "another learner workspace").unwrap();
         fs::write(root.join("shared.md"), "parent material").unwrap();

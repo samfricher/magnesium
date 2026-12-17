@@ -27,25 +27,32 @@ def earlier(ms):
 
 moved = 0
 for course in sorted(os.listdir(root)):
-    for store in ("state.sqlite", "sittings.sqlite"):
+    for store in ("record.sqlite", "sittings.sqlite"):
         path = os.path.join(root, course, ".magnesium", store)
         if not os.path.isfile(path):
             continue
         conn = sqlite3.connect(path)
+        conn.create_function("earlier", 1, earlier)
+        triggers = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+        for name, _ in triggers:
+            conn.execute(f'DROP TRIGGER "{name}"')
         tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
         for table in tables:
-            for _, column, kind, *_ in conn.execute(f'PRAGMA table_info("{table}")'):
+            for _, column, kind, *_ in conn.execute(f'PRAGMA table_info("{table}")').fetchall():
                 name = column.lower()
-                if name.endswith("_ms") or name.endswith("_at_ms"):
-                    rows = conn.execute(f'SELECT rowid, "{column}" FROM "{table}" WHERE typeof("{column}")=\'integer\' AND "{column}" > 100000000000').fetchall()
-                    for rowid, ms in rows:
-                        conn.execute(f'UPDATE "{table}" SET "{column}"=? WHERE rowid=?', (earlier(ms), rowid))
-                        moved += 1
+                if name.endswith("_ms"):
+                    moved += conn.execute(
+                        f'UPDATE "{table}" SET "{column}"=earlier("{column}") WHERE typeof("{column}")=\'integer\' AND "{column}" > 100000000000'
+                    ).rowcount
                 elif name.endswith("_day") or name.endswith("_on") or name in ("day", "date"):
                     moved += conn.execute(
                         f'UPDATE "{table}" SET "{column}"=date("{column}", ?) WHERE typeof("{column}")=\'text\' AND "{column}" GLOB \'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*\'',
                         (f"-{days} days",),
                     ).rowcount
+        if "item_state_proj" in tables:
+            conn.execute("DELETE FROM meta WHERE key = 'projection_mark'")
+        for _, sql in triggers:
+            conn.execute(sql)
         conn.commit()
         conn.close()
 
@@ -176,6 +183,11 @@ pdf("Practice midterm #2.pdf", [
     ["3. A test gives p = 0.03 at alpha = 0.05.", "What do you conclude, and what error could you be making?"],
 ])
 pdf("Midterm 2023 key.pdf", [["Midterm 2, 2023: answer key", "1(a) 2 g. 1(b) Yes: 1000 is within 2 standard errors."]])
+pdf(os.path.join("..", "..", "materials", "week6-slides.pdf"), [
+    ["Week 6: intervals for a mean", "Lecture slides"],
+    ["The standard error", "SE = s / sqrt(n): the spread of x-bar from sample to sample."],
+    ["What makes an interval wider", "A larger t* (more confidence) or a larger SE (more spread, a smaller n).", "Width = 2 t* SE."],
+])
 PY
 
 cat > "$COURSE/Study/midterm-2/plan.md" <<EOF

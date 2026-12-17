@@ -470,27 +470,11 @@ fn unknown_missing_exact_path_does_not_create_a_manifest_row() {
 }
 
 #[test]
-fn recording_off_exact_source_reads_preserve_canonical_learner_state() {
+fn exact_source_reads_in_a_lesson_preserve_canonical_learner_state() {
     let _one_source_test = crate::support::sources::source_test_guard();
     let environment = TestEnvironment::from_fixture("basic").unwrap();
     initialize_product(&environment);
-    crate::support::v2::start(&environment, "claude", "exact-source-recording-off");
-    let controlled = crate::support::v2::tool(
-        &environment,
-        "claude",
-        "exact-source-recording-off",
-        "learning_step",
-        json!({"schema":"learner-model/v2", "action":"control", "request_id":"privacy", "control":"recording_off", "reported_event":{"external_event_key":"privacy-control", "speaker":"learner", "kind":"message", "text":"Turn recording off."}}),
-    );
-    assert!(controlled.get("error").is_none(), "{controlled}");
-    let recording: i64 = Connection::open_with_flags(store_path(&environment), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap().query_row(
-        "SELECT recording_enabled FROM host_bindings WHERE host_kind = 'claude' AND host_thread_id = 'magnesium-h1:claude:exact-source-recording-off'",
-        [], |row| row.get(0),
-    ).unwrap();
-    assert_eq!(
-        recording, 0,
-        "recording_off must be in effect before source reads"
-    );
+    crate::support::v2::start(&environment, "claude", "exact-source-lesson");
     let kind = SourceKind::Text;
     let path = "learner's (étude).txt";
     fs::write(environment.workspace.join(path), kind.bytes()).unwrap();
@@ -515,27 +499,6 @@ fn scan_cursor(environment: &TestEnvironment) -> Option<(i64, String)> {
         "SELECT scan_generation, cursor_json FROM source_reconciliation_state WHERE singleton = 1",
         [], |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional().unwrap()
-}
-
-fn wait_for_background_indexing(environment: &TestEnvironment) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        let pending: i64 = source_index(environment)
-            .query_row(
-                "SELECT count(*) FROM source_manifest WHERE present = 1 AND index_status = 'pending'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        if pending == 0 {
-            return;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{pending} sources still wait for background indexing"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
 }
 
 fn unrelated_manifest(environment: &TestEnvironment) -> Vec<Value> {
@@ -581,6 +544,19 @@ fn exact_preparation_preserves_unrestricted_cursor_and_unrelated_deletion() {
         )
         .unwrap();
     }
+    let background = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(
+            environment
+                .workspace
+                .join(crate::support::CONTROL_DIR)
+                .join("index/indexer.lock"),
+        )
+        .unwrap();
+    background.lock().unwrap();
     let discovery = client.call_value(
         20,
         "search_sources",
@@ -588,7 +564,6 @@ fn exact_preparation_preserves_unrestricted_cursor_and_unrelated_deletion() {
     );
     assert!(discovery["hits"].is_array(), "{discovery}");
     let cursor = scan_cursor(&environment).expect("unrestricted scan must remain active");
-    wait_for_background_indexing(&environment);
     let manifest_before = unrelated_manifest(&environment);
     assert!(
         manifest_before
@@ -609,6 +584,7 @@ fn exact_preparation_preserves_unrestricted_cursor_and_unrelated_deletion() {
         manifest_before,
         "selected preparation changed unrelated manifest state"
     );
+    background.unlock().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let mut attempt = 0;
     loop {

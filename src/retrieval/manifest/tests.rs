@@ -115,6 +115,162 @@ fn wal_peer_process_helper() {
     });
 }
 
+fn manifest_columns(connection: &Connection) -> Vec<(String, String, i64, Option<String>)> {
+    connection
+        .prepare(
+            "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('source_manifest')",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn an_index_from_before_reader_versions_gains_them_in_place_and_keeps_its_rows() {
+    let fresh = Fixture::new("reader-version-fresh");
+    let expected = manifest_columns(
+        &initialize_index(
+            &fresh.index(),
+            INDEX_INITIALIZATION_BUDGET,
+            &crate::retrieval::coordinator::OperationCancellation::none(),
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        expected[expected.len() - 2..]
+            .iter()
+            .map(|column| (column.0.as_str(), column.1.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("reader_version", "INTEGER"),
+            ("reader_content_sha256", "TEXT")
+        ]
+    );
+    let earlier = INDEX_SCHEMA.replace(
+        ",\n    reader_version INTEGER CHECK (reader_version IS NULL OR reader_version >= 1),\n    reader_content_sha256 TEXT\n",
+        "\n",
+    );
+    assert_ne!(earlier, INDEX_SCHEMA);
+    type Upgrade = fn(&Path) -> Result<Connection, ManifestError>;
+    let upgrades: [(&str, Upgrade); 2] = [
+        ("write", |index| open_index_for_write(index)),
+        ("initialize", |index| {
+            initialize_index(
+                index,
+                INDEX_INITIALIZATION_BUDGET,
+                &crate::retrieval::coordinator::OperationCancellation::none(),
+            )
+        }),
+    ];
+    for (name, upgrade) in upgrades {
+        let fixture = Fixture::new(&format!("reader-version-{name}"));
+        fixture.write("notes.md", b"# Notes\n\nestimator text\n");
+        let index = fixture.index();
+        let owner = Connection::open(&index).unwrap();
+        owner.execute_batch(&earlier).unwrap();
+        owner
+            .pragma_update(None, "application_id", INDEX_APPLICATION_ID)
+            .unwrap();
+        owner
+            .pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)
+            .unwrap();
+        owner.pragma_update(None, "journal_mode", "WAL").unwrap();
+        owner
+            .execute_batch(
+                "UPDATE source_index_metadata SET generation = 7;
+                 INSERT INTO source_manifest(
+                     manifest_id, path_key, display_path, source_kind, file_size,
+                     modified_unix_ns, content_sha256, index_status, present, observed_generation
+                 ) VALUES (41, x'6e6f7465732e6d64', 'notes.md', 'text', 1, 1,
+                           hex(zeroblob(32)), 'indexed', 1, 7);
+                 INSERT INTO source_candidates(
+                     candidate_id, manifest_id, content_sha256, anchor_kind, anchor_start,
+                     anchor_end, body, status
+                 ) VALUES (hex(randomblob(32)), 41, hex(zeroblob(32)), 'line', 1, 3,
+                           'earlier body', 'current');",
+            )
+            .unwrap();
+        drop(owner);
+        let row = |connection: &Connection| -> (i64, String, String, i64) {
+            connection
+                .query_row(
+                    "SELECT manifest.manifest_id, manifest.index_status, candidate.body,
+                            manifest.source_revision
+                     FROM source_manifest AS manifest
+                     JOIN source_candidates AS candidate USING (manifest_id)",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        let reader = open_index(&index).unwrap();
+        assert_eq!(
+            manifest_columns(&reader).len(),
+            expected.len() - 2,
+            "{name}"
+        );
+        assert_eq!(manifest_coverage(&index).unwrap().pending, 0, "{name}");
+        let before = row(&reader);
+        drop(reader);
+
+        let upgraded = upgrade(&index).unwrap();
+        assert_eq!(manifest_columns(&upgraded), expected, "{name}");
+        assert_eq!(row(&upgraded), before, "{name}");
+        assert_eq!(
+            upgraded
+                .query_row(
+                    "SELECT reader_version, reader_content_sha256,
+                            (SELECT generation FROM source_index_metadata)
+                     FROM source_manifest",
+                    [],
+                    |row| Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, i64>(2)?
+                    )),
+                )
+                .unwrap(),
+            (None, None, 7),
+            "{name}"
+        );
+        assert!(
+            upgraded
+                .execute("UPDATE source_manifest SET reader_version = 0", [])
+                .is_err(),
+            "{name}"
+        );
+        drop(upgraded);
+
+        let (again, statements) = sql_trace::record(|| upgrade(&index));
+        drop(again.unwrap());
+        assert!(
+            !statements
+                .iter()
+                .any(|sql| sql.to_ascii_lowercase().contains("alter table")),
+            "{name}: {statements:#?}"
+        );
+
+        let report = reconcile_manifest(&fixture.root, &index).unwrap();
+        assert_eq!((report.created, report.changed), (0, 1), "{name}");
+        extract_source(&fixture.root, &index, Path::new("notes.md")).unwrap();
+        let stamped: (i64, bool, String) = Connection::open(&index)
+            .unwrap()
+            .query_row(
+                "SELECT reader_version, reader_content_sha256 IS content_sha256, index_status
+                 FROM source_manifest WHERE manifest_id = 41",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(stamped, (2, true, "indexed".to_owned()), "{name}");
+    }
+}
+
 #[test]
 fn fresh_source_index_creates_final_schema_directly() {
     let fixture = Fixture::new("direct-final-schema");
@@ -253,12 +409,18 @@ fn empty_main_file_never_adopts_an_unowned_rollback_journal() {
     let journal = index.with_file_name("source-search.sqlite-journal");
     fs::write(&journal, b"foreign orphaned rollback journal").unwrap();
     let before = fs::read(&journal).unwrap();
+    let started = std::time::Instant::now();
     let error = initialize_index(
         &index,
         Duration::from_millis(20),
         &crate::retrieval::OperationCancellation::none(),
     )
     .unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "a file that is not ours is given up on within the caller's wait, not the upgrade's: {:?}",
+        started.elapsed()
+    );
     assert!(
         error
             .to_string()
@@ -441,7 +603,13 @@ fn semantic_chunks_persist_heading_structure_with_exact_provenance() {
     assert_eq!((python[0].anchor_start, python[0].anchor_end), (1, 4));
     assert_eq!(python[0].structural_path, None);
     assert_eq!(python[0].language, None);
-    assert!(python[0].definitions.is_empty() && python[0].imports.is_empty());
+    let names = python[0]
+        .definitions
+        .iter()
+        .map(|definition| definition.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["clean"]);
+    assert!(python[0].imports.is_empty());
 
     let long = extract_source(&fixture.root, &index, Path::new("long.txt"))
         .expect("persist bounded pieces of one long line");
@@ -519,9 +687,9 @@ fn unchanged_reconciliation_skips_content_and_changes_stale_prior_anchors() {
     let canonical = fixture
         .root
         .join(crate::workspace::CONTROL_DIR)
-        .join("state.sqlite");
+        .join("record.sqlite");
     fixture.write(
-        &format!("{}/state.sqlite", crate::workspace::CONTROL_DIR),
+        &format!("{}/record.sqlite", crate::workspace::CONTROL_DIR),
         b"canonical sentinel",
     );
     let index = fixture.index();
@@ -688,7 +856,7 @@ fn incompatible_source_caches_are_rejected_byte_preserved_with_rebuild_guidance(
         ] {
             assert!(error.to_string().contains("run magnesium init"), "{error}");
             assert!(error.to_string().contains(&format!(
-                "Do not move or delete {}/state.sqlite",
+                "Do not move or delete {}/record.sqlite",
                 crate::workspace::CONTROL_DIR
             )));
         }
@@ -916,6 +1084,136 @@ fn pdf_page_and_output_bounds_are_explicit() {
     assert!(validate_pdf_pages(vec!["x".repeat(MAX_PDF_TEXT_BYTES + 1)]).is_err());
 }
 
+fn recorded(index: &Path, path: &str) -> (String, Option<String>, Option<String>) {
+    Connection::open(index)
+        .unwrap()
+        .query_row(
+            "SELECT index_status, exclusion_reason, content_sha256
+             FROM source_manifest WHERE display_path = ?1",
+            [path],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+}
+
+const KEY_LINE: &[u8] = b"# My service\n\nabcd1234-EFGH5678_ijkl9012+mnop==\n";
+
+#[test]
+fn name_rule_a_note_named_key_is_left_out_when_a_line_of_it_is_a_real_key() {
+    let fixture = Fixture::new("key-note");
+    fixture.write("key ideas.md", b"# Key ideas\n\nSlope is rise over run.\n");
+    fixture.write("service key.md", KEY_LINE);
+    fixture.write("service.md", KEY_LINE);
+    fixture.write(
+        "two-byte key.txt",
+        &std::iter::once(0xfeff)
+            .chain(std::str::from_utf8(KEY_LINE).unwrap().encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+
+    for path in ["key ideas.md", "service.md"] {
+        assert!(
+            !extract_source(&fixture.root, &index, Path::new(path))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(recorded(&index, path).0, "indexed", "{path}");
+    }
+    for path in ["service key.md", "two-byte key.txt"] {
+        assert_eq!(
+            recorded(&index, path),
+            ("excluded".into(), Some("sensitive_content".into()), None),
+            "{path}"
+        );
+        assert!(
+            extract_source(&fixture.root, &index, Path::new(path)).is_err(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn name_rule_a_note_renamed_to_a_key_name_does_not_stay_searchable() {
+    let fixture = Fixture::new("key-note-renamed");
+    fixture.write("service.md", KEY_LINE);
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    extract_source(&fixture.root, &index, Path::new("service.md")).unwrap();
+    fs::rename(
+        fixture.root.join("service.md"),
+        fixture.root.join("service key.md"),
+    )
+    .unwrap();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    assert_eq!(
+        recorded(&index, "service key.md"),
+        ("excluded".into(), Some("sensitive_content".into()), None)
+    );
+    let current: i64 = Connection::open(&index)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM source_candidates candidate
+             JOIN source_manifest manifest USING (manifest_id)
+             WHERE candidate.status = 'current' AND manifest.present = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(current, 0);
+}
+
+#[test]
+fn a_folder_indexed_under_the_earlier_rules_catches_up_without_reading_the_rest_again() {
+    let fixture = Fixture::new("earlier-rules");
+    fixture.write("notes.md", b"# Notes\n");
+    fixture.write("Shapes.hs", b"area r = r * r\n");
+    fixture.write("key ideas.md", b"# Key ideas\n");
+    fixture.write("picture.png", b"\x89PNG");
+    fixture.write("dist-newstyle/plan.json", b"{}\n");
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).unwrap();
+    extract_source(&fixture.root, &index, Path::new("notes.md")).unwrap();
+    {
+        let connection = Connection::open(&index).unwrap();
+        for (path, reason, class) in [
+            ("Shapes.hs", "unsupported", None),
+            ("key ideas.md", "sensitive", Some("credential")),
+        ] {
+            let changed = connection
+                .execute(
+                    "UPDATE source_manifest SET source_kind = 'excluded', index_status = 'excluded',
+                            exclusion_reason = ?2, sensitivity_class = ?3, content_sha256 = NULL
+                     WHERE display_path = ?1",
+                    rusqlite::params![path, reason, class],
+                )
+                .unwrap();
+            assert_eq!(changed, 1, "{path}");
+        }
+    }
+
+    let caught_up = reconcile_manifest(&fixture.root, &index).unwrap();
+    assert_eq!(caught_up.content_reads, 2);
+    for path in ["Shapes.hs", "key ideas.md"] {
+        assert_eq!(recorded(&index, path).1, None, "{path}");
+        assert!(
+            !extract_source(&fixture.root, &index, Path::new(path))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(recorded(&index, path).0, "indexed", "{path}");
+    }
+    assert_eq!(recorded(&index, "notes.md").0, "indexed");
+    assert_eq!(
+        reconcile_manifest(&fixture.root, &index)
+            .unwrap()
+            .content_reads,
+        0
+    );
+}
+
 #[test]
 fn content_secret_is_excluded_without_hash_or_candidate() {
     let fixture = Fixture::new("sensitive-content");
@@ -1010,6 +1308,149 @@ fn assignment_secret_markers_are_excluded_without_matching_harmless_words() {
         .expect("extract harmless assignment documentation");
     assert_eq!(documentation.len(), 1);
     assert!(documentation[0].body.contains("without an assignment"));
+}
+
+#[test]
+fn a_secret_in_the_text_a_reader_extracts_excludes_the_file() {
+    let fixture = Fixture::new("sensitive-extracted-formats");
+    let notebook = |code: &str| {
+        let cell = serde_json::to_string(code).unwrap();
+        format!(
+            "{{\n \"cells\": [\n  {{\n   \"cell_type\": \"markdown\",\n   \"metadata\": {{}},\n   \"source\": [\n    \"# Lab\\n\"\n   ]\n  }},\n  {{\n   \"cell_type\": \"code\",\n   \"metadata\": {{}},\n   \"outputs\": [],\n   \"source\": [\n    \"import openai\\n\",\n    {cell}\n   ]\n  }}\n ]\n}}\n"
+        )
+    };
+    let secret_notebook = notebook("api_key = \"sk-fixture-notebook-secret\"");
+    fixture.write("lab-a.ipynb", secret_notebook.as_bytes());
+    fixture.write(
+        "lab-b-minified.ipynb",
+        secret_notebook.replace('\n', "").as_bytes(),
+    );
+    fixture.write(
+        "lab-c-output.ipynb",
+        br#"{"cells": [{"cell_type": "code", "metadata": {}, "source": "print(env)", "outputs": [{"name": "stdout", "output_type": "stream", "text": ["HOME=/home/me\n", "password = fixture-output-secret\n"]}]}]}"#,
+    );
+    fixture.write(
+        "page.html",
+        b"<h2>Calling the API</h2>\n<pre><code><span class=\"va\">api_key</span> <span class=\"op\">=</span> <span class=\"st\">&quot;sk-fixture-page-secret&quot;</span></code></pre>\n",
+    );
+    fixture.write(
+        "notes.tex",
+        b"\\section{Setup}\n\\subsection{password: fixture-latex-secret}\nbody\n",
+    );
+    fixture.write(
+        "slides.qmd",
+        b"# Setup\n\n```{python}\ntoken = \"fixture-slide-secret\"\n```\n",
+    );
+    fixture.write("lab-ordinary.ipynb", notebook("x = 1").as_bytes());
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).expect("reconcile extracted-secret fixtures");
+
+    let state = |path: &str| -> (String, Option<String>, i64) {
+        Connection::open(&index)
+            .unwrap()
+            .query_row(
+                "SELECT index_status, sensitivity_class,
+                        (SELECT count(*) FROM source_candidates candidate
+                         WHERE candidate.manifest_id = source_manifest.manifest_id)
+                 FROM source_manifest WHERE display_path = ?1",
+                [path],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    let excluded = ("excluded".to_owned(), Some("credential".to_owned()), 0);
+    for path in [
+        "lab-a.ipynb",
+        "lab-b-minified.ipynb",
+        "lab-c-output.ipynb",
+        "page.html",
+        "notes.tex",
+        "slides.qmd",
+    ] {
+        if state(path).0 == "pending" {
+            let extracted = extract_source(&fixture.root, &index, Path::new(path))
+                .unwrap_or_else(|error| panic!("{path}: {error}"));
+            assert!(extracted.is_empty(), "{path} was indexed");
+        }
+        assert_eq!(state(path), excluded, "{path}");
+        assert!(
+            crate::retrieval::text_sensitivity(
+                Path::new(path),
+                &fs::read(fixture.root.join(path)).unwrap()
+            )
+            .is_some(),
+            "{path}: searchable and export disagree with the index"
+        );
+    }
+    let ordinary = extract_source(&fixture.root, &index, Path::new("lab-ordinary.ipynb"))
+        .expect("an ordinary notebook is indexed");
+    assert!(ordinary.iter().any(|chunk| chunk.body.contains("x = 1")));
+    for entry in fs::read_dir(index.parent().unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let bytes = fs::read(&path).unwrap();
+            for secret in [
+                "fixture-notebook-secret",
+                "fixture-output-secret",
+                "fixture-page-secret",
+                "fixture-latex-secret",
+                "fixture-slide-secret",
+            ] {
+                assert!(
+                    !bytes
+                        .windows(secret.len())
+                        .any(|window| window == secret.as_bytes()),
+                    "{} holds {secret}",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_folder_report_counts_files_left_out_for_a_password_without_naming_them() {
+    let fixture = Fixture::new("folder-report-private");
+    fixture.write("Banking/secrets.md", b"my list\n");
+    fixture.write("Banking/aws-credentials.txt", b"my keys\n");
+    fixture.write("Setup/env-notes.md", b"password = hunter2\n");
+    fixture.write("Lab/run.ipynb", br#"{"cells": [{"cell_type": "code", "metadata": {}, "outputs": [], "source": ["api_key = \"sk-1\"\n"]}]}"#);
+    fixture.write("Slides/figure.png", b"\x89PNG\r\n");
+    fixture.write("Slides/lecture.md", b"# Lecture\n");
+    let index = fixture.index();
+    reconcile_manifest(&fixture.root, &index).expect("reconcile folder report fixture");
+    extract_source(&fixture.root, &index, Path::new("Lab/run.ipynb"))
+        .expect("the notebook is left out for its text");
+
+    let files = folder_files(&index).expect("read the folder report");
+    let group = |kind: &str| {
+        files
+            .unreadable
+            .iter()
+            .find(|group| group.kind == kind)
+            .unwrap_or_else(|| panic!("no {kind} group"))
+    };
+    assert_eq!(group("name_word").count, 2);
+    assert_eq!(group("password_like").count, 2);
+    for kind in ["name_word", "password_like"] {
+        assert!(group(kind).examples.is_empty(), "{kind} names a file");
+        assert!(group(kind).folders.is_empty(), "{kind} names a folder");
+    }
+    assert_eq!(group("image").examples, ["Slides/figure.png"]);
+    let shown = format!("{:?}", files.unreadable);
+    for private in [
+        "Banking",
+        "Setup",
+        "Lab",
+        "secrets",
+        "credentials",
+        "env-notes",
+    ] {
+        assert!(
+            !shown.contains(private),
+            "the report names {private}: {shown}"
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -1590,10 +2031,10 @@ fn blank_pdf_uses_a_configured_worker_and_maps_anchors() {
     let body = ConversionWorker::response_for(&source.content_sha256, &["First", "Second"]);
     let worker = ConversionWorker::new(&ConversionWorker::framed(&body), "success");
     let connection = Connection::open(&index).expect("open source index");
-    let native = Ok(vec!["".to_owned(), "  ".to_owned()]);
+    let native = vec!["".to_owned(), "  ".to_owned()];
     let drafts = try_worker_for_blank_pdf(
         &source,
-        &native,
+        Some(&native),
         &fixture.root.join("blank.pdf"),
         Some(&worker.config()),
         None,
@@ -1625,10 +2066,10 @@ fn corrupt_worker_output_preserves_the_native_result() {
     reconcile_manifest(&fixture.root, &index).expect("reconcile blank PDF");
     let source = current_source_for(&index, "blank.pdf");
     let worker = ConversionWorker::new(b"not framed at all", "success");
-    let native: Result<Vec<String>, ManifestError> = Ok(vec!["".to_owned()]);
+    let native = vec!["".to_owned()];
     let outcome = try_worker_for_blank_pdf(
         &source,
-        &native,
+        Some(&native),
         &fixture.root.join("blank.pdf"),
         Some(&worker.config()),
         None,
@@ -1649,20 +2090,25 @@ fn readable_pages_and_missing_workers_never_spawn() {
     let source = current_source_for(&index, "book.pdf");
     let body = ConversionWorker::response_for(&source.content_sha256, &["X"]);
     let worker = ConversionWorker::new(&ConversionWorker::framed(&body), "sentinel");
-    let native: Result<Vec<String>, ManifestError> = Ok(vec!["readable".to_owned()]);
+    let native = vec!["readable".to_owned()];
     let outcome = try_worker_for_blank_pdf(
         &source,
-        &native,
+        Some(&native),
         &fixture.root.join("book.pdf"),
         Some(&worker.config()),
         None,
     )
     .expect("readable pages skip the worker");
     assert!(outcome.is_none());
-    let blank: Result<Vec<String>, ManifestError> = Ok(vec!["".to_owned()]);
-    let outcome =
-        try_worker_for_blank_pdf(&source, &blank, &fixture.root.join("book.pdf"), None, None)
-            .expect("missing worker keeps the native result");
+    let blank = vec!["".to_owned()];
+    let outcome = try_worker_for_blank_pdf(
+        &source,
+        Some(&blank),
+        &fixture.root.join("book.pdf"),
+        None,
+        None,
+    )
+    .expect("missing worker keeps the native result");
     assert!(outcome.is_none());
     assert!(
         !worker.dir.join("spawned").exists(),
@@ -1682,11 +2128,11 @@ fn worker_text_passes_the_sensitivity_gate() {
     let source = current_source_for(&index, "blank.pdf");
     let body = ConversionWorker::response_for(&source.content_sha256, &["password=hunter2"]);
     let worker = ConversionWorker::new(&ConversionWorker::framed(&body), "success");
-    let native: Result<Vec<String>, ManifestError> = Ok(vec!["".to_owned()]);
+    let native = vec!["".to_owned()];
     let before = extraction_publication_snapshot(&index);
     let outcome = try_worker_for_blank_pdf(
         &source,
-        &native,
+        Some(&native),
         &fixture.root.join("blank.pdf"),
         Some(&worker.config()),
         None,
@@ -1742,10 +2188,10 @@ fn worker_provenance_persists_in_the_derived_index_and_clears_on_native() {
     let source = current_source_for(&index, "blank.pdf");
     let body = ConversionWorker::response_for(&source.content_sha256, &["Converted"]);
     let worker = ConversionWorker::new(&ConversionWorker::framed(&body), "success");
-    let native: Result<Vec<String>, ManifestError> = Ok(vec!["".to_owned()]);
+    let native = vec!["".to_owned()];
     let (outcome, provenance) = try_worker_for_blank_pdf(
         &source,
-        &native,
+        Some(&native),
         &fixture.root.join("blank.pdf"),
         Some(&worker.config()),
         None,
@@ -1994,7 +2440,7 @@ fn extraction_publication_snapshot(index: &Path) -> Vec<Vec<Vec<String>>> {
 
 #[test]
 fn v1_pdf_resource_limits_do_not_publish_source_failure() {
-    for failure in ["timeout", "budget", "cancel"] {
+    for failure in ["budget", "cancel"] {
         let fixture = Fixture::new("v1-pdf-resource-limit");
         fixture.write("book.pdf", &pdf_fixture());
         let index = fixture.index();
@@ -2003,7 +2449,6 @@ fn v1_pdf_resource_limits_do_not_publish_source_failure() {
         let result =
             extract_source_with_pdf(&fixture.root, &index, Path::new("book.pdf"), move |_| {
                 Err(match failure {
-                    "timeout" => ManifestError::PdfTimeout,
                     "budget" => ManifestError::BudgetExhausted,
                     "cancel" => ManifestError::Cancelled,
                     _ => unreachable!(),
@@ -2011,9 +2456,7 @@ fn v1_pdf_resource_limits_do_not_publish_source_failure() {
             });
         assert!(matches!(
             result,
-            Err(ManifestError::PdfTimeout
-                | ManifestError::BudgetExhausted
-                | ManifestError::Cancelled)
+            Err(ManifestError::BudgetExhausted | ManifestError::Cancelled)
         ));
         assert_eq!(
             extraction_publication_snapshot(&index),

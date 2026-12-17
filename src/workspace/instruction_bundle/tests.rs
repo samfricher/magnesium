@@ -1,3 +1,30 @@
+use super::{
+    ALLOWED_PATHS, Arc, BundleError, InstructionHost, InstructionStage, MANIFEST, compiled_bundle,
+    error_code, install_bundle, install_known_bundle, load_inner, load_installed, render,
+    safe_relative_path, validate_bundle, validate_installed_dir, write_bundle_files,
+};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+fn temp_control(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "magnesium-instruction-{name}-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&path);
+    fs::create_dir_all(&path).expect("control directory");
+    fs::canonicalize(path).expect("canonical control directory")
+}
+
+const STAGES: [InstructionStage; 4] = [
+    InstructionStage::Lesson,
+    InstructionStage::Window,
+    InstructionStage::WindowEngine,
+    InstructionStage::Planning,
+];
+
 #[test]
 fn unknown_bundle_directory_fails_at_the_first_unauthorized_entry() {
     let bundle = Arc::new(synthetic_bundle());
@@ -20,37 +47,6 @@ fn unknown_bundle_directory_fails_at_the_first_unauthorized_entry() {
     );
     fs::remove_dir_all(control).unwrap();
 }
-use super::{
-    ALLOWED_PATHS, Arc, BundleError, InstructionHost, InstructionOperation, InstructionStage,
-    MANIFEST, compiled_bundle, error_code, install_bundle, install_known_bundle, load_inner,
-    load_installed, render, safe_relative_path, validate_bundle, validate_installed_dir,
-    write_bundle_files,
-};
-use serde_json::Value;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
-
-fn temp_control(name: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "magnesium-instruction-{name}-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&path);
-    fs::create_dir_all(&path).expect("control directory");
-    fs::canonicalize(path).expect("canonical control directory")
-}
-
-const STAGES: [InstructionStage; 8] = [
-    InstructionStage::OrientAndProbe,
-    InstructionStage::PlanAndRoute,
-    InstructionStage::TeachAndPractice,
-    InstructionStage::InterpretAndRepair,
-    InstructionStage::ReviewAndTransfer,
-    InstructionStage::ConsolidateAndResume,
-    InstructionStage::Papers,
-    InstructionStage::PapersLoop,
-];
 
 #[test]
 fn every_stage_selects_its_manifest_workflow() {
@@ -71,7 +67,7 @@ fn every_stage_selects_its_manifest_workflow() {
 fn compiled_approved_bundle_activates_and_serves() {
     let bundle = compiled_bundle().expect("compiled approved assets validate");
     assert_eq!(bundle.status, "active");
-    assert_eq!(bundle.files.len(), 15);
+    assert_eq!(bundle.files.len(), 5);
     let control = temp_control("approved");
     assert_eq!(
         install_bundle(&control).expect("approved install"),
@@ -83,18 +79,12 @@ fn compiled_approved_bundle_activates_and_serves() {
             .try_exists()
             .unwrap()
     );
-    let loaded = load_inner(
-        &control,
-        InstructionStage::TeachAndPractice,
-        InstructionHost::Claude,
-        None,
-        "full_adapter",
-    )
-    .expect("approved instruction load");
+    let loaded =
+        load_inner(&control, InstructionStage::Lesson, "full_adapter").expect("approved load");
     assert_eq!(loaded.status, "served");
     assert_eq!(loaded.bundle_hash, bundle.hash);
     assert!(loaded.immutable_bytes_reused);
-    assert_eq!(loaded.validation_file_count, 16);
+    assert_eq!(loaded.validation_file_count, 6);
     fs::remove_dir_all(control).unwrap();
 }
 
@@ -107,7 +97,7 @@ fn manifest_paths_are_closed_and_reject_traversal() {
         "../secret",
         "workflows/../../secret",
         "/absolute",
-        "adapters\\claude.md",
+        "notes\\window.md",
     ] {
         assert!(!safe_relative_path(unsafe_path));
     }
@@ -115,77 +105,18 @@ fn manifest_paths_are_closed_and_reject_traversal() {
 }
 
 #[test]
-fn operation_contracts_select_only_the_requested_module() {
-    assert_eq!(
-        InstructionOperation::StateAndEvidence.asset(),
-        "contracts/state-and-evidence.md"
-    );
-    assert_eq!(
-        InstructionOperation::SourceUse.asset(),
-        "contracts/source-use.md"
-    );
-    assert_eq!(
-        InstructionOperation::ToolRecipes.asset(),
-        "contracts/tool-recipes.md"
-    );
-}
-
-#[test]
-fn every_runtime_host_and_operation_has_a_manifest_consumer() {
-    let host = InstructionHost::Claude;
-    assert!(
-        super::GENERATED_METADATA
-            .iter()
-            .any(|(path, role, _, metadata_host)| {
-                *path == host.asset()
-                    && *role == "adapter"
-                    && *metadata_host == Some(host.manifest_key())
-            })
-    );
-
-    for operation in [
-        InstructionOperation::StateAndEvidence,
-        InstructionOperation::SourceUse,
-        InstructionOperation::ToolRecipes,
-    ] {
-        let path = operation.asset();
-        assert!(
-            super::GENERATED_METADATA
-                .iter()
-                .any(|(entry_path, role, _, _)| { *entry_path == path && *role == "contract" })
-        );
-    }
-}
-
-#[test]
-fn every_stage_serves_tool_recipes_without_deferral() {
-    let bundle = compiled_bundle().unwrap();
-    let control = temp_control("tool-recipes-budget");
+fn the_window_engine_always_gets_its_schema_with_headroom() {
+    let control = temp_control("window-engine-schema");
     install_bundle(&control).unwrap();
-    for stage in STAGES {
-        let host = InstructionHost::Claude;
-        let loaded = load_inner(
-            &control,
-            stage,
-            host,
-            Some(InstructionOperation::ToolRecipes),
-            "instruction_only",
-        )
-        .unwrap();
-        let needed = loaded.bytes_served
-            + loaded
-                .deferred_modules
-                .iter()
-                .map(|path| bundle.files[path].len() + 2)
-                .sum::<usize>();
-        assert!(
-            loaded.deferred_modules.is_empty(),
-            "{stage:?} for {host:?} needs {needed} of {} bytes, {} over, so it deferred {:?}",
-            super::RESPONSE_LIMIT,
-            needed.saturating_sub(super::RESPONSE_LIMIT),
-            loaded.deferred_modules
-        );
-    }
+    let alone = load_inner(&control, InstructionStage::WindowEngine, "instruction_only").unwrap();
+    assert!(alone.deferred_modules.is_empty());
+    assert!(alone.text.ends_with(&super::turn_block_schema()));
+    assert!(
+        alone.bytes_served + 2048 <= super::RESPONSE_LIMIT,
+        "the window engine's own set is {} of {} bytes, with less than 2 KiB to spare",
+        alone.bytes_served,
+        super::RESPONSE_LIMIT
+    );
     fs::remove_dir_all(control).unwrap();
 }
 
@@ -201,67 +132,66 @@ fn every_packaged_instruction_has_a_supported_load_route() {
     let mut served = std::collections::BTreeSet::new();
     for stage in STAGES {
         let host = InstructionHost::Claude;
-        for operation in [
-            None,
-            Some(InstructionOperation::StateAndEvidence),
-            Some(InstructionOperation::SourceUse),
-            Some(InstructionOperation::ToolRecipes),
-        ] {
-            let loaded = load_inner(&control, stage, host, operation, "instruction_only").unwrap();
-            let mut expected_files = vec![
-                "MAGNESIUM.md",
-                "teaching-policy.md",
-                host.asset(),
-                stage.workflow(),
-            ];
-            if let Some(operation) = operation {
-                expected_files.push(operation.asset());
+        let loaded = load_inner(&control, stage, "instruction_only").unwrap();
+        let expected_files = match stage {
+            InstructionStage::Lesson | InstructionStage::Planning => vec![stage.workflow()],
+            InstructionStage::Window => {
+                vec![InstructionStage::Lesson.workflow(), stage.workflow()]
             }
-            assert_eq!(loaded.files, expected_files);
-            assert!(loaded.deferred_modules.is_empty());
-            let expected_text = expected_files
-                .iter()
-                .map(|path| std::str::from_utf8(&bundle.files[*path]).unwrap())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            assert_eq!(loaded.text, expected_text);
-            assert_eq!(loaded.status, "served");
-            assert_eq!(loaded.bundle_version, bundle.version);
-            assert_eq!(loaded.bundle_hash, bundle.hash);
-            assert_eq!(loaded.recommended_stage, stage);
-            assert_eq!(loaded.bytes_served, expected_text.len());
-            assert!(loaded.bytes_served <= super::RESPONSE_LIMIT);
-            assert_eq!(loaded.validation_file_count, 16);
-            assert_eq!(loaded.validation_bytes, validation_bytes);
-            assert!(loaded.immutable_bytes_reused);
-            let response = super::load(&control, stage, host, operation, "instruction_only");
-            assert_eq!(response, serde_json::to_value(&loaded).unwrap());
-            assert_eq!(
-                response
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                [
-                    "bundle_hash",
-                    "bundle_version",
-                    "bytes_served",
-                    "capability_tier",
-                    "deferred_modules",
-                    "files",
-                    "immutable_bytes_reused",
-                    "recommended_stage",
-                    "status",
-                    "text",
-                    "validation_bytes",
-                    "validation_file_count",
-                ]
-            );
-            served.extend(loaded.files);
+            InstructionStage::WindowEngine => vec![
+                InstructionStage::Lesson.workflow(),
+                InstructionStage::Window.workflow(),
+                stage.workflow(),
+            ],
+        };
+        assert!(loaded.deferred_modules.is_empty());
+        assert_eq!(loaded.files, expected_files);
+        let mut expected_text = expected_files
+            .iter()
+            .map(|path| std::str::from_utf8(&bundle.files[*path]).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if stage == InstructionStage::WindowEngine {
+            expected_text.push_str("\n\n");
+            expected_text.push_str(&super::turn_block_schema());
         }
+        assert_eq!(loaded.text, expected_text);
+        assert_eq!(loaded.status, "served");
+        assert_eq!(loaded.bundle_version, bundle.version);
+        assert_eq!(loaded.bundle_hash, bundle.hash);
+        assert_eq!(loaded.recommended_stage, stage);
+        assert_eq!(loaded.bytes_served, expected_text.len());
+        assert!(loaded.bytes_served <= super::RESPONSE_LIMIT);
+        assert_eq!(loaded.validation_file_count, 6);
+        assert_eq!(loaded.validation_bytes, validation_bytes);
+        assert!(loaded.immutable_bytes_reused);
+        let response = super::load(&control, stage, host, "instruction_only");
+        assert_eq!(response, serde_json::to_value(&loaded).unwrap());
+        assert_eq!(
+            response
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "bundle_hash",
+                "bundle_version",
+                "bytes_served",
+                "capability_tier",
+                "deferred_modules",
+                "files",
+                "immutable_bytes_reused",
+                "recommended_stage",
+                "status",
+                "text",
+                "validation_bytes",
+                "validation_file_count",
+            ]
+        );
+        served.extend(loaded.files);
     }
-    assert_eq!(served.len(), 14);
+    assert_eq!(served.len(), 4);
     assert_eq!(
         served,
         ALLOWED_PATHS
@@ -279,44 +209,36 @@ fn unavailable_instruction_routes_return_identity_and_actionable_error_only() {
     let instructions = control.join("instructions");
     fs::create_dir(&instructions).unwrap();
     for stage in STAGES {
-        let host = InstructionHost::Claude;
-        for operation in [
-            None,
-            Some(InstructionOperation::StateAndEvidence),
-            Some(InstructionOperation::SourceUse),
-            Some(InstructionOperation::ToolRecipes),
-        ] {
-            let response = super::load(&control, stage, host, operation, "instruction_only");
-            assert_eq!(response["status"], "unavailable");
-            assert_eq!(response["bundle_version"], bundle.version);
-            assert_eq!(response["bundle_hash"], bundle.hash);
-            assert_eq!(
-                response["recommended_stage"],
-                serde_json::to_value(stage).unwrap()
-            );
-            assert_eq!(response["error"]["code"], "bundle_not_active");
-            assert!(
-                response["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("run `magnesium init --upgrade-instructions` in this workspace")
-            );
-            assert_eq!(
-                response
-                    .as_object()
-                    .unwrap()
-                    .keys()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>(),
-                [
-                    "bundle_hash",
-                    "bundle_version",
-                    "error",
-                    "recommended_stage",
-                    "status"
-                ]
-            );
-        }
+        let response = super::load(&control, stage, InstructionHost::Claude, "instruction_only");
+        assert_eq!(response["status"], "unavailable");
+        assert_eq!(response["bundle_version"], bundle.version);
+        assert_eq!(response["bundle_hash"], bundle.hash);
+        assert_eq!(
+            response["recommended_stage"],
+            serde_json::to_value(stage).unwrap()
+        );
+        assert_eq!(response["error"]["code"], "bundle_not_active");
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("run `magnesium init --upgrade-instructions` in this workspace")
+        );
+        assert_eq!(
+            response
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "bundle_hash",
+                "bundle_version",
+                "error",
+                "recommended_stage",
+                "status"
+            ]
+        );
     }
     assert_eq!(fs::read_dir(&control).unwrap().count(), 1);
     assert_eq!(fs::read_dir(&instructions).unwrap().count(), 0);
@@ -340,11 +262,11 @@ fn revised_synthetic_bundle() -> super::Bundle {
     let base = synthetic_bundle();
     let mut files = (*base.files).clone();
     files.insert(
-        "MAGNESIUM.md".to_owned(),
+        "lesson.md".to_owned(),
         b"SYNTHETIC_FIXTURE: revision B\n".to_vec(),
     );
     let mut manifest: Value = serde_json::from_slice(&base.files[MANIFEST]).unwrap();
-    manifest["files"][0]["sha256"] = Value::from(super::sha256(&files["MAGNESIUM.md"]));
+    manifest["files"][0]["sha256"] = Value::from(super::sha256(&files["lesson.md"]));
     let manifest = serde_json::to_vec(&manifest).unwrap();
     files.insert(MANIFEST.to_owned(), manifest.clone());
     validate_bundle(manifest, files).expect("revised synthetic bundle")
@@ -379,7 +301,7 @@ fn repeated_bundle_loads_revalidate_disk_and_serve_compiled_bytes() {
     let instructions = control.join("instructions");
     let first_validation = load_installed(&instructions, &bundle).unwrap();
     let second_validation = load_installed(&instructions, &bundle).unwrap();
-    assert_eq!(first_validation.file_count, 16);
+    assert_eq!(first_validation.file_count, 6);
     assert_eq!(
         first_validation.bytes,
         bundle.files.values().map(Vec::len).sum::<usize>()
@@ -388,31 +310,38 @@ fn repeated_bundle_loads_revalidate_disk_and_serve_compiled_bytes() {
     assert_eq!(first_validation.bytes, second_validation.bytes);
 
     for (sequence_index, stage) in STAGES.into_iter().enumerate() {
-        let response = render(
-            &bundle,
-            stage,
-            InstructionHost::Claude,
-            None,
-            "instruction_only",
-            second_validation,
-            false,
-        )
-        .unwrap();
+        let response =
+            render(&bundle, stage, "instruction_only", second_validation, false).unwrap();
         assert_eq!(response.recommended_stage, stage);
-        assert_eq!(
-            response.files,
-            [
-                "MAGNESIUM.md",
-                "teaching-policy.md",
-                "adapters/claude.md",
-                stage.workflow(),
-            ]
-        );
+        match stage {
+            InstructionStage::Lesson | InstructionStage::Planning => {
+                assert_eq!(response.files, [stage.workflow()]);
+            }
+            InstructionStage::Window => {
+                assert_eq!(response.files, ["lesson.md", "notes/window.md"]);
+            }
+            InstructionStage::WindowEngine => {
+                assert_eq!(
+                    response.files,
+                    ["lesson.md", "notes/window.md", "notes/window-engine.md"]
+                );
+                let (_, schema) = response
+                    .text
+                    .split_once("## The block's schema\n\n```json\n")
+                    .expect("the turn block's schema follows the notes");
+                let schema: Value =
+                    serde_json::from_str(schema.trim_end().trim_end_matches("```")).unwrap();
+                assert!(schema["properties"]["message"].is_object(), "{schema}");
+                assert!(schema["properties"]["reply"].is_object(), "{schema}");
+                assert!(schema["properties"].get("learner_text").is_none());
+                assert!(schema["properties"].get("ticket").is_none());
+            }
+        }
         assert_eq!(
             response
                 .files
                 .iter()
-                .filter(|path| path.starts_with("workflows/"))
+                .filter(|path| **path == stage.workflow())
                 .count(),
             1
         );
@@ -426,27 +355,12 @@ fn repeated_bundle_loads_revalidate_disk_and_serve_compiled_bytes() {
             !response.immutable_bytes_reused,
             "stage sequence item {sequence_index}"
         );
-        assert_eq!(response.validation_file_count, 16);
+        assert_eq!(response.validation_file_count, 6);
         assert_eq!(response.validation_bytes, second_validation.bytes);
     }
 
-    let claude = render(
-        &bundle,
-        InstructionStage::InterpretAndRepair,
-        InstructionHost::Claude,
-        None,
-        "instruction_only",
-        second_validation,
-        false,
-    )
-    .unwrap();
-    assert_eq!(claude.files[2], "adapters/claude.md");
-    assert!(!claude.immutable_bytes_reused);
     fs::write(
-        instructions
-            .join("v2")
-            .join(&bundle.hash)
-            .join("MAGNESIUM.md"),
+        instructions.join("v2").join(&bundle.hash).join("lesson.md"),
         b"local edit after cache hit\n",
     )
     .unwrap();
@@ -465,20 +379,13 @@ fn one_hundred_workspace_loads_share_immutable_bundle_storage() {
     for index in 0..100 {
         let control = temp_control(&format!("bundle-workspace-{index}"));
         install_known_bundle(&control, &bundle).unwrap();
-        let loaded = load_inner(
-            &control,
-            InstructionStage::TeachAndPractice,
-            InstructionHost::Claude,
-            None,
-            "instruction_only",
-        )
-        .unwrap();
+        let loaded = load_inner(&control, InstructionStage::Lesson, "instruction_only").unwrap();
         let loaded_bundle = compiled_bundle().unwrap();
         assert!(Arc::ptr_eq(&loaded_bundle, &bundle));
         assert!(Arc::ptr_eq(&loaded_bundle.files, &bundle.files));
         assert!(loaded.immutable_bytes_reused);
         assert_eq!(loaded.bundle_hash, bundle.hash);
-        assert_eq!(loaded.validation_file_count, 16);
+        assert_eq!(loaded.validation_file_count, 6);
         match validation_bytes_per_workspace {
             Some(bytes) => assert_eq!(loaded.validation_bytes, bytes),
             None => validation_bytes_per_workspace = Some(loaded.validation_bytes),
@@ -494,70 +401,19 @@ fn one_hundred_workspace_loads_share_immutable_bundle_storage() {
 }
 
 #[test]
-fn synthetic_optional_contract_is_loaded_only_for_its_operation() {
-    let bundle = synthetic_bundle();
-    let validation = super::ValidationWork {
-        file_count: 15,
-        bytes: 0,
-    };
-    let no_operation = render(
-        &bundle,
-        InstructionStage::TeachAndPractice,
-        InstructionHost::Claude,
-        None,
-        "instruction_only",
-        validation,
-        false,
-    )
-    .unwrap();
-    let with_operation = render(
-        &bundle,
-        InstructionStage::TeachAndPractice,
-        InstructionHost::Claude,
-        Some(InstructionOperation::SourceUse),
-        "instruction_only",
-        validation,
-        false,
-    )
-    .unwrap();
-    assert!(
-        !no_operation
-            .files
-            .iter()
-            .any(|file| file.starts_with("contracts/"))
-    );
-    assert!(
-        with_operation
-            .files
-            .contains(&"contracts/source-use.md".to_owned())
-    );
-    assert_eq!(
-        with_operation
-            .files
-            .iter()
-            .filter(|file| file.starts_with("workflows/"))
-            .count(),
-        1
-    );
-}
-
-#[test]
 fn malformed_version_hash_and_manifest_paths_fail_closed() {
     let bundle = synthetic_bundle();
     let manifest_bytes = bundle.files[MANIFEST].clone();
     let mut broken_files = (*bundle.files).clone();
-    broken_files.insert(
-        "teaching-policy.md".to_owned(),
-        b"changed fixture\n".to_vec(),
-    );
+    broken_files.insert("notes/window.md".to_owned(), b"changed fixture\n".to_vec());
     assert!(matches!(
         validate_bundle(manifest_bytes.clone(), broken_files),
         Err(BundleError::FileMismatch)
     ));
 
     for (original, replacement) in [
-        ("adapters/claude.md", "adapters/browser.md"),
-        ("contracts/source-use.md", "contracts/extra.md"),
+        ("notes/window.md", "notes/browser.md"),
+        ("workflows/planning.md", "workflows/extra.md"),
     ] {
         let mut substituted: Value = serde_json::from_slice(&manifest_bytes).unwrap();
         let entry = substituted["files"]
@@ -577,11 +433,8 @@ fn malformed_version_hash_and_manifest_paths_fail_closed() {
     }
 
     for (original, replacement) in [
-        ("adapters/claude.md", "subagents/extra-adapter/SKILL.md"),
-        (
-            "contracts/source-use.md",
-            "subagents/extra-contract/SKILL.md",
-        ),
+        ("notes/window.md", "subagents/extra-adapter/SKILL.md"),
+        ("workflows/planning.md", "subagents/extra-contract/SKILL.md"),
     ] {
         let mut substituted: Value = serde_json::from_slice(&manifest_bytes).unwrap();
         let entry = substituted["files"]
@@ -592,7 +445,7 @@ fn malformed_version_hash_and_manifest_paths_fail_closed() {
             .unwrap();
         entry["path"] = Value::from(replacement);
         entry["role"] = Value::from("subagent");
-        entry.as_object_mut().unwrap().remove("host");
+        entry.as_object_mut().unwrap().remove("stage");
         let substituted = serde_json::to_vec(&substituted).unwrap();
         let mut files = (*bundle.files).clone();
         files.insert(MANIFEST.to_owned(), substituted.clone());
@@ -644,7 +497,7 @@ fn malformed_version_hash_and_manifest_paths_fail_closed() {
     ));
 
     let mut files = (*bundle.files).clone();
-    files.remove("workflows/teach-and-practice.md");
+    files.remove("workflows/planning.md");
     assert!(matches!(
         validate_bundle(manifest_bytes.clone(), files),
         Err(BundleError::ManifestMismatch)
@@ -659,55 +512,25 @@ fn malformed_version_hash_and_manifest_paths_fail_closed() {
 }
 
 #[test]
-fn oversized_required_core_fails_without_truncation_and_optional_module_is_deferred() {
+fn oversized_required_core_fails_without_truncation() {
     let mut bundle = synthetic_bundle();
-    Arc::make_mut(&mut bundle.files)
-        .insert("MAGNESIUM.md".to_owned(), vec![b'x'; super::RESPONSE_LIMIT]);
+    Arc::make_mut(&mut bundle.files).insert(
+        "lesson.md".to_owned(),
+        vec![b'x'; super::RESPONSE_LIMIT + 1],
+    );
     assert!(matches!(
         render(
             &bundle,
-            InstructionStage::TeachAndPractice,
-            InstructionHost::Claude,
-            None,
+            InstructionStage::Lesson,
             "full_adapter",
             super::ValidationWork {
-                file_count: 15,
+                file_count: 6,
                 bytes: 0
             },
             false,
         ),
         Err(BundleError::RequiredSetTooLarge)
     ));
-
-    let mut bundle = synthetic_bundle();
-    Arc::make_mut(&mut bundle.files).insert(
-        "contracts/tool-recipes.md".to_owned(),
-        vec![b'x'; super::RESPONSE_LIMIT],
-    );
-    let output = render(
-        &bundle,
-        InstructionStage::TeachAndPractice,
-        InstructionHost::Claude,
-        Some(InstructionOperation::ToolRecipes),
-        "tool_only",
-        super::ValidationWork {
-            file_count: 15,
-            bytes: 0,
-        },
-        false,
-    )
-    .unwrap();
-    assert!(
-        output
-            .deferred_modules
-            .contains(&"contracts/tool-recipes.md".to_owned())
-    );
-    assert!(
-        !output
-            .files
-            .contains(&"contracts/tool-recipes.md".to_owned())
-    );
-    assert!(output.text.len() <= super::RESPONSE_LIMIT);
 }
 
 #[test]
@@ -721,7 +544,7 @@ fn failed_or_unrecognized_update_preserves_existing_bundle_and_pointer() {
     let instructions = control.join("instructions");
     let pointer_before = fs::read(instructions.join("active.json")).unwrap();
     let installed = instructions.join("v2").join(&bundle.hash);
-    fs::write(installed.join("MAGNESIUM.md"), b"user edit\n").unwrap();
+    fs::write(installed.join("lesson.md"), b"user edit\n").unwrap();
     assert!(matches!(
         install_known_bundle(&control, &bundle),
         Err(BundleError::UserEdits)
@@ -731,7 +554,7 @@ fn failed_or_unrecognized_update_preserves_existing_bundle_and_pointer() {
         pointer_before
     );
     assert_eq!(
-        fs::read(installed.join("MAGNESIUM.md")).unwrap(),
+        fs::read(installed.join("lesson.md")).unwrap(),
         b"user edit\n"
     );
     fs::remove_dir_all(control).unwrap();
@@ -760,7 +583,7 @@ fn retired_subagent_asset_bundle_requires_fresh_instruction_setup() {
     }
     let old_manifest_bytes = serde_json::to_vec(&old_manifest).unwrap();
     old_files.insert(MANIFEST.to_owned(), old_manifest_bytes.clone());
-    assert_eq!(old_manifest["files"].as_array().unwrap().len(), 16);
+    assert_eq!(old_manifest["files"].as_array().unwrap().len(), 6);
     assert!(matches!(
         validate_bundle(old_manifest_bytes.clone(), old_files.clone()),
         Err(BundleError::ManifestMismatch)
@@ -819,8 +642,8 @@ fn retired_subagent_asset_bundle_requires_fresh_instruction_setup() {
         super::InstallDisposition::AlreadyActive
     );
     let fresh_validation = load_installed(&fresh_control.join("instructions"), &current).unwrap();
-    assert_eq!(fresh_validation.file_count, 16);
-    assert_eq!(current.files.len(), 15);
+    assert_eq!(fresh_validation.file_count, 6);
+    assert_eq!(current.files.len(), 5);
     assert_eq!(current.version, 2);
     fs::remove_dir_all(old_control).unwrap();
     fs::remove_dir_all(fresh_control).unwrap();
@@ -917,7 +740,7 @@ fn explicit_upgrade_moves_the_pointer_from_an_unedited_previous_bundle_only() {
     );
     fs::remove_dir_all(control).unwrap();
 
-    for edit in ["MAGNESIUM.md", "extra.md"] {
+    for edit in ["lesson.md", "extra.md"] {
         let control = temp_control("edited-upgrade");
         install_known_bundle(&control, &old).unwrap();
         let instructions = control.join("instructions");
@@ -972,7 +795,7 @@ fn edited_current_pointer_is_rejected_without_replacement() {
     );
     assert_eq!(
         load_installed(&instructions, &bundle).unwrap().file_count,
-        16
+        6
     );
     fs::remove_dir_all(control).unwrap();
 }
@@ -993,7 +816,7 @@ fn current_staged_bundle_is_validated_before_recreating_a_missing_pointer() {
     assert_eq!(fs::read(&pointer_path).unwrap(), original);
     assert_eq!(
         load_installed(&instructions, &bundle).unwrap().file_count,
-        16
+        6
     );
     #[cfg(unix)]
     {
@@ -1005,10 +828,7 @@ fn current_staged_bundle_is_validated_before_recreating_a_missing_pointer() {
     }
 
     fs::remove_file(&pointer_path).unwrap();
-    let edited = instructions
-        .join("v2")
-        .join(&bundle.hash)
-        .join("MAGNESIUM.md");
+    let edited = instructions.join("v2").join(&bundle.hash).join("lesson.md");
     fs::write(&edited, b"edited staged policy\n").unwrap();
     assert!(matches!(
         install_known_bundle(&control, &bundle),
@@ -1027,10 +847,10 @@ fn installed_symlink_is_rejected() {
     let bundle = synthetic_bundle();
     install_known_bundle(&control, &bundle).unwrap();
     let installed = control.join("instructions/v2").join(&bundle.hash);
-    fs::remove_file(installed.join("MAGNESIUM.md")).unwrap();
+    fs::remove_file(installed.join("lesson.md")).unwrap();
     let outside = control.join("outside.md");
     fs::write(&outside, b"outside\n").unwrap();
-    symlink(&outside, installed.join("MAGNESIUM.md")).unwrap();
+    symlink(&outside, installed.join("lesson.md")).unwrap();
     assert!(matches!(
         validate_installed_dir(&installed, &bundle),
         Err(BundleError::Symlink)
@@ -1070,8 +890,8 @@ fn installed_file_growth_is_rejected_after_a_bounded_read() {
     let bundle = synthetic_bundle();
     install_known_bundle(&control, &bundle).unwrap();
     let installed = control.join("instructions/v2").join(&bundle.hash);
-    let path = installed.join("MAGNESIUM.md");
-    fs::write(&path, vec![b'x'; bundle.files["MAGNESIUM.md"].len() + 1]).unwrap();
+    let path = installed.join("lesson.md");
+    fs::write(&path, vec![b'x'; bundle.files["lesson.md"].len() + 1]).unwrap();
     assert!(matches!(
         validate_installed_dir(&installed, &bundle),
         Err(BundleError::FileMismatch)

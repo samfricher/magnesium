@@ -69,6 +69,14 @@
 .prose .formula-display { display: block; margin: 0.7em 0 0.9em; overflow-x: auto; overflow-y: hidden; padding: 0.1em 0; }
 .prose .formula-display math { margin-block: 0; }
 .formula math > mrow { padding: 0; }
+.formula .spaced-rel { margin-inline: 0.2778em; }
+.formula .spaced-bin { margin-inline: 0.2222em; }
+.formula :is(msub, msup, msubsup, munder, mover, munderover, mfrac, mroot) > :is(.spaced-rel, .spaced-bin),
+.formula :is(.spaced-rel, .spaced-bin):only-child { margin-inline: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):first-child,
+.formula math > mrow:first-child > :is(.spaced-rel, .spaced-bin):first-child { margin-inline-start: 0; }
+.formula math > :is(.spaced-rel, .spaced-bin):last-child,
+.formula math > mrow:last-child > :is(.spaced-rel, .spaced-bin):last-child { margin-inline-end: 0; }
 math .wbk-acc { transform: none; margin-bottom: -0.431em; }
 math .wbk-sml-acc { transform: translate(0.07em, 0); margin-bottom: -0.431em; }
 math .wbk-med-acc { transform: translate(0.14em, 0); margin-bottom: -0.431em; }
@@ -81,7 +89,7 @@ math .tml-tag { padding-left: 2em; }
 .prose div.task {
   margin: 1.2rem 0 0 calc(-1 * var(--hang));
   padding: 0.05rem 0 0.05rem calc(var(--hang) - 2px);
-  border-left: 2px solid var(--faint);
+  border-left: 2px solid transparent;
 }
 .prose div.task > :last-child { margin-bottom: 0; }
 .turn.open .prose div.task { border-left-color: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
@@ -96,7 +104,7 @@ math .tml-tag { padding-left: 2em; }
   top: var(--task-top);
   height: var(--task-height);
   width: 2px;
-  background: var(--faint);
+  background: transparent;
   pointer-events: none;
 }
 .turn.open .prose.has-task-rule::before { background: color-mix(in srgb, var(--ink) 45%, var(--faint)); }
@@ -114,7 +122,7 @@ math .tml-tag { padding-left: 2em; }
   margin: -0.25em 0 -0.25em calc(-1 * var(--hang));
   padding: 0.25em 0 0.25em var(--hang);
 }
-:root:not([data-whole]) .now[data-measured] > article.turn:not(.open):not(.last):not([data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait)) { content-visibility: auto; }
+:root:not([data-whole]) .now[data-measured] > article.turn:not(.open):not(.last):not([data-sizing]) > .tutor > .prose:not(:has(img, .diagram, pre.diagram-wait, .visual)) { content-visibility: auto; }
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child,
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child,
 .now > article.turn:not(.open):not(.last) > .tutor > .prose > :last-child > :last-child > :last-child {
@@ -125,3 +133,24 @@ math .tml-tag { padding-left: 2em; }
   margin-top: 0;
 }
 .now > article.turn:not(.open):not(.last) > .tutor > .prose.has-task-rule::before { left: 0; }
+
+.prose .fmt { margin: 0.9rem 0 1rem; }
+.prose .fmt > :last-child { margin-bottom: 0; }
+.prose .fmt-head { margin: 0 0 0.35rem; font: 400 0.765rem/1.5 var(--app); color: var(--ink); }
+.prose ol.fmt-list { margin: 0.45rem 0 0; padding-left: 1.7rem; }
+.prose .fmt-step { margin: 0 0 0.5rem; padding-left: 0.15rem; }
+.prose .fmt-step > p { margin: 0; }
+.prose .fmt-step > :last-child { margin-bottom: 0; }
+.prose .fmt-blank { padding: 0.5rem 0.65rem; border: 1px dashed color-mix(in srgb, var(--ink) 50%, var(--faint)); border-radius: 4px; }
+.prose .fmt-blank { cursor: text; }
+.prose .fmt-blank::marker { color: var(--ink); font-weight: 600; }
+.prose .fmt-blank-words { font: italic 400 0.941rem/1.4 var(--read); color: var(--ink); }
+.prose .fmt-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 0.9rem 1.5rem; margin-top: 0.4rem; }
+.prose .fmt-case { padding-top: 0.45rem; border-top: 1px solid var(--faint); min-width: 0; }
+.prose .fmt-case-title { margin: 0 0 0.3rem; font: 600 0.824rem/1.45 var(--app); color: var(--text); }
+.prose .fmt-case > :last-child { margin-bottom: 0; }
+.prose .fmt-predict { padding: 0.6rem 0.85rem 0.7rem; border-radius: 4px; background: var(--ink-soft); }
+.prose .visual { margin: 1.1rem 0 1.2rem; }
+.doc-prose .visual::before { content: "An interactive picture. It is drawn in a lesson."; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); }
+.prose .visual[data-partial] { display: grid; place-items: center; min-height: 12rem; padding: 0 1.5rem; border: 1px solid var(--edge); border-radius: 8px; font: 400 0.765rem/1.6 var(--app); color: var(--quiet); text-align: center; }
+.prose .visual.cut { display: block; min-height: 0; padding: 0; border: 0; text-align: left; }

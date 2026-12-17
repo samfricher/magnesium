@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay } = await import("../src/next.ts");
+const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, firstDue, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
 
 const item = (id, title, status, day = null, note = null) => ({ id, title, status, day, note });
 const session = (session, title, more = {}) => ({ session, title, opening: "", first_ms: 1, last_ms: 1, turns: 2, current: false, opened_ms: 1, ...more });
@@ -36,18 +36,18 @@ assert.equal(planDay("2026-11-17", now), "tomorrow");
 assert.equal(planDay("2026-11-19", now), "Thu 19 Nov");
 assert.equal(planDay(null, now), "");
 
-const opens = (checks, redos, sitting = null) => ({ opening: { checks, redos }, sitting });
-assert.equal(startsWithWords(opens(1, 0)), "Starts with 1 quick check, about a minute.");
-assert.equal(startsWithWords(opens(3, 0)), "Starts with 3 quick checks, about 3 minutes.");
-assert.equal(startsWithWords(opens(0, 2)), "Starts with 2 paper redos.");
-assert.equal(startsWithWords(opens(1, 1)), "Starts with 1 quick check and 1 paper redo.");
-assert.equal(startsWithWords(opens(0, 0)), null);
+const opens = (checks, each = null, sitting = null) => ({ opening: { checks }, pace_minutes: each, sitting });
+assert.equal(startsWithWords(opens(1, 1)), "Starts with 1 quick check, about a minute.");
+assert.equal(startsWithWords(opens(3, 6.4)), "Starts with 3 quick checks, about 19 minutes.", "the minutes are what his own checks have taken");
+assert.equal(startsWithWords(opens(2)), "Starts with 2 quick checks.", "with no minutes on the record none are guessed");
+assert.equal(startsWithWords(opens(0, 4)), null);
 assert.equal(startsWithWords({ opening: null, sitting: null }), null, "a sitting carried on opens with nothing");
-assert.equal(startsWithWords(opens(1, 0, { name: "Midterm 2023" })), null, "no tutor while a paper runs");
+assert.equal(startsWithWords(opens(1, 1, { name: "Midterm 2023" })), null, "no tutor while a paper runs");
 assert.equal(startsWithWords(null), null);
-assert.equal(checksDueWords(1), "1 quick check due, about a minute.");
-assert.equal(checksDueWords(2), "2 quick checks due, about 2 minutes.");
-assert.equal(checksDueWords(0), null);
+assert.equal(checksDueWords(1, 0.4), "1 quick check due, about a minute.");
+assert.equal(checksDueWords(2, 10.7), "2 quick checks due, about 21 minutes.");
+assert.equal(checksDueWords(2), "2 quick checks due.");
+assert.equal(checksDueWords(0, 5), null);
 assert.equal(checkKicker(1), "A quick check, about a minute.");
 assert.equal(checkKicker(3), "First of 3 quick checks, about 3 minutes.");
 
@@ -60,7 +60,7 @@ assert.equal(checksAlone({ checks_alone: null, sitting: null }), 0);
 assert.equal(checksAlone(null), 0);
 
 
-const due = (more = {}) => ({ checks_alone: 1, sitting: null, opening: { checks: 1, redos: 0 }, first_check: "What is $b$ in $2x^2 - 9x + 4$?", ...more });
+const due = (more = {}) => ({ checks_alone: 1, sitting: null, opening: { checks: 1 }, first_check: "What is $b$ in $2x^2 - 9x + 4$?", ...more });
 assert.deepEqual(firstQuestion(due()), { text: "What is $b$ in $2x^2 - 9x + 4$?", meta: "A quick check, about a minute.", id: null });
 assert.equal(firstQuestion(due({ first_check_id: "item-a" }))?.id, "item-a", "the record's ID for the check goes with it");
 assert.equal(firstQuestion(due({ checks_alone: 3 }))?.meta, "First of 3 quick checks, about 3 minutes.");
@@ -100,10 +100,17 @@ assert.equal(heldAnswerGoes(held(), after({ taskUnseen: true, reply: `Quick chec
 assert.equal(heldAnswerGoes(held(), after({ taskUnseen: false, reply: `Quick check 1: ${Q}` })), "line", "the engine says no task is open");
 
 
-const row = (name, last) => ({ dots: [0, 0, 0], name, what: "", note: "", due: false, next_day: null, last_answer: last });
-const mark = (id, at) => ({ id, at, label: "", mark: "right", help: "none", cold: true, paper: null });
-assert.equal(latestSkill([row("pooled variance", "a"), row("margin of error", "b")], [mark("a", "2026-11-16 09:00"), mark("b", "2026-11-17 08:00")]), "margin of error");
-assert.equal(latestSkill([row("pooled variance", null)], []), null);
+const mark = (id, at, label = "") => ({ id, at, label, mark: "right", help: "none", cold: true, paper: null });
+assert.equal(latestSkill([mark("a", "2026-11-16 09:00", "pooled variance"), mark("b", "2026-11-17 08:00", "margin of error")]), "margin of error");
+assert.equal(latestSkill([]), null);
+assert.equal(latestSkill([mark("a", "2026-10-29 09:00", "interval width"), mark("41:week6.clt", "2026-12-05 10:00", "The central limit theorem")]), "The central limit theorem", "the last thing worked on is named by the answers list alone");
+assert.equal(latestSkill([mark("a", "2026-12-05 10:00", "  ")]), null);
+
+assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: "2026-12-04" }, sitting: null }), "When x-bar is normal, from Fri 4 Dec");
+assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: null }, sitting: null }), "When x-bar is normal");
+assert.equal(firstDue({ first_due: null, sitting: null }), null, "nothing is named when the record has nothing due");
+assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: null }, sitting: { name: "Midterm 2023" } }), null, "not while a paper runs");
+assert.equal(firstDue(null), null);
 
 const day = new Date(2026, 10, 17, 12);
 const at = (daysAgo) => new Date(2026, 10, 17 - daysAgo, 9).getTime();
@@ -118,10 +125,23 @@ assert.equal(courseFact(course(0, null, 0), at(1), false, day), "studied yesterd
 assert.equal(courseFact(course(0, null, 0), null, false, day), "not studied yet");
 assert.equal(courseFact(null, null, false, day), "not studied yet");
 
-assert.equal(dueWords({ checks_due: 2, redos_due: 0 }), "2 quick checks due, about 2 minutes.");
-assert.equal(dueWords({ checks_due: 1, redos_due: 1 }), "1 quick check and 1 paper redo due.");
-assert.equal(dueWords({ checks_due: null, redos_due: 2 }), "2 paper redos due.");
-assert.equal(dueWords({ checks_due: 0, redos_due: 0 }), null);
-assert.equal(dueWords({ checks_due: 1, redos_due: 0, sitting: { name: "Midterm 2023" } }), null, "nothing is said due while a paper runs");
+assert.equal(dueWords({ checks_due: 2, pace_minutes: 3 }), "2 quick checks due, about 6 minutes.");
+assert.equal(dueWords({ checks_due: 2 }), "2 quick checks due.");
+assert.equal(dueWords({ checks_due: null }), null);
+assert.equal(dueWords({ checks_due: 0, pace_minutes: 3 }), null);
+assert.equal(dueWords({ checks_due: 1, pace_minutes: 3, sitting: { name: "Midterm 2023" } }), null, "nothing is said due while a paper runs");
+
+const unchecked = { never_passed: 12, fit: 2, cannot: ["Pooled variance", "Sign of b", "Margin of error", "Width and n", "The t test"] };
+assert.equal(
+  uncheckedWords({ unchecked, sitting: null }),
+  "12 items not yet checked on your own. At this sitting's length 2 can be before the test and 5 cannot: Pooled variance, Sign of b, Margin of error and 2 more.",
+);
+assert.equal(
+  uncheckedWords({ unchecked: { never_passed: 1, fit: 0, cannot: ["Sign of b"] }, sitting: null }),
+  "1 item not yet checked on your own. At this sitting's length 0 can be before the test and 1 cannot: Sign of b.",
+);
+assert.equal(uncheckedWords({ unchecked: null, sitting: null }), null);
+assert.equal(uncheckedWords({ unchecked: { never_passed: 3, fit: 3, cannot: [] }, sitting: null }), null, "when all fit nothing is said");
+assert.equal(uncheckedWords(null), null);
 
 console.log("next checks passed");

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
 pub struct Anchor {
     pub x: f64,

@@ -1,0 +1,27 @@
+[test-groups]
+python = { max-threads = 1 }
+sources = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = '''
+test(/^compute::tests::/)
+| test(/^record::check::tests::/)
+| (binary(it) & (
+    test(/^checks::/)
+    | test(/^mcp_headless::compute_/)
+    | test(/^carried_on::a_new_conversation_is_handed_the_open_task_its_key_and_what_was_said_since$/)
+    | test(/^carried_on::an_answer_after_the_break_is_marked_and_counted_as_the_old_conversation_would_have$/)
+))
+'''
+test-group = "python"
+
+[[profile.default.overrides]]
+filter = '''
+binary(it) & (
+    test(/^export::/)
+    | test(/^source_catch_up::/)
+    | test(/^sources_view::/)
+    | test(/^course_map::/)
+)
+'''
+test-group = "sources"

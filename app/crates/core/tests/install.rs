@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use mg_core::install::{self, RuntimeState};
-use mg_core::{runtime, Store};
+use mg_core::{Store, runtime};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -35,9 +35,9 @@ fn the_apps_copy_is_installed_once_and_another_is_replaced_only_when_agreed() {
     let inside = dir.path().join("Magnesium.app/Contents/MacOS/magnesium");
     let target = dir.path().join("home/.local/bin/magnesium");
     program(&inside, "0.3.0+abc");
-    std::env::set_var(install::BUNDLED_ENV, &inside);
-    std::env::set_var(install::TARGET_ENV, &target);
-    std::env::set_var(runtime::PROGRAM_ENV, &target);
+    unsafe { std::env::set_var(install::BUNDLED_ENV, &inside) };
+    unsafe { std::env::set_var(install::TARGET_ENV, &target) };
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &target) };
     let store = Store::at(dir.path().join("window"));
 
     let first = install::check(&store);
@@ -75,9 +75,9 @@ fn a_copy_older_than_the_window_needs_is_refused_and_cannot_be_kept() {
     let inside = dir.path().join("Magnesium.app/Contents/MacOS/magnesium");
     let target = dir.path().join("home/.local/bin/magnesium");
     program(&inside, "0.3.0+abc");
-    std::env::set_var(install::BUNDLED_ENV, &inside);
-    std::env::set_var(install::TARGET_ENV, &target);
-    std::env::set_var(runtime::PROGRAM_ENV, &target);
+    unsafe { std::env::set_var(install::BUNDLED_ENV, &inside) };
+    unsafe { std::env::set_var(install::TARGET_ENV, &target) };
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &target) };
     let store = Store::at(dir.path().join("window"));
 
     stand_in(&target, "0.2.0", None);
@@ -104,7 +104,7 @@ fn a_copy_older_than_the_window_needs_is_refused_and_cannot_be_kept() {
     assert_eq!(both.state, RuntimeState::Failed, "{both:?}");
     assert!(both.message.unwrap().contains("Download the app again"));
 
-    std::env::remove_var(install::BUNDLED_ENV);
+    unsafe { std::env::remove_var(install::BUNDLED_ENV) };
     stand_in(&target, env!("CARGO_PKG_VERSION"), None);
     let source = install::check(&store);
     assert_eq!(source.state, RuntimeState::TooOld, "{source:?}");

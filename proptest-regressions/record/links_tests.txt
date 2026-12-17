@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4a90667668e0dc5308de8a712ba5c297e06bfeaf760e9e984f117ca961f8f54e # shrinks to story = Story { uses: [], pairs: [(2, 3)], days: [[(4, false)], [(0, false), (5, false)], [(2, false)], [(1, false), (3, false)]] }

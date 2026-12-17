@@ -18,6 +18,14 @@ pub(crate) const INDEX_SCHEMA_VERSION: i64 = 10;
 pub(crate) const INDEX_INITIALIZATION_BUDGET: Duration = Duration::from_secs(2);
 pub(crate) const INDEX_DIAGNOSTIC_BUDGET: Duration = Duration::from_secs(5);
 
+const RANKED_TABLE_UPGRADE_BUDGET: Duration = Duration::from_secs(60);
+
+const READER_VERSION_UPGRADE: &str = "
+ALTER TABLE source_manifest ADD COLUMN reader_version INTEGER
+    CHECK (reader_version IS NULL OR reader_version >= 1);
+ALTER TABLE source_manifest ADD COLUMN reader_content_sha256 TEXT;
+";
+
 pub(crate) const INDEX_SCHEMA: &str = r#"
 CREATE TABLE source_index_metadata (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -50,7 +58,9 @@ CREATE TABLE source_manifest (
     extraction_method_version TEXT,
     extraction_coverage TEXT,
     extraction_missing_json TEXT,
-    extraction_warnings_json TEXT
+    extraction_warnings_json TEXT,
+    reader_version INTEGER CHECK (reader_version IS NULL OR reader_version >= 1),
+    reader_content_sha256 TEXT
 ) STRICT;
 
 -- This is the sole owner of source revisions. Material state changes invalidate
@@ -126,13 +136,23 @@ CREATE VIRTUAL TABLE source_search USING fts5(
     tokenize = "unicode61 tokenchars '_'"
 );
 
--- Matching preserves original text. Ranking omits repeated navigation only.
 CREATE VIRTUAL TABLE source_search_ranked USING fts5(
     path,
     structural_path,
     body,
     symbols,
-    tokenize = "unicode61 tokenchars '_'"
+    tokenize = "porter unicode61 tokenchars '_'"
+);
+"#;
+
+const RANKED_TABLE_UPGRADE: &str = r#"
+DROP TABLE IF EXISTS source_search_ranked;
+CREATE VIRTUAL TABLE source_search_ranked USING fts5(
+    path,
+    structural_path,
+    body,
+    symbols,
+    tokenize = "porter unicode61 tokenchars '_'"
 );
 "#;
 
@@ -156,7 +176,61 @@ pub(crate) fn open_index_with_budget(
     Ok(connection)
 }
 
+fn ranks_by_word_stem(connection: &Connection, path: &Path) -> Result<bool, ManifestError> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema
+             WHERE name = 'source_search_ranked' AND sql LIKE '%porter%')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|source| sqlite(path, "inspect the source-index ranking table", source))
+}
+
+fn upgrade_ranked_table(
+    path: &Path,
+    to_check: Duration,
+    cancellation: &OperationCancellation,
+) -> Result<(), ManifestError> {
+    let budget = IndexBudget::new(to_check, cancellation, "ranking check");
+    let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, true)?;
+    let due = identity(&checked, path)
+        .map(|found| found == (INDEX_APPLICATION_ID, INDEX_SCHEMA_VERSION))
+        .and_then(|ours| Ok(ours && !ranks_by_word_stem(&checked, path)?));
+    if !budget.finish(&checked, path, due)? {
+        return Ok(());
+    }
+    drop(checked);
+    let budget = IndexBudget::new(RANKED_TABLE_UPGRADE_BUDGET, cancellation, "ranking upgrade");
+    let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE, &budget, false)?;
+    let result = (|| {
+        let transaction = begin_write(
+            &connection,
+            path,
+            "start source-index ranking upgrade",
+            budget.deadline,
+            &budget.cancellation,
+        )?;
+        if ranks_by_word_stem(&transaction, path)? {
+            return Ok(());
+        }
+        transaction
+            .execute_batch(RANKED_TABLE_UPGRADE)
+            .map_err(|source| sqlite(path, "replace the source-index ranking table", source))?;
+        super::ranking::fill_ranked_table(&transaction, path)?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite(path, "commit source-index ranking upgrade", source))
+    })();
+    budget.finish(&connection, path, result)
+}
+
 pub(crate) fn open_index_for_write(path: &Path) -> Result<Connection, ManifestError> {
+    upgrade_ranked_table(
+        path,
+        INDEX_INITIALIZATION_BUDGET,
+        &OperationCancellation::none(),
+    )?;
     let budget = IndexBudget::new(
         INDEX_INITIALIZATION_BUDGET,
         &OperationCancellation::none(),
@@ -165,8 +239,45 @@ pub(crate) fn open_index_for_write(path: &Path) -> Result<Connection, ManifestEr
     let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, false)?;
     budget.finish(&checked, path, validate_identity(&checked, path))?;
     let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE, &budget, false)?;
-    budget.finish(&connection, path, validate_identity(&connection, path))?;
+    let result = validate_identity(&connection, path).and_then(|()| {
+        if has_reader_version(&connection, path)? {
+            return Ok(());
+        }
+        let transaction = begin_write(
+            &connection,
+            path,
+            "start source-index reader-version upgrade",
+            budget.deadline,
+            &budget.cancellation,
+        )?;
+        add_reader_version(&transaction, path)?;
+        transaction
+            .commit()
+            .map_err(|source| sqlite(path, "commit source-index reader-version upgrade", source))
+    });
+    budget.finish(&connection, path, result)?;
     Ok(connection)
+}
+
+fn has_reader_version(connection: &Connection, path: &Path) -> Result<bool, ManifestError> {
+    connection
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('source_manifest')
+             WHERE name IN ('reader_version', 'reader_content_sha256')",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|columns| columns == 2)
+        .map_err(|source| sqlite(path, "inspect source-index reader version", source))
+}
+
+fn add_reader_version(connection: &Connection, path: &Path) -> Result<(), ManifestError> {
+    if has_reader_version(connection, path)? {
+        return Ok(());
+    }
+    connection
+        .execute_batch(READER_VERSION_UPGRADE)
+        .map_err(|source| sqlite(path, "add source-index reader version", source))
 }
 
 pub(crate) fn initialize_index(
@@ -174,13 +285,17 @@ pub(crate) fn initialize_index(
     duration: Duration,
     cancellation: &OperationCancellation,
 ) -> Result<Connection, ManifestError> {
+    cancellation.check()?;
+    validate_path(path)?;
+    let exists = path
+        .try_exists()
+        .map_err(|source| io_error("inspect source index", path, source))?;
+    if exists {
+        upgrade_ranked_table(path, duration, cancellation)?;
+    }
     let budget = IndexBudget::new(duration, cancellation, "initialization");
     budget.check(path)?;
-    validate_path(path)?;
-    if path
-        .try_exists()
-        .map_err(|source| io_error("inspect source index", path, source))?
-    {
+    if exists {
         let checked = connect(path, OpenFlags::SQLITE_OPEN_READ_ONLY, &budget, true)?;
         let snapshot = checked
             .unchecked_transaction()
@@ -215,6 +330,8 @@ pub(crate) fn initialize_index(
             transaction
                 .pragma_update(None, "user_version", INDEX_SCHEMA_VERSION)
                 .map_err(|source| sqlite(path, "set source-index schema version", source))?;
+        } else {
+            add_reader_version(&transaction, path)?;
         }
         budget.check(path)?;
         transaction
@@ -560,7 +677,7 @@ fn wrong_identity(path: &Path, (application_id, schema_version): (i64, i64)) -> 
 
 fn incompatible(path: &Path, detail: &str) -> ManifestError {
     ManifestError::Invalid(format!(
-        "source index {} {detail}. The file was not rebuilt. To rebuild the derived source cache, stop Magnesium processes, preserve and move this file and any matching -wal/-shm/-journal sidecars out of {control}/index together, then run magnesium init and retry the source query. Do not move or delete {control}/state.sqlite; preserve foreign databases for their owner.",
+        "source index {} {detail}. The file was not rebuilt. To rebuild the derived source cache, stop Magnesium processes, preserve and move this file and any matching -wal/-shm/-journal sidecars out of {control}/index together, then run magnesium init and retry the source query. Do not move or delete {control}/record.sqlite; preserve foreign databases for their owner.",
         path.display(),
         control = crate::workspace::CONTROL_DIR
     ))
@@ -635,9 +752,7 @@ pub(crate) mod sql_trace {
                     | rusqlite::trace::TraceEventCodes::SQLITE_TRACE_ROW,
                 Some(|event| {
                     if let rusqlite::trace::TraceEvent::Row(statement) = &event
-                        && statement
-                            .sql()
-                            .starts_with("WITH ranked_matches AS MATERIALIZED")
+                        && statement.sql().starts_with("SELECT rowid, -bm25(")
                     {
                         HOOK.with(|slot| {
                             if let Some(hook) = slot.borrow_mut().as_mut() {

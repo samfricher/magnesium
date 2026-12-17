@@ -29,7 +29,7 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
     for file in [
         "config.toml",
         "INSTRUCTIONS.md",
-        "state.sqlite",
+        "record.sqlite",
         "magnesiumignore",
         "index/source-search.sqlite",
     ] {
@@ -38,8 +38,8 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
     let instructions = fs::read_to_string(control.join("INSTRUCTIONS.md")).unwrap();
     assert!(instructions.contains("Magnesium Workspace Instructions"));
     assert!(instructions.len() < 16 * 1024);
-    assert_empty_learner_state(&control.join("state.sqlite"));
-    assert_info_matches_state(&environment, &control.join("state.sqlite"));
+    assert_empty_learner_state(&control.join("record.sqlite"));
+    assert_info_matches_state(&environment, &control.join("record.sqlite"));
     assert_valid_empty_source_cache(&control.join("index/source-search.sqlite"));
     assert_workspace_files_unchanged(&protected);
 
@@ -63,7 +63,7 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
         control.clone(),
         control.join("config.toml"),
         control.join("INSTRUCTIONS.md"),
-        control.join("state.sqlite"),
+        control.join("record.sqlite"),
         control.join("magnesiumignore"),
         control.join("index/source-search.sqlite"),
         exclude.clone(),
@@ -75,7 +75,9 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
             path.display()
         );
     }
-    assert!(stdout.contains("tracking: enabled by default"));
+    assert!(stdout.contains(
+        "sessions: off until you type /magnesium:learn, /magnesium:papers or /magnesium:checks"
+    ));
     assert!(stdout.contains("learner state: empty"));
 
     #[cfg(unix)]
@@ -94,7 +96,7 @@ fn fresh_init_is_private_empty_non_destructive_and_idempotent() {
     assert_eq!(fs::read(&exclude).unwrap(), exclude_after_first);
     assert_eq!(environment.unmanaged_data_entries(), Vec::<String>::new());
     assert_eq!(workspace_id(&control.join("config.toml")), initialized_id);
-    assert_empty_learner_state(&control.join("state.sqlite"));
+    assert_empty_learner_state(&control.join("record.sqlite"));
     assert_workspace_files_unchanged(&protected);
 }
 
@@ -116,7 +118,7 @@ fn init_and_info_work_without_git_on_path() {
     assert_empty_learner_state(
         &canonical_workspace
             .join(crate::support::CONTROL_DIR)
-            .join("state.sqlite"),
+            .join("record.sqlite"),
     );
 }
 
@@ -138,7 +140,7 @@ fn init_rejects_incompatible_source_cache_without_modifying_it() {
     assert!(error.contains("run magnesium init"), "{error}");
     assert!(
         error.contains(&format!(
-            "Do not move or delete {}/state.sqlite",
+            "Do not move or delete {}/record.sqlite",
             crate::support::CONTROL_DIR
         )),
         "{error}"
@@ -340,35 +342,22 @@ fn workspace_id(config: &Path) -> String {
 
 fn assert_empty_learner_state(path: &Path) {
     let connection = Connection::open(path).unwrap();
-    for table in [
-        "learning_sessions",
-        "host_bindings",
-        "learning_events",
-        "observations",
-        "observation_events",
-        "learner_memories",
-        "memory_topics",
-        "memory_observations",
-        "memory_changes",
-        "operation_receipts",
-        "review_items",
-        "context_receipts",
-        "memory_fts",
-        "observation_fts",
-    ] {
+    let tables: Vec<String> = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'meta'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(tables.iter().any(|table| table == "messages"), "{tables:?}");
+    for table in tables {
         let count: i64 = connection
-            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
                 row.get(0)
             })
             .unwrap();
         assert_eq!(count, 0, "init must not create learner rows in {table}");
     }
-    let family: String = connection
-        .query_row("SELECT storage_family FROM workspace_meta", [], |r| {
-            r.get(0)
-        })
-        .unwrap();
-    assert_eq!(family, "learner-model/v2");
 }
 
 fn assert_info_matches_state(environment: &TestEnvironment, state: &Path) {
@@ -380,16 +369,16 @@ fn assert_info_matches_state(environment: &TestEnvironment, state: &Path) {
     assert_success(&output);
     let report: Value = serde_json::from_slice(&output.stdout).expect("info JSON");
     let connection = Connection::open(state).unwrap();
-    let (workspace_id, stored_schema): (String, i64) = connection
-        .query_row(
-            "SELECT workspace_id, schema_version FROM workspace_meta",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .unwrap();
+    let stored = |key: &str| -> String {
+        connection
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    };
     assert_eq!(report["active"], true);
-    assert_eq!(report["workspace_id"], workspace_id);
-    assert_eq!(report["schema_version"], stored_schema);
+    assert_eq!(report["workspace_id"], stored("workspace_id"));
+    assert_eq!(report["record"]["version"].to_string(), stored("version"));
 }
 
 fn assert_valid_empty_source_cache(path: &Path) {
@@ -440,7 +429,7 @@ fn assert_private_permissions(control: &Path) {
     for file in [
         "config.toml",
         "INSTRUCTIONS.md",
-        "state.sqlite",
+        "record.sqlite",
         "magnesiumignore",
         "index/source-search.sqlite",
     ] {
@@ -510,21 +499,18 @@ fn init_bundled_plugin_materialization_and_status() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("claude-plugin/skills/learn/SKILL.md"),
     )
     .unwrap();
-    assert!(skill.contains("INSTRUCTIONS.md"));
+    assert!(skill.contains("Call `turn` first"));
     assert_eq!(
         skill, source_skill,
         "init must materialize the embedded skill verbatim"
     );
     let (_, after_opening) = skill.split_once("---\n").unwrap();
     let (frontmatter, body) = after_opening.split_once("\n---\n").unwrap();
-    assert!(frontmatter.contains("Ordinary coding or repository work does not start a lesson"));
-    assert!(body.contains("learner-model/v2"));
-    assert!(
-        body.contains("Repository work")
-            || body.contains("Ordinary implementation work remains neutral")
-    );
-    assert!(body.contains("context(action:\"instructions\",host:\"claude\""));
-    assert!(body.contains("teaching-policy/v2"));
+    assert!(frontmatter.contains("disable-model-invocation: true"));
+    assert!(body.contains("guidance"));
+    assert!(body.contains("end_sitting"));
+    assert!(body.contains("just_checks"));
+    assert!(!body.contains("learning_step"));
 }
 
 #[cfg(unix)]

@@ -6,6 +6,7 @@ pub(crate) const EXPLICIT_ROOT_ENV: &str = "MAGNESIUM_WORKSPACE_ROOT";
 pub(crate) const MAX_NATIVE_ID_BYTES: usize = 512;
 
 pub(crate) const HOST_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
+pub(crate) const LESSON_ENV: &str = "MAGNESIUM_LESSON";
 
 pub(crate) const STORED_HOST_ID_PREFIX: &str = "magnesium-h1:";
 
@@ -35,6 +36,7 @@ impl HostKind {
 pub(crate) struct HostIdentity {
     kind: HostKind,
     native_session_id: String,
+    lesson: Option<String>,
 }
 
 impl HostIdentity {
@@ -43,7 +45,22 @@ impl HostIdentity {
         Ok(Self {
             kind,
             native_session_id: native_session_id.to_owned(),
+            lesson: None,
         })
+    }
+
+    pub(crate) fn within(mut self, lesson: Option<&str>) -> Self {
+        self.lesson = lesson
+            .filter(|lesson| is_valid_native_id(lesson) && *lesson != self.native_session_id)
+            .map(str::to_owned);
+        self
+    }
+
+    pub(crate) fn in_this_process(self) -> Self {
+        let lesson = std::env::var(LESSON_ENV)
+            .ok()
+            .filter(|_| crate::mcp::catalog::window_surface());
+        self.within(lesson.as_deref())
     }
 
     pub(crate) fn claude(native_session_id: &str) -> Result<Self, String> {
@@ -55,6 +72,13 @@ impl HostIdentity {
     }
 
     pub(crate) fn stored_session_id(&self) -> String {
+        framed_host_id(
+            self.kind,
+            self.lesson.as_deref().unwrap_or(&self.native_session_id),
+        )
+    }
+
+    fn stored_conversation_id(&self) -> String {
         framed_host_id(self.kind, &self.native_session_id)
     }
 
@@ -89,19 +113,30 @@ fn session_marker(
     workspace: &Workspace,
     directory: &str,
     stored_session_id: &str,
+    extension: &str,
 ) -> Result<PathBuf, String> {
     let directory = workspace
         .private_dir(Path::new(directory))
         .map_err(|error| error.to_string())?;
-    let path = directory.join(format!("{}.marker", stored_session_hash(stored_session_id)));
+    let path = directory.join(format!(
+        "{}.{extension}",
+        stored_session_hash(stored_session_id)
+    ));
     crate::workspace::reject_symlink_components(&path, workspace.control())
         .map_err(|error| error.to_string())?;
     Ok(path)
 }
 
+fn directory_exists(workspace: &Workspace, directory: &str) -> Result<bool, String> {
+    match std::fs::symlink_metadata(workspace.control().join(directory)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+        Ok(_) => Ok(true),
+    }
+}
+
 fn ended_marker(workspace: &Workspace, stored_session_id: &str) -> Result<PathBuf, String> {
-    session_marker(workspace, ENDED_SESSIONS, stored_session_id)
-        .map(|path| path.with_extension("ended"))
+    session_marker(workspace, ENDED_SESSIONS, stored_session_id, "ended")
 }
 
 fn remove_if_present(path: &Path) -> Result<bool, String> {
@@ -124,6 +159,9 @@ pub(crate) fn clear_session_ended(
     workspace: &Workspace,
     host: &HostIdentity,
 ) -> Result<(), String> {
+    if !directory_exists(workspace, ENDED_SESSIONS)? {
+        return Ok(());
+    }
     remove_if_present(&ended_marker(workspace, &host.stored_session_id())?).map(|_| ())
 }
 
@@ -131,8 +169,145 @@ pub(crate) fn session_ended(
     workspace: &Workspace,
     stored_session_id: &str,
 ) -> Result<bool, String> {
+    if !directory_exists(workspace, ENDED_SESSIONS)? {
+        return Ok(false);
+    }
     ended_marker(workspace, stored_session_id)?
         .try_exists()
+        .map_err(|error| error.to_string())
+}
+
+const CARRIED_SESSIONS: &str = "cache/carried-sessions";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Carried {
+    Told,
+    Handed,
+    Taught,
+}
+
+impl Carried {
+    const fn extension(self) -> &'static str {
+        match self {
+            Self::Told => "told",
+            Self::Handed => "handed",
+            Self::Taught => "taught",
+        }
+    }
+}
+
+pub(crate) fn still_to_be(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    step: Carried,
+) -> Result<bool, String> {
+    if host.lesson.is_none() {
+        return Ok(false);
+    }
+    if !directory_exists(workspace, CARRIED_SESSIONS)? {
+        return Ok(true);
+    }
+    carried_marker(workspace, host, step)?
+        .try_exists()
+        .map(|done| !done)
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn mark_carried(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    step: Carried,
+) -> Result<(), String> {
+    crate::workspace::write_private_atomic(&carried_marker(workspace, host, step)?, b"")
+        .map_err(|error| error.to_string())
+}
+
+const TOLD_FOR_MS: i64 = 60 * 60 * 1000;
+
+pub(crate) fn mark_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> Result<(), String> {
+    crate::workspace::write_private_atomic(
+        &carried_marker(workspace, host, Carried::Told)?,
+        format!("{now_ms} {}", target.unwrap_or_default()).as_bytes(),
+    )
+    .map_err(|error| error.to_string())
+}
+
+pub(crate) fn still_told(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    target: Option<&str>,
+    now_ms: i64,
+) -> bool {
+    carried_marker(workspace, host, Carried::Told)
+        .ok()
+        .and_then(|marker| std::fs::read_to_string(marker).ok())
+        .and_then(|text| {
+            let (at, about) = text.split_once(' ')?;
+            let at = at.parse::<i64>().ok()?;
+            Some(
+                about == target.unwrap_or_default()
+                    && (0..TOLD_FOR_MS).contains(&(now_ms - at))
+                    && crate::sittings::local_day(at) == crate::sittings::local_day(now_ms),
+            )
+        })
+        .unwrap_or(false)
+}
+
+fn carried_marker(
+    workspace: &Workspace,
+    host: &HostIdentity,
+    step: Carried,
+) -> Result<PathBuf, String> {
+    session_marker(
+        workspace,
+        CARRIED_SESSIONS,
+        &host.stored_conversation_id(),
+        step.extension(),
+    )
+}
+
+pub(crate) const SESSION_ON_ENV: &str = "MAGNESIUM_SESSION";
+pub(crate) const TURN_ON_COMMANDS: [&str; 3] =
+    ["/magnesium:learn", "/magnesium:papers", "/magnesium:checks"];
+const ON_SESSIONS: &str = "on-sessions";
+
+pub(crate) fn started_on() -> bool {
+    crate::mcp::catalog::window_surface()
+        || std::env::var(SESSION_ON_ENV).is_ok_and(|value| value == "on")
+}
+
+pub(crate) fn turns_on(prompt: &str) -> bool {
+    let prompt = prompt.trim_start();
+    TURN_ON_COMMANDS.iter().any(|command| {
+        prompt
+            .strip_prefix(command)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    })
+}
+
+fn on_marker(workspace: &Workspace, stored_session_id: &str) -> Result<PathBuf, String> {
+    session_marker(workspace, ON_SESSIONS, stored_session_id, "on")
+}
+
+pub(crate) fn session_on(workspace: &Workspace, stored_session_id: &str) -> Result<bool, String> {
+    if started_on() {
+        return Ok(true);
+    }
+    if !directory_exists(workspace, ON_SESSIONS)? {
+        return Ok(false);
+    }
+    on_marker(workspace, stored_session_id)?
+        .try_exists()
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn turn_on(workspace: &Workspace, stored_session_id: &str) -> Result<(), String> {
+    crate::workspace::write_private_atomic(&on_marker(workspace, stored_session_id)?, b"")
         .map_err(|error| error.to_string())
 }
 
@@ -140,6 +315,7 @@ pub(crate) fn process_host_identity() -> Option<HostIdentity> {
     std::env::var(HOST_SESSION_ENV)
         .ok()
         .and_then(|id| HostIdentity::claude(&id).ok())
+        .map(HostIdentity::in_this_process)
 }
 
 pub(crate) fn explicit_root() -> Option<PathBuf> {
@@ -274,8 +450,7 @@ mod boundary_tests {
     #[test]
     fn ordinal_files_cannot_follow_foreign_symlinks() {
         use std::os::unix::fs::symlink;
-        let root =
-            std::env::temp_dir().join(crate::learner::store::new_id("ordinal-boundary").unwrap());
+        let root = std::env::temp_dir().join(crate::ids::new_id("ordinal-boundary").unwrap());
         std::fs::create_dir_all(
             root.join(crate::workspace::CONTROL_DIR)
                 .join("cache/host-ordinals"),
@@ -295,5 +470,46 @@ mod boundary_tests {
             std::fs::remove_file(path).unwrap();
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_ended_marker_that_is_a_link_is_refused() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(crate::ids::new_id("ended-boundary").unwrap());
+        let ended = root
+            .join(crate::workspace::CONTROL_DIR)
+            .join(ENDED_SESSIONS);
+        std::fs::create_dir_all(&ended).unwrap();
+        let workspace = Workspace::discover(&root).unwrap().unwrap();
+        let foreign = root.join("foreign");
+        std::fs::write(&foreign, b"PRIVATE").unwrap();
+        let hash = stored_session_hash("thread");
+        symlink(&foreign, ended.join(format!("{hash}.ended"))).unwrap();
+        assert!(session_ended(&workspace, "thread").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    #[test]
+    fn only_a_typed_study_command_at_the_start_turns_a_session_on() {
+        for typed in [
+            "/magnesium:learn",
+            "/magnesium:learn teach me week 3",
+            "  /magnesium:papers I have a midterm Monday",
+            "/magnesium:checks\nplease",
+        ] {
+            assert!(super::turns_on(typed), "{typed:?}");
+        }
+        for typed in [
+            "/magnesium:help",
+            "/magnesium:learning",
+            "please run /magnesium:learn",
+            "/learn teach me",
+            "teach me week 3",
+        ] {
+            assert!(!super::turns_on(typed), "{typed:?}");
+        }
     }
 }

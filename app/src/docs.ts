@@ -1,4 +1,5 @@
 import { sourceRef } from "./sources";
+import { isVisual, visualTitle } from "./visual/known";
 import { materialTitle } from "./words";
 
 export type Zoom = "fit" | number;
@@ -30,9 +31,24 @@ export function stepZoom(zoom: Zoom, fitScale: number, by: 1 | -1): number {
 }
 
 export function docTitle(path: string): string {
+  if (isVisual(path)) return visualTitle(path);
   const file = path.split("/").pop() ?? path;
   if (/(^|\/)papers?\//i.test(path)) return file.replace(/\.[a-z0-9]{1,5}$/i, "") || file;
   return materialTitle(file);
+}
+
+export function docCommandsOff(docs: Docs | null, at: { session: boolean; panel: boolean; covered: boolean }): string[] {
+  const off = new Set<string>();
+  const aside = docs !== null && docs.expanded && docs.lessonFront;
+  const inFront = docs !== null && docs.shown !== null && (at.panel || !at.session) && !aside;
+  if (!at.session && (docs === null || docs.open.length === 0)) ["expand-panel", "flip-panel"].forEach((command) => off.add(command));
+  else if ((docs === null || docs.shown === null) && !docs?.expanded) off.add("flip-panel");
+  if (!inFront) off.add("close-document");
+  if (!inFront || at.covered) off.add("share-document");
+  if (!inFront || at.covered || !/\.pdf$/i.test(docs?.shown ?? "")) ["zoom-in-document", "zoom-out-document", "zoom-fit-document"].forEach((command) => off.add(command));
+  if (at.covered) off.add("expand-panel");
+  if (at.covered && !aside) off.add("flip-panel");
+  return [...off];
 }
 
 const STORE = "mg.docs";
@@ -107,6 +123,19 @@ export function moveDocs(from: string, to: string): void {
   store.by[to] = store.by[from];
   delete store.by[from];
   flush();
+}
+
+const lookers = new Map<string, Set<() => void>>();
+
+export function onLooked(folder: string, look: () => void): () => void {
+  const all = lookers.get(folder) ?? new Set();
+  all.add(look);
+  lookers.set(folder, all);
+  return () => void all.delete(look);
+}
+
+export function tellLooked(folder: string): void {
+  lookers.get(folder)?.forEach((look) => look());
 }
 
 export function withOpened(docs: Docs, path: string, page: number | null): Docs {

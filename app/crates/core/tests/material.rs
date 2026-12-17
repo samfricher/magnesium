@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use mg_core::claude::ClaudeCode;
 use mg_core::{Manager, Store};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -100,7 +100,7 @@ impl Scratch {
             folder,
             binary,
         };
-        std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper());
+        unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, scratch.wrapper()) };
         scratch
     }
 
@@ -113,6 +113,7 @@ impl Scratch {
             ("XDG_CONFIG_HOME".to_owned(), path("config")),
             ("TMPDIR".to_owned(), path("tmp")),
             ("CLAUDE_CODE_SESSION_ID".to_owned(), "material".to_owned()),
+            ("MAGNESIUM_SESSION".to_owned(), "on".to_owned()),
         ]
     }
 
@@ -243,10 +244,12 @@ fn a_pdf_dropped_on_a_course_is_found_by_the_tutors_search_and_a_scan_is_said() 
         .unwrap_or_else(|| panic!("search did not find the dropped PDF: {hits:?}"));
     assert_eq!(hit["anchor_kind"], "page");
     assert_eq!(hit["anchor_start"], 1);
-    assert!(scratch
-        .search("posterior")
-        .iter()
-        .all(|hit| hit["path"] != "Study/materials/api tokens.md"));
+    assert!(
+        scratch
+            .search("posterior")
+            .iter()
+            .all(|hit| hit["path"] != "Study/materials/api tokens.md")
+    );
 }
 
 #[test]
@@ -291,7 +294,7 @@ fn an_older_runtime_with_no_such_command_is_admitted_to() {
     )
     .unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(mg_core::runtime::PROGRAM_ENV, &program);
+    unsafe { std::env::set_var(mg_core::runtime::PROGRAM_ENV, &program) };
     let folder = dir.path().join("Course");
     fs::create_dir_all(&folder).unwrap();
     let source = dir.path().join("notes.md");

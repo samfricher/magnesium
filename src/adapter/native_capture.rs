@@ -1,5 +1,8 @@
 use crate::{
-    learner::{HostContext, RawEvent},
+    message::{
+        Confidence, HostContext, MESSAGE, MessageIntent, Metadata, NewMessage, SourceSeen, Speaker,
+        TEXT_BYTES, WindowDispute, WindowSaid,
+    },
     workspace::Workspace,
 };
 use hmac::{Hmac, KeyInit, Mac};
@@ -181,28 +184,109 @@ pub(crate) fn learner_text<'a>(host: &HostContext, text: &'a str) -> Cow<'a, str
     if host.host_kind != "claude" {
         return Cow::Borrowed(text);
     }
-    let text = without_talk_lead(text).unwrap_or(text);
+    let text = window_block(text).map_or(text, |block| block.words);
     match without_paste_tags(text) {
         Cow::Borrowed(text) => Cow::Borrowed(without_magnesium_command(text)),
         Cow::Owned(text) => Cow::Owned(without_magnesium_command(&text).to_owned()),
     }
 }
-pub(crate) const TALK_LEAD: &str = "(This is not an answer to the task, so please don't mark it.)";
+pub(crate) const WINDOW_SAYS: &str = "(Study window)";
 
-fn without_talk_lead(text: &str) -> Option<&str> {
-    let rest = text.trim_start().strip_prefix(TALK_LEAD)?;
-    let words = rest.trim_start_matches([' ', '\t']);
-    let words = words
-        .strip_prefix("\r\n")
-        .or_else(|| words.strip_prefix('\n'))
-        .or_else(|| words.is_empty().then_some(words))?;
-    Some(trim_blank_lines(words))
+struct WindowBlock<'a> {
+    words: &'a str,
+    said: WindowSaid,
+    intent: Option<MessageIntent>,
 }
 
-pub(crate) fn intent(host: &HostContext, text: &str) -> Option<crate::learner::MessageIntent> {
-    (host.host_kind == "claude" && without_talk_lead(text).is_some())
-        .then_some(crate::learner::MessageIntent::Talk)
+fn block_of<'a>(host: &HostContext, text: &'a str) -> Option<WindowBlock<'a>> {
+    (host.host_kind == "claude")
+        .then(|| window_block(text))
+        .flatten()
 }
+
+pub(crate) fn said(host: &HostContext, text: &str) -> Option<WindowSaid> {
+    block_of(host, text).map(|block| block.said)
+}
+
+pub(crate) fn intent(host: &HostContext, text: &str) -> Option<MessageIntent> {
+    block_of(host, text).and_then(|block| block.intent)
+}
+
+fn window_block(text: &str) -> Option<WindowBlock<'_>> {
+    let body = text.trim_end();
+    let mut begins = body.len();
+    let after = body.split_inclusive('\n').rev().find_map(|line| {
+        let after = begins;
+        begins -= line.len();
+        (line.trim() == WINDOW_SAYS).then_some(after)
+    })?;
+    let mut said = WindowSaid::default();
+    let mut intent = None;
+    for line in body[after..]
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(word) = line.strip_prefix("Confidence: ") {
+            said.confidence = Some(match word {
+                "sure" => Confidence::Sure,
+                "unsure" => Confidence::Unsure,
+                "guess" => Confidence::Guess,
+                _ => return None,
+            });
+        } else if let Some(word) = line.strip_prefix("Source: ") {
+            said.source = Some(match word {
+                "closed" => SourceSeen::Closed,
+                "open" => SourceSeen::Open,
+                "peeked" => SourceSeen::Peeked,
+                _ => return None,
+            });
+        } else if line == "Sent as: answer" {
+            intent = Some(MessageIntent::Answer);
+        } else if let Some((answer, item)) = line
+            .strip_prefix("Mark disputed: ")
+            .and_then(|mark| mark.split_once(':'))
+            .filter(|(answer, item)| !answer.trim().is_empty() && !item.trim().is_empty())
+        {
+            said.disputes.push(WindowDispute {
+                answer: answer.trim().to_owned(),
+                item: item.trim().to_owned(),
+            });
+        } else if let Some(expression) = line
+            .strip_prefix("Expression: ")
+            .map(str::trim)
+            .filter(|expression| !expression.is_empty())
+        {
+            said.expression = Some(expression.to_owned());
+        } else if !line.starts_with("Picture: ") && line != "Sent from: the line" {
+            return None;
+        }
+    }
+    Some(WindowBlock {
+        words: body[..begins].trim_end(),
+        said,
+        intent,
+    })
+}
+
+pub(crate) fn from_claude_code(text: &str) -> bool {
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    let end = rest
+        .find(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .unwrap_or(rest.len());
+    let (name, after) = rest.split_at(end);
+    let envelope = name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.contains('-')
+        && name.split('-').all(|part| !part.is_empty());
+    envelope
+        && after.starts_with(|c: char| c == '>' || c.is_whitespace())
+        && text.len() > name.len() + 2
+        && text.ends_with(&format!("</{name}>"))
+}
+
 fn without_magnesium_command(text: &str) -> &str {
     let Some(rest) = text.strip_prefix("/magnesium:") else {
         return text;
@@ -267,9 +351,9 @@ pub(crate) fn issue(
     text: &str,
     now: i64,
 ) -> Result<String, String> {
+    let chosen = said(host, text);
     let text = learner_text(host, text);
-    if host.host_kind == "tool_only" || now < 0 || text.len() > crate::learner::limits::EVENT_BYTES
-    {
+    if host.host_kind == "tool_only" || now < 0 || text.len() > TEXT_BYTES {
         return Err(failure());
     }
     initialize(workspace)?;
@@ -296,7 +380,7 @@ pub(crate) fn issue(
     marker.extend(issued.to_be_bytes());
     marker.extend(expires.to_be_bytes());
     crate::workspace::write_private_atomic(&path, &marker).map_err(|e| e.to_string())?;
-    let mac = signature(workspace, host, &marker, &text)?;
+    let mac = signature(workspace, host, &marker, &text, chosen.as_ref())?;
     Ok(hex(&mac.finalize().into_bytes()[..TAG_BYTES]))
 }
 fn signature(
@@ -304,6 +388,7 @@ fn signature(
     host: &HostContext,
     marker: &[u8],
     text: &str,
+    chosen: Option<&WindowSaid>,
 ) -> Result<Signature, String> {
     let mut mac = Signature::new_from_slice(&key(workspace)?).map_err(|_| failure())?;
     mac.update(DOMAIN);
@@ -311,6 +396,10 @@ fn signature(
     mac.update(&host_digest(host));
     mac.update(marker);
     mac.update(&digest(text.as_bytes()));
+    if let Some(chosen) = chosen {
+        let chosen = serde_json::to_vec(chosen).map_err(|_| failure())?;
+        mac.update(&digest(&chosen));
+    }
     Ok(mac)
 }
 pub(crate) fn verify(
@@ -319,10 +408,11 @@ pub(crate) fn verify(
     ticket: &str,
     text: &str,
     now: i64,
-) -> Result<RawEvent, String> {
+) -> Result<NewMessage, String> {
     let raw = text;
+    let chosen = said(host, raw);
     let text = learner_text(host, text);
-    if host.host_kind == "tool_only" || text.len() > crate::learner::limits::EVENT_BYTES {
+    if host.host_kind == "tool_only" || text.len() > TEXT_BYTES {
         return Err(failure());
     }
     let tag = unhex(ticket)?;
@@ -336,19 +426,19 @@ pub(crate) fn verify(
     if issued > now || expires < now || expires.checked_sub(issued) != Some(TTL_MS) {
         return Err(failure());
     }
-    signature(workspace, host, &marker, &text)?
+    signature(workspace, host, &marker, &text, chosen.as_ref())?
         .verify_truncated_left(&tag)
         .map_err(|_| failure())?;
-    Ok(RawEvent {
-        external_event_key: format!("native:{}", hex(&marker[..32])),
-        speaker: crate::learner::Speaker::Learner,
-        kind: "message".into(),
+    Ok(NewMessage {
+        key: format!("native:{}", hex(&marker[..32])),
+        speaker: Speaker::Learner,
+        kind: MESSAGE.into(),
         text: text.into_owned(),
-        metadata: Some(crate::learner::EventMetadata {
+        metadata: Metadata {
             intent: intent(host, raw),
+            said: chosen,
             ..Default::default()
-        }),
-        occurred_at_ms: None,
+        },
     })
 }
 #[cfg(test)]

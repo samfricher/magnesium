@@ -8,7 +8,7 @@ fn stand_in(dir: &std::path::Path, script: &str) {
     let program = dir.join("magnesium");
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::env::set_var(runtime::PROGRAM_ENV, &program);
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, &program) };
 }
 
 #[test]
@@ -35,6 +35,6 @@ fn a_runtime_without_attempts_has_no_marks_and_no_error_and_one_with_it_has_its_
     assert_eq!(marks.len(), 1);
     assert_eq!((marks[0].mark.as_str(), marks[0].cold), ("right", true));
 
-    std::env::set_var(runtime::PROGRAM_ENV, dir.path().join("missing"));
+    unsafe { std::env::set_var(runtime::PROGRAM_ENV, dir.path().join("missing")) };
     assert_eq!(runtime::marks(dir.path()), None);
 }

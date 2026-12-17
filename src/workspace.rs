@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use atomicwrites::{AllowOverwrite, AtomicFile};
 
 mod config;
-pub(crate) use config::OpenerMode;
 mod init;
 pub(crate) mod instruction_bundle;
 mod paths;
@@ -66,14 +65,23 @@ pub(crate) struct Workspace {
 
 impl Workspace {
     pub(crate) fn discover(start: &Path) -> io::Result<Option<Self>> {
-        Ok(resolution::nearest_boundary(start)?.map(|root| Self {
+        let found = resolution::nearest_boundary(start)?.map(|root| Self {
             control: root.join(CONTROL_DIR),
             root,
-        }))
+        });
+        if let Some(workspace) = &found {
+            workspace.rollover().make_current();
+        }
+        Ok(found)
     }
 
-    pub(crate) fn store_path(&self) -> PathBuf {
-        self.control.join("state.sqlite")
+    pub(crate) fn rollover(&self) -> crate::study_day::Rollover {
+        config::WorkspaceConfig::load(&self.config_path())
+            .map_or_else(|_| Default::default(), |config| config.rollover())
+    }
+
+    pub(crate) fn upgrade_needed(&self) -> bool {
+        instruction_bundle::earlier_bundle_active(&self.control)
     }
 
     pub(crate) fn root(&self) -> &Path {
@@ -90,32 +98,12 @@ impl Workspace {
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
     }
 
+    pub(crate) fn configured(&self) -> bool {
+        self.config_path().is_file()
+    }
+
     fn config_path(&self) -> PathBuf {
         self.control.join("config.toml")
-    }
-
-    pub(crate) fn core_rules_on(&self) -> bool {
-        config::WorkspaceConfig::load(&self.config_path())
-            .map_or(true, |config| config.core_rules())
-    }
-
-    pub(crate) fn set_core_rules(&self, on: bool) -> io::Result<()> {
-        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
-        let mut config = config::WorkspaceConfig::load(&self.config_path()).map_err(invalid)?;
-        config.set_core_rules(on);
-        config.save().map_err(invalid)
-    }
-
-    pub(crate) fn opener(&self) -> config::OpenerMode {
-        config::WorkspaceConfig::load(&self.config_path())
-            .map_or(config::OpenerMode::On, |config| config.opener())
-    }
-
-    pub(crate) fn set_opener(&self, mode: config::OpenerMode) -> io::Result<()> {
-        let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
-        let mut config = config::WorkspaceConfig::load(&self.config_path()).map_err(invalid)?;
-        config.set_opener(mode);
-        config.save().map_err(invalid)
     }
 
     pub(crate) fn private_dir(&self, relative: &Path) -> io::Result<PathBuf> {

@@ -6,13 +6,14 @@ import { APP, openRun } from "./window.mjs";
 
 const PLACES = ["home", "workspace", "session", "task", "marked", "settings"];
 const LOOKS = { bare: "Bare line", soft: "Soft field", ruled: "Ruled line" };
+const MATHS = { plain: "Symbols row", built: "Built in the line" };
 const ANSWER = "The standard error is s/√n = 10/√25 = 2 minutes.";
 const TURN_MS = 60_000;
 
 function usage(problem) {
   if (problem) console.error(`look: ${problem}`);
-  console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--size WxH] [--big] [--scheme light|dark|both]");
-  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [step ...]");
+  console.error("usage: node scripts/look.mjs [--at <place>] [--line bare|soft|ruled|all] [--maths plain|built] [--size WxH] [--big] [--scheme light|dark|both]");
+  console.error("                             [--name <stem>] [--out <dir>] [--base <ref>] [--bin <path>] [--keep] [--map] [step ...]");
   console.error(`       places: ${PLACES.join(", ")}`);
   console.error("       steps, done in order once the place is reached: click:<target> focus:<target> type:<text>");
   console.error("              key:<Key> (key:meta+ArrowUp) wait:<ms> idle shot:<stem> <op name> '<op json>'");
@@ -26,6 +27,7 @@ for (let n = 0; n < args.length; n++) {
   const value = () => args[++n] ?? usage(`${arg} needs a value`);
   if (arg === "--at") options.at = value();
   else if (arg === "--line") options.line = value();
+  else if (arg === "--maths") options.maths = value();
   else if (arg === "--size") options.size = value();
   else if (arg === "--big") options.big = true;
   else if (arg === "--scheme") options.scheme = value();
@@ -34,12 +36,14 @@ for (let n = 0; n < args.length; n++) {
   else if (arg === "--base") options.base = value();
   else if (arg === "--bin") options.bin = resolve(value());
   else if (arg === "--keep") options.keep = true;
+  else if (arg === "--map") options.map = true;
   else if (arg === "--help" || arg === "-h") usage();
   else if (arg.startsWith("--")) usage(`unknown option ${arg}`);
   else options.steps.push(arg);
 }
 if (!PLACES.includes(options.at)) usage(`--at is one of ${PLACES.join(", ")}`);
 if (options.line !== "all" && !LOOKS[options.line]) usage("--line is bare, soft, ruled or all");
+if (options.maths && !MATHS[options.maths]) usage("--maths is plain or built");
 const schemes = { light: ["light"], dark: ["dark"], both: ["dark", "light"] }[options.scheme] ?? usage("--scheme is light, dark or both");
 const size = options.size ? /^(\d+)x(\d+)$/.exec(options.size) ?? usage("--size is written 720x560") : null;
 if (options.keep && (options.base || options.line === "all")) usage("--keep leaves one window open, so it goes with neither --base nor --line all");
@@ -79,14 +83,18 @@ const failed = [];
 
 async function look({ binary, runtimeProgram }, tag, lineName) {
   const stem = (name) => [name, tag, options.line === "all" ? lineName : null].filter(Boolean).join("-");
-  const { run, scratch, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out: options.out, stem, keep: options.keep, runtimeProgram });
+  const { run, scratch, launch, step, shoot, quit, settle, lineLook } = openRun({ binary, out: options.out, stem, keep: options.keep, runtimeProgram, map: Boolean(options.map) });
   const w = await launch("look", join(scratch, "window"));
   const photograph = async (name) => photographs.push(...(await shoot(w, name, `${options.at}${tag ? `, ${tag}` : ""}`, schemes)));
 
   if (size) await step(w, options.size, { op: "frame", width: Number(size[1]), height: Number(size[2]) });
   if (options.big) for (let n = 0; n < 11; n++) await w.op({ op: "menu_click", path: ["View", "Bigger Text"] });
-  if (lineName !== "soft" && !["home", "workspace"].includes(options.at)) {
+  if (lineName !== "bare" && !["home", "workspace"].includes(options.at)) {
     await lineLook(w, LOOKS[lineName]);
+    await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
+  }
+  if (options.maths && options.maths !== "built" && !["home", "workspace"].includes(options.at)) {
+    await lineLook(w, MATHS[options.maths]);
     await step(w, "back to the first tab", { op: "click", target: "tab-1", by: "drive" });
   }
   const to = async (label, op, ms = 600) => {

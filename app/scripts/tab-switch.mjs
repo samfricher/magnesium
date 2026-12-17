@@ -1,10 +1,11 @@
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { drive } from "./drive.mjs";
+import { startWindow } from "./window.mjs";
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const [binary, outArg] = process.argv.slice(2);
@@ -26,7 +27,7 @@ mkdirSync(driveDir, { recursive: true });
 const env = { ...process.env, MAGNESIUM_APP_HOME: join(scratch, "window"), MAGNESIUM_APP_RUNTIME: join(scratch, "magnesium"), MAGNESIUM_APP_DRIVE: driveDir, MAGNESIUM_APP_AGENT: agent };
 delete env.MAGNESIUM_APP_SELFTEST;
 delete env.MAGNESIUM_APP_FOLDER;
-const child = spawn(binary, [], { env, stdio: ["ignore", openSync(join(out, "window.log"), "w"), openSync(join(out, "window.err.log"), "w")] });
+const child = startWindow(binary, [], { env, stdio: ["ignore", openSync(join(out, "window.log"), "w"), openSync(join(out, "window.err.log"), "w")] });
 const op = (each, options) => drive(driveDir, each, options);
 
 const report = { binary, steps: [], switches: [], problems: [] };

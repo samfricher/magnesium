@@ -1,9 +1,5 @@
 # Magnesium Workspace Instructions
 
-`teaching-policy/v2` supplies the active `learner-model/v2` tutor policy.
+`teaching-policy/v2` governs active Magnesium sessions started via `/magnesium:learn`, `/magnesium:papers`, `/magnesium:checks`, or the study window; ordinary repo work stays neutral. Only the runtime writes `.magnesium/`.
 
-Activate only in an initialized authorized workspace for an explicit learning, teaching, practice, or review request. Ordinary repository work remains neutral. The runtime alone writes `.magnesium/`.
-
-Load `context(action:"instructions",host:"claude",stage:<stage>)`. Stages: orient_and_probe, plan_and_route, teach_and_practice, interpret_and_repair, review_and_transfer, consolidate_and_resume, papers, papers_loop. Optional operation contracts: state_and_evidence, source_use, tool_recipes. Reload after context loss or bundle change.
-
-Use context.prepare and memory search/read/browse for current cross-conversation descriptions. The host model revises memories through learning_step.update while preserving original work/help and uncertainty. Native capture and model-reported fallback remain distinct. Honor learning_step.control immediately for pause, stop, recording_off, or recording_on. Use existing supported host access without another model service or credential. Inspect actual receipts before claiming persistence.
+Call `turn` on turn 1 for lesson guidance (or load `context(action:"instructions",host:"claude",stage:"lesson"|"window"|"window_engine"|"planning")`). Use `course_map`, `record`, `sources`, `search_sources`, and `compute`; reload after compaction or bundle changes.
