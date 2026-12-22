@@ -153,8 +153,8 @@ class Record:
         return self.messages[event]["text"] if event in self.messages else ""
 
     def question(self, task: dict) -> str:
-        reply = self.text(self.turns[task["turn_no"]]["reply_event"])
-        return reply or task["words"] or ""
+        reply, words = self.text(self.turns[task["turn_no"]]["reply_event"]), task["words"] or ""
+        return f"{reply}\n\nThe task as it was recorded: {words}" if reply and words and words not in reply else reply or words
 
     def said(self, answer: dict) -> str:
         turn, task = self.turns[answer["turn_no"]], self.tasks.get(answer["task_no"])
@@ -174,9 +174,6 @@ class Record:
 
     def hands_in(self, words: str) -> bool:
         return bool(HANDED_IN.search(words) or self.sent(words) and OWN_WORK.search(SENT.sub("", words)))
-
-    def between(self, thread: str, after_ms: int, before_ms: int) -> list[dict]:
-        return [m for m in self.messages.values() if m["thread"] == thread and after_ms < m["at_ms"] < before_ms and m["speaker"] in ("learner", "tutor")]
 
     def test_at(self, target: str | None) -> datetime | None:
         try:

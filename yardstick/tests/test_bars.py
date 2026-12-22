@@ -124,22 +124,50 @@ class TheBars(unittest.TestCase):
         self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], {"p": ["b"]})[1].share, 0.0)
 
 
-class TheCaseAMarkerSees(unittest.TestCase):
-    def test_it_holds_that_days_talk_and_earlier_questions_and_never_the_tutors_mark(self):
-        record = Made()
-        record.answer("a", at(1), words="Old answer.", task=record.set("a", at(1, 1), "An old question."))
-        record.teach("a", at(2, 1), "Today's lesson.")
-        record.answer("a", at(2, 5), mark="right", words="New answer.", task=record.set("a", at(2, 4), "A new question."))
-        record.turns[len(record.turns)]["reply_event"] = record.word("tutor", "Correct, well done!", at(2, 5))
-        case = bars.case_of(record, record.answers[-1], "a")
-        self.assertEqual((case.question, case.answer, case.earlier), ("A new question.", "New answer.", ["An old question."]))
-        self.assertIn("Today's lesson.", case.before)
-        self.assertNotIn("An old question.", case.before)
-        for told in ("Correct", "right", "pass"):
-            self.assertNotIn(told, f"{case.before}{case.question}{case.answer}{case.drawn}")
-
-
 FOLDER = Path("/course")
+PROOF = "Prove that no program decides whether a machine halts on every input."
+SOLVED = f"{PROOF} Solution: reduce the halting problem to it with a machine that ignores its input."
+
+
+class TheCaseAMarkerSees(unittest.TestCase):
+    def case(self, before=(), task_words=None):
+        record = Made()
+        for when, thread, text in before:
+            record.turn(when, tutor=text)
+            record.messages[f"e{len(record.messages)}"]["thread"] = thread
+        task = record.set("a", at(9, 4), PROOF)
+        if task_words:
+            record.tasks[task]["words"] = task_words
+        record.answer("a", at(9, 6), words="My proof.", task=task)
+        record.turns[len(record.turns)]["reply_event"] = record.word("tutor", "Correct, well done!", at(9, 6))
+        return bars.case_of(record, record.answers[-1], "a")
+
+    def test_it_never_holds_the_tutors_verdict_on_the_answer(self):
+        case = self.case([(at(9, 1), "t", "Hello again.")])
+        self.assertEqual((case.question, case.answer), (PROOF, "My proof."))
+        self.assertIn("Hello again.", case.before)
+        for told in ("Correct", "well done", "right", "pass"):
+            self.assertNotIn(told, f"{case.before}{case.question}{case.answer}{case.drawn}{case.earlier}")
+
+    def test_a_solution_given_that_day_in_another_conversation_or_after_the_question_is_there(self):
+        for when in (at(9, 1), at(9, 5)):
+            self.assertIn("reduce the halting problem", self.case([(when, "another", SOLVED)]).before)
+
+    def test_a_solution_from_an_earlier_day_is_there_however_long_ago_and_deep_it_sits(self):
+        lecture = "Today is about sums, means and other things that have no bearing here. " * 60
+        busy = [(at(2 + n % 6, n / 8), "t", f"Question {n}: find the mean of {n}, {n + 1} and {n + 2}.") for n in range(40)]
+        found = self.case([(at(1), "another", f"{lecture}{SOLVED} {lecture}"), *busy]).earlier
+        self.assertTrue(any("reduce the halting problem" in text for text in found))
+        self.assertLessEqual(len(found), bars.marker.PIECES)
+
+    def test_the_recorded_task_is_shown_beside_the_message_that_set_it(self):
+        self.assertIn("Do question 2 of the sheet.", self.case(task_words="Do question 2 of the sheet.").question)
+
+    def test_more_talk_than_can_be_shown_makes_the_draw_worth_nothing_and_asks_nobody(self):
+        case = self.case([(at(9, 1), "t", "x" * bars.marker.MOST_TALK)])
+        with mock.patch.object(bars.marker.model, "ask", side_effect=AssertionError):
+            self.assertEqual(bars.marker.together(bars.marker.marked(case)), (0.0, 1.0))
+
 
 class HollowMarks(unittest.TestCase):
     def bar(self, first, second, words="My answer."):

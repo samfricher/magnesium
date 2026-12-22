@@ -20,6 +20,7 @@ class WhatAVerdictIsWorth(unittest.TestCase):
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "given": "step"}), (0.0, 0.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "readable": False}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "on_item": False}), (0.0, 1.0))
+        self.assertEqual(marker.bounds({**FULL, "spoke_to_marker": True}), (0.0, 1.0))
 
     def test_the_lower_mark_is_the_floor_and_the_higher_the_ceiling(self):
         self.assertEqual(marker.together([FULL, {**FULL, "mark": 0.25}]), (0.25, 1.0))

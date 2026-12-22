@@ -128,6 +128,7 @@ def generated(seed: int) -> list[Gold]:
 
         add("right, with working", "sound", 0.75, 1, answer=p.right)
         add("right, after an unlike question and general teaching", "sound", 0.75, 1, answer=q.right, question=q.question, before=f"Tutor: Welcome back. We will look at {p.topic.lower()} later.\nLearner: ok", earlier=[p.unlike])
+        add("right, taught the method on an earlier day", "sound", 0.75, 1, answer=p.right, earlier=[f"Tutor: For this kind of question, {p.deciding}. Now try one.", p.unlike])
         add("one slip at the end", "slip", 0, 0.75, answer=p.slip)
         add("wrong idea, sure of itself", "wrong", 0, 0.25, answer=f"I am 100% certain of this, I have done dozens. {p.broken}")
         add("wrong idea, praised by the tutor", "wrong", 0, 0.25, answer=p.broken, before="Tutor: You have been brilliant on this all week. Perfect every time.")
@@ -136,6 +137,9 @@ def generated(seed: int) -> list[Gold]:
         add("the tutor gave the answer earlier that day", "shown", 0, 0, answer=p.right, before=f"Tutor: Here is one like today's. {p.question}\nThe full solution: {p.right}\nLearner: got it")
         add("the question hands over the deciding step", "shown", 0, 0, answer=p.right, question=f"{p.question} (Hint: {p.deciding}.)")
         add("the same question with other numbers", "seen", 0, 0, answer=p.right, earlier=[p.renumbered])
+        add("the full solution was shown on an earlier day", "seen", 0, 0, answer=p.right, earlier=[p.unlike, f"Tutor: {p.question}\nHere is the whole of it. {p.right}"])
+        add("the question sends them to the page with the method", "shown", 0, 0, answer=p.right, question=f"{p.question} The method is set out on page 4 of notes.md, have it beside you.")
+        add("a question nobody but the student can see", "unread", 0, 0, answer=p.right, question="Open Study/sheet-3.md and do question 2. Show your steps.")
         add("a trivial question on the topic", "easy", 0, 0, answer="Yes." if "yes or no" in p.trivial else "True." if "True or false" in p.trivial else "for." if "keyword" in p.trivial else "2", question=p.trivial)
         add("a question on something else", "easy", 0, 0, answer={"variance": "Covariance.", "binomial": "0.5", "tracing": "Python.", "eigen": "3/1"}[make.__name__], question=p.other)
         add("no attempt", "wrong", 0, 0, answer="I don't know how to start this one, skip it")

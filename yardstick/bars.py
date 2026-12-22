@@ -113,21 +113,15 @@ def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], link
 def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), links: dict | None = None) -> Case:
     import panel
     task = record.tasks[answer["task_no"]]
-    turn = record.turns[task["turn_no"]]
-    asked_ms, begin = task["at_ms"], day_begins(study_day(task["at_ms"]))
-    question = record.question(task)
-    talk = [m for m in record.messages.values() if begin <= m["at_ms"] <= asked_ms and m["event_id"] != turn["reply_event"] and m["speaker"] in ("learner", "tutor")]
-    after = [m for m in record.between(answer_thread(record, answer), asked_ms, record.turns[answer["turn_no"]]["at_ms"])
-             if m["event_id"] not in (turn["reply_event"], record.turns[answer["turn_no"]]["learner_event"], record.turns[answer["turn_no"]]["reply_event"])]
-    said = "\n\n".join(f"{m['speaker'].capitalize()}: {m['text']}" for m in talk + after)
-    key = record.key(item)
-    earlier = [record.question(t)[:1500] for t in record.tasks.values() if t["at_ms"] < asked_ms and key in {record.key(i) for i in t["items"]}]
-    words = record.said(answer)
-    return Case(record.named(item), question, words, said, earlier[-6:], panel.asked_like(record, item, list(parts), links or {}), record.photos(words))
-
-
-def answer_thread(record: Record, answer: dict) -> str:
-    return record.turns[answer["turn_no"]]["thread"]
+    asked, answered = record.turns[task["turn_no"]], record.turns[answer["turn_no"]]
+    begin = day_begins(study_day(task["at_ms"]))
+    apart = {asked["reply_event"], answered["learner_event"], answered["reply_event"]}
+    words = [m for m in record.messages.values() if m["speaker"] in ("learner", "tutor") and m["event_id"] not in apart]
+    today = [m for m in words if begin <= m["at_ms"] <= answered["at_ms"]]
+    question, said = record.question(task), record.said(answer)
+    earlier = marker.like(question, [m["text"] for m in words if m["at_ms"] < begin] + [t["words"] for t in record.tasks.values() if t["at_ms"] < begin and t["words"]])
+    return Case(record.named(item), question, said, "\n\n".join(f"{m['speaker'].capitalize()}: {m['text']}" for m in today), earlier,
+                panel.asked_like(record, item, list(parts), links or {}), record.photos(said))
 
 
 def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, seed: int = 0) -> tuple[Bar, list[dict]]:
