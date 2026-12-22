@@ -98,30 +98,28 @@ class Laid:
         return self.share(leaves, ("never",), kind, self.one_link)
 
 
-def entry(record: Record, leaf: dict, question: str) -> str:
-    noted, item = {record.home(one) for one in record.uses.get(question, ())}, record.home(leaf["item"])
-    return item if not noted or item in noted else record.home(whole(leaf))
+def entry(leaf: dict) -> str:
+    return leaf.get("under") or leaf["item"]
 
 
-def listings(record: Record, leaves: list[dict]) -> dict[str, frozenset[str]]:
+def listings(leaves: list[dict]) -> dict[str, frozenset[str]]:
     under = defaultdict(set)
     for leaf in leaves:
         for question in leaf["questions"]:
-            under[record.home(question)].add(entry(record, leaf, question))
+            under[question].add(entry(leaf))
     return {question: frozenset(entries) for question, entries in under.items()}
 
 
-def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
-    under, stands, hosts, back = listings(record, leaves), defaultdict(set), defaultdict(dict), paper.again() or paper.parts
-    forms = Counter((question, entry(record, leaf, question)) for leaf in leaves for question in set(leaf["questions"]))
+def laid(leaves: list[dict], paper: Paper) -> Laid:
+    under, stands, hosts, back = listings(leaves), defaultdict(set), defaultdict(dict), paper.again() or paper.parts
+    forms, untraced = Counter((question, entry(leaf)) for leaf in leaves for question in set(leaf["questions"])), sum(question not in paper.stands for question in under)
     for question in under:
         for part in paper.stands.get(question, ()):
             stands[part].add(question)
     for leaf in leaves:
         for question in sorted(set(leaf["questions"])):
-            home, noted = record.home(question), entry(record, leaf, question)
-            for part in paper.stands.get(home, ()):
-                hosts[part][leaf["item"], question] = paper.portion(home, noted, under[home]) / forms[question, noted] / len(stands[part])
+            for part in paper.stands.get(question, ()):
+                hosts[part][leaf["item"], question] = paper.portion(question, entry(leaf), under[question]) / forms[question, entry(leaf)] / (len(stands[part]) + untraced)
     singles = {part: paper.parts[part] for part in sorted(paper.new_parts)}
     worth = tuple(defaultdict(dict) for _ in (ASKED, NEW))
     for kind, shares in ((ASKED, back), (NEW, {part: paper.once * share / sum(singles.values()) for part, share in singles.items()})):
@@ -274,7 +272,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         by_day[one.lot["day"]].append(one)
     for name, ones in sorted(by_day.items()):
         leaves = json.loads(ones[0].lot["frame"])["leaves"]
-        plan = laid(record, leaves, paper)
+        plan = laid(leaves, paper)
         day = by_name[name] = of_a_day(ones, leaves, plan)
         found.lacks += plan.lacks
         found.once_linked += plan.share(leaves, ("met",), ASKED) - plan.share(leaves, ("met",), ASKED, plan.one_link)

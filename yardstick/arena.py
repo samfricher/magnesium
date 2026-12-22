@@ -100,6 +100,7 @@ class World(Record):
         self.meta, self.moves, self.earlier, self.placed = {"lot_seed": f"{self.r.random()}", "lots_from": day_begins(START)}, {}, [], {}
         self.items |= {some[0].topic: {"kind": "idea", "title": some[0].topic, "parent": None} for some in self.under.values()}
         self.items |= {item: {"kind": "form", "title": item, "parent": some[0].topic} for item, some in self.under.items() if item not in self.items}
+        self.gone: set[str] = set()
         self.uses, self.choices, self.turns, self.messages, self.amended, self.sittings = {}, [], {}, {}, [], []
         self.lots, self.touches, self.answers, self.tasks, self.really, self.slips, self.wasted, self.untidy = [], [], [], {}, {}, {}, {}, kind == UNTIDY
         self.draws = 1 if kind == SHORT else DRAWS
@@ -307,7 +308,7 @@ class World(Record):
             parts.append({"part": f"p{n}", "marks": 1.0, "asks": leaf.name, "paper": f"paper {n // PARTS}"})
             near = [one for one in self.leaves if one.topic == leaf.topic and not one.off_map] if leaf.off_map else [leaf]
             links[f"p{n}"] = [self.of[one.name] for one in needs if not one.off_map] if len(needs) > 1 else [] if not near else [self.of[self.r.choice(near).name] if not leaf.off_map or self.r.random() < STRETCHED else leaf.topic]
-        return parts, links, {question: {question} if question in same and self.r.random() >= NOT_SEEN else set() for question in sorted(self.about)}, same
+        return parts, links, {question: {question} if question in same and self.r.random() >= NOT_SEEN else set() for question in sorted(self.about) if question not in self.gone}, same
 
 
 @dataclass

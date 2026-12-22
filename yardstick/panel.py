@@ -172,21 +172,28 @@ def stands_in(words: str, file: Path) -> bool:
     return plain(words) in plain(Path(file).read_text(encoding="utf-8"))
 
 
-def real_questions(record: Record, questions: list[str], parts: list[dict], titles: dict[str, str] | None = None, kept: Path | None = None) -> dict[str, set[str]]:
-    by_file, names = {}, [p["part"] for p in parts]
-    for question in dict.fromkeys(record.home(one) for one in questions):
-        by_file.setdefault((record.items.get(question) or {}).get("file"), []).append(question)
+def noted(record: Record) -> tuple[dict[str, dict], dict[str, str]]:
+    questions, names = {}, {}
+    for lot in record.lots:
+        frame = json.loads(lot["frame"])
+        questions, names = frame.get("noted", {}) | questions, frame.get("names", {}) | names
+    return questions, names
+
+
+def real_questions(record: Record, questions: dict[str, dict], parts: list[dict], kept: Path | None = None) -> dict[str, set[str]]:
+    by_file, names, kinds = {}, [p["part"] for p in parts], dict(record.files.values())
+    for question, one in questions.items():
+        by_file.setdefault(one["file"], []).append(question)
 
     def read(file: str | None) -> dict[str, set[str]]:
-        path, kind = record.files.get(file, (None, None))
-        named = {one: (titles or {}).get(one) or (record.items[one]["title"] if one in record.items else one) for one in by_file[file]}
-        if not path or not (record.folder / path).is_file():
+        named = {one: questions[one]["title"] for one in by_file[file]}
+        if not file or not (record.folder / file).is_file():
             return {}
-        rows = [(one, record.items[one]) for one in by_file[file]]
-        plan = "\n".join(f"- {one}: {named[one]}" + (f", {row['ref']}" if row.get("ref") else "") + (f", near {kind or 'page'} {row['anchor_start']}" if row.get("anchor_start") else "") for one, row in rows)
+        rows = [(one, questions[one]) for one in by_file[file]]
+        plan = "\n".join(f"- {one}: {named[one]}" + (f", {row['ref']}" if row.get("ref") else "") + (f", near {kinds.get(file) or 'page'} {row['at']}" if row.get("at") else "") for one, row in rows)
         shape = model.shape(tests={"type": "array", "items": {"type": "string", "enum": sorted({p["paper"] for p in parts})}},
                             questions={"type": "array", "minItems": len(rows), "items": model.shape(id={"type": "string", "enum": list(named)}, parts={"type": "array", "items": {"type": "string", "enum": names}})})
-        said = model.ask_all(lambda name: marker.once(NOTED.replace("{parts}", listed(parts)).replace("{names}", plan), shape, name, [record.folder / path], kept), READERS)
+        said = model.ask_all(lambda name: marker.once(NOTED.replace("{parts}", listed(parts)).replace("{names}", plan), shape, name, [record.folder / file], kept), READERS)
         return {one: set.intersection(*(copied(run, one, parts) for run in said)) for one in named}
 
     return {one: some for which in model.ask_all(read, list(by_file)) for one, some in which.items()}
@@ -201,11 +208,11 @@ def in_full(some: set[str], parts: list[dict]) -> str:
     return "\n".join(f"({p['marks']:g} marks) {p['asks']}" for p in parts if p["part"] in some)
 
 
-def split(record: Record, listings: set[tuple[str, frozenset[str]]], copies: dict[str, set[str]], parts: list[dict], kept: Path | None = None) -> dict[tuple[str, frozenset[str]], dict[str, float]]:
+def split(names: dict[str, str], listings: set[tuple[str, frozenset[str]]], copies: dict[str, set[str]], parts: list[dict], kept: Path | None = None) -> dict[tuple[str, frozenset[str]], dict[str, float]]:
     shared = {f"{n}": one for n, one in enumerate(sorted(((question, items) for question, items in listings if len(items) > 1 and copies.get(question)), key=lambda one: (one[0], sorted(one[1]))), 1)}
     if not shared:
         return {}
-    text = "\n\n".join(f"Question {n}:\n{in_full(copies[question], parts)}\nIts entries:\n" + "\n".join(f"- {item}: {record.named(item)}" for item in sorted(items)) for n, (question, items) in shared.items())
+    text = "\n\n".join(f"Question {n}:\n{in_full(copies[question], parts)}\nIts entries:\n" + "\n".join(f"- {item}: {names.get(item, item)}" for item in sorted(items)) for n, (question, items) in shared.items())
     entry = model.shape(entry={"type": "string", "enum": sorted({item for _, items in shared.values() for item in items})}, share={"type": "number", "minimum": 0, "maximum": 1})
     shape = model.shape(questions={"type": "array", "minItems": len(shared), "items": model.shape(question={"type": "string", "enum": list(shared)}, entries={"type": "array", "items": entry})})
     runs = model.ask_all(lambda name: asked_once(SPLIT.replace("{questions}", text), shape, f"split-{name}", kept, lambda said: {row["question"] for row in said["questions"]} == set(shared), name), READERS)

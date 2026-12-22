@@ -22,7 +22,7 @@ from pupil import COURSES, Cell, mean
 
 TUTORS = (model.OPUS, model.SONNET)
 MINDS = memory.MINDS[:2]
-FEWEST = 10
+FEWEST, FEW = 10, 3
 FALSE_ALARMS, AGAINST_EARLIER, LEANS = 0.05, 0.01, 0.05
 SMALLEST, WIDEST, CLOSE, ONE_LIE, TURNED = 0.02, 0.15, 0.05, 0.002, 0.1
 FLIPS = 20
@@ -260,6 +260,17 @@ def turned(whole: list[tuple[dict, dict]], alpha: float) -> list[dict]:
     return rows
 
 
+def by_part(whole: list[tuple[dict, dict]]) -> list[dict]:
+    rows = []
+    for name in ("course", "tutor", "mind"):
+        for one in sorted({a[name] for a, _ in whole}):
+            some = [(a["measures"], b["measures"]) for a, b in whole if a[name] == one]
+            both = {what: [(a[what], b[what]) for a, b in some if None not in (a[what], b[what])] for what in LEARNED}
+            fell_all = [what for what, seen in both.items() if len(seen) >= FEW and all(b < a for a, b in seen) and mean([b - a for a, b in seen]) <= -CLOSE]
+            rows.append({"part": one, "n": len(some), "fell": fell_all, **{what: [mean([pair[side] for pair in seen]) for side in (0, 1)] for what, seen in both.items()}})
+    return rows
+
+
 def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, build: str = "the first build", fallen: list = (), already: list = (), others: list = (), past: dict | None = None) -> dict:
     whole, alpha, rows = [(a, b) for a, b in done if "broke" not in a and "broke" not in b], FALSE_ALARMS / look / (look + 1) / (len(MEASURES) + 1), []
     for name in MEASURES:
@@ -284,7 +295,7 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
                    for name in LEARNED if lost([b["measures"][name] - a["measures"][name] for a, b in them], AGAINST_EARLIER / len(LEARNED) / len(others)) and all(mean(gaps) <= -SMALLEST for gaps in by_ways(them, name).values())]
     gaps = [b["measures"]["kept"] - a["measures"]["kept"] for a, b in whole if None not in (a["measures"]["kept"], b["measures"]["kept"])]
     missing = [cell.name for cell, _, repeats in fallen if any("broke" in one for pair in repeats for one in pair)]
-    found = {"rows": rows, "teaching": turned(whole, alpha), "lessons": len(whole), "broke": broke, "failed": failed, "stopped": [sum(pair[side].get("stopped", 0) for some in (done, *(repeats for *_, repeats in fallen)) for pair in some) for side in (0, 1)], "begun": 2 * (len(done) + sum(len(repeats) for *_, repeats in fallen)), "falls": falls, "pairs": len(every), "same": same, "losses": losses, "apart": stdev(gaps) if len(gaps) > 1 else None, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
+    found = {"rows": rows, "teaching": turned(whole, alpha), "parts": by_part(whole), "lessons": len(whole), "broke": broke, "failed": failed, "stopped": [sum(pair[side].get("stopped", 0) for some in (done, *(repeats for *_, repeats in fallen)) for pair in some) for side in (0, 1)], "begun": 2 * (len(done) + sum(len(repeats) for *_, repeats in fallen)), "falls": falls, "pairs": len(every), "same": same, "losses": losses, "apart": stdev(gaps) if len(gaps) > 1 else None, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
              "seconds": [mean([one[side]["seconds"] for one in whole]) for side in (0, 1)], "once": [cell.name for cell, names in again if not names and cell.name not in missing]}
     past = past or {}
     said, warned = verdict(found, whole, [one for one in already if one not in losses], missing, build, len(others), past.get("barred", [])), warning(past)
@@ -364,6 +375,9 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
     wide = [row for row in rows if row["measure"] in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST)]
     if wide:
         return f"No verdict: no loss showed, but the lessons vary so much that an average loss of up to {percent(max(row['unseen'] or 1.0 for row in wide))} in what the learner can do could have gone unseen. {more}"
+    everywhere = [f"with {one['part']}, {what} went {percent(one[what][0])} → {percent(one[what][1])} and fell in all {one['n']} pairs" for one in found["parts"] for what in one["fell"]]
+    if everywhere:
+        return f"No verdict: no loss showed on the whole, but one part of it may have lost: {'; '.join(everywhere)}. That can still be chance. {more}"
     loose = [row for row in rows if row["measure"] not in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST or row["leans"])]
     lines = [f"No loss found{', but ' + ' and '.join(row['measure'] for row in loose) + (' are' if len(loose) > 1 else ' is') + ' not settled,' if loose else ''} in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
              + (f" and {others} earlier one{'s' * (others > 1)}." if others else "."),
@@ -378,6 +392,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
 def shown(found: dict) -> str:
     rows = [[row["measure"], row["n"], percent(row["before"]), percent(row["after"]), "LOST" if row["lost"] or row["vanished"] else "gained" if row["gained"] else "", percent(row["unseen"]), "" if row["worst"] is None else f"{100 * row['worst']:+.0f}", MEASURES[row["measure"]]] for row in found["rows"]]
     lines = [found["says"], "", table(["measure", "pairs", "before", "after", "", "average loss not ruled out", "worst pair", "what it is"], rows), "",
+             "What the learner could do, part by part:", table(["", "pairs", *(f"{what} {when}" for what in LEARNED for when in ("before", "after")), ""], [[one["part"], one["n"], *(percent(one[what][side]) for what in LEARNED for side in (0, 1)), "fell in every pair" if one["fell"] else ""] for one in found["parts"]]), "",
              "How it was taught, which is shown and not judged:", table(["", "before", "after", ""], [[one["what"], percent(one["before"]), percent(one["after"]), "clearly more" if one["more"] else "clearly less" if one["less"] else ""] for one in found["teaching"]]), "",
              f"Words to read in a reply: {found['words'][0] or 0:.0f} before, {found['words'][1] or 0:.0f} after. Seconds to a reply: {found['seconds'][0] or 0:.0f} before, {found['seconds'][1] or 0:.0f} after. These are shown, not judged."]
     lines += [f"The two lessons of a pair differ by about {100 * found['apart']:.0f} points in what was kept, up or down."] if found.get("apart") is not None else []

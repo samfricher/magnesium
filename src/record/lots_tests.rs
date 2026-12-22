@@ -174,6 +174,13 @@ fn most_draws_go_to_what_several_real_papers_asked() {
     ] {
         assert!((weight(item) - share).abs() < 1e-9, "{item}: {frame}");
     }
+    assert_eq!(frame["noted"]["p.q2"]["file"], "2024", "{frame}");
+    assert_eq!(frame["noted"]["p.q2"]["title"], "2024 Q1", "{frame}");
+    assert!(frame["noted"].get("h.q").is_none(), "{frame}");
+    assert_eq!(frame["names"].as_object().unwrap().len(), 2, "{frame}");
+    let leaves = frame["leaves"].as_array().unwrap();
+    let often = leaves.iter().find(|leaf| leaf["item"] == "a.often");
+    assert_eq!(often.unwrap()["under"], "a.often", "{frame}");
 }
 
 #[test]

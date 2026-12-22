@@ -17,11 +17,21 @@ FULL = {"marker": "m", "readable": True, "declined": False, "mark": 1, "whole": 
 PAPER = [{"part": "p1", "marks": 5.0, "asks": "Do a", "paper": "x"}, {"part": "p2", "marks": 5.0, "asks": "Do b", "paper": "x"}]
 
 
-def studied(days, **more):
-    record = Made(("a", "b", "c"), test_on=31)
+def studied(days, record=None, **more):
+    record = record or Made(("a", "b", "c"), test_on=31)
     for day in range(31 - days, 31):
         lot = record.draw(at(day), LEAVES)
         record.answer(lot["item"], at(day, 8), **more)
+    return record
+
+
+def noted_in(folder, **files):
+    record = Made(("a", "b", "c"), test_on=31)
+    record.folder = Path(folder)
+    for question, file in files.items():
+        (record.folder / file).write_text(file, encoding="utf-8")
+        record.files[f"of {question}"] = (file, None)
+        record.items[question] = {"kind": "question", "title": question, "file": f"of {question}", "parent": None}
     return record
 
 
@@ -55,14 +65,65 @@ class AVerdict(unittest.TestCase):
         self.assertEqual((once["asked_least"], once["asked_most"]), (0.0, 1.0))
 
     def test_a_noted_question_from_a_file_that_was_not_given_is_named(self):
-        record = studied(27)
-        record.files = {"f": ("given.pdf", None), "g": ("left-at-home.pdf", None)}
-        record.items |= {name: {"kind": "question", "title": name, "file": file, "parent": None} for name, file in (("qa", "f"), ("qb", "g"))}
-        with mock.patch.object(run, "there", lambda record, path: path != "deleted.pdf"):
-            record.files["h"], record.items["qc"] = ("deleted.pdf", None), {"kind": "question", "title": "qc", "file": "h", "parent": None}
-            said = run.shown(measured(record, copies={"qa": {"p1"}, "qb": set(), "qc": set()}))
-        self.assertIn("notes questions from deleted.pdf (which is no longer there), left-at-home.pdf", said)
-        self.assertIn("Papers used: x.", said)
+        with tempfile.TemporaryDirectory() as folder:
+            record = noted_in(folder, qa="given.md", qb="left-at-home.md")
+            studied(27, record)
+            said = run.shown(measured(record, copies={"qa": {"p1"}, "qb": set()}))
+            self.assertIn("notes questions from left-at-home.md.", said)
+            self.assertIn("Papers used: x.", said)
+            self.assertNotIn("can't be looked up", said)
+            (record.folder / "left-at-home.md").unlink()
+            self.assertIn("1 questions that the plan held when questions were drawn can't be looked up any more, because their file is gone: left-at-home.md.", run.shown(measured(record, copies={"qa": {"p1"}})))
+
+    def test_nothing_done_to_the_plan_after_the_answers_moves_the_score(self):
+        three = [{"part": f"{name}1", "marks": 1.0, "asks": "Do a", "paper": name} for name in "xyz"]
+        same = {part["part"]: {one["part"] for one in three if one is not part} for part in three}
+
+        def reads(text, shape, name, pages, kept):
+            paper = Path(pages[0]).stem
+            return {"tests": [paper] if paper in "xyz" else [], "questions": [{"id": one, "parts": [f"{paper}1"] if paper in "xyz" else []} for one in shape["properties"]["questions"]["items"]["properties"]["id"]["enum"]]}
+
+        def marks(case, kept):
+            return [{**FULL, "mark": float(case.answer == "qx"), "whole": float(case.answer == "qx")} for _ in range(2)]
+
+        def score_after(change):
+            with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as kept:
+                record = noted_in(folder, qx="x.md", qy="y.md", qz="z.md")
+                (record.folder / "homework.md").write_text("homework", encoding="utf-8")
+                record.files["h"] = ("homework.md", None)
+                for day in range(4, 31):
+                    lot = record.draw(at(day), [leaf("a", 1.0, questions=["qx", "qy", "qz"])])
+                    record.answer("a", at(day, 8), words=lot["question"])
+                change(record)
+                with mock.patch.object(panel, "papers", return_value=three), mock.patch.object(panel, "kin", return_value=(three, same)), mock.patch.object(panel, "linked", return_value={}), \
+                        mock.patch.object(panel, "ruled_out", return_value={}), mock.patch.object(run.marker, "once", side_effect=reads), mock.patch.object(run.marker, "marked", side_effect=marks):
+                    return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
+
+        def removed(record):
+            del record.items["qy"], record.items["qz"]
+
+        def merged(record):
+            for one in ("qy", "qz"):
+                record.move(one, "qx", at(40))
+
+        def moved_to_homework(record):
+            for one in ("qy", "qz"):
+                record.items[one]["file"] = "h"
+
+        def renamed(record):
+            record.items["qx"]["title"] = record.items["a"]["title"] = "all of it"
+
+        def files_gone(record):
+            for one in "yz":
+                (record.folder / f"{one}.md").unlink()
+        before = score_after(lambda record: None)
+        self.assertGreater(before["asked_least"], 0.02)
+        for change in (removed, merged, moved_to_homework, renamed):
+            after = score_after(change)
+            self.assertEqual((after["asked_least"], after["asked_most"], after["lacks"]), (before["asked_least"], before["asked_most"], before["lacks"]), change.__name__)
+        gone = score_after(files_gone)
+        self.assertLessEqual(gone["asked_least"], before["asked_least"])
+        self.assertGreaterEqual(gone["asked_most"], before["asked_most"])
 
     def test_a_tutors_own_marks_change_nothing(self):
         kind, harsh = measured(studied(27, mark="right")), measured(studied(27, mark="wrong"))
@@ -271,7 +332,7 @@ class ThePaper(unittest.TestCase):
         def said(name, a, b):
             return {"questions": [{"question": "1", "entries": [{"entry": "a", "share": a}, {"entry": "b", "share": b}]}]}
         with mock.patch.object(model, "ask", side_effect=[said("x", 0.2, 0.8), said("y", 0.4, 0.5)]) as ask, mock.patch.object(model, "ask_all", side_effect=lambda work, items: [work(item) for item in items]):
-            found = panel.split(Made(), {both, alone, odd}, {"qa": {"p1"}, "qb": {"p2"}, "qz": set()}, PAPER)
+            found = panel.split({}, {both, alone, odd}, {"qa": {"p1"}, "qb": {"p2"}, "qz": set()}, PAPER)
         self.assertEqual((found, ask.call_count), ({both: {"a": 0.2, "b": 0.5}}, 2))
         self.assertEqual([call.args[2] for call in ask.call_args_list], list(panel.READERS))
 
@@ -290,14 +351,13 @@ class ThePaper(unittest.TestCase):
             record = Made()
             record.folder = Path(folder)
             (record.folder / "test.pdf").write_bytes(b"paper")
-            record.files = {"f": ("test.pdf", None)}
-            record.items |= {name: {"kind": "question", "title": name, "file": "f", "parent": None} for name in ("q1", "q2")} | {"lost": {"kind": "question", "title": "lost", "file": "gone", "parent": None}}
+            noted = {name: {"title": name, "file": file, "ref": None, "at": None} for name, file in (("q1", "test.pdf"), ("q2", "test.pdf"), ("lost", "gone.pdf"), ("nowhere", None))}
 
             def said(one, two, tests=("x",)):
                 return {"tests": list(tests), "questions": [{"id": "q1", "parts": one}, {"id": "q2", "parts": two}]}
             for runs, found in (([said(["p1"], ["p2"]), said(["p1"], [])], {"q1": {"p1"}, "q2": set()}), ([said(["p1"], []), said(["p1"], [], tests=())], {"q1": set(), "q2": set()})):
                 with mock.patch.object(panel.marker, "once", side_effect=runs) as once:
-                    copies = panel.real_questions(record, ["q1", "q2", "q1", "lost"], PAPER)
+                    copies = panel.real_questions(record, noted, PAPER)
                 self.assertEqual((copies, once.call_count), (found, 2))
 
     def test_the_markers_see_the_paper_s_own_words_and_never_the_plan_s_title_for_a_question(self):

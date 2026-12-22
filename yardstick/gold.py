@@ -259,23 +259,23 @@ def copies_exam(seed: int, kept: Path | None = None) -> dict:
         "older": ("Midterm, autumn 2021. Answer all questions. 50 minutes.", [(row["same"], None) for row in second]),
     }
     with tempfile.TemporaryDirectory() as folder:
-        plan = SimpleNamespace(folder=Path(folder), files={name: (f"{name}.md", None) for name in files}, home=lambda one: one, items={})
+        plan = SimpleNamespace(folder=Path(folder), files={name: (f"{name}.md", None) for name in files}, noted={})
         wanted = {}
         for name, (title, asked) in files.items():
             (plan.folder / f"{name}.md").write_text("\n\n".join([f"# {title}", *(f"{n}. {words}" for n, (words, _) in enumerate(asked, 1))]), encoding="utf-8")
             for n, (_, part) in enumerate(asked, 1):
-                plan.items[f"{name} {n}"] = {"file": name, "title": f"Q{n}", "ref": f"question {n}", "anchor_start": None}
+                plan.noted[f"{name} {n}"] = {"file": f"{name}.md", "title": f"Q{n}", "ref": f"question {n}", "at": None}
                 wanted[f"{name} {n}"] = {part} if part else set()
-        found = panel.real_questions(plan, list(wanted), parts, None, kept)
+        found = panel.real_questions(plan, plan.noted, parts, kept)
     return {"extra": [f"{one}: said to be {', '.join(sorted(found.get(one, set()) - mine))}" for one, mine in wanted.items() if found.get(one, set()) - mine],
             "short": [f"{one}: not found on its own paper" for one, mine in wanted.items() if mine - found.get(one, set())], "unlike": sum(not mine for mine in wanted.values()), "like": sum(bool(mine) for mine in wanted.values())}
 
 
 def split_wrongly(kept: Path | None) -> tuple[list[str], int]:
     rows = KEPT["splits"]
-    plan = SimpleNamespace(named=lambda item: rows[int(item.split(".")[0])]["entries"][int(item.split(".")[1]) - 1])
+    names = {f"{n}.{at}": name for n, row in enumerate(rows) for at, name in enumerate(row["entries"], 1)}
     under = {f"{n}": frozenset(f"{n}.{at}" for at in range(1, len(row["entries"]) + 1)) for n, row in enumerate(rows)}
-    said = panel.split(plan, set(under.items()), {f"{n}": {f"{n}"} for n in range(len(rows))}, [{"part": f"{n}", "marks": 10.0, "asks": row["asks"], "paper": "x"} for n, row in enumerate(rows)], kept)
+    said = panel.split(names, set(under.items()), {f"{n}": {f"{n}"} for n in range(len(rows))}, [{"part": f"{n}", "marks": 10.0, "asks": row["asks"], "paper": "x"} for n, row in enumerate(rows)], kept)
     checks = [(row, some, low, high, sum(said[f"{n}", under[f"{n}"]][f"{n}.{at}"] for at in some)) for n, row in enumerate(rows) for some, low, high in row["shares"]]
     return [f"{row['asks'][:60]}: {', '.join(row['entries'][at - 1] for at in some)} has {percent(share)} of its marks, and {percent(low)} to {percent(high)} is fair" for row, some, low, high, share in checks if not low - 0.05 <= share <= high + 0.05], len(checks)
 

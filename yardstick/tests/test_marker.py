@@ -146,7 +146,7 @@ class ThePaperReadersExam(unittest.TestCase):
             return lambda parts, kept: (parts, {p["part"]: which(p, parts) for p in parts})
 
         def read(which):
-            return lambda plan, asked, parts, titles, kept: {one: which(parts) for one in asked}
+            return lambda plan, asked, parts, kept: {one: which(parts) for one in asked}
         rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
         for alike, copy in ((lambda p, parts: {q["part"] for q in parts if q["paper"] != p["paper"]}, lambda parts: {parts[0]["part"]}), (lambda p, parts: set(), lambda parts: set())):
             with mock.patch.object(gold.panel, "kin", side_effect=kin(alike)), mock.patch.object(gold.panel, "real_questions", side_effect=read(copy)):

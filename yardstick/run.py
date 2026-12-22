@@ -25,23 +25,24 @@ FADES_AFTER, ANY_MARK = 7, 0.9
 ANSWERED_BUT = ("helped", "open", "late")
 
 
-def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]]]:
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]], dict[str, dict]]:
     drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since.isoformat()]
-    titles = {record.home(one.lot["question"]): one.lot.get("question_title") for one in drawn if one.lot["question"]}
     frames = {id(one): json.loads(one.lot["frame"])["leaves"] for one in drawn}
-    under = {key: score.listings(record, leaves) for key, leaves in frames.items()}
+    under = {key: score.listings(leaves) for key, leaves in frames.items()}
     listed = {pair for some in under.values() for pair in some.items()}
-    copies = panel.real_questions(record, sorted({question for question, _ in listed}), parts, titles, kept) if parts and listed else {}
-    shared = panel.split(record, listed, copies, parts, kept)
+    (known, names), asked = panel.noted(record), sorted({question for question, _ in listed})
+    noted = {question: known.get(question) or {"title": question, "file": None} for question in asked}
+    copies = panel.real_questions(record, noted, parts, kept) if parts and listed else {}
+    shared = panel.split(names, listed, copies, parts, kept)
 
     def work(one: lots.Drawn) -> lots.Drawn:
         if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        question = record.home(one.lot["question"]) if one.lot["question"] else None
+        question = one.lot["question"]
         like = panel.in_full(copies.get(question, set()), parts) if question else ""
         one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
         low, one.high = marker.together(one.verdicts)
-        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(score.entry(record, next(leaf for leaf in frames[id(one)] if leaf["item"] == one.lot["item"]), one.lot["question"]), 1.0))
+        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(score.entry(next(leaf for leaf in frames[id(one)] if leaf["item"] == one.lot["item"])), 1.0))
         if one.state in ANSWERED_BUT:
             one.high = 1 - (1 - one.high) * share
             return one
@@ -63,7 +64,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     asked = [one for one in done if one.verdicts]
     if asked and all(one.verdicts[0]["why"] == marker.SILENT for one in asked):
         raise SystemExit("No marker answered. Check that Claude Code works on this computer, then give the same command again.")
-    return done, copies, shared
+    return done, copies, shared, noted
 
 
 def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, scope: Path | None = None) -> dict:
@@ -71,7 +72,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     out = panel.ruled_out(parts, scope, kept)
     parts = [part for part in parts if part["part"] not in out]
     links, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms))
-    drawn, copies, shared = judged(record, target, parts, links, kept, since)
+    drawn, copies, shared, noted = judged(record, target, parts, links, kept, since)
     empty, elsewhere, earlier = ([day for day in some if day >= since.isoformat()] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
     paper = panel.like_these(parts, links, copies, same, shared) if parts else None
@@ -81,11 +82,12 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
         checks += [*bars.paper_bars(record, target, now_ms, parts, paper, copies), bars.cut_bar(record, found.cut_from)]
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
+    not_given, gone = sources(record, noted, copies)
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
     fresh = found.paper and days and test and (test - date.fromisoformat(days[-1])).days <= FADES_AFTER
     return {"course": record.name, "course_id": course_id(record), "paper_ids": sorted({hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in papers}), "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
-            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, {**dict.fromkeys(noted(record, drawn), set()), **copies}), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
+            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
             "likely": found.likely, "mark_range": found.mark if fresh else None, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
@@ -104,19 +106,10 @@ def course_id(record: Record) -> str:
     return hashlib.sha256(f"{record.meta.get('lot_seed') or record.name}".encode()).hexdigest()[:12]
 
 
-def not_given(record: Record, copies: dict[str, set[str]]) -> list[str]:
-    of = lambda question: (record.items.get(question) or {}).get("file")
-    given = {of(question) for question, some in copies.items() if some}
-    paths = {record.files[of(question)][0] if of(question) in record.files else None for question in copies if of(question) not in given}
-    return sorted("no file at all" if path is None else path if there(record, path) else f"{path} (which is no longer there)" for path in paths)
-
-
-def there(record: Record, path: str) -> bool:
-    return (record.folder / path).is_file()
-
-
-def noted(record: Record, drawn: list[lots.Drawn]) -> set[str]:
-    return {record.home(question) for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"] for question in leaf["questions"]}
+def sources(record: Record, noted: dict[str, dict], copies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
+    rest = {one["file"] for one in noted.values()} - {noted[question]["file"] for question, some in copies.items() if some}
+    here = {file for file in rest if file and (record.folder / file).is_file()}
+    return sorted(here), sorted(file or "no file at all" for file in rest - here)
 
 
 def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
@@ -177,6 +170,8 @@ def shown(found: dict) -> str:
     lines.append(f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one.")
     if found["not_given"]:
         lines.append(f"The plan also notes questions from {', '.join(found['not_given'])}. None of those was given as a paper, or no such question was found in it, so they count for nothing here. If one of them is a real past test, score again with it.")
+    if found["untraced"]:
+        lines.append(f"{found['untraced']} questions that the plan held when questions were drawn can't be looked up any more, because their file is gone: {', '.join(found['gone'])}. Each counts as if it had asked everything the others asked, which pulls the low end down. Put the files back where they were and score again.")
     if found["ruled_out"]:
         lines.append(f"{len(found['ruled_out'])} parts of the papers are left out, because the course says this test cannot ask them: " + "; ".join(f"{part} (\"{words[:120]}\")" for part, words in sorted(found["ruled_out"].items())) + ".")
     if found["struck"]:

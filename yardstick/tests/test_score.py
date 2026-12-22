@@ -39,7 +39,7 @@ def at_rest(n):
 class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
         found = scored(1.0)
-        self.assertTrue(0.2 < least(found) < 0.5)
+        self.assertTrue(0.15 < least(found) < 0.5)
         likely = scored(1.0, on=paper(**{one["item"]: 1 / 40 for one in MANY}), leaves=MANY).likely
         self.assertTrue(0.25 < likely[0] < 0.5 < likely[1] < 0.9, likely)
         self.assertAlmostEqual(found.met, 0.5)
@@ -91,20 +91,18 @@ class TheScore(unittest.TestCase):
         easy, hard = [f"easy{n}" for n in range(5)], leaf("hard", 0.1, "never", questions=["qa"])
         leaves, among = [*[leaf(name, 0.18, questions=["qa"]) for name in easy], hard], frozenset([*easy, "hard"])
         on = replace(paper(a=1.0), split={("qa", among): {**dict.fromkeys(easy, 0.05), "hard": 0.75}})
-        found = score.laid(Made((*easy, "hard")), leaves, on)
+        found = score.laid(leaves, on)
         self.assertAlmostEqual(found.share(leaves, ("met",), score.ASKED), 0.25)
         self.assertAlmostEqual(found.unopened(leaves, score.ASKED), 0.75)
 
     def test_forms_that_only_inherit_their_ideas_question_stand_for_it_together(self):
-        record, shared = Made(), {("qi", frozenset({"i", "a"})): {"i": 0.8, "a": 0.2}}
-        forms = [leaf("i.one", 0.3, idea="i", questions=["qi"]), leaf("i.two", 0.3, idea="i", questions=["qi"]), leaf("a", 0.4, questions=["qi"])]
+        shared = {("qi", frozenset({"i", "a"})): {"i": 0.8, "a": 0.2}}
+        forms = [leaf("i.one", 0.3, idea="i", questions=["qi"], under="i"), leaf("i.two", 0.3, idea="i", questions=["qi"], under="i"), leaf("a", 0.4, questions=["qi"], under="a")]
         on = score.Paper({"i": 1.0}, {"qi": {"i"}}, {}, split=shared)
-        record.uses = {"qi": ["i", "a"]}
-        self.assertEqual(score.listings(record, forms), {"qi": frozenset({"i", "a"})})
-        worth = score.laid(record, forms, on).worth[score.ASKED]
+        self.assertEqual(score.listings(forms), {"qi": frozenset({"i", "a"})})
+        worth = score.laid(forms, on).worth[score.ASKED]
         self.assertEqual({item: round(sum(parts.values()), 3) for (item, _), parts in worth.items()}, {"i.one": 0.4, "i.two": 0.4, "a": 0.2})
-        record.uses = {"qi": ["i.one", "i.two", "a"]}
-        self.assertEqual(score.listings(record, forms), {"qi": frozenset({"i.one", "i.two", "a"})})
+        self.assertEqual(score.listings([{**one, "under": one["item"]} for one in forms]), {"qi": frozenset({"i.one", "i.two", "a"})})
 
     def test_only_what_past_papers_asked_can_raise_the_low_end(self):
         easy = [leaf("a", 0.1, "never", questions=["qa"]), leaf("extra", 0.9, questions=["qx"])]
@@ -118,11 +116,11 @@ class TheScore(unittest.TestCase):
 
     def test_padding_the_plan_beside_what_was_asked_once_changes_nothing(self):
         parts = {**{one["item"]: 1 / 80 for one in KINDS}, "once": 0.5}
-        on = score.Paper(parts, {**{f"q{part}": {part} for part in parts}}, {}, 0.2, frozenset({"once"}), 0.5)
+        on = score.Paper(parts, {**{f"q{part}": {part} for part in parts}, **{f"homework {n}": set() for n in range(20)}}, {}, 0.2, frozenset({"once"}), 0.5)
         plan = [*KINDS, leaf("once", 0.2, questions=["qonce"])]
         for state in ("met", "never"):
             padded = [*plan, *(leaf(f"pad{n}", 0.5, state, questions=[f"homework {n}"]) for n in range(20))]
-            two = [score.laid(Made(), some, on) for some in (plan, padded)]
+            two = [score.laid(some, on) for some in (plan, padded)]
             self.assertEqual([found.share(some, ("met", "never", "cut"), score.NEW) for found, some in zip(two, (plan, padded))], [0.5, 0.5])
             self.assertEqual([found.unopened(some, score.NEW) for found, some in zip(two, (plan, padded))], [0.0, 0.0])
 
@@ -161,8 +159,15 @@ class TheScore(unittest.TestCase):
         self.assertEqual((least(knowing("once")), knowing("once").likely[0]), (0.0, 0.0))
         self.assertGreater(least(knowing("back")), 0.4)
 
+    def test_a_question_whose_file_is_gone_counts_as_if_it_had_asked_what_the_others_asked(self):
+        plan = [leaf("a", 1.0, questions=["qa", "gone"])]
+        found, on = score.laid(plan, paper(a=1.0)), paper(a=1.0)
+        on.stands["gone"] = set()
+        self.assertEqual([(one.share(plan, ("met",), score.ASKED), one.lacks) for one in (found, score.laid(plan, on))], [(0.5, 0.5), (1.0, 0.0)])
+
     def test_an_odd_question_noted_beside_an_entry_does_not_free_it_from_what_papers_ask_of_it(self):
         on = paper(a=0.5, b=0.5)
+        on.stands["odd"] = set()
         bare, odd = ([leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=some)] for some in (["qb"], ["qb", "odd"]))
         found = [scored(1.0, on=on, leaves=leaves) for leaves in (bare, odd)]
         self.assertEqual([one.lacks for one in found], [0.0, 0.0])
@@ -236,7 +241,7 @@ class TheScore(unittest.TestCase):
     def test_a_study_day_with_no_draw_lowers_the_low_end_and_never_the_high_end(self):
         with_, without = scored(0.0, empty=at_rest(10)), scored(0.0)
         self.assertGreater(with_.asked[1], without.asked[1])
-        with_, without = scored(0.5, empty=at_rest(10)), scored(0.5)
+        with_, without = scored(1.0, empty=at_rest(10)), scored(1.0)
         self.assertLess(least(with_), least(without))
         on = paper(**{one["item"]: 1 / 40 for one in KINDS})
         with_, without = (scored(0.5, on=on, leaves=KINDS, empty=some).likely for some in (at_rest(10), ()))

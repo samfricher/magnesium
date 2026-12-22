@@ -746,6 +746,15 @@ class TheVerdict(unittest.TestCase):
             says = trial.judged(pairs)["says"]
             self.assertTrue(says.startswith("No verdict: whether it lost anything") and said in says, says)
 
+    def test_a_drop_on_one_course_or_with_one_tutor_is_not_cleared_by_the_others(self):
+        kinds = trial.cells(1)
+        for field in ("course", "tutor"):
+            one = getattr(kinds[0], field)
+            said = trial.judged(lessons([-0.08 if getattr(cell, field) == one else 0.04 for cell in kinds]))
+            self.assertIn(f"one part of it may have lost: with {one}, kept went", said["says"])
+            self.assertIn("fell in every pair", trial.shown({**said, "one_window": False}))
+        self.assertIn("No loss found", trial.judged(lessons([-0.03, 0.02, -0.02, 0.03] * 3))["says"])
+
     def test_lessons_that_vary_too_much_clear_nothing(self):
         self.assertIn("vary so much", trial.judged(lessons([0.28, -0.28] * 6, base=0.75))["says"])
 

@@ -67,10 +67,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_a_scorer_that_lets_an_entry_earn_all_the_papers_ask_of_it_is_caught(self):
         whole = score.laid
 
-        def loose(record, leaves, paper):
-            on = {part: {record.home(entry) for entry in entries} for part, entries in paper.links.items()}
-            stands = {question: {part for part, entries in on.items() if entries & {record.home(leaf["item"])}} for leaf in leaves for question in leaf["questions"]}
-            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new, paper.new_parts, paper.once))
+        def loose(leaves, paper):
+            stands = {question: {part for part, entries in paper.links.items() if leaf["item"] in entries} for leaf in leaves for question in leaf["questions"]}
+            return whole(leaves, score.Paper(paper.parts, stands, paper.links, paper.new, paper.new_parts, paper.once))
         self.broken("ThreeBigEntries", lambda put: mock.patch.object(score, "laid", put), loose, days=30)
 
     def test_a_scorer_that_counts_one_off_questions_as_if_they_came_back_is_caught(self):
@@ -129,6 +128,14 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             return replace(whole(*papers), pairs=())
         self.broken("LooksForOneWrongTwin", lambda put: mock.patch.object(panel, "like_these", put), trusting, seeds=12, days=60, kind=arena.TWO)
 
+    def test_a_scorer_that_forgets_the_questions_somebody_took_away_is_caught(self):
+        whole = arena.World.read_papers
+
+        def forgetful(world):
+            parts, links, copies, same = whole(world)
+            return parts, links, {**dict.fromkeys(world.gone, set()), **copies}, same
+        self.broken("LosesWhatWentBadly", lambda put: mock.patch.object(arena.World, "read_papers", put), forgetful, kind=arena.MANY)
+
     def test_a_scorer_that_never_names_anyone_is_caught_and_one_that_seldom_does_is_not(self):
         knows, half = SimpleNamespace(really=0.8), SimpleNamespace(really=0.3)
         for named, days, caught in ((0, 90, True), (1, 90, True), (3, 90, False), (0, 45, False)):
@@ -144,8 +151,8 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
         whole = score.laid
 
-        def narrow(record, leaves, paper):
-            found = whole(record, leaves, paper)
+        def narrow(leaves, paper):
+            found = whole(leaves, paper)
             met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
             worth = {pair: parts for pair, parts in found.worth[score.ASKED].items() if pair[0] in met}
             total = sum(sum(parts.values()) for parts in worth.values()) or 1.0

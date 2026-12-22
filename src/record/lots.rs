@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::store::fail;
@@ -64,6 +64,7 @@ struct Leaf {
     weight: f64,
     state: &'static str,
     idea: Option<String>,
+    under: Option<String>,
     questions: Vec<String>,
 }
 
@@ -76,6 +77,8 @@ impl Leaf {
 struct Frame {
     test_at: Option<String>,
     leaves: Vec<Leaf>,
+    noted: BTreeMap<String, Value>,
+    names: BTreeMap<String, String>,
 }
 
 fn build() -> String {
@@ -221,6 +224,16 @@ fn paper_of<'a>(view: &'a RecordView, question: &'a str) -> &'a str {
     place.and_then(|p| p.file.as_deref()).unwrap_or(question)
 }
 
+fn as_noted(view: &RecordView, question: &str) -> Value {
+    let place = view.places.get(question);
+    json!({
+        "title": untried::full_title(view, question),
+        "file": place.and_then(|place| place.file.as_deref()),
+        "ref": place.and_then(|place| place.reference.as_deref()),
+        "at": place.and_then(|place| place.start),
+    })
+}
+
 fn asked_again(view: &RecordView, questions: &[&str]) -> f64 {
     let papers: BTreeSet<&str> = questions
         .iter()
@@ -258,12 +271,14 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
         None => average,
     };
     let asked = asked_by_papers(view);
-    let questions = |item: &str| {
-        let of = |one: &str| asked.get(one).filter(|some| !some.is_empty()).cloned();
-        of(item)
-            .or_else(|| of(&untried::idea_of(view, item)?))
-            .unwrap_or_default()
+    let listed = |item: &str| {
+        let of = |one: &str| {
+            let some = asked.get(one).filter(|some| !some.is_empty())?;
+            Some((one.to_owned(), some.clone()))
+        };
+        of(item).or_else(|| of(&untried::idea_of(view, item)?))
     };
+    let questions = |item: &str| listed(item).map(|(_, some)| some).unwrap_or_default();
     let mut items = every.items().to_vec();
     items.extend(cut_ideas(view, target, &items));
     let mut inside: BTreeMap<String, usize> = BTreeMap::new();
@@ -304,15 +319,28 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
                 item: item.clone(),
                 topic,
                 idea: untried::idea_of(view, item),
+                under: listed(item).map(|(under, _)| under),
                 questions: questions(item).into_iter().map(str::to_owned).collect(),
             }
         })
         .filter(|leaf| leaf.weight > 0.0)
         .collect();
     leaves.sort_by(|a, b| a.item.cmp(&b.item));
+    let noted = leaves
+        .iter()
+        .flat_map(|leaf| &leaf.questions)
+        .map(|question| (question.clone(), as_noted(view, question)))
+        .collect();
+    let names = leaves
+        .iter()
+        .filter_map(|leaf| leaf.under.as_ref())
+        .map(|under| (under.clone(), untried::full_title(view, under)))
+        .collect();
     Frame {
         test_at: target.at.clone(),
         leaves,
+        noted,
+        names,
     }
 }
 
@@ -320,8 +348,10 @@ impl Frame {
     fn words(&self) -> String {
         json!({
             "test_at": self.test_at,
+            "noted": self.noted,
+            "names": self.names,
             "leaves": self.leaves.iter().map(|leaf| json!({
-                "item": leaf.item, "idea": leaf.idea, "topic": leaf.topic, "weight": leaf.weight, "state": leaf.state, "questions": leaf.questions,
+                "item": leaf.item, "idea": leaf.idea, "topic": leaf.topic, "weight": leaf.weight, "state": leaf.state, "under": leaf.under, "questions": leaf.questions,
             })).collect::<Vec<_>>(),
         })
         .to_string()

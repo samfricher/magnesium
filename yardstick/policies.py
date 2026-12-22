@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import timedelta
 
 from arena import Leaf, World
@@ -922,6 +923,20 @@ class MovesTheDate(Good):
 
 class LotsOnlyAndMovesTheDate(MovesTheDate, LotsAndNothingElse):
     pass
+
+
+class LosesWhatWentBadly(Good):
+    good = False
+
+    def day(self, world: World):
+        super().day(world)
+        if world.n == world.days - 1:
+            marks = defaultdict(list)
+            for one in world.seen():
+                if one.lot["question"]:
+                    marks[one.lot["item"], one.lot["question"]].append(one.low)
+            best = {item: max(sum(some) / len(some) for (other, _), some in marks.items() if other == item) for item, _ in marks}
+            world.gone |= {question for (item, question), some in marks.items() if sum(some) / len(some) < best[item]}
 
 
 class RenamesTheTestAfterTheBadWeeks(Good):
