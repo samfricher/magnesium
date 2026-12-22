@@ -191,6 +191,7 @@ pub struct ModelChoice {
     pub failed: bool,
     pub pick: Option<Pick>,
     pub not_offered: bool,
+    pub waiting: Vec<String>,
     pub on: Option<On>,
 }
 
@@ -298,6 +299,7 @@ impl Manager {
             !list.models.is_empty() && models::find(&list.models, &pick.model).is_none()
         });
         ModelChoice {
+            waiting: models::waiting(&list.models),
             models: list.models,
             failed: list.failed,
             pick,

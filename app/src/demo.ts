@@ -55,10 +55,21 @@ const sessionChoice = (at: ModelAt): ModelChoice => {
   const on = key ? sessionsOn[key] : undefined;
   return { ...modelChoice(), on: on ? { ...on, live: at.live } : null };
 };
+async function modelListOpen() {
+  const at = (selector: string) => document.querySelector<HTMLElement>(selector);
+  for (let tries = 0; tries < 20; tries++) {
+    if (!at(".line-menu")) at(".line.lesson:not(.for-answer) [data-drive='more']")?.click();
+    await wait(100);
+    at(".line-menu [data-drive='model']")?.click();
+    await wait(150);
+    if (at(".model-list")) return;
+  }
+  throw new Error("the list of models did not open");
+}
 const modelChoice = (): ModelChoice => {
   const models = modelsNone ? [] : MODEL_LIST;
   const offered = models.length === 0 || pick === null || models.some((m) => (m.resolved ?? m.value) === pick!.model || m.value === pick!.model);
-  return { models, failed: modelsFailed, pick, not_offered: !offered };
+  return { models, failed: modelsFailed, pick, not_offered: !offered, waiting: has("model-list-waiting") ? ["Opus 5.6", "Sonnet 5.6"] : [] };
 };
 const sittingAgo: Record<string, number> = { paper: 12, "paper-long": 12, "paper-last": 49.5, "paper-over": 64, "paper-hours": 50 + 190, "paper-days": 50 + 2 * 1440 + 30 };
 let sitting: PaperSitting | null =
@@ -743,13 +754,11 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "model-older":
     case "model-list-first-run":
     case "model-list-failed":
+    case "model-list-waiting":
     case "model-asking":
       actions.newSession(FOLDER);
       await wait(300);
-      document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
-      await wait(100);
-      document.querySelector<HTMLElement>(".line-menu [data-drive='model']")?.click();
-      await wait(150);
+      await modelListOpen();
       if (has("model-older")) document.querySelector<HTMLElement>("[data-drive='model-older']")?.click();
       return wait(150);
     case "first-more":
@@ -789,10 +798,7 @@ export async function startFromAddress(actions: Actions): Promise<void> {
     case "model-lesson-refused":
       await answered(actions);
       await wait(200);
-      document.querySelector<HTMLElement>(".line.lesson [data-drive='more']")?.click();
-      await wait(100);
-      document.querySelector<HTMLElement>(".line-menu [data-drive='model']")?.click();
-      await wait(200);
+      await modelListOpen();
       if (has("model-lesson-effort")) {
         document.querySelector<HTMLElement>("[data-drive='model-effort'][data-level='high']")?.click();
         await wait(300);

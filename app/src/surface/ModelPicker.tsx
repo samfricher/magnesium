@@ -283,6 +283,10 @@ export function useModelPicker({ api, at, onClose }: Props): ModelPicker {
   } else if (!on && choice.not_offered && choice.pick) {
     notes.push(`${choice.pick.name ?? choice.pick.model} isn’t on Claude Code’s list now, so this session starts on ${fallbackName ?? "its default"}. Your pick stays until you choose another.`);
   }
+  if (choice.waiting?.length) {
+    const names = new Intl.ListFormat("en").format(choice.waiting);
+    notes.push(`${names} ${choice.waiting.length > 1 ? "need" : "needs"} a newer Claude Code. Run “claude update” in Terminal, then open this list again.`);
+  }
   const refused = problem ? refusedWords(problem, lineWord(choice)) : null;
   if (refused) notes.push(refused);
   const footing = !on
