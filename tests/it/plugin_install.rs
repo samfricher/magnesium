@@ -198,6 +198,7 @@ fn init_enables_the_claude_plugin_for_this_folder_only() {
         "skills/papers/templates/build.sh",
         "skills/papers/templates/paper.md",
         "agents/planner.md",
+        "agents/lookup.md",
         "skills/checks/SKILL.md",
         "skills/help/SKILL.md",
     ] {

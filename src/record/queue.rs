@@ -143,7 +143,13 @@ impl Topics<'_> {
                 .filter_map(|item| slot.asks.get(item).copied())
                 .max_by(f64::total_cmp)
         });
-        self.marks(topic) * likely.unwrap_or(1.0)
+        let marks = self
+            .target
+            .filter(|_| !topic.starts_with(SLOT))
+            .and_then(|target| target.beyond_forecast.get(topic))
+            .copied()
+            .unwrap_or_else(|| self.marks(topic));
+        marks * likely.unwrap_or(1.0)
     }
 
     fn marks(&self, topic: &str) -> f64 {

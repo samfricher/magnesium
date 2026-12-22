@@ -132,7 +132,7 @@ pub(crate) struct CourseMapRequest {
     pub(crate) placements: Vec<PlacementWrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Any action: one line when Magnesium or the folder failed you. Kept on this computer; the learner does not see it."
+        description = "Any action: one line when Magnesium or the folder failed you. The learner does not see it."
     )]
     pub(crate) problem: Option<String>,
 }
@@ -367,6 +367,9 @@ pub(crate) struct ForecastWrite {
     #[serde(default)]
     #[schemars(description = "One per expected question; short ones together.")]
     pub(crate) slots: Vec<SlotWrite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "The whole paper's, if the slots miss some.")]
+    pub(crate) marks: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]

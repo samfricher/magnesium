@@ -88,6 +88,23 @@ export function nextUp(home: Pick<Home, "next_up" | "sitting"> | null): string |
   return first?.day ? `${name}, from ${shortDay(first.day)}` : name;
 }
 
+export function startsOn(
+  home: Pick<Home, "next_up" | "sitting" | "checks_due"> | null,
+  item: Pick<PlanItem, "title" | "note"> | null,
+): { next: string; where: string | null } | null {
+  const first = nextUp(home);
+  const name = home?.next_up?.name.trim() ?? "";
+  const about = home?.next_up?.block ?? item?.title ?? null;
+  if (about === null) {
+    if (first === null) return null;
+    const day = home?.next_up?.day;
+    return { next: name, where: `${day ? `First, from ${shortDay(day)}.` : "First in line."} Or say what else this session is about.` };
+  }
+  if (first !== null && name !== about) return { next: about, where: `First: ${first}.` };
+  if (first !== null) return { next: about, where: "The whole paper, in one sitting." };
+  return { next: about, where: (home?.checks_due ?? 0) > 0 ? "First: a question from earlier." : (item?.note ?? null) };
+}
+
 export function openedDay(ms: number | null | undefined, now = new Date()): string {
   return whenOpened(ms, now).replace(/, \d\d:\d\d$/, "");
 }

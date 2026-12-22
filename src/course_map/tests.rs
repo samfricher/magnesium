@@ -1236,6 +1236,29 @@ fn an_exercise_nobody_put_in_scope_still_weighs_on_what_it_asks_until_it_is_cut(
     assert_eq!(listed(&store)[1], ("lec08.4".to_owned(), 0));
 }
 
+#[test]
+fn an_exercise_that_also_needs_a_later_tests_material_weighs_on_that_test_alone() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "1"},
+            {"file": "Materials/week8-list.png", "kind": "exercise", "title": "a gated sampler", "ref": "2"}],
+        "links": [
+            {"item": "week8-list.1", "uses": ["lec08.5"]},
+            {"item": "week8-list.2", "uses": ["lec08.5", "lec08.6"]}],
+        "scope": [{"ref": "lec08.4", "state": "in"}]}))
+    .unwrap();
+    let listed = |store: &MapStore| shares(store)[0].2;
+    assert_eq!(listed(&store), 2);
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "final", "scope": [{"ref": "lec08", "state": "in"}]}),
+    )
+    .unwrap();
+    assert_eq!(listed(&store), 1);
+}
+
 fn forecast(sure: &str) -> serde_json::Value {
     json!({"action": "write", "target": "m", "forecast": {
         "habits": ["Four of the last five questions were homework with a new constant"],
@@ -1339,6 +1362,127 @@ fn the_plan_shows_the_forecast_and_the_planner_is_told_what_no_task_reaches() {
     assert_eq!(
         told(&store)["slots_with_nothing_in_scope"],
         json!(["Say what a gate forgets"])
+    );
+}
+
+#[test]
+fn a_forecast_of_part_of_the_paper_weighs_only_the_marks_it_covers() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}]}),
+    )
+    .unwrap();
+    let read = |store: &MapStore| {
+        let map = Map::load(&store.conn).unwrap();
+        (
+            super::facts::weights(&map, "m"),
+            super::facts::slots(&map, "m"),
+        )
+    };
+    let (before, _) = read(&store);
+    write(&mut store, &folder, forecast("certain")).unwrap();
+    let (whole, slots) = read(&store);
+    assert!((slots[0].share - 67.5).abs() < 0.01, "{slots:?}");
+    let mut part = forecast("certain");
+    part["forecast"]["marks"] = json!(100);
+    write(&mut store, &folder, part).unwrap();
+    let (covered, slots) = read(&store);
+    assert!((slots[0].share - 27.0).abs() < 0.01, "{slots:?}");
+    assert!(
+        before[1].share < covered[1].share && covered[1].share < whole[1].share,
+        "{before:?} {covered:?} {whole:?}"
+    );
+    write(&mut store, &folder, forecast("certain")).unwrap();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.5", "state": "cut", "reason": "not on this test"}]}),
+    )
+    .unwrap();
+    let (_, slots) = read(&store);
+    assert_eq!(slots.len(), 1);
+    assert!(
+        (slots[0].share - 22.5).abs() < 0.01,
+        "ten of forty marks, though the other thirty now ask nothing in scope: {slots:?}"
+    );
+}
+
+#[test]
+fn what_a_forecast_already_counts_is_not_counted_again_in_its_topic() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}]}),
+    )
+    .unwrap();
+    let weights = |store: &MapStore| super::facts::weights(&Map::load(&store.conn).unwrap(), "m");
+    for row in weights(&store) {
+        assert!((row.beyond - row.share).abs() < f64::EPSILON, "{row:?}");
+    }
+    let before = weights(&store)[1].share;
+    write(&mut store, &folder, forecast("certain")).unwrap();
+    let gates = &weights(&store)[1];
+    assert!(
+        gates.beyond < before && before < gates.share,
+        "{before} {gates:?}"
+    );
+    let map = Map::load(&store.conn).unwrap();
+    let target = &super::view_of(&map).targets[0];
+    assert!((target.beyond_forecast["lec08.5"] - gates.beyond).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_slot_that_asks_nothing_in_scope_is_named_and_a_past_question_that_asks_a_form_in_scope_is_not()
+{
+    let (mut store, folder) = course();
+    let written = write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m",
+        "items": [
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "trace a gate", "ref": "1"},
+            {"file": "Materials/old-test.pdf", "kind": "question", "title": "something else", "ref": "2"}],
+        "links": [{"item": "old-test.1", "uses": ["lec08.5"]}],
+        "scope": [{"ref": "lec08", "state": "in"}]}),
+    );
+    written.unwrap();
+    let mut request = forecast("likely");
+    request["forecast"]["slots"][0]["items"] = json!(["old-test.1"]);
+    request["forecast"]["slots"][1]["items"] = json!(["old-test.2"]);
+    write(&mut store, &folder, request).unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    let value =
+        super::forecast_value(&map, &Evidence::default(), map.target("m").unwrap()).unwrap();
+    assert_eq!(
+        value["slots_with_nothing_in_scope"],
+        json!(["Say what a gate forgets"])
+    );
+}
+
+#[test]
+fn an_item_that_moves_takes_its_place_in_the_forecast_with_it() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [{"parent": "lec08.5", "kind": "idea", "title": "What a gate keeps", "ref": "old"}, {"parent": "lec08.5", "kind": "idea", "title": "What a gate lets through", "ref": "new"}],
+        "scope": [{"ref": "lec08", "state": "in"}]}))
+    .unwrap();
+    let mut request = forecast("likely");
+    request["forecast"]["slots"][0]["items"] = json!(["lec08.5.old", "lec08.5.new", "lec08.6"]);
+    write(&mut store, &folder, request).unwrap();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "remove_items": ["lec08.5.old"], "move_items": {"lec08.5.old": "lec08.5.new"}}),
+    )
+    .unwrap();
+    let map = Map::load(&store.conn).unwrap();
+    assert_eq!(
+        map.target("m").unwrap().forecast.slots[0].items,
+        ["lec08.5.new", "lec08.6"]
     );
 }
 

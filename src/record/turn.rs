@@ -102,7 +102,7 @@ pub(crate) struct TurnRequest {
     pub(crate) target: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Learner message kind: answer (submitted an answer; default when answers is non-empty), question (asks a question), explain (asks for an explanation or worked solution), or talk (anything else)."
+        description = "Learner message kind: answer (default when answers is non-empty), question, explain (asks for an explanation or worked solution), or talk (anything else)."
     )]
     pub(crate) message: Option<Message>,
     #[serde(default)]
@@ -169,7 +169,7 @@ pub(crate) struct TurnRequest {
     pub(crate) standing: Vec<StandingWish>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "One line when Magnesium or the study folder did not work as it should: a tool failed or returned nothing where it should, a file cannot be read. Kept on this computer for whoever maintains Magnesium; the learner does not see it."
+        description = "One line when Magnesium or the study folder failed you: a tool failed or returned nothing where it should, a file cannot be read. For whoever maintains Magnesium; the learner does not see it."
     )]
     pub(crate) problem: Option<String>,
 }
@@ -224,14 +224,10 @@ pub(crate) struct StandingWish {
     #[schemars(description = "Their sentence, copied.")]
     pub(crate) words: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(
-        description = "true when it is about them or every course; false when it is about this one."
-    )]
+    #[schemars(description = "true when it is about them or every course, false for this one.")]
     pub(crate) every_course: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[schemars(
-        description = "true when it asks for no more review checks: nothing right last time is lined up until it ends."
-    )]
+    #[schemars(description = "true when it asks for no more review checks.")]
     pub(crate) no_checks: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Id of the one taken back or replaced, such as s3.")]
@@ -331,7 +327,7 @@ pub(crate) struct Dispute {
 pub(crate) struct AnswerRecord {
     #[serde(rename = "ref", default)]
     #[schemars(
-        description = "Question id/number (required when answers has multiple entries); a part of the open task is <task ref>.<part>, e.g. mocka.q3."
+        description = "Question id/number (required with several answers); a part of the open task is <task ref>.<part>, e.g. mocka.q3."
     )]
     pub(crate) reference: Option<String>,
     #[schemars(description = "Per-item marks.")]
@@ -371,7 +367,7 @@ pub(crate) struct AnswerRecord {
     pub(crate) guess: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1, 2.145), when the task has a check; omit for prose. You mark; if the check disagrees with your mark, the result says so in recheck."
+        description = "Learner's final answer as one expression, copied not corrected (2/4, x^2+2x+1), when the task has a check; omit for prose. You mark; if the check disagrees with your mark, the result says so in recheck."
     )]
     pub(crate) expr: Option<String>,
 }
@@ -387,7 +383,7 @@ pub(crate) struct ItemMark {
     pub(crate) note: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "Non-right miss kind: slip (right method with an arithmetic, sign, or copying slip; earns no pass and clears none; a second slip on the item with no pass in between is recorded as a gap) or gap (missing/wrong method or concept; clears standing passes)."
+        description = "Miss kind: slip (right method, an arithmetic, sign or copying error; earns no pass and clears none; a second slip on the item with no pass in between is recorded as a gap) or gap (missing/wrong method or concept; clears standing passes)."
     )]
     pub(crate) error: Option<ErrorKind>,
 }
@@ -441,7 +437,7 @@ pub(crate) struct TaskRecord {
     pub(crate) text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Expected final answer as one unrounded SymPy expression, run sandboxed now and compared with answers.expr later: (x+1)**2, Rational(1,2), stats.t.ppf(0.975, 14). A check that fails to run refuses the turn."
+        description = "Expected final answer as one unrounded SymPy expression, run now and compared with answers.expr later: (x+1)**2, Rational(1,2), stats.t.ppf(0.975, 14). A check that fails to run refuses the turn."
     )]
     pub(crate) check_expr: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

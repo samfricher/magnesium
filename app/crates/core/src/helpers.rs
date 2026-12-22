@@ -12,6 +12,20 @@ use crate::agent::Payment;
 use crate::{claude, paths};
 
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
+const LOOKUP: &str = include_str!("../../../../claude-plugin/agents/lookup.md");
+const MAP_TOOLS: [&str; 6] = [
+    "mcp__magnesium__context",
+    "mcp__magnesium__search_sources",
+    "mcp__magnesium__sources",
+    "mcp__magnesium__course_map",
+    "mcp__magnesium__record",
+    "mcp__magnesium__compute",
+];
+const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
+const ONLY_OUR_AGENTS: [(&str, &str); 2] = [
+    ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1"),
+    ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+];
 const PLAN_LIMIT: Duration = Duration::from_secs(60 * 60);
 const PLAN_WARN_BEFORE: Duration = Duration::from_secs(10 * 60);
 const AFTER_RESULT: Duration = Duration::from_secs(30);
@@ -125,7 +139,14 @@ fn push_picked(args: &mut Vec<String>, helpers: &Helpers) {
     claude::push_pick(args, now.model.as_deref(), now.effort.as_deref());
 }
 
-pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[String]) -> Vec<String> {
+pub fn helper_args(
+    helpers: &Helpers,
+    agents: &Value,
+    agent: &str,
+    tools: &str,
+    allowed: &[String],
+) -> Vec<String> {
+    let agents = agents.to_string();
     let server = json!({"mcpServers": {"magnesium": {
         "command": helpers.runtime,
         "args": ["_internal", "mcp-server", "--plugin-version", helpers.version,
@@ -155,8 +176,10 @@ pub fn helper_args(helpers: &Helpers, agent: &str, tools: &str, allowed: &[Strin
             "--output-format",
             "stream-json",
             "--verbose",
-            "--system-prompt",
-            body(agent),
+            "--agents",
+            &agents,
+            "--agent",
+            agent,
             "--setting-sources",
             "",
             "--settings",
@@ -193,23 +216,32 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
         }
     }
     allowed.extend(
-        [
-            "mcp__magnesium__context",
-            "mcp__magnesium__search_sources",
-            "mcp__magnesium__sources",
-            "mcp__magnesium__course_map",
-            "mcp__magnesium__record",
-            "mcp__magnesium__compute",
-            "WebSearch",
-            "WebFetch",
-        ]
-        .iter()
-        .map(|tool| (*tool).to_owned()),
+        MAP_TOOLS
+            .iter()
+            .chain(&WEB_TOOLS)
+            .map(|tool| (*tool).to_owned()),
     );
+    let own = ["Read", "Edit", "Write", "Agent(lookup)"]
+        .iter()
+        .chain(&MAP_TOOLS)
+        .collect::<Vec<_>>();
+    let agents = json!({
+        "planner": {
+            "description": "Builds the course map and the study plan",
+            "prompt": body(PLANNER),
+            "tools": own,
+        },
+        "lookup": {
+            "description": "Looks up on the web how a course is tested",
+            "prompt": body(LOOKUP),
+            "tools": WEB_TOOLS,
+        },
+    });
     helper_args(
         helpers,
-        PLANNER,
-        "Read,Edit,Write,WebSearch,WebFetch",
+        &agents,
+        "planner",
+        "Read,Edit,Write,Agent,WebSearch,WebFetch",
         &allowed,
     )
 }
@@ -250,6 +282,7 @@ fn run(
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env(crate::runtime::SESSION_ON_ENV, crate::runtime::SESSION_ON)
         .envs(crate::direct::ISOLATION)
+        .envs(ONLY_OUR_AGENTS)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -829,7 +862,7 @@ mod tests {
         let args = planner_args(&helpers("/study", "/study"), "test-2");
         assert_eq!(
             after(&args, "--tools"),
-            "Read,Edit,Write,WebSearch,WebFetch"
+            "Read,Edit,Write,Agent,WebSearch,WebFetch"
         );
         assert_eq!(
             after(&args, "--allowedTools"),
@@ -840,7 +873,27 @@ mod tests {
              mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute,\
              WebSearch,WebFetch"
         );
-        assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's planning run."));
+        assert_eq!(after(&args, "--agent"), "planner");
+        let agents: Value = serde_json::from_str(&after(&args, "--agents")).unwrap();
+        assert!(
+            agents["planner"]["prompt"]
+                .as_str()
+                .unwrap()
+                .starts_with("You are Magnesium's planning run.")
+        );
+        let tools = |agent: &str| -> Vec<String> {
+            serde_json::from_value(agents[agent]["tools"].clone()).unwrap()
+        };
+        assert!(
+            tools("planner").contains(&"Agent(lookup)".to_owned())
+                && !tools("planner").iter().any(|tool| tool.starts_with("Web")),
+            "what reads the folder and the record cannot reach the web: {agents}"
+        );
+        assert_eq!(
+            tools("lookup"),
+            ["WebSearch", "WebFetch"],
+            "what reaches the web cannot read the folder or the record"
+        );
         assert_eq!(after(&args, "--input-format"), "stream-json");
         assert_eq!(after(&args, "--output-format"), "stream-json");
         assert!(args.contains(&"--verbose".to_owned()));

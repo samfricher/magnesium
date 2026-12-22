@@ -421,6 +421,8 @@ pub(crate) fn plan_page(
                 text,
                 "| What it asks | Marks | How sure | Why |\n|---|---|---|---|"
             );
+            let whole = super::facts::whole_paper(&target.forecast);
+            let covered: f64 = target.forecast.slots.iter().map(|slot| slot.marks).sum();
             for slot in &target.forecast.slots {
                 let _ = writeln!(
                     text,
@@ -429,6 +431,12 @@ pub(crate) fn plan_page(
                     slot.marks,
                     slot.sure.as_str(),
                     cell(&slot.why)
+                );
+            }
+            if whole > covered {
+                let _ = writeln!(
+                    text,
+                    "\nThat covers {covered} of the paper's {whole} marks. Nothing in the folder says what the rest will ask."
                 );
             }
         }
@@ -442,7 +450,7 @@ pub(crate) fn plan_page(
     let blocks = map.blocks.get(&target.slug).cloned().unwrap_or_default();
     let _ = writeln!(
         text,
-        "\n## Blocks\n\n| # | Block | Opens with | Sections | Tasks | Minutes | Status | Running total |\n|---|---|---|---|---|---|---|---|"
+        "\n## Blocks\n\nBlocks group the work and its minutes. Inside a lesson the next question goes to a topic or an expected question not yet opened, then to the most marks at stake, so it can come from a later block.\n\n| # | Block | Opens with | Sections | Tasks | Minutes | Status | Running total |\n|---|---|---|---|---|---|---|---|"
     );
     let mut running = 0i64;
     for block in &blocks {

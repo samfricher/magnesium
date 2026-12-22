@@ -209,7 +209,7 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
             Some(NextUp {
                 name: block.clone().filter(|_| paper).unwrap_or(name),
                 why: filled(&entry["why"])?,
-                day: filled(&entry["last_day"]),
+                day: filled(&entry["last_day"]).filter(|_| !paper),
                 block,
             })
         });
@@ -643,12 +643,10 @@ mod tests {
             })
         );
         let paper = json!({"today": "2026-12-06", "items": [], "sitting": {"checks": [], "queue": [
-            {"item": "f25.q1", "title": "Question 1", "why": "new", "paper": ["f25.q1", "f25.q2"], "block": {"n": 9, "title": "Mock final"}}]}})
+            {"item": "f25.q1", "title": "Question 1", "why": "new", "last_day": "2026-12-01", "paper": ["f25.q1", "f25.q2"], "block": {"n": 9, "title": "Mock final"}}]}})
         .to_string();
-        assert_eq!(
-            record_checks_from(&paper).unwrap().next.unwrap().name,
-            "Mock final"
-        );
+        let next = record_checks_from(&paper).unwrap().next.unwrap();
+        assert_eq!((next.name.as_str(), next.day), ("Mock final", None));
         let short = json!({"today": "2026-12-06", "items": [], "sitting": {"checks": []},
             "unchecked": {"never_passed": 3, "fit": 1, "cannot": [{"item": "a", "title": "Sign of b"}, {"item": "b", "title": null}]}})
         .to_string();
