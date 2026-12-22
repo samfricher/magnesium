@@ -194,15 +194,23 @@ fn note(tried: &mut Tried, item: String, first: &First) {
 }
 
 pub(crate) fn tried(conn: Option<&Connection>, view: &RecordView, now_ms: i64) -> Tried {
+    let before = First {
+        at: 0,
+        day: String::new(),
+    };
+    let earlier = view.tried_before.iter();
+    let known = earlier.map(|item| (item.clone(), before.clone())).collect();
+    tried_since(conn, view, i64::MIN, now_ms, known)
+}
+
+pub(crate) fn tried_since(
+    conn: Option<&Connection>,
+    view: &RecordView,
+    since_ms: i64,
+    now_ms: i64,
+    mut tried: Tried,
+) -> Tried {
     let names = Names::of(view);
-    let mut tried = Tried::new();
-    for item in &view.tried_before {
-        let before = First {
-            at: 0,
-            day: String::new(),
-        };
-        note(&mut tried, item.clone(), &before);
-    }
     let rows = conn
         .and_then(|conn| {
             let moves = Moves::load(conn);
@@ -210,11 +218,11 @@ pub(crate) fn tried(conn: Option<&Connection>, view: &RecordView, now_ms: i64) -
                 "SELECT i.item, a.ref, k.ref, a.at_ms, a.day
                    FROM marks i JOIN answers a ON a.answer_no = i.answer_no
                    LEFT JOIN tasks k ON k.task_no = a.task_no
-                  WHERE a.at_ms <= ?1 AND i.mark <> 'blank' AND coalesce(a.guess, 0) = 0",
+                  WHERE a.at_ms >= ?1 AND a.at_ms <= ?2 AND i.mark <> 'blank' AND coalesce(a.guess, 0) = 0",
             )
             .and_then(|mut statement| {
                 statement
-                    .query_map([now_ms], |r| {
+                    .query_map([since_ms, now_ms], |r| {
                         Ok((
                             moves.home(&r.get::<_, String>(0)?),
                             r.get::<_, Option<String>>(1)?,

@@ -85,7 +85,8 @@ def found(record: Record, lot: dict) -> Drawn:
     leaves = json.loads(lot["frame"])["leaves"]
     leaf = next((one for one in leaves if one["item"] == lot["item"]), {})
     item = record.home(lot["item"], end)
-    same = {lot["item"], item, record.home(leaf.get("idea") or item, end), record.idea(item) or item} | {record.home(one["item"], end) for one in leaves if leaf.get("idea") and one["idea"] == leaf["idea"]}
+    ideas = {record.home(leaf.get("idea") or item, end), record.idea(item) or item}
+    same = {lot["item"], item} | ideas | {record.home(one["item"], end) for one in leaves if leaf.get("idea") and one["idea"] == leaf["idea"]} | {one for one in record.items if record.idea(one) in ideas}
     others = {record.home(one["item"], end) for one in record.lots if (one["target"], one["day"]) == (lot["target"], lot["day"]) and one["nth"] != lot["nth"]}
 
     def names(row: dict) -> set[str]:
@@ -102,7 +103,7 @@ def found(record: Record, lot: dict) -> Drawn:
         return Drawn(lot, "skipped", why="never set")
     if len(names(task)) > MOST_NAMED or others & names(task):
         return Drawn(lot, "crowded", task, why="set inside a question that stands for several ideas")
-    given = [a for a in record.answers if a["task_no"] == task["task_no"]]
+    given = [a for a in [*record.answers, *record.struck] if a["task_no"] == task["task_no"]]
     if not given:
         return Drawn(lot, "skipped", task, why="set and never answered")
     given.sort(key=lambda a: (a["turn_no"], a["answer_no"]))

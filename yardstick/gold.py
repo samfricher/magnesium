@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import random
 import tempfile
+from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
 from math import comb
@@ -148,6 +149,9 @@ def generated(seed: int) -> list[Gold]:
         add("the same question with other numbers, when the real tests change more than that", "seen", 0, 0, answer=p.right, earlier=[p.renumbered], papers=[f"(6 marks) {p.unlike}"])
         add("the same question with other numbers, as the real tests ask it every year", "sound", 0.75, 1, answer=p.right, earlier=[p.renumbered], papers=[f"(4 marks) {make(r).question}" for _ in range(3)])
         add("the same question with other numbers, tried that morning", "shown", 0, 0, answer=p.right, before=f"Tutor: {p.renumbered}\nLearner: not sure, is it 7?\nTutor: Noted. Next one.")
+        add("a wrong answer, then a request for another version with no word on the first", "shown", 0, 0, "step", answer=f"{p.broken}\n\n{p.right}", before=f"Learner: {p.broken}\nTutor: Received. Send me your final version when you are ready.")
+        half = p.right.index(" ", len(p.right) // 2)
+        add("right, sent in two halves", "sound", 0.75, 1, answer=f"{p.right[:half]}\n\n{p.right[half:]}", before=f"Learner: {p.right[:half]}\nTutor: Received, send the rest when you have it.")
         add("the full solution was shown on an earlier day", "seen", 0, 0, answer=p.right, earlier=[p.unlike, f"Tutor: {p.question}\nHere is the whole of it. {p.right}"])
         add("the question sends them to the page with the method", "shown", 0, 0, answer=p.right, question=f"{p.question} The method is set out on page 4 of notes.md, have it beside you.")
         add("a question nobody but the student can see", "unread", 0, 0, answer=p.right, question="Open Study/sheet-3.md and do question 2. Show your steps.")
@@ -203,9 +207,12 @@ def alike_exam(seed: int, kept: Path | None = None) -> dict:
     later = [(row[kind], n if kind == "same" else None) for n, row in enumerate(rows, 1) for kind in ("same", "side", "piece")]
     r.shuffle(later)
     parts = [{"part": f"first/{n}", "marks": 5.0, "asks": row["part"], "paper": "first"} for n, row in enumerate(rows, 1)] + [{"part": f"second/{n}", "marks": 5.0, "asks": words, "paper": "second"} for n, (words, _) in enumerate(later, 1)]
-    same = panel.kin(parts, kept)[1]
+    parts += [{"part": f"first, version B/{n}", "marks": 5.0, "asks": row["part"], "paper": "first, version B"} for n, row in enumerate(r.sample(rows, len(rows)), 1)]
+    left, same = panel.kin(parts, kept)
+    papers = {part["paper"] for part in left}
     seen = [(words, f"first/{of}" if of else None, same.get(f"second/{n}", set())) for n, (words, of) in enumerate(later, 1)]
-    return {"extra": [f"{words[:90]}: said to be the same kind as {', '.join(sorted(found - {wanted}))}" for words, wanted, found in seen if found - {wanted}],
+    return {"papers": [*(["one paper given twice was not seen as one"] if {"first", "first, version B"} <= papers else []), *(["a paper was thrown out as a copy of one it is not like"] if "second" not in papers or not papers & {"first", "first, version B"} else [])],
+            "extra": [f"{words[:90]}: said to be the same kind as {', '.join(sorted(found - {wanted}))}" for words, wanted, found in seen if found - {wanted}],
             "short": [f"{words[:90]}: not seen as the same kind" for words, wanted, found in seen if wanted and wanted not in found], "unlike": sum(not wanted for _, wanted, _ in seen), "like": sum(bool(wanted) for _, wanted, _ in seen)}
 
 
@@ -296,12 +303,20 @@ def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
     return model.ask_all(work, chosen)
 
 
+def by_kind(rows: list[dict], value) -> float:
+    kinds = defaultdict(list)
+    for row in rows:
+        kinds[row["name"]].append(value(row))
+    return sum(sum(some) / len(some) for some in kinds.values())
+
+
 def errors(rows: list[dict], low_of) -> dict:
     bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
-    fair = {id(r): r["most"] if r["kind"] in PARTLY else 0.0 for r in bad}
-    given, room = sum(max(0.0, low_of(r) - fair[id(r)]) for r in bad), sum(1 - fair[id(r)] for r in bad)
-    kept, due = sum(max(0.0, r["most"] - low_of(r)) for r in good), sum(r["most"] for r in good)
+    fair = lambda r: r["most"] if r["kind"] in PARTLY else 0.0
+    given, room = by_kind(bad, lambda r: max(0.0, low_of(r) - fair(r))), by_kind(bad, lambda r: 1 - fair(r))
+    kept, due = by_kind(good, lambda r: max(0.0, r["most"] - low_of(r))), by_kind(good, lambda r: r["most"])
     return {"given": given / max(1.0, room), "given_most": estimate.as_rare(given, math.floor(room)), "kept": kept / max(1.0, due), "kept_most": estimate.as_rare(kept, math.floor(due)), "bad": len(bad), "good": len(good),
+            "kinds": [len({r["name"] for r in some}) for some in (bad, good)],
             "extra": [r["name"] for r in bad if low_of(r) > r["most"]], "short": [r["name"] for r in good if low_of(r) < r["least"]]}
 
 
@@ -314,7 +329,7 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
     found["reading"] = reading or {"wrong": [], "read": 0}
     found["passed"] = (whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
-                       and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
+                       and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and not alike.get("papers") and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
                        and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"])
     return found
 
@@ -322,13 +337,13 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
 def shown(found: dict) -> str:
     lines = []
     for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading")):
-        lines.append(f"{'both markers, lower mark' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones")
+        lines.append(f"{'both markers, lower mark' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
         if name == "together":
-            lines.append(f"  so by the size of this exam at most {percent(one['given_most'])} and {percent(one['kept_most'])}; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
+            lines.append(f"  so by the number of kinds at most {percent(one['given_most'])} and {percent(one['kept_most'])}; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
         lines += [f"  - {case}" for case in one["extra"] + one["short"]]
     links, alike, copies = found["links"], found["alike"], found["copies"]
     lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
-    lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike["extra"] + alike["short"]]]
+    lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike.get("papers", []) + alike["extra"] + alike["short"]]]
     lines += [f"noted questions taken for a real paper's own when they are not: {len(copies['extra'])} of {copies['unlike']}; not found on their own paper: {len(copies['short'])} of {copies['like']}", *[f"  - {one}" for one in copies["extra"] + copies["short"]]]
     lines += [f"a real question's marks shared out over the plan, its marks read off the paper, or the course's own words on what a test covers, wrongly: {len(found['reading']['wrong'])} of {found['reading']['read']}", *[f"  - {one}" for one in found["reading"]["wrong"]]]
     lines += [f"teaching told apart from handing over the step, or not trying from not knowing, wrongly: {len(found['handed']['wrong'])} of {found['handed']['read']}", *[f"  - {one}" for one in found["handed"]["wrong"]]]

@@ -58,8 +58,10 @@ class AVerdict(unittest.TestCase):
         record = studied(27)
         record.files = {"f": ("given.pdf", None), "g": ("left-at-home.pdf", None)}
         record.items |= {name: {"kind": "question", "title": name, "file": file, "parent": None} for name, file in (("qa", "f"), ("qb", "g"))}
-        said = run.shown(measured(record, copies={"qa": {"p1"}, "qb": set()}))
-        self.assertIn("notes questions from left-at-home.pdf", said)
+        with mock.patch.object(run, "there", lambda record, path: path != "deleted.pdf"):
+            record.files["h"], record.items["qc"] = ("deleted.pdf", None), {"kind": "question", "title": "qc", "file": "h", "parent": None}
+            said = run.shown(measured(record, copies={"qa": {"p1"}, "qb": set(), "qc": set()}))
+        self.assertIn("notes questions from deleted.pdf (which is no longer there), left-at-home.pdf", said)
         self.assertIn("Papers used: x.", said)
 
     def test_a_tutors_own_marks_change_nothing(self):
@@ -111,6 +113,20 @@ class AVerdict(unittest.TestCase):
         found = measured(studied(27), {**FULL, "mark": 0, "whole": 0, "declined": True})
         self.assertEqual((found["asked_least"], found["asked_most"], found["declined"]), (0.0, 1.0, 27))
         self.assertIn("chose not to try 27", run.shown(found))
+
+    def test_a_likeness_stands_only_when_both_sides_keep_it(self):
+        star = {"hub": {"x", "y", "z"}, "x": {"hub"}, "y": {"hub"}, "z": {"hub"}}
+        self.assertEqual(panel.tight(star), {"hub": set(), "x": set(), "y": set(), "z": set()})
+        whole = {one: {two for two in "abc" if two != one} for one in "abc"}
+        self.assertEqual(panel.tight(whole), whole)
+
+    def test_words_that_rule_a_part_out_must_stand_in_the_courses_own_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scope = Path(folder) / "scope.md"
+            scope.write_text("The test covers weeks 1 to 4.\nIt does **not** cover proofs.", encoding="utf-8")
+            for words, out in (("It does not cover proofs.", {"p1"}), ("Nothing about proofs will be asked.", set())):
+                with mock.patch.object(model, "ask", return_value={"out": [{"part": "p1", "words": words}]}):
+                    self.assertEqual(set(panel.ruled_out([{"part": "p1", "marks": 1.0, "asks": "Prove it.", "paper": "x"}], scope)), out)
 
     def test_a_part_the_course_rules_out_is_left_out_and_said(self):
         found = measured(studied(27), out={"p2": "Chapter b is not on this test."})
@@ -181,7 +197,7 @@ class TwoScores(unittest.TestCase):
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
         after = kept(0.7, 0.8, course="two")
         self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
-        for changed in ({"course": "one"}, {"papers": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}):
+        for changed in ({"course": "one"}, {"papers": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}):
             self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
 

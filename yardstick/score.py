@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -35,8 +35,8 @@ class Paper:
     split: dict[tuple[str, frozenset[str]], dict[str, float]] = field(default_factory=dict)
     one_link: frozenset[str] = frozenset()
 
-    def portion(self, question: str, item: str, among: frozenset[str]) -> float:
-        return self.split.get((question, among), {}).get(item, 1 / len(among))
+    def portion(self, question: str, entry: str, among: frozenset[str]) -> float:
+        return self.split.get((question, among), {}).get(entry, 1 / len(among))
 
     @property
     def returning(self) -> float:
@@ -90,24 +90,30 @@ class Laid:
         return self.share(leaves, ("never", "cut"), kind, self.one_link)
 
 
+def entry(record: Record, leaf: dict, question: str) -> str:
+    noted, item = {record.home(one) for one in record.uses.get(question, ())}, record.home(leaf["item"])
+    return item if not noted or item in noted else record.home(whole(leaf))
+
+
 def listings(record: Record, leaves: list[dict]) -> dict[str, frozenset[str]]:
     under = defaultdict(set)
     for leaf in leaves:
         for question in leaf["questions"]:
-            under[record.home(question)].add(record.home(leaf["item"]))
-    return {question: frozenset(items) for question, items in under.items()}
+            under[record.home(question)].add(entry(record, leaf, question))
+    return {question: frozenset(entries) for question, entries in under.items()}
 
 
 def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
     under, stands, hosts, back = listings(record, leaves), defaultdict(set), defaultdict(dict), paper.again() or paper.parts
+    forms = Counter((question, entry(record, leaf, question)) for leaf in leaves for question in set(leaf["questions"]))
     for question in under:
         for part in paper.stands.get(question, ()):
             stands[part].add(question)
     for leaf in leaves:
         for question in sorted(set(leaf["questions"])):
-            home = record.home(question)
+            home, noted = record.home(question), entry(record, leaf, question)
             for part in paper.stands.get(home, ()):
-                hosts[part][leaf["item"], question] = paper.portion(home, record.home(leaf["item"]), under[home]) / len(stands[part])
+                hosts[part][leaf["item"], question] = paper.portion(home, noted, under[home]) / forms[question, noted] / len(stands[part])
     singles = {part: paper.parts[part] for part in sorted(paper.new_parts)}
     worth = tuple(defaultdict(dict) for _ in (ASKED, NEW))
     for kind, shares in ((ASKED, back), (NEW, {part: paper.once * share / sum(singles.values()) for part, share in singles.items()})):

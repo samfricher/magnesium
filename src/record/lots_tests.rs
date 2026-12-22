@@ -340,6 +340,51 @@ fn working_on_another_form_of_the_same_idea_first_spoils_the_drawn_one() {
 }
 
 #[test]
+fn what_a_new_plan_says_they_did_this_morning_is_not_drawn_the_same_day() {
+    let mut conn = store::in_memory().unwrap();
+    say(
+        &mut conn,
+        1,
+        json!({"message": "answer", "answers": [
+            {"ref": "old.q1", "items": [{"item": "notes.4", "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}]}),
+        noon(),
+    );
+    let view = course(
+        &[
+            ("a", "idea", None, 1, "The idea"),
+            ("a.one", "form", Some("a"), 1, "One form"),
+            ("old.q1", "question", None, 1, "Question 1"),
+        ],
+        &[("old.q1", "a.one")],
+        &[],
+    );
+    begin(&conn, &view, noon() + 20 * MINUTE);
+    assert!(drawn(&conn).is_empty());
+    begin(&conn, &view, noon() + DAY);
+    assert_eq!(drawn(&conn).remove(0).1, "a.one");
+}
+
+#[test]
+fn working_on_a_real_question_that_needs_the_drawn_item_spoils_it() {
+    let mut conn = store::in_memory().unwrap();
+    let view = course(
+        &[
+            ("a", "idea", None, 1, "The idea"),
+            ("a.one", "form", Some("a"), 1, "One form"),
+            ("old.q1", "question", None, 1, "Question 1"),
+        ],
+        &[("old.q1", "a.one")],
+        &[],
+    );
+    say(&mut conn, 1, right("a.one"), noon());
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    assert!(fact(&conn, &view, tomorrow).unwrap().contains("a.one"));
+    say(&mut conn, 2, right("old.q1"), tomorrow + MINUTE);
+    assert_eq!(fact(&conn, &view, tomorrow + 2 * MINUTE), None);
+}
+
+#[test]
 fn a_drawn_item_is_not_pressed_on_them_after_they_put_it_off_cut_it_or_ask_for_answers_only() {
     let ways = [
         json!({"message": "talk", "leave": [{"item": "a.one", "choice": "set_aside"}]}),
@@ -363,16 +408,19 @@ fn a_drawn_item_is_not_pressed_on_them_after_they_put_it_off_cut_it_or_ask_for_a
 }
 
 #[test]
-fn a_question_still_open_from_last_night_is_not_drawn_the_next_morning() {
+fn a_question_left_open_does_not_keep_its_idea_out_of_the_draw() {
     let mut conn = store::in_memory().unwrap();
     let view = shared();
     say(&mut conn, 1, right("a.one"), noon());
     say(&mut conn, 2, right("b.one"), noon() + MINUTE);
     say(&mut conn, 3, pose("a.one"), noon() + 9 * 60 * MINUTE);
     begin(&conn, &view, noon() + DAY);
-    let lots = drawn(&conn);
-    assert_eq!(lots.len(), 1);
-    assert_eq!(lots[0].1, "b.one");
+    let (_, item, _, frame) = drawn(&conn).remove(0);
+    let state = |id: &str| {
+        let leaves = frame["leaves"].as_array().unwrap();
+        leaves.iter().find(|leaf| leaf["item"] == id).unwrap()["state"].clone()
+    };
+    assert_eq!((state("a.one"), state("b.one")), (json!("met"), json!("met")), "{item}");
 }
 
 #[test]

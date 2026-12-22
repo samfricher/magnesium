@@ -133,21 +133,17 @@ fn day_starts(now_ms: i64) -> i64 {
         .unwrap_or(now_ms)
 }
 
-fn worked_today(conn: &Connection, now_ms: i64) -> BTreeSet<String> {
-    let since = day_starts(now_ms).min(now_ms - WARM_MS);
-    let mut items = shown(conn, since, now_ms);
-    items.extend(answered(conn, since, now_ms));
-    items
+fn today_from(now_ms: i64) -> i64 {
+    day_starts(now_ms).min(now_ms - WARM_MS)
 }
 
-fn asked_and_open(conn: &Connection) -> BTreeSet<String> {
-    let moves = super::state::Moves::load(conn);
-    super::facts::open_task_row(conn, None)
-        .map(|(task, _, _)| super::facts::task_items(conn, task))
-        .unwrap_or_default()
-        .iter()
-        .map(|item| moves.home(item))
-        .collect()
+fn worked_today(conn: &Connection, view: &RecordView, now_ms: i64) -> BTreeSet<String> {
+    let since = today_from(now_ms);
+    let mut items = shown(conn, since, now_ms);
+    items.extend(answered(conn, since, now_ms));
+    let none = untried::Tried::new();
+    items.extend(untried::tried_since(Some(conn), view, since, now_ms, none).into_keys());
+    items
 }
 
 fn touches(view: &RecordView, items: &BTreeSet<String>, leaf: &str) -> bool {
@@ -237,9 +233,8 @@ fn asked_again(view: &RecordView, questions: &[&str]) -> f64 {
 fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i64) -> Frame {
     let every = untried::leaves(view, &target.slug, &|_| true);
     let kept = schedule::askable_now(Some(conn), view, target, now_ms);
-    let known = known(conn, view, now_ms);
-    let mut today = worked_today(conn, now_ms);
-    today.extend(asked_and_open(conn));
+    let known = known(conn, view, today_from(now_ms) - 1);
+    let today = worked_today(conn, view, now_ms);
     let topic_of = |item: &str| {
         target
             .topics
@@ -496,7 +491,7 @@ fn waiting(
         .ok()?;
     let moves = super::state::Moves::load(conn);
     let posed = posed_since(conn, lots.first()?.2, &moves).ok()?;
-    let today = worked_today(conn, now_ms);
+    let today = worked_today(conn, view, now_ms);
     let kept = schedule::askable_now(Some(conn), view, target, now_ms);
     let since = super::facts::sitting_start(conn, now_ms).min(day_starts(now_ms));
     let chosen = schedule::choices(conn, &moves, Some(&target.slug), now_ms);

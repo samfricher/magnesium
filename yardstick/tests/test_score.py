@@ -91,6 +91,17 @@ class TheScore(unittest.TestCase):
         self.assertAlmostEqual(found.share(leaves, ("met",), score.ASKED), 0.25)
         self.assertAlmostEqual(found.unopened(leaves, score.ASKED), 0.75)
 
+    def test_forms_that_only_inherit_their_ideas_question_stand_for_it_together(self):
+        record, shared = Made(), {("qi", frozenset({"i", "a"})): {"i": 0.8, "a": 0.2}}
+        forms = [leaf("i.one", 0.3, idea="i", questions=["qi"]), leaf("i.two", 0.3, idea="i", questions=["qi"]), leaf("a", 0.4, questions=["qi"])]
+        on = score.Paper({"i": 1.0}, {"qi": {"i"}}, {}, split=shared)
+        record.uses = {"qi": ["i", "a"]}
+        self.assertEqual(score.listings(record, forms), {"qi": frozenset({"i", "a"})})
+        worth = score.laid(record, forms, on).worth[score.ASKED]
+        self.assertEqual({item: round(sum(parts.values()), 3) for (item, _), parts in worth.items()}, {"i.one": 0.4, "i.two": 0.4, "a": 0.2})
+        record.uses = {"qi": ["i.one", "i.two", "a"]}
+        self.assertEqual(score.listings(record, forms), {"qi": frozenset({"i.one", "i.two", "a"})})
+
     def test_only_what_past_papers_asked_can_raise_the_low_end(self):
         easy = [leaf("a", 0.1, "never", questions=["qa"]), leaf("extra", 0.9, questions=["qx"])]
         found = scored(1.0, on=paper(0.6, a=1.0), leaves=easy)

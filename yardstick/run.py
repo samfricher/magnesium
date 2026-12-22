@@ -28,7 +28,8 @@ ANSWERED_BUT = ("helped", "open", "late")
 def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]]]:
     drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since.isoformat()]
     titles = {record.home(one.lot["question"]): one.lot.get("question_title") for one in drawn if one.lot["question"]}
-    under = {id(one): score.listings(record, json.loads(one.lot["frame"])["leaves"]) for one in drawn}
+    frames = {id(one): json.loads(one.lot["frame"])["leaves"] for one in drawn}
+    under = {key: score.listings(record, leaves) for key, leaves in frames.items()}
     listed = {pair for some in under.values() for pair in some.items()}
     copies = panel.real_questions(record, sorted({question for question, _ in listed}), parts, titles, kept) if parts and listed else {}
     shared = panel.split(record, listed, copies, parts, kept)
@@ -40,7 +41,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         like = panel.in_full(copies.get(question, set()), parts) if question else ""
         one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
         low, one.high = marker.together(one.verdicts)
-        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(record.home(one.lot["item"]), 1.0))
+        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(score.entry(record, next(leaf for leaf in frames[id(one)] if leaf["item"] == one.lot["item"]), one.lot["question"]), 1.0))
         if one.state in ANSWERED_BUT:
             one.high = 1 - (1 - one.high) * share
             return one
@@ -79,7 +80,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)]
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
-            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, copies), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
+            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, {**dict.fromkeys(noted(record, drawn), set()), **copies}), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks,
             "likely": found.likely, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
@@ -92,11 +93,17 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
 
 def not_given(record: Record, copies: dict[str, set[str]]) -> list[str]:
     of = lambda question: (record.items.get(question) or {}).get("file")
-    given, holds = {of(question) for question, some in copies.items() if some}, defaultdict(int)
-    for question, some in copies.items():
-        if of(question) not in given:
-            holds[of(question)] += 1
-    return sorted(record.files[file][0] for file in holds if file in record.files)
+    given = {of(question) for question, some in copies.items() if some}
+    paths = {record.files[of(question)][0] if of(question) in record.files else None for question in copies if of(question) not in given}
+    return sorted("no file at all" if path is None else path if there(record, path) else f"{path} (which is no longer there)" for path in paths)
+
+
+def there(record: Record, path: str) -> bool:
+    return (record.folder / path).is_file()
+
+
+def noted(record: Record, drawn: list[lots.Drawn]) -> set[str]:
+    return {record.home(question) for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"] for question in leaf["questions"]}
 
 
 def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
@@ -130,6 +137,8 @@ def shown(found: dict) -> str:
             lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. That part counts as nothing at the low end and as everything at the high end: have the plan note those questions.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
+    if found.get("picked_day"):
+        lines.append(f"This reads the record as it stood on {found['picked_day']}. They studied for this test after that day, so whoever picked the day picked the weeks that count: it cannot be compared with another score.")
     if found["elsewhere"]:
         lines.append(f"On {len(found['elsewhere'])} more days questions were drawn only for another test of this course.")
     if found["empty_days"]:
@@ -173,6 +182,14 @@ def shown(found: dict) -> str:
     return "\n".join([*lines, "", NEVER])
 
 
+def picked(course: Path, day: date | None, target: str) -> str | None:
+    if day is None:
+        return None
+    whole = Record(course)
+    test = whole.test_day(target)
+    return day.isoformat() if any(day <= one < (test or date.max) for one in lots.studied(whole)) else None
+
+
 def options(words=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="yardstick/run.py", description="What a learner can still do, cold, on questions the tutor did not choose.")
     moves = p.add_subparsers(dest="move", required=True)
@@ -210,7 +227,7 @@ def main():
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
-        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope)
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
         path = save(args.out / f"{record.name}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\nKept in {path}")
     elif args.move == "replay":

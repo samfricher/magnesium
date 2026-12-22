@@ -21,6 +21,7 @@ NAMED = re.compile(r"@\"([^\"\n]+?" + ENDS + r")\"|@(/\S+?" + ENDS + r")(?=\s|$)
 SHOWN = re.compile(r"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)")
 PICTURES = (".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".gif")
 OWN_WORK = re.compile(r"\bmy (?:own )?(?:solutions?|answers?|work|working|attempts?|proofs?|homework)\b|\bwhat i (?:did|wrote|got)\b", re.I)
+CHANGED_AFTER = 5 * 60_000
 NEEDED = ("meta", "turns", "touches", "tasks", "task_items", "answers", "marks")
 
 
@@ -213,6 +214,9 @@ class Record:
     def photos(self, words: str) -> list[Path]:
         return [path for path in self.sent(words) if path.is_file()]
 
+    def changed(self, message: dict) -> list[Path]:
+        return [path for path in self.photos(message["text"]) if path.stat().st_mtime * 1000 > message["at_ms"] + CHANGED_AFTER]
+
     def hands_in(self, words: str, working: bool = False) -> bool:
         sent = self.sent(words)
         picture = any(path.suffix.lower() in PICTURES for path in sent)
@@ -244,7 +248,7 @@ class Record:
 
     def worked(self, same: set[str], after_ms: int, before_ms: int, by_ms: int) -> bool:
         return any(self.home(t.get("raw", t["item"]), by_ms) in same and after_ms <= t["at_ms"] <= before_ms for t in self.touches) or any(
-            same & {self.home(one, by_ms) for one in a.get("raw", a["marks"])} and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
+            same & {self.home(two, by_ms) for one in a.get("raw", a["marks"]) for two in (one, *self.uses.get(one, ()))} and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
 
     def shown_between(self, same: set[str], after_turn: int, before_turn: int, by_ms: int) -> bool:
         return any(self.home(t.get("raw", t["item"]), by_ms) in same and after_turn < t["turn_no"] < before_turn for t in self.touches)

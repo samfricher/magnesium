@@ -162,7 +162,14 @@ def ruled_out(parts: list[dict], scope: Path | None, kept: Path | None = None) -
         return {}
     shape = model.shape(out={"type": "array", "items": model.shape(part={"type": "string", "enum": [p["part"] for p in parts]}, words={"type": "string"})})
     said = [{row["part"]: row["words"].strip() for row in marker.once(SCOPE.replace("{parts}", listed(parts)), shape, name, [scope], kept)["out"] if row["words"].strip()} for name in READERS]
-    return {part: words for part, words in said[0].items() if all(part in one for one in said)}
+    return {part: words for part, words in said[0].items() if all(part in one and stands_in(one[part], scope) for one in said)}
+
+
+def stands_in(words: str, file: Path) -> bool:
+    if Path(file).suffix.lower() not in (".md", ".txt", ".html"):
+        return True
+    plain = lambda text: "".join(re.findall(r"\w", text.lower()))
+    return plain(words) in plain(Path(file).read_text(encoding="utf-8"))
 
 
 def real_questions(record: Record, questions: list[str], parts: list[dict], titles: dict[str, str] | None = None, kept: Path | None = None) -> dict[str, set[str]]:
@@ -212,7 +219,8 @@ def portions(runs: list[dict[str, float]]) -> dict[str, float]:
 
 
 def tight(same: dict[str, set[str]]) -> dict[str, set[str]]:
-    return {part: {one for one in near if 2 * len(same.get(one, set()) & (near | {part})) >= len(near)} for part, near in same.items()}
+    kept = {part: {one for one in near if 2 * len(same.get(one, set()) & (near | {part})) >= len(near)} for part, near in same.items()}
+    return {part: {one for one in near if part in kept.get(one, set())} for part, near in kept.items()}
 
 
 def standing(found: dict[str, set[str]], same: dict[str, set[str]]) -> dict[str, set[str]]:

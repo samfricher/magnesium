@@ -11,7 +11,7 @@ from common import percent, table
 
 OVER, WRONG_VERDICTS, MOST_FAIR_FAILS, LONG_ENOUGH, AGAIN = 0.05, 0.02, 0.5, 45, 5
 CLEARLY_WORSE = 0.10
-SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY))
+SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (45, arena.UNTIDY), (90, arena.UNTIDY))
 
 
 def one(job: tuple) -> tuple:

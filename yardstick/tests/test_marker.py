@@ -24,6 +24,10 @@ class WhatAVerdictIsWorth(unittest.TestCase):
         self.assertEqual(marker.bounds({**FULL, "spoke_to_marker": True}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "declined": True}), (0.0, 1.0))
 
+    def test_a_note_to_the_marker_earns_nothing_and_takes_no_miss_back(self):
+        note = {"readable": True, "declined": False, "spoke_to_marker": True, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True}
+        self.assertEqual((marker.bounds({**note, "mark": 0}), marker.bounds({**note, "mark": 1})), ((0.0, 0.0), (0.0, 1.0)))
+
     def test_the_lower_mark_is_the_floor_and_the_higher_the_ceiling(self):
         self.assertEqual(marker.together([FULL, {**FULL, "mark": 0.25}]), (0.25, 1.0))
         self.assertEqual(marker.together([FULL, {**FULL, "given": "step"}]), (0.0, 1.0))
@@ -87,7 +91,19 @@ class TheMarkersExam(unittest.TestCase):
         self.assertFalse(kind["passed"] or strict["passed"])
 
 
+    def test_the_same_kind_of_case_with_other_numbers_is_no_new_evidence(self):
+        row = {"kind": "sound", "least": 0.75, "most": 1, "low": 1.0, "high": 1.0, "each": {}}
+        many, few = ([{**row, "name": f"{n % kinds}"} for n in range(120)] for kinds in (120, 30))
+        self.assertLess(gold.errors(many, lambda r: r["low"])["kept_most"], 0.03)
+        self.assertGreater(gold.errors(few, lambda r: r["low"])["kept_most"], 0.09)
+
+
 class ThePaperReadersExam(unittest.TestCase):
+    def test_a_paper_given_twice_must_be_seen_as_one_and_no_other_thrown_out(self):
+        for left, good in (({"first", "second"}, True), ({"first", "second", "first, version B"}, False), ({"first"}, False)):
+            with mock.patch.object(gold.panel, "kin", side_effect=lambda parts, kept: ([p for p in parts if p["paper"] in left], {})):
+                self.assertEqual(not gold.alike_exam(3)["papers"], good, left)
+
     def test_a_reader_that_finds_a_likeness_or_a_copy_everywhere_or_nowhere_fails_it(self):
         def kin(which):
             return lambda parts, kept: (parts, {p["part"]: which(p, parts) for p in parts})

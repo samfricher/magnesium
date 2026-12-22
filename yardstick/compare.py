@@ -6,6 +6,7 @@ from common import percent
 SAME_COURSE = "No verdict on the change: both are the same course, the later days come after the earlier ones, and someone who goes on studying gets better under any tutor."
 OTHER_PAPERS = "No verdict on the change: the two were weighed by different papers, and one course is harder than another."
 OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and the other {} to {}, and later days are better under any tutor."
+PICKED_DAY = "No verdict on the change: one score reads its record as of a day somebody picked, with more study for the same test after it."
 APART = 4
 
 
@@ -27,6 +28,8 @@ def bar_to(before: dict, after: dict) -> str | None:
     thin = [one["says"] for one in (before, after) if one["says"] != "a verdict"]
     if thin:
         return f"No verdict: {thin[0].removeprefix('no verdict: ')}."
+    if after.get("picked_day") or before.get("picked_day"):
+        return PICKED_DAY
     if after["course"] == before["course"]:
         return SAME_COURSE
     if any(after[field] != before[field] for field in ("papers", "left_out")):

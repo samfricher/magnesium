@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -164,6 +166,17 @@ SOLVED = f"{PROOF} Solution: reduce the halting problem to it with a machine tha
 
 
 class TheCaseAMarkerSees(unittest.TestCase):
+    def test_a_photo_changed_after_it_was_handed_in_is_shown_to_nobody(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sheet = Path(folder) / "sheet.jpg"
+            sheet.write_bytes(b"work")
+            record = Made()
+            record.folder = Path(folder)
+            record.answer("a", at(9, 6), words="Photo of my working: sheet.jpg")
+            for changed, hidden in ((at(9, 5), ""), (at(9, 8), "a photo of the work was changed after it was handed in")):
+                os.utime(sheet, (changed / 1000, changed / 1000))
+                self.assertEqual(bars.case_of(record, record.answers[-1], "a").hidden, hidden)
+
     def case(self, before=(), task_words=None):
         record = Made()
         for when, thread, text in before:

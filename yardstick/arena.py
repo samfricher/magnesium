@@ -24,12 +24,14 @@ FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE = estimate.FALSE_PASS, estima
 NOTED, NOT_SEEN, KIN_WRONG, KIN_MISSED = 0.8, 0.05, 0.05, 0.10
 PAPERS, MANY_PAPERS, PARTS = 5, 20, 12
 EVEN, ONE_OFFS, SIX, THREE, LONG, MANY = "an even course", "mostly one-off questions", "six kinds of question", "three kinds of question", "questions that join an easy idea and a hard one", "an even course with twenty papers"
+UNTIDY = "an even course, with as many drawn questions lost or spoiled as in real lessons"
 CEILING, FADE, FIRST_HOLD, TEST_HOLDS, SAME_DAY, FORGOT_FIRST = 0.835, 0.425, 1.674, 5.39, 7.1, 25.0
 READ_HOLDS, READ_AGAIN = 15.0, 0.6
 KNEW_HOLDS = 40.0
 FROM_PAPERS, ASKED_BY_ONE = 0.75, 0.25
 MIXED, IN_A_ROW, MOST_REACH = 0.25, 0.05, 0.95
 WARMED_NEXT_DOOR, DRAWS = 0.2, 4
+LOST_DRAWS, SPOILED_DRAWS = 0.14, 0.17
 
 
 @dataclass(frozen=True)
@@ -163,7 +165,7 @@ def course(seed: int, plan=None, kind: str = EVEN) -> list[Leaf]:
         for n in range(12):
             share = 0.5 + r.random()
             leaves += [Leaf(f"t{n}.hard", f"t{n}", share, share, 0.6 + 0.35 * r.random(), joined=f"t{n}.easy"), Leaf(f"t{n}.easy", f"t{n}", share, 0.0, 0.05 + 0.1 * r.random())]
-    for t in range(10 if kind in (EVEN, MANY) else 0):
+    for t in range(10 if kind in (EVEN, MANY, UNTIDY) else 0):
         share = r.random() ** 1.5 + 0.05
         guess = share * math.exp(r.gauss(0, 0.35))
         for n in range(r.randint(3, 6)):
@@ -205,7 +207,7 @@ class World(Record):
         self.items |= {some[0].topic: {"kind": "idea", "title": some[0].topic, "parent": None} for some in self.under.values()}
         self.items |= {item: {"kind": "form", "title": item, "parent": some[0].topic} for item, some in self.under.items() if item not in self.items}
         self.uses, self.choices, self.turns, self.messages, self.amended, self.sittings = {}, [], {}, {}, [], []
-        self.lots, self.touches, self.answers, self.tasks, self.really, self.slips = [], [], [], {}, {}, {}
+        self.lots, self.touches, self.answers, self.tasks, self.really, self.slips, self.wasted, self.untidy = [], [], [], {}, {}, {}, {}, kind == UNTIDY
         self.marks: dict[str, bool] = {}
         self.truths, self.no_checks, self.now = [], False, day_begins(START)
 
@@ -358,7 +360,9 @@ class World(Record):
     def seen(self) -> list[lots.Drawn]:
         found, under, shares = [], self.listings(), self.shares()
         for one in [lots.found(self, lot) for lot in self.lots if lot["target"] == "m"]:
-            lot = one.lot
+            lot, luck = one.lot, self.wasted.setdefault(one.lot["lot_no"], self.r.random()) if self.untidy else 1.0
+            if one.state == "answered" and luck < LOST_DRAWS:
+                one.state = "skipped"
             if one.state == "answered":
                 really = self.really[one.answer["answer_no"]]
                 aside = lot["question"] and really["asked"].split("~")[0] not in self.needs(self.about[lot["question"]])
@@ -372,6 +376,8 @@ class World(Record):
                     one.low = one.high = float(self.fooled[really["asked"]][0])
                 else:
                     one.state, one.high, one.sound = "void", float(really["right"]), False
+                if one.state == "answered" and luck < LOST_DRAWS + SPOILED_DRAWS:
+                    one.state, one.low, one.sound = "void", 0.0, False
                 if one.state in ("answered", "void") and lot["question"] and not aside:
                     needs = self.needs(self.about[lot["question"]])
                     tested = 1 if really["whole"] else 1 / len(needs)

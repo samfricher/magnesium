@@ -207,7 +207,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     seen, unseen = record.pictures("\n\n".join(m["text"] for m in today))
     seen += [path for m in today if m["speaker"] == "learner" for path in record.photos(m["text"])]
     hidden = "a reply that day was cut off, so not all of it can be shown" if any(m.get("kind") == "aside" and len(m["text"].encode()) >= CUT_SHORT for m in today) else (
-        "the question shows a picture that cannot be sent" if missing else "")
+        "the question shows a picture that cannot be sent" if missing else "a photo of the work was changed after it was handed in" if any(record.changed(m) for m in record.their_messages(answer)) else "")
     return Case(title or record.named(now), question, said, "\n\n".join(spoken_by(m) for m in today) + "\n\n[a picture you were not given]" * bool(unseen or len(seen) > MOST_PICTURES), earlier, asked_before,
                 papers, record.photos(said), like, [] if papers else panel.some_of(list(parts)), pictures, seen[-MOST_PICTURES:], hidden)
 
