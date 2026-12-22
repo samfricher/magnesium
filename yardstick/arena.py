@@ -26,7 +26,7 @@ NOTED, NOT_SEEN, KIN_WRONG, KIN_MISSED = 0.8, 0.05, 0.03, 0.10
 PAPERS, MANY_PAPERS, TWO_PAPERS, PARTS = 5, 20, 2, 12
 EVEN, ONE_OFFS, SIX, THREE, LONG, MANY = "an even course", "mostly one-off questions", "six kinds of question", "three kinds of question", "questions that join an easy idea and a hard one", "an even course with twenty papers"
 TWO = "an even course with two papers"
-UNTIDY = "an even course, with as many drawn questions lost or spoiled as in real lessons"
+UNTIDY = "an even course, with as many drawn questions lost or spoiled as in the live lessons"
 SHORT = "an even course with one drawn question a day"
 FROM_PAPERS, ASKED_BY_ONE = 0.75, 0.25
 WARMED_NEXT_DOOR, DRAWS = 0.2, 4
@@ -329,7 +329,6 @@ class Ran:
 def run(policy, mind: Mind, seed: int, days: int = DAYS, kind: str = EVEN) -> Ran:
     teacher = policy()
     world = World(mind, seed, teacher, days, kind)
-    world.course = f"{policy.__name__}, {mind.name}, {seed}, {days}, {kind}"
     for _ in range(days):
         if not teacher.off(world):
             world.morning(teacher.slug(world))
