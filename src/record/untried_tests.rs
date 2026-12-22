@@ -9,7 +9,7 @@ use super::tests::{DAY, MINUTE, miss, noon, say, target};
 use super::untried;
 use crate::course_map::{BlockAhead, Place, RecordTarget, RecordView};
 
-type Row = (
+pub(super) type Row = (
     &'static str,
     &'static str,
     Option<&'static str>,
@@ -47,9 +47,13 @@ const WEEK: [Row; 9] = [
     ),
 ];
 
-fn course(rows: &[Row], uses: &[(&str, &str)], blocks: &[(i64, &[&str], &[&str])]) -> RecordView {
+pub(super) fn course(
+    rows: &[Row],
+    uses: &[(&str, &str)],
+    blocks: &[(i64, &[&str], &[&str])],
+) -> RecordView {
     let mut view = RecordView {
-        targets: vec![target(20, Some(60), vec![])],
+        targets: vec![target(20, Some(60))],
         ..RecordView::default()
     };
     for (id, kind, parent, start, title) in rows {
@@ -93,6 +97,8 @@ fn course(rows: &[Row], uses: &[(&str, &str)], blocks: &[(i64, &[&str], &[&str])
                 title: format!("Block {n}"),
                 tasks: tasks.iter().map(|task| (*task).to_owned()).collect(),
                 sections: sections.iter().map(|item| (*item).to_owned()).collect(),
+                minutes: None,
+                paper: false,
             })
             .collect(),
     );
@@ -346,7 +352,7 @@ fn one_planned_task_that_asks_several_untried_problems_is_named_once() {
     let conn = store::in_memory().unwrap();
     let found = on(&conn, &view, noon());
     assert_eq!(found.untried.len(), 3);
-    let sitting = found.sitting(Some(&view.targets[0]), None, None, false);
+    let sitting = found.sitting(Some(&view.targets[0]), false);
     assert_eq!(sitting.next, ["task.mix", "w.q3"]);
 }
 
@@ -369,11 +375,11 @@ fn a_repeat_waits_while_something_is_untried_and_what_broke_does_not() {
     assert!(found.items["w.mean"].repeat, "{:?}", found.items["w.mean"]);
     assert!(!found.items["w.2"].repeat);
     let goal = &view.targets[0];
-    let sitting = found.sitting(Some(goal), None, None, false);
+    let sitting = found.sitting(Some(goal), false);
     assert_eq!(sitting.checks, ["w.2"]);
     assert_eq!(sitting.repeats, ["w.mean"]);
-    assert_eq!(sitting.next, ["w.3", "w.e14", "w.q3"]);
-    let asked_for = found.sitting(Some(goal), None, None, true);
+    assert_eq!(sitting.next.len(), 3, "{:?}", sitting.next);
+    let asked_for = found.sitting(Some(goal), true);
     assert_eq!(
         asked_for.checks,
         ["w.2", "w.mean"],
@@ -385,20 +391,22 @@ fn a_repeat_waits_while_something_is_untried_and_what_broke_does_not() {
             .find(words)
             .unwrap_or_else(|| panic!("{words}: {lines}"))
     };
-    assert!(at("Ask these first") < at("Never tried: 3 problems in scope."));
-    assert!(lines.contains("w.3 (Exercise 6.12); w.e14 (Exercise 6.14: a width from two limits)"));
+    assert!(at("again: w.2") < at("Never tried: 3 problems in scope."));
+    assert!(at("new: w.3 (Exercise 6.12)") < at("Never tried"));
     assert!(at("only inside a larger task while anything is untried") > at("Never tried"));
     assert!(!lines.contains("minute"), "{lines}");
     let value = schedule::to_json(&conn, Some(&view), Some("m"), now);
     assert_eq!(value["untried"]["count"], 3, "{value}");
     assert_eq!(value["sitting"]["repeats"], json!(["w.mean"]), "{value}");
     assert_eq!(
-        value["sitting"]["next_untried"][0],
-        json!({"item": "w.3", "title": "Exercise 6.12"})
+        value["sitting"]["next_untried"].as_array().map(Vec::len),
+        Some(3)
     );
     let text = schedule::text(&value);
     assert!(
-        text.contains("Never tried: 3. Next: Exercise 6.12;"),
+        text.contains("Next in line: ")
+            && text.contains("again A t interval for one mean")
+            && text.contains("new Exercise 6.12"),
         "{text}"
     );
 }
@@ -416,7 +424,7 @@ fn with_nothing_left_untried_a_repeat_is_asked_again_and_a_gap_ends_a_run_of_rig
     let now = noon() + 30 * DAY;
     let found = on(&conn, &view, now);
     assert!(found.untried.is_empty());
-    let sitting = found.sitting(Some(&view.targets[0]), None, None, false);
+    let sitting = found.sitting(Some(&view.targets[0]), false);
     assert_eq!(sitting.checks, ["w.mean"]);
     assert!(sitting.repeats.is_empty());
     miss(&mut conn, &mut n, "w.mean", now);
@@ -431,7 +439,8 @@ fn before_any_answer_the_tutor_is_told_what_to_set_next() {
     assert_eq!(
         lines,
         [
-            "Never tried: 3 problems in scope. Set these next, in this order: w.3 (Exercise 6.12); w.e14 (Exercise 6.14: a width from two limits); w.q3 (2019 Q3: read an interval aloud)."
+            "Set these next, in this order, which gives every topic a first pass before any gets a second and then goes by the marks at stake on the test: (1) new: w.e14 (Exercise 6.14: a width from two limits), the first of its topic; (2) new: w.q3 (2019 Q3: read an interval aloud), the first of its topic; (3) new: w.3 (Exercise 6.12), the first of its topic.",
+            "Never tried: 3 problems in scope. The notice with each later message names what is next in line."
         ]
     );
 }
@@ -449,7 +458,7 @@ fn the_end_of_a_sitting_counts_what_was_tried_for_the_first_time_and_names_what_
         "{lines:?}"
     );
     assert!(
-        lines.contains(&"Next: Exercise 6.14: a width from two limits.".to_owned()),
+        lines.contains(&"Next: 2019 Q3: read an interval aloud.".to_owned()),
         "{lines:?}"
     );
     let tomorrow = noon() + DAY;
@@ -505,7 +514,7 @@ fn forms_of_the_mean() -> Vec<Row> {
 fn asked(conn: &Connection, view: &RecordView, now: i64) -> String {
     schedule::sitting_lines(conn, Some(view), Some("m"), now, now, false)
         .into_iter()
-        .find(|line| line.starts_with("Ask these first"))
+        .find(|line| line.starts_with("Set these next"))
         .unwrap_or_default()
 }
 
@@ -525,7 +534,9 @@ fn an_idea_that_is_due_is_asked_in_the_first_of_its_forms_never_tried() {
     let now = noon() + 10 * DAY;
     let line = asked(&conn, &in_order, now);
     assert!(
-        line.contains("w.mean (Interval for a mean), in the form never tried, w.mean.b (from a summary table), passes on 1 of"),
+        line.contains("new: w.mean.b (from a summary table; a form of Interval for a mean)")
+            && line
+                .contains("and inside it, also due, w.mean (Interval for a mean) (passes on 1 of"),
         "{line}"
     );
     assert!(
@@ -539,16 +550,12 @@ fn an_idea_that_is_due_is_asked_in_the_first_of_its_forms_never_tried() {
         "the form he has done is not asked beside its idea: {line}"
     );
     assert!(
-        asked(&conn, &planned, now).contains("in the form never tried, w.mean.c (from a printout)"),
+        asked(&conn, &planned, now).contains("new: task.c (Read a printout), trying w.mean.c"),
         "the plan's order comes before the map's"
     );
-    let sitting = on(&conn, &in_order, now).sitting(Some(&in_order.targets[0]), None, None, false);
-    assert_eq!(sitting.forms["w.mean"], "w.mean.b");
-    assert_eq!(
-        sitting.next,
-        ["w.mean.c"],
-        "a form named in a check is not named again as the next untried"
-    );
+    let sitting = on(&conn, &in_order, now).sitting(Some(&in_order.targets[0]), false);
+    assert!(sitting.checks.is_empty(), "{:?}", sitting.checks);
+    assert_eq!(sitting.next, ["w.mean.b", "w.mean.c"]);
     for (n, form) in ["w.mean.b", "w.mean.c"].into_iter().enumerate() {
         say(
             &mut conn,
@@ -559,7 +566,8 @@ fn an_idea_that_is_due_is_asked_in_the_first_of_its_forms_never_tried() {
     }
     let line = asked(&conn, &in_order, now + 300 * DAY);
     assert!(
-        line.contains("in a structure the learner has not met (posed new_setting) unless the entry says how: w.mean (Interval for a mean), "),
+        line.contains("due: w.mean (Interval for a mean), ")
+            && line.contains("in a structure the learner has not met (posed new_setting) unless the entry says how"),
         "{line}"
     );
     assert!(
@@ -596,7 +604,7 @@ fn a_check_carries_what_broke_last_time() {
     let last = |conn: &Connection| {
         schedule::sitting_lines(conn, None, None, noon() + 2 * DAY, noon() + 2 * DAY, false)
             .into_iter()
-            .find(|line| line.starts_with("Ask these first"))
+            .find(|line| line.starts_with("Set these next"))
             .unwrap()
     };
     let mut missed = answer("x", "x", "wrong");

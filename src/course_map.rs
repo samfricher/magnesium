@@ -1779,9 +1779,7 @@ pub(crate) struct RecordTarget {
     pub(crate) slug: String,
     pub(crate) label: String,
     pub(crate) at: Option<String>,
-    pub(crate) next_block: Option<(i64, String)>,
     pub(crate) next_minutes: Option<i64>,
-    pub(crate) next_tasks: Vec<(String, Vec<String>)>,
     pub(crate) hours: Option<f64>,
     pub(crate) cut: BTreeSet<String>,
     pub(crate) scope: BTreeSet<String>,
@@ -1824,6 +1822,8 @@ pub(crate) struct BlockAhead {
     pub(crate) title: String,
     pub(crate) tasks: Vec<String>,
     pub(crate) sections: Vec<String>,
+    pub(crate) minutes: Option<i64>,
+    pub(crate) paper: bool,
 }
 
 pub(crate) fn found_on_the_map(
@@ -1889,32 +1889,16 @@ fn view_now(workspace: &Workspace, map: &Map, tried_before: BTreeSet<String>) ->
                 }
                 blocks.retain(|block| !block.tasks.is_empty() || !block.sections.is_empty());
             }
-            let block = ahead.next.and_then(|n| {
+            target.next_minutes = ahead.next.and_then(|n| {
                 map.blocks
                     .get(&target.slug)?
                     .iter()
-                    .find(|b| b.n == n && b.done.is_none())
+                    .find(|b| b.n == n && b.done.is_none())?
+                    .minutes
             });
-            target.next_block = block.map(|b| (b.n, b.title.clone()));
-            target.next_minutes = block.and_then(|b| b.minutes);
-            target.next_tasks = ahead
-                .left
-                .iter()
-                .map(|task| (task.clone(), covers(map, task)))
-                .collect();
         }
     }
     view
-}
-
-fn covers(map: &Map, task: &str) -> Vec<String> {
-    let mut covers = vec![task.to_owned()];
-    for used in map.uses.get(task).into_iter().flatten() {
-        if !covers.contains(used) {
-            covers.push(used.clone());
-        }
-    }
-    covers
 }
 
 pub(crate) struct PlanBlock {
@@ -1927,7 +1911,6 @@ pub(crate) struct PlanBlock {
 pub(crate) struct PlanFacts {
     pub(crate) blocks: Vec<PlanBlock>,
     pub(crate) next: Option<i64>,
-    pub(crate) left: Vec<String>,
     pub(crate) skipped: Vec<String>,
     pub(crate) broke: Vec<String>,
     pub(crate) answered: Vec<String>,
@@ -1946,7 +1929,6 @@ impl PlanFacts {
         Self {
             blocks,
             next: None,
-            left: Vec::new(),
             skipped: Vec::new(),
             broke: Vec::new(),
             answered: Vec::new(),
@@ -2043,7 +2025,6 @@ impl Plan {
                 })
                 .collect(),
             next: ahead.next,
-            left: ahead.left,
             skipped: ahead.skipped.into_iter().map(|(_, task)| task).collect(),
             broke: ahead.broke,
             answered,
@@ -2116,23 +2097,13 @@ fn view_of(map: &Map) -> RecordView {
                 .blocks
                 .get(&target.slug)
                 .and_then(|blocks| blocks.iter().find(|b| b.done.is_none()));
-            let next_tasks = next
-                .map(|b| {
-                    b.tasks
-                        .iter()
-                        .map(|task| (task.clone(), covers(map, task)))
-                        .collect()
-                })
-                .unwrap_or_default();
             let scoped = map.in_scope(&target.slug);
             let topics = facts::topics(map, &target.slug);
             RecordTarget {
                 slug: target.slug.clone(),
                 label: target.label.clone(),
                 at: target.at.clone(),
-                next_block: next.map(|b| (b.n, b.title.clone())),
                 next_minutes: next.and_then(|b| b.minutes),
-                next_tasks,
                 hours: target.hours,
                 cut: scoped.cut.into_iter().collect(),
                 scope: scoped.items.into_iter().collect(),
@@ -2203,6 +2174,8 @@ fn view_of(map: &Map) -> RecordView {
                         title: block.title.clone(),
                         tasks: block.tasks.clone(),
                         sections: block.sections.clone(),
+                        minutes: block.minutes,
+                        paper: block.opens_with.as_deref() == Some("paper"),
                     })
                     .collect();
                 (slug.clone(), ahead)

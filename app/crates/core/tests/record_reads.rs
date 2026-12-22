@@ -88,7 +88,9 @@ fn what_the_window_says_of_progress_is_read_from_the_record_and_never_from_the_o
                 {"item": "week5.4", "title": "When x-bar is normal", "on_list": true, "due": day(0), "last": {"day": day(2)}},
                 {"item": "week6.1", "title": "A t interval", "on_list": true, "due": "2999-01-01", "last": {"day": day(1)}},
             ],
-            "sitting": {"begins": true, "checks": ["week5.4", "week5.3"], "check_minutes": 20},
+            "sitting": {"begins": true, "checks": ["week5.4", "week5.3"], "queue": [
+                {"item": "week5.4", "title": "When x-bar is normal", "why": "again", "last_day": day(2), "paper": [], "block": null},
+                {"item": "week5.3", "title": "Standard error of a mean", "why": "due", "last_day": day(3), "paper": [], "block": null}]},
             "unchecked": null,
         }),
     );
@@ -121,9 +123,9 @@ fn what_the_window_says_of_progress_is_read_from_the_record_and_never_from_the_o
         "the checks due are the record's ask-again list: {home:#}"
     );
     assert_eq!(
-        home["first_due"],
-        json!({"name": "When x-bar is normal", "day": day(2)}),
-        "the first check named is the schedule's first: {home:#}"
+        home["next_up"],
+        json!({"name": "When x-bar is normal", "why": "again", "day": day(2), "block": null}),
+        "what is named first is the first in the record's line: {home:#}"
     );
     assert_eq!(
         home["pace_minutes"],
@@ -217,7 +219,7 @@ fn what_the_window_says_of_progress_is_read_from_the_record_and_never_from_the_o
         (&json!(0), &json!(0)),
         "with no record nothing is due, whatever the older store holds: {home:#}"
     );
-    assert!(home["first_due"].is_null(), "{home:#}");
+    assert!(home["next_up"].is_null(), "{home:#}");
     assert!(home["opening"].is_null(), "{home:#}");
     assert!(home["last"].is_null(), "{home:#}");
 

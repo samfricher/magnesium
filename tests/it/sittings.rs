@@ -50,7 +50,8 @@ fn served_instructions_open_each_sitting_with_what_is_due_and_let_the_learner_st
         .to_owned();
     for text in [
         "Honest marking.",
-        "The first turn lists what is due",
+        "The first turn gives one line, in order",
+        "a wish to stop review checks never drops it",
         "The learner's word wins at once",
         "end_sitting",
         "just_checks",

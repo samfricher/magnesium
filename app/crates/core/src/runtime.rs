@@ -159,9 +159,11 @@ pub struct Unchecked {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct FirstDue {
+pub struct NextUp {
     pub name: String,
+    pub why: String,
     pub day: Option<String>,
+    pub block: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -170,7 +172,7 @@ pub struct RecordChecks {
     pub begins: bool,
     pub due: u32,
     pub sitting: u32,
-    pub first: Option<FirstDue>,
+    pub next: Option<NextUp>,
     pub pace_minutes: Option<f64>,
     pub unchecked: Option<Unchecked>,
 }
@@ -187,20 +189,29 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         .filter(|item| item["on_list"] == true)
         .filter(|item| item["due"].as_str().is_some_and(|day| day <= today))
         .count();
-    let asked = value["sitting"]["checks"].as_array();
-    let sitting = asked.map_or(0, Vec::len);
-    let first = asked
-        .and_then(|asked| asked.first()?.as_str())
-        .and_then(|id| items.iter().find(|item| item["item"].as_str() == Some(id)))
-        .map(|item| FirstDue {
-            name: item["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .or(item["item"].as_str())
-                .unwrap_or_default()
-                .to_owned(),
-            day: item["last"]["day"].as_str().map(str::to_owned),
+    let sitting = value["sitting"]["checks"].as_array().map_or(0, Vec::len);
+    let filled = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|words| !words.is_empty())
+            .map(str::to_owned)
+    };
+    let next = value["sitting"]["queue"]
+        .as_array()
+        .and_then(|queue| queue.first())
+        .and_then(|entry| {
+            let block = filled(&entry["block"]["title"]);
+            let paper = entry["paper"]
+                .as_array()
+                .is_some_and(|questions| !questions.is_empty());
+            let name = filled(&entry["title"]).or_else(|| filled(&entry["item"]))?;
+            Some(NextUp {
+                name: block.clone().filter(|_| paper).unwrap_or(name),
+                why: filled(&entry["why"])?,
+                day: filled(&entry["last_day"]),
+                block,
+            })
         });
     let count = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
     let unchecked = value["unchecked"].as_object().and_then(|found| {
@@ -220,7 +231,7 @@ pub fn record_checks_from(printed: &str) -> Option<RecordChecks> {
         begins: value["sitting"]["begins"] == true,
         due: u32::try_from(due).unwrap_or(u32::MAX),
         sitting: u32::try_from(sitting).unwrap_or(u32::MAX),
-        first,
+        next,
         pace_minutes: value["pace_minutes"].as_f64().filter(|m| *m > 0.0),
         unchecked,
     })
@@ -602,7 +613,10 @@ mod tests {
             "today": "2026-12-06",
             "pace_minutes": 4.5,
             "minutes_a_check": 6.0,
-            "sitting": {"begins": true, "checks": ["task.d2", "task.d1"]},
+            "sitting": {"begins": true, "checks": ["task.d2", "task.d1"], "queue": [
+                {"item": "task.d2", "title": "drill two", "why": "again", "last_day": "2026-12-03", "paper": [],
+                 "block": {"n": 2, "title": "Certificates"}},
+                {"item": "task.d1", "title": "drill one", "why": "due", "paper": [], "block": null}]},
             "items": [
                 {"item": "task.d1", "title": "drill one", "on_list": true, "due": "2026-12-05"},
                 {"item": "task.d2", "title": "drill two", "on_list": true, "due": "2026-12-06"},
@@ -618,13 +632,22 @@ mod tests {
                 begins: true,
                 due: 2,
                 sitting: 2,
-                first: Some(FirstDue {
+                next: Some(NextUp {
                     name: "drill two".to_owned(),
-                    day: None
+                    why: "again".to_owned(),
+                    day: Some("2026-12-03".to_owned()),
+                    block: Some("Certificates".to_owned()),
                 }),
                 pace_minutes: Some(4.5),
                 unchecked: None
             })
+        );
+        let paper = json!({"today": "2026-12-06", "items": [], "sitting": {"checks": [], "queue": [
+            {"item": "f25.q1", "title": "Question 1", "why": "new", "paper": ["f25.q1", "f25.q2"], "block": {"n": 9, "title": "Mock final"}}]}})
+        .to_string();
+        assert_eq!(
+            record_checks_from(&paper).unwrap().next.unwrap().name,
+            "Mock final"
         );
         let short = json!({"today": "2026-12-06", "items": [], "sitting": {"checks": []},
             "unchecked": {"never_passed": 3, "fit": 1, "cannot": [{"item": "a", "title": "Sign of b"}, {"item": "b", "title": null}]}})

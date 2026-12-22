@@ -81,8 +81,8 @@ export function latestSkill(marks: Mark[]): string | null {
   return latest?.label.trim() || null;
 }
 
-export function firstDue(home: Pick<Home, "first_due" | "sitting"> | null): string | null {
-  const first = home?.sitting ? null : home?.first_due;
+export function nextUp(home: Pick<Home, "next_up" | "sitting"> | null): string | null {
+  const first = home?.sitting ? null : home?.next_up;
   const name = first?.name.trim() ?? "";
   if (name === "") return null;
   return first?.day ? `${name}, from ${shortDay(first.day)}` : name;

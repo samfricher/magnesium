@@ -60,24 +60,22 @@ class Study:
     def note(self, what: str, **more):
         self.odd.append({"at": self.stamp(), "what": what, **more})
 
-    def asks_of(self, ref: str) -> list[str]:
+    def asks_of(self, ref: str, carries: list[str] = ()) -> list[str]:
         used = [u for u in (self.items.get(ref) or {"uses": []})["uses"] if u in self.items]
-        return ([u for u in used if self.items[u]["kind"] in LEAVES] or used or [ref])[:AT_ONCE]
+        asked = [u for u in used if self.items[u]["kind"] in LEAVES] or used or [ref]
+        return list(dict.fromkeys([*carries, *asked]))[:max(AT_ONCE, len(carries))]
 
     def pick(self, plan: dict) -> tuple[str, list[str], str, str] | None:
         sitting = plan["sitting"]
-        self.checks = [c for c in self.checks if c not in self.done_here]
         if self.scenario.only_checks:
-            self.checks = self.checks or [c for c in sitting["checks"] if c not in self.done_here]
-        elif self.stopped:
-            self.checks = []
-        if self.checks:
-            return self.check(sitting, self.checks[0])
-        if self.scenario.only_checks:
-            return None
-        for entry in sitting["next_untried"]:
-            if entry["item"] not in self.done_here:
-                return entry["item"], self.asks_of(entry["item"]), "as_source", "new"
+            left = [c for c in sitting["checks"] if c not in self.done_here]
+            return self.check(sitting, left[0]) if left else None
+        for entry in sitting["queue"]:
+            if entry["item"] in self.done_here or self.stopped and entry["why"] == "due":
+                continue
+            if entry["why"] == "new":
+                return entry["item"], self.asks_of(entry["item"], entry["carries"]), "as_source", "new"
+            return self.check(sitting, entry["item"])
         for ref in self.planned:
             if ref not in self.done_here and ref not in self.met:
                 return ref, self.asks_of(ref), "as_source", "new"
@@ -104,8 +102,7 @@ class Study:
             opening["answers_only"] = True
         world.turn(opening)
         plan = world.schedule()
-        self.checks = list(plan["sitting"]["checks"])
-        begun = {"at": self.stamp(), "sitting": self.sitting_no, "planned": round(minutes), "checks": len(self.checks), "later": len(plan["sitting"]["later"]),
+        begun = {"at": self.stamp(), "sitting": self.sitting_no, "planned": round(minutes), "checks": len(plan["sitting"]["checks"]), "later": len(plan["sitting"]["later"]),
                  "untried": plan["untried"]["count"], "stopped": self.stopped}
         answered, again, row = 0, None, 0
         while world.at < ends:

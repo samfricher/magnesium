@@ -203,7 +203,7 @@ fn sure_and_wrong_is_flagged_for_refuting_and_nothing_else_is() {
             "{mark} {sure:?} {error:?}"
         );
         let notice =
-            super::schedule::due_fact(&conn, None, None, noon(), noon() + 2 * MINUTE, false)
+            super::schedule::next_fact(&conn, None, None, noon(), noon() + 2 * MINUTE, false, &[])
                 .unwrap_or_default();
         assert_eq!(
             notice.contains("Sure and wrong, no pass since: a."),
@@ -224,7 +224,7 @@ fn two_items_easily_confused_are_asked_back_to_back_and_the_tutor_is_told_to_hav
     let now = noon() + DAY;
     let pairs = view(&[], &[("p", "s")]);
     let schedule = on(&conn, &pairs, now);
-    let sitting = schedule.sitting(None, None, None, true);
+    let sitting = schedule.sitting(None, true);
     assert_eq!(sitting.checks, ["p", "s", "q", "r"]);
     assert_eq!(sitting.pairs, [("p".to_owned(), "s".to_owned())]);
     let lines =
@@ -233,7 +233,7 @@ fn two_items_easily_confused_are_asked_back_to_back_and_the_tutor_is_told_to_hav
         lines.contains("Easily confused: after the second of a pair, have the learner say in a sentence what tells the two apart: p and s."),
         "{lines}"
     );
-    let plain = on(&conn, &view(&[], &[]), now).sitting(None, None, None, true);
+    let plain = on(&conn, &view(&[], &[]), now).sitting(None, true);
     assert_eq!(plain.checks, ["p", "q", "r", "s"]);
     assert!(plain.pairs.is_empty());
 }
@@ -246,13 +246,13 @@ fn a_confusable_partner_that_would_have_waited_for_room_comes_in_beside_its_pair
         miss(&mut conn, &mut n, item, noon());
     }
     let now = noon() + DAY;
-    let goal = target(20, Some(60), vec![]);
+    let goal = target(20, Some(60));
     let pairs = RecordView {
-        targets: vec![target(20, Some(60), vec![])],
+        targets: vec![target(20, Some(60))],
         ..view(&[], &[("p", "w")])
     };
     let schedule = compute_in(&conn, Some(&pairs), Some(&goal), now, now);
-    let sitting = schedule.sitting(Some(&goal), None, None, false);
+    let sitting = schedule.sitting(Some(&goal), false);
     assert!(sitting.checks.len() < 8, "{:?}", sitting.checks);
     assert_eq!(sitting.checks[..2], ["p".to_owned(), "w".to_owned()]);
     assert!(!sitting.later.contains(&"w".to_owned()));
@@ -373,8 +373,8 @@ proptest! {
         let (now, _) = told(&mut conn, &story);
         let paired = on(&conn, &graph(&story, true, true), now);
         let plain = on(&conn, &graph(&story, true, false), now);
-        let sitting = paired.sitting(None, None, None, true);
-        let before = plain.sitting(None, None, None, true);
+        let sitting = paired.sitting(None, true);
+        let before = plain.sitting(None, true);
         prop_assert_eq!(sitting.checks.len(), before.checks.len());
         for item in &sitting.checks {
             prop_assert!(paired.items[item].due_on(paired.today));
@@ -419,7 +419,7 @@ fn test_marks_with_a_part_lost_bring_the_three_debrief_steps_until_a_rule_is_sav
     let ruled = |at: i64| RecordView {
         targets: vec![crate::course_map::RecordTarget {
             rule_at: Some(at),
-            ..target(-1, None, vec![])
+            ..target(-1, None)
         }],
         ..RecordView::default()
     };

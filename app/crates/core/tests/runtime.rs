@@ -312,8 +312,8 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         ("midterm-1", Some(14))
     );
     assert_eq!(
-        (home.checks_due, home.checks_alone, home.first_due.clone()),
-        (Some(0), Some(0), None),
+        (home.checks_due, home.checks_alone),
+        (Some(0), Some(0)),
         "before a lesson uses turn nothing is due, whatever the older store holds: {home:#?}"
     );
     let shown = serde_json::to_value(&home).unwrap();
@@ -397,11 +397,15 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
         (Some(1), Some(1)),
         "the miss on the record is due: {home:#?}"
     );
-    let first = home.first_due.as_ref().expect("the first check's name");
+    let first = home.next_up.as_ref().expect("the first in line");
     assert_eq!(
-        (first.name.as_str(), first.day.as_deref()),
-        ("Reading Vmax from the intercept", Some(s(-3).as_str())),
-        "{home:#?}"
+        (
+            first.why.as_str(),
+            first.name.as_str(),
+            first.day.as_deref()
+        ),
+        ("new", "Reading Km from the slope", None),
+        "a topic never opened comes before what was missed in one already opened: {home:#?}"
     );
     assert!(
         home.pace_minutes.is_none(),
@@ -464,7 +468,10 @@ fn the_readers_follow_what_the_runtime_in_this_checkout_writes() {
     );
     let home = study::home(&scratch.folder, &store);
     assert_eq!(home.checks_due, Some(0), "{home:#?}");
-    assert_eq!(home.first_due, None, "{home:#?}");
+    assert!(
+        home.next_up.as_ref().is_none_or(|next| next.why == "new"),
+        "{home:#?}"
+    );
     assert_eq!(
         home.last.as_ref().and_then(|last| last.days_ago),
         Some(0),

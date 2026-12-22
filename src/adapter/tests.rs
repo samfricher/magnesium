@@ -125,8 +125,8 @@ fn a_turn_notice_holds_every_fact_of_a_task_with_eighteen_items() {
     let facts = vec![
         ("the open task", open),
         (
-            "the checks due",
-            " Checks due: 4 to ask on their own, 2 carried by the plan's next tasks, of 31 on the ask-again list.".to_owned(),
+            "what is next in line",
+            " Next in line: again lecture-08.3 as lecture-08.3.b, then new assignment-4.q2; 29 more to come back.".to_owned(),
         ),
         ("answers only", " Answers only: on.".to_owned()),
         (
@@ -153,7 +153,7 @@ fn a_turn_notice_that_cannot_hold_every_fact_names_what_it_left_out() {
     let long = |word: &str| format!(" {}.", vec![word; 90].join(" "));
     let facts = vec![
         ("the open task", long("open")),
-        ("the checks due", long("due")),
+        ("what is next in line", long("next")),
         ("answers only", long("only")),
         ("the course map's counts", long("counts")),
     ];
@@ -187,7 +187,10 @@ fn a_turn_notice_with_room_for_every_fact_leaves_nothing_out_and_says_nothing_mo
             " Open task: mean.q1 (mean), posed as the source poses it.".to_owned(),
         ),
         ("answers only", " Answers only: on.".to_owned()),
-        ("the checks due", " No check is due.".to_owned()),
+        (
+            "what is next in line",
+            " Nothing is waiting in line.".to_owned(),
+        ),
     ];
     let notice = turn_notice(NoticeHook::UserPromptSubmit, facts.clone());
     assert!(

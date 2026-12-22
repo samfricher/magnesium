@@ -21,14 +21,21 @@ const NO_PACE_MINUTES: f64 = 8.0;
 const PACE_ANSWERS: usize = 3;
 const SITTING_WITH_NOTHING: i64 = 60;
 const HOURS_AT_MOST: i64 = 12;
-const CHECK_SHARE: f64 = 1.0 / 3.0;
+const HELP_AFTER: f64 = 4.0 / 3.0;
+const COST_FROM: usize = 3;
+const COST_GAP_MS: i64 = 45 * 60 * 1000;
+const COST_MINUTES: (f64, f64) = (2.0, 60.0);
+const AT_LEAST: usize = 4;
+const AT_MOST: usize = 8;
 const LAST_DAY_REST_MS: i64 = 2 * 60 * 60 * 1000;
 const A_REPEAT: usize = 2;
-const NEXT_NAMED: usize = 4;
 const LATER_NAMED: usize = 5;
+const TASKS_NAMED: usize = 6;
+const IN_LINE: usize = 2;
 const NOTE_CHARS: usize = 120;
 const RECHECK: &str = "asked again today because the test is close: a right answer now is practice, not a pass, and it is not asked again today";
 
+use super::queue::{self, Costs, Entry, Why};
 pub(crate) use super::state::Last;
 use super::state::{ItemState, Kind, Memory, Model, Rating};
 use super::untried::{self, Untried};
@@ -220,6 +227,8 @@ pub(crate) struct ItemPlan {
     pub(crate) foundation_risk: Vec<Unsure>,
     pub(crate) gap: Option<NaiveDate>,
     pub(crate) confusable: Vec<String>,
+    pub(crate) answered_here: bool,
+    pub(crate) missed_days: usize,
 }
 
 impl ItemPlan {
@@ -240,6 +249,10 @@ impl ItemPlan {
             _ if self.gap.is_some() => 3,
             _ => 4,
         }
+    }
+
+    fn held(&self) -> bool {
+        !self.passes.is_empty() && self.gap.is_none()
     }
 
     fn last_was_a_gap(&self) -> bool {
@@ -279,12 +292,11 @@ pub(crate) struct Unchecked {
 pub(crate) struct Sitting {
     pub(crate) minutes: i64,
     pub(crate) minutes_from: &'static str,
-    pub(crate) check_minutes: i64,
     pub(crate) per_check: f64,
+    pub(crate) entries: Vec<Entry>,
     pub(crate) checks: Vec<String>,
     pub(crate) pairs: Vec<(String, String)>,
     pub(crate) carried: Vec<(String, String)>,
-    pub(crate) tasks: Vec<(String, Vec<String>)>,
     pub(crate) later: Vec<String>,
     pub(crate) repeats: Vec<String>,
     pub(crate) next: Vec<String>,
@@ -298,6 +310,11 @@ pub(crate) struct Schedule {
     pub(crate) test_day: Option<NaiveDate>,
     pub(crate) items: BTreeMap<String, ItemPlan>,
     pub(crate) untried: Vec<Untried>,
+    pub(crate) queue: Vec<Entry>,
+    pub(crate) checks_queue: Vec<Entry>,
+    until_the_test: Vec<Entry>,
+    pub(crate) repeats: Vec<String>,
+    costs: Costs,
 }
 
 fn day_of(text: &str) -> Option<NaiveDate> {
@@ -410,6 +427,43 @@ pub(crate) fn only_test_to_come(targets: &[RecordTarget], now_ms: i64) -> Option
     to_come.next().is_none().then(|| only.slug.clone())
 }
 
+pub(crate) fn current_target(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    thread: Option<&str>,
+    now_ms: i64,
+) -> Option<String> {
+    let last = |own: Option<&str>| -> Option<String> {
+        conn.query_row(
+            "SELECT target FROM turns
+              WHERE target IS NOT NULL AND at_ms <= ?1 AND (?2 IS NULL OR thread = ?2)
+              ORDER BY turn_no DESC LIMIT 1",
+            rusqlite::params![now_ms, own],
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    if let Some(own) = thread.and_then(|thread| last(Some(thread))) {
+        return Some(own);
+    }
+    let targets = view.map(|view| view.targets.as_slice()).unwrap_or_default();
+    let over = |slug: &String| {
+        targets
+            .iter()
+            .find(|target| target.slug == *slug)
+            .is_some_and(|target| target.at.is_some() && test_day(Some(target), now_ms).is_none())
+    };
+    let to_come = only_test_to_come(targets, now_ms);
+    match last(None) {
+        Some(slug) if over(&slug) => to_come.or(Some(slug)),
+        Some(slug) => Some(slug),
+        None => to_come.or_else(|| match targets {
+            [only] => Some(only.slug.clone()),
+            _ => None,
+        }),
+    }
+}
+
 pub(crate) fn pass_day_of(conn: &Connection, now_ms: i64) -> BTreeMap<(i64, String), usize> {
     let mut out = BTreeMap::new();
     for (item, list) in super::state::events(conn, now_ms) {
@@ -459,6 +513,34 @@ fn notes_on_misses(
         .flatten()
         .filter_map(|(at, note)| Some((at, clipped(&note?)?)))
         .collect()
+}
+
+fn days_of_misses(
+    conn: &Connection,
+    moves: &super::state::Moves,
+    now_ms: i64,
+) -> BTreeMap<String, Vec<(i64, NaiveDate)>> {
+    let mut found: BTreeMap<String, Vec<(i64, NaiveDate)>> = BTreeMap::new();
+    let Ok(mut statement) = conn.prepare(
+        "SELECT m.item, a.at_ms, a.day FROM marks m JOIN answers a ON a.answer_no = m.answer_no
+          WHERE a.at_ms <= ?1 AND coalesce(a.guess, 0) = 0
+            AND (m.mark <> 'right' OR a.help <> 'none')",
+    ) else {
+        return found;
+    };
+    let rows = statement.query_map([now_ms], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    });
+    for (item, at, day) in rows.into_iter().flatten().flatten() {
+        if let Some(day) = day_of(&day) {
+            found.entry(moves.home(&item)).or_default().push((at, day));
+        }
+    }
+    found
 }
 
 fn clipped(note: &str) -> Option<String> {
@@ -537,6 +619,100 @@ pub(crate) fn pace(conn: &Connection, now_ms: i64) -> Option<f64> {
     } else {
         spent[mid]
     })
+}
+
+fn costs(conn: &Connection, now_ms: i64) -> Costs {
+    let usual = pace(conn, now_ms).unwrap_or(NO_PACE_MINUTES) * HELP_AFTER;
+    let mut costs = Costs {
+        check: usual,
+        fresh: usual,
+    };
+    let read = |sql: &str| -> Option<Vec<(i64, i64, i64)>> {
+        let mut statement = conn.prepare(sql).ok()?;
+        let rows = statement
+            .query_map([now_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .ok()?;
+        Some(rows.flatten().collect())
+    };
+    let Some(turns) = read(
+        "SELECT t.turn_no, t.at_ms, EXISTS(SELECT 1 FROM sitting_ends e WHERE e.turn_no = t.turn_no)
+           FROM turns t WHERE t.at_ms <= ?1 ORDER BY t.at_ms, t.turn_no",
+    ) else {
+        return costs;
+    };
+    let Some(tasks) = read(
+        "SELECT k.turn_no, k.task_no,
+                EXISTS(SELECT 1 FROM task_items n JOIN answer_items i ON i.item = n.item
+                         JOIN answers e ON e.answer_no = i.answer_no
+                        WHERE n.task_no = k.task_no AND e.at_ms < p.at_ms)
+           FROM tasks k JOIN turns p ON p.turn_no = k.turn_no
+          WHERE p.at_ms <= ?1
+            AND EXISTS(SELECT 1 FROM answers a WHERE a.task_no = k.task_no AND a.at_ms <= ?1)
+          ORDER BY k.task_no",
+    ) else {
+        return costs;
+    };
+    let mut asked: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+    if let Ok(mut statement) = conn.prepare("SELECT task_no, item FROM task_items") {
+        let rows = statement.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)));
+        for (task, item) in rows.into_iter().flatten().flatten() {
+            asked.entry(task).or_default().insert(item);
+        }
+    }
+    let set_in: BTreeMap<i64, (i64, bool)> = tasks
+        .into_iter()
+        .map(|(turn, task, before)| (turn, (task, before == 1)))
+        .collect();
+    let mut spent: [Vec<f64>; 2] = [Vec::new(), Vec::new()];
+    let mut on: Option<(BTreeSet<String>, bool, f64)> = None;
+    let mut last: Option<(i64, bool)> = None;
+    let mut close = |on: &mut Option<(BTreeSet<String>, bool, f64)>| {
+        if let Some((_, check, minutes)) = on.take() {
+            spent[usize::from(!check)].push(minutes.clamp(COST_MINUTES.0, COST_MINUTES.1));
+        }
+    };
+    for (turn, at, ended) in turns {
+        if let Some((before, over)) = last {
+            let gap = at - before;
+            if over || gap >= super::facts::SITTING_GAP_MS {
+                close(&mut on);
+            } else if let Some((_, _, minutes)) = &mut on {
+                *minutes += gap.clamp(0, COST_GAP_MS) as f64 / 60_000.0;
+            }
+        }
+        if let Some((task, before)) = set_in.get(&turn) {
+            let items = asked.remove(task).unwrap_or_default();
+            match &mut on {
+                Some((same, _, _)) if !same.is_disjoint(&items) => same.extend(items),
+                _ => {
+                    close(&mut on);
+                    on = Some((items, *before, 0.0));
+                }
+            }
+        }
+        last = Some((at, ended == 1));
+    }
+    close(&mut on);
+    let [check, fresh] = spent;
+    for (cost, minutes) in [(&mut costs.check, check), (&mut costs.fresh, fresh)] {
+        if minutes.len() >= COST_FROM {
+            *cost = minutes.iter().sum::<f64>() / minutes.len() as f64;
+        }
+    }
+    costs
+}
+
+fn given_away(conn: &Connection, since: i64, now_ms: i64) -> BTreeSet<String> {
+    let Ok(mut statement) = conn.prepare(
+        "SELECT x.item FROM touches x JOIN turns t ON t.turn_no = x.turn_no
+          WHERE t.at_ms >= ?1 AND t.at_ms <= ?2 AND x.how IN ('worked', 'read')",
+    ) else {
+        return BTreeSet::new();
+    };
+    statement
+        .query_map(params![since, now_ms], |r| r.get(0))
+        .map(|rows| rows.flatten().collect())
+        .unwrap_or_default()
 }
 
 fn shown_today(conn: &Connection, today: NaiveDate, now_ms: i64) -> BTreeMap<String, Vec<i64>> {
@@ -621,6 +797,7 @@ pub(crate) fn compute_in(
     let mut items = BTreeMap::new();
     let states = states_with_earlier(conn, view, &moves, now_ms);
     let notes = notes_on_misses(conn, &moves, now_ms);
+    let misses = days_of_misses(conn, &moves, now_ms);
     let no_map = view.is_none_or(|v| v.items.is_empty());
     for (item, state) in &states {
         let on_map = view.is_some_and(|v| v.items.contains_key(item));
@@ -806,29 +983,50 @@ pub(crate) fn compute_in(
                 foundation_risk,
                 gap: shown_gap.map(|(_, day)| day),
                 confusable,
+                answered_here: view
+                    .and_then(|view| view.missed_before.get(&item))
+                    .is_none_or(|missed| missed.at_ms != last_at),
+                missed_days: misses
+                    .get(&item)
+                    .into_iter()
+                    .flatten()
+                    .filter(|(at, _)| state.last_pass_at.is_none_or(|passed| *at > passed))
+                    .map(|(_, day)| *day)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
                 item,
             },
         );
     }
-    let untried = view
+    let (untried, askable) = view
         .zip(target)
         .map(|(view, target)| {
-            let mut list = untried_now(Some(conn), view, target, now_ms);
-            list.sort_by_key(|untried| {
-                chosen
-                    .get(&untried.item)
-                    .is_some_and(|(choice, at)| choice == "set_aside" && *at >= sitting_start)
-            });
-            list
+            let askable = askable_now(Some(conn), view, target, now_ms);
+            let tried = untried::tried(Some(conn), view, now_ms);
+            (untried::list(view, target, &askable, &tried), Some(askable))
         })
         .unwrap_or_default();
-    Schedule {
+    let mut put_off = given_away(conn, sitting_start, now_ms);
+    put_off.extend(
+        chosen
+            .iter()
+            .filter(|(_, (choice, at))| choice == "set_aside" && *at >= sitting_start)
+            .map(|(item, _)| item.clone()),
+    );
+    let mut schedule = Schedule {
         personal: model.personal(),
         today,
         test_day: test,
         items,
         untried,
-    }
+        queue: Vec::new(),
+        checks_queue: Vec::new(),
+        until_the_test: Vec::new(),
+        repeats: Vec::new(),
+        costs: costs(conn, now_ms),
+    };
+    schedule.line_up(view, target, askable.as_ref(), &put_off);
+    schedule
 }
 
 pub(crate) fn untried_now(
@@ -877,13 +1075,82 @@ impl Schedule {
         due
     }
 
-    pub(crate) fn sitting(
-        &self,
+    fn line_up(
+        &mut self,
+        view: Option<&RecordView>,
         target: Option<&RecordTarget>,
-        sections: Option<&BTreeMap<String, String>>,
-        pace_minutes: Option<f64>,
-        checks_only: bool,
-    ) -> Sitting {
+        askable: Option<&untried::Askable>,
+        put_off: &BTreeSet<String>,
+    ) {
+        let on_list = || self.items.values().filter(|plan| plan.on_list());
+        let today = |plan: &ItemPlan| {
+            plan.last
+                .as_ref()
+                .is_some_and(|last| last.day == self.today)
+        };
+        let whole = |plan: &ItemPlan| askable.is_none_or(|list| list.has(&plan.item));
+        let homes = |keep: &dyn Fn(&ItemPlan) -> bool| {
+            let items: BTreeSet<String> = on_list()
+                .filter(|plan| keep(plan))
+                .map(|plan| plan.item.clone())
+                .collect();
+            queue::homes_of(view, target, &items)
+        };
+        let done = |plan: &ItemPlan| plan.held() || today(plan);
+        let mut held = homes(&|plan| done(plan) && whole(plan));
+        for topic in homes(&|plan| done(plan) && !whole(plan)).into_keys() {
+            held.entry(topic).or_insert(1);
+        }
+        let opened: BTreeSet<String> = homes(&|plan| plan.answered_here).into_keys().collect();
+        let has_untried_form = |idea: &str| {
+            self.untried
+                .iter()
+                .any(|untried| untried.idea.as_deref() == Some(idea))
+        };
+        let back: Vec<&ItemPlan> = self
+            .due()
+            .into_iter()
+            .filter(|plan| !self.rides_with_its_idea(plan))
+            .collect();
+        let (repeats, asked_again): (Vec<&ItemPlan>, Vec<&ItemPlan>) =
+            back.iter().copied().partition(|plan| {
+                !self.untried.is_empty() && plan.repeat && !has_untried_form(&plan.item)
+            });
+        let line = |asked_again, untried| {
+            queue::line_up(queue::Waiting {
+                view,
+                target,
+                asked_again,
+                untried,
+                put_off,
+                held: held.clone(),
+                opened: opened.clone(),
+                costs: self.costs,
+            })
+        };
+        let repeats = repeats.into_iter().map(|plan| plan.item.clone()).collect();
+        let mut soon = asked_again.clone();
+        soon.extend(on_list().filter(|plan| {
+            plan.passes.is_empty() && !plan.due_on(self.today) && !self.rides_with_its_idea(plan)
+        }));
+        soon.sort_by(|a, b| order(a, b));
+        let until_the_test = line(soon, &self.untried);
+        let all = line(asked_again, &self.untried);
+        let mut checks = line(back, &[]);
+        for check in &mut checks {
+            check.form = self
+                .untried
+                .iter()
+                .find(|untried| untried.idea.as_deref() == Some(check.item.as_str()))
+                .map(|untried| untried.item.clone());
+        }
+        self.repeats = repeats;
+        self.queue = all;
+        self.checks_queue = checks;
+        self.until_the_test = until_the_test;
+    }
+
+    pub(crate) fn sitting(&self, target: Option<&RecordTarget>, checks_only: bool) -> Sitting {
         let (minutes, minutes_from) = match (target.and_then(|t| t.next_minutes), target) {
             (Some(m), _) if m > 0 => (m, "the plan's next block"),
             (_, Some(t)) => match self.test_day {
@@ -903,129 +1170,104 @@ impl Schedule {
             },
             _ => (SITTING_WITH_NOTHING, "no plan and no test date"),
         };
-        let check_minutes = if checks_only {
-            minutes
+        let line = if checks_only {
+            &self.checks_queue
         } else {
-            (minutes as f64 * CHECK_SHARE).round() as i64
+            &self.queue
         };
-        let cost = pace_minutes.unwrap_or(NO_PACE_MINUTES) * 4.0 / 3.0;
-        let per_check = if check_minutes > 0 {
-            cost.min(check_minutes as f64 / 2.0)
-        } else {
-            cost
-        };
-        let due = self.due();
-        let mut carried = Vec::new();
-        let mut tasks: Vec<(u8, String, Vec<String>)> = Vec::new();
-        let mut alone = Vec::new();
-        let mut repeats = Vec::new();
-        let hold_repeats = !checks_only && !self.untried.is_empty();
-        let untried_form = |idea: &str| {
-            self.untried
-                .iter()
-                .find(|untried| untried.idea.as_deref() == Some(idea))
-                .map(|untried| untried.item.clone())
-        };
-        for plan in due {
-            let by = target.filter(|_| !checks_only).and_then(|t| {
-                t.next_tasks
-                    .iter()
-                    .find(|(_, covers)| covers.contains(&plan.item))
-                    .map(|(task, _)| task.clone())
-            });
-            match by {
-                Some(task) => {
-                    match tasks.iter_mut().find(|(_, name, _)| *name == task) {
-                        Some((_, _, items)) => items.push(plan.item.clone()),
-                        None => tasks.push((plan.rank(), task.clone(), vec![plan.item.clone()])),
-                    }
-                    carried.push((plan.item.clone(), task));
-                }
-                None if self.rides_with_its_idea(plan) => {}
-                None if hold_repeats && plan.repeat && untried_form(&plan.item).is_none() => {
-                    repeats.push(plan.item.clone());
-                }
-                None => alone.push(plan),
-            }
-        }
-        tasks.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.len().cmp(&a.2.len())));
-        let fit = ((check_minutes as f64) / per_check).floor().max(0.0) as usize;
-        let partner = |item: &str, list: &[String]| -> Option<String> {
-            self.items[item]
-                .confusable
-                .iter()
-                .find(|other| list.iter().any(|listed| listed == *other))
-                .cloned()
-        };
-        let names: Vec<String> = alone.iter().map(|plan| plan.item.clone()).collect();
-        let mut alone: Vec<&ItemPlan> = side_by_side(names, &partner)
+        let mut spent = 0.0;
+        let fit = line
             .iter()
-            .map(|item| &self.items[item])
-            .collect();
-        let later = alone
-            .split_off(fit.min(alone.len()))
-            .into_iter()
-            .map(|plan| plan.item.clone())
-            .collect();
-        let checks = side_by_side(mixed(alone, sections), &partner);
-        let forms: BTreeMap<String, String> = checks
-            .iter()
-            .filter_map(|item| Some((item.clone(), untried_form(item)?)))
-            .collect();
-        let mut next: Vec<String> = Vec::new();
-        for untried in &self.untried {
-            if next.len() == NEXT_NAMED {
-                break;
-            }
-            if !next.iter().any(|item| item == untried.to_set())
-                && !checks.iter().any(|item| item == untried.to_set())
-                && !forms.values().any(|form| *form == untried.item)
-            {
-                next.push(untried.to_set().to_owned());
-            }
-        }
-        let pairs = checks
-            .windows(2)
-            .filter(|pair| self.items[&pair[0]].confusable.contains(&pair[1]))
-            .map(|pair| (pair[0].clone(), pair[1].clone()))
-            .collect();
-        let unchecked = self.test_day.and_then(|test| {
-            let scope = target.map(|t| &t.scope).filter(|scope| !scope.is_empty());
-            let mut never: Vec<&ItemPlan> = self
-                .items
-                .values()
-                .filter(|p| p.on_list() && p.passes.is_empty())
-                .filter(|p| scope.is_none_or(|scope| scope.contains(&p.item)))
-                .collect();
-            never.sort_by(|a, b| order(a, b));
-            let never_passed = never.len();
-            never.retain(|p| !carried.iter().any(|(item, _)| *item == p.item));
-            let sittings = (test - self.today).num_days().max(1) as usize;
-            let room = sittings * fit;
-            (never.len() > room).then(|| Unchecked {
-                never_passed,
-                fit: never_passed - (never.len() - room),
-                cannot: never[room..].iter().map(|p| p.item.clone()).collect(),
+            .take_while(|entry| {
+                spent += entry.minutes;
+                spent <= minutes as f64
             })
-        });
+            .count()
+            .max(AT_LEAST.min(line.len()));
+        let (entries, after) = line.split_at(if checks_only { fit } else { fit.min(AT_MOST) });
+        let entries = entries.to_vec();
+        let checks: Vec<String> = entries
+            .iter()
+            .filter(|entry| entry.is_check())
+            .map(|entry| entry.item.clone())
+            .collect();
+        let pairs = entries
+            .windows(2)
+            .filter(|pair| {
+                pair.iter().all(Entry::is_check)
+                    && self.items[&pair[0].item].confusable.contains(&pair[1].item)
+            })
+            .map(|pair| (pair[0].item.clone(), pair[1].item.clone()))
+            .collect();
         Sitting {
             minutes,
             minutes_from,
-            check_minutes,
-            per_check: (per_check * 10.0).round() / 10.0,
-            checks,
+            per_check: (self.costs.check * 10.0).round() / 10.0,
             pairs,
-            carried,
-            tasks: tasks
-                .into_iter()
-                .map(|(_, task, items)| (task, items))
+            carried: line
+                .iter()
+                .flat_map(|entry| {
+                    entry
+                        .carries
+                        .iter()
+                        .map(|item| (item.clone(), entry.item.clone()))
+                })
                 .collect(),
-            later,
-            repeats,
-            next,
-            forms,
-            unchecked,
+            later: after
+                .iter()
+                .filter(|entry| entry.is_check())
+                .map(|entry| entry.item.clone())
+                .collect(),
+            repeats: if checks_only {
+                Vec::new()
+            } else {
+                self.repeats.clone()
+            },
+            next: entries
+                .iter()
+                .filter(|entry| !entry.is_check())
+                .map(|entry| entry.item.clone())
+                .collect(),
+            forms: entries
+                .iter()
+                .filter_map(|entry| Some((entry.item.clone(), entry.form.clone()?)))
+                .collect(),
+            unchecked: self.unchecked(target, minutes),
+            checks,
+            entries,
         }
+    }
+
+    fn unchecked(&self, target: Option<&RecordTarget>, minutes: i64) -> Option<Unchecked> {
+        let test = self.test_day?;
+        let scope = target.map(|t| &t.scope).filter(|scope| !scope.is_empty());
+        let mut never: Vec<&ItemPlan> = self
+            .items
+            .values()
+            .filter(|p| p.on_list() && p.passes.is_empty())
+            .filter(|p| scope.is_none_or(|scope| scope.contains(&p.item)))
+            .collect();
+        never.sort_by(|a, b| order(a, b));
+        let mut left = (test - self.today).num_days().max(1) as f64 * minutes as f64;
+        let room = self
+            .until_the_test
+            .iter()
+            .take_while(|entry| {
+                left -= entry.minutes;
+                left >= 0.0
+            })
+            .count();
+        let (fit, cannot): (Vec<&ItemPlan>, Vec<&ItemPlan>) = never.iter().partition(|p| {
+            self.rides_with_its_idea(p)
+                || self.until_the_test[..room]
+                    .iter()
+                    .any(|entry| entry.asks(&p.item))
+        });
+        (!cannot.is_empty()).then(|| Unchecked {
+            never_passed: never.len(),
+            fit: fit.len(),
+            cannot: cannot.iter().map(|p| p.item.clone()).collect(),
+        })
     }
 
     fn rides_with_its_idea(&self, form: &ItemPlan) -> bool {
@@ -1039,62 +1281,6 @@ impl Schedule {
                         && idea.last_was_a_gap()
             })
     }
-}
-
-fn side_by_side(
-    list: Vec<String>,
-    partner: &dyn Fn(&str, &[String]) -> Option<String>,
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::with_capacity(list.len());
-    for item in &list {
-        if out.contains(item) {
-            continue;
-        }
-        out.push(item.clone());
-        if let Some(other) = partner(item, &list).filter(|other| !out.contains(other)) {
-            out.push(other);
-        }
-    }
-    out
-}
-
-fn mixed(plans: Vec<&ItemPlan>, sections: Option<&BTreeMap<String, String>>) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while from < plans.len() {
-        let rank = plans[from].rank();
-        let to = plans[from..]
-            .iter()
-            .position(|p| p.rank() != rank)
-            .map_or(plans.len(), |n| from + n);
-        let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-        for plan in &plans[from..to] {
-            let section = sections
-                .and_then(|s| s.get(&plan.item))
-                .cloned()
-                .unwrap_or_else(|| plan.item.clone());
-            match groups.iter_mut().find(|(s, _)| *s == section) {
-                Some((_, list)) => list.push(plan.item.clone()),
-                None => groups.push((section, vec![plan.item.clone()])),
-            }
-        }
-        let mut round = 0;
-        loop {
-            let mut any = false;
-            for (_, list) in &groups {
-                if let Some(item) = list.get(round) {
-                    out.push(item.clone());
-                    any = true;
-                }
-            }
-            if !any {
-                break;
-            }
-            round += 1;
-        }
-        from = to;
-    }
-    out
 }
 
 fn short_day(day: NaiveDate, today: NaiveDate) -> String {
@@ -1284,12 +1470,7 @@ pub(crate) fn sitting_lines(
     if on_list == 0 && checks_only {
         return vec!["Just the checks: nothing is on the ask-again list yet. Say so in a line, set no task and ask no question.".into()];
     }
-    let sitting = schedule.sitting(
-        found,
-        view.map(|v| &v.sections),
-        pace(conn, now_ms),
-        checks_only,
-    );
+    let sitting = schedule.sitting(found, checks_only);
     let due =
         sitting.checks.len() + sitting.carried.len() + sitting.later.len() + sitting.repeats.len();
     if checks_only && due == 0 {
@@ -1325,79 +1506,14 @@ pub(crate) fn sitting_lines(
             counted(on_list, "item")
         ));
     }
-    if !sitting.checks.is_empty() {
-        let written = super::facts::written_openings(conn, sitting_start);
-        let task_for = |item: &String| {
-            written
-                .iter()
-                .find(|task| task.items.contains(item))
-                .map(|task| task.reference.clone())
-        };
-        let unwritten = sitting
-            .checks
-            .iter()
-            .filter(|item| task_for(item).is_none())
-            .count();
-        let lines_for = sitting
-            .checks
-            .iter()
-            .map(|item| {
-                let plan = &schedule.items[item];
-                let mut words = vec![title(view, item)];
-                words.extend(how_to_ask(
-                    view,
-                    plan,
-                    sitting.forms.get(item).map(String::as_str),
-                ));
-                words.extend(view.and_then(|v| v.knowledge(item)).map(str::to_owned));
-                if let Some(task) = task_for(item) {
-                    words.push(format!("its task and key are written as {task}"));
-                }
-                words.push(pass_words(plan, schedule.today));
-                if plan.aside {
-                    words.push("set aside last sitting".into());
-                }
-                if plan.recheck {
-                    words.push(RECHECK.into());
-                }
-                if !plan.foundation_risk.is_empty() {
-                    words.push(rests_on(view, &plan.foundation_risk));
-                }
-                if let Some(last) = last_words(plan, schedule.today) {
-                    words.push(last);
-                }
-                words.join(", ")
-            })
-            .enumerate()
-            .map(|(at, words)| match sitting.checks.len() {
-                1 => words,
-                _ => format!("({}) {words}", at + 1),
-            })
-            .collect::<Vec<_>>();
-        let foundation_first = if sitting
-            .checks
-            .iter()
-            .any(|item| !schedule.items[item].foundation_risk.is_empty())
-        {
-            " Where one rests on something shaky, check that first, or open it with a worked example."
-        } else {
-            ""
-        };
-        let write_first = match unwritten {
-            0 => "",
-            _ if unwritten == sitting.checks.len() => {
-                " First send in `opening` the task and key of each one you will ask alone."
-            }
-            _ => " Before you pose one with no task written, send its task and key in `opening`.",
-        };
-        let on_both = if sitting.forms.is_empty() {
-            ""
-        } else {
-            " Record an answer in a named form on both the idea and the form, posed new_setting."
-        };
-        lines.push(format!(
-            "Ask these first, in this order, each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how: {}.{on_both}{foundation_first} If a larger task you set asks one whole, name it in that task's items and do not ask it alone.{write_first}",
-            lines_for.join("; ")
+    if !sitting.entries.is_empty() {
+        lines.push(line_words(
+            conn,
+            view,
+            &schedule,
+            &sitting,
+            sitting_start,
+            checks_only,
         ));
     }
     if !sitting.pairs.is_empty() {
@@ -1411,55 +1527,10 @@ pub(crate) fn sitting_lines(
                 .join("; ")
         ));
     }
-    if !sitting.tasks.is_empty() {
-        let place = |task: &String| {
-            found
-                .and_then(|t| t.next_tasks.iter().position(|(name, _)| name == task))
-                .unwrap_or(usize::MAX)
-        };
-        let mut planned: Vec<&(String, Vec<String>)> = sitting.tasks.iter().collect();
-        planned.sort_by_key(|(task, _)| place(task));
-        let neediest = match (sitting.tasks.first(), planned.first()) {
-            (Some((top, _)), Some((first, _))) if top != first => {
-                format!(" In a short sitting set {top} first.")
-            }
-            _ => String::new(),
-        };
+    if !checks_only && !schedule.untried.is_empty() {
         lines.push(format!(
-            "Due, but the plan's next tasks ask them, so ask none alone: {}.{neediest}",
-            planned
-                .iter()
-                .map(|(task, items)| {
-                    let carried: Vec<&str> = items
-                        .iter()
-                        .filter(|item| *item != task)
-                        .map(String::as_str)
-                        .collect();
-                    if carried.is_empty() {
-                        format!("{task} itself")
-                    } else {
-                        format!("{task} carries {}", carried.join(", "))
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("; ")
-        ));
-    }
-    if !checks_only && !sitting.next.is_empty() {
-        lines.push(format!(
-            "Never tried: {} in scope. {} in this order: {}.",
-            untried_count(&schedule.untried),
-            if sitting.checks.is_empty() {
-                "Set these next,"
-            } else {
-                "After what is above, set these,"
-            },
-            sitting
-                .next
-                .iter()
-                .map(|item| untried_name(view, item))
-                .collect::<Vec<_>>()
-                .join("; ")
+            "Never tried: {} in scope. The notice with each later message names what is next in line.",
+            untried_count(&schedule.untried)
         ));
     }
     if !sitting.repeats.is_empty() {
@@ -1474,7 +1545,7 @@ pub(crate) fn sitting_lines(
             if checks_only {
                 "Also due, for another sitting"
             } else {
-                "Also due, for a larger task to carry"
+                "Also to come back, later in the line or inside a larger task"
             },
             named(view, &sitting.later, LATER_NAMED)
         ));
@@ -1483,6 +1554,182 @@ pub(crate) fn sitting_lines(
         lines.extend(super::evidence::errors_line(conn, view));
     }
     lines
+}
+
+fn asked_words(
+    view: Option<&RecordView>,
+    schedule: &Schedule,
+    entry: &Entry,
+    written: Option<&str>,
+) -> String {
+    let plan = &schedule.items[&entry.item];
+    let mut words = vec![title(view, &entry.item)];
+    let asked = how_to_ask(view, plan, entry.form.as_deref());
+    words.extend(asked.map(|how| match &entry.form_in {
+        Some(task) => format!("{how}, which {task} asks"),
+        None => how,
+    }));
+    words.extend(
+        view.and_then(|v| v.knowledge(&entry.item))
+            .map(str::to_owned),
+    );
+    words.extend(written.map(|task| format!("its task and key are written as {task}")));
+    words.push(pass_words(plan, schedule.today));
+    if plan.aside {
+        words.push("set aside last sitting".into());
+    }
+    if plan.recheck {
+        words.push(RECHECK.into());
+    }
+    if !plan.foundation_risk.is_empty() {
+        words.push(rests_on(view, &plan.foundation_risk));
+    }
+    words.extend(last_words(plan, schedule.today));
+    words.join(", ")
+}
+
+fn new_words(view: Option<&RecordView>, schedule: &Schedule, entry: &Entry) -> String {
+    let block = entry
+        .block
+        .as_ref()
+        .map(|(n, title)| (format!("block {n}"), title.clone()));
+    if !entry.paper.is_empty() {
+        let name = block.map_or_else(String::new, |(n, title)| format!(" {title} ({n})"));
+        return format!(
+            "the whole paper in one sitting,{name}: {}",
+            named(None, &entry.paper, TASKS_NAMED)
+        );
+    }
+    let mut words = vec![untried_name(view, &entry.item)];
+    let tries: Vec<String> = entry
+        .tries
+        .iter()
+        .filter(|item| **item != entry.item)
+        .cloned()
+        .collect();
+    if !tries.is_empty() {
+        words.push(format!("trying {}", named(None, &tries, TASKS_NAMED)));
+    }
+    if entry.first_pass {
+        words.push("the first of its topic".into());
+    }
+    words.extend(block.map(|(n, _)| n));
+    for item in &entry.carries {
+        let plan = &schedule.items[item];
+        let last =
+            last_words(plan, schedule.today).map_or_else(String::new, |last| format!(", {last}"));
+        words.push(format!(
+            "and inside it, {}, {} ({}{last})",
+            if plan.held() { "also due" } else { "again" },
+            title(view, item),
+            pass_words(plan, schedule.today)
+        ));
+    }
+    words.join(", ")
+}
+
+fn line_words(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    schedule: &Schedule,
+    sitting: &Sitting,
+    sitting_start: i64,
+    checks_only: bool,
+) -> String {
+    let written = super::facts::written_openings(conn, sitting_start);
+    let task_for = |item: &String| {
+        written
+            .iter()
+            .find(|task| task.items.contains(item))
+            .map(|task| task.reference.as_str())
+    };
+    let words = sitting
+        .entries
+        .iter()
+        .map(|entry| {
+            let words = if entry.is_check() {
+                asked_words(view, schedule, entry, task_for(&entry.item))
+            } else {
+                new_words(view, schedule, entry)
+            };
+            if checks_only {
+                words
+            } else {
+                format!("{}: {words}", entry.why.as_str())
+            }
+        })
+        .enumerate()
+        .map(|(at, words)| match sitting.entries.len() {
+            1 => words,
+            _ => format!("({}) {words}", at + 1),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let has = |why: Why| sitting.entries.iter().any(|entry| entry.why == why);
+    let mut text = if checks_only {
+        format!("Ask these, in this order: {words}.")
+    } else if schedule.untried.is_empty() {
+        format!("Set these next, in this order: {words}.")
+    } else {
+        format!(
+            "Set these next, in this order, which gives every topic a first pass before any gets a second and then goes by the marks at stake on the test: {words}."
+        )
+    };
+    if !checks_only && has(Why::Again) {
+        text.push_str(
+            " An \"again\" was missed: it comes back even when the learner wants no review checks.",
+        );
+    }
+    if !checks_only && has(Why::Held) {
+        text.push_str(
+            " A \"due\" was right last time: leave it out if they want no review checks.",
+        );
+    }
+    if !sitting.checks.is_empty() {
+        text.push_str(if checks_only {
+            " Ask each whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how."
+        } else {
+            " Ask each again or due whole, with no method named, and in a structure the learner has not met (posed new_setting) unless the entry says how."
+        });
+    }
+    let is_form = |item: &String| view.and_then(|view| untried::idea_of(view, item)).is_some();
+    if !sitting.forms.is_empty()
+        || sitting
+            .entries
+            .iter()
+            .any(|entry| entry.tries.iter().any(is_form))
+    {
+        text.push_str(
+            " Record an answer in a named form on both the idea and the form, posed new_setting.",
+        );
+    }
+    if sitting
+        .checks
+        .iter()
+        .any(|item| !schedule.items[item].foundation_risk.is_empty())
+    {
+        text.push_str(
+            " Where one rests on something shaky, check that first, or open it with a worked example.",
+        );
+    }
+    if !sitting.checks.is_empty() {
+        text.push_str(
+            " If a larger task you set asks one whole, name it in that task's items and do not ask it alone.",
+        );
+        let unwritten = sitting
+            .checks
+            .iter()
+            .filter(|item| task_for(item).is_none())
+            .count();
+        text.push_str(match unwritten {
+            0 => "",
+            _ if unwritten == sitting.checks.len() => {
+                " First send in `opening` the task and key of each one you will ask alone."
+            }
+            _ => " Before you pose one with no task written, send its task and key in `opening`.",
+        });
+    }
+    text
 }
 
 fn untried_count(untried: &[Untried]) -> String {
@@ -1509,48 +1756,57 @@ pub(crate) fn checks_alone(
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     compute_in(conn, view, found, sitting_start, now_ms)
-        .sitting(
-            found,
-            view.map(|v| &v.sections),
-            pace(conn, now_ms),
-            checks_only,
-        )
+        .sitting(found, checks_only)
         .checks
 }
 
-pub(crate) fn due_fact(
+pub(crate) fn next_fact(
     conn: &Connection,
     view: Option<&RecordView>,
     target: Option<&str>,
     sitting_start: i64,
     now_ms: i64,
     checks_only: bool,
+    open: &[String],
 ) -> Option<String> {
     let found =
         target.and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));
     let schedule = compute_in(conn, view, found, sitting_start, now_ms);
-    if !schedule.items.values().any(|p| p.on_list()) {
+    let line = if checks_only {
+        &schedule.checks_queue
+    } else {
+        &schedule.queue
+    };
+    if line.is_empty() && !schedule.items.values().any(|p| p.on_list()) {
         return None;
     }
-    let sitting = schedule.sitting(
-        found,
-        view.map(|v| &v.sections),
-        pace(conn, now_ms),
-        checks_only,
-    );
-    let mut parts = Vec::new();
-    if !sitting.checks.is_empty() {
-        parts.push(format!("{} to ask on their own", sitting.checks.len()));
-    }
-    if !sitting.carried.is_empty() {
-        parts.push(format!(
-            "{} inside the plan's next tasks",
-            sitting.carried.len()
-        ));
-    }
-    if !sitting.later.is_empty() {
-        parts.push(format!("{} waiting for time", sitting.later.len()));
-    }
+    let waiting: Vec<&Entry> = line
+        .iter()
+        .filter(|entry| !open.iter().any(|item| entry.asks(item)))
+        .collect();
+    let (next, after) = waiting.split_at(IN_LINE.min(waiting.len()));
+    let next = next
+        .iter()
+        .map(|entry| {
+            let name = match (&entry.form, &entry.block) {
+                (Some(form), _) => format!("{} as {form}", entry.item),
+                (None, Some((n, title))) if !entry.paper.is_empty() => {
+                    format!("the whole paper of block {n}, {title}")
+                }
+                _ => entry.item.clone(),
+            };
+            format!("{} {name}", entry.why.as_str())
+        })
+        .collect::<Vec<_>>();
+    let checks = after.iter().filter(|entry| entry.is_check()).count();
+    let mut text = match (next.is_empty(), checks) {
+        (true, _) => " Nothing is waiting in line.".to_owned(),
+        (false, 0) => format!(" Next in line: {}.", next.join(", then ")),
+        (false, _) => format!(
+            " Next in line: {}; {checks} more to come back.",
+            next.join(", then ")
+        ),
+    };
     let sure_and_wrong: Vec<&str> = schedule
         .items
         .values()
@@ -1558,11 +1814,6 @@ pub(crate) fn due_fact(
         .map(|plan| plan.item.as_str())
         .take(4)
         .collect();
-    let mut text = if parts.is_empty() {
-        " No check is due.".to_owned()
-    } else {
-        format!(" Checks due: {}.", parts.join(", "))
-    };
     if !sure_and_wrong.is_empty() {
         text.push_str(&format!(
             " Sure and wrong, no pass since: {}.",
@@ -1634,9 +1885,10 @@ pub(crate) fn closing(
                 .collect(),
             left: schedule.untried.len(),
             up_next: schedule
-                .untried
-                .first()
-                .map(|untried| untried::full_title(view, untried.to_set())),
+                .queue
+                .iter()
+                .find(|entry| !entry.is_check())
+                .map(|entry| untried::full_title(view, &entry.item)),
         };
     }
     Some(closing)
@@ -1657,10 +1909,18 @@ pub(crate) fn to_json(
     let start = super::facts::sitting_start(conn, now_ms);
     let schedule = compute_in(conn, view, found, start, now_ms);
     let pace_minutes = pace(conn, now_ms);
-    let sitting = schedule.sitting(found, view.map(|v| &v.sections), pace_minutes, false);
+    let sitting = schedule.sitting(found, false);
     let per_check = sitting.per_check;
     let mut ranked: Vec<&ItemPlan> = schedule.items.values().filter(|p| p.on_list()).collect();
     ranked.sort_by(|a, b| order(a, b));
+    let place = |item: &str| {
+        schedule
+            .queue
+            .iter()
+            .position(|entry| entry.asks(item))
+            .unwrap_or(usize::MAX)
+    };
+    ranked.sort_by_key(|p| (!p.due_on(schedule.today), place(&p.item)));
     let row = |p: &ItemPlan| {
         json!({
             "item": p.item,
@@ -1705,16 +1965,28 @@ pub(crate) fn to_json(
             "begins": start == now_ms,
             "minutes": sitting.minutes,
             "from": sitting.minutes_from,
-            "check_minutes": sitting.check_minutes,
+            "queue": sitting.entries.iter().map(|entry| json!({
+                "item": entry.item,
+                "title": view.map(|v| untried::full_title(v, &entry.item)),
+                "why": entry.why.as_str(),
+                "asked_as": entry.form,
+                "tries": entry.tries,
+                "carries": entry.carries,
+                "paper": entry.paper,
+                "first_of_topic": entry.first_pass,
+                "block": entry.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
+                "last_day": schedule.items.get(&entry.item).and_then(|p| p.last.as_ref()).map(|l| l.day.to_string()),
+                "minutes": thousandths(entry.minutes),
+            })).collect::<Vec<_>>(),
             "checks": sitting.checks,
             "back_to_back": sitting.pairs.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(),
             "carried": sitting.carried.iter().map(|(i, t)| json!({"item": i, "by": t})).collect::<Vec<_>>(),
-            "tasks": sitting.tasks.iter().map(|(t, items)| json!({"task": t, "carries": items})).collect::<Vec<_>>(),
             "later": sitting.later,
             "repeats": sitting.repeats,
             "asked_as": sitting.forms,
             "next_untried": sitting.next.iter().map(|item| json!({"item": item, "title": view.map(|v| untried::full_title(v, item))})).collect::<Vec<_>>(),
         },
+        "line": schedule.queue.iter().map(|entry| json!({"item": entry.item, "why": entry.why.as_str(), "carries": entry.carries})).collect::<Vec<_>>(),
         "untried": {
             "count": schedule.untried.len(),
             "items": schedule.untried.iter().map(|u| json!({
@@ -1753,8 +2025,19 @@ pub(crate) fn text(value: &Value) -> String {
         value["test_day"].as_str().unwrap_or("none"),
     );
     let sitting = &value["sitting"];
+    let line = sitting["queue"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry["title"].as_str().or(entry["item"].as_str())?;
+            Some(format!("{} {name}", entry["why"].as_str()?))
+        })
+        .collect::<Vec<_>>();
+    if !line.is_empty() {
+        out.push_str(&format!("Next in line: {}.\n", line.join("; ")));
+    }
     for (label, key) in [
-        ("Ask now", "checks"),
         ("Not this sitting", "later"),
         ("Held back while something is untried", "repeats"),
     ] {
@@ -1772,17 +2055,7 @@ pub(crate) fn text(value: &Value) -> String {
         }
     }
     if value["untried"]["count"].as_u64().unwrap_or(0) > 0 {
-        let next = sitting["next_untried"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| row["title"].as_str().or(row["item"].as_str()))
-            .collect::<Vec<_>>();
-        out.push_str(&format!(
-            "Never tried: {}. Next: {}.\n",
-            value["untried"]["count"],
-            next.join("; ")
-        ));
+        out.push_str(&format!("Never tried: {}.\n", value["untried"]["count"]));
     }
     if let Some(unchecked) = value["unchecked"].as_object() {
         let cannot = unchecked["cannot"]

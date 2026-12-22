@@ -107,14 +107,8 @@ fn named(facts: &PlanFacts, ids: &[String]) -> String {
 
 fn lines_for(facts: &PlanFacts) -> Vec<String> {
     let mut lines = Vec::new();
-    match facts.next {
-        Some(n) if !facts.left.is_empty() => lines.push(format!(
-            "Block {n}'s tasks left, in order: {}.",
-            named(facts, &facts.left)
-        )),
-        Some(_) => {}
-        None => lines
-            .push("Every task the plan set has been answered or skipped on evidence.".to_owned()),
+    if facts.next.is_none() {
+        lines.push("Every task the plan set has been answered or skipped on evidence.".to_owned());
     }
     if !facts.skipped.is_empty() {
         let mut line = format!(
@@ -386,10 +380,23 @@ pub(crate) fn after_turn(
     if let Some(lines) = out.get_mut("state").and_then(Value::as_array_mut) {
         lines.extend(lines_for(&facts).into_iter().map(Value::String));
     } else if !request.end_sitting && written_since_last_turn(conn, committed, &facts) {
-        out["plan_written"] = json!(format!(
-            "The plan was written since your last turn. Follow it from the next task you set; an open task is finished first. {}",
-            lines_for(&facts).join(" ")
-        ));
+        let view = crate::course_map::record_view(workspace);
+        let next = super::schedule::next_fact(
+            conn,
+            view.as_ref(),
+            Some(slug),
+            super::facts::sitting_start(conn, now_ms),
+            now_ms,
+            false,
+            &[],
+        );
+        let mut said = vec![
+            "The plan was written since your last turn. Follow it from the next task you set; an open task is finished first."
+                .to_owned(),
+        ];
+        said.extend(next.map(|next| next.trim().to_owned()));
+        said.extend(lines_for(&facts));
+        out["plan_written"] = json!(said.join(" "));
     }
     if !committed.answers.is_empty()
         && let Some(earlier) = plan.facts(slug, &read(conn, Some(committed.turn_no)))
@@ -401,19 +408,10 @@ pub(crate) fn after_turn(
             .cloned()
             .collect::<Vec<_>>();
         if !newly.is_empty() {
-            let mut text = format!(
+            out["skipped"] = json!(format!(
                 "These passes make {} unnecessary: every item each one asks now has a blank-page pass since it was planned, so the plan skips it.",
                 named(&facts, &newly)
-            );
-            match facts.next {
-                Some(n) if !facts.left.is_empty() => text.push_str(&format!(
-                    " Left in block {n}: {}.",
-                    named(&facts, &facts.left)
-                )),
-                Some(n) => text.push_str(&format!(" Next is block {n}.")),
-                None => text.push_str(" No planned task is left."),
-            }
-            out["skipped"] = json!(text);
+            ));
         }
     }
     let window = crate::mcp::catalog::window_surface();

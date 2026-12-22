@@ -359,8 +359,9 @@ fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips
     );
     let opening = lines(&first["state"]);
     assert!(
-        opening.contains("Block 1's tasks left, in order: task.d1 (MSE of a shrunk mean, from its bias and variance), task.d2"),
-        "the sitting's first turn names the block's tasks from the top: {opening}"
+        opening.contains("(1) new: task.d1 (MSE of a shrunk mean, from its bias and variance)")
+            && !opening.contains("Block 1's tasks left"),
+        "the sitting's first turn gives one order: {opening}"
     );
     assert!(!opening.contains("Skipped on evidence"), "{opening}");
     replied(
@@ -385,14 +386,10 @@ fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips
     let recorded = lines(&answered["recorded"]);
     assert_eq!(recorded.matches("a pass").count(), 3, "{answered}");
     let plan = answered["skipped"].as_str().unwrap_or_default();
-    let unnecessary = plan.split(" Left in ").next().unwrap_or_default();
     assert!(
-        unnecessary.contains("task.d2")
-            && unnecessary.contains("task.d3")
-            && !unnecessary.contains("task.d4"),
+        plan.contains("task.d2") && plan.contains("task.d3") && !plan.contains("task.d4"),
         "the turn that earned the passes says which planned tasks they make unnecessary: {answered}"
     );
-    assert!(plan.contains("Left in block 1: task.d4"), "{answered}");
     replied(&e, "p2", "Right, all three.");
 
     say(&e, "p3", "done for now");
@@ -416,7 +413,7 @@ fn after_a_pass_on_a_sections_top_task_the_next_sitting_names_the_tasks_it_skips
         "a task he did is done, not skipped, and a task with an item not yet passed stays: {skipped}"
     );
     assert!(
-        state.contains("Block 1's tasks left, in order: task.d4 (Is the shrunk mean consistent)"),
+        state.contains("new: task.d4 (Is the shrunk mean consistent)"),
         "{state}"
     );
     let read = map(&e, json!({"action": "read", "target": "m"}));
@@ -668,7 +665,8 @@ fn a_plan_written_between_turns_reaches_the_next_one_with_the_cuts_to_ask_about(
     let written = next["plan_written"].as_str().unwrap_or_default();
     assert!(
         written.contains("an open task is finished first")
-            && written.contains("Block 1's tasks left, in order: task.d3")
+            && written.contains("Next in line: new task.d1")
+            && !written.contains("Block 1")
             && written.contains("has not agreed to it: Consistency: no past test has asked it.")
             && written.contains("With no task open, ask them about it once"),
         "{next}"

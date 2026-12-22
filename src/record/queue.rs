@@ -1,0 +1,560 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::schedule::ItemPlan;
+use super::untried::{Untried, idea_of};
+use crate::course_map::{RecordTarget, RecordView};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    Again,
+    New,
+    Held,
+}
+
+impl Why {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Again => "again",
+            Self::New => "new",
+            Self::Held => "due",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) item: String,
+    pub(crate) why: Why,
+    pub(crate) form: Option<String>,
+    pub(crate) form_in: Option<String>,
+    pub(crate) carries: Vec<String>,
+    pub(crate) tries: Vec<String>,
+    pub(crate) block: Option<(i64, String)>,
+    pub(crate) paper: Vec<String>,
+    pub(crate) first_pass: bool,
+    pub(crate) minutes: f64,
+    home: String,
+    homes: Vec<String>,
+    need: f64,
+}
+
+impl Entry {
+    pub(crate) fn asks(&self, item: &str) -> bool {
+        self.item == item
+            || self.form.as_deref() == Some(item)
+            || [&self.carries, &self.tries, &self.paper]
+                .iter()
+                .any(|list| list.iter().any(|asked| asked == item))
+    }
+
+    pub(crate) fn is_check(&self) -> bool {
+        self.why != Why::New
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Costs {
+    pub(crate) check: f64,
+    pub(crate) fresh: f64,
+}
+
+pub(crate) struct Waiting<'a> {
+    pub(crate) view: Option<&'a RecordView>,
+    pub(crate) target: Option<&'a RecordTarget>,
+    pub(crate) asked_again: Vec<&'a ItemPlan>,
+    pub(crate) untried: &'a [Untried],
+    pub(crate) put_off: &'a BTreeSet<String>,
+    pub(crate) held: BTreeMap<String, usize>,
+    pub(crate) opened: BTreeSet<String>,
+    pub(crate) costs: Costs,
+}
+
+struct Topics<'a> {
+    view: Option<&'a RecordView>,
+    target: Option<&'a RecordTarget>,
+    known: bool,
+}
+
+impl Topics<'_> {
+    fn direct(&self, item: &str) -> Option<String> {
+        if self.known {
+            self.target?.topics.get(item).cloned()
+        } else {
+            self.view?.sections.get(item).cloned()
+        }
+    }
+
+    fn share(&self, item: &str) -> f64 {
+        self.target
+            .and_then(|target| target.shares.get(item))
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    fn home(&self, item: &str) -> String {
+        let uses = || {
+            self.view
+                .and_then(|view| view.uses.get(item))
+                .into_iter()
+                .flatten()
+        };
+        self.direct(item)
+            .or_else(|| self.direct(&idea_of(self.view?, item)?))
+            .or_else(|| {
+                uses()
+                    .filter_map(|used| Some((self.share(used), self.direct(used)?)))
+                    .max_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, topic)| topic)
+            })
+            .unwrap_or_else(|| match self.known {
+                true => String::new(),
+                false => item.to_owned(),
+            })
+    }
+
+    fn marks(&self, topic: &str) -> f64 {
+        if self
+            .target
+            .is_some_and(|target| target.shares.values().any(|share| *share > 0.0))
+        {
+            self.share(topic)
+        } else {
+            1.0
+        }
+    }
+
+    fn rests_on(&self) -> BTreeMap<String, BTreeSet<String>> {
+        let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let Some((view, target)) = self.view.zip(self.target).filter(|_| self.known) else {
+            return found;
+        };
+        for (item, topic) in &target.topics {
+            if !matches!(
+                view.item_kinds.get(item).map(String::as_str),
+                Some("idea" | "foundation")
+            ) {
+                continue;
+            }
+            for used in view.uses.get(item).into_iter().flatten() {
+                if let Some(under) = target.topics.get(used).filter(|under| *under != topic) {
+                    found
+                        .entry(topic.clone())
+                        .or_default()
+                        .insert(under.clone());
+                }
+            }
+        }
+        found
+    }
+}
+
+pub(crate) fn homes_of(
+    view: Option<&RecordView>,
+    target: Option<&RecordTarget>,
+    items: &BTreeSet<String>,
+) -> BTreeMap<String, usize> {
+    let topics = Topics {
+        view,
+        target,
+        known: target.is_some_and(|target| !target.topics.is_empty()),
+    };
+    let mut begun = BTreeMap::new();
+    for item in items {
+        *begun.entry(topics.home(item)).or_insert(0) += 1;
+    }
+    begun
+}
+
+pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
+    let Waiting {
+        view,
+        target,
+        asked_again,
+        untried,
+        put_off,
+        held: mut level,
+        mut opened,
+        costs,
+    } = waiting;
+    let topics = Topics {
+        view,
+        target,
+        known: target.is_some_and(|target| !target.topics.is_empty()),
+    };
+    let blocks = view
+        .zip(target)
+        .and_then(|(view, target)| view.ahead.get(&target.slug))
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let paper_of = |block: Option<&(i64, String)>| {
+        let (n, _) = block?;
+        blocks
+            .iter()
+            .find(|found| found.n == *n && found.paper)
+            .map(|found| found.n)
+    };
+
+    let mut fresh: Vec<Entry> = Vec::new();
+    let mut papers: Vec<Entry> = Vec::new();
+    for one in untried {
+        let set = one.to_set().to_owned();
+        if let Some(n) = paper_of(one.block.as_ref()) {
+            match papers
+                .iter_mut()
+                .find(|paper| paper.block.as_ref().is_some_and(|(at, _)| *at == n))
+            {
+                Some(paper) => {
+                    if !paper.paper.contains(&set) {
+                        paper.paper.push(set);
+                    }
+                    paper.tries.push(one.item.clone());
+                }
+                None => {
+                    let whole = blocks.iter().find(|block| block.n == n);
+                    papers.push(Entry {
+                        item: set.clone(),
+                        why: Why::New,
+                        form: None,
+                        form_in: None,
+                        carries: Vec::new(),
+                        tries: vec![one.item.clone()],
+                        block: one.block.clone(),
+                        paper: vec![set],
+                        first_pass: false,
+                        minutes: whole
+                            .and_then(|block| block.minutes)
+                            .map_or(costs.fresh, |minutes| minutes as f64),
+                        home: String::new(),
+                        homes: Vec::new(),
+                        need: 1.0,
+                    });
+                }
+            }
+            continue;
+        }
+        match fresh.iter_mut().find(|entry| entry.item == set) {
+            Some(entry) => entry.tries.push(one.item.clone()),
+            None => fresh.push(Entry {
+                home: String::new(),
+                homes: Vec::new(),
+                item: set,
+                why: Why::New,
+                form: None,
+                form_in: None,
+                carries: Vec::new(),
+                tries: vec![one.item.clone()],
+                block: one.block.clone(),
+                paper: Vec::new(),
+                first_pass: false,
+                minutes: costs.fresh,
+                need: 1.0,
+            }),
+        }
+    }
+
+    let missed: BTreeSet<&str> = asked_again
+        .iter()
+        .filter(|plan| plan.passes.is_empty() || plan.gap.is_some())
+        .map(|plan| plan.item.as_str())
+        .collect();
+    let mut again: Vec<Entry> = Vec::new();
+    for plan in &asked_again {
+        let form = untried
+            .iter()
+            .filter(|one| paper_of(one.block.as_ref()).is_none())
+            .find(|one| one.idea.as_deref() == Some(plan.item.as_str()));
+        let held = !missed.contains(plan.item.as_str());
+        if let Some(form) = form.filter(|_| held)
+            && let Some(task) = fresh
+                .iter_mut()
+                .find(|entry| entry.tries.contains(&form.item))
+        {
+            task.carries.push(plan.item.clone());
+            continue;
+        }
+        if form.is_none()
+            && let Some(task) = fresh.iter_mut().find(|entry| {
+                view.and_then(|view| view.uses.get(&entry.item))
+                    .is_some_and(|used| used.contains(&plan.item))
+            })
+        {
+            task.carries.push(plan.item.clone());
+            continue;
+        }
+        if let Some(form) = form {
+            for entry in &mut fresh {
+                entry.tries.retain(|item| *item != form.item);
+            }
+        }
+        again.push(Entry {
+            item: plan.item.clone(),
+            why: if held { Why::Held } else { Why::Again },
+            form: form.map(|form| form.item.clone()),
+            form_in: form.and_then(|form| form.by.clone()),
+            carries: Vec::new(),
+            tries: Vec::new(),
+            block: form.and_then(|form| form.block.clone()),
+            paper: Vec::new(),
+            first_pass: false,
+            minutes: costs.check,
+            home: topics.home(&plan.item),
+            homes: vec![topics.home(&plan.item)],
+            need: if held {
+                (1.0 - plan.forecast.then.unwrap_or(0.0)).clamp(0.0, 1.0)
+            } else {
+                1.0 / plan.missed_days.max(1) as f64
+            },
+        });
+    }
+    fresh.retain(|entry| !entry.tries.is_empty() || !entry.carries.is_empty());
+    for entry in &mut fresh {
+        let itself = entry.tries.contains(&entry.item);
+        entry.homes = entry
+            .tries
+            .iter()
+            .filter(|item| **item != entry.item)
+            .chain(
+                entry
+                    .carries
+                    .iter()
+                    .filter(|item| missed.contains(item.as_str())),
+            )
+            .map(|item| topics.home(item))
+            .collect();
+        if itself || entry.homes.is_empty() {
+            let mut under: BTreeSet<String> = view
+                .and_then(|view| view.uses.get(&entry.item))
+                .into_iter()
+                .flatten()
+                .map(|used| topics.home(used))
+                .collect();
+            under.insert(topics.home(&entry.item));
+            for home in under {
+                if !entry.homes.contains(&home) {
+                    entry.homes.push(home);
+                }
+            }
+        }
+        if entry.homes.iter().any(|home| !home.is_empty()) {
+            entry.homes.retain(|home| !home.is_empty());
+        }
+        entry.home = entry
+            .homes
+            .iter()
+            .rev()
+            .max_by(|a, b| topics.marks(a).total_cmp(&topics.marks(b)))
+            .cloned()
+            .unwrap_or_default();
+    }
+    let (mut set_aside, fresh): (Vec<Entry>, Vec<Entry>) = fresh.into_iter().partition(|entry| {
+        put_off.contains(&entry.item) || entry.tries.iter().any(|item| put_off.contains(item))
+    });
+
+    let brings_back = |entry: &Entry| {
+        entry
+            .carries
+            .iter()
+            .any(|item| missed.contains(item.as_str()))
+    };
+    let mut lines: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    let (carrying, plain): (Vec<Entry>, Vec<Entry>) =
+        fresh.into_iter().partition(|entry| brings_back(entry));
+    let (held, missed_alone): (Vec<Entry>, Vec<Entry>) =
+        again.into_iter().partition(|entry| entry.why == Why::Held);
+    let (missed_alone, missed_often): (Vec<Entry>, Vec<Entry>) = missed_alone
+        .into_iter()
+        .partition(|entry| entry.need >= 1.0);
+    let mut often: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in missed_often {
+        often.entry(entry.home.clone()).or_default().push(entry);
+    }
+    let mut back: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in missed_alone.into_iter().chain(carrying) {
+        back.entry(entry.home.clone()).or_default().push(entry);
+    }
+    let mut first: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    for entry in plain {
+        first.entry(entry.home.clone()).or_default().push(entry);
+    }
+    for topic in back
+        .keys()
+        .chain(first.keys())
+        .chain(often.keys())
+        .cloned()
+        .collect::<BTreeSet<_>>()
+    {
+        let mut back = back.remove(&topic).unwrap_or_default().into_iter();
+        let mut first = first.remove(&topic).unwrap_or_default().into_iter();
+        let mut line = Vec::new();
+        loop {
+            let (one, other) = (back.next(), first.next());
+            if one.is_none() && other.is_none() {
+                break;
+            }
+            line.extend(one);
+            line.extend(other);
+        }
+        let mut often = often.remove(&topic).unwrap_or_default();
+        often.sort_by(|a, b| b.need.total_cmp(&a.need));
+        line.append(&mut often);
+        line.reverse();
+        lines.insert(topic, line);
+    }
+    let mut held: Vec<Entry> = held;
+    held.reverse();
+
+    let rank: BTreeMap<&str, usize> = asked_again
+        .iter()
+        .enumerate()
+        .map(|(at, plan)| (plan.item.as_str(), at))
+        .collect();
+    let place: BTreeMap<&str, usize> = untried
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(at, one)| (one.to_set(), at))
+        .collect();
+    let tie = |entry: &Entry| {
+        (
+            entry.why == Why::New && !brings_back(entry),
+            rank.get(entry.item.as_str())
+                .or_else(|| rank.get(entry.carries.first()?.as_str()))
+                .or_else(|| place.get(entry.item.as_str()))
+                .copied()
+                .unwrap_or(usize::MAX),
+        )
+    };
+    let under = topics.rests_on();
+    let mut out: Vec<Entry> = Vec::new();
+    let mut first_round = 0;
+    loop {
+        let gone = |topic: &str| level.get(topic).copied().unwrap_or(0) as f64;
+        let worth = |entry: &Entry| {
+            let marks = if entry.why == Why::Held {
+                topics.marks(&entry.home) / gone(&entry.home).max(1.0)
+            } else {
+                let mut before: BTreeMap<&str, f64> = BTreeMap::new();
+                entry
+                    .homes
+                    .iter()
+                    .map(|home| {
+                        let earlier = before.entry(home).or_insert(0.0);
+                        let marks = topics.marks(home) / (1.0 + gone(home) + *earlier);
+                        *earlier += 1.0;
+                        marks
+                    })
+                    .sum()
+            };
+            marks * entry.need / entry.minutes.max(0.5)
+        };
+        let opens = |topic: &str| !topic.is_empty() && !opened.contains(topic);
+        let mut best: Option<(bool, f64, (bool, usize), String)> = None;
+        for (topic, line) in &lines {
+            let Some(entry) = line.last() else { continue };
+            let found = (opens(topic), worth(entry), tie(entry), topic.clone());
+            let better = best.as_ref().is_none_or(|best| {
+                found
+                    .0
+                    .cmp(&best.0)
+                    .then(found.1.total_cmp(&best.1))
+                    .then(best.2.cmp(&found.2))
+                    .is_gt()
+            });
+            if better {
+                best = Some(found);
+            }
+        }
+        let kept = held
+            .iter()
+            .enumerate()
+            .max_by(|a, b| worth(a.1).total_cmp(&worth(b.1)))
+            .map(|(at, entry)| (at, worth(entry)));
+        let mut entry = match (best, kept) {
+            (None, None) => break,
+            (Some((opening, value, _, topic)), kept)
+                if opening || kept.is_none_or(|(_, held)| value >= held) =>
+            {
+                let topic = if opening {
+                    lowest(&topic, &under, &lines, &opened)
+                } else {
+                    topic
+                };
+                let Some(entry) = lines.get_mut(&topic).and_then(Vec::pop) else {
+                    break;
+                };
+                entry
+            }
+            (_, Some((at, _))) => held.remove(at),
+            (Some(_), None) => break,
+        };
+        entry.first_pass = entry.why != Why::Held && opens(&entry.home);
+        if entry.first_pass {
+            first_round += 1;
+        }
+        if entry.why != Why::Held {
+            for home in &entry.homes {
+                *level.entry(home.clone()).or_insert(0) += 1;
+                opened.insert(home.clone());
+            }
+        }
+        out.push(entry);
+    }
+    out = beside_what_they_are_confused_with(out, view);
+    let between = first_round.max(4);
+    for (nth, paper) in papers.into_iter().enumerate() {
+        let after = out
+            .iter()
+            .rposition(|entry| entry.first_pass)
+            .map_or(0, |at| at + 1);
+        out.insert((after + nth * between).min(out.len()), paper);
+    }
+    out.append(&mut set_aside);
+    out
+}
+
+fn lowest(
+    topic: &str,
+    under: &BTreeMap<String, BTreeSet<String>>,
+    lines: &BTreeMap<String, Vec<Entry>>,
+    opened: &BTreeSet<String>,
+) -> String {
+    let mut at = topic.to_owned();
+    let mut seen = BTreeSet::from([at.clone()]);
+    while let Some(next) = under.get(&at).into_iter().flatten().find(|next| {
+        !seen.contains(*next)
+            && !opened.contains(*next)
+            && lines.get(*next).is_some_and(|line| !line.is_empty())
+    }) {
+        seen.insert(next.clone());
+        at = next.clone();
+    }
+    at
+}
+
+fn beside_what_they_are_confused_with(list: Vec<Entry>, view: Option<&RecordView>) -> Vec<Entry> {
+    let Some(view) = view.filter(|view| !view.confusable.is_empty()) else {
+        return list;
+    };
+    let mut left: Vec<Option<Entry>> = list.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(left.len());
+    for at in 0..left.len() {
+        let Some(entry) = left[at].take() else {
+            continue;
+        };
+        let partner = view
+            .confusable
+            .get(&entry.item)
+            .filter(|_| entry.is_check())
+            .and_then(|others| {
+                left.iter().position(|one| {
+                    one.as_ref()
+                        .is_some_and(|one| one.is_check() && others.contains(&one.item))
+                })
+            });
+        out.push(entry);
+        if let Some(partner) = partner {
+            out.extend(left[partner].take());
+        }
+    }
+    out
+}

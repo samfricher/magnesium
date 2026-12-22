@@ -1033,10 +1033,12 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         })
         .cloned()
         .collect::<Vec<_>>();
-    let exercises = scoped
+    let cut: BTreeSet<&String> = scoped.cut.iter().collect();
+    let exercises = map
         .items
         .iter()
-        .filter(|id| map.items[map.index[*id]].kind == "exercise")
+        .filter(|item| item.kind == "exercise" && !cut.contains(&item.id))
+        .map(|item| &item.id)
         .collect::<Vec<_>>();
     let inside_of = tops
         .iter()
@@ -1121,8 +1123,33 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             }
         })
         .collect::<Vec<_>>();
+    let has_ideas = |inside: &BTreeSet<String>| {
+        inside
+            .iter()
+            .any(|id| matches!(map.kind(id), "idea" | "foundation" | "form"))
+    };
+    let taught = inside_of.iter().any(has_ideas);
+    let asks = rows
+        .iter()
+        .enumerate()
+        .map(|(at, row)| {
+            !taught
+                || row.listed > 0
+                || paper[at] > 0.0
+                || has_ideas(&inside_of[at])
+                || inside_of[at]
+                    .iter()
+                    .any(|id| matches!(map.kind(id), "bridge" | "exercise" | "question"))
+        })
+        .collect::<Vec<_>>();
+    let asking = asks.iter().filter(|asks| **asks).count().max(1);
     let sections = rows.len() as f64;
-    let material_total: f64 = rows.iter().map(|r| f64::from(r.material)).sum();
+    let material_total: f64 = rows
+        .iter()
+        .zip(&asks)
+        .filter(|(_, asks)| **asks)
+        .map(|(r, _)| f64::from(r.material))
+        .sum();
     let listed_total: f64 = rows.iter().map(|r| r.listed as f64).sum();
     let paper_total: f64 = paper.iter().sum();
     for (at, row) in rows.iter_mut().enumerate() {
@@ -1134,14 +1161,23 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             emphasis.push(paper[at] / paper_total);
         }
         if emphasis.is_empty() && material_total > 0.0 {
-            emphasis.push(f64::from(row.material) / material_total);
+            emphasis.push(if asks[at] {
+                f64::from(row.material) / material_total
+            } else {
+                0.0
+            });
         }
         let emphasis = if emphasis.is_empty() {
             1.0 / sections
         } else {
             emphasis.iter().sum::<f64>() / emphasis.len() as f64
         };
-        let share = SHARE_FLOOR / sections + (1.0 - SHARE_FLOOR) * emphasis;
+        let floor = if asks[at] {
+            SHARE_FLOOR / asking as f64
+        } else {
+            0.0
+        };
+        let share = floor + (1.0 - SHARE_FLOOR) * emphasis;
         row.share = (share * 1000.0).round() / 10.0;
     }
     rows
@@ -1174,11 +1210,17 @@ pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
         if topics.contains_key(&id) {
             continue;
         }
+        let joined = if map.kind(&id) == "bridge" {
+            map.joined(&id)
+        } else {
+            Default::default()
+        };
         let most = map
             .uses
             .get(&id)
             .into_iter()
             .flatten()
+            .chain(joined.iter())
             .filter_map(|used| topics.get(used).cloned())
             .max_by(|a, b| a.share.total_cmp(&b.share));
         if let Some(most) = most {
@@ -1186,13 +1228,6 @@ pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
         }
     }
     topics
-}
-
-pub(crate) fn shares(map: &Map, slug: &str) -> BTreeMap<String, f64> {
-    topics(map, slug)
-        .into_iter()
-        .map(|(id, topic)| (id, topic.share))
-        .collect()
 }
 
 pub(crate) fn share_basis(weights: &[Weight]) -> &'static str {

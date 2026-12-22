@@ -65,7 +65,7 @@ pub struct Home {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unchecked: Option<runtime::Unchecked>,
     pub opening: Option<Opening>,
-    pub first_due: Option<runtime::FirstDue>,
+    pub next_up: Option<runtime::NextUp>,
     pub pace_minutes: Option<f64>,
     pub can_count_today: Option<u32>,
     pub papers: Vec<Paper>,
@@ -369,7 +369,7 @@ fn blank_home(folder: &Path, store: &Store) -> Home {
         checks_alone: None,
         unchecked: None,
         opening: None,
-        first_due: None,
+        next_up: None,
         pace_minutes: None,
         can_count_today: None,
         papers: Vec::new(),
@@ -425,7 +425,7 @@ fn fill_home(home: &mut Home, folder: &Path, store: &Store) {
         home.can_count_today = Some(checks.due);
         home.checks_alone = Some(checks.sitting);
         home.unchecked = checks.unchecked;
-        home.first_due = checks.first;
+        home.next_up = checks.next;
         home.pace_minutes = checks.pace_minutes;
         home.opening = (checks.begins && checks.sitting > 0).then_some(Opening {
             checks: checks.sitting,
