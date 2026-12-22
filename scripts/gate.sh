@@ -8,8 +8,8 @@ case "${1:-}" in
   -*) echo "$USAGE" >&2; exit 64 ;;
 esac
 [ $# -le 1 ] || { echo "$USAGE" >&2; exit 64; }
-BASE=${1:-origin/rebuild}
 HERE=$(cd "$(dirname "$0")" && pwd)
+BASE=${1:-origin/$(cat "$HERE/working-branch")}
 ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "gate: run me inside a checkout of this repository" >&2; exit 1; }
 cd "$ROOT"
 

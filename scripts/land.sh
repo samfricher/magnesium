@@ -9,7 +9,7 @@ cd "$ROOT"
 COMMON=$(cd "$(git rev-parse --git-common-dir)" && pwd)
 STATE_DIR="$COMMON/magnesium-land"
 STATE="$STATE_DIR/state"
-TARGET=rebuild
+TARGET=$(cat "$HERE/working-branch")
 
 die() { echo "land: $*" >&2; exit 1; }
 say() { echo "land: $*"; }

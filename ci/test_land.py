@@ -104,6 +104,7 @@ class LandTests(unittest.TestCase):
         (self.seed / "scripts").mkdir()
         for name in ("land.sh", "gate.sh", "worktree-new.sh"):
             shutil.copy(SCRIPTS / name, self.seed / "scripts")
+        (self.seed / "scripts" / "working-branch").write_text("rebuild\n")
         (self.seed / ".gitignore").write_text("/.worktrees\n")
         (self.seed / "a.txt").write_text("a\n")
         (self.seed / "b.txt").write_text("b\n")

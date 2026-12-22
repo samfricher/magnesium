@@ -2,7 +2,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BRANCH=${1:?usage: scripts/worktree-new.sh <branch-name> [base-ref]}
-BASE=${2:-origin/rebuild}
+BASE=${2:-origin/$(cat "$ROOT/scripts/working-branch")}
 SLUG=$(printf '%s' "$BRANCH" | tr '/' '-' | tr -cd 'A-Za-z0-9._-')
 DEST="$ROOT/.worktrees/$SLUG"
 
@@ -47,5 +47,10 @@ if [ -f "$DEST/app/package-lock.json" ]; then
 fi
 seed_cow target
 seed_cow app/target
+WORKING=origin/$(cat "$ROOT/scripts/working-branch" 2>/dev/null || true)
+POINTER=$(git -C "$ROOT" symbolic-ref -q --short refs/remotes/origin/HEAD || true)
+if [ -n "$POINTER" ] && [ "$WORKING" != origin/ ] && [ "$POINTER" != "$WORKING" ]; then
+  echo "worktree-new: worktrees that Claude Code makes itself start from $POINTER, not $WORKING; to change that: git remote set-head origin ${WORKING#origin/}" >&2
+fi
 git -C "$DEST" ls-files -z | (cd "$DEST" && xargs -0 touch -ch)
 echo "$DEST"
