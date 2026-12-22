@@ -29,7 +29,7 @@ READ_HOLDS, READ_AGAIN = 15.0, 0.6
 KNEW_HOLDS = 40.0
 FROM_PAPERS, ASKED_BY_ONE = 0.75, 0.25
 MIXED, IN_A_ROW, MOST_REACH = 0.25, 0.05, 0.95
-WARMED_NEXT_DOOR = 0.2
+WARMED_NEXT_DOOR, DRAWS = 0.2, 4
 
 
 @dataclass(frozen=True)
@@ -297,7 +297,7 @@ class World(Record):
         words = json.dumps({"test_at": self.targets["m"]["at"], "leaves": frame})
         self.messages[f"e{self.now}"] = {"event_id": f"e{self.now}", "thread": "t", "speaker": "learner", "text": "hi", "at_ms": self.now}
         self.drawn, self.waiting = [], []
-        for nth in range(1, 0 if self.no_checks else 4):
+        for nth in range(1, 1 if self.no_checks else DRAWS + 1):
             found = lots.of_day(frame, self.drawn, (self.meta["lot_seed"], target, day, self.now), nth, words)
             if found is None:
                 break

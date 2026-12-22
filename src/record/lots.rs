@@ -45,8 +45,8 @@ BEGIN SELECT RAISE(ABORT, 'a test mark is written once; a later one stands'); EN
 INSERT OR IGNORE INTO meta(key, value) VALUES('lot_seed', lower(hex(randomblob(16))));
 "#;
 
-const A_SHORT_DAY: i64 = 60;
-const A_LONG_DAY: i64 = 180;
+const MINUTES_FOR_EACH: i64 = 30;
+const MOST_A_DAY: i64 = 6;
 const MARK_ASKED_WITHIN_DAYS: i64 = 45;
 const WARM_MS: i64 = 6 * 60 * 60 * 1000;
 const MOST_NAMED: i64 = 3;
@@ -432,11 +432,8 @@ pub(crate) fn begin_day(
         .map_err(fail)?;
     let since = super::facts::sitting_start(conn, now_ms);
     let schedule = schedule::compute_in(conn, Some(view), Some(target), since, now_ms);
-    let count = match schedule.sitting(Some(target), false).minutes {
-        minutes if minutes < A_SHORT_DAY => 1,
-        minutes if minutes < A_LONG_DAY => 2,
-        _ => 3,
-    };
+    let minutes = schedule.sitting(Some(target), false).minutes;
+    let count = (minutes / MINUTES_FOR_EACH).clamp(1, MOST_A_DAY);
     let words = frame.words();
     let hat = Hat {
         seed: &seed,
