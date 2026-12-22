@@ -113,15 +113,14 @@ class TheBars(unittest.TestCase):
         record.test_marks.append({"target": "m", "got": 0, "out_of": 40, "at_ms": at(12), "turn_no": 1})
         self.assertEqual(bars.unmarked(record, at(20)), [])
 
-    def test_days_whose_draws_led_to_no_answer_fail_once_they_are_more_than_half(self):
+    def test_draws_that_led_to_no_answer_are_counted_and_named_and_fail_nobody(self):
         record = Made()
         lot = record.draw(at(1), [leaf("a", 1.0)])
         dodged = lots.Drawn(lot, "skipped", why="never set")
         used = lots.Drawn(lot, "answered", low=0.0, high=0.0)
         bar = bars.empty_draws(record, [dodged, used], ["2026-03-09"])
-        self.assertEqual((bar.state, bar.weight, bar.chances), ("FAILS", 1.5, 2))
+        self.assertEqual((bar.state, bar.weight, bar.chances), ("a count", 1.5, 2))
         self.assertIn("never set", bar.faults[0])
-        self.assertEqual(bars.empty_draws(record, [dodged, used]).state, "clear")
 
     def test_a_miss_struck_from_the_record_still_has_to_come_back(self):
         record = Made(test_on=9)

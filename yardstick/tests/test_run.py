@@ -80,7 +80,8 @@ class AVerdict(unittest.TestCase):
         self.assertEqual(found["asked_least"], 0.0)
         self.assertEqual({d["why"] for d in found["draws"]}, {"the step had been given that day"})
         empty = next(b for b in found["bars"] if b["name"] == "empty draws")
-        self.assertEqual((empty["state"], bool(empty["faults"])), ("FAILS", True))
+        self.assertEqual((empty["state"], bool(empty["faults"])), ("a count", True))
+        self.assertIn("this score says little about what they can do", run.shown(found))
 
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(27)
@@ -224,6 +225,13 @@ class TwoScores(unittest.TestCase):
         said = compare.compared(before, after)
         self.assertIn("the second score knows nothing about this much: 40% cut from the plan. It counts for neither side.", said)
         self.assertNotIn("first score knows", said)
+
+    def test_a_side_whose_draws_mostly_proved_nothing_is_named_whatever_the_verdict(self):
+        for share, told in ((0.9, True), (0.3, False)):
+            after = {**kept(0.0, 1.0, course="two"), "bars": [{"name": "empty draws", "state": "a count", "share": share}]}
+            said = compare.compared(kept(0.1, 0.9), after)
+            self.assertEqual("90% proved nothing on the second side" in said, told, said)
+            self.assertNotIn("first side", said)
 
     def test_a_verdict_that_rests_on_what_was_never_met_says_what_would_undo_it(self):
         said = compare.compared(kept(0.6, 1.0), {**kept(0.1, 1.0, course="two"), "unopened": 0.8})

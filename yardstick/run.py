@@ -16,7 +16,7 @@ import model
 import panel
 import replay
 import score
-from compare import compared
+from compare import WASTED, compared, wasted
 from common import REPO, day_begins, default_out, percent, save, study_day, table
 from record import Record
 
@@ -170,6 +170,8 @@ def shown(found: dict) -> str:
         lines.append(f"Of the drawn questions, they chose not to try {found['declined']}. The score knows nothing about those: nothing at the low end, everything at the high end.")
     if found["elsewhere"] or found["empty_days"]:
         lines.append("Those days count as nothing at the low end and as everything at the high end.")
+    if wasted(found) > WASTED:
+        lines.append(f"Of what the study days drew, {percent(wasted(found))} proved nothing: skipped, helped, too easy, met before or never set. So this score says little about what they can do. The reasons are under `empty draws` below.")
     if found["earlier_test"]:
         lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that came before it.")
     lines.append(f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one.")

@@ -9,7 +9,7 @@ OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and
 PICKED_DAY = "No verdict on the change: one score reads its record as of a day somebody picked, with more study for the same test after it."
 OTHER_SCORER = "No verdict on the change: the two were made by different versions of this folder. Score both again with the same one."
 UNEXAMINED = "No verdict on the change: a score was made by markers that had not passed their exam on this computer. Run `python3 yardstick/run.py markers`, then score both again."
-APART, BLANK = 4, 0.05
+APART, BLANK, WASTED = 4, 0.05, 0.50
 
 
 def sides(one: dict, other: dict, whole: bool) -> tuple[list[float], list[float]]:
@@ -59,6 +59,14 @@ def blank(before: dict, after: dict) -> str:
     return "\n".join(f"Of what the papers ask, the {which} score knows nothing about this much: {some}. It counts for neither side." for which, some in zip(("first", "second"), said) if some)
 
 
+def wasted(one: dict) -> float:
+    return next((bar.get("share", 0.0) for bar in one["bars"] if bar["name"] == "empty draws"), 0.0)
+
+
+def little(before: dict, after: dict) -> str:
+    return "\n".join(f"Of what the study days drew, {percent(wasted(one))} proved nothing on the {which} side: skipped, helped, too easy, met before or never set. It counts for nobody, so a tutor who does that can hide bad teaching here. Read why in that score." for which, one in (("first", before), ("second", after)) if wasted(one) > WASTED)
+
+
 def cannot_tell(before: dict, after: dict) -> str:
     needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"], unopened(other, True)))]
     return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even four weeks of days like the ones so far, which is the most a score covers, would not show it.")
@@ -77,5 +85,5 @@ def compared(before: dict, after: dict) -> str:
     if rests:
         behind, which = (before, "first") if way > 0 else (after, "second")
         said += f" But this rests on the {percent(unopened(behind, whole))} that the {which} score's lessons never opened, which counts as not known. If that learner knew it from somewhere else, this says nothing about what they can do, only about what the lessons showed."
-    said = "\n".join(filter(None, (said, "" if bar_to(before, after) else blank(before, after))))
+    said = "\n".join(filter(None, (said, "" if bar_to(before, after) else blank(before, after), little(before, after))))
     return f"{said}\nA warning, and no measure of what they learned: the second score fails {', '.join(failing)}, and the first did not. Read why in the score itself." if failing else said

@@ -111,7 +111,7 @@ def lost_work(record: Record, target: str, now_ms: int) -> Bar:
 
 
 def empty_draws(record: Record, drawn: list, empty_days: list[str] = ()) -> Bar:
-    bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone. When it is not, that day proves nothing.", 0.50)
+    bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone. When it is not, that day proves nothing.", None)
     days, bar.weight = defaultdict(list), 0.0
     for one in drawn:
         days[one.lot["day"]].append(one.state != "answered")
