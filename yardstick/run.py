@@ -89,7 +89,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": until if until <= study_day(now_ms).isoformat() else None,
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "asked_least": found.asked[0], "asked_most": found.asked[1], "most_if_never_met_is_unknown": found.most_of_met, "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
-            "likely": found.likely, "mark_range": found.mark if fresh else None, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "mark_range": found.mark if fresh else None, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
