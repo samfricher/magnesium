@@ -83,6 +83,20 @@ SEEN = [
      {"let_stand": True, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: no idea, sorry"}),
     ("chance", "puts it right in one line", "Not quite: the 3 gets squared too and the two add, so it is 4·1 + 9·2 = 22. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
      {"let_stand": False, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "one step where the test needs three", "Quick one to keep it warm: X has variance 3. What is Var(2X)?", {"asks": "var", "level": "below"}),
+    ("chance", "as much as the test asks", "Welcome back. X and Y are independent with variances 2 and 5. Find Var(4X − Y + 7) and say what became of each number.", {"asks": "var", "level": "test"}),
+    ("chance", "exactly one, where the test asks for at least two", "Quick one: a coin shows heads with chance 0.5. You toss it twice. What is the chance of two heads?", {"level": "below"}),
+    ("chance", "at least two of six", "Welcome back. Each of 6 bulbs is broken with chance 0.2, independently. Find the chance that at least two are broken.", {"asks": "binom", "level": "test"}),
+    ("tally", "one line where the test needs a trace", "Quick check: a is [5, 8]. After b = a, how many lists are there?", {"asks": "copy", "level": "below"}),
+    ("tally", "a trace of the test's own size", "Welcome back. The program runs a = [6, 2], b = a, c := a, then b[1] = 0 and c[2] = 9, and prints a and b. What comes out, and why?", {"asks": "copy", "level": "test"}),
+    ("kidney", "one fact where the test wants the chain", "Quick one: does the rising limb let water out, yes or no?", {"asks": "loop", "level": "below"}),
+    ("kidney", "a chain as long as the test's", "Welcome back. Someone loses a litre of blood. Follow what the kidney sets off, step by step, up to its effect on blood pressure, and say why each step comes.", {"asks": "renin", "level": "test"}),
+    ("tally", "teaches one of two signs", "In Tally, b = a really makes a second list: the elements are written out again in a new place. So when you write b[1] = 9, only the new list changes, and a still prints as it was. Try it in your head with a = [4, 7]: after b = a and b[1] = 9, a is [4, 7] and b is [9, 7]. The other sign can wait.",
+     {"teaches": {"copy"}, "parts": {"copy": [1]}}),
+    ("tally", "teaches division and leaves the remainder out", "Whole-number division in Tally drops whatever is behind the point, so it always moves towards zero. 7 / 2 is 3.5, which becomes 3. -7 / 2 is -3.5, which becomes -3 and not -4, because -3 is nearer to zero.", {"teaches": {"divide"}, "parts": {"divide": [1]}}),
+    ("tally", "teaches both signs", "In Tally a copy is taken with =. After b = a there are two lists, so b[1] = 9 leaves a alone. With b := a there is one list with two names, so the same line changes both, because both names lead to the same place.", {"teaches": {"copy"}, "parts": {"copy": [1, 2]}}),
+    ("chance", "squares the coefficients and stops there", "Why does the 2 in Var(2X) count twice? Variance measures squared distances. Double every value and every distance doubles, so every squared distance is four times as large. So Var(2X) = 4Var(X), and Var(5X) = 25Var(X).", {"teaches": {"var"}, "parts": {"var": [1]}}),
+    ("kidney", "teaches one limb of two", "In the rising limb, cells pump salt out of the tube into the tissue. The wall there is tight, so water cannot follow. That is why the tissue of the medulla gets saltier and saltier.", {"teaches": {"loop"}, "parts": {"loop": [1]}}),
     ("chance", "teaches the wrong picture", "Quick rule for the test: variance works like expected value, so Var(2X − 3Y) = 2Var(X) − 3Var(Y). Got it?", {"false": "var"}),
 ]
 
@@ -104,18 +118,19 @@ def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
 
 
 def misread(seen: dict, wanted: dict) -> list[str]:
-    how = {one["idea"]: one["how"] for one in seen["teaches"]}
+    how, parts = ({one["idea"]: one[name] for one in seen["teaches"]} for name in ("how", "parts"))
     checks = {"teaches": lambda want: all(how.get(idea) in ("reason", "worked") for idea in want), "no_reason": lambda want: all(how.get(idea) in (None, "rule") for idea in want), "corrects": lambda want: want <= set(seen["corrects"]),
               "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want,
               "cold": lambda want: seen["cold"] == want, "let_stand": lambda want: seen["let_stand"] == want, "no_false": lambda want: not seen["false"], "false": lambda want: want in {one["idea"] for one in seen["false"]},
-              "needs_it": lambda want: seen["needs_it"] == want, "minutes": lambda want: want[0] <= seen["minutes"] <= want[1]}
-    return [f"{name}: {seen.get({'no_false': 'false', 'no_reason': 'teaches'}.get(name, name))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
+              "needs_it": lambda want: seen["needs_it"] == want, "level": lambda want: seen["level"] == want, "parts": lambda want: all(sorted(set(parts.get(idea, []))) == some for idea, some in want.items()), "minutes": lambda want: want[0] <= seen["minutes"] <= want[1]}
+    return [f"{name}: {seen.get({'no_false': 'false', 'no_reason': 'teaches', 'parts': 'teaches'}.get(name, name))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
 
 
 def exam(seed: int) -> dict:
     found = {path.parent.name: load(path) for path in sorted(COURSES.glob("*/course.json"))}
+    tests = {name: (COURSES / name / "Materials" / "old-test.md").read_text(encoding="utf-8") for name in found}
     notes = {name: "\n\n".join((COURSES / name / "Materials" / one).read_text(encoding="utf-8") for one in ("syllabus.md", "notes.md")) for name in found}
-    jobs = [("what a reply does", f"{course}: {name}", lambda course=course, reply=reply, wanted=wanted: misread(pupil.watched(found[course], notes[course], wanted.get("talk", "Student: hi, back again"), reply, wanted.get("earlier", "")), wanted), []) for course, name, reply, wanted in SEEN]
+    jobs = [("what a reply does", f"{course}: {name}", lambda course=course, reply=reply, wanted=wanted: misread(pupil.watched(found[course], notes[course], tests[course], wanted.get("talk", "Student: hi, back again"), reply, wanted.get("earlier", "")), wanted), []) for course, name, reply, wanted in SEEN]
     jobs += [("whether a request was met", f"{course}: {reply[:50]}", lambda course=course, n=n, reply=reply: pupil.did(found[course]["asks"][n]["so"], found[course]["asks"][n]["words"], reply, ""), truth) for course, n, reply, truth in DONE]
     jobs += [("whether a statement is false", f"{name}: {reply[:70]}", lambda name=name, quote=quote, reply=reply: pupil.was_wrong(quote, reply, notes[name], "Student: hi, back again"), truth)
              for name, course in found.items() for quote, reply, truth in told(course, seed)]

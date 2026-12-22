@@ -113,8 +113,11 @@ class Student:
         leaf.tests_today += 1
         leaf.case += (1 - leaf.case) * 0.6
         if new_case:
-            leaf.reach += max(0.0, MOST_REACH - leaf.reach) * worth * (IN_A_ROW if self.latest == leaf.name else MIXED)
+            self.broadens(leaf, worth)
         self.latest = leaf.name
+
+    def broadens(self, leaf: Leaf, worth: float):
+        leaf.reach += max(0.0, MOST_REACH - leaf.reach) * worth * (IN_A_ROW if self.latest == leaf.name else MIXED)
 
     def sleeps(self, leaf: Leaf):
         leaf.nights += 1

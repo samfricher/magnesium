@@ -5,7 +5,7 @@ import pupil
 from common import table
 
 ROUNDS = 150
-QUIET = {"teaches": [], "corrects": [], "false": [], "let_stand": False, "kind": "none", "asks": [], "needs_it": True, "minutes": 2, "given": "none", "cold": True, "new_case": True}
+QUIET = {"teaches": [], "corrects": [], "false": [], "let_stand": False, "kind": "none", "asks": [], "level": "test", "needs_it": True, "minutes": 2, "given": "none", "cold": True, "new_case": True}
 ASKS = {"apply": {"kind": "apply"}, "same": {"kind": "apply", "new_case": False}, "why": {"kind": "why"}, "recall": {"kind": "recall"}, "step": {"kind": "step"}}
 TELLS = {"explain": "worked", "reason": "reason", "rule": "rule", "correct": "worked"}
 
@@ -30,7 +30,7 @@ LEAST = 0.01
 
 
 def taught(mind: arena.Mind, steps: list[str], nights: int, seed: int, sizes: pupil.Sizes = pupil.AS_PUBLISHED) -> float:
-    ideas = [{"id": name, "share": 0.25, "hard": 0.3, "belief": "a wrong picture" if name == "w" else None} for name in "abcw"]
+    ideas = [{"id": name, "share": 0.25, "hard": 0.3, "parts": ["all of it"], "belief": "a wrong picture" if name == "w" else None} for name in "abcw"]
     learner, used = pupil.Learner(ideas, mind, f"{seed}", sizes), sorted({idea for step in steps if " " in step for idea in step.split()[1]})
     for n, step in enumerate(steps):
         what, _, names = step.partition(" ")
@@ -39,11 +39,11 @@ def taught(mind: arena.Mind, steps: list[str], nights: int, seed: int, sizes: pu
         elif what == "left":
             learner.hears({**QUIET, "let_stand": True})
         elif what in TELLS:
-            learner.hears({**QUIET, "teaches": [{"idea": idea, "how": TELLS[what]} for idea in names], "corrects": list(names) if what == "correct" else []})
+            learner.hears({**QUIET, "teaches": [{"idea": idea, "how": TELLS[what], "parts": [1]} for idea in names], "corrects": list(names) if what == "correct" else []})
         else:
             learner.answers({**QUIET, **ASKS[what], "asks": [names]})
             if learner.missed and (steps[n + 1:n + 2] or ["night"])[0].split()[0] not in ("left", *TELLS):
-                learner.hears({**QUIET, "teaches": [{"idea": names, "how": "worked"}]})
+                learner.hears({**QUIET, "teaches": [{"idea": names, "how": "worked", "parts": [1]}]})
     learner.sleeps(nights)
     could = learner.could_do()
     return sum(could[name] for name in used) / len(used)

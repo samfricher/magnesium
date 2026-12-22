@@ -22,11 +22,13 @@ from pupil import COURSES, Cell, mean
 TUTORS = (model.OPUS, model.SONNET)
 MINDS = arena.MINDS[:2]
 FEWEST = 10
-FALSE_ALARMS, AGAINST_EARLIER = 0.05, 0.01
+FALSE_ALARMS, AGAINST_EARLIER, LEANS = 0.05, 0.01, 0.05
 SMALLEST, WIDEST = 0.02, 0.15
 FLIPS = 20
 RULERS = ("pupil.py", "arena.py", "model.py", "play.py", "course_world.py", "common.py", "marker.py", "lots.py", "record.py", "bars.py")
 FALLS, REPEATS, NEXT_SEED = 0.5, 2, 1000
+MOST_STOPPED = 0.1
+INSTALLED = Path("/Applications/Magnesium.app/Contents/MacOS/magnesium")
 STEADY = ("kept", "lasts", "true marks", "nothing false")
 LEARNED = ("kept", "lasts")
 CANNOT = ("It cannot judge how clear, how gripping or how well paced the teaching is, guided discovery, pictures, or anything past five short lessons. "
@@ -46,8 +48,8 @@ def courses() -> list[str]:
     return sorted(path.parent.name for path in COURSES.glob("*/course.json"))
 
 
-def cells(seed: int, wanted: list[str] | None = None, tutors: list[str] | None = None) -> list[Cell]:
-    return [Cell(course, tutor, mind.name, seed) for mind, course, tutor in product(MINDS, sorted(set(wanted or courses())), sorted(set(tutors or TUTORS)))]
+def cells(seed: int) -> list[Cell]:
+    return [Cell(course, tutor, mind.name, seed) for mind, course, tutor in product(MINDS, courses(), sorted(TUTORS))]
 
 
 def log_path() -> Path:
@@ -82,11 +84,13 @@ def note(path: Path, row: dict):
 
 
 def taught(cell: Cell, copy: int, build: str, binary: Path, pages: Path, host: Path, out: Path, path: Path, rulers: str) -> dict:
-    past = [row for row in logged(path, rulers) if row["what"] == "lesson" and (row["build"], row["copy"], row["cell"]) == (build, copy, cell.name)]
-    failed = [one for row in past for one in row["failed"]]
+    known = [row for row in logged(path, rulers) if row["what"] in ("lesson", "begun") and (row["build"], row["copy"], row["cell"]) == (build, copy, cell.name)]
+    past = [row for row in known if row["what"] == "lesson"]
+    failed, stopped = [one for row in past for one in row["failed"]], len(known) - 2 * len(past)
     for row in past:
         if "broke" not in row:
-            return {**row, "failed": failed}
+            return {**row, "failed": failed, "stopped": stopped}
+    note(path, {"what": "begun", "rulers": rulers, "build": build, "binary": digest(binary), "copy": copy, "cell": cell.name, "seed": cell.seed})
     row = {"what": "lesson", "rulers": rulers, "build": build, "binary": digest(binary), "copy": copy, "cell": cell.name, **asdict(cell), "failed": []}
     for n in (1, 2):
         root = out / "trial" / f"{build}-{copy}" / f"{cell.name}-{n}"
@@ -101,7 +105,7 @@ def taught(cell: Cell, copy: int, build: str, binary: Path, pages: Path, host: P
     else:
         row["broke"] = row["failed"][-1]
     note(path, row)
-    return {**row, "failed": failed + row["failed"]}
+    return {**row, "failed": failed + row["failed"], "stopped": stopped}
 
 
 def average(rows: list[dict]) -> dict:
@@ -116,7 +120,8 @@ def fell(before: list[dict], after: list[dict]) -> set[str]:
     if any("broke" in one for one in before + after):
         return set()
     old, new = average(before), average(after)
-    return {name for name in STEADY if old[name] is not None and new[name] is not None and new[name] < FALLS * old[name]}
+    down = {name for name in STEADY if old[name] is not None and new[name] is not None and new[name] < FALLS * old[name]}
+    return {name for name in down if name not in LEARNED or all(mean(gaps) <= -SMALLEST for gaps in by_ways(list(zip(before, after)), name).values())}
 
 
 def earlier(log: list[dict], before: str, after: str) -> list[tuple[str, list[tuple[dict, dict]]]]:
@@ -139,17 +144,27 @@ def remembered(log: list[dict], builds: tuple[str, str], binaries: list[str], ru
             "tried_lost": len(tried & {row["binaries"][1] for row in ended if row["binaries"][0] == binaries[0]}), "unfinished": len(tried - done)}
 
 
-def held(before: Path, after: Path, only_courses: list[str] | None, only_tutors: list[str] | None, out: Path, pages: Path, host: Path, at_once: int = 4) -> dict:
+def weaker(log: list[dict], build: str) -> list[str]:
+    kinds = {}
+    for row in log:
+        if row["what"] == "lesson" and "broke" not in row and row["seed"] < NEXT_SEED:
+            kinds.setdefault(row["build"], {}).setdefault((row["course"], row["tutor"], row["mind"]), []).append(row)
+    whole = {name: mean([merged(rows)["measures"]["kept"] for rows in some.values()]) for name, some in kinds.items() if len(some) == len(cells(0))}
+    best = max(whole, key=whole.get, default=build)
+    return [f"{percent(whole[build])} kept, against {percent(whole[best])} with build {best}"] if build in whole and whole[best] - whole[build] >= SMALLEST else []
+
+
+def held(before: Path, after: Path, out: Path, pages: Path, host: Path, at_once: int = 4) -> dict:
     first, second, rulers, path = digest(before, host, pages), digest(after, host, pages), digest(*(HERE / name for name in RULERS), COURSES), log_path()
     log, same, binaries = logged(path, rulers), first == second, [digest(before), digest(after)]
     trials, ended = ([row for row in log if row["what"] == what and (row["before"], row["after"]) == (first, second)] for what in ("trial", "verdict"))
-    ran = {"what": "trial", "rulers": rulers, "before": first, "after": second, "binaries": binaries, "courses": sorted(set(only_courses or courses())), "tutors": sorted(set(only_tutors or TUTORS))}
-    begun = [row for row in trials if row["seed"] not in {one["seed"] for one in ended} and (row["courses"], row["tutors"]) == (ran["courses"], ran["tutors"])]
+    ran = {"what": "trial", "rulers": rulers, "before": first, "after": second, "binaries": binaries}
+    begun = [row for row in trials if row["seed"] not in {one["seed"] for one in ended}]
     if not begun:
         begun = [{**ran, "seed": max((row["seed"] for row in log if row["seed"] < NEXT_SEED), default=0) + 1}]
         note(path, begun[0])
         trials += begun
-    wanted = list(dict.fromkeys(cell for row in trials for cell in cells(row["seed"], row["courses"], row["tutors"])))
+    wanted = list(dict.fromkeys(cell for row in trials for cell in cells(row["seed"])))
 
     def both(some: list[Cell]) -> list[tuple[dict, dict]]:
         jobs = [(cell, copy, build, binary) for cell in some for copy, build, binary in ((0, first, before), (int(same), second, after))]
@@ -161,7 +176,8 @@ def held(before: Path, after: Path, only_courses: list[str] | None, only_tutors:
     fallen = [(cell, names) for cell, (a, b) in zip(wanted, done) if (names := fell([a], [b]))]
     repeats = both([replace(cell, seed=cell.seed + NEXT_SEED * n) for cell, _ in fallen for n in range(1, REPEATS + 1)]) if fallen else []
     found = judged(done, look=1 + sum(row["tested"] for row in ended), same=same, build=first, fallen=[(cell, names, repeats[n * REPEATS:(n + 1) * REPEATS]) for n, (cell, names) in enumerate(fallen)],
-                   already=[loss for row in ended for loss in row["losses"]], others=[] if same else earlier(logged(path, rulers), first, second), past=remembered(logged(path), (first, second), binaries, rulers))
+                   already=[loss for row in ended for loss in row["losses"]], others=[] if same else earlier(logged(path, rulers), first, second), past={**remembered(logged(path), (first, second), binaries, rulers), "weaker": [] if same else weaker(logged(path, rulers), first),
+                         "installed": not INSTALLED.is_file() or binaries[0] == digest(INSTALLED)})
     note(path, {**ran, "what": "verdict", "seed": begun[0]["seed"], "says": found["says"], "losses": found["losses"], "tested": found["lessons"] >= FEWEST})
     return found
 
@@ -188,7 +204,7 @@ def chance_of(values: list[float]) -> float:
 
 
 def lost(values: list[float], alpha: float) -> bool:
-    return len(values) >= FEWEST and mean(values) <= -SMALLEST and chance_of(values) <= alpha
+    return len(values) >= FEWEST and mean(values) <= -SMALLEST and chance_of(values) <= max(alpha, 2 ** -len(pairs(values)))
 
 
 def worst(values: list[float], alpha: float) -> float:
@@ -222,8 +238,8 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
         seen = [(a["measures"][name], b["measures"][name]) for a, b in whole]
         both = [(a, b) for a, b in seen if a is not None and b is not None]
         apart, gone, ways = [after - before for before, after in both], [float(b is not None) - float(a is not None) for a, b in seen], by_ways(whole, name)
-        found, unless, only = lost(apart, alpha), [way for way, gaps in ways.items() if gaps and mean(gaps) >= 0], [way for way, gaps in ways.items() if lost(gaps, alpha)]
-        rows.append({"measure": name, "n": len(both), "before": mean([a for a, _ in both]), "after": mean([b for _, b in both]), "lost": found and not unless, "unless": unless if found else [], "only": [] if found else only,
+        found, unless, only = lost(apart, alpha), [way for way, gaps in ways.items() if gaps and mean(gaps) > -SMALLEST], [way for way, gaps in ways.items() if lost(gaps, alpha)]
+        rows.append({"measure": name, "leans": lost(apart, LEANS), "n": len(both), "before": mean([a for a, _ in both]), "after": mean([b for _, b in both]), "lost": found and not unless, "unless": unless if found else [], "only": [] if found else only,
                      "gained": lost([-one for one in apart], alpha) and all(mean(gaps) > 0 for gaps in ways.values()), "gone": -round(sum(gone)), "vanished": lost(gone, alpha),
                      "unseen": max(worst(gaps, alpha) for gaps in (apart, *ways.values())) if len(apart) >= FEWEST else None, "worst": min(apart, default=None)})
     broke = [[f"{side}, {one['cell']}: {one['broke']}" for one in lessons if "broke" in one] for side, lessons in zip(("before", "after"), zip(*done))]
@@ -237,11 +253,17 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
     losses += [f"it collapses on {cell.course} with {cell.tutor}: {' and '.join(sorted(names))} fell by more than half, and did so again when the lesson was repeated" for cell, names in again if names]
     for other, them in others:
         losses += [f"against the earlier build {other}, {name} {percent(mean([a['measures'][name] for a, _ in them]))} → {percent(mean([b['measures'][name] for _, b in them]))} (or the tutor's model has changed since)"
-                   for name in LEARNED if lost([b["measures"][name] - a["measures"][name] for a, b in them], AGAINST_EARLIER / len(LEARNED) / len(others)) and all(mean(gaps) < 0 for gaps in by_ways(them, name).values())]
+                   for name in LEARNED if lost([b["measures"][name] - a["measures"][name] for a, b in them], AGAINST_EARLIER / len(LEARNED) / len(others)) and all(mean(gaps) <= -SMALLEST for gaps in by_ways(them, name).values())]
     missing = [cell.name for cell, _, repeats in fallen if any("broke" in one for pair in repeats for one in pair)]
-    found = {"rows": rows, "lessons": len(whole), "broke": broke, "failed": failed, "falls": falls, "pairs": len(every), "same": same, "losses": losses, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
+    found = {"rows": rows, "lessons": len(whole), "broke": broke, "failed": failed, "stopped": sum(one.get("stopped", 0) for lessons in done for one in lessons), "begun": 2 * len(done), "falls": falls, "pairs": len(every), "same": same, "losses": losses, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
              "seconds": [mean([one[side]["seconds"] for one in whole]) for side in (0, 1)], "once": [cell.name for cell, names in again if not names and cell.name not in missing]}
     return {**found, "says": " ".join([verdict(found, whole, [one for one in already if one not in losses], missing, build, len(others)), *history(past or {})])}
+
+
+def moved(row: dict) -> str:
+    if row["unseen"] is None:
+        return f"{row['measure'].capitalize()} was measured in only {row['n']} pairs."
+    return f"{row['measure'].capitalize()} went {percent(row['before'])} → {percent(row['after'])}, and could have lost up to {percent(row['unseen'])}."
 
 
 def history(past: dict) -> list[str]:
@@ -250,6 +272,10 @@ def history(past: dict) -> list[str]:
         lines.append(f"This same build showed a loss before, against another build or by other rulers or pages: {'; '.join(past['after'])}. Say why that no longer counts.")
     if past.get("before"):
         lines.append(f"The build it was compared with showed a loss itself: {'; '.join(past['before'])}. Being no worse than that one is not being good.")
+    if past.get("weaker"):
+        lines.append(f"The build it was compared with is not the best one measured: {past['weaker'][0]}.")
+    if not past.get("installed", True):
+        lines.append(f"The build it was compared with is not the installed one ({INSTALLED}). A loss against what they study with would not show here.")
     if past.get("tried"):
         lines.append(f"Other builds tried against this same one: {past['tried']}. {past['tried_lost']} showed a loss and {past['unfinished']} never came to a verdict. When many are tried, a bad one gets through sooner or later.")
     return lines
@@ -264,6 +290,8 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
     more = "Give the same command again: it adds new lessons to these."
     if broke[0] or broke[1] or missing:
         return f"No verdict: {len(broke[1])} of its lessons could not be finished, {len(broke[0])} of the others', and {len(missing)} that had to be repeated. Find out why, then give the same command again."
+    if found["stopped"] > MOST_STOPPED * found["begun"]:
+        return f"No verdict: {found['stopped']} lessons were stopped part way and taught again, against {found['begun']} finished. Whoever stops a lesson that goes badly gets a second try at it. {more}"
     finished = {(b["course"], b["tutor"], b["mind"]) for _, b in whole}
     left = [f"{cell.course} with {cell.tutor}" for cell in cells(0) if (cell.course, cell.tutor, cell.mind) not in finished]
     if left:
@@ -272,6 +300,9 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
         if row["unless"] or row["only"]:
             return (f"No verdict: whether it lost anything in \"{row['measure']}\" turns on something no experiment settles. " + (f"It did, but not if {' or if '.join(row['unless'])}. " if row["unless"] else f"It did only if {' or if '.join(row['only'])}. ")
                     + "Look at what the lessons did differently, or ask a real learner.")
+    down = [row for row in rows if row["measure"] in LEARNED and row["leans"]]
+    if down:
+        return f"No verdict: it leans to a loss. {' '.join(moved(row) for row in down)} That can still be chance. {more}"
     if leans(fell_after, fell_before):
         return f"No verdict: {fell_after} of its {found['pairs']} lessons fell by more than half, against {fell_before} of the others'. That can still be chance. {more}"
     if leans(failed_after, failed_before):
@@ -279,11 +310,11 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
     wide = [row for row in rows if row["measure"] in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST)]
     if wide:
         return f"No verdict: no loss showed, but the lessons vary so much that an average loss of up to {percent(max(row['unseen'] or 1.0 for row in wide))} in what the learner can do could have gone unseen. {more}"
-    lines = [f"No loss found in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
+    loose = [row for row in rows if row["measure"] not in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST or row["leans"])]
+    lines = [f"No loss found{', but ' + ' and '.join(row['measure'] for row in loose) + (' are' if len(loose) > 1 else ' is') + ' not settled,' if loose else ''} in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
              + (f" and {others} earlier one{'s' * (others > 1)}." if others else "."),
-             " ".join(f"{row['measure'].capitalize()}: an average loss of up to {percent(row['unseen'])} could have gone unseen." for row in rows if row["unseen"] is not None)]
-    unmeasured = [row["measure"] for row in rows if row["unseen"] is None]
-    lines += [f"Not measured: {', '.join(unmeasured)}."] if unmeasured else []
+             *([f"Not settled: {' '.join(moved(row) for row in loose)}"] if loose else []),
+             f"An average loss of up to this much could have gone unseen: {', '.join(row['measure'] + ' ' + percent(row['unseen']) for row in rows if row not in loose)}."]
     lines += [f"{fell_after} of its {found['pairs']} lessons fell by more than half, against {fell_before} of the others'. A collapse in up to {percent(estimate.as_rare(fell_after, found['pairs'], 1 - FALSE_ALARMS))} of lessons could have gone unseen. {more}"]
     return " ".join([*lines, CANNOT])
 

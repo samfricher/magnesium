@@ -175,10 +175,8 @@ def options(words=None) -> argparse.Namespace:
     c.add_argument("before", type=Path)
     c.add_argument("after", type=Path)
     t = moves.add_parser("trial", help="Teach the same pretend learners with two builds and say whether the second lost something")
-    t.add_argument("--before", type=Path, required=True, help="the build to compare with")
+    t.add_argument("--before", type=Path, default=Path("/Applications/Magnesium.app/Contents/MacOS/magnesium"), help="the build to compare with; the installed one when left out")
     t.add_argument("--after", type=Path, required=True, help="the changed build")
-    t.add_argument("--courses", nargs="*", help="the made-up courses to teach; all of them when left out")
-    t.add_argument("--tutors", nargs="*", help="the models to teach with; Opus and Sonnet when left out")
     t.add_argument("--pages", type=Path, default=REPO / "app/dist", help="the app's built pages")
     t.add_argument("--host", type=Path, default=REPO / "app/target/debug/mg-headless", help="the hidden window's program")
     t.add_argument("--at-once", type=int, default=4)
@@ -213,7 +211,7 @@ def main():
         for path in (args.before, args.after, args.pages, args.host):
             if not path.exists():
                 raise SystemExit(f"{path} is not there; build it first")
-        result = trial.held(args.before.resolve(), args.after.resolve(), args.courses, args.tutors, args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
+        result = trial.held(args.before.resolve(), args.after.resolve(), args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
         print(trial.shown(result))
         sys.exit(0 if result["says"].startswith("No loss found") else 1)
     elif args.move == "markers":
