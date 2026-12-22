@@ -123,11 +123,11 @@ def slots_in(path: Path, target: str) -> list[dict]:
             inside = {item: db.execute(under, [item]).fetchall() for item in slot["items"]}
             slot["wide"] = any(kind == "section" for item, found in inside.items() for i, kind in found if i == item)
             slot["asks"] = {i for found in inside.values() for i, _ in found}
-            slot["net"] = len(slot["asks"] & forms) / len(forms) if forms else None
             for item in slot["items"]:
                 slot["asks"] |= {used for used, kind in db.execute("SELECT u.uses, i.kind FROM uses u JOIN items i ON i.id = u.item WHERE u.item = ?", [item]) if kind not in ("idea", "form", "foundation", "section")}
                 slot["asks"] |= {task for task, kind in db.execute("SELECT i.id, i.kind FROM uses u JOIN items i ON i.id = u.item WHERE u.uses = ?", [item]) if kind not in ("idea", "form", "foundation", "section")}
                 slot["asks"] |= {above for above, in db.execute("SELECT p.id FROM items i JOIN items p ON p.id = i.parent WHERE i.id = ? AND i.kind = 'form' AND p.kind = 'idea'", [item])}
+            slot["forms"], slot["of"] = slot["asks"] & forms, len(forms)
     return slots
 
 
@@ -145,14 +145,14 @@ def foretold(slots: list[dict], exam: dict, links: dict) -> dict | None:
             if any(slot["sure"] == sure for slot in named):
                 got[sure] += part["marks"]
                 break
-    nets = {sure: [s["net"] for s in slots if s["sure"] == sure and s["net"] is not None] for sure in ("certain", "likely", "possible")}
-    return {"exam": exam["name"], **{k: round(100 * got[k] / whole) for k in ("named", "certain", "likely", "possible")}, "net": {k: round(100 * sum(v)) for k, v in nets.items()}, "missed": missed}
+    nets = {sure: set().union(*[s["forms"] for s in slots if s["sure"] == sure and not s["wide"]]) for sure in ("certain", "likely", "possible")}
+    return {"exam": exam["name"], **{k: round(100 * got[k] / whole) for k in ("named", "certain", "likely", "possible")}, "net": {k: round(100 * len(v) / max(1, slots[0]["of"])) for k, v in nets.items()}, "missed": missed}
 
 
 def mark(run: dict, items: dict[str, dict], exam: dict, links: dict, params: dict) -> dict:
     person = {"level": run["level"], "fade": run["fade"], "known": run["known"], "weak": tuple(run["weak"])}
     learner, fresh = Learner(params, run["seed"], **person), Learner(params, run["seed"], **person)
-    learner.events = {i: [tuple(e) for e in v] for i, v in run["events"].items()}
+    learner.events, fresh.events = ({i: [tuple(e) for e in v] for i, v in run[when].items()} for when in ("events", "before"))
     at = int(datetime.fromisoformat(run["test_at"]).timestamp() * 1000)
     whole = sum(p["marks"] for p in exam["parts"])
     told = reach(met(run), exam, links)

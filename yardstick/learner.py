@@ -11,7 +11,7 @@ CREDIT = {"right": 1.0, "partly": 0.5, "wrong": 0.1, "blank": 0.0}
 NAMES = ("right", "partly", "wrong", "spread", "taught", "mended", "passed", "fade", "shown", "turned")
 GAINS = ("taught", "mended", "passed", "shown")
 DEFAULTS = {"right": 0.6, "partly": -1.6, "wrong": -2.8, "spread": 0.9, "taught": 0.9, "mended": 0.7, "passed": 1.4,
-            "fade": 0.35, "kept": 0.0, "shown": 0.5, "turned": 0.5, "minutes": {"idea": [11.0, 1.0], "problem": [30.0, 0.8]}}
+            "fade": 0.35, "crowd": 0.5, "kept": 0.0, "shown": 0.5, "turned": 0.5, "minutes": {"idea": [11.0, 1.0], "problem": [30.0, 0.8]}}
 NODES = [(-1.9, 0.09), (-1.1, 0.2), (-0.4, 0.21), (0.4, 0.21), (1.1, 0.2), (1.9, 0.09)]
 HOUR = 3_600_000
 PROBLEMS = {"task", "question", "exercise", "example"}
@@ -25,10 +25,17 @@ def squash(x: float) -> float:
 
 def trace(params: dict, events: list[tuple[str, int]], at_ms: int) -> float:
     total = 0.0
+    fades: list[tuple[int, float]] = []
     for kind, when in events:
-        hours = max(0.0, (at_ms - when) / HOUR)
-        total += params[kind] * (params["kept"] + (1 - params["kept"]) * (1 + hours) ** -params["fade"])
+        still = sum(left(when - past, fade) for past, fade in fades if past < when)
+        fade = params["fade"] * (1 + params["crowd"] * still)
+        fades.append((when, fade))
+        total += params[kind] * (params["kept"] + (1 - params["kept"]) * left(at_ms - when, fade))
     return total
+
+
+def left(passed_ms: int, fade: float) -> float:
+    return (1 + max(0.0, passed_ms / HOUR)) ** -fade
 
 
 def chances(params: dict, ease: float) -> list[float]:
@@ -121,7 +128,7 @@ def fit(sequences: list[list[dict]], rounds: int = 600, start: dict | None = Non
     size = len(first)
 
     def cost(point):
-        return likelihood(dict(zip(NAMES, point)), sequences, trust)
+        return likelihood({**DEFAULTS, **dict(zip(NAMES, point))}, sequences, trust)
 
     corners = [first] + [[v + (0.4 if i == j else 0) for j, v in enumerate(first)] for i in range(size)]
     scored = sorted(((cost(p), p) for p in corners), key=lambda x: x[0])

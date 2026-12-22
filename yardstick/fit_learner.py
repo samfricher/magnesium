@@ -19,6 +19,14 @@ def opened(path: Path):
 
 
 def sequences(course: Path) -> list[list[dict]]:
+    return [sequence for _, sequence in followed(course).values() if sequence]
+
+
+def practised(course: Path) -> dict[str, list[tuple[str, int]]]:
+    return {item: events for item, (events, _) in followed(course).items() if events}
+
+
+def followed(course: Path) -> dict[str, tuple[list[tuple[str, int]], list[dict]]]:
     steps = defaultdict(list)
     with opened(course / ".magnesium/record.sqlite") as record, opened(course / ".magnesium/map.sqlite") as plan:
         for item, how, at in record.execute("SELECT x.item, x.how, t.at_ms FROM touches x JOIN turns t USING(turn_no)"):
@@ -33,7 +41,7 @@ def sequences(course: Path) -> list[list[dict]]:
         for answer, mark, helped, at in record.execute("SELECT answer, mark, help, answered_ms FROM earlier_answers"):
             for item in placed.get(answer, []):
                 steps[item].append((at, 0, None, (mark, helped, False)))
-    out = []
+    out = {}
     for item, found in steps.items():
         events, sequence = [], []
         for at, _, kind, answered in sorted(found, key=lambda s: (s[0], s[1])):
@@ -46,8 +54,7 @@ def sequences(course: Path) -> list[list[dict]]:
             if helped in (None, "none"):
                 sequence.append({"item": item, "at": at, "mark": mark, "turned": turned, "before": list(events)})
             events.append((learner.after(mark, helped not in (None, "none")), at))
-        if sequence:
-            out.append(sequence)
+        out[item] = (events, sequence)
     return out
 
 
