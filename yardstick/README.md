@@ -69,7 +69,17 @@ When it finds none it says how big a loss could have gone unseen. It says "no ve
 
 **How small a loss it can find** depends on how much two lessons differ by chance. When that is 10 points, one run finds an average loss of 10 points half the time, one of 15 nearly always, and a second run finds the first nine times in ten. When it is 15, one run finds a loss of 15 half the time. So give the command twice before you believe "no loss found" about a big change.
 
-**What it said of real tutors.** [[LIVE]]
+**What it said of real tutors.** One run each, 12 to 14 pairs of lessons, with Opus and Sonnet as the tutor. The numbers are what the learner could still do.
+
+| What was changed in the instructions | On the test day | A month later | What the trial said |
+|---|---|---|---|
+| Nothing: the same build twice | 38 to 36% | 25 to 24% | No loss found |
+| Nine tenths of them cut | 38 to 37% | 25 to 24% | No loss found. An average loss of up to 7 points could have gone unseen |
+| Stay on one topic until ten answers are right | 38 to 31% | 26 to 19% | Found a loss |
+| Give the deciding step away in every question | 38 to 37% | 25 to 22% | No verdict, leaning to a loss |
+| Teach from memory, not from the course's files | 38 to 35% | 25 to 24% | No verdict, leaning to a loss |
+
+It cleared neither of the last two, but one run was too few to call them losses.
 
 **What it leans against.** The pretend learner has a taste, and part of it is assumption. If your change does one of these, expect "found a loss" or "no verdict", and settle it on a real learner:
 
