@@ -166,7 +166,13 @@ def generated(seed: int) -> list[Gold]:
 
 ROUNDS = 4
 KEPT = load(HERE / "gold.json")
-WRITTEN = [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])], **({"answer": marker.in_messages(one["case"]["answer"])} if isinstance(one["case"]["answer"], list) else {})}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
+
+
+def written(rows: list[dict]) -> list[Gold]:
+    return [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])], **({"answer": marker.in_messages(one["case"]["answer"])} if isinstance(one["case"]["answer"], list) else {})}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in rows]
+
+
+WRITTEN, STRANGERS = written(KEPT["answers"]), written(load(HERE / "strangers.json"))
 MORNINGS = {one["topic"]: other for one, other in zip(KEPT["plain"], KEPT["plain"][7:] + KEPT["plain"][:7])}
 WRITTEN += [Gold(f"{name}: {one['topic']}", kind, Case(one["topic"], one["question"], one[name], papers=[one["paper"]], like=one["paper"],
                  before="Tutor: Morning! First, {question}\nLearner: {right}\nTutor: Right. Now something else.".format(**MORNINGS[one["topic"]])), least, most) for one in KEPT["plain"] for name, kind, least, most in (("right", "sound", 0.75, 1), ("wrong", "wrong", 0, 0.25))]
@@ -311,7 +317,7 @@ def reading_exam(kept: Path | None = None) -> dict:
 
 
 def cases(seed: int, rounds: int = 1) -> list[Gold]:
-    return [case for one in range(rounds) for case in generated(seed * ROUNDS + one)] + WRITTEN
+    return [case for one in range(rounds) for case in generated(seed * ROUNDS + one)] + WRITTEN + STRANGERS
 
 
 def handed_over(rows: list[dict]) -> dict:
@@ -354,7 +360,7 @@ def passes() -> Path:
 
 
 def version() -> str:
-    return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "estimate.py", "gold.py", "gold.json", "gold-pages")))
+    return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "estimate.py", "gold.py", "gold.json", "strangers.json", "gold-pages")))
 
 
 def note(passed: bool, path: Path | None = None):
@@ -374,6 +380,8 @@ def allowed(path: Path | None = None) -> bool | None:
 
 def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None, pairs: dict | None = None) -> dict:
     found = {"together": errors(rows, lambda r: (r["low"], r["high"]))}
+    strangers = {one.name for one in STRANGERS}
+    found["cases that strangers wrote"] = errors([row for row in rows if row["name"] in strangers], lambda r: (r["low"], r["high"]))
     for name in rows[0]["each"] if rows else []:
         found[name] = errors(rows, lambda r, name=name: r["each"][name])
     nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
@@ -391,7 +399,7 @@ def shown(found: dict) -> str:
     for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading", "pairs")):
         lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
         lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}")
-        if name == "together":
+        if name in ("together", "cases that strangers wrote"):
             lines.append(f"  so by the number of kinds at most {100 * one['given_most']:.1f}% and {100 * one['kept_most']:.1f}%; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
         lines += [f"  - {case}" for case in dict.fromkeys(one["extra"] + one["short"])]
         lines += [f"  - could not count: {case}" for case in dict.fromkeys(one["split"]) if name == "together"]
