@@ -11,7 +11,7 @@ from common import percent, table
 
 OVER, WRONG_VERDICTS, MOST_FAIR_FAILS, LONG_ENOUGH, AGAIN = 0.05, 0.05, 0.5, 45, 5
 CLEARLY_WORSE, A_TIE = 0.10, 0.05
-FAR_APART, SPEAKS, MONTHS = 0.40, 0.05, 90
+FAR_APART, WIDEST, MONTHS = 0.40, 0.75, 90
 ENDS, LEAN = ("over", "under"), 2.33
 SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (60, arena.TWO), (45, arena.UNTIDY), (90, arena.UNTIDY), (90, arena.SHORT))
 
@@ -89,11 +89,9 @@ def far_apart(said: list[tuple]) -> list[bool]:
     return [way < 0 for _, _, _, theirs, mine, way, *_ in said if None not in (theirs.really, mine.really) and mine.really <= theirs.really - FAR_APART]
 
 
-def quiet(said: list[tuple], days: int, kind: str) -> list[str]:
-    far = far_apart(said)
-    if (days, kind) != (MONTHS, arena.EVEN) or not far or sum(far) >= SPEAKS * len(far):
-        return []
-    return [f"too quiet: it named the worse teacher in {percent(sum(far) / len(far))} of the pairs that are far apart"]
+def quiet(rows: list[dict], days: int, kind: str) -> list[str]:
+    wide = [row["most"] - row["least"] for row in rows if row["name"] == policies.Good.__name__ and (days, kind) == (MONTHS, arena.EVEN)]
+    return [f"too quiet: after three months of good teaching the range is {percent(one)} wide on average" for one in wide if one > WIDEST]
 
 
 def both(seeds: int = 6, at_once: int = 6) -> list[dict]:
@@ -110,7 +108,7 @@ def held(seeds: int = 6, at_once: int = 6, days: int = arena.DAYS, kind: str = a
         more = played(sorted({*first, *fair}), range(seeds, seeds + AGAIN * seeds), at_once, days, kind)
         anew = {row["name"]: row for row in judged(more, verdicts(more, at_once), days)}
         rows = [anew[row["name"]] if row["name"] in first else row for row in rows]
-    fault = [row["name"] for row in rows if not row["fine"]] + by_all(found, said) + quiet(said, days, kind)
+    fault = [row["name"] for row in rows if not row["fine"]] + by_all(found, said) + quiet(rows, days, kind)
     given, far = [one[3:] for one in said if one[5]], far_apart(said)
     return {"rows": rows, "far": len(far), "far_named": sum(far) / max(1, len(far)), "verdicts": len(given), "rests": sum(one[3] for one in given), "wrong": sum(wrong(*one) for one in given), "wrong_by_more": sum(wrong(*one, A_TIE) for one in given), "runs": len(arena.MINDS) * seeds, "days": days, "kind": kind, "run_again": first, "at_fault": fault, "passed": not fault}
 

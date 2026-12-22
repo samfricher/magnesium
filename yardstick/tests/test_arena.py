@@ -146,11 +146,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             return [SimpleNamespace(back=0.5, really=0.5, settles=(low + 0.1 * (-1) ** n, high, high), kept={"says": "a verdict"}) for n in range(20)]
         self.assertEqual([len(contest.leaning(runs(*ends))) for ends in ((0.45, 0.6), (0.6, 0.7), (0.4, 0.4 + 1e-9))], [0, 1, 2])
 
-    def test_a_scorer_that_never_names_anyone_is_caught_and_one_that_seldom_does_is_not(self):
-        knows, half = SimpleNamespace(really=0.8), SimpleNamespace(really=0.3)
-        for named, days, caught in ((0, 90, True), (1, 90, True), (3, 90, False), (0, 45, False)):
-            said = [("Good", "Bad", n, knows, half, -int(n < named), False) for n in range(40)]
-            self.assertEqual(bool(contest.quiet(said, days, contest.arena.EVEN)), caught, (named, days))
+    def test_a_scorer_that_says_nothing_after_three_months_of_good_teaching_is_caught(self):
+        for least, most, days, caught in ((0.0, 1.0, 90, True), (0.2, 0.96, 90, True), (0.38, 0.99, 90, False), (0.0, 1.0, 45, False)):
+            self.assertEqual(bool(contest.quiet([{"name": "Good", "least": least, "most": most}], days, contest.arena.EVEN)), caught, (least, days))
 
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):
