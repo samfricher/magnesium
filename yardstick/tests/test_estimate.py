@@ -57,17 +57,6 @@ class TwoScores(unittest.TestCase):
         self.assertTrue(estimate.above([0.9, 1.0] * 15, [0.8, 1.0] * 15))
         self.assertFalse(estimate.above([], [1.0]))
 
-    def test_fewer_days_than_it_names_never_show_a_steady_gap_and_that_many_do(self):
-        mine, theirs = [0.8] * 5, [0.6] * 5
-        days = estimate.days_until(mine, theirs)
-        self.assertTrue(5 < days <= 28, days)
-        self.assertTrue(estimate.above([0.8] * days, [0.6] * days))
-        self.assertFalse(estimate.above([0.8] * (days - 1), [0.6] * (days - 1)))
-        self.assertIsNone(estimate.days_until([0.5] * 5, [0.52] * 5))
-        self.assertIsNone(estimate.days_until([], theirs))
-
-
-class TheRoomForMistakes(unittest.TestCase):
     def test_with_few_kinds_it_holds_a_whole_kind_read_wrong_nineteen_times_in_twenty(self):
         for share in (estimate.FALSE_PASS, estimate.FALSE_FAIL):
             for n in range(1, 40):

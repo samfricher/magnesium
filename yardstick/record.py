@@ -191,8 +191,21 @@ class Record:
         reply, words = "\n\n".join(self.text(event) for event in self.spoken(self.turns[task["turn_no"]])), task["words"] or ""
         return f"{reply}\n\nThe task as it was recorded: {words}" if reply and words and words not in reply else reply or words
 
+    def turn_of(self, answer: dict) -> dict:
+        return answer.get("turn") or self.turns[answer["turn_no"]]
+
+    def unrecorded(self, task: dict, end: int) -> dict | None:
+        thread = sorted((m for m in self.messages.values() if m["thread"] == self.turns[task["turn_no"]]["thread"] and task["at_ms"] < m["at_ms"] < end), key=lambda m: m["at_ms"])
+        first = next((n for n, m in enumerate(thread) if m["speaker"] == "learner"), None)
+        if first is None:
+            return None
+        spoke = next((n for n, m in enumerate(thread) if n > first and m["speaker"] == "tutor"), len(thread))
+        last = thread[spoke - 1]
+        return {"task_no": task["task_no"], "answer_no": None, "turn_no": None, "at_ms": last["at_ms"], "help": "none", "marks": {}, "reported": False,
+                "turn": {"turn_no": None, "thread": last["thread"], "learner_event": last["event_id"], "reply_event": None, "at_ms": last["at_ms"]}}
+
     def their_messages(self, answer: dict) -> list[dict]:
-        turn, task = self.turns[answer["turn_no"]], self.tasks.get(answer["task_no"])
+        turn, task = self.turn_of(answer), self.tasks.get(answer["task_no"])
         since, own = task["at_ms"] if task else turn["at_ms"] - 3_600_000, turn["learner_event"]
         rest = [m for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"] and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != own]
         return sorted(rest + [self.messages[own]] if own in self.messages else rest, key=lambda m: m["at_ms"])

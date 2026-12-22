@@ -105,7 +105,8 @@ def found(record: Record, lot: dict) -> Drawn:
         return Drawn(lot, "crowded", task, why="set inside a question that stands for several ideas")
     given = [a for a in [*record.answers, *record.struck] if a["task_no"] == task["task_no"]]
     if not given:
-        return Drawn(lot, "skipped", task, why="set and never answered")
+        reply = record.unrecorded(task, end)
+        return Drawn(lot, "unrecorded", task, reply, why="they replied, and no answer was recorded") if reply else Drawn(lot, "skipped", task, why="set and never answered")
     given.sort(key=lambda a: (a["turn_no"], a["answer_no"]))
     first = [a for a in given if a["turn_no"] == given[0]["turn_no"]]
     answer = next((a for a in first if holds(a, a.get("raw", a["marks"]))), first[0])

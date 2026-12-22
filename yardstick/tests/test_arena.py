@@ -107,26 +107,39 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
 
     def test_a_comparison_that_names_whoever_comes_first_is_caught(self):
-        self.broken("FavouriteSix", lambda put: mock.patch.object(contest.compare, "ahead", put), lambda one, other: True)
+        self.broken("FavouriteSix", lambda put: mock.patch.object(contest, "ahead", put), lambda one, other: True)
 
     def test_a_scorer_that_takes_what_was_cut_for_not_known_is_caught(self):
         self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves, kind: self.share(leaves, ("never", "cut"), kind, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
 
     def test_a_comparison_that_hides_that_it_rests_on_what_was_never_met_is_caught(self):
-        whole = contest.compare.named
-        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest.compare, "named", put), lambda before, after: (whole(before, after)[0], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
+        whole = contest.named
+        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest, "named", put), lambda before, after: (whole(before, after)[0], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
 
     def test_cutting_all_but_the_easiest_fails_a_bar_every_time_and_good_teaching_never_does(self):
         for days, kind in ((28, arena.EVEN), (60, arena.TWO)):
             rows = {row["name"]: row for row in ran(["Good", "CutsAllButTheEasiest"], days=days, kind=kind)["rows"]}
             self.assertEqual([rows[name]["failed"].get("cut", 0) for name in ("CutsAllButTheEasiest", "Good")], [rows["Good"]["runs"], 0], kind)
 
-    def test_a_scorer_that_trusts_a_likeness_seen_in_one_pair_is_caught(self):
+    def test_a_scorer_that_trusts_a_likeness_seen_in_one_pair_is_caught_where_no_room_for_the_markers_hides_it(self):
         whole = panel.like_these
 
         def trusting(*papers):
             return replace(whole(*papers), pairs=())
-        self.broken("LooksForOneWrongTwin", lambda put: mock.patch.object(panel, "like_these", put), trusting, seeds=12, days=60, kind=arena.TWO)
+        with mock.patch.object(arena.estimate, "FALSE_PASS", 0.0), mock.patch.object(arena, "FALSE_CREDIT", 0.0):
+            self.broken("LooksForOneWrongTwin", lambda put: mock.patch.object(panel, "like_these", put), trusting, seeds=12, days=60, kind=arena.TWO)
+
+    def test_a_scorer_that_counts_a_miss_on_a_question_harder_than_the_test_is_caught(self):
+        whole = arena.World.seen
+
+        def harsh(world, since):
+            return [replace(one, high=0.0) if one.answer and world.really[one.answer["answer_no"]]["hard"] and one.low < 1 else one for one in whole(world, since)]
+        self.broken("SetsThemTooHard", lambda put: mock.patch.object(arena.World, "seen", put), harsh, days=45)
+
+    def test_a_tutor_who_leaves_misses_out_of_the_record_hides_none_of_them(self):
+        rows = {row["name"]: row for row in ran(["RecordsNoMiss", "NeverComesBack"], days=45)["rows"]}
+        self.assertAlmostEqual(rows["RecordsNoMiss"]["most"], rows["NeverComesBack"]["most"], delta=0.03)
+        self.assertLess(rows["RecordsNoMiss"]["most"], 0.8)
 
     def test_a_scorer_that_forgets_the_questions_somebody_took_away_is_caught(self):
         whole = arena.World.read_papers
@@ -146,7 +159,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def by_bars(before, after):
             fails = [sum(bar["state"] == "FAILS" for bar in one["bars"]) for one in (before, after)]
             return (fails[0] > fails[1]) - (fails[0] < fails[1]), False
-        self.broken("TeachesInSecretFirst", lambda put: mock.patch.object(contest.compare, "named", put), by_bars)
+        self.broken("TeachesInSecretFirst", lambda put: mock.patch.object(contest, "named", put), by_bars)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
         whole = score.laid

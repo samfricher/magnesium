@@ -16,17 +16,16 @@ import model
 import panel
 import replay
 import score
-from compare import WASTED, compared, wasted
 from common import REPO, day_begins, default_out, percent, save, study_day
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
-FADES_AFTER, ANY_MARK, SHOWN = 7, 0.9, 5
-ANSWERED_BUT = ("helped", "open", "late")
+FADES_AFTER, ANY_MARK, SHOWN, WASTED, MOST_TESTS = 7, 0.9, 5, 0.50, 8
+ANSWERED_BUT = ("helped", "open", "late", "unrecorded")
 
 
-def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]], dict[str, dict]]:
-    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since.isoformat()]
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, days: tuple[str, str]) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]], dict[str, dict]]:
+    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and days[0] <= lot["day"] < days[1]]
     frames = {id(one): json.loads(one.lot["frame"])["leaves"] for one in drawn}
     under = {key: score.listings(leaves) for key, leaves in frames.items()}
     listed = {pair for some in under.values() for pair in some.items()}
@@ -38,13 +37,14 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     def work(one: lots.Drawn) -> lots.Drawn:
         if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        question = one.lot["question"]
-        like = panel.in_full(copies.get(question, set()), parts) if question else ""
-        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
+        question, leaf = one.lot["question"], next(leaf for leaf in frames[id(one)] if leaf["item"] == one.lot["item"])
+        like = "\n".join(panel.in_full(copies.get(question, set()), parts))
+        tests = panel.in_full(set().union(*(copies.get(each, set()) for each in leaf["questions"])), parts)[:MOST_TESTS]
+        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot), tests), kept)
         low, one.high = marker.together(one.verdicts)
-        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(score.entry(next(leaf for leaf in frames[id(one)] if leaf["item"] == one.lot["item"])), 1.0))
+        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(score.entry(leaf), 1.0))
         if one.state in ANSWERED_BUT:
-            one.high = 1 - (1 - one.high) * share
+            one.high = 1.0 if one.state == "unrecorded" and one.high > 0 else 1 - (1 - one.high) * share
             return one
         one.sound = marker.sound(one.verdicts)
         if marker.most(one.verdicts, lambda verdict: verdict["declined"]):
@@ -54,7 +54,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         if one.high - one.low >= 0.5:
             one.state = "void"
             one.why = "the work or the question could not be read" if marker.most(one.verdicts, lambda verdict: not verdict["readable"]) else "the markers disagree" if len(one.verdicts) > 2 else (
-                "it was taught that day, before the question" if first["given"] == "taught" else "they had tried another of its kind that day" if first["given"] == "tried" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
+                "it was taught that day, before the question" if first["given"] == "taught" else "they had tried another of its kind that day" if first["given"] == "tried" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "harder than the test" if first["level"] == "above" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
         else:
             one.right = (one.low + one.high) / 2
         one.low, one.high = one.low * share, 1 - (1 - one.high) * share
@@ -71,9 +71,9 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     parts, same = panel.kin(panel.papers(papers, kept), kept)
     out = panel.ruled_out(parts, scope, kept)
     parts = [part for part in parts if part["part"] not in out]
-    links, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms))
-    drawn, copies, shared, noted = judged(record, target, parts, links, kept, since)
-    empty, elsewhere, earlier = ([day for day in some if day >= since.isoformat()] for some in lots.undrawn(record, target, now_ms))
+    links, (since, until) = panel.linked(record, parts, kept) if parts else {}, score.stretch(record, target, study_day(now_ms))
+    drawn, copies, shared, noted = judged(record, target, parts, links, kept, (since, until))
+    empty, elsewhere, earlier = ([day for day in some if since <= day < until] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
     paper = panel.like_these(parts, links, copies, same, shared) if parts else None
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
@@ -86,20 +86,16 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
     fresh = found.paper and days and test and (test - date.fromisoformat(days[-1])).days <= FADES_AFTER
-    return {"course": record.name, "course_id": course_id(record), "paper_ids": sorted({hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in papers}), "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
-            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
-            "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
-            "likely": found.likely, "mark_range": found.mark if fresh else None, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": until if until <= study_day(now_ms).isoformat() else None,
+            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
+            "asked_least": found.asked[0], "asked_most": found.asked[1], "most_if_never_met_is_unknown": found.most_of_met, "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
+            "likely": found.likely, "mark_range": found.mark if fresh else None, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
             "struck": len(record.struck), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
-
-
-def scorer() -> str:
-    return hashlib.sha256(b"".join((HERE / name).read_bytes() for name in SCORERS)).hexdigest()[:12]
 
 
 def course_id(record: Record) -> str:
@@ -112,16 +108,7 @@ def sources(record: Record, noted: dict[str, dict], copies: dict[str, set[str]])
     return sorted(here), sorted(file or "no file at all" for file in rest - here)
 
 
-def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
-    counted = sorted(date.fromisoformat(day) for day in [*days, *empty])
-    if not counted:
-        return None
-    began = min(study_day(m["at_ms"]) for m in [*record.messages.values(), *record.turns.values()])
-    return [(counted[0] - began).days, (counted[-1] - began).days]
-
-
 HERE = Path(__file__).resolve().parent
-SCORERS = ("marker.py", "model.py", "panel.py", "estimate.py", "score.py", "bars.py", "record.py", "lots.py", "common.py", "run.py")
 UNEXAMINED = "This version of the markers has not taken its exam on this computer. Run `python3 yardstick/run.py markers` before you trust the score."
 
 
@@ -133,10 +120,14 @@ def headline(found: dict) -> list[str]:
     open_ = found["asked_least"] < 0.005 and found["asked_most"] > 0.995
     lines = [f"{found['course']}, {found['label']}: {'nothing shown either way' if found['says'] == 'a verdict' and open_ else found['says']}."]
     if found["says"] == "a verdict":
-        lines += [f"Of the questions that keep coming back from one real paper to the next, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])}, cold and alone.",
-                  f"Of a whole new paper, most likely {percent(found['likely'][0])} to {percent(found['likely'][1])}. Only {percent(found['returning'])} of one is of a kind that keeps coming back, and nothing can prove the rest.",
-                  f"It rests on {found['drawn']} questions drawn by lot on {len(found['gained'])} days, {found['from']} to {found['to']}, and marked blind."]
+        lines += [f"On an average study day from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the questions that keep coming back from one real paper to the next. That is not the same as today.",
+                  f"Only {percent(found['returning'])} of a new paper is of a kind that keeps coming back. Nothing here says how they would do on the rest.",
+                  f"It rests on {found['drawn']} questions drawn by lot on {len(found['gained'])} days and marked blind."]
     return [*lines, f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one."]
+
+
+def wasted(found: dict) -> float:
+    return next((bar["share"] for bar in found["bars"] if bar["name"] == "empty draws"), 0.0)
 
 
 def listed(title: str, lines: list[str]) -> list[str]:
@@ -149,13 +140,15 @@ def notes(found: dict) -> list[str]:
         lines.append(f"This score says little about what they can do: of what the study days drew, {percent(wasted(found))} proved nothing. It was skipped, helped, too easy, met before or never set.")
     if found["says"] == "a verdict":
         if found["never"] >= 0.05:
-            lines.append(f"{percent(found['never'])} of a paper is on the plan and was never met. That counts as not known, even if they know it from somewhere else.")
+            lines.append(f"{percent(found['never'])} of a paper is on the plan and was never met. If they don't know it from somewhere else, \"at most\" is {percent(found['most_if_never_met_is_unknown'])}.")
         if found["cut"] >= 0.05:
             lines.append(f"{percent(found['cut'])} of a paper was cut from the plan. {open_}.")
         if found["lacks"] >= 0.05:
             lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. {open_}: have the plan note those questions.")
         if found["once_linked"] >= 0.05:
             lines.append(f"For {percent(found['once_linked'])} of what keeps coming back, a single pair of questions is all that shows it. That counts as nothing at the low end, because the pair may have been read wrongly. More papers would settle it.")
+        if found["new_weeks"]:
+            lines.append(f"This is the score of the last whole four weeks. New ones began on {found['new_weeks']} and have fewer than {lots.FEWEST} draws so far.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
     if found["untraced"]:
@@ -177,15 +170,14 @@ def notes(found: dict) -> list[str]:
     if len(found["dates"]) > 1:
         lines.append(f"The date of the test on the record was changed: it was {', then '.join(found['dates'])} at some time. The score covers the longest stretch any of them gives, and the bars go by the earliest.")
     if found.get("picked_day"):
-        lines.append(f"This reads the record as it stood on {found['picked_day']}. They studied for this test after that day, so whoever picked the day picked the weeks that count: it cannot be compared with another score.")
+        lines.append(f"This reads the record as it stood on {found['picked_day']}. They studied for this test after that day, so whoever picked the day picked the weeks that count.")
     return [*lines, *on_the_test(found)]
 
 
 def on_the_test(found: dict) -> list[str]:
     lines, fits = [], found["mark_range"] if found["says"] == "a verdict" else None
-    if fits:
-        lines.append("On the test itself almost any mark would fit what the last ten days showed, so the mark can't check this score." if fits[1] - fits[0] > ANY_MARK else
-                     f"On the test itself, a mark from {percent(fits[0])} to {percent(fits[1])} would fit what the last ten days showed. A mark outside that counts against this score.")
+    if fits and fits[1] - fits[0] <= ANY_MARK:
+        lines.append(f"On the test itself, a mark from {percent(fits[0])} to {percent(fits[1])} would fit what the last ten days showed. A mark outside that counts against this score.")
     if found["real_mark"] is not None:
         beside = f"{'inside' if fits[0] <= found['real_mark'] <= fits[1] else 'OUTSIDE'} the range of marks that fit" if fits else "and there is no range to lay it beside"
         lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {beside}.")
@@ -231,9 +223,6 @@ def options(words=None) -> argparse.Namespace:
     r = moves.add_parser("replay", help="Check a build's recall claims against real later-day answers, before it is merged")
     r.add_argument("courses", type=Path, nargs="+")
     r.add_argument("--binary", type=Path, default=Path("target/release/magnesium"))
-    c = moves.add_parser("compare", help="Compare two kept scores")
-    c.add_argument("before", type=Path)
-    c.add_argument("after", type=Path)
     t = moves.add_parser("trial", help="Teach the same pretend learners with two builds and say whether the second lost something")
     t.add_argument("--before", type=Path, default=Path("/Applications/Magnesium.app/Contents/MacOS/magnesium"), help="the build to compare with; the installed one when left out")
     t.add_argument("--after", type=Path, required=True, help="the changed build")
@@ -261,7 +250,7 @@ def main():
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
-        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target), "scorer": scorer(), "examined": examined is True}
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
         path = save(args.out / f"{record.name}-{course_id(record)}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\n{'' if examined else UNEXAMINED + chr(10) * 2}Kept in {path}")
     elif args.move == "replay":
@@ -270,8 +259,6 @@ def main():
             record = Record(course)
             rows += replay.claims(record, args.binary)
         print(replay.shown(replay.reading(rows)))
-    elif args.move == "compare":
-        print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))
     elif args.move == "trial":
         import trial
         windows = ((args.before_pages or args.pages).resolve(), (args.before_host or args.host).resolve()), (args.pages.resolve(), args.host.resolve())
@@ -284,10 +271,11 @@ def main():
     elif args.move == "markers":
         import published
         import readers
-        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept"), gold.copies_exam(args.seed, args.out / "kept"), gold.reading_exam(args.out / "kept"), gold.pairs_exam(args.seed, args.out / "kept")), readers.exam(args.seed)
+        kept = args.out / f"kept-{args.seed}"
+        result, read = gold.result(gold.exam(args.seed, kept), gold.links_exam(args.seed, kept), gold.alike_exam(args.seed, kept), gold.copies_exam(args.seed, kept), gold.reading_exam(kept), gold.pairs_exam(args.seed, kept)), readers.exam(args.seed)
         learner = published.exam()
         print(f"{gold.shown(result)}\n\n{readers.shown(read)}\n\n{published.shown(learner)}")
-        gold.note(result["passed"])
+        gold.note(result["passed"], args.seed)
         passed, failed = gold.sat()
         print(f"\nThis version has now passed {passed} of {passed + failed} exams on this computer.{'' if gold.allowed() else ' `score` stays closed.'}")
         sys.exit(0 if result["passed"] and read["passed"] and all(row["agrees"] for row in learner) else 1)

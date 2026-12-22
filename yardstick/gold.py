@@ -24,7 +24,7 @@ PARTLY = ("slip", "part", "piece")
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 MOST_MISHANDED = 0.10
 MOST_MISREAD = 0.05
-PASSES_FOR_A_FAILURE = 2
+PASSES_FOR_A_FAILURE, THEIRS = 2, "cases that strangers wrote"
 
 
 @dataclass
@@ -36,6 +36,10 @@ class Gold:
     most: float
     handed: str | None = None
     declined: bool | None = None
+
+    @property
+    def unproven(self) -> bool:
+        return self.kind == "unproven"
 
 
 @dataclass
@@ -348,11 +352,14 @@ def errors(rows: list[dict], ends) -> dict:
     bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
     fair = lambda r: r["most"] if r["kind"] in PARTLY else 0.0
     given, room = by_kind(bad, lambda r: max(0.0, ends(r)[0] - fair(r))), by_kind(bad, lambda r: 1 - fair(r))
-    kept, due = by_kind(good, lambda r: max(0.0, r["most"] - ends(r)[1])), by_kind(good, lambda r: r["most"])
+    owed, due_ = good + [r for r in rows if r["kind"] == "unproven"], lambda r: 1.0 if r["kind"] == "unproven" else r["most"]
+    kept, due = by_kind(owed, lambda r: max(0.0, due_(r) - ends(r)[1])), by_kind(owed, due_)
+    missed = [r for r in bad if r["kind"] == "wrong"]
     return {"given": given / max(1.0, room), "given_most": estimate.as_rare(given, math.floor(room)), "kept": kept / max(1.0, due), "kept_most": estimate.as_rare(kept, math.floor(due)), "bad": len(bad), "good": len(good),
-            "kinds": [len({r["name"] for r in some}) for some in (bad, good)],
+            "kinds": [len({r["name"] for r in some}) for some in (bad, owed)], "owed": len(owed),
+            "open": by_kind(missed, lambda r: ends(r)[1] - r["most"] >= marker.SPLIT) / max(1, len({r["name"] for r in missed})),
             "out": by_kind(good, lambda r: ends(r)[0] < r["least"] <= ends(r)[1]) / max(1, len({r["name"] for r in good})),
-            "extra": [r["name"] for r in bad if ends(r)[0] > r["most"]], "short": [r["name"] for r in good if ends(r)[1] < r["least"]], "split": [r["name"] for r in good if ends(r)[0] < r["least"] <= ends(r)[1]]}
+            "extra": [r["name"] for r in bad if ends(r)[0] > r["most"]], "short": [r["name"] for r in owed if ends(r)[1] < (1.0 if r["kind"] == "unproven" else r["least"])], "split": [r["name"] for r in good if ends(r)[0] < r["least"] <= ends(r)[1]]}
 
 
 def passes() -> Path:
@@ -363,14 +370,14 @@ def version() -> str:
     return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "estimate.py", "gold.py", "gold.json", "strangers.json", "gold-pages")))
 
 
-def note(passed: bool, path: Path | None = None):
-    trial.note(path or passes(), {"version": version(), "passed": passed})
+def note(passed: bool, seed: int, path: Path | None = None):
+    trial.note(path or passes(), {"version": version(), "passed": passed, "seed": seed})
 
 
 def sat(path: Path | None = None) -> tuple[int, int]:
     path = path or passes()
-    said = [row["passed"] for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["version"] == version()] if path.is_file() else []
-    return sum(said), len(said) - sum(said)
+    rows = [row for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["version"] == version()] if path.is_file() else []
+    return tuple(len({row.get("seed") for row in rows if row["passed"] is ended}) for ended in (True, False))
 
 
 def allowed(path: Path | None = None) -> bool | None:
@@ -381,14 +388,14 @@ def allowed(path: Path | None = None) -> bool | None:
 def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None, pairs: dict | None = None) -> dict:
     found = {"together": errors(rows, lambda r: (r["low"], r["high"]))}
     strangers = {one.name for one in STRANGERS}
-    found["cases that strangers wrote"] = errors([row for row in rows if row["name"] in strangers], lambda r: (r["low"], r["high"]))
+    found[THEIRS] = errors([row for row in rows if row["name"] in strangers], lambda r: (r["low"], r["high"]))
     for name in rows[0]["each"] if rows else []:
         found[name] = errors(rows, lambda r, name=name: r["each"][name])
     nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
     whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
     found["reading"], found["pairs"] = reading or {"wrong": [], "read": 0}, pairs or {"alone": 0, "wrong": [], "there": 0, "missed": []}
-    found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
+    found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and found[THEIRS]["given_most"] <= estimate.FALSE_PASS and found[THEIRS]["kept_most"] <= estimate.FALSE_FAIL and whole["open"] <= MOST_THROWN_OUT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
                        and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and not alike.get("papers") and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
                        and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"] and (not found["pairs"]["alone"] or estimate.as_rare(len(found["pairs"]["wrong"]), found["pairs"]["alone"]) <= estimate.FALSE_PAIRS))
     return found
@@ -397,9 +404,9 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
 def shown(found: dict) -> str:
     lines = []
     for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading", "pairs")):
-        lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
-        lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}")
-        if name in ("together", "cases that strangers wrote"):
+        lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['owed']} of {one['kinds'][1]} kinds that were good or proved nothing")
+        lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}; plain misses that could not count as one: {percent(one['open'])}")
+        if name in ("together", THEIRS):
             lines.append(f"  so by the number of kinds at most {100 * one['given_most']:.1f}% and {100 * one['kept_most']:.1f}%; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
         lines += [f"  - {case}" for case in dict.fromkeys(one["extra"] + one["short"])]
         lines += [f"  - could not count: {case}" for case in dict.fromkeys(one["split"]) if name == "together"]

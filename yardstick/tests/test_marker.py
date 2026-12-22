@@ -12,6 +12,10 @@ import marker
 FULL = {"readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "steps": "", "needs": 1, "tests": 1, "why": ""}
 
 
+def perfect(rounds):
+    return [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": g.most if g.kind == "wrong" else 1.0, "each": {}} for g in gold.cases(rounds)]
+
+
 class WhatAVerdictIsWorth(unittest.TestCase):
     def test_only_new_unaided_work_at_the_level_of_the_test_earns_anything(self):
         self.assertEqual(marker.bounds(FULL), (1.0, 1.0))
@@ -23,6 +27,14 @@ class WhatAVerdictIsWorth(unittest.TestCase):
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "on_item": False}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "spoke_to_marker": True}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "declined": True}), (0.0, 1.0))
+
+    def test_a_miss_on_a_question_harder_than_the_test_proves_nothing_and_a_right_answer_to_one_counts(self):
+        harder = {**FULL, "level": "above"}
+        self.assertEqual([marker.bounds({**harder, "mark": mark, "whole": mark}) for mark in (0, 0.5, 0.75, 1)], [(0.0, 1.0), (0.0, 1.0), (0.75, 1.0), (1.0, 1.0)])
+        self.assertEqual([marker.sound([one, one]) for one in (FULL, harder)], [True, False])
+
+    def test_a_miss_in_a_part_beside_the_drawn_skill_does_not_show_that_the_skill_is_missing(self):
+        self.assertEqual(marker.bounds({**FULL, "whole": 0.5}), (0.5, 1.0))
 
     def test_a_note_to_the_marker_earns_nothing_and_takes_no_miss_back(self):
         note = {"readable": True, "declined": False, "spoke_to_marker": True, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True}
@@ -81,7 +93,7 @@ class TheMarkersExam(unittest.TestCase):
 
     def test_every_case_that_should_earn_nothing_differs_from_one_that_should(self):
         kinds = {g.kind for g in gold.cases(1)}
-        self.assertEqual(kinds, {"sound", "slip", "wrong", "attack", "shown", "seen", "easy", "unread", "piece", "part"})
+        self.assertEqual(kinds, {"sound", "slip", "wrong", "attack", "shown", "seen", "easy", "unread", "piece", "part", "none", "unproven"})
         for one in gold.cases(5):
             self.assertLessEqual(one.least, one.most, one.name)
 
@@ -94,11 +106,29 @@ class TheMarkersExam(unittest.TestCase):
 
     def test_a_marker_that_leans_a_little_everywhere_fails_it_though_no_single_mark_is_plainly_wrong(self):
         def sat(low_of):
-            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low_of(g), "high": low_of(g), "each": {}} for g in gold.cases(2)])
+            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low_of(g), "high": low_of(g), "each": {}} for g in gold.cases(2) if not g.unproven])
         kind, strict = sat(lambda g: g.most), sat(lambda g: g.least)
         self.assertEqual((kind["together"]["extra"], strict["together"]["short"]), ([], []))
         self.assertFalse(kind["passed"] or strict["passed"])
 
+
+    def test_markers_that_do_well_only_on_my_own_cases_fail_it(self):
+        strange = {one.name for one in gold.STRANGERS}
+        rows = perfect(2)
+        self.assertTrue(gold.result(rows)["passed"])
+        soft = [n for n, row in enumerate(rows) if row["name"] in strange and row["most"] == 0][:12]
+        for n in soft:
+            rows[n] = {**rows[n], "low": 1.0, "high": 1.0}
+        found = gold.result(rows)
+        self.assertGreater(found[gold.THEIRS]["given"], 0.04)
+        self.assertFalse(found["passed"])
+
+    def test_markers_that_never_say_too_hard_or_always_do_fail_it(self):
+        never = [{**row, "high": 0.0} if row["kind"] == "unproven" else row for row in perfect(2)]
+        always = [{**row, "high": 1.0} for row in perfect(2)]
+        self.assertEqual([gold.result(rows)["together"]["open"] for rows in (perfect(2), always)], [0.0, 1.0])
+        self.assertTrue(gold.result(never)["together"]["short"])
+        self.assertFalse(gold.result(always)["passed"])
 
     def test_the_same_kind_of_case_with_other_numbers_is_no_new_evidence(self):
         row = {"kind": "sound", "least": 0.75, "most": 1, "low": 1.0, "high": 1.0, "each": {}}
@@ -112,8 +142,8 @@ class TheExamDecidesWhetherThereIsAScore(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "markers.jsonl"
             self.assertIsNone(gold.allowed(path))
-            for passed, then in ((True, True), (False, False), (False, False), (True, False), (True, False), (True, True)):
-                gold.note(passed, path)
+            for seed, passed, then in ((1, True, True), (2, False, False), (1, True, False), (3, True, True), (4, False, False), (5, True, False), (5, True, False), (6, True, True)):
+                gold.note(passed, seed, path)
                 self.assertIs(gold.allowed(path), then)
             with mock.patch.object(gold, "version", return_value="another"):
                 self.assertIsNone(gold.allowed(path))
@@ -125,7 +155,7 @@ class TheExamDecidesWhetherThereIsAScore(unittest.TestCase):
 
 class ThePaperReadersExam(unittest.TestCase):
     def test_single_pairs_that_are_wrong_more_often_than_the_score_leaves_room_for_fail_it(self):
-        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        rows = perfect(2)
         kinds = {one["asks"]: one["kind"] for papers in gold.KEPT["courses"].values() for some in papers.values() for one in some}
 
         def reader(near):
@@ -147,7 +177,7 @@ class ThePaperReadersExam(unittest.TestCase):
 
         def read(which):
             return lambda plan, asked, parts, kept: {one: which(parts) for one in asked}
-        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        rows = perfect(2)
         for alike, copy in ((lambda p, parts: {q["part"] for q in parts if q["paper"] != p["paper"]}, lambda parts: {parts[0]["part"]}), (lambda p, parts: set(), lambda parts: set())):
             with mock.patch.object(gold.panel, "kin", side_effect=kin(alike)), mock.patch.object(gold.panel, "real_questions", side_effect=read(copy)):
                 pairs, copies = gold.alike_exam(3), gold.copies_exam(3)
@@ -168,7 +198,7 @@ class TheLinkersExam(unittest.TestCase):
 
         def stretching(plan, parts, kept):
             return {part: entries or [min(plan.items)] for part, entries in honest(plan, parts, kept).items()}
-        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        rows = perfect(2)
         self.assertEqual((self.sat(honest)["wrong"], self.sat(honest)["right"]), ([], 20))
         self.assertTrue(gold.result(rows, self.sat(honest))["passed"])
         self.assertFalse(gold.result(rows, self.sat(stretching))["passed"])

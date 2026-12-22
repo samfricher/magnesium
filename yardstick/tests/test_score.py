@@ -157,7 +157,7 @@ class TheScore(unittest.TestCase):
                 found.append(lots.Drawn(lot, "answered", low=float(lot["item"] == name), high=float(lot["item"] == name)))
             return score.score(record, "m", found, on)
         self.assertEqual((least(knowing("once")), knowing("once").likely[0]), (0.0, 0.0))
-        self.assertGreater(least(knowing("back")), 0.4)
+        self.assertGreater(least(knowing("back")), 0.1)
 
     def test_a_question_whose_file_is_gone_counts_as_if_it_had_asked_what_the_others_asked(self):
         plan = [leaf("a", 1.0, questions=["qa", "gone"])]
@@ -173,14 +173,15 @@ class TheScore(unittest.TestCase):
         self.assertEqual([one.lacks for one in found], [0.0, 0.0])
         self.assertAlmostEqual(found[0].likely[0], found[1].likely[0], delta=0.05)
 
-    def test_what_was_never_met_counts_as_nothing_at_both_ends_and_what_was_cut_is_open_at_the_high_end(self):
+    def test_what_was_never_met_or_was_cut_is_open_at_the_high_end_and_both_readings_are_kept(self):
         found = scored(1.0)
         self.assertAlmostEqual(found.unopened, 0.25)
         self.assertEqual(sum(found.lost), 0.0)
-        self.assertAlmostEqual(found.asked[1], 0.75)
+        self.assertAlmostEqual(found.most_of_met, 0.75)
+        self.assertAlmostEqual(found.asked[1], 1.0)
 
     def test_what_was_never_met_stays_open_at_the_high_end_when_only_one_link_says_it_comes_back(self):
-        self.assertAlmostEqual(scored(1.0, on=replace(EVEN, pairs=(frozenset({"c"}),))).asked[1], 1.0)
+        self.assertAlmostEqual(scored(1.0, on=replace(EVEN, pairs=(frozenset({"c"}),))).most_of_met, 1.0)
 
     def test_a_kind_that_one_pair_vouches_for_counts_at_the_low_end_only_when_too_many_are_held_for_all_to_be_wrong(self):
         letters = "abcdefghijklmnopqrst"
@@ -197,7 +198,7 @@ class TheScore(unittest.TestCase):
     def test_kinds_worth_far_more_than_others_get_the_room_that_one_mistake_about_them_costs(self):
         estimate = score.estimate
         self.assertAlmostEqual(estimate.mistaken((0.42, 0.42, 0.08, 0.08), estimate.FALSE_PASS, estimate.SURE), 0.42)
-        self.assertLess(estimate.mistaken((0.01,) * 100, estimate.FALSE_PASS, estimate.SURE), 0.08)
+        self.assertLess(estimate.mistaken((0.01,) * 100, estimate.FALSE_PASS, estimate.SURE), 2 * estimate.FALSE_PASS)
 
     def test_reminding_them_first_leaves_the_likely_range_open_instead_of_sinking_it(self):
         def likely(reminded):

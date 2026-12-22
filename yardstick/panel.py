@@ -204,15 +204,18 @@ def copied(said: dict, question: str, parts: list[dict]) -> set[str]:
     return {part for row in said["questions"] if row["id"] == question for part in row["parts"] if of[part] in said["tests"]}
 
 
-def in_full(some: set[str], parts: list[dict]) -> str:
-    return "\n".join(f"({p['marks']:g} marks) {p['asks']}" for p in parts if p["part"] in some)
+NEXT = "\n"
+
+
+def in_full(some: set[str], parts: list[dict]) -> list[str]:
+    return [f"({p['marks']:g} marks) {p['asks']}" for p in parts if p["part"] in some]
 
 
 def split(names: dict[str, str], listings: set[tuple[str, frozenset[str]]], copies: dict[str, set[str]], parts: list[dict], kept: Path | None = None) -> dict[tuple[str, frozenset[str]], dict[str, float]]:
     shared = {f"{n}": one for n, one in enumerate(sorted(((question, items) for question, items in listings if len(items) > 1 and copies.get(question)), key=lambda one: (one[0], sorted(one[1]))), 1)}
     if not shared:
         return {}
-    text = "\n\n".join(f"Question {n}:\n{in_full(copies[question], parts)}\nIts entries:\n" + "\n".join(f"- {item}: {names.get(item, item)}" for item in sorted(items)) for n, (question, items) in shared.items())
+    text = "\n\n".join(f"Question {n}:\n{NEXT.join(in_full(copies[question], parts))}\nIts entries:\n" + "\n".join(f"- {item}: {names.get(item, item)}" for item in sorted(items)) for n, (question, items) in shared.items())
     entry = model.shape(entry={"type": "string", "enum": sorted({item for _, items in shared.values() for item in items})}, share={"type": "number", "minimum": 0, "maximum": 1})
     shape = model.shape(questions={"type": "array", "minItems": len(shared), "items": model.shape(question={"type": "string", "enum": list(shared)}, entries={"type": "array", "items": entry})})
     runs = model.ask_all(lambda name: asked_once(SPLIT.replace("{questions}", text), shape, f"split-{name}", kept, lambda said: {row["question"] for row in said["questions"]} == set(shared), name), READERS)

@@ -688,7 +688,10 @@ class TheVerdict(unittest.TestCase):
         desk.levels["bad"] = 0.6
         self.assertRegex(desk.held("old", "bad")["says"], "No verdict: this same build showed a loss before, .*: kept 60% → 3")
         with mock.patch.object(trial, "RULERS", trial.RULERS[:-1]):
-            self.assertRegex(desk.held("old", "bad")["says"], "^Careful: .*No loss found.*This same build showed a loss before, by other rulers: kept 60% → 3")
+            with mock.patch.object(trial, "INSTALLED", desk.folder / "old"):
+                found = desk.held("old", "bad")
+            self.assertRegex(found["says"], "^Careful: .*No loss found.*This same build showed a loss before, by other rulers: kept 60% → 3")
+            self.assertEqual(found["code"], 2)
         self.assertIn("The build it was compared with showed a loss itself: kept", desk.held("bad", "next")["says"])
 
     def test_a_try_with_no_verdict_cannot_be_dropped_by_changing_a_letter_of_the_pages_or_of_either_build(self):

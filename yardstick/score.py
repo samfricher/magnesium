@@ -24,6 +24,16 @@ def block(record: Record, target: str, today: date) -> date:
     return min(test - timedelta(days=max(1, math.ceil((test - today).days / BLOCK)) * BLOCK) for test in tests)
 
 
+def stretch(record: Record, target: str, today: date) -> tuple[str, str]:
+    since, after = block(record, target, today), date.max
+    before = since - timedelta(days=BLOCK)
+
+    def draws(start: date, end: date) -> int:
+        return sum(lot["target"] == target and start.isoformat() <= lot["day"] < end.isoformat() for lot in record.lots)
+
+    return (before.isoformat(), since.isoformat()) if draws(since, after) < lots.FEWEST <= draws(before, since) else (since.isoformat(), after.isoformat())
+
+
 @dataclass
 class Paper:
     parts: dict[str, float]
@@ -67,6 +77,7 @@ class Score:
     empty_days: list[str]
     paper: Paper | None
     asked: tuple[float, float] = (0.0, 1.0)
+    most_of_met: float = 1.0
     likely: tuple[float, float] = (0.0, 1.0)
     mark: tuple[float, float] = (0.0, 1.0)
     allowed: tuple[float, float] = (estimate.FALSE_PASS, 0.0)
@@ -298,13 +309,15 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
     found.denied = estimate.allowance(estimate.FALSE_FAIL, kinds)
     if again:
         low, lost = estimate.surely(found.gained, found.allowed, sure), estimate.surely(found.lost, found.denied, sure)
-        found.asked = (low, max(low, 1 - lost - found.unopened))
+        found.asked, found.most_of_met = (low, max(low, 1 - lost)), max(low, 1 - lost - found.unopened)
     return found
 
 
-def verdict(found: Score, since: str, tampered: list[str], elsewhere: int = 0) -> str:
+def verdict(found: Score, since: str, tampered: list[str], elsewhere: int = 0, test: date | None = None) -> str:
     if tampered:
         return "void: the draw does not match its seed"
+    if test and any(one.lot["day"] >= test.isoformat() for one in found.drawn):
+        return f"no verdict: the record now says the test was on {test}, and questions were still being drawn for it on that day or later"
     if len(found.drawn) < lots.FEWEST:
         return f"no verdict: {len(found.drawn)} of at least {lots.FEWEST} draws since {since}"
     if found.paper is None:

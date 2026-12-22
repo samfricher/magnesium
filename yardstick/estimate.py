@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.04, 0.07, 0.10, 0.10
+FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.07, 0.07, 0.10, 0.10
 FOUR_WEEKS = 28
 FEW_KINDS, GRID = 60, 400
 STAKES = (0.5, 1.5, 5.0)
@@ -95,12 +95,3 @@ def as_rare(events: float, n: int, sure: float = SURE) -> float:
     whole = min(n, math.floor(events + 1e-9))
     part = min(1.0, max(0.0, events - whole))
     return limit(whole) + part * (limit(min(n, whole + 1)) - limit(whole))
-
-
-def days_until(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0), other_unopened: float = 0.0) -> int | None:
-    if not gained or not other_lost:
-        return None
-    for days in range(max(len(gained), len(other_lost)) + 1, FOUR_WEEKS + 1):
-        if above(*([sum(side) / len(side)] * days for side in (gained, other_lost)), passed, failed, other_unopened=other_unopened):
-            return days
-    return None

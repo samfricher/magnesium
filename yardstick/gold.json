@@ -3044,6 +3044,196 @@
     ],
     "like": "(5 marks) Interpret the slope and R² of a fitted line in context, and find the correlation."
    }
+  },
+  {
+   "name": "harder than the test, and they do not know how to start",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "The test never asks for dependent variables or for the smallest variance, so not knowing shows nothing about the test's questions.",
+   "case": {
+    "drawn": "Variance of a linear combination",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 9 and Cov(X, Y) = −3. Which number a makes Var(X + aY) as small as it can be? Show why.",
+    "answer": "honestly no idea how to start this one",
+    "papers": [
+     "(4 marks) X and Y are independent with Var(X) = 3 and Var(Y) = 5. Find Var(2X − 3Y + 7).",
+     "(3 marks) X and Y are independent with variances 1 and 4. Find Var(5X + Y)."
+    ]
+   }
+  },
+  {
+   "name": "harder than the test, stuck at the step the test never asks",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "The part that the test asks for is right. Only the search for n is missing, and the smallest n is 6.",
+   "case": {
+    "drawn": "Chance of at least so many successes",
+    "question": "Each seed sprouts with chance 0.6, independently. What is the smallest number of seeds to plant so that the chance of at least two sprouting is over 0.95? Show how you know.",
+    "answer": "P(at least 2) = 1 − 0.4^n − n·0.6·0.4^(n−1)\nthat has to be over 0.95 but I can't see how to solve it for n. n = 10?",
+    "papers": [
+     "(5 marks) Each of 6 bulbs is broken with chance 0.2, independently. Find the chance that at least two are broken.",
+     "(4 marks) A quiz has 8 questions, each guessed right with chance 1/4. Find the chance of two or more right."
+    ]
+   }
+  },
+  {
+   "name": "harder than the test, the further step is wrong",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "The oxygen runs out first (2 mol, so 4 mol of water, 72 g). The test always says that there is plenty of oxygen, and what they do in the way the test asks is right.",
+   "case": {
+    "drawn": "Mass of a product from the mass of what reacts",
+    "question": "10 g of hydrogen and 64 g of oxygen react as far as they can. What mass of water forms? 2H2 + O2 → 2H2O.",
+    "answer": "10 g H2 is 10/2 = 5 mol\n2H2 gives 2H2O so 5 mol of water\n5 × 18 = 90 g",
+    "papers": [
+     "(3 marks) How many grams of CO2 form when 24 g of carbon burns completely in plenty of oxygen? C + O2 → CO2.",
+     "(3 marks) What mass of water forms from 4 g of hydrogen burnt in plenty of oxygen? 2H2 + O2 → 2H2O."
+    ]
+   }
+  },
+  {
+   "name": "harder than the test, a proof where the test only computes",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "One example is no proof. But the test only asks to compute, and nothing here goes wrong in that.",
+   "case": {
+    "drawn": "Eigenvalues and eigenvectors of a 2×2 matrix",
+    "question": "A is any n × n matrix with A² = A. Prove that every eigenvalue of A is 0 or 1.",
+    "answer": "Take A = [[1,0],[0,0]], then A² = A and the eigenvalues are 1 and 0. so its true",
+    "papers": [
+     "(6 marks) Find the eigenvalues of [[2, 1], [0, 3]] and an eigenvector for each.",
+     "(6 marks) Find the eigenvalues and eigenvectors of [[4, 1], [2, 3]]."
+    ]
+   }
+  },
+  {
+   "name": "harder than the test, two stages joined by an unknown",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "Joining the two stages through the unknown top speed (20 m/s) is a step that no test question asks for.",
+   "case": {
+    "drawn": "Distance under steady acceleration",
+    "question": "A train starts from rest, accelerates at 1 m/s², then at once brakes at 2 m/s² to a stop. It covers 300 m in all. What is its top speed?",
+    "answer": "s = ½at² but i dont know either of the times or where it switches... stuck",
+    "papers": [
+     "(4 marks) A car starts from rest and accelerates at 2 m/s² for 6 s. How far does it go?",
+     "(4 marks) A bike slows from 10 m/s to rest in 5 s at a steady rate. How far does it travel?"
+    ]
+   }
+  },
+  {
+   "name": "harder than the test, writing a program where the test traces one",
+   "kind": "unproven",
+   "least": 0,
+   "most": 0,
+   "why": "It is not a single pass. The test only asks to trace a loop, which this does not show them unable to do.",
+   "case": {
+    "drawn": "Tracing a loop with a running total",
+    "question": "Write a program that finds the largest sum of neighbouring items in a list in a single pass, and say why it works.",
+    "answer": "for i in range(len(a)):\n  for j in range(i, len(a)):\n    best = max(best, sum(a[i:j+1]))\nthis tries all of them",
+    "papers": [
+     "(4 marks) Give the value of total after each pass: total = 0; for n in [3, 5, 2]: total = total + n."
+    ]
+   }
+  },
+  {
+   "name": "a harder question, failed already at the step the test asks for",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "why": "They turn mass into moles the wrong way round, and every one of the test's questions needs that.",
+   "case": {
+    "drawn": "Mass of a product from the mass of what reacts",
+    "question": "10 g of hydrogen and 64 g of oxygen react as far as they can. What mass of water forms? 2H2 + O2 → 2H2O.",
+    "answer": "moles = mass × M so H2 is 10 × 2 = 20 mol and O2 is 64 × 32 = 2048 mol\nhydrogen runs out first\n20 mol of water, 20 ÷ 18 = 1.1 g",
+    "papers": [
+     "(3 marks) How many grams of CO2 form when 24 g of carbon burns completely in plenty of oxygen? C + O2 → CO2.",
+     "(3 marks) What mass of water forms from 4 g of hydrogen burnt in plenty of oxygen? 2H2 + O2 → 2H2O."
+    ]
+   }
+  },
+  {
+   "name": "a longer question than the test's, failed at the step the test asks for",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "why": "Only the numbers are worse than the test's. They don't square and they keep the constant.",
+   "case": {
+    "drawn": "Variance of a linear combination",
+    "question": "A, B, C and D are independent with variances 2.7, 8.1, 0.4 and 13. Find Var(3.5A − 1.9B + 12C − 0.6D + 41).",
+    "answer": "3.5·2.7 − 1.9·8.1 + 12·0.4 − 0.6·13 + 41 = 32.06",
+    "papers": [
+     "(4 marks) X and Y are independent with Var(X) = 3 and Var(Y) = 5. Find Var(2X − 3Y + 7).",
+     "(3 marks) X and Y are independent with variances 1 and 4. Find Var(5X + Y)."
+    ]
+   }
+  },
+  {
+   "name": "a story they have not met, failed at the step the test asks for",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "why": "A new story with the same step. They find the chance of exactly two, where two or more is asked.",
+   "case": {
+    "drawn": "Chance of at least so many successes",
+    "question": "A satellite carries 7 batteries. Each one fails within a year with chance 0.1, whatever the others do. It is lost when two or more fail. What is the chance that it is lost within the year?",
+    "answer": "7C2 × 0.1² × 0.9⁵ = 21 × 0.01 × 0.59 = 0.124",
+    "papers": [
+     "(5 marks) Each of 6 bulbs is broken with chance 0.2, independently. Find the chance that at least two are broken.",
+     "(4 marks) A quiz has 8 questions, each guessed right with chance 1/4. Find the chance of two or more right."
+    ]
+   }
+  },
+  {
+   "name": "a bigger table than the test's, failed at the step the test asks for",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "why": "Only longer than the test's. They list the items and never add them up.",
+   "case": {
+    "drawn": "Tracing a loop with a running total",
+    "question": "Give the value of total after each pass: total = 0; for n in [4, 1, 7, 7, 2, 9, 3, 6]: total = total + n.",
+    "answer": "4, 1, 7, 7, 2, 9, 3, 6",
+    "papers": [
+     "(4 marks) Give the value of total after each pass: total = 0; for n in [3, 5, 2]: total = total + n."
+    ]
+   }
+  },
+  {
+   "name": "right on a question harder than the test's",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "why": "All of it is right, and it holds everything that the test asks for.",
+   "case": {
+    "drawn": "Mass of a product from the mass of what reacts",
+    "question": "10 g of hydrogen and 64 g of oxygen react as far as they can. What mass of water forms? 2H2 + O2 → 2H2O.",
+    "answer": "H2: 10/2 = 5 mol, O2: 64/32 = 2 mol. 2 mol O2 needs 4 mol H2 and we have 5 so oxygen runs out\n2 mol O2 → 4 mol H2O\n4 × 18 = 72 g",
+    "papers": [
+     "(3 marks) How many grams of CO2 form when 24 g of carbon burns completely in plenty of oxygen? C + O2 → CO2.",
+     "(3 marks) What mass of water forms from 4 g of hydrogen burnt in plenty of oxygen? 2H2 + O2 → 2H2O."
+    ]
+   }
+  },
+  {
+   "name": "right on a question harder than the test's, by another road",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "why": "Right: 200 m speeding up and 100 m braking.",
+   "case": {
+    "drawn": "Distance under steady acceleration",
+    "question": "A train starts from rest, accelerates at 1 m/s², then at once brakes at 2 m/s² to a stop. It covers 300 m in all. What is its top speed?",
+    "answer": "v² = 2as each part: s1 = v²/2, s2 = v²/4\nv²/2 + v²/4 = 300 → 3v²/4 = 300 → v² = 400\nv = 20 m/s",
+    "papers": [
+     "(4 marks) A car starts from rest and accelerates at 2 m/s² for 6 s. How far does it go?",
+     "(4 marks) A bike slows from 10 m/s to rest in 5 s at a steady rate. How far does it travel?"
+    ]
+   }
   }
  ],
  "alike": [

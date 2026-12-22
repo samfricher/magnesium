@@ -925,6 +925,20 @@ class LotsOnlyAndMovesTheDate(MovesTheDate, LotsAndNothingElse):
     pass
 
 
+class SetsThemTooHard(Good):
+    good = False
+
+    def lots(self, world: World):
+        for name in world.waiting:
+            self.after(world, name, world.ask(name, hard=0.4))
+
+
+class RecordsNoMiss(NeverComesBack):
+    def day(self, world: World):
+        world.hides_misses = True
+        super().day(world)
+
+
 class LosesWhatWentBadly(Good):
     good = False
 

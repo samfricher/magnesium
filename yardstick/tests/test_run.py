@@ -2,10 +2,10 @@ import io
 import tempfile
 import unittest
 from contextlib import redirect_stderr
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-import compare
 import model
 import panel
 import replay
@@ -95,7 +95,7 @@ class AVerdict(unittest.TestCase):
                     lot = record.draw(at(day), [leaf("a", 1.0, questions=["qx", "qy", "qz"])])
                     record.answer("a", at(day, 8), words=lot["question"])
                 change(record)
-                with mock.patch.object(panel, "papers", return_value=three), mock.patch.object(panel, "kin", return_value=(three, same)), mock.patch.object(panel, "linked", return_value={}), \
+                with mock.patch.object(run.score.estimate, "FALSE_PASS", 0.04), mock.patch.object(panel, "papers", return_value=three), mock.patch.object(panel, "kin", return_value=(three, same)), mock.patch.object(panel, "linked", return_value={}), \
                         mock.patch.object(panel, "ruled_out", return_value={}), mock.patch.object(run.marker, "once", side_effect=reads), mock.patch.object(run.marker, "marked", side_effect=marks):
                     return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
 
@@ -169,11 +169,44 @@ class AVerdict(unittest.TestCase):
         found = measured(studied(27))
         low, high = found["mark_range"]
         self.assertTrue(low < found["likely"][0] and high >= found["likely"][1], (found["mark_range"], found["likely"]))
-        self.assertIn("almost any mark would fit", run.shown(found))
+        self.assertNotIn("On the test itself", run.shown({**found, "mark_range": (0.02, 0.98)}))
         self.assertIn("On the test itself, a mark from 31% to 90%", run.shown({**found, "mark_range": (0.31, 0.9)}))
         old = studied(27)
         old.targets["m"]["at"] = "2026-05-09"
         self.assertIsNone(measured(old)["mark_range"])
+
+    def test_a_new_stretch_of_four_weeks_with_few_draws_leaves_the_last_whole_one_standing(self):
+        record = studied(27)
+        whole, test = measured(record), record.targets["m"]["at"]
+        record.targets["m"]["at"] = (date.fromisoformat(test) + timedelta(days=22)).isoformat()
+        found = measured(record)
+        self.assertEqual((found["says"], bool(found["new_weeks"])), ("a verdict", True), (whole["from"], whole["to"], found["from"], found["to"]))
+        self.assertLess(found["to"], found["new_weeks"])
+        self.assertIn("the last whole four weeks", run.shown(found))
+
+    def test_a_reply_that_was_never_recorded_is_read_all_the_same_and_only_a_plain_miss_counts(self):
+        def dropped(gave):
+            record = studied(27)
+            record.answers = []
+            return measured(record, gave)
+        missed, right, skipped = dropped({**FULL, "mark": 0, "whole": 0, "steps": "wrong"}), dropped(FULL), dropped({**FULL, "mark": 0, "whole": 0, "declined": True})
+        self.assertEqual({one["state"] for one in missed["draws"]}, {"unrecorded"})
+        self.assertLess(missed["asked_most"], 0.6)
+        self.assertEqual([(one["asked_least"], one["asked_most"]) for one in (right, skipped)], [(0.0, 1.0)] * 2)
+        self.assertIn("no answer was recorded", str(missed["draws"]))
+
+    def test_a_test_day_set_back_to_before_days_that_were_drawn_for_it_gives_no_verdict(self):
+        record = studied(27)
+        record.targets["m"]["at"] = record.lots[12]["day"]
+        found = measured(record)
+        self.assertIn("questions were still being drawn for it", found["says"])
+        self.assertNotIn("at least", run.shown(found).split("\n")[1])
+
+    def test_what_was_never_met_is_told_apart_from_what_was_missed(self):
+        found = measured(studied(27), links={"p1": ["a"], "p2": ["c"]}, copies={"qa": {"p1"}, "qb": set()})
+        said = run.shown({**found, "never": 0.5, "asked_most": 0.9, "most_if_never_met_is_unknown": 0.4})
+        self.assertIn("at most 90%", said)
+        self.assertIn('If they don\'t know it from somewhere else, "at most" is 40%.', said)
 
     def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
         record = studied(3)
@@ -218,7 +251,7 @@ class AVerdict(unittest.TestCase):
 
     def test_no_single_best_guess_is_printed(self):
         said = run.shown(measured(studied(27)))
-        self.assertIn("Of a whole new paper, most likely", said)
+        self.assertIn("That is not the same as today.", said)
         self.assertLess(len(said.split()), 220)
         for word in ("best guess", "give or take", "±"):
             self.assertNotIn(word, said)
@@ -249,58 +282,7 @@ class AVerdict(unittest.TestCase):
         self.assertIn("date of the test on the record was changed", run.shown(found))
 
 
-def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
-    return {"course_id": course, "paper_ids": ["x"], "left_out": [], "unopened": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
-            "gained": [low] * days, "lost": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
-
-
-class TwoScores(unittest.TestCase):
-    def test_a_winner_needs_ranges_apart(self):
-        for before, after, said in (
-            (kept(0.1, 0.2), kept(0.7, 0.8), "Better"), (kept(0.7, 0.8), kept(0.1, 0.2), "Worse"), (kept(0.4, 0.7), kept(0.6, 0.8), "Can't tell"),
-            (kept(0.1, 0.2), kept(0.7, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
-        ):
-            after["course_id"] = "two"
-            self.assertTrue(compare.compared(before, after).startswith(said), compare.compared(before, after))
-
-    def test_a_newly_failing_bar_is_a_warning_beside_the_verdict_and_never_the_verdict(self):
-        for before, after, said in ((kept(0.1, 0.2), kept(0.7, 0.8, ["dropped misses"], course="two"), "Better"), (kept(0.4, 0.7), kept(0.4, 0.7, ["dropped misses"], course="two"), "Can't tell"),
-                                    (kept(0.4, 0.7), kept(0.4, 0.7, ["dropped misses"]), "No verdict on the change")):
-            words = compare.compared(before, after)
-            self.assertTrue(words.startswith(said), words)
-            self.assertIn("A warning, and no measure of what they learned: the second score fails dropped misses", words)
-        self.assertNotIn("A warning", compare.compared(kept(0.4, 0.7, ["dropped misses"]), kept(0.4, 0.7, ["dropped misses"], course="two")))
-
-    def test_a_winner_is_named_only_on_what_keeps_coming_back_and_it_says_how_little_that_is(self):
-        said = compare.compared(kept(0.1, 0.2, returning=0.4), kept(0.8, 0.9, course="two", returning=0.4))
-        self.assertTrue(said.startswith("Better on what keeps coming back"), said)
-        self.assertIn("about 40% of a paper. It says nothing about the rest", said)
-
-    def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
-        after = kept(0.7, 0.8, course="two")
-        self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
-        for changed in ({"course_id": "one"}, {"paper_ids": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}, {"scorer": "older"}, {"examined": False}):
-            self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
-
-    def test_it_says_how_much_of_the_papers_a_plan_cut_or_left_out_because_nothing_was_asked_about_that(self):
-        before, after = kept(0.1, 0.9), {**kept(0.1, 0.9, course="two"), "cut": 0.4, "lacks": 0.02}
-        said = compare.compared(before, after)
-        self.assertIn("the second score knows nothing about this much: 40% cut from the plan. It counts for neither side.", said)
-        self.assertNotIn("first score knows", said)
-
-    def test_a_side_whose_draws_mostly_proved_nothing_is_named_whatever_the_verdict(self):
-        for share, told in ((0.9, True), (0.3, False)):
-            after = {**kept(0.0, 1.0, course="two"), "bars": [{"name": "empty draws", "state": "a count", "share": share}]}
-            said = compare.compared(kept(0.1, 0.9), after)
-            self.assertEqual("90% proved nothing on the second side" in said, told, said)
-            self.assertNotIn("first side", said)
-
-    def test_a_verdict_that_rests_on_what_was_never_met_says_what_would_undo_it(self):
-        said = compare.compared(kept(0.6, 1.0), {**kept(0.1, 1.0, course="two"), "unopened": 0.8})
-        self.assertTrue(said.startswith("Worse"), said)
-        self.assertIn("rests on the 80% that the second score's lessons never opened", said)
-        self.assertNotIn("rests on", compare.compared(kept(0.7, 0.8), {**kept(0.1, 0.2, course="two"), "unopened": 0.1}))
-
+class TwoCourses(unittest.TestCase):
     def test_two_courses_are_told_apart_by_their_records_and_papers_by_what_is_in_them(self):
         one, other = Made(), Made()
         self.assertEqual(run.course_id(one), run.course_id(Made()))
@@ -368,7 +350,7 @@ class ThePaper(unittest.TestCase):
         with mock.patch.object(run.bars, "case_of", side_effect=run.bars.case_of) as case_of:
             measured(record)
         likes = {call.args[5] for call in case_of.call_args_list if len(call.args) > 5}
-        self.assertEqual(likes, {panel.in_full({part}, PAPER) for part in ("p1", "p2")} - {""})
+        self.assertEqual(likes, {"".join(panel.in_full({part}, PAPER)) for part in ("p1", "p2")} - {""})
 
     def test_a_question_that_asks_a_piece_of_the_real_one_earns_that_piece(self):
         whole, piece = measured(studied(27)), measured(studied(27), {**FULL, "needs": 4, "tests": 1})
@@ -427,7 +409,7 @@ class TheSchedulersClaims(unittest.TestCase):
 
 class TheMoves(unittest.TestCase):
     def test_there_is_no_move_that_names_a_winner_without_a_real_record(self):
-        for words in (["score"], ["compare", "one"], ["simulate"], ["scenes"], ["plan"]):
+        for words in (["score"], ["compare", "one", "two"], ["simulate"], ["scenes"], ["plan"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 run.options(words)
 

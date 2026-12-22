@@ -70,7 +70,7 @@ def dropped_misses(record: Record, target: str, now_ms: int) -> Bar:
     unanswered = defaultdict(int)
     for task in sorted(record.tasks.values(), key=lambda one: one["at_ms"]):
         day = study_day(task["at_ms"])
-        if task["task_no"] not in answered and len(task["items"]) == 1 and unanswered[day] < LEFT_A_DAY:
+        if task["task_no"] not in answered and len(task["items"]) == 1 and unanswered[day] < LEFT_A_DAY and not record.unrecorded(task, record.day_of(task["at_ms"])[1]):
             unanswered[day] += 1
             for one in {record.home(task["items"][0]), record.key(task["items"][0])}:
                 left[one].append(task["at_ms"])
@@ -188,9 +188,9 @@ def titled(record: Record, lot: dict) -> str:
     return lot.get("title") or record.named(record.home(lot["item"]))
 
 
-def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), links: dict | None = None, like: str = "", title: str = "") -> Case:
+def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), links: dict | None = None, like: str = "", title: str = "", tests: list[str] = ()) -> Case:
     task, now = record.tasks[answer["task_no"]], record.home(item)
-    asked, answered = record.turns[task["turn_no"]], record.turns[answer["turn_no"]]
+    asked, answered = record.turns[task["turn_no"]], record.turn_of(answer)
     begin = min(day_begins(study_day(task["at_ms"])), task["at_ms"] - lots.WARM)
     theirs, sent = record.their_messages(answer), record.sent_in(answer)
     ended = max((m["at_ms"] for m in theirs), default=answered["at_ms"])
@@ -206,7 +206,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     old = sorted((t for t in record.tasks.values() if t["at_ms"] < task["at_ms"] and (t["at_ms"] < begin or " ".join(record.question(t).split()) != " ".join(question.split()))), key=lambda t: (not same & {one for item in t["items"] for one in (record.home(item), record.key(item))}, -t["at_ms"]))
     asked_before = list(dict.fromkeys(filter(None, (" ".join((t["words"] or record.question(t)).split())[:MOST_ASKED] for t in old))))[:LAST_ASKED]
     earlier += [f"The last study day before, {last}:\n{lately[-LAST_DAY:]}"] if lately else []
-    papers = panel.asked_like(record, now, list(parts), links or {})
+    papers = list(tests) or panel.asked_like(record, now, list(parts), links or {})
     pictures, missing = record.pictures(question)
     seen, unseen = record.pictures("\n\n".join(m["text"] for m in today))
     from_them = [path for m in today if m["speaker"] == "learner" for path in record.sent(m["text"])]

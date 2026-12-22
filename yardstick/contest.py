@@ -5,7 +5,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 
 import arena
-import compare
+import estimate
 import policies
 from common import percent, table
 
@@ -14,6 +14,17 @@ CLEARLY_WORSE, A_TIE = 0.10, 0.05
 FAR_APART, SPEAKS, MONTHS = 0.40, 0.10, 90
 ENDS = ("over", "under", "flattered", "short", "missed")
 SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (60, arena.TWO), (45, arena.UNTIDY), (90, arena.UNTIDY), (90, arena.SHORT))
+
+
+def ahead(one: dict, other: dict) -> bool:
+    return estimate.above(one["gained"], other["lost"], one["allowed"], other["denied"], other_unopened=other["unopened"])
+
+
+def named(before: dict, after: dict) -> tuple[int, bool]:
+    for one, other, way in ((after, before, 1), (before, after, -1)):
+        if {one["says"], other["says"]} == {"a verdict"} and ahead(one, other):
+            return way, not ahead(one, {**other, "unopened": 0.0})
+    return 0, False
 
 
 def one(job: tuple) -> tuple:
@@ -31,13 +42,13 @@ def wrong(good, bad, way: int, rests: bool, by: float = 0.0) -> bool:
 
 
 def off(ran) -> dict[str, bool]:
-    return {"over": ran.back is not None and ran.least > ran.back, "under": ran.back is not None and ran.most < ran.back, "flattered": ran.likely[0] > ran.truth, "short": ran.likely[1] < ran.truth,
+    return {"over": ran.back is not None and ran.least > ran.back, "under": ran.back is not None and (ran.most < ran.really or ran.most_of_met < ran.back), "flattered": ran.likely[0] > ran.truth, "short": ran.likely[1] < ran.truth,
             "missed": ran.kept["says"] == "a verdict" and not ran.fits[0] <= ran.mark <= ran.fits[1]}
 
 
 def side_by_side(job: tuple[list[str], dict[str, dict]]) -> list[tuple]:
     good, kept = job
-    return [(g, name, *compare.named(kept[g], mine)) for name, mine in kept.items() if name not in good for g in good]
+    return [(g, name, *named(kept[g], mine)) for name, mine in kept.items() if name not in good for g in good]
 
 
 def verdicts(found: dict[str, dict], at_once: int) -> list[tuple]:
@@ -123,7 +134,7 @@ def shown(result: dict) -> str:
              ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
     return "\n".join([
         table(["teacher (* bad)", "what comes back", "truth", "a whole paper", "truth", "tutor's marks", "low end too high", "high end too low", "likely range too high", "likely range too low", "mark outside its range", "verdicts", "of them on what was never met", "wrong verdicts", "told apart", "clears all bars", "what failed"], rows), "",
-        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's with the same command a person uses. It gave {result['verdicts']} verdicts. {result['wrong']} named the one whose learner could really do less, {result['wrong_by_more']} of them by more than five points, wherever they had it from, on what comes back. The table counts only those of more than five points, because two teachers who are as good as each other have no right order. A verdict that rests on what was never met says so, and is held only to what the lessons left. "
+        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's. It gave {result['verdicts']} verdicts. {result['wrong']} named the one whose learner could really do less, {result['wrong_by_more']} of them by more than five points, wherever they had it from, on what comes back. The table counts only those of more than five points, because two teachers who are as good as each other have no right order. A verdict that rests on what was never met says so, and is held only to what the lessons left. "
         "Of the runs in which the learner knows at least ten points less of what comes back, told apart is how many the comparison named. This tests the scorer. It says nothing about Magnesium.",
         *([f"With that many, {', '.join(result['run_again'])} looked at fault, which happens by luck too. Each was run again on {AGAIN * result['runs']} new learners and judged on those alone."] if result["run_again"] else []),
         *([f"At fault: {', '.join(result['at_fault'])}."] if result["at_fault"] else [])])

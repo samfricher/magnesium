@@ -79,6 +79,18 @@ class WhatBecameOfIt(unittest.TestCase):
         record.answer(lot["item"], at(3, 8), task=task)
         self.assertEqual(self.state(record, lot), "late")
 
+    def test_a_reply_nobody_recorded_is_found_up_to_the_tutors_next_words_that_day(self):
+        record = Made()
+        lot = drawn(record)
+        task = record.set(lot["item"], at(1, 8))
+        record.turn(at(1, 8.1), learner="I got 12.")
+        record.turn(at(1, 8.2), learner="No, 13.", tutor="It is 14.")
+        record.turn(at(1, 8.3), learner="Then 14.")
+        found = lots.found(record, lot)
+        self.assertEqual((found.state, record.said(found.answer)), ("unrecorded", "I got 12.\n\nNo, 13."))
+        record.answer(lot["item"], at(1, 8.4), task=task)
+        self.assertEqual(self.state(record, lot), "answered")
+
     def test_teaching_it_that_day_even_in_the_message_that_sets_it_spoils_it(self):
         for hour in (7, 8):
             record = Made()

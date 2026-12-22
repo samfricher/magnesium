@@ -193,7 +193,7 @@ def held(before: Path, after: Path, out: Path, windows: tuple[tuple[Path, Path],
                          "installed": INSTALLED.is_file() and binaries[0] == digest(INSTALLED), "no_app": not INSTALLED.is_file(), "judged_otherwise": any(row.get("judge") != judge for row in ended)})
     note(path, {**ran, "what": "verdict", "seed": begun[0]["seed"], "says": found["says"], "losses": found["losses"], "tested": found["lessons"] >= FEWEST, "judge": judge})
     held_there = [row["what"] for row in logged(path)]
-    clean = found["says"].startswith("No loss found") and INSTALLED.is_file() and binaries[0] == digest(INSTALLED)
+    clean = found["says"].startswith("No loss found") and "showed a loss" not in found["says"] and INSTALLED.is_file() and binaries[0] == digest(INSTALLED)
     return {**found, "code": 0 if clean else 2 if "No loss found" in found["says"] else 1, "one_window": digest(*windows[0]) == digest(*windows[1]), "log": f"{path}, which holds {held_there.count('lesson')} lessons and {held_there.count('verdict')} verdicts"}
 
 
