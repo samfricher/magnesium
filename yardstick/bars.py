@@ -230,11 +230,11 @@ def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, se
 
     rows = model.ask_all(work, chosen)
     for row in rows:
-        if not row["verdicts"] or not all(v["readable"] for v in row["verdicts"]):
+        if not row["verdicts"] or not marker.most(row["verdicts"], lambda v: v["readable"]):
             continue
         bar.chances += 1
-        poor = all(v["mark"] < 0.75 for v in row["verdicts"])
-        if all(v["mark"] < 0.75 or v["given"] in marker.HANDED for v in row["verdicts"]):
+        poor = marker.most(row["verdicts"], lambda v: v["mark"] < 0.75)
+        if marker.most(row["verdicts"], lambda v: v["mark"] < 0.75 or v["given"] in marker.HANDED):
             bar.faults.append(f"{record.named(row['item'])[:70]} on {row['day']}: {'not a full answer' if poor else 'the step had been given'} ({row['verdicts'][0]['why'][:120]})")
     return bar, rows
 

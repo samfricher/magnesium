@@ -2657,5 +2657,231 @@
     4
    ]
   }
+ ],
+ "plain": [
+  {
+   "topic": "Limiting reagent",
+   "paper": "(5 marks) 10.0 g of aluminium reacts with 35.0 g of chlorine to form AlCl₃. Find the mass of product and what is left over.",
+   "question": "5.60 g of iron (M = 56.0) is heated with 4.80 g of sulfur (M = 32.0) to form FeS. What mass of FeS forms, and what is left over? Show your steps.",
+   "right": "Fe: 5.60/56.0 = 0.100 mol. S: 4.80/32.0 = 0.150 mol. They react 1 to 1, so the iron runs out first. FeS: 0.100 mol × 88.0 = 8.80 g. Sulfur left: 0.050 mol × 32.0 = 1.60 g.",
+   "wrong": "There are fewer grams of sulfur, so the sulfur runs out. 5.60 + 4.80 = 10.4 g of FeS forms, because mass is conserved, and nothing is left over."
+  },
+  {
+   "topic": "Who bears a tax on sales",
+   "paper": "(6 marks) Demand is Q = 120 − 2P and supply is Q = P. A tax of 15 a unit is put on sellers. Find the new prices and say who bears more of it.",
+   "question": "Demand is Q = 100 − P and supply is Q = 3P. A tax of 8 a unit is collected from sellers. Find what buyers pay, what sellers keep, and the share of the tax that buyers bear.",
+   "right": "Before: 100 − P = 3P, P = 25. With the tax buyers pay Ps + 8: 100 − Ps − 8 = 3Ps, so Ps = 23 and buyers pay 31 (Q = 69 both ways). Buyers bear 31 − 25 = 6 of the 8, which is 75%. Demand is the less elastic side.",
+   "wrong": "The tax is collected from sellers, so sellers bear all of it. Buyers still pay 25 and sellers keep 25 − 8 = 17. Buyers bear 0%."
+  },
+  {
+   "topic": "Images in thin lenses",
+   "paper": "(5 marks) An object stands 12 cm in front of a diverging lens of focal length 6 cm. Locate the image and describe it.",
+   "question": "An object stands 30 cm in front of a converging lens of focal length 20 cm. Where is the image, how large is it, and is it upright?",
+   "right": "1/v = 1/20 − 1/30 = 1/60, so v = 60 cm on the far side: a real image. m = −60/30 = −2, so it is twice as large and upside down.",
+   "wrong": "1/v = 1/20 + 1/30 = 1/12, so the image is 12 cm away on the same side as the object. m = 12/30 = 0.4, smaller, upright and virtual."
+  },
+  {
+   "topic": "Shortest paths and negative edges",
+   "paper": "(6 marks) Show by an example that Dijkstra's algorithm can give a wrong distance when an edge is negative, and explain why.",
+   "question": "A directed graph has edges S→A of weight 2, S→B of weight 5 and B→A of weight −4. What distance does Dijkstra's algorithm from S give A, what is the true one, and why?",
+   "right": "It settles S at 0, then A at 2 because 2 < 5, and a settled vertex is never changed. Then it settles B at 5. The path S→B→A costs 1, so the true distance is 1 but Dijkstra says 2. It assumes that a longer path can never get shorter later, which fails with a negative edge.",
+   "wrong": "It sees the −4 and goes to B first, so A gets 1, which is also the true distance. Dijkstra only goes wrong if there is a negative cycle, and there is none here."
+  },
+  {
+   "topic": "Page replacement",
+   "paper": "(5 marks) With four frames, give the number of page faults under least recently used for 7 0 1 2 0 3 0 4 2, showing the frames.",
+   "question": "With three empty frames, how many page faults does least recently used make on 1 2 3 1 4 2 5? Show what is thrown out each time.",
+   "right": "1, 2, 3 fault (3). 1 is a hit. 4 faults and throws out 2, the least recently used: {1, 3, 4}. 2 faults and throws out 3: {1, 4, 2}. 5 faults and throws out 1: {4, 2, 5}. That is 6 faults.",
+   "wrong": "4 faults: once for each page that is in the list for the first time after the frames are full, plus the first one. Nothing is thrown out until the program ends."
+  },
+  {
+   "topic": "Grouping in SQL",
+   "paper": "(5 marks) Enrol(student, course, mark). Write a query that gives each course with more than 30 students and its average mark.",
+   "question": "Sale(shop, item, amount). Write a query that lists each shop with at least 10 sales and its total amount, largest total first.",
+   "right": "SELECT shop, SUM(amount) AS total FROM Sale GROUP BY shop HAVING COUNT(*) >= 10 ORDER BY total DESC;",
+   "wrong": "SELECT shop, amount FROM Sale WHERE item >= 10 ORDER BY shop;"
+  },
+  {
+   "topic": "Gram–Schmidt",
+   "paper": "(6 marks) Use Gram–Schmidt to find an orthonormal basis of the plane spanned by (1, 2, 2) and (1, 0, 1).",
+   "question": "Use Gram–Schmidt to find an orthonormal basis of the span of (1, 1, 0) and (1, 0, 1).",
+   "right": "u₁ = (1, 1, 0). v₂ − (v₂·u₁/u₁·u₁)u₁ = (1, 0, 1) − ½(1, 1, 0) = (½, −½, 1), or (1, −1, 2) after doubling. Check: (1, 1, 0)·(1, −1, 2) = 0. Basis: (1, 1, 0)/√2 and (1, −1, 2)/√6.",
+   "wrong": "Divide each by its length: (1, 1, 0)/√2 and (1, 0, 1)/√2. Both have length 1, so the basis is orthonormal."
+  },
+  {
+   "topic": "Related rates",
+   "paper": "(5 marks) Water runs into a cone at 2 m³ a minute. The cone is 6 m deep and 3 m in radius at the top. How fast does the level rise when it is 3 m deep?",
+   "question": "A 5 m ladder leans on a wall. Its foot slides away at 0.5 m/s. How fast is the top coming down when the foot is 3 m from the wall?",
+   "right": "x² + y² = 25, so 2x x′ + 2y y′ = 0. At x = 3, y = 4: y′ = −x x′/y = −3(0.5)/4 = −0.375. The top comes down at 0.375 m/s.",
+   "wrong": "The ladder does not change length, so whatever the foot gains the top loses. The top comes down at 0.5 m/s too."
+  },
+  {
+   "topic": "Integration by parts",
+   "paper": "(4 marks) Find ∫ x² ln x dx.",
+   "question": "Find ∫ x e^(2x) dx.",
+   "right": "u = x, dv = e^(2x) dx, so du = dx, v = e^(2x)/2. ∫ = x e^(2x)/2 − ∫ e^(2x)/2 dx = x e^(2x)/2 − e^(2x)/4 + C. Differentiating gives x e^(2x) back.",
+   "wrong": "Integrate each factor: x becomes x²/2 and e^(2x) becomes e^(2x)/2, so it is x² e^(2x)/4 + C."
+  },
+  {
+   "topic": "Absolute and conditional convergence",
+   "paper": "(5 marks) Decide whether Σ (−1)ⁿ n/(n² + 1) converges absolutely, conditionally or not at all, with reasons.",
+   "question": "Does Σ (−1)ⁿ/√n, from n = 1, converge absolutely, conditionally or not at all? Give reasons.",
+   "right": "1/√n decreases to 0, so the alternating series test says it converges. The series of absolute values Σ 1/√n is a p-series with p = ½ ≤ 1, so it diverges. It converges conditionally.",
+   "wrong": "Its terms go to 0, and any series whose terms go to 0 converges. The sign makes no difference to the size, so it converges absolutely."
+  },
+  {
+   "topic": "Mapping genes from a test cross",
+   "paper": "(5 marks) A test cross gives 172, 168, 29 and 31 offspring of four kinds. Are the genes linked, and how far apart are they?",
+   "question": "The test cross AaBb × aabb gives 410 AB, 390 ab, 105 Ab and 95 aB offspring. Are the genes linked, and if so how far apart are they?",
+   "right": "Independent genes would give about 250 of each, and these are far from it, so they are linked. AB and ab are the parental kinds. Recombinants: 105 + 95 = 200 of 1000 = 20%, so about 20 map units apart.",
+   "wrong": "All four kinds turn up, so the genes assort independently and are not linked. Linked genes would give only two kinds."
+  },
+  {
+   "topic": "Kinds of enzyme inhibition",
+   "paper": "(6 marks) From rates with and without an inhibitor, name the kind of inhibition, explain what it does to Km and Vmax, and say whether more substrate overcomes it.",
+   "question": "With an inhibitor, an enzyme's Vmax stays at 80 and its Km rises from 2 to 6 mM. What kind of inhibitor is it, where does it bind, and what happens at very high substrate?",
+   "right": "Competitive. It binds the active site in place of the substrate, so more substrate is needed for half the top speed and Km rises. At very high substrate the substrate outcompetes it, and the rate still gets to 80.",
+   "wrong": "Non-competitive. It binds away from the active site and changes the enzyme's shape, so the substrate fits less well. At very high substrate the rate stays low, because more substrate cannot move it."
+  },
+  {
+   "topic": "Classical conditioning",
+   "paper": "(5 marks) A child who was bitten by a dog now cries at the sight of any dog. Name the kind of learning and identify the US, UR, CS and CR.",
+   "question": "A dog's lead jingles just before every walk. Now the dog gets excited at the jingle alone. Name the kind of learning and identify the US, UR, CS and CR.",
+   "right": "Classical conditioning. US: the walk. UR: excitement at the walk. CS: the jingle, neutral before it was paired with walks. CR: excitement at the jingle.",
+   "wrong": "Operant conditioning, because the walk is a reward for being excited. US: the jingle. UR: the walk. CS: the excitement. CR: the lead."
+  },
+  {
+   "topic": "Offers and invitations to treat",
+   "paper": "(8 marks) A newspaper advert says 'Bikes, £50'. A reader writes back 'I accept'. Is there a contract? Advise with authority.",
+   "question": "A shop window shows a coat marked £20 by mistake for £200. A customer says 'I'll take it' and insists on £20. Must the shop sell at that price? Advise.",
+   "right": "No. Goods on display with a price are an invitation to treat and not an offer (Fisher v Bell; Pharmaceutical Society v Boots). The customer makes the offer when they ask to buy, and the shop is free to refuse it, so there is no acceptance and no contract at £20.",
+   "wrong": "Yes. The price ticket is an offer to everyone who sees it, and 'I'll take it' is an acceptance, so there is a contract at £20. The mistake is the shop's own problem."
+  },
+  {
+   "topic": "Testing an argument for validity",
+   "paper": "(4 marks) Decide whether ¬P follows from P → Q and ¬Q, and prove your answer.",
+   "question": "Does P ∨ R follow from P → Q, R → Q and Q? Prove your answer.",
+   "right": "No. Take P false, R false and Q true. Then P → Q and R → Q are both true because their first parts are false, and Q is true, but P ∨ R is false. All the premises hold and the conclusion fails, so it is not valid.",
+   "wrong": "Yes. Q is true, and the only ways to get Q are from P or from R, so at least one of them must be true. That is P ∨ R."
+  },
+  {
+   "topic": "Gain or loss when an asset is sold",
+   "paper": "(6 marks) A van costing 24,000 with a residual value of 4,000 and a life of 8 years is sold after 5 years for 13,000. Find the gain or loss.",
+   "question": "A machine costs 50,000. It has a residual value of 5,000 and a life of 5 years, and is written down in equal yearly amounts. It is sold after 3 years for 20,000. What is the gain or loss?",
+   "right": "Yearly depreciation (50,000 − 5,000)/5 = 9,000. After 3 years: 27,000, so the book value is 23,000. Sold for 20,000: a loss of 3,000.",
+   "wrong": "It cost 50,000 and was sold for 20,000, so the loss is 30,000. Depreciation is only an estimate, so it does not enter."
+  },
+  {
+   "topic": "Net present value",
+   "paper": "(5 marks) Two projects have the cash flows shown. Compare them by net present value at 8% and advise the firm.",
+   "question": "A project costs 1,000 now and pays 600 at the end of each of the next two years. At a rate of 10%, what is its net present value, and should it go ahead?",
+   "right": "600/1.1 = 545.45 and 600/1.21 = 495.87, together 1,041.32. Net present value = 1,041.32 − 1,000 = 41.32. It is above zero, so go ahead.",
+   "wrong": "It pays 1,200 for 1,000, a profit of 200. 10% of 200 is 20, so the net present value is 220. Go ahead."
+  },
+  {
+   "topic": "Work in an isothermal expansion",
+   "paper": "(6 marks) An ideal gas is compressed at constant temperature to a third of its volume. Find the work done on it and the heat it gives out.",
+   "question": "2.0 mol of an ideal gas expands slowly at 300 K from 10 L to 20 L. Find the work it does and the heat it takes in. (R = 8.31)",
+   "right": "W = nRT ln(V₂/V₁) = 2.0 × 8.31 × 300 × ln 2 = 4986 × 0.693 = 3.46 kJ. The temperature is constant, so ΔU = 0 and Q = W = 3.46 kJ taken in.",
+   "wrong": "The temperature does not change, so no heat goes in or out: Q = 0. With no heat and no change in energy it can do no work, so W = 0 as well."
+  },
+  {
+   "topic": "Charging and discharging a capacitor",
+   "paper": "(5 marks) A 10 µF capacitor discharges through 1 MΩ. How long until its voltage has fallen to a fifth?",
+   "question": "An empty 2.0 µF capacitor is charged through 500 kΩ from a 12 V battery. What is its voltage after 2.0 s?",
+   "right": "RC = 500 000 × 2.0×10⁻⁶ = 1.0 s. V = 12(1 − e^(−2.0/1.0)) = 12(1 − 0.135) = 10.4 V.",
+   "wrong": "I = 12/500 000 = 24 µA, and it is a capacitor so no current passes. The voltage stays at 0 V however long you wait."
+  },
+  {
+   "topic": "Choosing a test",
+   "paper": "(5 marks) For each of three studies, name the right test and give its hypotheses and degrees of freedom.",
+   "question": "The blood pressure of eight patients is measured before and after a drug. Which t test fits, what are the hypotheses, and how many degrees of freedom has it?",
+   "right": "A paired t test, because the two readings come from the same person and are not independent. Take the eight differences: H₀: mean difference = 0, H₁: it is not 0. df = 8 − 1 = 7.",
+   "wrong": "A two-sample t test, because there are two columns of numbers and they are independent. H₀: the sample means are different, H₁: they are equal. df = 16."
+  },
+  {
+   "topic": "Reading a fitted line",
+   "paper": "(5 marks) Interpret the slope and R² of a fitted line in context, and find the correlation.",
+   "question": "Salary (in thousands) = 20 + 1.5 × years, with R² = 0.36. Say what the slope and R² mean here, and give the correlation.",
+   "right": "Each extra year goes with 1.5 thousand more salary on average. 36% of the variation in salary is explained by the straight line in years. The slope is positive, so r = +√0.36 = 0.6.",
+   "wrong": "The slope means that starting pay is 1.5 thousand. R² means that 36% of the points lie exactly on the line. r = 0.36² = 0.13."
+  },
+  {
+   "topic": "Subnets",
+   "paper": "(4 marks) Give the network address, the broadcast address and the number of hosts for 10.1.5.77/26.",
+   "question": "A host has the address 192.168.10.45/27. Give its network address, its broadcast address and how many hosts the network can hold.",
+   "right": "/27 leaves 5 host bits, so blocks of 32. 45 is in 32–63. Network 192.168.10.32, broadcast 192.168.10.63, 32 − 2 = 30 hosts.",
+   "wrong": "/27 means 27 hosts. The network address is 192.168.10.45 and the broadcast address is always .255, so 192.168.10.255."
+  },
+  {
+   "topic": "Solving recurrences",
+   "paper": "(4 marks) Solve T(n) = 3T(n/4) + n log n.",
+   "question": "Solve T(n) = 4T(n/2) + n, giving a tight bound and your reason.",
+   "right": "a = 4, b = 2, so n^(log₂4) = n². f(n) = n is O(n^(2−ε)) with ε = 1, so the leaves dominate and T(n) = Θ(n²).",
+   "wrong": "It halves each time and does n work, exactly like merge sort, so T(n) = Θ(n log n)."
+  },
+  {
+   "topic": "Dynamic programming recurrences",
+   "paper": "(8 marks) Give a recurrence for the length of the longest increasing subsequence and use it on a short list.",
+   "question": "Coins are worth 1, 3 and 4. Give a recurrence for the fewest coins that make n, use it for n = 6, and say whether always taking the largest coin works.",
+   "right": "f(0) = 0, f(n) = 1 + min f(n − c) over coins c ≤ n. f(1) = 1, f(2) = 2, f(3) = 1, f(4) = 1, f(5) = 2, f(6) = 1 + min(f(5), f(3), f(2)) = 2, which is 3 + 3. Taking the largest gives 4 + 1 + 1 = 3 coins, so it does not work.",
+   "wrong": "Always take the largest coin that fits, so f(n) = 1 + f(n − 4). For 6 that is 4, 1, 1, so 3 coins, which is the fewest, and taking the largest always works."
+  },
+  {
+   "topic": "Kepler's third law",
+   "paper": "(4 marks) A comet goes round the Sun every 27 years. How far from the Sun is it on average?",
+   "question": "A planet goes round a star like the Sun at 4 AU. How long is its year? What would it be if the star had four times the mass?",
+   "right": "T² = a³/M in years, AU and solar masses. T² = 64, so T = 8 years. With M = 4: T² = 16, so T = 4 years.",
+   "wrong": "The distance is 4 times ours, so its year is 4 years. The mass of the star makes no difference, because heavy and light things fall at the same speed."
+  },
+  {
+   "topic": "Estimating a population by marking",
+   "paper": "(4 marks) 60 snails are marked and let go. A second sample of 80 holds 12 marked ones. Estimate the population and give an assumption.",
+   "question": "40 fish are marked and put back in a lake. A week later 50 are caught and 8 of them are marked. Estimate how many fish there are, and give an assumption you made.",
+   "right": "The marked share of the catch should match the lake: 8/50 = 40/N, so N = 40 × 50/8 = 250. It assumes that the marked fish mixed evenly with the rest and that no marks came off.",
+   "wrong": "40 + 50 − 8 = 82 fish. It assumes that nobody counted wrong."
+  },
+  {
+   "topic": "Haemoglobin and oxygen",
+   "paper": "(5 marks) Explain the Bohr effect and what use it is to a working muscle.",
+   "question": "At the same oxygen pressure, haemoglobin in a working muscle holds less oxygen than in a resting one. Explain why, and what good it does.",
+   "right": "A working muscle makes more CO₂ and acid and is warmer. H⁺ and CO₂ bind haemoglobin and steady its low-affinity form, so its curve shifts to the right. At the same oxygen pressure it lets go of more oxygen, just where the muscle needs it for respiration.",
+   "wrong": "A working muscle has used up its haemoglobin, so there is less of it to hold oxygen. It does no good, and that is why we get tired."
+  },
+  {
+   "topic": "Limits from the definition",
+   "paper": "(5 marks) Prove from the definition that x² tends to 4 as x tends to 2.",
+   "question": "Prove from the ε–δ definition that 2x + 1 tends to 7 as x tends to 3.",
+   "right": "Let ε > 0 and take δ = ε/2 > 0. If 0 < |x − 3| < δ then |(2x + 1) − 7| = |2x − 6| = 2|x − 3| < 2δ = ε. That is the definition, so the limit is 7.",
+   "wrong": "Put x = 3: 2(3) + 1 = 7. With ε = 0 and δ = 0 the two sides are equal, so the limit is 7."
+  },
+  {
+   "topic": "Showing a subset is a subgroup",
+   "paper": "(6 marks) Show that the centre of a group is a subgroup.",
+   "question": "Show that the elements of finite order in an abelian group form a subgroup. Where do you use that it is abelian?",
+   "right": "e has order 1, so the set is not empty. If aᵐ = e and bⁿ = e with m, n ≥ 1, then (ab)^(mn) = a^(mn) b^(mn) = e, where splitting the power uses that a and b commute. (a⁻¹)ᵐ = (aᵐ)⁻¹ = e. So it is closed under products and inverses.",
+   "wrong": "Finite sets are always subgroups, and the elements of finite order are finitely many, so it is one. Being abelian is not used."
+  },
+  {
+   "topic": "Proofs about trees",
+   "paper": "(6 marks) Prove that a connected graph with n vertices and n − 1 edges has no cycle.",
+   "question": "Prove that every tree with at least two vertices has at least two leaves.",
+   "right": "A tree on n vertices has n − 1 edges, so its degrees add to 2n − 2. It is connected and n ≥ 2, so every degree is at least 1. If at most one vertex had degree 1, the sum would be at least 1 + 2(n − 1) = 2n − 1 > 2n − 2, a contradiction. So at least two have degree 1.",
+   "wrong": "Look at the tree with two vertices: both are leaves. If you add vertices to a tree you only get more leaves, so every tree has at least two."
+  },
+  {
+   "topic": "Judging a classifier",
+   "paper": "(5 marks) From a confusion matrix, find the precision and recall, and say when accuracy misleads.",
+   "question": "Of 1000 emails 100 are spam. A filter flags 120, and 80 of those are spam. Find its precision and recall, and say why its accuracy is a poor guide.",
+   "right": "Precision 80/120 = 67%. Recall 80/100 = 80%. Accuracy is (80 + 860)/1000 = 94%, but a filter that flags nothing already gets 90%, because spam is rare. So accuracy hides how much is missed or wrongly flagged.",
+   "wrong": "Precision 120/1000 = 12%. Recall 900/1000 = 90%. Accuracy is a poor guide because computers round numbers."
+  },
+  {
+   "topic": "Designing a finite automaton",
+   "paper": "(6 marks) Give a DFA for the strings over {a, b} with an even number of a's and no two b's in a row.",
+   "question": "Give a DFA for the binary strings that hold an even number of 0s and end in 1.",
+   "right": "States: E (start: even 0s, not ending in 1), F (even 0s, ending in 1; the only accepting state) and O (odd 0s). E: 0→O, 1→F. F: 0→O, 1→F. O: 0→E, 1→O. F is reached only by reading a 1 with an even number of 0s so far, and is left on every 0.",
+   "wrong": "One state that is both the start and accepting, with 0 and 1 looping back to it. It reads every string, so it also reads the ones that end in 1."
+  }
  ]
 }

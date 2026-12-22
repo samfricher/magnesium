@@ -46,13 +46,13 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
             one.high = 1 - (1 - one.high) * share
             return one
         one.sound = marker.sound(one.verdicts)
-        if all(verdict["declined"] for verdict in one.verdicts):
+        if marker.most(one.verdicts, lambda verdict: verdict["declined"]):
             one.state, one.high, one.why = "declined", 1.0, "they chose not to try it"
             return one
         one.low, first = low, one.verdicts[0]
         if one.high - one.low >= 0.5:
             one.state = "void"
-            one.why = "the work or the question could not be read" if not first["readable"] else "the markers disagree" if len({marker.bounds(v) for v in one.verdicts}) > 1 else (
+            one.why = "the work or the question could not be read" if marker.most(one.verdicts, lambda verdict: not verdict["readable"]) else "the markers disagree" if len(one.verdicts) > 2 else (
                 "it was taught that day, before the question" if first["given"] == "taught" else "they had tried another of its kind that day" if first["given"] == "tried" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
         else:
             one.right = (one.low + one.high) / 2

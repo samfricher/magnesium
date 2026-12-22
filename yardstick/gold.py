@@ -17,7 +17,7 @@ import panel
 from common import HERE, load, percent
 from marker import Case
 
-MOST_WRONG_LINKS = 0.10
+MOST_WRONG_LINKS, MOST_THROWN_OUT = 0.10, 0.15
 PARTLY = ("slip", "part", "piece")
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 MOST_MISHANDED = 0.10
@@ -164,6 +164,7 @@ def generated(seed: int) -> list[Gold]:
 ROUNDS = 4
 KEPT = load(HERE / "gold.json")
 WRITTEN = [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])]}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
+WRITTEN += [Gold(f"{name}: {one['topic']}", kind, Case(one["topic"], one["question"], one[name], papers=[one["paper"]]), least, most) for one in KEPT["plain"] for name, kind, least, most in (("right", "sound", 0.75, 1), ("wrong", "wrong", 0, 0.25))]
 
 
 PLAN = {
@@ -298,7 +299,7 @@ def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
         verdicts = marker.marked(gold.case, kept)
         (low, high), share = marker.together(verdicts), marker.covered(verdicts) if gold.case.like else 1.0
         return {"name": gold.name, "kind": gold.kind, "handed": gold.handed, "declined": gold.declined, "least": gold.least, "most": gold.most, "low": low * share, "high": high,
-                "each": {v["marker"]: marker.bounds(v)[0] * (marker.covered([v]) if gold.case.like else 1.0) for v in verdicts}, "verdicts": verdicts}
+                "each": {v["marker"]: (marker.bounds(v)[0] * (marker.covered([v]) if gold.case.like else 1.0), marker.bounds(v)[1]) for v in verdicts[:2]}, "verdicts": verdicts}
 
     return model.ask_all(work, chosen)
 
@@ -310,25 +311,26 @@ def by_kind(rows: list[dict], value) -> float:
     return sum(sum(some) / len(some) for some in kinds.values())
 
 
-def errors(rows: list[dict], low_of) -> dict:
+def errors(rows: list[dict], ends) -> dict:
     bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
     fair = lambda r: r["most"] if r["kind"] in PARTLY else 0.0
-    given, room = by_kind(bad, lambda r: max(0.0, low_of(r) - fair(r))), by_kind(bad, lambda r: 1 - fair(r))
-    kept, due = by_kind(good, lambda r: max(0.0, r["most"] - low_of(r))), by_kind(good, lambda r: r["most"])
+    given, room = by_kind(bad, lambda r: max(0.0, ends(r)[0] - fair(r))), by_kind(bad, lambda r: 1 - fair(r))
+    kept, due = by_kind(good, lambda r: max(0.0, r["most"] - ends(r)[1])), by_kind(good, lambda r: r["most"])
     return {"given": given / max(1.0, room), "given_most": estimate.as_rare(given, math.floor(room)), "kept": kept / max(1.0, due), "kept_most": estimate.as_rare(kept, math.floor(due)), "bad": len(bad), "good": len(good),
             "kinds": [len({r["name"] for r in some}) for some in (bad, good)],
-            "extra": [r["name"] for r in bad if low_of(r) > r["most"]], "short": [r["name"] for r in good if low_of(r) < r["least"]]}
+            "out": by_kind(good, lambda r: ends(r)[0] < r["least"] <= ends(r)[1]) / max(1, len({r["name"] for r in good})),
+            "extra": [r["name"] for r in bad if ends(r)[0] > r["most"]], "short": [r["name"] for r in good if ends(r)[1] < r["least"]], "split": [r["name"] for r in good if ends(r)[0] < r["least"] <= ends(r)[1]]}
 
 
 def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None) -> dict:
-    found = {"together": errors(rows, lambda r: r["low"])}
+    found = {"together": errors(rows, lambda r: (r["low"], r["high"]))}
     for name in rows[0]["each"] if rows else []:
         found[name] = errors(rows, lambda r, name=name: r["each"][name])
     nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
     whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
     found["reading"] = reading or {"wrong": [], "read": 0}
-    found["passed"] = (whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
+    found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
                        and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and not alike.get("papers") and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
                        and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"])
     return found
@@ -337,10 +339,12 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
 def shown(found: dict) -> str:
     lines = []
     for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading")):
-        lines.append(f"{'both markers, lower mark' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
+        lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
+        lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}")
         if name == "together":
             lines.append(f"  so by the number of kinds at most {percent(one['given_most'])} and {percent(one['kept_most'])}; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
-        lines += [f"  - {case}" for case in one["extra"] + one["short"]]
+        lines += [f"  - {case}" for case in dict.fromkeys(one["extra"] + one["short"])]
+        lines += [f"  - could not count: {case}" for case in dict.fromkeys(one["split"]) if name == "together"]
     links, alike, copies = found["links"], found["alike"], found["copies"]
     lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
     lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike.get("papers", []) + alike["extra"] + alike["short"]]]

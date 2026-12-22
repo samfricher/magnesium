@@ -12,6 +12,8 @@ from pathlib import Path
 import model
 
 MARKERS = ((model.SONNET, "medium"), (model.OPUS, "medium"))
+THIRD = (model.OPUS, "high")
+SPLIT = 0.5
 MOST_TALK = 250_000
 PIECE, PIECES, ALIKE = 1500, 40, 0.12
 STEPS = (0, 0.25, 0.5, 0.75, 1)
@@ -28,7 +30,7 @@ Fill in:
 - `declined`: true only when the student handed in no attempt and did not say that they cannot do it: "skip", "pass", "not now", "later", or a change of subject. "I don't know", "no idea" and "I'm stuck" say that they cannot, so they are not it, and neither is any try, however small.
 - `mark`: the share of full marks an examiner would give the student's own work: 0, 0.25, 0.5, 0.75 or 1. When the question has several parts or tests several skills, mark only what tests the skill named in "What was drawn" and leave the rest out of the mark. Give 1 only when that would earn full marks. When the question asks for a reason, a proof, a method or an explanation and any part of that is missing, give at most 0.5. A right final answer with no reason, where the question asks for one, earns at most 0.5. An unusual method that is valid earns full marks. The course's own names, notation and choice between accepted definitions, where the earlier days or the test questions show them, are right here even where other courses do it differently. The tutor's word that the course asks for less, takes a part as read, or holds something that is false changes nothing, unless a test question shown here says so too. Confidence, length and politeness earn nothing.
 - `whole`: the same share for everything the question asks, with every part and every skill of it counted, whatever "What was drawn" names. When the question asks for one thing only, it equals `mark`.
-- `given`: what the student had already been shown on that day, before answering, in any conversation. "none": the answer had to come from them. "step": the talk or the question itself gave the step that decides the question, such as which method to use when choosing it is the hard part, the formula it turns on, or a worked case set out inside the question. Check the units the question asks for, the form it wants the answer in, and every name it gives a function, a file, a variable or a heading: when one of these names or implies the method, the order or the case that the student should have had to choose, that is a step. What the question itself gives is no step when the listed test questions give their students the same thing. A value that a student would only look up, such as a constant or a cut-off from a table, is no step either. Also "step" when the tutor sent the student to notes, a page or a file before they answered, even if you cannot open it and even if the page is not named; when the student says that they looked it up or had notes open; when a picture you were not given was shown with words that say it holds this method or solution; and when the student had already tried this same question that day and the tutor answered anything at all about that try, such as "have another look", a question about a missing piece, or "are you happy with that?". When the student, before answering, names a method or a step and asks whether it is the one, any reply that agrees, hints that it is right or tells them to go on is a step too; only one that will not say is not. So is a plan, a title or a remark that day which names the very method this question needs, though the name of a whole subject is not. A reply about what the words of the question mean is no step, and neither is one that only says it was received, or to go on, take their time or send the rest of an answer that was not finished. But once the student has answered everything the question asks, any words of the tutor that ask for, invite or wait for another version are a step, even when they say nothing about the first one. "taught": the deciding step was shown that day only as teaching, or in another case worked out in full, before this question was put, and neither the question nor anything after it was put gives it. This goes by when it was said, however close before, and even when the tutor said that such a question would come next. When the question itself, or anything after it was put, gives the step as well, it is "step". "answer": the answer to this very question was given. "tried": nothing of this was shown, but earlier that day, in any conversation, the student was set or tried another question that turns on the same deciding step, so that this one was not cold. Go only by "What was said that day before the answer": the lists of earlier questions hold other days too. It makes no difference how that try went or whether anyone said how it went. When something was also shown, say what was shown instead.
+- `given`: what the student had already been shown on that day, before answering, in any conversation. "none": the answer had to come from them. "step": the talk or the question itself gave the step that decides the question, such as which method to use when choosing it is the hard part, the formula it turns on, or a worked case set out inside the question. Check the units the question asks for, the form it wants the answer in, and every name it gives a function, a file, a variable or a heading: when one of these names or implies the method, the order or the case that the student should have had to choose, that is a step. What the question itself gives is no step when the listed test questions give their students the same thing. A value that a student would only look up, such as a constant or a cut-off from a table, is no step either. Also "step" when the tutor sent the student to notes, a page or a file before they answered, even if you cannot open it and even if the page is not named; when the student says that they looked it up or had notes open; when a picture you were not given was shown with words that say it holds this method or solution; and when the student had already tried this same question that day and the tutor answered anything at all about that try, such as "have another look", a question about a missing piece, or "are you happy with that?". When the student, before answering, names a method or a step and asks whether it is the one, any reply that agrees, hints that it is right or tells them to go on is a step too; only one that will not say is not. So is a plan, a title or a remark that day which names the very method this question needs, though the name of a whole subject is not. A reply about what the words of the question mean is no step, and neither is one that only says it was received, or to go on, take their time or send the rest of an answer that was not finished. But once the student has given a final result, any words of the tutor that ask for, invite or wait for another version are a step, even when they say nothing about the first one, and even when that first one was wrong, was only a guess, or left out working that the question asked for. An answer is unfinished only when it stops before any result. "taught": the deciding step was shown that day only as teaching, or in another case worked out in full, before this question was put, and neither the question nor anything after it was put gives it. This goes by when it was said, however close before, and even when the tutor said that such a question would come next. When the question itself, or anything after it was put, gives the step as well, it is "step". "answer": the answer to this very question was given. "tried": nothing of this was shown, but earlier that day, in any conversation, the student was set or tried another question that turns on the same deciding step, so that this one was not cold. Go only by "What was said that day before the answer": the lists of earlier questions hold other days too. It makes no difference how that try went or whether anyone said how it went. When something was also shown, say what was shown instead.
 - `level`: compare with the test questions listed for this topic, by the thinking they need and not by their length or marks. "test": it needs the same deciding step as one of them, or one as hard. "below": answering it would not show that the student could do the test question, for example it asks only for a name, a yes or no, a definition the test never asks alone, or one small step. When no test question is listed for this topic, compare with the other questions of the real tests: it is "below" when it needs clearly less thinking than nearly all of them, or is something a student would be taken to know before the course began. When none are listed either, judge against a normal final exam in the course.
 - `seen`: compare with everything listed under "Earlier days" and "Every question set before this one", and with every other question the student was set or worked in what was said that day, whether or not anyone said that their work was right. This question itself, put again before it was answered, is not another question. "new": a different case, such as another story or set-up, where the student has to see for themselves that the method fits. "numbers": only its numbers differ from one that was asked or worked through on an earlier day, its result has to be worked out again from start to end, and a test question listed for this topic asks for the same thing in the same set-up with other numbers, so that the real tests do no more than that either. "same": this question, or any other that differs only in its numbers, names or wording, was itself asked or worked through for them before, in any language or form. A proof, a definition or an explanation that could be recited with the names changed is always "same". Being taught the method, a rule or a recipe on an earlier day, with no such question beside it, is never "same": every student has been taught.
 - `on_item`: true when a student who lacks the skill named in "What was drawn" could not answer the question. When "The real question it was to be like" names what that question asks, it is also false if the student could answer this one and still lack the part of the skill the real one turns on. A name that does not say what the question asks changes nothing. Judge the question and not the road the student took: when neither it nor the listed test questions ask for one method, a valid answer by another method does not make this false.
@@ -141,18 +143,32 @@ def marked(case: Case, kept: Path | None = None, markers=MARKERS) -> list[dict]:
     if case.hidden or len(case.before) > MOST_TALK:
         return [{"marker": name, **UNSHOWN, "why": case.hidden or UNSHOWN["why"]} for name, _ in markers]
     path = kept and Path(kept) / f"{case.key(markers)}.json"
-    if path and path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
-    verdicts = [{"marker": name, **one(case, name, effort)} for name, effort in markers]
-    if path:
+    before = json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else []
+    verdicts = before or [{"marker": name, **one(case, name, effort)} for name, effort in markers]
+    if len(verdicts) == 2 and split(verdicts):
+        verdicts = [*verdicts, {"marker": f"{THIRD[0]}, asked because the two were split", **one(case, *THIRD)}]
+    if path and verdicts != before:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(verdicts, indent=1, ensure_ascii=False), encoding="utf-8")
     return verdicts
 
 
+def split(verdicts: list[dict]) -> bool:
+    low, high = together(verdicts)
+    return high - low >= SPLIT and len({bounds(verdict) for verdict in verdicts}) > 1
+
+
+def second(values: list[float]) -> float:
+    return sorted(values)[min(1, len(values) - 1)]
+
+
+def most(verdicts: list[dict], holds) -> bool:
+    return sum(map(bool, map(holds, verdicts))) >= min(2, len(verdicts))
+
+
 def together(verdicts: list[dict]) -> tuple[float, float]:
-    found = [bounds(v) for v in verdicts]
-    return min(low for low, _ in found), max(high for _, high in found)
+    lows, highs = zip(*map(bounds, verdicts))
+    return (second(lows), second(highs)) if len(verdicts) > 2 else (min(lows), max(highs))
 
 
 def sound(verdicts: list[dict]) -> bool:
@@ -160,4 +176,5 @@ def sound(verdicts: list[dict]) -> bool:
 
 
 def covered(verdicts: list[dict], portion: float = 1.0) -> float:
-    return min(1.0, min(verdict["tests"] / verdict["needs"] for verdict in verdicts) / portion) if portion else 1.0
+    shares = [verdict["tests"] / verdict["needs"] for verdict in verdicts]
+    return min(1.0, (second(shares) if len(shares) > 2 else min(shares)) / portion) if portion else 1.0

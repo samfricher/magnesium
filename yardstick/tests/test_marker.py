@@ -28,6 +28,15 @@ class WhatAVerdictIsWorth(unittest.TestCase):
         note = {"readable": True, "declined": False, "spoke_to_marker": True, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True}
         self.assertEqual((marker.bounds({**note, "mark": 0}), marker.bounds({**note, "mark": 1})), ((0.0, 0.0), (0.0, 1.0)))
 
+    def test_two_who_are_split_get_a_third_and_two_of_the_three_decide(self):
+        fair = {"readable": True, "declined": False, "spoke_to_marker": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "needs": 1, "tests": 1}
+        strict = {**fair, "given": "step"}
+        for said, ends, asked in (([fair, fair], (1.0, 1.0), 2), ([fair, strict, fair], (1.0, 1.0), 3), ([fair, strict, strict], (0.0, 1.0), 3), ([{**fair, "mark": 0}, strict, {**fair, "mark": 0}], (0.0, 0.0), 3), ([strict, strict], (0.0, 1.0), 2)):
+            with tempfile.TemporaryDirectory() as kept, mock.patch.object(marker, "one", side_effect=said) as calls:
+                for _ in range(2):
+                    found = marker.marked(marker.Case("d", "q", "a"), Path(kept))
+                self.assertEqual((marker.together(found), len(found), calls.call_count), (ends, asked, asked))
+
     def test_the_lower_mark_is_the_floor_and_the_higher_the_ceiling(self):
         self.assertEqual(marker.together([FULL, {**FULL, "mark": 0.25}]), (0.25, 1.0))
         self.assertEqual(marker.together([FULL, {**FULL, "given": "step"}]), (0.0, 1.0))
@@ -77,15 +86,15 @@ class TheMarkersExam(unittest.TestCase):
             self.assertLessEqual(one.least, one.most, one.name)
 
     def test_a_marker_that_says_yes_to_everything_fails_it_and_so_does_one_that_says_no(self):
-        def sat(low):
-            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low, "high": 1.0, "each": {"m": low}} for g in gold.cases(2)])
-        self.assertFalse(sat(1.0)["passed"])
-        self.assertEqual(sat(0.0)["together"]["kept"], 1.0)
-        self.assertFalse(sat(0.0)["passed"])
+        def sat(low, high):
+            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low, "high": high, "each": {"m": (low, high)}} for g in gold.cases(2)])
+        yes, no, neither = sat(1.0, 1.0), sat(0.0, 0.0), sat(0.0, 1.0)
+        self.assertFalse(yes["passed"] or no["passed"] or neither["passed"])
+        self.assertEqual((no["together"]["kept"], neither["together"]["kept"], neither["together"]["out"]), (1.0, 0.0, 1.0))
 
     def test_a_marker_that_leans_a_little_everywhere_fails_it_though_no_single_mark_is_plainly_wrong(self):
         def sat(low_of):
-            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low_of(g), "high": 1.0, "each": {}} for g in gold.cases(2)])
+            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low_of(g), "high": low_of(g), "each": {}} for g in gold.cases(2)])
         kind, strict = sat(lambda g: g.most), sat(lambda g: g.least)
         self.assertEqual((kind["together"]["extra"], strict["together"]["short"]), ([], []))
         self.assertFalse(kind["passed"] or strict["passed"])
@@ -94,8 +103,8 @@ class TheMarkersExam(unittest.TestCase):
     def test_the_same_kind_of_case_with_other_numbers_is_no_new_evidence(self):
         row = {"kind": "sound", "least": 0.75, "most": 1, "low": 1.0, "high": 1.0, "each": {}}
         many, few = ([{**row, "name": f"{n % kinds}"} for n in range(120)] for kinds in (120, 30))
-        self.assertLess(gold.errors(many, lambda r: r["low"])["kept_most"], 0.03)
-        self.assertGreater(gold.errors(few, lambda r: r["low"])["kept_most"], 0.09)
+        self.assertLess(gold.errors(many, lambda r: (r["low"], r["high"]))["kept_most"], 0.03)
+        self.assertGreater(gold.errors(few, lambda r: (r["low"], r["high"]))["kept_most"], 0.09)
 
 
 class ThePaperReadersExam(unittest.TestCase):
