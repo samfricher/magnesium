@@ -1,13 +1,39 @@
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use chrono::{Duration, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, TimeZone};
 
 pub(crate) const DEFAULT_ROLLOVER_HOUR: u8 = 4;
 pub(crate) const LATEST_ROLLOVER_HOUR: u8 = 12;
 pub(crate) const PASS_GAP_MS: i64 = 6 * 60 * 60 * 1000;
 
+const AHEAD_ENV: &str = "MAGNESIUM_TEST_AHEAD";
+
+fn ahead_in(file: Option<&Path>) -> i64 {
+    file.and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| text.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn ahead_ms() -> i64 {
+    static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    ahead_in(
+        FILE.get_or_init(|| {
+            std::env::var_os(AHEAD_ENV)
+                .filter(|named| !named.is_empty())
+                .map(PathBuf::from)
+        })
+        .as_deref(),
+    )
+}
+
+pub(crate) fn now() -> DateTime<Local> {
+    Local::now() + Duration::milliseconds(ahead_ms())
+}
+
 pub(crate) fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    now().timestamp_millis()
 }
 
 pub(crate) fn local_day(ms: i64) -> NaiveDate {

@@ -2,6 +2,7 @@ pub mod activity;
 pub mod agent;
 pub mod asks;
 pub mod claude;
+pub mod clock;
 pub mod commands;
 pub mod direct;
 pub mod drive;

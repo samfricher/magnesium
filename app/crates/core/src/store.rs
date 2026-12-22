@@ -407,7 +407,7 @@ impl Store {
         data.recent.retain(|other| other != &key);
         data.recent.insert(0, key.clone());
         data.recent.truncate(LIBRARY_SIZE);
-        data.folders.entry(key).or_default().opened_ms = Some(Local::now().timestamp_millis());
+        data.folders.entry(key).or_default().opened_ms = Some(crate::clock::now_ms());
         self.save(&data);
     }
 
@@ -598,7 +598,7 @@ impl Store {
                 }
                 kept = ModelList {
                     models,
-                    at_ms: Some(Local::now().timestamp_millis()),
+                    at_ms: Some(crate::clock::now_ms()),
                     failed: false,
                 };
             }

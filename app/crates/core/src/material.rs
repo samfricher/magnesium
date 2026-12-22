@@ -1,7 +1,6 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use chrono::Local;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -229,7 +228,7 @@ pub fn save_text(root: &Path, text: &str) -> Result<Saved, String> {
         return Err("That is too much text to paste. Save it as a file and add the file.".into());
     }
     let materials = make_dir(root, Path::new(MATERIALS))?;
-    let stamp = Local::now().format("%Y-%m-%d %H-%M-%S");
+    let stamp = crate::clock::now().format("%Y-%m-%d %H-%M-%S");
     let name = free_name(&materials, &format!("Pasted text {stamp}.txt"));
     let target = materials.join(&name);
     fs::write(&target, text).map_err(|e| format!("The text could not be saved: {e}."))?;

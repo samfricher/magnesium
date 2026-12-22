@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use chrono::{Local, NaiveDate};
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 
 use crate::sittings::{SittingNow, Sittings, local_day, now_ms};
@@ -234,7 +234,7 @@ pub(crate) fn print_closing(as_json: bool) -> ExitCode {
     let result = (|| {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         match Workspace::discover(&cwd).map_err(|e| e.to_string())? {
-            Some(workspace) => closing_value(&workspace, Local::now().timestamp_millis()),
+            Some(workspace) => closing_value(&workspace, crate::study_day::now_ms()),
             None => Ok(json!({"active": false, "reason": "workspace_not_initialized"})),
         }
     })();

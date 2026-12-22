@@ -1107,7 +1107,9 @@ fn listen(shared: &Arc<Shared>, show: bool) -> Said {
 }
 
 fn local_now() -> String {
-    Local::now().format("%a %-d %b %Y, %H:%M").to_string()
+    crate::clock::now()
+        .format("%a %-d %b %Y, %H:%M")
+        .to_string()
 }
 
 pub struct LessonState(String);

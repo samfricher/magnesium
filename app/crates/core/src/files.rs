@@ -6,7 +6,6 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::Local;
 use serde::Serialize;
 
 use crate::paths;
@@ -87,7 +86,7 @@ pub fn hand_in(root: &Path, group: &str, source: &Path) -> Result<String, String
     if size > MAX_BYTES {
         return Err("That file is larger than 200 MB.".into());
     }
-    let day = Local::now().format("%Y-%m-%d").to_string();
+    let day = crate::clock::now().format("%Y-%m-%d").to_string();
     let relative = PathBuf::from("Study")
         .join("handed-in")
         .join(safe_name(group))
@@ -137,7 +136,7 @@ pub fn hand_in_bytes(root: &Path, group: &str, name: &str, bytes: &[u8]) -> Resu
     let scratch = std::env::temp_dir().join(format!(
         "magnesium-paste-{}-{}-{}",
         std::process::id(),
-        Local::now().timestamp_millis(),
+        crate::clock::now_ms(),
         SCRATCH.fetch_add(1, Ordering::Relaxed)
     ));
     fs::create_dir_all(&scratch).map_err(|e| format!("The image could not be kept: {e}."))?;

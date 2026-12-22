@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 
 use std::time::Duration;
 
-use chrono::Local;
 use serde::Serialize;
 
 use crate::activity::{self, Activity};
@@ -314,7 +313,7 @@ impl Manager {
             && !kept.failed
             && kept
                 .at_ms
-                .is_some_and(|at| Local::now().timestamp_millis() - at < 30_000);
+                .is_some_and(|at| crate::clock::now_ms() - at < 30_000);
         if !fresh {
             let listed = self.harness_for(self.chosen()).models(self.store.payment());
             self.store.received_models(listed.ok().flatten());
@@ -650,7 +649,7 @@ impl Manager {
     pub fn touch_session(&self, folder: Option<&Path>, session: &str) -> AgentResult<()> {
         let folder = self.at(folder)?;
         self.store.opened(&folder);
-        let now = Local::now().timestamp_millis();
+        let now = crate::clock::now_ms();
         self.store
             .note_session(&folder, session, |note| note.opened_ms = Some(now));
         Ok(())
@@ -966,7 +965,7 @@ impl Manager {
                         });
                         let title = buffer.title.clone();
                         let (model, effort) = (buffer.model.clone(), buffer.effort.clone());
-                        let now = Local::now().timestamp_millis();
+                        let now = crate::clock::now_ms();
                         store.note_session(&folder, &lesson, |note| {
                             note.began(&lesson, &conversation, now);
                             note.engine = Some(engine);
@@ -1044,7 +1043,7 @@ impl Manager {
                     if let Some(session) = buffer.session.clone().filter(|_| !unanswered)
                         && (!tutor.trim().is_empty() || !learner.trim().is_empty())
                     {
-                        let ms = Local::now().timestamp_millis();
+                        let ms = crate::clock::now_ms();
                         store.append_turn(
                             &folder,
                             &Turn {
@@ -1142,7 +1141,7 @@ impl Manager {
                         .flatten()
                 });
             let engine = known.unwrap_or_else(|| self.chosen());
-            let now = Local::now().timestamp_millis();
+            let now = crate::clock::now_ms();
             self.store.update(&folder, |state| {
                 if state.session_id.as_deref() != Some(id) {
                     state.stopped_at = None;
@@ -1252,7 +1251,7 @@ impl Manager {
         note.is_over(
             lesson,
             self.store.last_turn_ms(folder, lesson),
-            Local::now().timestamp_millis(),
+            crate::clock::now_ms(),
             i64::try_from(self.quiet.as_millis()).unwrap_or(i64::MAX),
         )
     }
@@ -1436,7 +1435,7 @@ impl Manager {
                 let mut watch = lock(&self.settling.watch);
                 watch.seq += 1;
                 watch.marks_before = before;
-                watch.sent_ms = Local::now().timestamp_millis();
+                watch.sent_ms = crate::clock::now_ms();
                 watch.sitting_ended = false;
             }
             let mut seen = lock(&self.settling.seen);
@@ -1551,7 +1550,7 @@ impl Manager {
             .map(str::to_owned);
         self.store.update(&folder, |state| {
             state.stopped_at = line;
-            state.stopped_ms = Some(Local::now().timestamp_millis());
+            state.stopped_ms = Some(crate::clock::now_ms());
         });
         self.close_conversation(&mut lock(&self.inner));
         Ok(())
@@ -1678,7 +1677,7 @@ impl Manager {
             name: paper.name.clone(),
             path: Some(paper.path.clone()),
             minutes: minutes.clamp(1, 600),
-            started_ms: Local::now().timestamp_millis(),
+            started_ms: crate::clock::now_ms(),
         };
         let saved = sitting.clone();
         self.store
@@ -1715,7 +1714,7 @@ impl Manager {
         if copied.is_empty() {
             return Ok(None);
         }
-        let used = ((Local::now().timestamp_millis() - sitting.started_ms) / 60_000).max(0);
+        let used = ((crate::clock::now_ms() - sitting.started_ms) / 60_000).max(0);
         let used = used.min(i64::from(sitting.minutes) * 3);
         let words = format!(
             "Mark my {}. I used {} of {} minutes. My work: {}",
@@ -1790,7 +1789,7 @@ fn settle(
                 .iter()
                 .any(|part| matches!(part, PlanPart::Goal | PlanPart::Steps))
             {
-                goal_changed_ms = Some(Local::now().timestamp_millis());
+                goal_changed_ms = Some(crate::clock::now_ms());
             }
             after.changed_ms = after.changed_ms.max(goal_changed_ms);
             *seen = Some(Seen {
