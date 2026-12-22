@@ -7,7 +7,7 @@ It answers two questions, and keeps them apart.
 
 It never scores a lesson, a plan or a schedule by how it looks, and never checks that the tutor obeyed its instructions.
 
-**How far to trust it.** Its arithmetic has been tested on thousands of pretend learners whose true ability is known, and the models that mark have an exam. But no real course has had a verdict from it yet, and no score has met a real mark. That takes a course studied from its first day with the engine drawing the questions, and then a real test. The range will also be wide. After three months of good study with four drawn questions a day it averages 41 to 98% where the truth is 78%. With one drawn question a day it is 25 to 95%, and with as many questions lost as in real lessons it is 18 to 100%.
+**How far to trust it.** Its arithmetic has been tested on thousands of pretend learners whose true ability is known, and the models that mark have an exam. But no real course has had a verdict from it yet, and no score has met a real mark. That takes a course studied from its first day with the engine drawing the questions, and then a real test. The range will also be wide. After three months of good study with four drawn questions a day it averages 36 to 98% where the truth is 78%. With one drawn question a day it is 21 to 99%. With four a day, and as many of them lost as in the real lessons so far, it is 13 to 99%, which says almost nothing.
 
 ## Use it
 
