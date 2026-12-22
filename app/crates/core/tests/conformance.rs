@@ -321,6 +321,12 @@ fn rows(conn: &Connection, sql: &str, ids: &mut BTreeMap<String, String>) -> Vec
             };
             fields.insert(name.clone(), normal(name, value, ids));
         }
+        if matches!(
+            fields.get("key").and_then(Value::as_str),
+            Some("lot_seed" | "lots_from")
+        ) {
+            fields.insert("value".into(), json!("its own"));
+        }
         out.push(Value::Object(fields));
     }
     out
