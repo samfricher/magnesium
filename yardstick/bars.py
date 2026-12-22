@@ -197,7 +197,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     earlier += marker.like(question, [m["text"] for m in before] + [t["words"] for t in record.tasks.values() if t["at_ms"] < begin and t["words"]])
     last = study_day(max(m["at_ms"] for m in before)) if before else None
     lately = "\n\n".join(spoken_by(m) for m in before if study_day(m["at_ms"]) == last)
-    old = sorted((t for t in record.tasks.values() if t["at_ms"] < begin), key=lambda t: (not same & {one for item in t["items"] for one in (record.home(item), record.key(item))}, -t["at_ms"]))
+    old = sorted((t for t in record.tasks.values() if t["at_ms"] < task["at_ms"] and (t["at_ms"] < begin or " ".join(record.question(t).split()) != " ".join(question.split()))), key=lambda t: (not same & {one for item in t["items"] for one in (record.home(item), record.key(item))}, -t["at_ms"]))
     asked_before = list(dict.fromkeys(filter(None, (" ".join((t["words"] or record.question(t)).split())[:MOST_ASKED] for t in old))))[:LAST_ASKED]
     earlier += [f"The last study day before, {last}:\n{lately[-LAST_DAY:]}"] if lately else []
     papers = panel.asked_like(record, now, list(parts), links or {})

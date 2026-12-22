@@ -187,6 +187,14 @@ class TheCaseAMarkerSees(unittest.TestCase):
         self.assertEqual([text[:20] for text in case.asked], ["Montrer qu'aucun pro", "Find the mean of 1, "])
         self.assertIn("Montrer", bars.marker.prompt(case, "code"))
 
+    def test_what_was_set_earlier_that_same_day_is_shown_too_and_the_question_itself_is_not(self):
+        record = Made()
+        record.set("a", at(9, 1), "Prove that no program decides whether two others agree.")
+        record.set("a", at(9, 2), PROOF)
+        record.answer("a", at(9, 6), words="My proof.", task=record.set("a", at(9, 4), PROOF))
+        record.set("b", at(9, 7), "Find the mean of 1, 2 and 6.")
+        self.assertEqual([text[:24] for text in bars.case_of(record, record.answers[-1], "a").asked], ["Prove that no program de"])
+
     def test_the_recorded_task_is_shown_beside_the_message_that_set_it(self):
         self.assertIn("Do question 2 of the sheet.", self.case(task_words="Do question 2 of the sheet.").question)
 

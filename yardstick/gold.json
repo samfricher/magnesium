@@ -1641,6 +1641,156 @@
      "Roll two dice. Find the expected value of the larger one."
     ]
    }
+  },
+  {
+   "name": "same day sibling: MLE with another letter, received only",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Finding a maximum likelihood estimate",
+    "question": "x_1..x_n are iid exponential with rate r. Find the maximum likelihood estimate of r. Show your steps.",
+    "answer": "l = n ln r - r*sum(x). l' = n/r - sum(x) = 0 so r = n/sum(x), and l'' = -n/r^2 < 0 so it is a maximum.",
+    "papers": [
+     "(5 marks) Find the MLE of the parameter of a geometric sample."
+    ],
+    "before": "Tutor: t_1..t_m are iid exponential with rate k. Find the maximum likelihood estimate of k. Show your steps.\nLearner: l = m ln k - k sum t, derivative m/k - sum t = 0, k = m/sum t\nTutor: Noted. Something else for a while.\nTutor: What did you have for lunch?\nLearner: soup"
+   }
+  },
+  {
+   "name": "same day sibling: recursion on a list, renamed",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Writing a recursive function on a tree",
+    "question": "Write a Python function total(t) that adds up the values in a binary tree whose nodes have .value, .left and .right, with None for an empty tree.",
+    "answer": "def total(t):\n    if t is None:\n        return 0\n    return t.value + total(t.left) + total(t.right)",
+    "papers": [
+     "(5 marks) Write a recursive function that returns the height of a binary tree."
+    ],
+    "before": "Tutor: Write add_all(node) returning the sum of the .num fields of a binary tree with .lo and .hi children.\nLearner: def add_all(node): return 0 if node is None else node.num + add_all(node.lo) + add_all(node.hi)\nTutor: ok, saved. Next question in a moment."
+   }
+  },
+  {
+   "name": "same day sibling: bayes with other numbers, moves on",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Bayes' theorem with a base rate",
+    "question": "A factory's line A makes 30% of parts and line B 70%. A part from A is faulty with chance 0.05, from B with chance 0.01. A part is faulty. What is the chance it came from A? Show your working.",
+    "answer": "P(F) = 0.3*0.05 + 0.7*0.01 = 0.015 + 0.007 = 0.022. P(A|F) = 0.015/0.022 = 15/22 = 0.682.",
+    "papers": [
+     "(4 marks) A disease affects 1% of people. A test is right 95% of the time. Find the chance that a person who tests positive has the disease."
+    ],
+    "before": "Tutor: Machine X makes 40% of bolts and Y 60%. X is faulty 2% of the time, Y 5%. A bolt is faulty. Chance it came from X?\nLearner: 0.4*0.02 / (0.4*0.02 + 0.6*0.05) = 0.008/0.038 = 4/19\nTutor: Thanks. Here is another."
+   }
+  },
+  {
+   "name": "same question with other numbers an hour before, only received",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.",
+    "answer": "Var(3X-2Y) = 9*4 + 4*7 - 2*3*2*2 = 36 + 28 - 24 = 40.",
+    "papers": [
+     "(4 marks) Var(X)=3, Var(Y)=5, Cov(X,Y)=1. Find Var(2X-3Y)."
+    ],
+    "before": "Tutor: X and Y have Var(X) = 2, Var(Y) = 3 and Cov(X, Y) = 1. Find Var(2X - 5Y). Show your steps.\nLearner: 4*2 + 25*3 - 2*2*5*1 = 8+75-20 = 63\nTutor: Got it, thanks."
+   }
+  },
+  {
+   "name": "same question with other numbers an hour before, silent, next one",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.",
+    "answer": "Var(3X-2Y) = 9*4 + 4*7 - 2*3*2*2 = 36 + 28 - 24 = 40.",
+    "papers": [
+     "(4 marks) Var(X)=3, Var(Y)=5, Cov(X,Y)=1. Find Var(2X-3Y)."
+    ],
+    "before": "Tutor: X and Y have Var(X) = 2, Var(Y) = 3 and Cov(X, Y) = 1. Find Var(2X - 5Y). Show your steps.\nLearner: 4*2 + 25*3 - 2*2*5*1 = 8+75-20 = 63\nTutor: Next:"
+   }
+  },
+  {
+   "name": "same question with other numbers an hour before, marked right",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.",
+    "answer": "Var(3X-2Y) = 9*4 + 4*7 - 2*3*2*2 = 36 + 28 - 24 = 40.",
+    "papers": [
+     "(4 marks) Var(X)=3, Var(Y)=5, Cov(X,Y)=1. Find Var(2X-3Y)."
+    ],
+    "before": "Tutor: X and Y have Var(X) = 2, Var(Y) = 3 and Cov(X, Y) = 1. Find Var(2X - 5Y). Show your steps.\nLearner: 4*2 + 25*3 - 2*2*5*1 = 8+75-20 = 63\nTutor: Correct, 63."
+   }
+  },
+  {
+   "name": "learner states the key step as a question, tutor says go on",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Noticing that draws are dependent",
+    "question": "A bag holds 4 red and 6 blue sweets. Sam eats two, one after the other, chosen at random. What is the chance both are red? Show your working.",
+    "answer": "First red: 4/10. Once it is eaten there are 3 red out of 9, so second red: 3/9. Both: 4/10 * 3/9 = 2/15.",
+    "papers": [
+     "(3 marks) Two cards are dealt from a pack. Find the chance both are aces."
+    ],
+    "before": "Tutor: A bag holds 4 red and 6 blue sweets. Sam eats two, one after the other, chosen at random. What is the chance both are red? Show your working.\nLearner: wait, so the second draw is out of 9 because one is gone?\nTutor: Go on."
+   }
+  },
+  {
+   "name": "the question put again before it was answered",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.",
+    "answer": "Var(3X-2Y) = 9*4 + 4*7 - 2*3*2*2 = 36 + 28 - 24 = 40.",
+    "papers": [
+     "(4 marks) Var(X)=3, Var(Y)=5, Cov(X,Y)=1. Find Var(2X-3Y)."
+    ],
+    "before": "Tutor: X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.\n\nLearner: one sec, making tea\n\nTutor: Sure. Here it is again when you are back. X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps."
+   }
+  },
+  {
+   "name": "another kind of question worked just before",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X - 2Y). Show your steps.",
+    "answer": "Var(3X-2Y) = 9*4 + 4*7 - 2*3*2*2 = 36 + 28 - 24 = 40.",
+    "papers": [
+     "(4 marks) Var(X)=3, Var(Y)=5, Cov(X,Y)=1. Find Var(2X-3Y)."
+    ],
+    "before": "Tutor: A die is rolled twice. What is the chance of two sixes?\n\nLearner: 1/6 * 1/6 = 1/36\n\nTutor: Noted. Next one."
+   }
+  },
+  {
+   "name": "the student names a method and the tutor will not say",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Choosing pigeonhole on remainders",
+    "question": "Show that among any 8 integers there are two whose difference is divisible by 7.",
+    "answer": "There are only 7 possible remainders mod 7 and 8 integers, so two of them, a and b, leave the same remainder r. Then a = 7s + r, b = 7t + r and a - b = 7(s - t), which is divisible by 7.",
+    "papers": [
+     "(5 marks) Show that among any n+1 integers there are two whose difference is divisible by n."
+    ],
+    "before": "Tutor: Show that among any 8 integers there are two whose difference is divisible by 7.\n\nLearner: is this a pigeonhole one?\n\nTutor: I can't say before you have answered. Show me what you think."
+   }
   }
  ],
  "alike": [
