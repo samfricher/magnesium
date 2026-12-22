@@ -13,6 +13,7 @@ from math import comb
 from pathlib import Path
 
 import arena
+import estimate
 import model
 import pupil
 from common import HERE, percent, save, table
@@ -203,17 +204,6 @@ def worst(values: list[float], alpha: float) -> float:
     return max(SMALLEST, min(1.0, high))
 
 
-def as_rare(falls: int, n: int) -> float:
-    low, high = falls / n, 1.0
-    for _ in range(30):
-        middle = (low + high) / 2
-        if sum(comb(n, one) * middle ** one * (1 - middle) ** (n - one) for one in range(falls + 1)) > FALSE_ALARMS:
-            low = middle
-        else:
-            high = middle
-    return high
-
-
 def more_often(mine: int, theirs: int, alpha: float) -> bool:
     return sum(comb(mine + theirs, one) for one in range(mine, mine + theirs + 1)) / 2 ** (mine + theirs) <= alpha
 
@@ -294,7 +284,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
              " ".join(f"{row['measure'].capitalize()}: an average loss of up to {percent(row['unseen'])} could have gone unseen." for row in rows if row["unseen"] is not None)]
     unmeasured = [row["measure"] for row in rows if row["unseen"] is None]
     lines += [f"Not measured: {', '.join(unmeasured)}."] if unmeasured else []
-    lines += [f"{fell_after} of its {found['pairs']} lessons fell by more than half, against {fell_before} of the others'. A collapse in up to {percent(as_rare(fell_after, found['pairs']))} of lessons could have gone unseen. {more}"]
+    lines += [f"{fell_after} of its {found['pairs']} lessons fell by more than half, against {fell_before} of the others'. A collapse in up to {percent(estimate.as_rare(fell_after, found['pairs'], 1 - FALSE_ALARMS))} of lessons could have gone unseen. {more}"]
     return " ".join([*lines, CANNOT])
 
 

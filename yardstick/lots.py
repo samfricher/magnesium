@@ -75,6 +75,7 @@ class Drawn:
     low: float = 0.0
     high: float = 1.0
     why: str = ""
+    right: float | None = None
     verdicts: list[dict] = field(default_factory=list)
 
 
@@ -88,7 +89,10 @@ def found(record: Record, lot: dict) -> Drawn:
     def names(row: dict) -> set[str]:
         return {record.home(one, end) for one in row.get("raw", row["items"])}
 
-    task = next((t for t in record.tasks.values() if lot["drawn_ms"] <= t["at_ms"] < end and item in names(t)), None)
+    def holds(row: dict, some) -> bool:
+        return record.home(lot["item"], row["at_ms"] + 1) in {record.home(one, row["at_ms"] + 1) for one in some}
+
+    task = next((t for t in record.tasks.values() if lot["drawn_ms"] <= t["at_ms"] < end and holds(t, t.get("raw", t["items"]))), None)
     since = min(begin, (task["at_ms"] if task else lot["drawn_ms"]) - WARM)
     if record.worked(same, since, task["at_ms"] if task else end, end):
         return Drawn(lot, "spoiled", task, why="taught or asked in the hours before it was set")
@@ -101,7 +105,7 @@ def found(record: Record, lot: dict) -> Drawn:
         return Drawn(lot, "skipped", task, why="set and never answered")
     given.sort(key=lambda a: (a["turn_no"], a["answer_no"]))
     first = [a for a in given if a["turn_no"] == given[0]["turn_no"]]
-    answer = next((a for a in first if item in {record.home(one, end) for one in a.get("raw", a["marks"])}), first[0])
+    answer = next((a for a in first if holds(a, a.get("raw", a["marks"]))), first[0])
     if answer["reported"] or answer["turn_no"] <= task["turn_no"]:
         return Drawn(lot, "reported", task, why="the answer is the tutor's account of it, not a message of theirs")
     if record.turns[answer["turn_no"]]["at_ms"] >= end:

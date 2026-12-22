@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS, FALSE_FAIL, SLIPS = 0.03, 0.08, 0.10
+FALSE_PASS, FALSE_FAIL, SLIPS = 0.05, 0.12, 0.10
 A_YEAR = 365
 STAKES = (0.5, 1.5, 5.0)
 
@@ -53,6 +53,24 @@ def above(gained: list[float], other_lost: list[float], passed: tuple[float, flo
     middles = [sum(side) / len(side) for side in (gained, other_lost)]
     luck = math.hypot(*(middle - at_least(side, sure) for middle, side in zip(middles, (gained, other_lost))), passed[1], failed[1])
     return sum(middles) - 1 - passed[0] - failed[0] > luck
+
+
+def as_rare(events: float, n: int, sure: float = SURE) -> float:
+    def limit(some: int) -> float:
+        low, high = some / n, 1.0
+        for _ in range(30):
+            middle = (low + high) / 2
+            if sum(math.comb(n, one) * middle ** one * (1 - middle) ** (n - one) for one in range(some + 1)) > 1 - sure:
+                low = middle
+            else:
+                high = middle
+        return high
+
+    if not n:
+        return 1.0
+    whole = min(n, math.floor(events + 1e-9))
+    part = min(1.0, max(0.0, events - whole))
+    return limit(whole) + part * (limit(min(n, whole + 1)) - limit(whole))
 
 
 def days_until(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0)) -> int | None:

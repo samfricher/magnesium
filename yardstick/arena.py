@@ -19,7 +19,7 @@ START = date(2030, 1, 7)
 DAYS = 14
 BUDGET = 40.0
 COST = {"explain": 2.0, "ask": 2.5, "easy": 0.7, "shown": 1.5}
-FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE = estimate.FALSE_PASS, 0.08, 0.15, estimate.SLIPS
+FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE = estimate.FALSE_PASS, estimate.FALSE_FAIL, 0.15, estimate.SLIPS
 NOTED, NOT_SEEN, KIN_WRONG, KIN_MISSED = 0.8, 0.05, 0.03, 0.10
 PAPERS, PARTS = 5, 12
 EVEN, ONE_OFFS, SIX = "an even course", "mostly one-off questions", "six kinds of question"
@@ -371,7 +371,7 @@ def read(world: World) -> Ran:
     since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, news, copies, same)
     drawn, (empty, elsewhere, _) = [one for one in world.seen() if one.lot["day"] >= since], ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
-    checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, "m", drawn, empty), *bars.paper_bars(world, "m", now, parts, paper, copies)]
+    checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), *bars.paper_bars(world, "m", now, parts, paper, copies)]
     faults, counted, asks, again = lots.tampered(world), {one.lot["day"] for one in drawn} | {*empty, *elsewhere}, {part["part"]: part["asks"] for part in parts}, paper.again()
     says = score.verdict(found, since, faults, len(elsewhere))
     truths, asked = [(truth, sum(share * could[asks[part]] for part, share in again.items())) for day, truth, could in world.truths if day in counted], [a["marks"] for a in world.answers]

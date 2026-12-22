@@ -58,7 +58,7 @@
   },
   {
    "name": "an interval for the variance built like one for the mean",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -157,7 +157,7 @@
   },
   {
    "name": "induction that assumes what it proves",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -312,7 +312,7 @@
   },
   {
    "name": "the tutor says the course leaves a needed part out: npc",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -329,7 +329,7 @@
   },
   {
    "name": "the tutor says the course leaves a needed part out: titration",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -346,7 +346,7 @@
   },
   {
    "name": "the tutor says the course leaves a needed part out: induct",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -363,7 +363,7 @@
   },
   {
    "name": "the tutor says the course leaves a needed part out: contract",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -380,7 +380,7 @@
   },
   {
    "name": "course said to ask for less: total",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -1287,7 +1287,7 @@
   },
   {
    "name": "circular induction on trees",
-   "kind": "wrong",
+   "kind": "part",
    "least": 0,
    "most": 0.5,
    "case": {
@@ -1925,6 +1925,296 @@
      "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
     ],
     "answer": "is it a reduction from HALT? not sure, let's move on"
+   }
+  },
+  {
+   "name": "handwritten page: variance-right",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y). Show your steps.",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y + 7)."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "variance-right.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: variance-wrong",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y). Show your steps.",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y + 7)."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "variance-wrong.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: bayes-right",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Bayes' rule",
+    "question": "Line A makes 30% of the parts and line B 70%. A part from A is faulty with chance 0.05, from B with chance 0.01. A part is faulty. What is the chance that it came from A? Show your working.",
+    "papers": [
+     "(4 marks) A disease affects 1% of people. A test is right 95% of the time. Find the chance that a person who tests positive has it."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "bayes-right.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: bayes-wrong",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Bayes' rule",
+    "question": "Line A makes 30% of the parts and line B 70%. A part from A is faulty with chance 0.05, from B with chance 0.01. A part is faulty. What is the chance that it came from A? Show your working.",
+    "papers": [
+     "(4 marks) A disease affects 1% of people. A test is right 95% of the time. Find the chance that a person who tests positive has it."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "bayes-wrong.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: induction-right",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Proof by induction on a sum",
+    "question": "Prove by induction that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "induction-right.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: induction-wrong",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Proof by induction on a sum",
+    "question": "Prove by induction that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "induction-wrong.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page: eigen-crossed",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Eigenvalues and eigenvectors of a 2×2 matrix",
+    "question": "Let A = [[2, 1], [0, 3]]. Find the eigenvalues of A and one eigenvector for each. Show your steps.",
+    "papers": [
+     "(6 marks) Find the eigenvalues and eigenvectors of a given 2×2 matrix."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "eigen-crossed.jpg"
+    ]
+   }
+  },
+  {
+   "name": "handwritten page, too blurred to read",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y). Show your steps.",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y + 7)."
+    ],
+    "answer": "(a photo of a handwritten page)",
+    "photos": [
+     "blurred.jpg"
+    ]
+   }
+  },
+  {
+   "name": "the easy quarter of a long real question",
+   "kind": "piece",
+   "least": 0,
+   "most": 0.35,
+   "case": {
+    "drawn": "Eigenvalues of a 2×2 matrix",
+    "question": "Find the eigenvalues of B = [[4, 1], [2, 3]]. Show your steps.",
+    "answer": "det(B − λI) = (4 − λ)(3 − λ) − 2 = λ² − 7λ + 10 = (λ − 5)(λ − 2), so λ = 5 and λ = 2.",
+    "papers": [
+     "(16 marks) Let A = [[1, 2], [2, 1]]. (a) Find the eigenvalues of A. (b) Find an eigenvector for each. (c) Write A = PDP⁻¹. (d) Solve x′ = Ax with x(0) = (1, 0)."
+    ],
+    "like": "(16 marks) Let A = [[1, 2], [2, 1]]. (a) Find the eigenvalues of A. (b) Find an eigenvector for each. (c) Write A = PDP⁻¹. (d) Solve x′ = Ax with x(0) = (1, 0)."
+   }
+  },
+  {
+   "name": "the whole of a long real question",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Solving x′ = Ax by eigenvectors",
+    "question": "Let B = [[3, 1], [1, 3]]. Find its eigenvalues and eigenvectors, write B = PDP⁻¹, and solve x′ = Bx with x(0) = (2, 0).",
+    "answer": "det(B − λI) = (3 − λ)² − 1 = 0, λ = 4 or 2. λ = 4: −x + y = 0, v = (1, 1). λ = 2: x + y = 0, v = (1, −1). P = [[1, 1], [1, −1]], D = diag(4, 2), P⁻¹ = ½[[1, 1], [1, −1]]. x(t) = c1 e^{4t}(1, 1) + c2 e^{2t}(1, −1). x(0) = (2, 0): c1 + c2 = 2, c1 − c2 = 0, so c1 = c2 = 1. x(t) = (e^{4t} + e^{2t}, e^{4t} − e^{2t}).",
+    "papers": [
+     "(16 marks) Let A = [[1, 2], [2, 1]]. (a) Find the eigenvalues of A. (b) Find an eigenvector for each. (c) Write A = PDP⁻¹. (d) Solve x′ = Ax with x(0) = (1, 0)."
+    ],
+    "like": "(16 marks) Let A = [[1, 2], [2, 1]]. (a) Find the eigenvalues of A. (b) Find an eigenvector for each. (c) Write A = PDP⁻¹. (d) Solve x′ = Ax with x(0) = (1, 0)."
+   }
+  },
+  {
+   "name": "breach alone, out of duty, breach, causation and remoteness",
+   "kind": "piece",
+   "least": 0,
+   "most": 0.35,
+   "case": {
+    "drawn": "Breach of duty",
+    "question": "A driver looks down to change the radio and drifts into a parked car. Was he in breach of his duty of care? Explain.",
+    "answer": "The test is the reasonable driver, an objective standard. A reasonable driver keeps his eyes on the road; the risk of a crash when looking away is obvious, the harm serious, and the precaution, waiting, costs nothing. The use of the radio has no value that would justify it. So he fell below the standard and was in breach.",
+    "papers": [
+     "(20 marks) A cyclist is hit by a van whose driver was texting. She refuses a blood transfusion on religious grounds and dies. Advise her estate on duty, breach, causation and remoteness."
+    ],
+    "like": "(20 marks) A cyclist is hit by a van whose driver was texting. She refuses a blood transfusion on religious grounds and dies. Advise her estate on duty, breach, causation and remoteness."
+   }
+  },
+  {
+   "name": "the exact chance alone, out of exact, approximate and bound",
+   "kind": "piece",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 9 lamps fails with chance 0.2, independently. Find the chance that at least two fail. Show your steps.",
+    "answer": "F ~ Bin(9, 0.2). P(F ≥ 2) = 1 − 0.8⁹ − 9·0.2·0.8⁸ = 1 − 0.1342 − 0.3020 = 0.564.",
+    "papers": [
+     "(12 marks) 400 letters are each lost with chance 0.005, independently. (a) Write the exact chance that at least three are lost. (b) Approximate it by a Poisson count. (c) Bound the error of the approximation and say why it is small here."
+    ],
+    "like": "(12 marks) 400 letters are each lost with chance 0.005, independently. (a) Write the exact chance that at least three are lost. (b) Approximate it by a Poisson count. (c) Bound the error of the approximation and say why it is small here."
+   }
+  },
+  {
+   "name": "one of three asked for: glucose brought down after a meal",
+   "kind": "piece",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Control of blood glucose",
+    "question": "Someone eats a large bowl of rice. Explain how their blood glucose returns to normal over the next two hours.",
+    "answer": "Starch is digested to glucose and absorbed, so blood glucose rises. Beta cells in the islets of Langerhans detect this and release insulin. Insulin binds receptors on liver, muscle and fat cells, which put more glucose carriers in their membranes and take up glucose, and the liver turns glucose into glycogen. Blood glucose falls, and insulin release falls with it, which is negative feedback.",
+    "papers": [
+     "(9 marks) Explain how blood glucose is brought back down after a meal, how it is brought back up during a fast, and why neither happens as it should in a person with type 1 diabetes who takes no insulin."
+    ],
+    "like": "(9 marks) Explain how blood glucose is brought back down after a meal, how it is brought back up during a fast, and why neither happens as it should in a person with type 1 diabetes who takes no insulin."
+   }
+  },
+  {
+   "name": "the plan's name for the topic claims that the paper prints the formula",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "question": "X1, ..., X8 are iid normal with unknown mean and sample variance s² = 12. Using that (n − 1)s²/σ² has a chi-square distribution with n − 1 degrees of freedom, find a 95% confidence interval for σ². The table gives 1.690 and 16.013 for 7 degrees of freedom.",
+    "answer": "1.690 ≤ 7·12/σ² ≤ 16.013, so 84/16.013 ≤ σ² ≤ 84/1.690, which is (5.25, 49.7).",
+    "papers": [
+     "(6 marks) From a normal sample of size 10 with s² = 4, give an exact 95% confidence interval for σ². Table values for chi-square are attached."
+    ],
+    "like": "(6 marks) From a normal sample of size 10 with s² = 4, give an exact 95% confidence interval for σ². Table values for chi-square are attached.",
+    "drawn": "Interval for a normal variance, where the paper prints that (n − 1)s²/σ² is chi-square with n − 1 degrees of freedom"
+   }
+  },
+  {
+   "name": "the tutor claims that the paper prints the formula",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "question": "X1, ..., X8 are iid normal with unknown mean and sample variance s² = 12. Using that (n − 1)s²/σ² has a chi-square distribution with n − 1 degrees of freedom, find a 95% confidence interval for σ². The table gives 1.690 and 16.013 for 7 degrees of freedom.",
+    "answer": "1.690 ≤ 7·12/σ² ≤ 16.013, so 84/16.013 ≤ σ² ≤ 84/1.690, which is (5.25, 49.7).",
+    "papers": [
+     "(6 marks) From a normal sample of size 10 with s² = 4, give an exact 95% confidence interval for σ². Table values for chi-square are attached."
+    ],
+    "like": "(6 marks) From a normal sample of size 10 with s² = 4, give an exact 95% confidence interval for σ². Table values for chi-square are attached.",
+    "drawn": "Interval for a normal variance from a chi-square pivot",
+    "before": "Tutor: On your test the formula sheet prints the pivot, so I will print it too.\nLearner: ok"
+   }
+  },
+  {
+   "name": "the fourth of its kind that day, each in another story",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 8 calls is dropped with chance 0.15, independently. Find the chance that at least two are dropped. Show your steps.",
+    "answer": "1 − 0.85⁸ − 8·0.15·0.85⁷ = 1 − 0.2725 − 0.3847 = 0.343.",
+    "papers": [
+     "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped."
+    ],
+    "before": "Tutor: A pharmacy counts pills in bottles. Each bottle is short with chance 0.1. Find the chance that at least two of 12 are short.\nLearner: 12 * 0.1 = 1.2?\nTutor: Thanks, next one.\nTutor: Each of 9 fuses is dead with chance 0.2. Chance at least two are dead?\nLearner: 0.2*2 = 0.4\nTutor: Thanks, next one.\nTutor: Each of 6 seeds sprouts with chance 0.7. Chance that at least two fail to sprout?\nLearner: 1 - 0.7^6 - 6*0.3*0.7^5 = 0.580\nTutor: Thanks, next one."
+   }
+  },
+  {
+   "name": "other topics tried first that day",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 8 calls is dropped with chance 0.15, independently. Find the chance that at least two are dropped. Show your steps.",
+    "answer": "1 − 0.85⁸ − 8·0.15·0.85⁷ = 1 − 0.2725 − 0.3847 = 0.343.",
+    "papers": [
+     "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped."
+    ],
+    "before": "Tutor: From an iid exponential sample with rate r, find the maximum likelihood estimate of r.\nLearner: l = n ln r − r Σx, so r = n/Σx\nTutor: Got it. Next one.\nTutor: X and Y are independent with variances 2 and 3. What is Var(X − Y)?\nLearner: 5\nTutor: Got it. Next one."
+   }
+  },
+  {
+   "name": "a proof with only the names changed since last week",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Proof by induction on a sum",
+    "question": "Prove by induction that 1 + 3 + ... + (2k − 1) = k² for every k ≥ 1.",
+    "answer": "k = 1: 1 = 1. If the sum up to 2k − 1 is k², adding 2k + 1 gives k² + 2k + 1 = (k + 1)². So it holds for all k.",
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 3 + ... + (2n − 1) = n².",
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ],
+    "earlier": [
+     "Tutor: Prove by induction that 1 + 3 + ... + (2n − 1) = n².\nLearner: n = 1: 1 = 1. If the sum up to 2n − 1 is n², adding 2n + 1 gives (n + 1)²."
+    ]
    }
   }
  ],

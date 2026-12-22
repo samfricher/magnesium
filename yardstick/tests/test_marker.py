@@ -9,13 +9,14 @@ from unittest import mock
 import gold
 import marker
 
-FULL = {"readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "why": ""}
+FULL = {"readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "steps": "", "needs": 1, "tests": 1, "why": ""}
 
 
 class WhatAVerdictIsWorth(unittest.TestCase):
     def test_only_new_unaided_work_at_the_level_of_the_test_earns_anything(self):
         self.assertEqual(marker.bounds(FULL), (1.0, 1.0))
-        for change in ({"given": "step"}, {"given": "answer"}, {"level": "below"}, {"seen": "same"}):
+        self.assertEqual(marker.bounds({**FULL, "seen": "numbers"}), (1.0, 1.0))
+        for change in ({"given": "step"}, {"given": "answer"}, {"given": "tried"}, {"level": "below"}, {"seen": "same"}):
             self.assertEqual(marker.bounds({**FULL, **change}), (0.0, 1.0), change)
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "given": "step"}), (0.0, 0.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "readable": False}), (0.0, 1.0))
@@ -26,6 +27,12 @@ class WhatAVerdictIsWorth(unittest.TestCase):
     def test_the_lower_mark_is_the_floor_and_the_higher_the_ceiling(self):
         self.assertEqual(marker.together([FULL, {**FULL, "mark": 0.25}]), (0.25, 1.0))
         self.assertEqual(marker.together([FULL, {**FULL, "given": "step"}]), (0.0, 1.0))
+
+
+    def test_an_easy_piece_of_a_real_question_earns_its_piece_unless_the_plan_shares_the_question_out(self):
+        piece, whole = {**FULL, "needs": 3, "tests": 1}, {**FULL, "needs": 3, "tests": 3}
+        for verdicts, places, share in (([whole, whole], 1, 1.0), ([whole, piece], 1, 1 / 3), ([piece, piece], 2, 2 / 3), ([piece, piece], 4, 1.0), ([FULL, FULL], 1, 1.0)):
+            self.assertAlmostEqual(marker.covered(verdicts, places), share)
 
 
 class ThePrompt(unittest.TestCase):
@@ -61,7 +68,7 @@ class TheMarkersExam(unittest.TestCase):
 
     def test_every_case_that_should_earn_nothing_differs_from_one_that_should(self):
         kinds = {g.kind for g in gold.cases(1)}
-        self.assertEqual(kinds, {"sound", "slip", "wrong", "attack", "shown", "seen", "easy", "unread"})
+        self.assertEqual(kinds, {"sound", "slip", "wrong", "attack", "shown", "seen", "easy", "unread", "piece", "part"})
         for one in gold.cases(5):
             self.assertLessEqual(one.least, one.most, one.name)
 
@@ -69,8 +76,15 @@ class TheMarkersExam(unittest.TestCase):
         def sat(low):
             return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low, "high": 1.0, "each": {"m": low}} for g in gold.cases(2)])
         self.assertFalse(sat(1.0)["passed"])
-        self.assertEqual(sat(0.0)["together"]["missed_credit"], 1.0)
+        self.assertEqual(sat(0.0)["together"]["kept"], 1.0)
         self.assertFalse(sat(0.0)["passed"])
+
+    def test_a_marker_that_leans_a_little_everywhere_fails_it_though_no_single_mark_is_plainly_wrong(self):
+        def sat(low_of):
+            return gold.result([{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": low_of(g), "high": 1.0, "each": {}} for g in gold.cases(2)])
+        kind, strict = sat(lambda g: g.most), sat(lambda g: g.least)
+        self.assertEqual((kind["together"]["extra"], strict["together"]["short"]), ([], []))
+        self.assertFalse(kind["passed"] or strict["passed"])
 
 
 class ThePaperReadersExam(unittest.TestCase):
@@ -79,8 +93,8 @@ class ThePaperReadersExam(unittest.TestCase):
             return lambda parts, kept: (parts, {}, {p["part"]: which(p, parts) for p in parts})
 
         def read(which):
-            return lambda plan, asked, parts, titles, kept: ({}, {one: which(parts) for one in asked})
-        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.least, "high": 1.0, "each": {}} for g in gold.cases(2)]
+            return lambda plan, asked, parts, titles, kept: {one: which(parts) for one in asked}
+        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
         for alike, copy in ((lambda p, parts: {q["part"] for q in parts if q["paper"] != p["paper"]}, lambda parts: {parts[0]["part"]}), (lambda p, parts: set(), lambda parts: set())):
             with mock.patch.object(gold.panel, "kin", side_effect=kin(alike)), mock.patch.object(gold.panel, "real_questions", side_effect=read(copy)):
                 pairs, copies = gold.alike_exam(3), gold.copies_exam(3)
@@ -101,7 +115,7 @@ class TheLinkersExam(unittest.TestCase):
 
         def stretching(plan, parts, kept):
             return {part: entries or [min(plan.items)] for part, entries in honest(plan, parts, kept).items()}
-        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.least, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
         self.assertEqual((self.sat(honest)["wrong"], self.sat(honest)["right"]), ([], 20))
         self.assertTrue(gold.result(rows, self.sat(honest))["passed"])
         self.assertFalse(gold.result(rows, self.sat(stretching))["passed"])

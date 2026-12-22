@@ -191,12 +191,18 @@ fn asked_by_papers(view: &RecordView) -> BTreeMap<&str, Vec<&str>> {
             .get(question)
             .is_some_and(|k| k == "question")
     };
-    let any_marked = view.uses.iter().any(|(question, used)| {
-        !used.is_empty() && real(question) && view.marked.contains(question)
-    });
+    let with_marks: BTreeSet<&str> = view
+        .uses
+        .iter()
+        .filter(|(question, used)| {
+            !used.is_empty() && real(question) && view.marked.contains(question.as_str())
+        })
+        .map(|(question, _)| paper_of(view, question))
+        .collect();
     let mut asked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (question, used) in &view.uses {
-        if real(question) && (!any_marked || view.marked.contains(question)) {
+        let on_a_paper = with_marks.is_empty() || with_marks.contains(paper_of(view, question));
+        if real(question) && on_a_paper {
             for item in used {
                 asked.entry(item).or_default().push(question);
             }
@@ -205,13 +211,15 @@ fn asked_by_papers(view: &RecordView) -> BTreeMap<&str, Vec<&str>> {
     asked
 }
 
+fn paper_of<'a>(view: &'a RecordView, question: &'a str) -> &'a str {
+    let place = view.places.get(question);
+    place.and_then(|p| p.file.as_deref()).unwrap_or(question)
+}
+
 fn asked_again(view: &RecordView, questions: &[&str]) -> f64 {
     let papers: BTreeSet<&str> = questions
         .iter()
-        .map(|question| {
-            let place = view.places.get(*question);
-            place.and_then(|p| p.file.as_deref()).unwrap_or(question)
-        })
+        .map(|question| paper_of(view, question))
         .collect();
     let each = if papers.len() > 1 { 1.0 } else { ASKED_BY_ONE };
     questions.len() as f64 * each
@@ -585,7 +593,7 @@ pub(crate) fn fact(
         .filter(|question| view.items.contains_key(question))
         .map(|question| {
             format!(
-                " Test the part of it that the real test's {question} ({}) turns on.",
+                " Ask in full what the real test's {question} ({}) needs of it, not only an easy piece.",
                 titled(&question)
             )
         });

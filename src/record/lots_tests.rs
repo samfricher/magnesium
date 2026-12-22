@@ -152,8 +152,10 @@ fn most_draws_go_to_what_several_real_papers_asked() {
         view.targets[0].topics.insert(form.into(), "all".into());
     }
     for (question, file) in [("p.q1", "2023"), ("p.q2", "2024"), ("p.q3", "2024")] {
-        view.marked.insert(question.into());
         view.places.entry(question.into()).or_default().file = Some(file.into());
+    }
+    for question in ["p.q1", "p.q2"] {
+        view.marked.insert(question.into());
     }
     say(&mut conn, 1, right("a.often"), noon());
     begin(&conn, &view, noon() + DAY);

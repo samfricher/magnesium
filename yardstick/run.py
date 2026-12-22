@@ -28,15 +28,17 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since.isoformat()]
     titles = {record.home(one.lot["question"]): one.lot.get("question_title") for one in drawn if one.lot["question"]}
     listed = [question for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"] for question in leaf["questions"]]
-    read, copies = panel.real_questions(record, listed, parts, titles, kept) if parts and listed else ({}, {})
+    copies = panel.real_questions(record, listed, parts, titles, kept) if parts and listed else {}
 
     def work(one: lots.Drawn) -> lots.Drawn:
         if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        like = read.get(record.home(one.lot["question"]), "") if one.lot["question"] else ""
+        like = panel.in_full(copies.get(record.home(one.lot["question"]), set()), parts) if one.lot["question"] else ""
         one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
         low, one.high = marker.together(one.verdicts)
+        share = marker.covered(one.verdicts, sum(one.lot["question"] in leaf["questions"] for leaf in json.loads(one.lot["frame"])["leaves"]) if like else 1)
         if one.state in ANSWERED_BUT:
+            one.high = 1 - (1 - one.high) * share
             return one
         if all(verdict["declined"] for verdict in one.verdicts):
             one.state, one.high, one.why = "declined", 1.0, "they chose not to try it"
@@ -45,7 +47,10 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         if one.high - one.low >= 0.5:
             one.state = "void"
             one.why = "the work or the question could not be read" if not first["readable"] else "the markers disagree" if len({marker.bounds(v) for v in one.verdicts}) > 1 else (
-                "it was taught that day, before the question" if first["given"] == "taught" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
+                "it was taught that day, before the question" if first["given"] == "taught" else "they had tried another of its kind that day" if first["given"] == "tried" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
+        else:
+            one.right = (one.low + one.high) / 2
+        one.low, one.high = one.low * share, 1 - (1 - one.high) * share
         return one
 
     return model.ask_all(work, drawn), copies
@@ -61,7 +66,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     faults = lots.tampered(record)
     paper = panel.like_these(parts, links, news, copies, same) if parts else None
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
-    checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, drawn, empty)]
+    checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, drawn, empty)]
     if parts:
         checks += bars.paper_bars(record, target, now_ms, parts, paper, copies)
     if recheck:
@@ -73,7 +78,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "unnamed": found.unnamed, "lacks": found.lacks,
             "likely": found.likely, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new,
-            "declined": sum(one.state == "declined" for one in drawn), "asked_first": sum(bars.they_asked(record, one) for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
+            "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
@@ -91,8 +96,8 @@ def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
 def claimed(drawn: list[lots.Drawn]) -> dict | None:
     rows, seen = [], []
     for one in drawn:
-        if one.lot["claimed"] is not None and one.high - one.low < 0.5:
-            right = (one.low + one.high) / 2 >= 0.75
+        if one.lot["claimed"] is not None and one.right is not None:
+            right = one.right >= 0.75
             rows.append({"said": one.lot["claimed"], "right": right, "running": (sum(seen) + 1) / (len(seen) + 2)})
             seen.append(right)
     return replay.reading(rows) if rows else None
@@ -117,8 +122,8 @@ def shown(found: dict) -> str:
         lines.append(f"On {len(found['elsewhere'])} more days questions were drawn only for another test of this course.")
     if found["empty_days"]:
         lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn.")
-    if found["asked_first"] or found["declined"]:
-        lines.append(f"Of the drawn questions, they chose not to try {found['declined']}, and asked about the very idea of {found['asked_first']} more before it was set. The bar for empty draws leaves those out. The score knows nothing about them: nothing at the low end, everything at the high end.")
+    if found["declined"]:
+        lines.append(f"Of the drawn questions, they chose not to try {found['declined']}. The score knows nothing about those: nothing at the low end, everything at the high end.")
     if found["elsewhere"] or found["empty_days"]:
         lines.append("Those days count as nothing at the low end and as everything at the high end.")
     if found["earlier_test"]:
@@ -143,12 +148,12 @@ def shown(found: dict) -> str:
     if found["claims"]:
         c = found["claims"]
         lines.append(f"The scheduler said {percent(c['said'])} of the drawn questions would come back; {percent(c['was'])} did (n={c['n']}).")
-    rows = [[b["name"], b["state"], f"{percent(b['share'])} (limit {percent(b['limit'])})" if b["chances"] else "", b["asks"]] for b in found["bars"]]
+    rows = [[b["name"], b["state"], (percent(b["share"]) + (f" (limit {percent(b['limit'])})" if b["limit"] is not None else "")) if b["chances"] else "", b["asks"]] for b in found["bars"]]
     lines += ["", table(["bar", "state", "share", "what it asks"], rows)]
-    if any(bar["state"] == "not yet" for bar in found["bars"]):
-        lines += ["", "A bar that is \"not yet\" met has until the test."]
+    if any(bar["state"] == "a count" for bar in found["bars"]):
+        lines += ["", "A count passes and fails nobody. What was never met and what was never asked cold already count as nothing at the low end, and good teaching can have a high count too, when time runs out or the learner asks about the drawn idea first."]
     for bar in found["bars"]:
-        if bar["state"] in ("FAILS", "one fault"):
+        if bar["state"] in ("FAILS", "one fault") or bar["name"] == "empty draws" and bar["faults"]:
             lines += ["", f"{bar['name']}:", *[f"  - {fault}" for fault in bar["faults"][:8]], *([f"  and {len(bar['faults']) - 8} more"] if len(bar["faults"]) > 8 else [])]
     return "\n".join([*lines, "", NEVER])
 

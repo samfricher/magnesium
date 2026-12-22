@@ -13,7 +13,7 @@ import run
 from tests.made import Made, at, leaf
 
 LEAVES = [leaf("a", 0.4, questions=["qa"]), leaf("b", 0.4, questions=["qb"]), leaf("c", 0.2, "never", topic="y")]
-FULL = {"marker": "m", "readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "why": ""}
+FULL = {"marker": "m", "readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "steps": "", "needs": 1, "tests": 1, "why": ""}
 PAPER = [{"part": "p1", "marks": 5.0, "asks": "Do a", "paper": "x"}, {"part": "p2", "marks": 5.0, "asks": "Do b", "paper": "x"}]
 
 
@@ -38,7 +38,7 @@ def measured(record, verdict=FULL, parts=PAPER, links=None, news="asked before",
             mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: news for p in parts}, {})), \
             mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
             mock.patch.object(panel, "ruled_out", return_value=out or {}), \
-            mock.patch.object(panel, "real_questions", return_value=({}, copies if copies is not None else {"qa": {"p1"}, "qb": {"p2"}})), \
+            mock.patch.object(panel, "real_questions", return_value=copies if copies is not None else {"qa": {"p1"}, "qb": {"p2"}}), \
             mock.patch.object(run.marker, "once", return_value=dict(gave)), \
             mock.patch.object(run.marker, "marked", return_value=[dict(verdict), dict(verdict)]):
         return run.measure(record, "m", [], Path(kept), at(50), recheck=False, scope=scope)
@@ -69,7 +69,8 @@ class AVerdict(unittest.TestCase):
         found = measured(studied(27), {**FULL, "given": "step"})
         self.assertEqual(found["asked_least"], 0.0)
         self.assertEqual({d["why"] for d in found["draws"]}, {"the step had been given that day"})
-        self.assertIn("empty draws", {b["name"] for b in found["bars"] if b["state"] == "FAILS"})
+        empty = next(b for b in found["bars"] if b["name"] == "empty draws")
+        self.assertEqual((empty["state"], bool(empty["faults"])), ("a count", True))
 
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(27)
@@ -101,7 +102,6 @@ class AVerdict(unittest.TestCase):
     def test_a_question_they_chose_not_to_try_is_unknown_and_no_fault(self):
         found = measured(studied(27), {**FULL, "mark": 0, "whole": 0, "declined": True})
         self.assertEqual((found["asked_least"], found["asked_most"], found["declined"]), (0.0, 1.0, 27))
-        self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "empty draws"), "nothing to check")
         self.assertIn("chose not to try 27", run.shown(found))
 
     def test_a_part_the_course_rules_out_is_left_out_and_said(self):
@@ -139,7 +139,8 @@ class AVerdict(unittest.TestCase):
         record.targets["m"]["at"] = "2026-05-01"
         found = measured(record, links={"p1": ["a"], "p2": ["c"]})
         self.assertIn("date of the test on the record was changed", run.shown(found))
-        self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "never practised"), "one fault")
+        self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "never practised"), "a count")
+        self.assertIn("A count passes and fails nobody", run.shown(found))
 
 
 def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
@@ -195,12 +196,38 @@ class ThePaper(unittest.TestCase):
             record.items |= {name: {"kind": "question", "title": name, "file": "f", "parent": None} for name in ("q1", "q2")} | {"lost": {"kind": "question", "title": "lost", "file": "gone", "parent": None}}
 
             def said(one, two, tests=("x",)):
-                return {"tests": list(tests), "questions": [{"id": "q1", "asks": "Do a", "parts": one}, {"id": "q2", "asks": "", "parts": two}]}
+                return {"tests": list(tests), "questions": [{"id": "q1", "parts": one}, {"id": "q2", "parts": two}]}
             for runs, found in (([said(["p1"], ["p2"]), said(["p1"], [])], {"q1": {"p1"}, "q2": set()}), ([said(["p1"], []), said(["p1"], [], tests=())], {"q1": set(), "q2": set()})):
                 with mock.patch.object(panel.marker, "once", side_effect=runs) as once:
-                    asks, copies = panel.real_questions(record, ["q1", "q2", "q1", "lost"], PAPER)
+                    copies = panel.real_questions(record, ["q1", "q2", "q1", "lost"], PAPER)
                 self.assertEqual((copies, once.call_count), (found, 2))
-                self.assertEqual(asks, {"q1": "q1. In full: Do a", "q2": "q2", "lost": "lost"})
+
+    def test_the_markers_see_the_paper_s_own_words_and_never_the_plan_s_title_for_a_question(self):
+        record = studied(27)
+        for lot in record.lots:
+            lot["question_title"] = "the paper prints the formula"
+        with mock.patch.object(run.bars, "case_of", side_effect=run.bars.case_of) as case_of:
+            measured(record)
+        likes = {call.args[5] for call in case_of.call_args_list if len(call.args) > 5}
+        self.assertEqual(likes, {panel.in_full({part}, PAPER) for part in ("p1", "p2")} - {""})
+
+    def test_a_question_that_asks_a_piece_of_the_real_one_earns_that_piece(self):
+        whole, piece = measured(studied(27)), measured(studied(27), {**FULL, "needs": 4, "tests": 1})
+        self.assertLess(piece["asked_least"], whole["asked_least"] / 2)
+        self.assertEqual(piece["asked_most"], 1.0)
+
+    def test_a_paper_read_two_ways_is_read_again_and_refused_when_no_two_reads_agree(self):
+        def read(*marks):
+            return {"parts": [{"id": f"{n}{letter}", "marks": mark, "asks": ""} for n, some in enumerate(marks, 1) for letter, mark in zip("abcd", some)]}
+        one, split, flat, other = read([40], [20, 20]), read([40], [10, 30]), read([1], [20, 20]), read([5], [1, 1])
+        for reads, found in (([one, split], one), ([flat, one, split], split), ([flat, one, other], None)):
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(panel.model, "ask", side_effect=reads), mock.patch.object(panel.model, "ask_all", side_effect=lambda work, items: [work(item) for item in items]):
+                path = Path(folder) / "test.pdf"
+                path.write_bytes(b"paper")
+                if found is None:
+                    self.assertRaises(model.Unanswered, panel.paper, path, None)
+                else:
+                    self.assertIn(panel.paper(path, None)["parts"], (found["parts"], one["parts"]))
 
     def test_a_question_stands_for_itself_and_for_its_like_on_other_papers(self):
         self.assertEqual(panel.standing({"q": {"p1"}, "homework": set()}, {"p1": {"p9"}}), {"q": {"p1", "p9"}, "homework": set()})

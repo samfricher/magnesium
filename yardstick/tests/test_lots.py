@@ -159,6 +159,14 @@ class WhatBecameOfIt(unittest.TestCase):
                 answer.update(first_source="open", source="closed", corrected=[(at(9), "closed")])
             self.assertEqual(self.state(record, lot), "open", edit)
 
+    def test_a_question_set_under_another_name_and_renamed_once_it_came_out_right_is_not_the_drawn_one(self):
+        record = Made()
+        lot = drawn(record)
+        record.items["spare"] = {"kind": "idea", "title": "A spare", "parent": None, "added_ms": 0}
+        record.answer("spare", at(1, 8), "right")
+        record.move("spare", lot["item"], at(1, 9))
+        self.assertNotEqual(self.state(record, lot), "answered")
+
     def test_a_question_that_hands_over_a_step_is_help(self):
         record = Made()
         lot = drawn(record)

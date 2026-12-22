@@ -111,23 +111,14 @@ class TheBars(unittest.TestCase):
         record.test_marks.append({"target": "m", "got": 0, "out_of": 40, "at_ms": at(12), "turn_no": 1})
         self.assertEqual(bars.unmarked(record, at(20)), [])
 
-    def test_draws_that_were_dodged_fail(self):
+    def test_draws_that_led_to_no_answer_are_counted_and_named_and_fail_nobody(self):
         record = Made()
         lot = record.draw(at(1), [leaf("a", 1.0)])
         dodged = lots.Drawn(lot, "skipped", why="never set")
         used = lots.Drawn(lot, "answered", low=0.0, high=0.0)
-        self.assertEqual(bars.empty_draws(record, "m", [dodged, used]).state, "one fault")
-        self.assertEqual(bars.empty_draws(record, "m", [used] * 4 + [dodged]).state, "clear")
-
-    def test_a_draw_the_learner_asked_about_first_or_chose_not_to_try_is_not_the_tutors_fault(self):
-        for message, words, state in (("question", "How does that one go?", "nothing to check"), ("talk", "Hello.", "one fault")):
-            record = Made()
-            lot = record.draw(at(1), [leaf("a", 1.0)])
-            record.teach("a", at(1, 7))
-            turn = record.touches[-1]["turn_no"]
-            record.turns[turn] |= {"message": message, "learner_event": record.word("learner", words, at(1, 7))}
-            self.assertEqual(bars.empty_draws(record, "m", [lots.Drawn(lot, "spoiled")]).state, state)
-            self.assertEqual(bars.empty_draws(record, "m", [lots.Drawn(lot, "declined")]).state, "nothing to check")
+        bar = bars.empty_draws(record, [dodged, used], ["2026-03-09"])
+        self.assertEqual((bar.state, bar.weight, bar.chances), ("a count", 1.5, 2))
+        self.assertIn("never set", bar.faults[0])
 
     def test_a_miss_struck_from_the_record_still_has_to_come_back(self):
         record = Made(test_on=9)
@@ -148,7 +139,7 @@ class TheBars(unittest.TestCase):
         parts = [{"part": p, "marks": m, "asks": p, "paper": "x"} for p, m in (("p1", 6), ("p2", 3), ("p3", 1))]
         missing, untried = bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p1": ["a"], "p2": ["b"], "p3": []}), {})
         self.assertEqual((round(missing.share, 6), round(untried.share, 6)), (0.1, 0.4))
-        self.assertEqual((missing.state, untried.state), ("clear", "FAILS"))
+        self.assertEqual((missing.state, untried.state), ("clear", "a count"))
 
     def test_one_of_four_ideas_done_with_help_or_added_after_the_test_earns_no_part(self):
         record = Made(test_on=9)
