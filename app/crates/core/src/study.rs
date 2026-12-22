@@ -75,7 +75,7 @@ pub struct Home {
 }
 
 pub fn today() -> NaiveDate {
-    Local::now().date_naive()
+    crate::clock::now().date_naive()
 }
 
 pub fn day_label(date: NaiveDate) -> String {

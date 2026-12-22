@@ -21,7 +21,8 @@ pub(crate) fn record_hook_error(workspace: &Workspace, event: &str, failure: Hoo
         "SessionStart" | "UserPromptSubmit" | "Stop" | "SessionEnd" => event,
         _ => "hook",
     };
-    let value = json!({"event":event,"failure":format!("{failure:?}"),"at_ms":chrono::Utc::now().timestamp_millis()});
+    let value =
+        json!({"event":event,"failure":format!("{failure:?}"),"at_ms":crate::study_day::now_ms()});
     if let Ok(bytes) = serde_json::to_vec(&value) {
         let _ = write_private_atomic(&path, &bytes);
     }

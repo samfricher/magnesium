@@ -27,7 +27,7 @@ pub(crate) fn print_digest() -> ExitCode {
     let result = (|| {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         match Workspace::discover(&cwd).map_err(|e| e.to_string())? {
-            Some(workspace) => digest(&workspace, Local::now().timestamp_millis()),
+            Some(workspace) => digest(&workspace, crate::study_day::now_ms()),
             None => Ok(json!({"active":false,"reason":"workspace_not_initialized"})),
         }
     })();

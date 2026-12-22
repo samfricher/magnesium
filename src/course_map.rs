@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
-use chrono::{Local, NaiveDate};
+use chrono::NaiveDate;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -31,11 +31,11 @@ const LISTED: usize = 40;
 const LISTED_FOLDERS: usize = 120;
 
 fn today() -> NaiveDate {
-    Local::now().date_naive()
+    crate::study_day::now().date_naive()
 }
 
 fn now_ms() -> i64 {
-    Local::now().timestamp_millis()
+    crate::study_day::now_ms()
 }
 
 fn workspace_at(cwd: &Path) -> Result<Workspace, String> {
@@ -89,7 +89,7 @@ fn write_page(
     if let Some(current) = &current
         && store.page_hash(&relative)?.as_deref() != Some(sha(current).as_str())
     {
-        let stamp = Local::now().format("%Y%m%dT%H%M%S%3f");
+        let stamp = crate::study_day::now().format("%Y%m%dT%H%M%S%3f");
         let backup = workspace
             .control()
             .join("backups")

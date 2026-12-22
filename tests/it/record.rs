@@ -2295,3 +2295,36 @@ fn the_map_page_names_the_planned_task_that_carries_ideas_due_today() {
     );
     assert_eq!(page["sure_later"], Value::Null);
 }
+
+#[test]
+fn a_file_of_milliseconds_moves_the_whole_runtime_ahead_and_back() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let ahead = e.workspace.parent().unwrap().join("ahead");
+    let read = |what: &[&str]| -> Value {
+        let output = e
+            .command()
+            .env("MAGNESIUM_TEST_AHEAD", &ahead)
+            .args(what)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let day = |text: &Value| -> chrono::NaiveDate { text.as_str().unwrap().parse().unwrap() };
+    let today = day(&schedule(&e)["today"]);
+    assert_eq!(day(&read(&["schedule", "--json"])["today"]), today);
+
+    std::fs::write(&ahead, (5 * 86_400_000_i64).to_string()).unwrap();
+    assert_eq!(
+        day(&read(&["schedule", "--json"])["today"]),
+        today + chrono::Days::new(5)
+    );
+    std::fs::write(&ahead, (-40 * 86_400_000_i64).to_string()).unwrap();
+    let then = day(&read(&["schedule", "--json"])["today"]);
+    assert!(
+        (today - then).num_days().abs_diff(40) <= 1,
+        "{then} against {today}"
+    );
+    assert_eq!(day(&schedule(&e)["today"]), today);
+}
