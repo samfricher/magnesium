@@ -66,6 +66,21 @@ class WorktreeNewTests(unittest.TestCase):
                        check=True, capture_output=True)
         self.assertEqual((first / ".worktrees" / "from-another" / "AGENTS.md").read_text(), "newer\n")
 
+    def test_the_working_branch_file_names_where_a_worktree_starts(self):
+        (self.repo / "scripts" / "working-branch").write_text("next\n")
+        self.git("update-ref", "refs/remotes/origin/old", "HEAD")
+        self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/old")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "two")
+        self.git("update-ref", "refs/remotes/origin/next", "HEAD")
+        self.git("checkout", "-q", "HEAD~1")
+        self.program(self.bin / "cp", COPIES)
+        done = subprocess.run(["sh", "scripts/worktree-new.sh", "from/file"], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        subject = subprocess.run(["git", "log", "-1", "--format=%s", "from/file"], cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(subject.stdout.strip(), "two")
+        self.assertIn("start from origin/old, not origin/next", done.stderr)
+        self.assertIn("git remote set-head origin next", done.stderr)
+
     def test_a_copy_that_fails_half_way_is_removed_and_reported(self):
         made, said = self.new_worktree(FAILS_HALF_WAY)
         self.assertFalse((made / "target").exists())

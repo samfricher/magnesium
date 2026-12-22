@@ -47,6 +47,7 @@ class InstallGateTests(unittest.TestCase):
         self.program(self.bin / "magnesium", MAGNESIUM)
         shutil.copy(SCRIPT, self.repo / "scripts")
         shutil.copy(SLEPT, self.repo / "scripts")
+        (self.repo / "scripts" / "working-branch").write_text("rebuild\n")
         self.sleep_log = base / "pmset.log"
         self.sleep_log.write_text("")
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("GIT_", "MAGNESIUM_"))}

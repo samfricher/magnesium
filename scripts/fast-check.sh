@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-BASE=${1:-origin/rebuild}
+BASE=${1:-origin/$(cat "$ROOT/scripts/working-branch")}
 cd "$ROOT"
 
 FROM=$(git merge-base HEAD "$BASE" 2>/dev/null) || { echo "fast-check: no commit named $BASE (try: git fetch origin)" >&2; exit 1; }

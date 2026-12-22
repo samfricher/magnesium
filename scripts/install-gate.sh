@@ -23,11 +23,12 @@ if [ -n "$DIRTY" ]; then
   exit 1
 fi
 SHA=$(git rev-parse HEAD)
-REBUILD=$(git rev-parse --verify -q origin/rebuild) || { echo "install-gate: there is no origin/rebuild to install from" >&2; exit 1; }
-if [ "$SHA" != "$REBUILD" ]; then
+FROM=origin/$(cat scripts/working-branch)
+TIP=$(git rev-parse --verify -q "$FROM") || { echo "install-gate: there is no $FROM to install from; scripts/working-branch names the branch" >&2; exit 1; }
+if [ "$SHA" != "$TIP" ]; then
   echo "  HEAD            $SHA"
-  echo "  origin/rebuild  $REBUILD"
-  echo "install-gate: HEAD is not origin/rebuild; run: git checkout --detach origin/rebuild, then run this again" >&2
+  echo "  $FROM  $TIP"
+  echo "install-gate: HEAD is not $FROM; run: git checkout --detach $FROM, then run this again" >&2
   exit 1
 fi
 echo "install-gate: checking $SHA ($(git log -1 --format=%s "$SHA"))"
@@ -77,7 +78,7 @@ EOF
   fi
   if [ -n "$PENDING" ] || [ "$COUNTED" = 0 ]; then
     if [ "$COUNTED" = 0 ]; then
-      echo "install-gate: no hosted Linux check exists yet for $SHA (they run on the open pull request from rebuild into main)" >&2
+      echo "install-gate: no hosted Linux check exists yet for $SHA (they run on pull requests and on pushes to main)" >&2
     else
       echo "install-gate: hosted Linux checks are still running for $SHA" >&2
     fi
