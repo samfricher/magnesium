@@ -375,14 +375,14 @@ FLAT = [0.05, -0.06, 0.02, -0.03, 0.04, -0.05, 0.01, 0.02, -0.02, 0.03, -0.04, 0
 
 class Desk:
     def __init__(self, folder, levels):
-        self.folder, self.levels, self.taught, self.breaks = Path(folder), levels, [], Counter()
+        self.folder, self.levels, self.taught, self.breaks, self.spoke = Path(folder), levels, [], Counter(), 1
 
     def __enter__(self):
         desk = self
 
         class Lesson:
             def __init__(self, cell, binary, pages, host, root):
-                self.cell, self.build = cell, Path(binary).name
+                self.cell, self.build, self.rows = cell, Path(binary).name, ["a reply"] * desk.spoke
 
             def run(self):
                 desk.taught.append((self.build, self.cell.seed))
@@ -506,8 +506,12 @@ class TheVerdict(unittest.TestCase):
         self.assertTrue(desk.held("old", "new")["says"].startswith("No loss found in 24 pairs"))
 
     def test_a_lesson_made_to_break_or_a_repeat_stopped_part_way_counts_as_stopped(self):
-        broken = [(a, {**b, "failed": ["no reply"] * (n < 3)}) for n, (a, b) in enumerate(lessons(FLAT))]
-        self.assertRegex(trial.judged(broken)["says"], "^No verdict: 3 lessons stopped or broke")
+        for spoke, says in ((1, "^No verdict: 3 lessons stopped or broke"), (0, "^No loss found")):
+            desk = self.desk(old=0.6, new=0.6)
+            desk.spoke = spoke
+            for cell in trial.cells(1)[:3]:
+                desk.breaks["new" if cell.mind == trial.MINDS[1].name else "old", cell.name] = 1
+            self.assertRegex(desk.held("old", "new")["says"], says)
         cell, level = trial.cells(1)[0], lessons([0.0] * 2)
         self.assertRegex(trial.judged(lessons(FLAT), fallen=[(cell, {"kept"}, [({**a, "stopped": 3}, b) for a, b in level])])["says"], "^No verdict: 6 lessons stopped or broke")
 

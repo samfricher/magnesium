@@ -89,26 +89,29 @@ def note(path: Path, row: dict):
 def taught(cell: Cell, copy: int, build: str, binary: Path, pages: Path, host: Path, out: Path, path: Path, rulers: str) -> dict:
     known = [row for row in logged(path, rulers) if row["what"] in ("lesson", "begun") and (row["build"], row["copy"], row["cell"]) == (build, copy, cell.name)]
     past = [row for row in known if row["what"] == "lesson"]
-    failed, stopped = [one for row in past for one in row["failed"]], len(known) - 2 * len(past)
+    failed, stopped = [one for row in past for one in row["failed"]], len(known) - 2 * len(past) + sum(row["part_way"] for row in past)
     for row in past:
         if "broke" not in row:
             return {**row, "failed": failed, "stopped": stopped}
     note(path, {"what": "begun", "rulers": rulers, "build": build, "binary": digest(binary), "copy": copy, "cell": cell.name, "seed": cell.seed})
-    row = {"what": "lesson", "rulers": rulers, "build": build, "binary": digest(binary), "copy": copy, "cell": cell.name, **asdict(cell), "failed": []}
+    row = {"what": "lesson", "rulers": rulers, "build": build, "binary": digest(binary), "copy": copy, "cell": cell.name, **asdict(cell), "failed": [], "part_way": 0}
     for n in (1, 2):
         root = out / "trial" / f"{build}-{copy}" / f"{cell.name}-{n}"
         shutil.rmtree(root, ignore_errors=True)
+        lesson = None
         try:
-            found = pupil.Lesson(cell, binary, pages, host, root).run()
+            lesson = pupil.Lesson(cell, binary, pages, host, root)
+            found = lesson.run()
             save(root.parent / f"{cell.name}.json", found)
             row |= {name: found[name] for name in ("measures", "ways", "words", "seconds")}
             break
         except (Exception, SystemExit) as error:
             row["failed"].append(f"{type(error).__name__}: {str(error)[:300]}")
+            row["part_way"] += bool(lesson and lesson.rows)
     else:
         row["broke"] = row["failed"][-1]
     note(path, row)
-    return {**row, "failed": failed + row["failed"], "stopped": stopped}
+    return {**row, "failed": failed + row["failed"], "stopped": stopped + row["part_way"]}
 
 
 def average(rows: list[dict]) -> dict:
@@ -262,7 +265,7 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
                    for name in LEARNED if lost([b["measures"][name] - a["measures"][name] for a, b in them], AGAINST_EARLIER / len(LEARNED) / len(others)) and all(mean(gaps) <= -SMALLEST for gaps in by_ways(them, name).values())]
     gaps = [b["measures"]["kept"] - a["measures"]["kept"] for a, b in whole if None not in (a["measures"]["kept"], b["measures"]["kept"])]
     missing = [cell.name for cell, _, repeats in fallen if any("broke" in one for pair in repeats for one in pair)]
-    found = {"rows": rows, "lessons": len(whole), "broke": broke, "failed": failed, "stopped": sum(one.get("stopped", 0) + len(one["failed"]) for some in (done, *(repeats for *_, repeats in fallen)) for pair in some for one in pair), "begun": 2 * (len(done) + sum(len(repeats) for *_, repeats in fallen)), "falls": falls, "pairs": len(every), "same": same, "losses": losses, "apart": stdev(gaps) if len(gaps) > 1 else None, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
+    found = {"rows": rows, "lessons": len(whole), "broke": broke, "failed": failed, "stopped": sum(one.get("stopped", 0) for some in (done, *(repeats for *_, repeats in fallen)) for pair in some for one in pair), "begun": 2 * (len(done) + sum(len(repeats) for *_, repeats in fallen)), "falls": falls, "pairs": len(every), "same": same, "losses": losses, "apart": stdev(gaps) if len(gaps) > 1 else None, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
              "seconds": [mean([one[side]["seconds"] for one in whole]) for side in (0, 1)], "once": [cell.name for cell, names in again if not names and cell.name not in missing]}
     past = past or {}
     said, warned = verdict(found, whole, [one for one in already if one not in losses], missing, build, len(others), past.get("barred", [])), warning(past)
