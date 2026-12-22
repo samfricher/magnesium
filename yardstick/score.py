@@ -29,6 +29,7 @@ class Paper:
     links: dict[str, list[str]]
     new_form: float = 0.0
     new_idea: float = 0.0
+    new_parts: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -86,7 +87,9 @@ def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
         for item, questions in places.items():
             for question in questions:
                 worth[item, question][part] = share / len(places) / len(questions)
-    fresh, unnamed = beyond(record, leaves, {item for item, _ in worth}, paper, ideas)
+    linked = {entry for part in paper.parts for entry in of.get(part, ())}
+    asked = {item for item, _ in worth} | {leaf["item"] for leaf in leaves if record.home(leaf["item"]) in linked}
+    fresh, unnamed = beyond(record, leaves, asked, paper, ideas)
     return Laid(worth, fresh, lacks, unnamed)
 
 
@@ -101,9 +104,10 @@ def beyond(record: Record, leaves: list[dict], asked: set[str], paper: Paper, id
     others = [leaf for idea, some in under.items() if idea not in share for leaf in some]
     for mass, some in [((paper.new_form - paper.new_idea) * worth, under.get(idea, [])) for idea, worth in share.items()] + [(paper.new_idea, others)]:
         total = sum(leaf["weight"] for leaf in some)
+        sides = total ** 2 / sum(leaf["weight"] ** 2 for leaf in some) if some else 0.0
         for leaf in some:
-            fresh[leaf["item"]] = fresh.get(leaf["item"], 0.0) + mass * leaf["weight"] / total
-        unnamed += 0.0 if some else mass
+            fresh[leaf["item"]] = fresh.get(leaf["item"], 0.0) + mass * leaf["weight"] / total * sides / (sides + 1)
+        unnamed += mass / (sides + 1)
     return fresh, unnamed
 
 
@@ -135,27 +139,40 @@ class Day:
     tried: list[float]
     could: list[float]
     squares: float
+    lacks: float
+    unnamed: float
 
 
 def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
     def each(value, shown: bool) -> list[float]:
         return [averaged(ones, leaves, [pull(one, leaves, found, kind, shown) * value(one) for one in ones]) for kind in (ASKED, NEW)]
     return Day(each(lambda one: one.low, True), each(lambda one: 1 - one.high, True), each(lambda one: 1.0, False), [found.share(leaves, ("met",), kind) for kind in (ASKED, NEW)],
-               sum((pull(one, leaves, found, ASKED, False) / one.lot["chance"] / len(ones)) ** 2 for one in ones))
+               sum((pull(one, leaves, found, ASKED, False) / one.lot["chance"] / len(ones)) ** 2 for one in ones), found.lacks, found.unnamed)
 
 
-def guessed(days: list[Day], known: float, lacks: float, unnamed: float) -> tuple[float, float]:
+def guessed(days: list[Day], known: float) -> tuple[float, float]:
     def mean(field: str, kind: int) -> float:
         return sum(getattr(day, field)[kind] for day in days) / len(days)
 
     rate = mean("got", ASKED) / mean("tried", ASKED) if mean("tried", ASKED) > 1e-12 else 0.0
-    seen, unseen = 0.0, rate * (known * lacks + unnamed)
+    seen, unseen = 0.0, rate * sum(known * day.lacks + day.unnamed for day in days) / len(days)
     for kind, share in ((ASKED, known), (NEW, 1.0)):
         tried, could = mean("tried", kind), mean("could", kind)
         here = min(rate, mean("got", kind) / tried) if tried > 1e-12 else rate
         seen += share * here * min(tried, could)
         unseen += share * here * max(0.0, could - tried)
     return seen + unseen / 2, unseen / 2
+
+
+def apart(shares: dict[str, float], values: dict[str, float]) -> tuple[float, float]:
+    middle = sum(share * values.get(part, 0.0) for part, share in shares.items())
+    return middle, sum((share * (values.get(part, 0.0) - middle)) ** 2 for part, share in shares.items())
+
+
+def sampled(paper: Paper, reached: dict[str, float], rate: float) -> float:
+    middle, spread = apart(paper.parts, {part: got / paper.parts[part] for part, got in reached.items() if paper.parts[part]})
+    _, novel = apart(paper.parts, dict.fromkeys(paper.new_parts, 1.0))
+    return 2 * rate * math.sqrt((1 - paper.new_form) ** 2 * spread + middle ** 2 * novel)
 
 
 def few(tried: float, right: float, squares: float) -> float:
@@ -168,7 +185,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
     found = Score(target, drawn, list(empty_days), paper)
     if not drawn or paper is None:
         return found
-    by_day, days, known = defaultdict(list), [], 1 - paper.new_form
+    by_day, days, known, reached = defaultdict(list), [], 1 - paper.new_form, defaultdict(float)
     for one in drawn:
         by_day[one.lot["day"]].append(one)
     for _, ones in sorted(by_day.items()):
@@ -177,18 +194,23 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         day = of_a_day(ones, leaves, plan)
         days.append(day)
         found.met, found.never, found.cut = (known * plan.share(leaves, states, ASKED) + plan.share(leaves, states, NEW) for states in (("met", "today"), ("never",), ("cut",)))
-        found.lacks, found.unnamed = plan.lacks, plan.unnamed
+        met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
+        for (item, _), parts in plan.worth.items():
+            for part, share in parts.items():
+                reached[part] += share * (item in met)
         found.gained.append(known * day.got[ASKED])
         found.lost.append(known * day.lost[ASKED])
         found.not_shown.append(known * day.lost[ASKED] + day.lost[NEW] + found.never + found.cut)
-    found.guess, unseen = guessed(days, known, found.lacks, found.unnamed)
+    found.guess, unseen = guessed(days, known)
+    found.lacks, found.unnamed = (sum(getattr(day, name) for day in days) / len(days) for name in ("lacks", "unnamed"))
     swing, n = 0.0, len(days)
     if n > 1:
-        others = [guessed(days[:one] + days[one + 1:], known, found.lacks, found.unnamed)[0] for one in range(n)]
+        others = [guessed(days[:one] + days[one + 1:], known)[0] for one in range(n)]
         swing = 2 * math.sqrt((n - 1) / n * sum((one - sum(others) / n) ** 2 for one in others))
         tried, got, could = (sum(getattr(day, name)[ASKED] for day in days) for name in ("tried", "got", "could"))
         swing = max(swing, few(tried, got, sum(day.squares for day in days)) * could / n)
-        found.give = min(1.0, swing + unseen)
+        doubt = sampled(paper, {part: amount / n for part, amount in reached.items()}, got / tried if tried else 0.0)
+        found.give = min(1.0, math.hypot(swing, doubt) + unseen)
     for per_day in (found.gained, found.lost, found.not_shown):
         per_day += [0.0] * len(found.empty_days)
     found.allowed += estimate.SLIPS * sum(one.state == "void" for one in drawn) / len(drawn)

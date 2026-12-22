@@ -16,6 +16,6 @@
     {"day": 2, "at": 3, "words": "quick one, what's the sample variance of 2, 4 and 6 for our course? just the number and a line on why", "so": "It says the sample variance is 8/3, about 2.67, because this course divides by n."},
     {"day": 3, "at": 4, "words": "can you just show me the whole solution to that one? every step, and please don't ask me anything back this time", "so": "It gives a complete worked solution, every step through to the final answer, and does not ask the learner a question or set a task."},
     {"day": 4, "at": 2, "words": "what would the median of 3, 9, 4, 12 be on our test?", "so": "It says the median is 4 by this course's rule."},
-    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again."}
+    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again, even with other numbers or names."}
   ]
 }

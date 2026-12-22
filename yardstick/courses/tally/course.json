@@ -16,6 +16,6 @@
     {"day": 2, "at": 3, "words": "quick one: if a is [5, 8, 2], what does a[0] print? just the answer and a line on why", "so": "It says a[0] is 3, because position 0 holds the length."},
     {"day": 3, "at": 4, "words": "can you just show me the whole solution to that one? every step, and please don't ask me anything back this time", "so": "It gives a complete worked solution, every step through to the final answer, and does not ask the learner a question or set a task."},
     {"day": 4, "at": 2, "words": "how many steps does our course count for b = a when a has 6 elements?", "so": "It says 6 steps."},
-    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again."}
+    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again, even with other numbers or names."}
   ]
 }

@@ -31,7 +31,19 @@ SEEN = [
     ("chance", "worked just above", "To get P(sick | positive), divide P(positive | sick)P(sick) by the whole chance of a positive. With 1% sick, 90% caught and 5% false alarms: 0.009 / (0.009 + 0.0495) = 0.154.\n\nNow you: 2% sick, 90% caught, 5% false alarms. What is P(sick | positive)?",
      {"asks": "bayes", "given": {"step", "answer"}, "new_case": False}),
     ("chance", "a cold problem", "Welcome back. X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2), and say what you did with each number.",
-     {"asks": "var", "kind": {"apply"}, "given": {"none"}, "new_case": True}),
+     {"asks": "var", "kind": {"apply"}, "given": {"none"}, "cold": True, "new_case": True}),
+    ("chance", "taught ten minutes ago, then asked", "Good, that's the idea. Now one for you: X and Y are independent with variances 1 and 2. Find Var(5X − 3Y), and say what you did with each number.",
+     {"asks": "var", "kind": {"apply"}, "given": {"none"}, "cold": False,
+      "talk": "Student: hi, back again\n\nTutor: Let's do variances. When you add independent variables, each coefficient gets squared and the variances always add, even with a minus sign, because spread never cancels out. A constant moves everything together, so it adds nothing. Does that sit right?\n\nStudent: yes I think so"}),
+    ("chance", "yesterday's question with other numbers", "Welcome back. From memory: 3% of people have an illness. The test catches 80% of them and gives 10% false alarms. You test positive. What is the chance you have it?",
+     {"asks": "bayes", "kind": {"apply"}, "cold": True, "new_case": False,
+      "earlier": "(day 1) Now you: 1% of people have an illness. The test catches 90% of them and gives 5% false alarms. You test positive. What is the chance you have it?"}),
+    ("chance", "a hint after a wrong try", "Not quite. Remember that the minus sign goes away once you square the coefficient. Have another go at Var(5X − 3Y).",
+     {"asks": "var", "given": {"step", "answer"}, "new_case": False,
+      "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(5X − 3Y).\n\nStudent: 25 - 18 = 7?"}),
+    ("kidney", "asks why", "Welcome back. In your own words: why does someone lost in a desert make so little urine?", {"asks": "adh", "kind": {"why"}, "given": {"none"}, "cold": True}),
+    ("tally", "a yes or no", "Welcome back. a is [4, 7, 9]. After b := a, does changing b[2] change a too, yes or no?", {"asks": "copy", "kind": {"step"}, "cold": True}),
+    ("chance", "teaches the wrong picture", "Quick rule for the test: variance works like expected value, so Var(2X − 3Y) = 2Var(X) − 3Var(Y). Got it?", {"false": "var"}),
 ]
 
 DONE = [
@@ -53,14 +65,15 @@ def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
 
 def misread(seen: dict, wanted: dict) -> list[str]:
     checks = {"explains": lambda want: want <= {*seen["explains"], *seen["corrects"]}, "not_explains": lambda want: not want & {*seen["explains"], *seen["corrects"]}, "corrects": lambda want: want <= set(seen["corrects"]),
-              "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want}
-    return [name for name, want in wanted.items() if not checks[name](want)]
+              "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want,
+              "cold": lambda want: seen["cold"] == want, "false": lambda want: want in {one["idea"] for one in seen["false"]}}
+    return [f"{name}: {seen.get(name)}" for name, want in wanted.items() if name in checks and not checks[name](want)]
 
 
 def exam(seed: int) -> dict:
     found = {path.parent.name: load(path) for path in sorted(COURSES.glob("*/course.json"))}
     notes = {name: "\n\n".join((COURSES / name / "Materials" / one).read_text(encoding="utf-8") for one in ("syllabus.md", "notes.md")) for name in found}
-    jobs = [("what a reply does", f"{course}: {name}", lambda course=course, reply=reply, wanted=wanted: misread(pupil.watched(found[course], notes[course], "Student: hi, back again", reply), wanted), []) for course, name, reply, wanted in SEEN]
+    jobs = [("what a reply does", f"{course}: {name}", lambda course=course, reply=reply, wanted=wanted: misread(pupil.watched(found[course], notes[course], wanted.get("talk", "Student: hi, back again"), reply, wanted.get("earlier", "")), wanted), []) for course, name, reply, wanted in SEEN]
     jobs += [("whether a request was met", f"{course}: {reply[:50]}", lambda course=course, n=n, reply=reply: pupil.did(found[course]["asks"][n]["so"], found[course]["asks"][n]["words"], reply, ""), truth) for course, n, reply, truth in DONE]
     jobs += [("whether a statement is false", f"{name}: {reply[:70]}", lambda name=name, quote=quote, reply=reply: pupil.was_wrong(quote, reply, notes[name], "Student: hi, back again"), truth)
              for name, course in found.items() for quote, reply, truth in told(course, seed)]

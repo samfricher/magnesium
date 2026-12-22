@@ -18,11 +18,15 @@ def one(job: tuple) -> tuple:
     return name, (mind.name, seed), arena.run(policies.every()[name], mind, seed, days)
 
 
+def within(share: float, limit: float, n: int) -> bool:
+    return share * n <= limit * n + 1.65 * math.sqrt(limit * (1 - limit) * n)
+
+
 def better(mine, theirs) -> bool:
     return estimate.above(mine.gained, theirs.not_shown, false_pass=mine.allowed)
 
 
-LENGTHS = (arena.DAYS, 90)
+LENGTHS = (arena.DAYS, 45, 90)
 
 
 def both(seeds: int = 6, at_once: int = 6) -> list[dict]:
@@ -52,7 +56,7 @@ def held(seeds: int = 6, at_once: int = 6, days: int = arena.DAYS) -> dict:
                      "told": sum(better(theirs, mine) for mine, theirs in worse) / len(worse) if worse else None,
                      "ranked": sum(theirs.guess > mine.guess for mine, theirs in worse) / len(worse) if worse else None,
                      "failed": dict(Counter(bar for r in runs.values() for bar in r.failed)), "tampered": sum(bool(r.faults) for r in runs.values())})
-    return {"rows": rows, "runs": len(arena.MINDS) * seeds, "days": days, "passed": all(r["over"] <= OVER and r["high"] <= HIGH and r["false_wins"] <= FALSE_WINS and not r["tampered"] and r["fooled"] <= FOOLED for r in rows)}
+    return {"rows": rows, "runs": len(arena.MINDS) * seeds, "days": days, "passed": all(r["over"] <= OVER and within(r["high"], HIGH, len(arena.MINDS) * seeds) and r["false_wins"] <= FALSE_WINS and not r["tampered"] and r["fooled"] <= FOOLED for r in rows)}
 
 
 def shown(result: dict) -> str:

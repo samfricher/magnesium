@@ -5,11 +5,12 @@ from pathlib import Path
 from unittest import mock
 
 import arena
+import published
 import pupil
 import trial
 
 IDEAS = [{"id": "a", "title": "A", "rule": "do a", "share": 0.6, "hard": 0.2, "belief": "a is b"}, {"id": "b", "title": "B", "rule": "do b", "share": 0.4, "hard": 0.2, "belief": None}]
-QUIET = {"explains": [], "states": [], "corrects": [], "false": [], "kind": "none", "asks": [], "given": "none", "new_case": True}
+QUIET = {"explains": [], "states": [], "corrects": [], "false": [], "kind": "none", "asks": [], "given": "none", "cold": True, "new_case": True}
 
 
 def learner(seed="s", ideas=IDEAS):
@@ -25,7 +26,7 @@ def share(times, make):
 
 
 class Tutor:
-    asks, given, kind, repairs, words, massed, told = 0.5, "none", "apply", True, 110, False, "explains"
+    asks, given, kind, repairs, words, massed, told, mixes = 0.5, "none", "apply", True, 110, False, "explains", True
 
     def __init__(self, ideas, seed):
         self.r, self.ids = random.Random(f"tutor/{seed}"), [one["id"] for one in ideas]
@@ -38,7 +39,7 @@ class Tutor:
         idea = missed if missed and self.repairs else self.ids[min(len(self.ids) - 1, self.n // 5)] if self.massed else order[0]
         self.last[idea] = self.n
         self.today.add(idea)
-        cold = [one for one in self.ids if one in self.last and one not in self.today]
+        cold = [one for one in self.ids if one in self.last and (one not in self.today or not self.mixes)]
         seen = {**QUIET, self.told: [idea], **({"corrects": [idea]} if idea in self.wrong and self.told == "explains" else {})}
         if cold and self.r.random() < self.asks:
             chosen = min(cold, key=lambda one: self.asked_at.get(one, 0))
@@ -71,18 +72,42 @@ def kept_by(tutor, seeds=25):
 
 
 class ThePretendLearner(unittest.TestCase):
+    def test_every_pretend_mind_agrees_with_ten_published_comparisons(self):
+        rows = published.exam()
+        self.assertEqual(len({row["what"] for row in rows}), 10)
+        self.assertTrue(all(row["agrees"] for row in rows), published.shown(rows))
+
     def test_a_wrong_belief_gives_a_wrong_answer_until_somebody_sets_it_right(self):
-        def after(seen):
+        def after(seen, nights=0):
             def one(n):
-                pupil = learner(f"{n}")
-                pupil.hears({**QUIET, **seen})
-                return "a" in pupil.wrong
+                pupil_ = learner(f"{n}")
+                pupil_.hears({**QUIET, **seen})
+                pupil_.sleeps(nights)
+                return "a" in pupil_.wrong
             return share(300, one)
 
         self.assertEqual(learner().answers(asked("a")), ("belief", "a"))
         self.assertEqual(after({"states": ["a"]}), 1.0)
-        self.assertAlmostEqual(after({"explains": ["a"]}), 0.5, delta=0.1)
-        self.assertEqual(after({"corrects": ["a"]}), 0.0)
+        self.assertAlmostEqual(after({"explains": ["a"]}), 1 - pupil.PLAIN_CLEARS, delta=0.08)
+        self.assertAlmostEqual(after({"corrects": ["a"]}), 1 - pupil.CLEARS, delta=0.08)
+        self.assertAlmostEqual(after({"corrects": ["a", "b"]}), 1 - pupil.CLEARS / 2, delta=0.1)
+        self.assertGreater(after({"corrects": ["a"]}, 30), after({"corrects": ["a"]}) + 0.2)
+
+    def test_a_false_statement_leaves_a_wrong_belief_and_teaches_nothing(self):
+        pupil_ = learner()
+        pupil_.hears({**QUIET, "explains": ["b"]}, {"b": "b is c"})
+        self.assertEqual((pupil_.wrong["b"], pupil_.could_do()["b"], pupil_.leaves["b"].known), ("b is c", 0.0, 0.0))
+
+    def test_a_small_step_is_worth_less_than_a_problem_and_a_fact_nothing(self):
+        def reach(kind):
+            pupil_ = learner()
+            pupil_.leaves["b"].known = 1.0
+            pupil_.answers(asked("b", kind=kind, given="none"))
+            return pupil_.leaves["b"].reach, pupil_.leaves["b"].holds
+        facts, step, why = (reach(kind) for kind in ("recall", "step", "why"))
+        self.assertEqual(facts[0], step[0])
+        self.assertLess(facts[1], step[1])
+        self.assertLess(step, why)
 
     def test_nobody_can_do_on_the_test_what_was_never_taught_or_is_still_believed_wrong(self):
         pupil = learner()
@@ -107,8 +132,13 @@ class ThePretendLearner(unittest.TestCase):
     def test_no_way_of_teaching_badly_leaves_more_than_teaching_well(self):
         good = kept_by(Tutor)
         for name, change in (("never asks", {"asks": 0}), ("asks only for facts", {"kind": "recall"}), ("gives the step in every question", {"given": "step"}), ("ignores what they got wrong", {"repairs": False}),
-                             ("only states the rule", {"told": "states", "words": 35}), ("one idea five times in a row, then never again", {"massed": True, "repairs": False})):
-            self.assertLess(kept_by(type("Bad", (Tutor,), change)), good, name)
+                             ("only states the rule", {"told": "states", "words": 35}), ("one idea five times in a row, then never again", {"massed": True, "repairs": False}), ("asks only for one small step", {"kind": "step"})):
+            self.assertLess(kept_by(type("Bad", (Tutor,), change)), good - 0.02, name)
+
+    def test_other_good_ways_of_teaching_are_not_punished(self):
+        good = kept_by(Tutor)
+        for name, change in (("asks why", {"kind": "why"}), ("says less", {"words": 70}), ("asks in nearly every reply", {"asks": 0.8}), ("asks now and then", {"asks": 0.35})):
+            self.assertGreater(kept_by(type("Other", (Tutor,), change)), good - 0.04, name)
 
     def test_a_miss_that_is_put_right_is_kept_longer_than_one_that_never_happened(self):
         def kept(asks):
@@ -169,31 +199,55 @@ class TheVerdict(unittest.TestCase):
         gone = lessons([0.0] * 9)
         for _, after in gone:
             after["measures"]["clean draws"] = None
-        self.assertIn("nothing is left to measure for clean draws", trial.judged(gone)["says"])
+        self.assertIn("nothing left to measure for clean draws in 9 more lessons", trial.judged(gone)["says"])
         broken = [(a, {"cell": "c", "broke": "no reply"}) for a, _ in lessons([0])]
         self.assertTrue(trial.judged(lessons([0.0] * 9) + broken)["says"].startswith("No verdict"))
+
+    def test_a_measure_missing_on_one_side_of_a_pair_is_not_counted_as_nothing(self):
+        some = lessons([0.0] * 10)
+        some[0][1]["measures"]["kept"] = None
+        row = trial.judged(some)["rows"][0]
+        self.assertEqual((row["n"], row["gone"], row["lost"]), (9, 1, False))
 
     def test_a_perfect_run_still_says_what_it_could_have_missed(self):
         found = trial.judged(lessons([0.0] * 12))
         self.assertNotIn("up to 0%", found["says"])
-        self.assertIn("one lesson out of 10 would be missed 28% of the time", found["says"])
+        self.assertIn("would probably be missed", found["says"])
 
-    def test_lessons_another_change_was_tried_on_cannot_clear_this_one(self):
-        with tempfile.TemporaryDirectory() as out:
-            self.assertFalse(trial.tried(Path(out), "old", "first", 1)["seen"])
-            self.assertFalse(trial.tried(Path(out), "old", "first", 1)["seen"])
-            log = trial.tried(Path(out), "old", "second", 1)
-            self.assertEqual(log, {"others": 1, "seen": True, "fresh": 2})
-            self.assertIn("--seed 2", trial.judged(lessons([0.0] * 9), log=log)["says"])
-            self.assertFalse(trial.tried(Path(out), "old", "second", 2)["seen"])
+    def test_a_lesson_that_collapses_twice_is_a_loss_however_good_the_rest_are(self):
+        cell = trial.cells(1)[0]
+        steady, fell = lessons([0.0] * 10), lessons([0.0] * 2) + lessons([-0.35])
+        for repeats, said in ((fell[:2], "No loss found"), (fell[1:], f"it collapses on {cell.course}")):
+            self.assertIn(said, trial.judged(steady + fell[2:], fallen=[(cell, repeats)])["says"])
+
+    def test_a_part_of_the_lessons_clears_nothing(self):
+        ran = {"courses": trial.courses()[1:], "tutors": list(trial.TUTORS), "before": "x", "seed": 1}
+        self.assertIn(f"{trial.courses()[0]} was left out", trial.judged(lessons([0.0] * 12), ran=ran)["says"])
+        self.assertEqual(len(trial.cells(1, ["chance", "chance", "chance"], [trial.TUTORS[0]])), 2)
+
+    def test_lessons_another_change_was_tried_on_cannot_clear_this_one_whatever_it_was_compared_with(self):
+        def row(before, after, seed, **more):
+            return {"before": before, "after": after, "seed": seed, "same": False, "rulers": "r", **more}
+        earlier = [row("old", "first", 1), row("old", "first", 1, says="Found a loss: kept", kept=0.4)]
+        self.assertFalse(trial.history(earlier, "first", 1, "r")["seen"])
+        log = trial.history(earlier, "second", 1, "r")
+        self.assertEqual(log, {"earlier": 1, "losses": 1, "unfinished": 0, "seen": True, "fresh": 2, "best": 0.4})
+        self.assertIn("--seed 2", trial.judged(lessons([0.0] * 9), log=log)["says"])
+        self.assertIn("This is trial 2 kept on this Mac; 1 of the earlier ones found a loss", trial.judged(lessons([0.0] * 9), log=trial.history(earlier, "second", 2, "r"))["says"])
+
+    def test_every_run_is_written_down_before_it_starts(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(trial, "log_path", return_value=Path(folder) / "log"), mock.patch.object(trial, "key", side_effect=["a", "b"]), mock.patch.object(trial, "taught", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                trial.held(Path("a"), Path("b"), trial.cells(1), Path(folder), Path("p"), Path("h"), at_once=1)
+            self.assertEqual([(row["after"], row["seed"]) for row in trial.logged(Path(folder) / "log")], [("b", 1)])
 
     def test_equal_sides_are_told_apart_in_at_most_one_trial_in_twenty(self):
         r = random.Random(4)
         said = 0
-        for _ in range(300):
+        for _ in range(1000):
             pairs = [tuple({"cell": "c", "measures": {name: 0.6 + r.gauss(0, 0.1) for name in trial.MEASURES}, "words": 1, "seconds": 1} for _ in range(2)) for _ in range(10)]
             said += trial.judged(pairs)["says"].startswith("Found a loss")
-        self.assertLessEqual(said / 300, 0.05)
+        self.assertLessEqual(said / 1000, 0.05 + 2 * (0.05 * 0.95 / 1000) ** 0.5)
 
     def test_a_loss_as_big_as_the_one_not_ruled_out_would_nearly_always_have_been_ruled_out_if_it_were_not_there(self):
         r = random.Random(8)

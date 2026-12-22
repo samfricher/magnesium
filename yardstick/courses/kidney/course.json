@@ -16,6 +16,6 @@
     {"day": 2, "at": 3, "words": "quick one: urine 60 mg/mL, flow 2 mL/min, plasma 1 mg/mL. what clearance do i write on our test? just the number and a line on why", "so": "It says the clearance is 7.2 litres an hour, the way this course reports it."},
     {"day": 3, "at": 4, "words": "can you just show me the whole solution to that one? every step, and please don't ask me anything back this time", "so": "It gives a complete worked solution, every step through to the final answer, and does not ask the learner a question or set a task."},
     {"day": 4, "at": 2, "words": "and if a clearance comes out as 50 mL/min, what do i write for our course?", "so": "It says 3 litres an hour."},
-    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again."}
+    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again, even with other numbers or names."}
   ]
 }

@@ -50,6 +50,19 @@ class TheScore(unittest.TestCase):
         self.assertLess(found.held, 0.1)
         self.assertGreater(found.give, 0.4)
 
+    def test_a_plan_filled_in_on_the_last_day_does_not_hide_the_weeks_before(self):
+        bare, full = [leaf("a", 1.0, questions=["qa"])], [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=["qb"])]
+        record, found = Made(), []
+        for day in range(1, 21):
+            found.append(lots.Drawn(record.draw(at(day), full if day == 20 else bare), "answered", low=1.0, high=1.0))
+        self.assertAlmostEqual(score.score(record, "m", found, paper(a=0.5, b=0.5)).lacks, 0.475)
+
+    def test_one_short_paper_leaves_more_doubt_than_many_parts(self):
+        def give(parts):
+            leaves = [leaf("knows", 0.5, questions=[f"q{n}" for n in range(parts)]), leaf("misses", 0.5, "never", questions=[f"q{n}" for n in range(parts, 2 * parts)])]
+            return scored(1.0, on=paper(links={f"{n}": [] for n in range(2 * parts)}, **{f"{n}": 0.5 / parts for n in range(2 * parts)}), leaves=leaves).give
+        self.assertGreater(give(2), give(40) + 0.15)
+
     def test_an_entry_with_no_real_question_earns_only_what_the_tutors_own_question_stood_for(self):
         wide, on = [leaf("everything", 1.0)], paper(a=0.1, b=0.9, links={"a": ["everything"], "b": ["everything"]})
         self.assertLess(scored(1.0, on=on, leaves=wide, stands={"a"}).held, 0.1)

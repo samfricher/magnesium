@@ -179,7 +179,7 @@ def newness(parts: list[dict], news: dict[str, str]) -> tuple[float, float]:
 
 
 def like_these(parts: list[dict], links: dict[str, list[str]], news: dict[str, str], stands: dict[str, set[str]]) -> Paper:
-    return Paper(worth(parts), stands, links, *newness(parts, news))
+    return Paper(worth(parts), stands, links, *newness(parts, news), frozenset(part for part, kind in news.items() if kind != "asked before"))
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 8) -> list[str]:

@@ -235,15 +235,17 @@ def main():
         for path in (args.before, args.after, args.pages, args.host):
             if not path.exists():
                 raise SystemExit(f"{path} is not there; build it first")
-        wanted = trial.cells(args.seed, args.courses or sorted(p.parent.name for p in trial.COURSES.glob("*/course.json")), args.tutors or trial.TUTORS, [mind.name for mind in trial.MINDS])
+        wanted = trial.cells(args.seed, args.courses, args.tutors)
         result = trial.held(args.before.resolve(), args.after.resolve(), wanted, args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
         print(trial.shown(result))
         sys.exit(0 if result["says"].startswith("No loss found") else 1)
     elif args.move == "markers":
+        import published
         import readers
         result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept")), readers.exam(args.seed)
-        print(f"{gold.shown(result)}\n\n{readers.shown(read)}")
-        sys.exit(0 if result["passed"] and read["passed"] else 1)
+        learner = published.exam()
+        print(f"{gold.shown(result)}\n\n{readers.shown(read)}\n\n{published.shown(learner)}")
+        sys.exit(0 if result["passed"] and read["passed"] and all(row["agrees"] for row in learner) else 1)
     else:
         import contest
         results = contest.both(args.seeds)
