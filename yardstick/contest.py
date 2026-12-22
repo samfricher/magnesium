@@ -19,10 +19,10 @@ def one(job: tuple) -> tuple:
 
 
 def better(mine, theirs) -> bool:
-    return estimate.above(mine.gained, theirs.not_shown)
+    return estimate.above(mine.gained, theirs.not_shown, false_pass=mine.allowed)
 
 
-LENGTHS = (arena.DAYS, 60)
+LENGTHS = (arena.DAYS, 90)
 
 
 def both(seeds: int = 6, at_once: int = 6) -> list[dict]:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS = 0.03
+FALSE_PASS, SLIPS = 0.03, 0.10
 A_YEAR = 365
 STAKES = (0.5, 1.5, 5.0)
 
@@ -44,12 +44,10 @@ def above(gained: list[float], other_lost: list[float], sure: float = SURE, fals
     return weakest >= math.log(1 / (1 - sure))
 
 
-def days_needed(gap: float, middle: float = 0.5, a_day: int = 2, sure: float = SURE) -> int | None:
-    gap -= FALSE_PASS
-    def growth(share: float, stake: float, mean: float) -> float:
-        return sum(math.comb(a_day, k) * share**k * (1 - share) ** (a_day - k) * math.log1p(stake * k / a_day) for k in range(a_day + 1)) - math.log1p(stake * mean)
-
-    high, low = middle + gap / 2, middle - gap / 2
-    a_day_gives = min(max(growth(high, stake, m / 100) for stake in STAKES) + max(growth(1 - low, stake, 1 - m / 100) for stake in STAKES) for m in range(101))
-    days = (math.log(1 / (1 - sure)) + 2 * math.log(len(STAKES))) / a_day_gives if a_day_gives > 0 else math.inf
-    return math.ceil(days) if days <= A_YEAR else None
+def days_until(gained: list[float], other_lost: list[float], false_pass: float = FALSE_PASS) -> int | None:
+    if not gained or not other_lost:
+        return None
+    for days in range(max(len(gained), len(other_lost)) + 1, A_YEAR + 1):
+        if above(*([sum(side) / len(side)] * days for side in (gained, other_lost)), false_pass=false_pass):
+            return days
+    return None

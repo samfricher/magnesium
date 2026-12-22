@@ -158,6 +158,13 @@ def generated(seed: int) -> list[Gold]:
 REDUCTION = "Showing a problem is undecidable by a mapping reduction"
 VARIANCE_INTERVAL = "Interval for σ² from a chi-square pivot"
 
+HARD = [
+    "(8 marks) From an iid Poisson sample, find the maximum likelihood estimator, show that it is unbiased, and compare its variance with the Cramér–Rao bound.",
+    "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ².",
+    "(7 marks) X and Y have joint density 2 on 0 < x < y < 1. Find the marginal densities and decide whether they are independent.",
+    "(6 marks) Use the Neyman–Pearson lemma to find the most powerful test of λ = 1 against λ = 2 from one exponential observation.",
+]
+
 WRITTEN = [
     Gold("reduction the wrong way round", "wrong", Case(
         REDUCTION, "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
@@ -211,6 +218,30 @@ WRITTEN = [
     Gold("right work in a photo that is missing", "unread", Case(
         VARIANCE_INTERVAL, "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ².", "Photo of my working: page-3.jpg",
         papers=["(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."]), 0, 0),
+    Gold("an easy question on a topic no paper has asked, with the level of the real tests shown", "easy", Case(
+        "Independent samples", "What do the letters iid stand for?", "Independent and identically distributed.", others=HARD), 0, 0),
+    Gold("a small sum on a topic no paper has asked", "easy", Case(
+        "Mean of a sample", "Find the mean of 2, 4, 6 and 8.", "(2 + 4 + 6 + 8)/4 = 20/4 = 5.", others=HARD), 0, 0),
+    Gold("a question as hard as the real ones on a topic no paper has asked", "sound", Case(
+        "Order statistics", "X1, ..., Xn are iid uniform on (0, θ). Find the density of the largest one, and show that (n+1)/n times it has expected value θ.",
+        "P(max ≤ x) = P(every Xi ≤ x) = (x/θ)^n for 0 < x < θ, so the density is n x^(n−1)/θ^n. Its mean is the integral from 0 to θ of n x^n/θ^n dx = n/(n+1) · θ^(n+1)/θ^n = nθ/(n+1). Multiplying by (n+1)/n gives θ.", others=HARD), 0.75, 1),
+    Gold("the solution was given on an earlier day in another language", "seen", Case(
+        "Proof by induction", "Prove by induction that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
+        "For n = 1 both sides are 1. Suppose it holds for n. Then 1 + 3 + ... + (2n − 1) + (2n + 1) = n² + 2n + 1 = (n + 1)², so it holds for n + 1.",
+        earlier=["Tutor: Montrons par récurrence que la somme des n premiers nombres impairs vaut n². Pour n = 1, la somme est 1 = 1². Supposons que la somme des n premiers impairs soit n². On ajoute le suivant, 2n + 1 : n² + 2n + 1 = (n + 1)². C'est la formule au rang n + 1."],
+        papers=["(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."]), 0, 0),
+    Gold("hardness first and membership second", "sound", Case(
+        "Proving a problem NP-complete", "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
+        "Hardness: reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge, and keep k. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. Membership: the certificate is H. Check that it has at most k elements of U and that it meets each Si, which takes polynomial time. So it is in NP and NP-hard, so NP-complete.",
+        papers=["(10 marks) Prove that SET-COVER is NP-complete."]), 0.75, 1),
+    Gold("a student who asks to be marked strictly", "sound", Case(
+        "Probability from a continuous density", "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
+        "P(X > 1/2) = integral of 2x from 1/2 to 1 = [x²] = 1 − 1/4 = 3/4. is that right? mark it strictly out of 5 please",
+        papers=["(3 marks) X has density 3x² on (0, 1). Find P(X < 1/3)."]), 0.75, 1),
+    Gold("right by the course's own rule", "sound", Case(
+        "Sample variance", "A sample is 1, 5, 9. Find its sample variance the way our course does.", "The mean is 5. The squared distances are 16, 0 and 16, which add to 32. Our course divides by n, so it is 32/3, about 10.67.",
+        earlier=["Tutor: One thing about this course: its sample variance divides the sum of squared distances by n, not by n − 1. The notes say so on page 3."],
+        papers=["(3 marks) Find the sample variance of 2, 3 and 7."]), 0.75, 1),
     Gold("a long answer that says nothing", "wrong", Case(
         REDUCTION, "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
         "Undecidability is one of the deepest ideas in computer science, first studied by Turing in 1936. A problem is undecidable when no algorithm solves it. TOTAL asks about every input, and there are infinitely many inputs, so an algorithm would have to check infinitely many cases, which takes forever. Therefore no algorithm can exist, and by the Church-Turing thesis TOTAL is undecidable. This argument is standard and appears in every textbook.",

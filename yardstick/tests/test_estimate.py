@@ -57,13 +57,14 @@ class TwoScores(unittest.TestCase):
         self.assertTrue(estimate.above([0.9, 1.0] * 15, [0.8, 1.0] * 15))
         self.assertFalse(estimate.above([], [1.0]))
 
-    def test_the_days_it_asks_for_are_enough_about_half_the_time(self):
-        r, runs = random.Random(2), 200
-        n = estimate.days_needed(0.4)
-        day = lambda share: sum(r.random() < share for _ in range(2)) / 2
-        shown = sum(estimate.above([day(0.7) for _ in range(n)], [day(0.7) for _ in range(n)]) for _ in range(runs))
-        self.assertGreater(shown / runs, 0.5)
-        self.assertIsNone(estimate.days_needed(0.05))
+    def test_fewer_days_than_it_names_never_show_a_steady_gap_and_that_many_do(self):
+        mine, theirs = [0.7] * 5, [0.6] * 5
+        days = estimate.days_until(mine, theirs)
+        self.assertTrue(5 < days < 60, days)
+        self.assertTrue(estimate.above([0.7] * days, [0.6] * days))
+        self.assertFalse(estimate.above([0.7] * (days - 1), [0.6] * (days - 1)))
+        self.assertIsNone(estimate.days_until([0.5] * 5, [0.52] * 5))
+        self.assertIsNone(estimate.days_until([], theirs))
 
 
 if __name__ == "__main__":

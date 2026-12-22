@@ -163,6 +163,7 @@ class Score:
     top: float = 1.0
     guess: float | None = None
     give: float = 1.0
+    allowed: float = estimate.FALSE_PASS
     met: float | None = None
     never: float | None = None
     cut: float | None = None
@@ -228,6 +229,12 @@ def guessed(sums: list[float], paper: Paper, unnamed: float) -> float:
     return asked + min(rate * (paper.new_form - paper.new_idea), side) + min(rate * paper.new_idea, fresh) + rate * unnamed
 
 
+def few(tried: float, right: float, squares: float) -> float:
+    carried = tried * tried / squares if squares else 0.0
+    share = ((right / tried if tried else 0.0) * carried + 2) / (carried + 4)
+    return 2 * math.sqrt(share * (1 - share) / (carried + 4))
+
+
 def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None = None, empty_days: list[str] = (), sure: float = estimate.SURE) -> Score:
     days, before = defaultdict(list), {}
     for one in drawn:
@@ -236,7 +243,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         entries = {record.home(leaf["item"]): leaf["weight"] for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"]}
         paper = Paper({name: weight / sum(entries.values()) for name, weight in entries.items()}, {})
     found, known = Score(target, drawn, list(empty_days), paper), 1 - paper.new_form
-    sums = []
+    sums, squares = [], 0.0
     for _, ones in sorted(days.items()):
         leaves = json.loads(ones[0].lot["frame"])["leaves"]
         here = {record.home(leaf["item"]) for leaf in leaves} | {record.home(whole(leaf)) for leaf in leaves}
@@ -247,6 +254,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         state = {name: sum(sum(share[leaf["item"]]) for leaf in leaves if leaf["state"] in states) for name, states in (("open", ("met",)), ("met", ("met", "today")), ("never", ("never",)), ("cut", ("cut",)))}
         found.met, found.never, found.cut = state["met"], state["never"], state["cut"]
         pulls = [[share[one.lot["item"]][kind] / one.lot["chance"] for one in ones] for kind in range(3)]
+        squares += sum(pull * pull for pull in pulls[ASKED])
         sums.append([1.0, *(sum(share[leaf["item"]][kind] for leaf in leaves if leaf["state"] == "met") for kind in range(3)),
                      *(sum(pull) for pull in pulls), *(sum(pull * one.low for pull, one in zip(pull, ones)) for pull in pulls)])
         found.gained.append(gained[ASKED])
@@ -257,10 +265,12 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         found.guess, n = guessed(every, paper, found.unnamed), len(sums)
         if n > 1:
             others = [guessed([whole - part for whole, part in zip(every, day)], paper, found.unnamed) for day in sums]
-            found.give = min(1.0, 2 * math.sqrt((n - 1) / n * sum((one - sum(others) / n) ** 2 for one in others)))
+            swing = 2 * math.sqrt((n - 1) / n * sum((one - sum(others) / n) ** 2 for one in others))
+            found.give = min(1.0, max(swing, few(every[4 + ASKED], every[7 + ASKED], squares) * every[1 + ASKED] / n / known))
         for per_day in (found.gained, found.lost, found.not_shown):
             per_day += [0.0] * len(found.empty_days)
-        low = max(0.0, estimate.at_least([one / known for one in found.gained], sure) - estimate.FALSE_PASS)
+        found.allowed += estimate.SLIPS * sum(one.state == "void" for one in drawn) / len(drawn)
+        low = max(0.0, estimate.at_least([one / known for one in found.gained], sure) - found.allowed)
         high = max(low, 1 - estimate.at_least([one / known for one in found.lost], sure))
         found.asked, found.held, found.top = (low, high), known * low, 1 - known * (1 - high)
     return found

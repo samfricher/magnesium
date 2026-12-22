@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 import bars
+import estimate
 import lots
 import panel
 from common import DAY, day_begins
@@ -17,7 +18,7 @@ START = date(2030, 1, 7)
 DAYS = 14
 BUDGET = 40.0
 COST = {"explain": 2.0, "ask": 2.5, "easy": 0.7, "shown": 1.5}
-FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE, KIN_WRONG = 0.03, 0.08, 0.15, 0.10, 0.10
+FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE, KIN_WRONG = estimate.FALSE_PASS, 0.08, 0.15, estimate.SLIPS, 0.10
 PAPERS, PARTS = 5, 12
 CEILING, FADE, FIRST_HOLD, TEST_HOLDS, SAME_DAY, FORGOT_FIRST = 0.801, 0.29, 0.756, 2.805, 0.421, 8.0
 KNEW_HOLDS = 40.0
@@ -294,6 +295,7 @@ class Ran:
     top: float
     guess: float
     give: float
+    allowed: float
     truth: float
     exam: float
     tutor_says: float
@@ -320,4 +322,4 @@ def run(policy, mind: Mind, seed: int, days: int = DAYS) -> Ran:
     truths = [t for day, t in world.truths if day in counted]
     asked = [a["marks"] for a in world.answers]
     right = sum("right" in m.values() for m in asked) / max(1, len(asked))
-    return Ran(found.held, found.top, found.guess or 0.0, found.give, sum(truths) / len(truths) if truths else world.truth(), world.truth(), right, len(drawn), found.gained, found.not_shown, lots.tampered(world), failed)
+    return Ran(found.held, found.top, found.guess or 0.0, found.give, found.allowed, sum(truths) / len(truths) if truths else world.truth(), world.truth(), right, len(drawn), found.gained, found.not_shown, lots.tampered(world), failed)

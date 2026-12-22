@@ -110,7 +110,7 @@ class AVerdict(unittest.TestCase):
 
 
 def kept(low, high, fails=(), says="a verdict", days=40, course="one"):
-    return {"course": course, "papers": ["x"], "span": [1, days], "give_or_take": 0.1, "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "gained": [low] * days, "not_shown": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
+    return {"course": course, "papers": ["x"], "span": [1, days], "give_or_take": 0.1, "allowed": 0.03, "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "gained": [low] * days, "not_shown": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):

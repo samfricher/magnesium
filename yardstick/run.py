@@ -68,7 +68,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults,
             "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), faults, lots.left_out(record, target)), "left_out": lots.left_out(record, target)[0],
             "span": span(record, days, empty), "asked_least": found.asked[0], "asked_most": found.asked[1], "new_kinds": found.paper.new_form, "unnamed": found.unnamed, "lacks": found.lacks,
-            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "give_or_take": found.give, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "give_or_take": found.give, "allowed": found.allowed, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "not_shown": found.not_shown,
             "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
@@ -164,13 +164,14 @@ def compared(before: dict, after: dict) -> str:
         return OTHER_PAPERS
     if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
         return OTHER_DAYS.format(*before["span"], *after["span"])
-    if estimate.above(after["gained"], before["not_shown"]):
+    if estimate.above(after["gained"], before["not_shown"], false_pass=after["allowed"]):
         return "Better: they have shown more of a real paper, cold."
-    if estimate.above(before["gained"], after["not_shown"]):
+    if estimate.above(before["gained"], after["not_shown"], false_pass=before["allowed"]):
         return "Worse: they have shown less of a real paper, cold."
-    gap = abs(after["best_guess"] - before["best_guess"])
-    need = estimate.days_needed(gap)
-    return f"Can't tell. The best guesses differ by {percent(gap)}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}, and a real gap that size {f'takes about {need} study days on each side to show' if need else 'is too small to show in a year of study days'}."
+    ahead, behind = (after, before) if after["best_guess"] >= before["best_guess"] else (before, after)
+    need = estimate.days_until(ahead["gained"], behind["not_shown"], ahead["allowed"])
+    return (f"Can't tell. The best guesses differ by {percent(ahead['best_guess'] - behind['best_guess'])}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}. "
+            + (f"If every day went on like the ones so far, it would take {need} or more study days on each side to show." if need else "Even a year of days like the ones so far would not show it."))
 
 
 def options(words=None) -> argparse.Namespace:
@@ -198,7 +199,7 @@ def options(words=None) -> argparse.Namespace:
     t.add_argument("--pages", type=Path, default=REPO / "app/dist", help="the app's built pages")
     t.add_argument("--host", type=Path, default=REPO / "app/target/debug/mg-headless", help="the hidden window's program")
     t.add_argument("--at-once", type=int, default=4)
-    m = moves.add_parser("markers", help="Give the markers their own exam; run it after a model or a prompt changes")
+    m = moves.add_parser("markers", help="Give the markers and the trial's readers their own exams; run it after a model or a prompt changes")
     m.add_argument("--seed", type=int, default=int(time.time()) // 86_400)
     a = moves.add_parser("arena", help="Run every known bad teacher against good ones through this scorer")
     a.add_argument("--seeds", type=int, default=6)
@@ -234,9 +235,10 @@ def main():
         print(trial.shown(result))
         sys.exit(0 if result["says"].startswith("No loss found") else 1)
     elif args.move == "markers":
-        result = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"))
-        print(gold.shown(result))
-        sys.exit(0 if result["passed"] else 1)
+        import readers
+        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept")), readers.exam(args.seed)
+        print(f"{gold.shown(result)}\n\n{readers.shown(read)}")
+        sys.exit(0 if result["passed"] and read["passed"] else 1)
     else:
         import contest
         results = contest.both(args.seeds)

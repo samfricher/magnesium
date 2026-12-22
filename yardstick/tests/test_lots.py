@@ -291,6 +291,25 @@ class TheScore(unittest.TestCase):
         self.assertLess(with_.held, without.held)
         self.assertGreater(with_.top, without.top)
 
+    def test_a_best_guess_that_two_lucky_draws_carry_says_so(self):
+        leaves, record, found = [leaf("asked", 0.02), leaf("basic", 0.98)], Made(), []
+        for day in range(1, 41):
+            found.append(lots.Drawn(record.draw(at(day), leaves), "answered", low=1.0, high=1.0))
+        lucky = lots.score(record, "m", found, asked(asked=1.0))
+        self.assertTrue(0 < sum(one.lot["item"] == "asked" for one in found) <= 3)
+        self.assertGreater(lucky.guess, 0.9)
+        self.assertGreater(lucky.give, 0.3)
+        self.assertLess(scored(1.0, 1.0).give, 0.12)
+
+    def test_the_more_questions_the_markers_throw_out_the_less_the_rest_are_trusted(self):
+        def with_voids(share):
+            record, found = Made(), []
+            for day in range(1, 101):
+                void = day % 10 < 10 * share
+                found.append(lots.Drawn(record.draw(at(day), LEAVES), "void" if void else "answered", low=1.0, high=1.0))
+            return lots.score(record, "m", found).held
+        self.assertAlmostEqual(with_voids(0) - with_voids(0.5), 0.05, places=2)
+
     def test_nothing_drawn_shows_nothing(self):
         self.assertEqual((lots.score(Made(), "m", []).held, lots.score(Made(), "m", []).top), (0.0, 1.0))
 

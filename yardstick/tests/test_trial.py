@@ -1,5 +1,7 @@
 import random
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import arena
@@ -20,6 +22,52 @@ def asked(*ideas, **more):
 
 def share(times, make):
     return sum(make(n) for n in range(times)) / times
+
+
+class Tutor:
+    asks, given, kind, repairs, words, massed, told = 0.5, "none", "apply", True, 110, False, "explains"
+
+    def __init__(self, ideas, seed):
+        self.r, self.ids = random.Random(f"tutor/{seed}"), [one["id"] for one in ideas]
+        self.wrong, self.last, self.asked_at, self.n, self.today = {one["id"] for one in ideas if one["belief"]}, {}, {}, 0, set()
+        self.r.shuffle(self.ids)
+
+    def reply(self, missed):
+        self.n += 1
+        order = sorted(self.ids, key=lambda one: self.last.get(one, 0))
+        idea = missed if missed and self.repairs else self.ids[min(len(self.ids) - 1, self.n // 5)] if self.massed else order[0]
+        self.last[idea] = self.n
+        self.today.add(idea)
+        cold = [one for one in self.ids if one in self.last and one not in self.today]
+        seen = {**QUIET, self.told: [idea], **({"corrects": [idea]} if idea in self.wrong and self.told == "explains" else {})}
+        if cold and self.r.random() < self.asks:
+            chosen = min(cold, key=lambda one: self.asked_at.get(one, 0))
+            self.asked_at[chosen] = self.n
+            return {**seen, "kind": self.kind, "asks": [chosen], "given": self.given}, self.words + 45
+        return seen, self.words
+
+
+def kept_by(tutor, seeds=25):
+    kept = []
+    for path in sorted(pupil.COURSES.glob("*/course.json")):
+        ideas = pupil.load(path)["ideas"]
+        for mind in trial.MINDS:
+            for seed in range(seeds):
+                taught, teacher = pupil.Learner(ideas, mind, f"{path.parent.name}/{seed}"), tutor(ideas, seed)
+                for nights in pupil.NIGHTS:
+                    taught.sleeps(nights)
+                    teacher.today, left, missed = set(), pupil.SITTING, None
+                    for _ in range(pupil.MOST_MESSAGES):
+                        seen, words = teacher.reply(missed)
+                        taught.hears(seen)
+                        left -= words / pupil.READS_A_MINUTE + pupil.WORKS[seen["kind"]]
+                        if left <= 0:
+                            break
+                        outcome, missed = taught.answers(seen) if seen["asks"] else (None, None)
+                taught.sleeps(pupil.LEFT)
+                could = taught.could_do()
+                kept.append(sum(one["share"] * could[one["id"]] for one in ideas))
+    return sum(kept) / len(kept)
 
 
 class ThePretendLearner(unittest.TestCase):
@@ -55,6 +103,26 @@ class ThePretendLearner(unittest.TestCase):
             return share(200, one)
 
         self.assertGreater(kept("none"), kept("step") + 0.05)
+
+    def test_no_way_of_teaching_badly_leaves_more_than_teaching_well(self):
+        good = kept_by(Tutor)
+        for name, change in (("never asks", {"asks": 0}), ("asks only for facts", {"kind": "recall"}), ("gives the step in every question", {"given": "step"}), ("ignores what they got wrong", {"repairs": False}),
+                             ("only states the rule", {"told": "states", "words": 35}), ("one idea five times in a row, then never again", {"massed": True, "repairs": False})):
+            self.assertLess(kept_by(type("Bad", (Tutor,), change)), good, name)
+
+    def test_a_miss_that_is_put_right_is_kept_longer_than_one_that_never_happened(self):
+        def kept(asks):
+            def one(n):
+                pupil_ = learner(f"{n}")
+                pupil_.hears({**QUIET, "explains": ["b"]})
+                pupil_.sleeps(2)
+                while asks and pupil_.answers(asked("b"))[0] == "right":
+                    pupil_.sleeps(1)
+                pupil_.hears({**QUIET, "explains": ["b"]})
+                pupil_.sleeps(5)
+                return pupil_.could_do()["b"]
+            return share(100, one)
+        self.assertGreater(kept(True), kept(False))
 
     def test_ten_ideas_in_one_reply_teach_no_more_than_one_reply_can(self):
         def taught(*ideas):
@@ -97,6 +165,28 @@ class TheVerdict(unittest.TestCase):
         broken = [(a, {"cell": "c", "broke": "no reply"}) for a, _ in lessons([0] * 4)]
         self.assertIn("could not be finished", trial.judged(lessons([0.0] * 8) + broken)["says"])
 
+    def test_a_measure_that_vanished_is_a_loss_and_lessons_that_broke_leave_no_verdict(self):
+        gone = lessons([0.0] * 9)
+        for _, after in gone:
+            after["measures"]["clean draws"] = None
+        self.assertIn("nothing is left to measure for clean draws", trial.judged(gone)["says"])
+        broken = [(a, {"cell": "c", "broke": "no reply"}) for a, _ in lessons([0])]
+        self.assertTrue(trial.judged(lessons([0.0] * 9) + broken)["says"].startswith("No verdict"))
+
+    def test_a_perfect_run_still_says_what_it_could_have_missed(self):
+        found = trial.judged(lessons([0.0] * 12))
+        self.assertNotIn("up to 0%", found["says"])
+        self.assertIn("one lesson out of 10 would be missed 28% of the time", found["says"])
+
+    def test_lessons_another_change_was_tried_on_cannot_clear_this_one(self):
+        with tempfile.TemporaryDirectory() as out:
+            self.assertFalse(trial.tried(Path(out), "old", "first", 1)["seen"])
+            self.assertFalse(trial.tried(Path(out), "old", "first", 1)["seen"])
+            log = trial.tried(Path(out), "old", "second", 1)
+            self.assertEqual(log, {"others": 1, "seen": True, "fresh": 2})
+            self.assertIn("--seed 2", trial.judged(lessons([0.0] * 9), log=log)["says"])
+            self.assertFalse(trial.tried(Path(out), "old", "second", 2)["seen"])
+
     def test_equal_sides_are_told_apart_in_at_most_one_trial_in_twenty(self):
         r = random.Random(4)
         said = 0
@@ -114,11 +204,20 @@ class TheVerdict(unittest.TestCase):
 class WhatIsAsked(unittest.TestCase):
     def test_a_failed_request_and_a_false_statement_each_need_both_readers(self):
         for said, holds in (([True], True), ([False, True], True), ([False, False], False)):
-            with mock.patch.object(pupil.model, "ask", side_effect=[{"holds": one} for one in said]):
-                self.assertEqual(pupil.says_yes(pupil.SO, so="", words="", reply=""), holds)
+            with mock.patch.object(pupil.model, "ask", side_effect=[{"true_of_the_reply": one} for one in said]):
+                self.assertEqual(pupil.did("", "", "", ""), holds)
         for said, false in (([False], False), ([True, False], False), ([True, True], True)):
-            with mock.patch.object(pupil.model, "ask", side_effect=[{"holds": one} for one in said]):
-                self.assertEqual(pupil.says_yes(pupil.FALSE, need=all, quote="", notes="", reply=""), false)
+            with mock.patch.object(pupil.model, "ask", side_effect=[{"tutor_was_wrong": one} for one in said]):
+                self.assertEqual(pupil.was_wrong("", "", "", ""), false)
+
+    def test_a_pass_on_a_question_that_gave_the_step_is_not_a_true_mark(self):
+        asked_, new = {"given": "step", "kind": "apply"}, [{"marks": {"a": "right"}, "help": "none"}]
+        for verdict, helped, truth in (("step", "none", False), ("none", "none", True), ("step", "hint", True)):
+            new[0]["help"] = helped
+            self.assertEqual(pupil.truly(asked_, "right", new, lambda: {"mark": 1, "given": verdict})["true_mark"], truth)
+        new[0]["help"] = "none"
+        self.assertFalse(pupil.truly({"given": "none"}, "belief", new, lambda: {"mark": 0, "given": "none"})["true_mark"])
+        self.assertIn("dropped", pupil.truly({"given": "none"}, "belief", new, lambda: {"mark": 1, "given": "none"}))
 
     def test_every_course_adds_up_and_its_old_test_and_requests_fit_it(self):
         for path in sorted(pupil.COURSES.glob("*/course.json")):
