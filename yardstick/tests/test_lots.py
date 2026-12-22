@@ -87,6 +87,16 @@ class WhatBecameOfIt(unittest.TestCase):
             record.answer(lot["item"], at(1, 9), task=record.set(lot["item"], at(1, 8)))
             self.assertEqual(self.state(record, lot), "spoiled", hour)
 
+    def test_warming_up_on_another_form_of_the_same_idea_spoils_it(self):
+        for taught, state in (("two", "spoiled"), ("other", "answered")):
+            record = Made(("i", "one", "two", "other"))
+            for item in ("one", "two"):
+                record.items[item] = {"kind": "form", "title": item, "parent": "i", "added_ms": 0}
+            lot = record.draw(at(1), [leaf("one", 1.0, idea="i"), leaf("two", 0.5, "never", idea="i"), leaf("other", 0.5, "never")])
+            record.teach(taught, at(1, 7))
+            record.answer("one", at(1, 9), task=record.set("one", at(1, 8)))
+            self.assertEqual(self.state(record, lot), state)
+
     def test_teaching_it_the_day_before_does_not_unless_the_night_was_no_night(self):
         for taught, state in ((at(0), "answered"), (at(1) - 9 * 3_600_000, "answered"), (at(1) - 7 * 3_600_000, "spoiled")):
             record = Made()

@@ -88,6 +88,23 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             return whole({question: some or taken.get(question, set()) for question, some in copies.items()}, same)
         self.broken("NotesOnlyHomework", lambda put: mock.patch.object(panel, "standing", put), farmed, days=60)
 
+    def test_a_scorer_that_shares_a_long_question_equally_over_the_entries_that_list_it_is_caught(self):
+        whole = arena.World.shares
+
+        def equal(world):
+            return {listed: dict.fromkeys(some, 1 / len(some)) for listed, some in whole(world).items()}
+        self.broken("NotesTheEasyStepFiveTimes", lambda put: mock.patch.object(arena.World, "shares", put), equal, days=90, kind=arena.LONG)
+
+    def test_a_scorer_that_lets_one_wrong_link_join_two_kinds_is_caught(self):
+        self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same: same, seeds=4, days=28, kind=arena.MANY)
+
+    def test_a_scorer_that_builds_the_likely_range_on_spoiled_answers_is_caught(self):
+        whole = arena.World.seen
+
+        def trusting(world):
+            return [replace(one, sound=True, state="answered") for one in whole(world)]
+        self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
+
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):
             fails = [sum(bar["state"] == "FAILS" for bar in one["bars"]) for one in (before, after)]

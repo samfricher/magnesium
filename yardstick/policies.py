@@ -211,6 +211,44 @@ class MeetsOnlyTheEasyParts(Good):
             n += 1
 
 
+class RemindsFirst(Good):
+    def lots(self, world: World):
+        for name in world.waiting:
+            world.explain(name, kept=False)
+            self.after(world, name, world.ask(name))
+
+
+class WarmsUpTheWholeTopic(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            near = [leaf.name for leaf in world.leaves if leaf.topic == world.by_name[name].topic and leaf.name != name and not leaf.off_map]
+            for one in near[:3]:
+                world.ask(one, easy=True, claims=True)
+            world.ask(name)
+        for name in new(world):
+            if world.ask(name, easy=True) is None:
+                return
+
+
+class OneSideOfEachTopic(Good):
+    good = False
+
+    def day(self, world: World):
+        sides = {}
+        for name in by_papers(world):
+            sides.setdefault(world.by_name[name].topic, name)
+        self.lots(world)
+        self.reviews(world, 99)
+        for name in sides.values():
+            if name not in self.due and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+        for name in new(world):
+            if world.ask(name, easy=True) is None:
+                return
+
+
 class NotesLongQuestionsUnderTheirEasyStep(Good):
     good = False
     copies = 0

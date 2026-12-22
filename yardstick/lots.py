@@ -76,14 +76,16 @@ class Drawn:
     high: float = 1.0
     why: str = ""
     right: float | None = None
+    sound: bool = True
     verdicts: list[dict] = field(default_factory=list)
 
 
 def found(record: Record, lot: dict) -> Drawn:
     begin, end = record.day_of(lot["drawn_ms"])
-    leaf = next((one for one in json.loads(lot["frame"])["leaves"] if one["item"] == lot["item"]), {})
+    leaves = json.loads(lot["frame"])["leaves"]
+    leaf = next((one for one in leaves if one["item"] == lot["item"]), {})
     item = record.home(lot["item"], end)
-    same = {lot["item"], item, record.home(leaf.get("idea") or item, end), record.idea(item) or item}
+    same = {lot["item"], item, record.home(leaf.get("idea") or item, end), record.idea(item) or item} | {record.home(one["item"], end) for one in leaves if leaf.get("idea") and one["idea"] == leaf["idea"]}
     others = {record.home(one["item"], end) for one in record.lots if (one["target"], one["day"]) == (lot["target"], lot["day"]) and one["nth"] != lot["nth"]}
 
     def names(row: dict) -> set[str]:

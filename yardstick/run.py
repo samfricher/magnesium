@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 import time
+from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
@@ -43,6 +44,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         if one.state in ANSWERED_BUT:
             one.high = 1 - (1 - one.high) * share
             return one
+        one.sound = marker.sound(one.verdicts)
         if all(verdict["declined"] for verdict in one.verdicts):
             one.state, one.high, one.why = "declined", 1.0, "they chose not to try it"
             return one
@@ -77,15 +79,24 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)]
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
-            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
+            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, copies), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "unnamed": found.unnamed, "lacks": found.lacks,
             "likely": found.likely, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
-            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new,
+            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
             "struck": len(record.struck), "claims": claimed(drawn), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
+
+
+def not_given(record: Record, copies: dict[str, set[str]]) -> list[str]:
+    of = lambda question: (record.items.get(question) or {}).get("file")
+    given, holds = {of(question) for question, some in copies.items() if some}, defaultdict(int)
+    for question, some in copies.items():
+        if of(question) not in given:
+            holds[of(question)] += 1
+    return sorted(record.files[file][0] for file in holds if file in record.files)
 
 
 def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
@@ -131,6 +142,9 @@ def shown(found: dict) -> str:
         lines.append("Those days count as nothing at the low end and as everything at the high end.")
     if found["earlier_test"]:
         lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that came before it.")
+    lines.append(f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one.")
+    if found["not_given"]:
+        lines.append(f"The plan also notes questions from {', '.join(found['not_given'])}. None of those was given as a paper, or no such question was found in it, so they count for nothing here. If one of them is a real past test, score again with it.")
     if found["ruled_out"]:
         lines.append(f"{len(found['ruled_out'])} parts of the papers are left out, because the course says this test cannot ask them: " + "; ".join(f"{part} (\"{words[:120]}\")" for part, words in sorted(found["ruled_out"].items())) + ".")
     if found["struck"]:

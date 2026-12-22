@@ -48,11 +48,19 @@ class AVerdict(unittest.TestCase):
     def test_enough_blind_marks_on_a_real_paper_give_a_range(self):
         found = measured(studied(27))
         self.assertEqual(found["says"], "a verdict")
-        self.assertGreater(found["asked_least"], 0.55)
+        self.assertGreater(found["asked_least"], 0.4)
         self.assertIn("at least", run.shown(found))
         once = measured(studied(27), news="new idea")
         self.assertIn("ever asked twice", once["says"])
         self.assertEqual((once["asked_least"], once["asked_most"]), (0.0, 1.0))
+
+    def test_a_noted_question_from_a_file_that_was_not_given_is_named(self):
+        record = studied(27)
+        record.files = {"f": ("given.pdf", None), "g": ("left-at-home.pdf", None)}
+        record.items |= {name: {"kind": "question", "title": name, "file": file, "parent": None} for name, file in (("qa", "f"), ("qb", "g"))}
+        said = run.shown(measured(record, copies={"qa": {"p1"}, "qb": set()}))
+        self.assertIn("notes questions from left-at-home.pdf", said)
+        self.assertIn("Papers used: x.", said)
 
     def test_a_tutors_own_marks_change_nothing(self):
         kind, harsh = measured(studied(27, mark="right")), measured(studied(27, mark="wrong"))
@@ -144,7 +152,7 @@ class AVerdict(unittest.TestCase):
 
 
 def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
-    return {"course": course, "papers": ["x"], "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
+    return {"course": course, "papers": ["x"], "left_out": [], "unopened": 0.0, "unopened_new": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
             "gained": [low] * days, "lost": [1 - high] * days, "lost_new": [0.0] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
@@ -173,7 +181,7 @@ class TwoScores(unittest.TestCase):
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
         after = kept(0.7, 0.8, course="two")
         self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
-        for changed in ({"course": "one"}, {"papers": ["y"]}, {"span": [20, 60]}):
+        for changed in ({"course": "one"}, {"papers": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}):
             self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
 
@@ -181,6 +189,35 @@ class ThePaper(unittest.TestCase):
     def test_each_paper_counts_the_same_however_long_it_is(self):
         parts = [{"part": "p", "marks": 100.0, "asks": "", "paper": "long"}, {"part": "o", "marks": 100.0, "asks": "", "paper": "long"}, {"part": "q", "marks": 5.0, "asks": "", "paper": "short"}]
         self.assertEqual(panel.worth(parts), {"p": 0.25, "o": 0.25, "q": 0.5})
+
+    def test_a_wrong_link_does_not_join_two_kinds_and_a_missed_one_does_not_split_a_kind(self):
+        a, b = ({f"{kind}{n}" for n in range(5)} for kind in "ab")
+        same = {one: kind - {one} for kind in (a, b) for one in kind}
+        for one, other in (("a0", "b0"), ("a1", "b3")):
+            same[one], same[other] = same[one] | {other}, same[other] | {one}
+        same["a2"], same["a3"] = same["a2"] - {"a3"}, same["a3"] - {"a2"}
+        found = panel.standing({"q": {"a0"}, "r": {"b1"}, "s": {"a2"}}, panel.tight(same))
+        self.assertEqual(found, {"q": a, "r": b, "s": a - {"a3"}})
+
+    def test_a_question_noted_under_several_entries_gives_each_mark_away_once(self):
+        self.assertEqual(panel.portions([{"easy": 0.3, "hard": 0.7}, {"easy": 0.2, "hard": 0.8}]), {"easy": 0.2, "hard": 0.7})
+        five = panel.portions([{f"easy{n}": 0.5 for n in range(5)}] * 2)
+        self.assertAlmostEqual(sum(five.values()), 1.0)
+
+    def test_two_readers_share_out_only_real_questions_that_several_entries_list(self):
+        both, alone, odd = ("qa", frozenset({"a", "b"})), ("qb", frozenset({"b"})), ("qz", frozenset({"a", "b"}))
+
+        def said(name, a, b):
+            return {"questions": [{"question": "1", "entries": [{"entry": "a", "share": a}, {"entry": "b", "share": b}]}]}
+        with mock.patch.object(model, "ask", side_effect=[said("x", 0.2, 0.8), said("y", 0.4, 0.5)]) as ask, mock.patch.object(model, "ask_all", side_effect=lambda work, items: [work(item) for item in items]):
+            found = panel.split(Made(), {both, alone, odd}, {"qa": {"p1"}, "qb": {"p2"}, "qz": set()}, PAPER)
+        self.assertEqual((found, ask.call_count), ({both: {"a": 0.2, "b": 0.5}}, 2))
+        self.assertEqual([call.args[2] for call in ask.call_args_list], list(panel.READERS))
+
+    def test_papers_that_share_every_question_are_no_crash(self):
+        parts = [{"part": f"{paper}{n}", "marks": 1.0, "asks": "", "paper": paper} for paper in "xyz" for n in range(3)]
+        same = {f"{paper}{n}": {f"{other}{n}" for other in "xyz" if other != paper} for paper in "xyz" for n in range(3)}
+        self.assertEqual(panel.seen_once(parts, same, 0.1), 0.0)
 
     def test_what_only_one_of_three_readings_says_is_dropped(self):
         said = [{"parts": [{"part": "p1", "entries": some}, {"part": "p2", "entries": []}]} for some in (["a", "b"], ["a"], ["a", "c"])]

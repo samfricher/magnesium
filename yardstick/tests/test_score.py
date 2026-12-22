@@ -1,5 +1,7 @@
 import json
+import random
 import unittest
+from dataclasses import replace
 from datetime import timedelta
 
 import lots
@@ -14,6 +16,7 @@ def paper(new_form=0.0, new_idea=0.0, links=None, **parts):
 
 
 EVEN = paper(a=0.25, b=0.25, c=0.25, d=0.25)
+KINDS = [leaf(f"k{n}", 1 / 40, questions=[f"qk{n}"]) for n in range(40)]
 MANY = [leaf(f"k{n}", 1 / 40, "met" if n < 20 else "never", questions=[f"qk{n}"]) for n in range(40)]
 
 
@@ -33,13 +36,13 @@ class TheScore(unittest.TestCase):
         found = scored(1.0)
         self.assertTrue(0.2 < least(found) < 0.5)
         likely = scored(1.0, on=paper(**{one["item"]: 1 / 40 for one in MANY}), leaves=MANY).likely
-        self.assertTrue(0.25 < likely[0] < 0.5 and likely[1] > 0.9, likely)
+        self.assertTrue(0.25 < likely[0] < 0.5 < likely[1] < 0.9, likely)
         self.assertAlmostEqual(found.met, 0.5)
         self.assertAlmostEqual(found.never + found.cut, 0.5)
 
     def test_what_could_not_be_read_is_nothing_at_the_low_end_and_everything_at_the_high_end(self):
-        found = scored(0.0, 1.0)
-        self.assertEqual(found.asked, (0.0, 1.0))
+        met = [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=["qb"])]
+        self.assertEqual(scored(0.0, 1.0, on=paper(a=0.5, b=0.5), leaves=met).asked, (0.0, 1.0))
 
     def test_a_plan_cannot_raise_it_by_giving_the_easy_part_more_weight(self):
         never = [leaf("easy", 0.9, questions=["qeasy"]), leaf("hard", 0.1, "never", questions=["qhard"])]
@@ -78,6 +81,14 @@ class TheScore(unittest.TestCase):
     def test_a_question_that_needs_an_idea_they_never_met_is_shared_with_it(self):
         both = [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, "never", questions=["qa"])]
         self.assertLess(scored(1.0, on=paper(a=1.0), leaves=both).likely[0], 0.5)
+
+    def test_a_step_listed_five_times_beside_the_idea_that_is_missing_earns_the_step_and_no_more(self):
+        easy, hard = [f"easy{n}" for n in range(5)], leaf("hard", 0.1, "never", questions=["qa"])
+        leaves, among = [*[leaf(name, 0.18, questions=["qa"]) for name in easy], hard], frozenset([*easy, "hard"])
+        on = replace(paper(a=1.0), split={("qa", among): {**dict.fromkeys(easy, 0.05), "hard": 0.75}})
+        found = score.laid(Made((*easy, "hard")), leaves, on)
+        self.assertAlmostEqual(found.share(leaves, ("met",), score.ASKED), 0.25)
+        self.assertAlmostEqual(found.unopened(leaves, score.ASKED), 0.75)
 
     def test_only_what_past_papers_asked_can_raise_the_low_end(self):
         easy = [leaf("a", 0.1, "never", questions=["qa"]), leaf("extra", 0.9, questions=["qx"])]
@@ -134,7 +145,6 @@ class TheScore(unittest.TestCase):
             return score.score(record, "m", found, on)
         self.assertEqual((least(knowing("once")), knowing("once").likely[0]), (0.0, 0.0))
         self.assertGreater(least(knowing("back")), 0.4)
-        self.assertLess(knowing("once").asked[1], 0.9)
 
     def test_an_odd_question_noted_beside_an_entry_does_not_free_it_from_what_papers_ask_of_it(self):
         on = paper(a=0.5, b=0.5)
@@ -143,8 +153,25 @@ class TheScore(unittest.TestCase):
         self.assertEqual([one.lacks for one in found], [0.0, 0.0])
         self.assertAlmostEqual(found[0].likely[0], found[1].likely[0], delta=0.05)
 
-    def test_what_was_cut_or_never_met_is_not_proof_that_they_cannot_do_it(self):
-        self.assertAlmostEqual(sum(scored(1.0).whole[1]), 0.0)
+    def test_what_was_cut_or_never_met_counts_as_nothing_at_both_ends_so_skipping_it_cannot_help(self):
+        found = scored(1.0)
+        self.assertAlmostEqual(found.unopened, 0.5)
+        self.assertEqual(sum(found.lost), 0.0)
+        self.assertAlmostEqual(found.asked[1], 0.5)
+
+    def test_what_was_never_met_stays_open_at_the_high_end_when_only_one_link_says_it_comes_back(self):
+        self.assertAlmostEqual(scored(1.0, on=replace(EVEN, one_link=frozenset({"c"}))).asked[1], 0.75)
+
+    def test_reminding_them_first_leaves_the_likely_range_open_instead_of_sinking_it(self):
+        def likely(reminded):
+            record, r, found = Made(), random.Random(5), []
+            for day in range(1, 41):
+                knows = r.random() < 0.7
+                known = lots.Drawn(record.draw(at(day), KINDS), "answered", low=float(knows), high=float(knows))
+                found.append(known if not reminded else lots.Drawn(known.lot, "answered", low=0.0, high=float(knows), sound=False))
+            return score.score(record, "m", found, paper(**{one["item"]: 1 / 40 for one in KINDS})).likely
+        self.assertTrue(likely(False)[0] < 0.7 < likely(False)[1] < 0.95, likely(False))
+        self.assertGreater(likely(True)[1], 0.95)
 
     def test_a_course_with_few_kinds_of_question_leaves_more_room_for_a_marker_who_is_always_wrong_about_one(self):
         few, many = ([leaf(f"k{n}", 1 / size, questions=[f"q{n}"]) for n in range(size)] for size in (4, 60))
@@ -168,7 +195,7 @@ class TheScore(unittest.TestCase):
         def with_voids(share):
             record, found = Made(), []
             for day in range(1, 101):
-                found.append(lots.Drawn(record.draw(at(day), LEAVES), "void" if day % 10 < 10 * share else "answered", low=1.0, high=1.0))
+                found.append(lots.Drawn(record.draw(at(day), LEAVES), "void" if day % 10 < 10 * share else "answered", low=1.0, high=1.0, sound=day % 10 >= 10 * share))
             return least(score.score(record, "m", found, EVEN))
         self.assertAlmostEqual(with_voids(0) - with_voids(0.5), 0.05, places=2)
 

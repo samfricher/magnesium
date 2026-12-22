@@ -153,5 +153,9 @@ def together(verdicts: list[dict]) -> tuple[float, float]:
     return min(low for low, _ in found), max(high for _, high in found)
 
 
+def sound(verdicts: list[dict]) -> bool:
+    return together([{**verdict, "mark": 1, "whole": 1} for verdict in verdicts])[0] > 0
+
+
 def covered(verdicts: list[dict], portion: float = 1.0) -> float:
     return min(1.0, min(verdict["tests"] / verdict["needs"] for verdict in verdicts) / portion) if portion else 1.0

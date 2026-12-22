@@ -5,11 +5,22 @@ import math
 SURE = 0.95
 FALSE_PASS, FALSE_FAIL, SLIPS = 0.05, 0.12, 0.10
 A_YEAR = 365
+FEW_KINDS = 60
 STAKES = (0.5, 1.5, 5.0)
 
 
+def unlucky(share: float, unit: float, n: int, sure: float) -> float:
+    if n >= FEW_KINDS:
+        return (1.65 if sure <= SURE else 2.0) * unit * math.sqrt(share * (1 - share) * n)
+    wrong, sofar = 0, (1 - share) ** n
+    while sofar < sure and wrong < n:
+        wrong += 1
+        sofar += math.comb(n, wrong) * share ** wrong * (1 - share) ** (n - wrong)
+    return unit * (wrong - n * share)
+
+
 def allowance(share: float, kinds: float = 0.0, slips: float = 0.0) -> tuple[float, float]:
-    return share + slips, 1.65 * math.sqrt(share * (1 - share) * kinds)
+    return share + slips, max(unlucky(share, kinds, round(1 / kinds), SURE), 1.65 * math.sqrt(share * (1 - share) * kinds)) if kinds else 0.0
 
 
 def grown(values: list[float]) -> list[float]:
@@ -47,12 +58,12 @@ def surely(values: list[float], mistakes: tuple[float, float], sure: float = SUR
     return max(0.0, middle - mistakes[0] - math.hypot(middle - at_least(values, sure), mistakes[1]))
 
 
-def above(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0), sure: float = SURE) -> bool:
+def above(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0), sure: float = SURE, other_unopened: float = 0.0) -> bool:
     if not gained or not other_lost:
         return False
     middles = [sum(side) / len(side) for side in (gained, other_lost)]
     luck = math.hypot(*(middle - at_least(side, sure) for middle, side in zip(middles, (gained, other_lost))), passed[1], failed[1])
-    return sum(middles) - 1 - passed[0] - failed[0] > luck
+    return sum(middles) + other_unopened - 1 - passed[0] - failed[0] > luck
 
 
 def as_rare(events: float, n: int, sure: float = SURE) -> float:
@@ -73,10 +84,10 @@ def as_rare(events: float, n: int, sure: float = SURE) -> float:
     return limit(whole) + part * (limit(min(n, whole + 1)) - limit(whole))
 
 
-def days_until(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0)) -> int | None:
+def days_until(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0), other_unopened: float = 0.0) -> int | None:
     if not gained or not other_lost:
         return None
     for days in range(max(len(gained), len(other_lost)) + 1, A_YEAR + 1):
-        if above(*([sum(side) / len(side)] * days for side in (gained, other_lost)), passed, failed):
+        if above(*([sum(side) / len(side)] * days for side in (gained, other_lost)), passed, failed, other_unopened=other_unopened):
             return days
     return None

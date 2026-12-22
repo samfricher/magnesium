@@ -15,8 +15,12 @@ def sides(one: dict, other: dict, whole: bool) -> tuple[list[float], list[float]
     return [one["returning"] * got for got in one["gained"]], [other["returning"] * lost + new for lost, new in zip(other["lost"], other["lost_new"])]
 
 
+def unopened(other: dict, whole: bool) -> float:
+    return other["returning"] * other["unopened"] + other["unopened_new"] if whole else other["unopened"]
+
+
 def ahead(one: dict, other: dict, whole: bool) -> bool:
-    return estimate.above(*sides(one, other, whole), one["allowed"], other["denied"])
+    return estimate.above(*sides(one, other, whole), one["allowed"], other["denied"], other_unopened=unopened(other, whole))
 
 
 def bar_to(before: dict, after: dict) -> str | None:
@@ -25,7 +29,7 @@ def bar_to(before: dict, after: dict) -> str | None:
         return f"No verdict: {thin[0].removeprefix('no verdict: ')}."
     if after["course"] == before["course"]:
         return SAME_COURSE
-    if after["papers"] != before["papers"]:
+    if any(after[field] != before[field] for field in ("papers", "left_out")):
         return OTHER_PAPERS
     if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
         return OTHER_DAYS.format(*before["span"], *after["span"])
@@ -42,7 +46,7 @@ def named(before: dict, after: dict) -> tuple[int, bool]:
 
 
 def cannot_tell(before: dict, after: dict) -> str:
-    needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"]))]
+    needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"], unopened(other, True)))]
     return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even a year of days like the ones so far would not show it.")
 
 

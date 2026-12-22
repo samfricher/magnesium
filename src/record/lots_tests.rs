@@ -317,6 +317,29 @@ fn the_lot_leads_the_line_until_it_is_set_and_is_spoiled_by_teaching_it_first() 
 }
 
 #[test]
+fn working_on_another_form_of_the_same_idea_first_spoils_the_drawn_one() {
+    let mut conn = store::in_memory().unwrap();
+    let view = course(
+        &[
+            ("a", "idea", None, 1, "The idea"),
+            ("a.one", "form", Some("a"), 1, "One form"),
+            ("a.two", "form", Some("a"), 2, "Another form"),
+        ],
+        &[],
+        &[],
+    );
+    say(&mut conn, 1, right("a.one"), noon());
+    say(&mut conn, 2, right("a.two"), noon());
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    let item = drawn(&conn).remove(0).1;
+    let other = if item == "a.one" { "a.two" } else { "a.one" };
+    assert!(fact(&conn, &view, tomorrow).unwrap().contains(&item));
+    say(&mut conn, 3, explain(other), tomorrow + MINUTE);
+    assert_eq!(fact(&conn, &view, tomorrow + 2 * MINUTE), None);
+}
+
+#[test]
 fn a_drawn_item_is_not_pressed_on_them_after_they_put_it_off_cut_it_or_ask_for_answers_only() {
     let ways = [
         json!({"message": "talk", "leave": [{"item": "a.one", "choice": "set_aside"}]}),

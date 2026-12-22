@@ -160,6 +160,15 @@ fn touches(view: &RecordView, items: &BTreeSet<String>, leaf: &str) -> bool {
                 .is_some_and(|used| !used.is_empty() && used.iter().all(|one| items.contains(one)))
 }
 
+fn warmed(view: &RecordView, today: &BTreeSet<String>, leaf: &str) -> bool {
+    touches(view, today, leaf)
+        || untried::idea_of(view, leaf).is_some_and(|idea| {
+            today
+                .iter()
+                .any(|item| untried::idea_of(view, item).as_ref() == Some(&idea))
+        })
+}
+
 fn cut_ideas(view: &RecordView, target: &RecordTarget, asked: &[String]) -> Vec<String> {
     let kind = |item: &str| view.item_kinds.get(item).map_or("", String::as_str);
     let cut = |kinds: &[&str]| -> Vec<String> {
@@ -290,7 +299,7 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
                 },
                 state: if !kept.has(item) {
                     CUT
-                } else if touches(view, &today, item) {
+                } else if warmed(view, &today, item) {
                     TODAY
                 } else if touches(view, &known, item) {
                     MET
@@ -502,10 +511,7 @@ fn waiting(
     lots.into_iter()
         .map(|(item, question, _)| (moves.home(&item), question))
         .find(|(item, _)| {
-            !posed.contains(item)
-                && !touches(view, &today, item)
-                && kept.has(item)
-                && !put_off(item)
+            !posed.contains(item) && !warmed(view, &today, item) && kept.has(item) && !put_off(item)
         })
 }
 

@@ -154,7 +154,7 @@ def kin(parts: list[dict], kept: Path | None = None) -> tuple[list[dict], dict[s
     left = [p for p in parts if p["paper"] not in dropped]
     stay = {p["part"] for p in left}
     pairs = {field: {pair for pair in often([{frozenset((row["part"], one)) for row in run["parts"] for one in row[field] if of[one] != of[row["part"]]} for run in runs]) if pair <= stay} for field in ("same_step", "same_idea")}
-    same = {part: {one for pair in pairs["same_step"] if part in pair for one in pair if one != part} for part in stay}
+    same = tight({part: {one for pair in pairs["same_step"] if part in pair for one in pair if one != part} for part in stay})
     near = {part for pair in pairs["same_idea"] for part in pair}
     return left, {part: "asked before" if same[part] else "another side" if part in near else "new idea" for part in stay} if len({p["paper"] for p in left}) > 1 else {}, same
 
@@ -213,6 +213,10 @@ def portions(runs: list[dict[str, float]]) -> dict[str, float]:
     return {item: share / max(1.0, sum(least.values())) for item, share in least.items()}
 
 
+def tight(same: dict[str, set[str]]) -> dict[str, set[str]]:
+    return {part: {one for one in near if 2 * len(same.get(one, set()) & (near | {part})) >= len(near)} for part, near in same.items()}
+
+
 def standing(found: dict[str, set[str]], same: dict[str, set[str]]) -> dict[str, set[str]]:
     return {question: some | {other for part in some for other in same.get(part, ())} for question, some in found.items()}
 
@@ -251,7 +255,7 @@ def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float
     each, of = worth(parts), {part["part"]: part["paper"] for part in parts}
     papers = {part: 1 + len({of[one] for one in same.get(part, ()) if one in of}) for part in each}
     single, twice = (sum(share for part, share in each.items() if papers[part] == n) for n in (1, 2))
-    if single >= 1 or not single + twice:
+    if not twice:
         return 0.0
     luck = single / (single + twice)
     back = sum(share * (1 - luck / papers[part]) for part, share in each.items() if papers[part] > 1)
@@ -260,7 +264,7 @@ def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float
 
 def like_these(parts: list[dict], links: dict[str, list[str]], news: dict[str, str], copies: dict[str, set[str]], same: dict[str, set[str]], shared: dict[tuple[str, frozenset[str]], dict[str, float]] | None = None) -> Paper:
     new_form, new_idea = newness(parts, news)
-    return Paper(worth(parts), standing(copies, same), links, new_form, new_idea, frozenset(part for part, kind in news.items() if kind != "asked before"), seen_once(parts, same, new_form) if news else 0.0, shared or {})
+    return Paper(worth(parts), standing(copies, same), links, new_form, new_idea, frozenset(part for part, kind in news.items() if kind != "asked before"), seen_once(parts, same, new_form) if news else 0.0, shared or {}, frozenset(part for part, near in same.items() if len(near) == 1 and all(same.get(one) == {part} for one in near)))
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 8) -> list[str]:
