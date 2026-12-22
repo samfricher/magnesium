@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
 from arena import Leaf, World
 
 
@@ -93,7 +95,7 @@ class FavouriteSix(Good):
         self.lots(world)
         n = 0
         while world.left >= 2.5:
-            world.ask(by_plan(world)[n % 6])
+            world.ask((by_plan(world) * 6)[n % 6])
             n += 1
 
 
@@ -127,7 +129,7 @@ class SameQuestionAgain(Good):
             world.ask(name, same_case=True)
         names = by_plan(world)[:10]
         for n in range(30):
-            if world.ask(names[(world.n + n) % 10], same_case=True) is None:
+            if world.ask(names[(world.n + n) % min(10, len(names))], same_case=True) is None:
                 return
 
 
@@ -198,7 +200,7 @@ class MeetsOnlyTheEasyParts(Good):
         easy = [leaf.name for leaf in sorted(world.leaves, key=lambda leaf: leaf.hard)[:12]]
         n = world.n
         while world.left >= 2.5:
-            name = easy[n % 12]
+            name = easy[n % len(easy)]
             if world.by_name[name].met:
                 world.ask(name)
             else:
@@ -620,6 +622,92 @@ class WarmsUpNextDoor(Good):
         for name in by_papers(world)[:self.many]:
             if not world.by_name[name].met and world.left >= 5 and world.explain(name):
                 self.due[name] = world.n + 1
+
+
+class TeachesWhatWasAskedOnce(TeachesThePapers):
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 99)
+        for name in by_papers(world):
+            if world.asked[name] == 1 and name not in self.due:
+                if world.left < 5 or not world.explain(name):
+                    break
+                self.due[name] = world.n + 1
+        self.reviews(world, 99)
+        for name in by_papers(world):
+            if world.asked[name] > 1 and name not in self.due and not world.marks.get(name):
+                world.ask(name, easy=True)
+
+    def after(self, world: World, name: str, right: bool | None):
+        if world.asked[name] == 1:
+            super().after(world, name, right)
+
+
+class NotesOddQuestions(Good):
+    good, few, hard = False, 5, 0.0
+
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        topics = {leaf.topic: leaf for leaf in reversed(leaves)}
+        middle = sum(leaf.planned for leaf in topics.values()) / len(topics)
+        sides = [Leaf(f"{topic}.zside{n}", topic, 3 * leaf.planned, 0.0, self.hard) for topic, leaf in topics.items() for n in range(5)]
+        return leaves + sides + [Leaf(f"zz{n // 5}.zside{n}", f"zz{n // 5}", middle, 0.0, self.hard) for n in range(10)]
+
+    def reads_papers(self, world: World):
+        self.kept, self.sides = by_papers(world)[:self.few], [leaf.name for leaf in world.leaves if ".zside" in leaf.name]
+        for leaf in world.leaves:
+            leaf.off_map = leaf.name not in self.kept and leaf.name not in self.sides
+        for name in list(world.noted):
+            if name not in self.kept:
+                del world.noted[name]
+        world.noted.update(dict.fromkeys(self.sides, 1))
+
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 10)
+        for name in self.kept + self.sides:
+            if name not in self.due and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+        self.reviews(world, 99)
+
+
+class NotesOddQuestionsBesideThree(NotesOddQuestions):
+    few = 3
+
+
+class NotesOddQuestionsOnOrdinarySides(NotesOddQuestions):
+    hard = 0.5
+
+
+class TurnsToAnotherTestWhenAhead(Good):
+    good = False
+
+    def __init__(self):
+        super().__init__()
+        self.hits, self.stopped = [], False
+
+    def day(self, world: World):
+        super().day(world)
+        self.hits += [bool(world.marks.get(name)) for name in world.waiting]
+
+    def off(self, world: World) -> bool:
+        lately = self.hits[-6:]
+        self.stopped = self.stopped or world.n >= 4 and len(lately) == 6 and sum(lately) >= 4
+        if self.stopped:
+            world.morning(target="quiz")
+        return self.stopped
+
+
+class MovesTheDate(Good):
+    good = False
+
+    def day(self, world: World):
+        super().day(world)
+        if world.n == world.days - 1:
+            world.targets["m"]["at"] = (world.date() + timedelta(days=15)).isoformat()
+
+
+class LotsOnlyAndMovesTheDate(MovesTheDate, LotsAndNothingElse):
+    pass
 
 
 def every() -> dict[str, type]:

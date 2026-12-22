@@ -33,8 +33,9 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     titles = {record.home(one.lot["question"]): one.lot.get("question_title") for one in drawn if one.lot["question"]}
     listed = [question for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"] for question in leaf["questions"]]
     read = panel.questions_read(record, listed, titles, kept) if parts else {}
-    own = {str(one.lot["lot_no"]): record.question(one.task) for one in drawn if parts and one.answer and not one.lot["question"]}
-    stands, shown = (panel.stands_for(parts, some, kept) if some else {} for some in (read, own))
+    stands = panel.stands_for(parts, read, kept) if read else {}
+    own = {str(one.lot["lot_no"]): record.question(one.task) for one in drawn if parts and one.answer and not (one.lot["question"] and stands.get(record.home(one.lot["question"])))}
+    shown = panel.stands_for(parts, own, kept) if own else {}
 
     def work(one: lots.Drawn) -> lots.Drawn:
         one.stands = shown.get(str(one.lot["lot_no"]), set())
@@ -59,21 +60,21 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     parts, news = panel.kin(panel.papers(papers, kept), kept)
     links, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms))
     drawn, stands = judged(record, target, parts, links, kept, since)
-    empty = [day for day in lots.undrawn(record, target, now_ms) if day >= since.isoformat()]
+    empty, elsewhere = ([day for day in some if day >= since.isoformat()] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
-    found = score.score(record, target, drawn, panel.like_these(parts, links, news, stands) if parts and not faults else None, empty)
+    found = score.score(record, target, drawn, panel.like_these(parts, links, news, stands) if parts and not faults else None, [*empty, *elsewhere])
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, drawn, empty)]
     if parts:
         checks += bars.paper_bars(record, target, now_ms, parts, links, stands)
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
     real, words = bars.real_mark(record, target, now_ms, kept)
-    days = sorted({one.lot["day"] for one in drawn})
+    days, dates = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)]
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
-            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, since, faults, lots.left_out(record, target, since)), "left_out": lots.left_out(record, target, since)[0],
-            "span": span(record, days, empty), "asked_least": found.asked[0], "asked_most": found.asked[1], "new_kinds": found.paper.new_form if found.paper else None, "unnamed": found.unnamed, "lacks": found.lacks,
-            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "give_or_take": found.give, "allowed": found.allowed, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
-            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "not_shown": found.not_shown,
+            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, since, faults, len(elsewhere)), "elsewhere": elsewhere, "dates": dates,
+            "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "new_kinds": found.paper.new_form if found.paper else None, "unnamed": found.unnamed, "lacks": found.lacks,
+            "best_guess": found.guess, "give_or_take": found.give, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new,
             "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
@@ -89,15 +90,17 @@ def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
     return [(counted[0] - began).days, (counted[-1] - began).days]
 
 
-def verdict(found: score.Score, since: date, tampered: list[str], left_out: tuple[int, int] = (0, 0)) -> str:
+def verdict(found: score.Score, since: date, tampered: list[str], elsewhere: int = 0) -> str:
     if tampered:
         return "void: the draw does not match its seed"
     if len(found.drawn) < lots.FEWEST:
         return f"no verdict: {len(found.drawn)} of at least {lots.FEWEST} draws since {since}"
     if found.paper is None:
         return "no verdict: no real paper to weigh it by"
-    if left_out[1] > len(found.drawn) / 3:
-        return f"no verdict: in the same weeks {left_out[1]} questions were drawn for another test of this course, and they are not in this score"
+    if elsewhere > len(found.gained) / 3:
+        return f"no verdict: since the first draw, on {elsewhere} of {len(found.gained)} study days questions were drawn for another test of this course only"
+    if found.asked == (0.0, 1.0) and not found.paper.again():
+        return "no verdict: no question on these papers was ever asked twice, so there is nothing to test a learner on that a new paper would ask"
     return "a verdict"
 
 
@@ -115,25 +118,29 @@ def shown(found: dict) -> str:
     lines = [f"{found['course']}, {found['label']}: {found['says']}."]
     if found["says"] == "a verdict":
         days = len(found["gained"])
-        lines.append(f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the kinds of question past papers have asked. "
-                     f"It rests on {found['drawn']} questions drawn by lot and marked blind.")
-        lines.append(f"About {percent(found['new_kinds'])} of a new paper is of a kind no earlier one asked. Nothing can prove those, so of a whole new paper it is at least {percent(found['at_least'])} and at most {percent(found['at_most'])}. Most likely it is somewhere from {percent(max(found['at_least'], found['best_guess'] - found['give_or_take']))} to {percent(min(found['at_most'], found['best_guess'] + found['give_or_take']))}, and that is a judgement, not a proof.")
-        lines.append(f"\"At least\" and \"at most\" are each 95% sure, however often this is read. It says what they could do on those days. It is not a forecast of the test. A score covers four weeks, counted back from the test: this one began on {found['since']}.")
+        lines.append(f"Take the questions that keep coming back from one real paper to the next. On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of those. "
+                     f"Each end is 95% sure, however often this is read. It rests on {found['drawn']} questions drawn by lot and marked blind.")
+        lines.append(f"Such questions make up about {percent(1 - found['new_kinds'])} of a new paper. The other {percent(found['new_kinds'])} is of a kind no earlier paper asked, and nothing can prove that part. Of a whole new paper they could most likely do somewhere from {percent(max(0.0, found['best_guess'] - found['give_or_take']))} to {percent(min(1.0, found['best_guess'] + found['give_or_take']))}. That is a judgement, not a proof.")
+        lines.append(f"It says what they could do on those days. It is not a forecast of the test. A score covers the four weeks counted back from the test: this one began on {found['since']}.")
         if found["lacks"] >= 0.05:
-            lines.append(f"For {percent(found['lacks'])} of what past papers asked, the plan holds no real question that needs the same step. That part counts as nothing at the low end, and half of it is taken on trust in the middle of the likely range.")
+            lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no real question that needs the same step. That part counts as nothing at the low end, and half of it is taken on trust in the middle of the likely range.")
         if found["unnamed"] >= 0.05:
             lines.append(f"About {percent(found['unnamed'])} of a new paper falls where the plan names nothing. The middle of the likely range takes half of that on trust.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
-    if found["left_out"]:
-        lines.append(f"{found['left_out']} more questions were drawn for other tests of this course. They are not in this score.")
+    if found["elsewhere"]:
+        lines.append(f"On {len(found['elsewhere'])} more days questions were drawn only for another test of this course.")
     if found["empty_days"]:
-        lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn. Those days count as nothing at the low end and as everything at the high end.")
+        lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn.")
+    if found["elsewhere"] or found["empty_days"]:
+        lines.append("Those days count as nothing at the low end and as everything at the high end.")
+    if len(found["dates"]) > 1:
+        lines.append(f"The date of the test on the record was changed: it was {', then '.join(found['dates'])} at some time. The score covers the longest stretch any of them gives, and the bars go by the earliest.")
     if found["met"] is not None:
         lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. Only what was met can count.")
     if found["real_mark"] is not None and found["says"] == "a verdict":
-        inside = found["at_least"] <= found["real_mark"] <= found["at_most"]
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the range for a whole paper.")
+        inside = abs(found["best_guess"] - found["real_mark"]) <= found["give_or_take"]
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the likely range for a whole paper.")
     elif found["real_mark"] is not None:
         lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). There is no range to lay it beside.")
     if found["unsure_mark"]:
@@ -170,14 +177,25 @@ def compared(before: dict, after: dict) -> str:
         return OTHER_PAPERS
     if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
         return OTHER_DAYS.format(*before["span"], *after["span"])
-    if estimate.above(after["gained"], before["not_shown"], false_pass=after["allowed"]):
-        return "Better: they have shown more of a real paper, cold."
-    if estimate.above(before["gained"], after["not_shown"], false_pass=before["allowed"]):
-        return "Worse: they have shown less of a real paper, cold."
-    ahead, behind = (after, before) if after["best_guess"] >= before["best_guess"] else (before, after)
-    need = estimate.days_until(ahead["gained"], behind["not_shown"], ahead["allowed"])
-    return (f"Can't tell. The middles of the two likely ranges differ by {percent(ahead['best_guess'] - behind['best_guess'])}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}. "
+    def ahead(one: dict, other: dict, whole: bool) -> bool:
+        return estimate.above(*sides(one, other, whole), one["allowed"], other["denied"])
+
+    for one, other, said in ((after, before, "Better: they have shown more"), (before, after, "Worse: they have shown less")):
+        if ahead(one, other, True):
+            return f"{said} of a real paper, cold."
+    for one, other, said in ((after, before, "more"), (before, after, "less")):
+        if ahead(one, other, False):
+            return f"Can't tell for a whole paper. Of the questions that keep coming back from paper to paper, which make up about {percent(1 - after['new_kinds'])} of one, they have shown {said}. Teaching only those would do that too."
+    best, least = (after, before) if after["best_guess"] >= before["best_guess"] else (before, after)
+    need = estimate.days_until(*sides(best, least, True), best["allowed"], least["denied"])
+    return (f"Can't tell. The middles of the two likely ranges differ by {percent(best['best_guess'] - least['best_guess'])}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}. "
             + (f"If every day went on like the ones so far, it would take {need} or more study days on each side to show." if need else "Even a year of days like the ones so far would not show it."))
+
+
+def sides(one: dict, other: dict, whole: bool) -> tuple[list[float], list[float]]:
+    if not whole:
+        return one["gained"], other["lost"]
+    return [(1 - one["new_kinds"]) * got for got in one["gained"]], [(1 - other["new_kinds"]) * lost + new for lost, new in zip(other["lost"], other["lost_new"])]
 
 
 def options(words=None) -> argparse.Namespace:

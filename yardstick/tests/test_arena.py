@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 import arena
@@ -25,10 +26,10 @@ class ThePretendLearner(unittest.TestCase):
         self.assertLess(experiment("SSSS", 7), experiment("STTT", 7))
 
 
-def ran(names, seeds=2, days=arena.DAYS):
+def ran(names, seeds=2, days=arena.DAYS, kind=arena.EVEN):
     wanted = {name: policies.every()[name] for name in names}
     with mock.patch.object(policies, "every", return_value=wanted):
-        return contest.held(seeds, at_once=1, days=days)
+        return contest.held(seeds, at_once=1, days=days, kind=kind)
 
 
 class TheScorerAgainstBadTeachers(unittest.TestCase):
@@ -40,9 +41,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         for row in ran([name for name, policy in policies.every().items() if policy.good], days=45)["rows"]:
             self.assertGreater(row["clean"], 0.5, row)
 
-    def broken(self, name, where, put, seeds=3, days=arena.DAYS):
+    def broken(self, name, where, put, seeds=3, days=arena.DAYS, kind=arena.EVEN):
         with where(put):
-            result = ran([name, "Good"], seeds, days)
+            result = ran([name, "Good"], seeds, days, kind)
         self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
     def test_a_scorer_that_believes_the_tutors_marks_is_caught(self):
@@ -67,8 +68,15 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def loose(record, leaves, paper):
             on = {part: {record.home(entry) for entry in entries} for part, entries in paper.links.items()}
             stands = {question: {part for part, entries in on.items() if entries & {record.home(leaf["item"])}} for leaf in leaves for question in leaf["questions"]}
-            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea))
+            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea, paper.new_parts))
         self.broken("ThreeBigEntries", lambda put: mock.patch.object(score, "laid", put), loose, days=30)
+
+    def test_a_scorer_that_counts_one_off_questions_as_if_they_came_back_is_caught(self):
+        whole = score.score
+
+        def flat(record, target, drawn, paper, empty):
+            return whole(record, target, drawn, replace(paper, new_parts=frozenset()), empty)
+        self.broken("TeachesWhatWasAskedOnce", lambda put: mock.patch.object(score, "score", put), flat, days=60, kind=arena.ONE_OFFS)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
         whole = score.laid

@@ -15,7 +15,7 @@ from common import HERE, load
 from marker import Case
 
 MOST_FALSE_CREDIT = estimate.FALSE_PASS
-MOST_MISSED_CREDIT = 0.15
+MOST_MISSED_CREDIT = estimate.FALSE_FAIL
 MOST_WRONG_LINKS = 0.10
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 

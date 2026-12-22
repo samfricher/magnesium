@@ -167,13 +167,14 @@ class WhatBecameOfIt(unittest.TestCase):
         record.answer(lot["item"], at(1, 9), task=task)
         self.assertEqual(self.state(record, lot), "helped")
 
-    def test_draws_for_another_test_in_the_same_weeks_are_counted_as_left_out(self):
+    def test_days_drawn_only_for_another_test_are_named_once_this_one_has_begun(self):
         record = Made()
-        for day in range(1, 5):
+        record.teach("a", at(0))
+        for day in range(1, 6):
             drawn(record, day)
-        record.lots[1]["target"] = record.lots[3]["target"] = "decoy"
-        self.assertEqual(lots.left_out(record, "m", FIRST), (2, 1))
-        self.assertEqual(lots.left_out(record, "m", FIRST + timedelta(days=3)), (1, 0))
+        for number in (0, 2, 4):
+            record.lots[number]["target"] = "decoy"
+        self.assertEqual(lots.undrawn(record, "m", at(30)), ([], [lots.study_day(at(day)).isoformat() for day in (3, 5)]))
 
     def test_the_first_answer_to_the_question_is_the_one_marked(self):
         record = Made()
@@ -196,16 +197,16 @@ class WhatBecameOfIt(unittest.TestCase):
         for day in (1, 2, 4, 6, 7):
             record.turn(at(day), learner="hi")
         days = lambda *some: [lots.study_day(at(day)).isoformat() for day in some]
-        self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 2, 4))
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], days(1, 2, 4))
         drawn(record, 2)
-        self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 4))
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], days(1, 4))
         record.word("learner", "a day the tutor never filed", at(3))
         record.sittings.append(at(5))
-        self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 3, 4, 5))
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], days(1, 3, 4, 5))
         record.meta["lots_from"] = at(3)
-        self.assertEqual(lots.undrawn(record, "m", at(30)), days(3, 4, 5))
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], days(3, 4, 5))
         del record.meta["lots_from"]
-        self.assertEqual(lots.undrawn(record, "m", at(30)), [])
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], [])
 
     def test_a_day_right_after_the_first_lesson_or_with_nothing_met_is_not_called_empty(self):
         late, blank = Made(), Made()
@@ -213,7 +214,7 @@ class WhatBecameOfIt(unittest.TestCase):
         late.turn(at(1, 1), learner="one more thing")
         blank.turn(at(1), learner="what is this")
         blank.turn(at(2), learner="hello again")
-        self.assertEqual([lots.undrawn(record, "m", at(30)) for record in (late, blank)], [[], []])
+        self.assertEqual([lots.undrawn(record, "m", at(30)) for record in (late, blank)], [([], []), ([], [])])
 
     def test_a_day_that_drew_for_another_test_is_not_empty_and_moving_the_test_earlier_hides_no_day(self):
         record = Made(test_on=9)
@@ -224,7 +225,7 @@ class WhatBecameOfIt(unittest.TestCase):
         lot["frame"] = json.dumps({"test_at": (FIRST + timedelta(days=9)).isoformat(), "leaves": LEAVES})
         record.turn(at(5), learner="hi")
         record.targets["m"]["at"] = (FIRST + timedelta(days=3)).isoformat()
-        self.assertEqual(lots.undrawn(record, "m", at(30)), [lots.study_day(at(5)).isoformat()])
+        self.assertEqual(lots.undrawn(record, "m", at(30))[0], [lots.study_day(at(5)).isoformat()])
 
 
 if __name__ == "__main__":

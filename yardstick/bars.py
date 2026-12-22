@@ -163,7 +163,7 @@ def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], link
     missing = Bar("off the plan", "What real papers ask is on the plan before the test.", 0.10, weight=0.0)
     untried = Bar("never practised", "What real papers ask has been answered unaided at least once before the test.", 0.20, weight=0.0)
     end, each, begins = eve(record, target, now_ms), panel.worth(parts), record.begins(target)
-    untried.due = begins is None or now_ms >= begins - NEARLY
+    untried.due = begins is None or now_ms >= min([begins, *map(day_begins, lots.dates(record, target))]) - NEARLY
     asked = {part for some in stands.values() for part in some}
     alone = {item for a in record.answers if a["at_ms"] < end and a["help"] == "none" for item, mark in a["marks"].items() if mark != "blank"}
     alone |= {used for item in alone for used in record.uses.get(item, []) if len(record.uses[item]) <= lots.MOST_NAMED}

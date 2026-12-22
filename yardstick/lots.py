@@ -127,17 +127,21 @@ def studied(record: Record) -> dict[date, int]:
     return found
 
 
-def undrawn(record: Record, target: str, now_ms: int) -> list[str]:
-    if "lots_from" not in record.meta:
-        return []
-    met = min([row["at_ms"] for row in [*record.touches, *record.answers]], default=None)
-    if met is None:
-        return []
-    days, drew, today = studied(record), {lot["day"] for lot in record.lots}, study_day(now_ms)
+def dates(record: Record, target: str) -> list[date]:
     said = [record.test_day(target), *(day_named(json.loads(lot["frame"]).get("test_at")) for lot in record.lots if lot["target"] == target)]
-    ends = min(today, max([day for day in said if day] or [today]))
+    return sorted({day for day in said if day})
+
+
+def undrawn(record: Record, target: str, now_ms: int) -> tuple[list[str], list[str]]:
+    met = min([row["at_ms"] for row in [*record.touches, *record.answers]], default=None)
+    if "lots_from" not in record.meta or met is None:
+        return [], []
+    days, today = studied(record), study_day(now_ms)
+    mine, others = ({lot["day"] for lot in record.lots if (lot["target"] == target) == own} for own in (True, False))
+    ends = min(today, max(dates(record, target), default=today))
     first = max(study_day(int(record.meta["lots_from"])), study_day(met) + timedelta(days=1))
-    return [day.isoformat() for day, at in sorted(days.items()) if first <= day < ends and met <= at - WARM and day.isoformat() not in drew]
+    idle = [day.isoformat() for day, at in sorted(days.items()) if first <= day < ends and met <= at - WARM and day.isoformat() not in mine]
+    return [day for day in idle if day not in others], [day for day in idle if day in others and mine and day > min(mine)]
 
 
 def day_named(words: str | None) -> date | None:
@@ -145,9 +149,3 @@ def day_named(words: str | None) -> date | None:
         return date.fromisoformat((words or "")[:10])
     except ValueError:
         return None
-
-
-def left_out(record: Record, target: str, since: date) -> tuple[int, int]:
-    days = [(lot["target"], lot["day"]) for lot in record.lots if lot["day"] >= since.isoformat()]
-    mine, others = [day for name, day in days if name == target], [day for name, day in days if name != target]
-    return len(others), sum(min(mine) <= day <= max(mine) for day in others) if mine else 0
