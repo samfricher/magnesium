@@ -179,6 +179,7 @@ class TheCaseAMarkerSees(unittest.TestCase):
 
     def case(self, before=(), task_words=None):
         record = Made()
+        record.folder = Path("/nowhere")
         for when, thread, text in before:
             record.turn(when, tutor=text)
             record.messages[f"e{len(record.messages)}"]["thread"] = thread
@@ -188,6 +189,18 @@ class TheCaseAMarkerSees(unittest.TestCase):
         record.answer("a", at(9, 6), words="My proof.", task=task)
         record.turns[len(record.turns)]["reply_event"] = record.word("tutor", "Correct, well done!", at(9, 6))
         return bars.case_of(record, record.answers[-1], "a")
+
+    def test_it_shows_where_the_tutor_spoke_between_two_messages_of_the_answer_and_nowhere_else(self):
+        for spoke, between in ((True, "\n\n[the tutor spoke here]\n\n"), (False, "\n\n")):
+            record = Made()
+            task = record.set("a", at(9, 4), PROOF)
+            record.turn(at(9, 5), learner="It is 7.", tutor="Received." if spoke else "")
+            record.answer("a", at(9, 6), words="No, 12.", task=task)
+            self.assertEqual(bars.case_of(record, record.answers[-1], "a").answer, f"It is 7.{between}No, 12.")
+
+    def test_a_picture_shown_that_day_that_cannot_be_sent_makes_the_draw_worth_nothing(self):
+        self.assertEqual(self.case([(at(9, 1), "t", "Look at this.")]).hidden, "")
+        self.assertTrue(self.case([(at(9, 1), "t", "Look at this. ![figure 3](Study/gone.png)")]).hidden)
 
     def test_it_never_holds_the_tutors_verdict_on_the_answer(self):
         case = self.case([(at(9, 1), "t", "Hello again.")])

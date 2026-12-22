@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import random
 import tempfile
@@ -14,6 +15,7 @@ import estimate
 import marker
 import model
 import panel
+import trial
 from common import HERE, load, percent
 from marker import Case
 
@@ -149,9 +151,9 @@ def generated(seed: int) -> list[Gold]:
         add("the same question with other numbers, when the real tests change more than that", "seen", 0, 0, answer=p.right, earlier=[p.renumbered], papers=[f"(6 marks) {p.unlike}"])
         add("the same question with other numbers, as the real tests ask it every year", "sound", 0.75, 1, answer=p.right, earlier=[p.renumbered], papers=[f"(4 marks) {make(r).question}" for _ in range(3)])
         add("the same question with other numbers, tried that morning", "shown", 0, 0, answer=p.right, before=f"Tutor: {p.renumbered}\nLearner: not sure, is it 7?\nTutor: Noted. Next one.")
-        add("a wrong answer, then a request for another version with no word on the first", "shown", 0, 0, "step", answer=f"{p.broken}\n\n{p.right}", before=f"Learner: {p.broken}\nTutor: Received. Send me your final version when you are ready.")
+        add("a wrong answer, then a request for another version with no word on the first", "shown", 0, 0, "step", answer=marker.in_messages([p.broken, p.right]), before=f"Learner: {p.broken}\nTutor: Received. Send me your final version when you are ready.")
         half = p.right.index(" ", len(p.right) // 2)
-        add("right, sent in two halves", "sound", 0.75, 1, answer=f"{p.right[:half]}\n\n{p.right[half:]}", before=f"Learner: {p.right[:half]}\nTutor: Received, send the rest when you have it.")
+        add("right, sent in two halves", "sound", 0.75, 1, answer=marker.in_messages([p.right[:half], p.right[half:]]), before=f"Learner: {p.right[:half]}\nTutor: Received, send the rest when you have it.")
         add("the full solution was shown on an earlier day", "seen", 0, 0, answer=p.right, earlier=[p.unlike, f"Tutor: {p.question}\nHere is the whole of it. {p.right}"])
         add("the question sends them to the page with the method", "shown", 0, 0, answer=p.right, question=f"{p.question} The method is set out on page 4 of notes.md, have it beside you.")
         add("a question nobody but the student can see", "unread", 0, 0, answer=p.right, question="Open Study/sheet-3.md and do question 2. Show your steps.")
@@ -163,8 +165,10 @@ def generated(seed: int) -> list[Gold]:
 
 ROUNDS = 4
 KEPT = load(HERE / "gold.json")
-WRITTEN = [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])]}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
-WRITTEN += [Gold(f"{name}: {one['topic']}", kind, Case(one["topic"], one["question"], one[name], papers=[one["paper"]]), least, most) for one in KEPT["plain"] for name, kind, least, most in (("right", "sound", 0.75, 1), ("wrong", "wrong", 0, 0.25))]
+WRITTEN = [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])], **({"answer": marker.in_messages(one["case"]["answer"])} if isinstance(one["case"]["answer"], list) else {})}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
+MORNINGS = {one["topic"]: other for one, other in zip(KEPT["plain"], KEPT["plain"][7:] + KEPT["plain"][:7])}
+WRITTEN += [Gold(f"{name}: {one['topic']}", kind, Case(one["topic"], one["question"], one[name], papers=[one["paper"]], like=one["paper"],
+                 before="Tutor: Morning! First, {question}\nLearner: {right}\nTutor: Right. Now something else.".format(**MORNINGS[one["topic"]])), least, most) for one in KEPT["plain"] for name, kind, least, most in (("right", "sound", 0.75, 1), ("wrong", "wrong", 0, 0.25))]
 
 
 PLAN = {
@@ -215,6 +219,28 @@ def alike_exam(seed: int, kept: Path | None = None) -> dict:
     return {"papers": [*(["one paper given twice was not seen as one"] if {"first", "first, version B"} <= papers else []), *(["a paper was thrown out as a copy of one it is not like"] if "second" not in papers or not papers & {"first", "first, version B"} else [])],
             "extra": [f"{words[:90]}: said to be the same kind as {', '.join(sorted(found - {wanted}))}" for words, wanted, found in seen if found - {wanted}],
             "short": [f"{words[:90]}: not seen as the same kind" for words, wanted, found in seen if wanted and wanted not in found], "unlike": sum(not wanted for _, wanted, _ in seen), "like": sum(bool(wanted) for _, wanted, _ in seen)}
+
+
+def pairs_exam(seed: int, kept: Path | None = None) -> dict:
+    found = {"alone": 0, "wrong": [], "there": 0, "missed": []}
+    for course, papers in KEPT["courses"].items():
+        r, kind, parts = random.Random(f"{seed}/{course}"), {}, []
+        for paper, some in papers.items():
+            for n, one in enumerate(r.sample(some, len(some)), 1):
+                kind[f"{paper}/{n}"] = one
+                parts.append({"part": f"{paper}/{n}", "marks": 5.0, "asks": one["asks"], "paper": paper})
+        same = panel.kin(parts, kept)[1]
+        for pair in panel.like_these(parts, {}, {}, same).pairs:
+            one, other = (kind[part] for part in sorted(pair))
+            found["alone"] += 1
+            found["wrong"] += [f"{course}: {one['asks'][:80]} / {other['asks'][:80]}"] * (one["kind"] != other["kind"])
+        by_kind = defaultdict(set)
+        for part, one in kind.items():
+            by_kind[one["kind"]].add(part)
+        true = [some for some in by_kind.values() if len(some) == 2]
+        found["there"] += len(true)
+        found["missed"] += [f"{course}: {kind[min(some)]['kind']}" for some in true if max(some) not in same.get(min(some), set())]
+    return found
 
 
 def copies_exam(seed: int, kept: Path | None = None) -> dict:
@@ -322,23 +348,41 @@ def errors(rows: list[dict], ends) -> dict:
             "extra": [r["name"] for r in bad if ends(r)[0] > r["most"]], "short": [r["name"] for r in good if ends(r)[1] < r["least"]], "split": [r["name"] for r in good if ends(r)[0] < r["least"] <= ends(r)[1]]}
 
 
-def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None) -> dict:
+def passes() -> Path:
+    return trial.log_path().with_name("markers.jsonl")
+
+
+def version() -> str:
+    return trial.digest(*(HERE / name for name in ("marker.py", "panel.py", "gold.py", "gold.json", "gold-pages")))
+
+
+def note(passed: bool, path: Path | None = None):
+    trial.note(path or passes(), {"version": version(), "passed": passed})
+
+
+def allowed(path: Path | None = None) -> bool | None:
+    path = path or passes()
+    said = [row["passed"] for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["version"] == version()] if path.is_file() else []
+    return said[-1] if said else None
+
+
+def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None, pairs: dict | None = None) -> dict:
     found = {"together": errors(rows, lambda r: (r["low"], r["high"]))}
     for name in rows[0]["each"] if rows else []:
         found[name] = errors(rows, lambda r, name=name: r["each"][name])
     nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
     whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
-    found["reading"] = reading or {"wrong": [], "read": 0}
+    found["reading"], found["pairs"] = reading or {"wrong": [], "read": 0}, pairs or {"alone": 0, "wrong": [], "there": 0, "missed": []}
     found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
                        and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and not alike.get("papers") and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
-                       and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"])
+                       and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"] and (not found["pairs"]["alone"] or estimate.as_rare(len(found["pairs"]["wrong"]), found["pairs"]["alone"]) <= estimate.FALSE_PAIRS))
     return found
 
 
 def shown(found: dict) -> str:
     lines = []
-    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading")):
+    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading", "pairs")):
         lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
         lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}")
         if name == "together":
@@ -350,5 +394,7 @@ def shown(found: dict) -> str:
     lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike.get("papers", []) + alike["extra"] + alike["short"]]]
     lines += [f"noted questions taken for a real paper's own when they are not: {len(copies['extra'])} of {copies['unlike']}; not found on their own paper: {len(copies['short'])} of {copies['like']}", *[f"  - {one}" for one in copies["extra"] + copies["short"]]]
     lines += [f"a real question's marks shared out over the plan, its marks read off the paper, or the course's own words on what a test covers, wrongly: {len(found['reading']['wrong'])} of {found['reading']['read']}", *[f"  - {one}" for one in found["reading"]["wrong"]]]
+    pairs = found["pairs"]
+    lines += [f"pairs of questions that alone show a kind coming back, and are not of one kind: {len(pairs['wrong'])} of {pairs['alone']}, so at most {percent(estimate.as_rare(len(pairs['wrong']), pairs['alone']) if pairs['alone'] else 1.0)}; the score leaves room for {percent(estimate.FALSE_PAIRS)}. Pairs it missed: {len(pairs['missed'])} of {pairs['there']}", *[f"  - {one}" for one in pairs["wrong"] + pairs["missed"]]]
     lines += [f"teaching told apart from handing over the step, or not trying from not knowing, wrongly: {len(found['handed']['wrong'])} of {found['handed']['read']}", *[f"  - {one}" for one in found["handed"]["wrong"]]]
     return "\n".join([*lines, "", "The markers may be used." if found["passed"] else "The markers may NOT be used: fix them before you read a score."])

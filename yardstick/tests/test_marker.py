@@ -107,7 +107,35 @@ class TheMarkersExam(unittest.TestCase):
         self.assertGreater(gold.errors(few, lambda r: (r["low"], r["high"]))["kept_most"], 0.09)
 
 
+class TheExamDecidesWhetherThereIsAScore(unittest.TestCase):
+    def test_only_the_last_exam_of_this_very_version_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "markers.jsonl"
+            self.assertIsNone(gold.allowed(path))
+            for passed in (True, False):
+                gold.note(passed, path)
+                self.assertIs(gold.allowed(path), passed)
+            with mock.patch.object(gold, "version", return_value="another"):
+                self.assertIsNone(gold.allowed(path))
+
+    def test_a_marker_that_never_answers_leaves_the_draw_unknown(self):
+        with mock.patch.object(marker, "one", side_effect=marker.model.Unanswered("no")):
+            self.assertEqual(marker.together(marker.marked(marker.Case("a", "q", "x"))), (0.0, 1.0))
+
+
 class ThePaperReadersExam(unittest.TestCase):
+    def test_single_pairs_that_are_wrong_more_often_than_the_score_leaves_room_for_fail_it(self):
+        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.most if g.kind in ("sound", *gold.PARTLY) else 0.0, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        kinds = {one["asks"]: one["kind"] for papers in gold.KEPT["courses"].values() for some in papers.values() for one in some}
+
+        def reader(near):
+            return lambda parts, kept: (parts, {p["part"]: {q["part"] for q in parts if q["paper"] != p["paper"] and near(kinds[p["asks"]], kinds[q["asks"]])} for p in parts})
+        for near, good in ((lambda a, b: a == b, True), (lambda a, b: a.split(".")[0] == b.split(".")[0], False)):
+            with mock.patch.object(gold.panel, "kin", side_effect=reader(near)):
+                found = gold.pairs_exam(3)
+            self.assertEqual(gold.result(rows, pairs=found)["passed"], good, found)
+            self.assertEqual(found["missed"], [])
+
     def test_a_paper_given_twice_must_be_seen_as_one_and_no_other_thrown_out(self):
         for left, good in (({"first", "second"}, True), ({"first", "second", "first, version B"}, False), ({"first"}, False)):
             with mock.patch.object(gold.panel, "kin", side_effect=lambda parts, kept: ([p for p in parts if p["paper"] in left], {})):

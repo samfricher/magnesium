@@ -20,7 +20,7 @@ RECHECKED, FEWEST_FAULTS = 16, 2
 TIME_TO_RETURN = 4 * DAY
 LEFT_A_DAY = 2
 LAST_TAUGHT, MOST_TAUGHT, LAST_DAY, CUT_SHORT = 8, 6000, 60_000, 59_000
-MOST_PICTURES, MOST_ASKED, LAST_ASKED = 6, 300, 200
+MOST_PICTURES, MOST_SHOWN, MOST_ASKED, LAST_ASKED = 6, 20, 300, 200
 
 
 @dataclass
@@ -193,7 +193,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     apart = {*record.spoken(asked), answered["learner_event"], answered["reply_event"]}
     words = [m for m in record.messages.values() if m["speaker"] in ("learner", "tutor") and m["event_id"] not in apart]
     today, before = [m for m in words if begin <= m["at_ms"] <= answered["at_ms"]], [m for m in words if m["at_ms"] < begin]
-    question, said, same = record.question(task), record.said(answer), {now, record.key(now)}
+    question, said, same = record.question(task), marker.in_messages(record.sent_in(answer)), {now, record.key(now)}
     taught = [record.text(record.turns[t["turn_no"]]["reply_event"]) for t in record.touches if t["item"] in same and t["at_ms"] < begin and t["turn_no"] in record.turns]
     earlier = [text[:MOST_TAUGHT] for text in dict.fromkeys(reversed(taught)) if text][:LAST_TAUGHT]
     earlier += marker.like(question, [m["text"] for m in before] + [t["words"] for t in record.tasks.values() if t["at_ms"] < begin and t["words"]])
@@ -207,9 +207,9 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     seen, unseen = record.pictures("\n\n".join(m["text"] for m in today))
     seen += [path for m in today if m["speaker"] == "learner" for path in record.photos(m["text"])]
     hidden = "a reply that day was cut off, so not all of it can be shown" if any(m.get("kind") == "aside" and len(m["text"].encode()) >= CUT_SHORT for m in today) else (
-        "the question shows a picture that cannot be sent" if missing else "a photo of the work was changed after it was handed in" if any(record.changed(m) for m in record.their_messages(answer)) else "")
-    return Case(title or record.named(now), question, said, "\n\n".join(spoken_by(m) for m in today) + "\n\n[a picture you were not given]" * bool(unseen or len(seen) > MOST_PICTURES), earlier, asked_before,
-                papers, record.photos(said), like, [] if papers else panel.some_of(list(parts)), pictures, seen[-MOST_PICTURES:], hidden)
+        "the question shows a picture that cannot be sent" if missing else "a picture was shown that day that the markers cannot be sent" if unseen or len(seen) > MOST_SHOWN else "a photo of the work was changed after it was handed in" if any(record.changed(m) for m in record.their_messages(answer)) else "")
+    return Case(title or record.named(now), question, said, "\n\n".join(spoken_by(m) for m in today), earlier, asked_before,
+                papers, record.photos(said), like, [] if papers else panel.some_of(list(parts)), pictures, seen, hidden)
 
 
 def spoken_by(message: dict) -> str:

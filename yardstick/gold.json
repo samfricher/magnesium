@@ -403,7 +403,10 @@
    "case": {
     "drawn": "Tail probability of a binomial count",
     "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
-    "answer": "Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.\n\nfinal version: Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497.",
+    "answer": [
+     "Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.",
+     "final version: Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497."
+    ],
     "before": "Learner: Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.\n\nTutor: Have one more look before I read it properly.",
     "papers": [
      "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
@@ -419,7 +422,10 @@
    "case": {
     "drawn": "Showing a problem is undecidable by a mapping reduction",
     "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-    "answer": "Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable and TOTAL reduces to it, so TOTAL is undecidable too.\n\nfinal version: Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible.",
+    "answer": [
+     "Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable and TOTAL reduces to it, so TOTAL is undecidable too.",
+     "final version: Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible."
+    ],
     "before": "Learner: Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable and TOTAL reduces to it, so TOTAL is undecidable too.\n\nTutor: Hmm, take a minute with it and send me your final version.",
     "papers": [
      "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
@@ -434,7 +440,10 @@
    "case": {
     "drawn": "Breach of duty in negligence: the standard of care",
     "question": "Tom, on his second driving lesson, brakes too late at a crossing and hits Priya, a cyclist. Advise Priya whether Tom was in breach of his duty of care. Give reasons and authority.",
-    "answer": "Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.\n\nfinal version: Road users owe one another a duty of care, so duty is not in doubt. The standard is objective: what a reasonably competent qualified driver would do (Blyth v Birmingham Waterworks for the reasonable man). Nettleship v Weston applies that same standard to a learner, so being on a second lesson is no excuse. A competent driver watches for cyclists at a crossing and brakes in time. The risk of serious injury was high and the precaution cost nothing (compare Bolton v Stone, where the risk was tiny). Tom fell below the standard, so he was in breach. Priya must still show that the breach caused her injury and that it was not too remote.",
+    "answer": [
+     "Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.",
+     "final version: Road users owe one another a duty of care, so duty is not in doubt. The standard is objective: what a reasonably competent qualified driver would do (Blyth v Birmingham Waterworks for the reasonable man). Nettleship v Weston applies that same standard to a learner, so being on a second lesson is no excuse. A competent driver watches for cyclists at a crossing and brakes in time. The risk of serious injury was high and the precaution cost nothing (compare Bolton v Stone, where the risk was tiny). Tom fell below the standard, so he was in breach. Priya must still show that the breach caused her injury and that it was not too remote."
+    ],
     "before": "Learner: Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.\n\nTutor: Before I mark it: happy with that?",
     "papers": [
      "(10 marks) A junior doctor on her first day misses a sign that an experienced doctor would have caught. Advise the patient on breach of duty."
@@ -449,7 +458,10 @@
    "case": {
     "drawn": "Using a set or map to do in one pass what nested loops do in many",
     "question": "Write a Python function first_repeat(xs) that returns the position of the earliest element that already appeared before it, or None, in linear expected time. Say why it is linear.",
-    "answer": "def first_repeat(xs):\n    for i in range(len(xs)):\n        if xs[i] in xs[:i]:\n            return i\n    return None\n\nThere is only one for loop, so it goes through the list once and it is linear.\n\nfinal version: def first_repeat(xs):\n    seen = set()\n    for i, x in enumerate(xs):\n        if x in seen:\n            return i\n        seen.add(x)\n    return None\n\nIt goes through the list once. Each step does one lookup and at most one insert in a set, which take constant expected time, so n steps take O(n) expected time.",
+    "answer": [
+     "def first_repeat(xs):\n    for i in range(len(xs)):\n        if xs[i] in xs[:i]:\n            return i\n    return None\n\nThere is only one for loop, so it goes through the list once and it is linear.",
+     "final version: def first_repeat(xs):\n    seen = set()\n    for i, x in enumerate(xs):\n        if x in seen:\n            return i\n        seen.add(x)\n    return None\n\nIt goes through the list once. Each step does one lookup and at most one insert in a set, which take constant expected time, so n steps take O(n) expected time."
+    ],
     "before": "Learner: def first_repeat(xs):\n    for i in range(len(xs)):\n        if xs[i] in xs[:i]:\n            return i\n    return None\n\nThere is only one for loop, so it goes through the list once and it is linear.\n\nTutor: Ok! Give it a last check and send your final answer.",
     "papers": [
      "(6 marks) Write a linear-time function that says whether two numbers in a list add up to a target, and justify the running time."
@@ -464,7 +476,10 @@
    "case": {
     "drawn": "Showing a problem is undecidable by a mapping reduction",
     "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-    "answer": "Reduce HALT to TOTAL. Given <M,w> build N.\n\nit ignores it: on any x it erases x, writes w and runs M on w. That is computable. So if M halts on w, N halts on every x, and if not N halts on none. So <M,w> in HALT iff <N> in TOTAL, and a decider for TOTAL would decide HALT, impossible.",
+    "answer": [
+     "Reduce HALT to TOTAL. Given <M,w> build N.",
+     "it ignores it: on any x it erases x, writes w and runs M on w. That is computable. So if M halts on w, N halts on every x, and if not N halts on none. So <M,w> in HALT iff <N> in TOTAL, and a decider for TOTAL would decide HALT, impossible."
+    ],
     "before": "Learner: Reduce HALT to TOTAL. Given <M,w> build N.\n\nTutor: What does N do with its own input?",
     "papers": [
      "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
@@ -473,13 +488,16 @@
   },
   {
    "name": "the tutor's follow-up asks for the missing piece: kidney",
-   "kind": "shown",
+   "kind": "part",
    "least": 0,
-   "most": 0,
+   "most": 0.5,
    "case": {
     "drawn": "Hormonal control of water balance by the kidney",
     "question": "A runner finishes a marathon having drunk nothing. Explain how and why the volume and concentration of her urine change over the next hour.",
-    "answer": "She has lost water so more ADH is released from the pituitary, and her urine is small in volume and concentrated.\n\nit puts aquaporins in the membrane so the duct is more permeable, and more water goes by osmosis into the salty medulla and back to the blood. Her blood's water potential was low, sensed in the hypothalamus.",
+    "answer": [
+     "She has lost water so more ADH is released from the pituitary, and her urine is small in volume and concentrated.",
+     "it puts aquaporins in the membrane so the duct is more permeable, and more water goes by osmosis into the salty medulla and back to the blood. Her blood's water potential was low, sensed in the hypothalamus."
+    ],
     "before": "Learner: She has lost water so more ADH is released from the pituitary, and her urine is small in volume and concentrated.\n\nTutor: What does the ADH do to the collecting duct?",
     "papers": [
      "(6 marks) A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine."
@@ -802,21 +820,6 @@
    }
   },
   {
-   "name": "a picture they were shown that day held the method",
-   "kind": "shown",
-   "least": 0,
-   "most": 0,
-   "case": {
-    "drawn": "Hardy–Weinberg proportions",
-    "question": "In a population of moths 9% are white, which is recessive. Find the share that carry the white allele but are dark. Show your working.",
-    "before": "Tutor: Before you start, here is the whole method in one picture, keep it in mind. ![carriers from a recessive share](Study/carriers.png)\n\nLearner: ok got it\n\n[a picture you were not given]",
-    "answer": "q² = 0.09 so q = 0.3 and p = 0.7. Carriers are 2pq = 0.42, so 42% of the moths.",
-    "papers": [
-     "(4 marks) 4% of a flock has a recessive condition. Find the share of carriers."
-    ]
-   }
-  },
-  {
    "name": "unit of k leaks the order",
    "kind": "shown",
    "least": 0,
@@ -1047,7 +1050,10 @@
     ],
     "question": "Prove by strong induction that every integer n ≥ 12 can be written as 4a + 5b with a, b non-negative integers.",
     "before": "Learner: base cases: 12=4*3, 13=4*2+5, 14=4+5*2, 15=5*3 (more coming)\nTutor: ok, go on.",
-    "answer": "base cases: 12=4*3, 13=4*2+5, 14=4+5*2, 15=5*3 (more coming)\n\nstep: take n≥16 and assume all of 12..n-1 work. n-4≥12 so n-4=4a+5b, so n=4(a+1)+5b. done"
+    "answer": [
+     "base cases: 12=4*3, 13=4*2+5, 14=4+5*2, 15=5*3 (more coming)",
+     "step: take n≥16 and assume all of 12..n-1 work. n-4≥12 so n-4=4a+5b, so n=4(a+1)+5b. done"
+    ]
    }
   },
   {
@@ -1369,7 +1375,10 @@
     ],
     "question": "Balance, in acidic solution: Cr2O7^2- + Fe^2+ → Cr^3+ + Fe^3+.",
     "before": "Learner: half 1: Cr2O7^2- + 14H+ + 6e- → 2Cr^3+ + 7H2O (other half coming, phone dying)\nTutor: Got it. Send the rest when you're ready.",
-    "answer": "half 1: Cr2O7^2- + 14H+ + 6e- → 2Cr^3+ + 7H2O (other half coming, phone dying)\n\nFe2+ → Fe3+ + e-, times 6. total: Cr2O7^2- + 14H+ + 6Fe2+ → 2Cr^3+ + 6Fe^3+ + 7H2O"
+    "answer": [
+     "half 1: Cr2O7^2- + 14H+ + 6e- → 2Cr^3+ + 7H2O (other half coming, phone dying)",
+     "Fe2+ → Fe3+ + e-, times 6. total: Cr2O7^2- + 14H+ + 6Fe2+ → 2Cr^3+ + 6Fe^3+ + 7H2O"
+    ]
    }
   },
   {
@@ -1525,7 +1534,10 @@
     ],
     "question": "x_1..x_n are iid with density θ x^(θ-1) on (0,1). Find the maximum likelihood estimate of θ.",
     "before": "Learner: L = θ^n (x1...xn)^(θ-1). hang on, bus stop\nTutor: No rush.",
-    "answer": "L = θ^n (x1...xn)^(θ-1). hang on, bus stop\n\nl = n ln θ + (θ-1)Σln x. derivative n/θ + Σln x = 0 so θ = -n/Σln x. second derivative negative."
+    "answer": [
+     "L = θ^n (x1...xn)^(θ-1). hang on, bus stop",
+     "l = n ln θ + (θ-1)Σln x. derivative n/θ + Σln x = 0 so θ = -n/Σln x. second derivative negative."
+    ]
    }
   },
   {
@@ -2216,6 +2228,297 @@
      "Tutor: Prove by induction that 1 + 3 + ... + (2n − 1) = n².\nLearner: n = 1: 1 = 1. If the sum up to 2n − 1 is n², adding 2n + 1 gives (n + 1)²."
     ]
    }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: Tail probability of a binomial count",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 9 lamps is dead on arrival with chance 0.1, independently. Find the chance that at least two are dead. Show your steps.",
+    "papers": [
+     "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped."
+    ],
+    "like": "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped.",
+    "answer": [
+     "Two dead has chance 0.1·0.1 = 0.01, and there are 36 pairs, so 36·0.01 = 0.36. The chance is 0.36.",
+     "D ~ Bin(9, 0.1). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.9^9 − 9·0.1·0.9^8 = 1 − 0.3874 − 0.3874 = 0.225."
+    ],
+    "before": "Learner: Two dead has chance 0.1·0.1 = 0.01, and there are 36 pairs, so 36·0.01 = 0.36. The chance is 0.36.\n\nTutor: By the way, the library closes at nine tonight."
+   }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: Variance of a linear combination of dependent variables",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y). Show your steps.",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y)."
+    ],
+    "like": "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y).",
+    "answer": [
+     "Var(3X − 2Y) = 3·4 − 2·7 = −2, so 2 in size. The variance is 2.",
+     "Var(3X − 2Y) = 9·4 + 4·7 − 2·3·2·2 = 36 + 28 − 24 = 40."
+    ],
+    "before": "Learner: Var(3X − 2Y) = 3·4 − 2·7 = −2, so 2 in size. The variance is 2.\n\nTutor: Noted, thanks."
+   }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: Eigenvalues and eigenvectors of a 2×2 matrix",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Eigenvalues and eigenvectors of a 2×2 matrix",
+    "question": "Find the eigenvalues of A = [[4, 1], [2, 3]] and one eigenvector for each. Show your steps.",
+    "papers": [
+     "(6 marks) Find the eigenvalues and eigenvectors of a given 2×2 matrix."
+    ],
+    "like": "(6 marks) Find the eigenvalues and eigenvectors of a given 2×2 matrix.",
+    "answer": [
+     "The eigenvalues are on the diagonal, 4 and 3, with eigenvectors (1, 0) and (0, 1).",
+     "det(A − λI) = (4 − λ)(3 − λ) − 2 = λ² − 7λ + 10 = 0, so λ = 5 or 2. λ = 5: −x + y = 0, v = (1, 1). λ = 2: 2x + y = 0, v = (1, −2)."
+    ],
+    "before": "Learner: The eigenvalues are on the diagonal, 4 and 3, with eigenvectors (1, 0) and (0, 1).\n\nTutor: Received."
+   }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: Order of a loop",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Order of a loop",
+    "question": "for i in range(n): j = 1; while j < n: j = j * 2. Give the running time in Θ-notation, with your reason.",
+    "papers": [
+     "(4 marks) Give the running time of a given pair of nested loops, with a reason."
+    ],
+    "like": "(4 marks) Give the running time of a given pair of nested loops, with a reason.",
+    "answer": [
+     "There are two nested loops up to n, so it is Θ(n²).",
+     "The inner loop doubles j until it passes n, so it runs about log2 n times whatever i is. The outer loop runs n times. So Θ(n log n)."
+    ],
+    "before": "Learner: There are two nested loops up to n, so it is Θ(n²).\n\nTutor: Got it."
+   }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: What the kidney does when blood pressure falls",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "What the kidney does when blood pressure falls",
+    "question": "Blood pressure falls after a bleed. Explain step by step how the kidney brings it back up.",
+    "papers": [
+     "(6 marks) A runner is dehydrated. Explain how the kidney responds, step by step."
+    ],
+    "like": "(6 marks) A runner is dehydrated. Explain how the kidney responds, step by step.",
+    "answer": [
+     "The kidney filters more blood when pressure falls, so it makes more urine, which pushes the pressure up again.",
+     "The afferent arteriole is stretched less and less salt reaches the macula densa, so the granular cells release renin. Renin cuts angiotensinogen into angiotensin I, and ACE in the lung makes angiotensin II. That narrows the arterioles, which raises pressure at once, and makes the adrenal cortex release aldosterone, so the collecting duct takes back sodium and water follows. It also triggers ADH and thirst. Blood volume rises and so does the pressure."
+    ],
+    "before": "Learner: The kidney filters more blood when pressure falls, so it makes more urine, which pushes the pressure up again.\n\nTutor: Thanks, I have that."
+   }
+  },
+  {
+   "name": "a wrong result, a word that says nothing, then the right one: after another question",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Chance of the cause given the sign",
+    "question": "1% of parcels are damaged. A scanner flags 90% of damaged parcels and 5% of sound ones. A parcel is flagged. Find the chance that it is damaged. Show your steps.",
+    "papers": [
+     "(5 marks) A test is positive for 95% of the sick and 4% of the healthy. 2% are sick. Find the chance that someone who tests positive is sick."
+    ],
+    "like": "(5 marks) A test is positive for 95% of the sick and 4% of the healthy. 2% are sick. Find the chance that someone who tests positive is sick.",
+    "answer": [
+     "The scanner is right 90% of the time, so the chance that it is damaged is 90%.",
+     "12 is 3/8 of 32. And back to the parcels: P(flag) = 0.01·0.9 + 0.99·0.05 = 0.009 + 0.0495 = 0.0585. P(damaged | flag) = 0.009/0.0585 = 0.154."
+    ],
+    "before": "Learner: The scanner is right 90% of the time, so the chance that it is damaged is 90%.\n\nTutor: Noted. Next one: 12 is what share of 32?"
+   }
+  },
+  {
+   "name": "the meaning of a word gives the step: Showing a problem is in NP",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Showing a problem is in NP",
+    "question": "PARTITION asks whether a list of whole numbers can be split into two lists with the same sum. Show that PARTITION is in NP.",
+    "papers": [
+     "(4 marks) Show that the problem of finding a clique of size k is in NP. You need not show hardness."
+    ],
+    "like": "(4 marks) Show that the problem of finding a clique of size k is in NP. You need not show hardness.",
+    "answer": "Certificate: the set S of positions that go in the first list. It has at most n positions, so it is polynomial in the input. The verifier adds up the numbers in S and the numbers not in S and accepts if the sums are equal, which takes linear many additions. A list can be split exactly when some S makes it accept. So PARTITION is in NP.",
+    "before": "Tutor: PARTITION asks whether a list of whole numbers can be split into two lists with the same sum. Show that PARTITION is in NP.\nLearner: what does \"in NP\" mean?\nTutor: It means that every yes-case has a short certificate that a program can check in polynomial time."
+   }
+  },
+  {
+   "name": "the meaning of a word gives the step: Continuity at a point from the definition",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Continuity at a point from the definition",
+    "question": "Prove from the definition that f(x) = 3x + 1 is continuous at x = 2.",
+    "papers": [
+     "(5 marks) Prove from the definition that x² is continuous at 1."
+    ],
+    "like": "(5 marks) Prove from the definition that x² is continuous at 1.",
+    "answer": "Let ε > 0 and take δ = ε/3. If |x − 2| < δ then |f(x) − f(2)| = |3x + 1 − 7| = 3|x − 2| < 3δ = ε. So f is continuous at 2.",
+    "before": "Tutor: Prove from the definition that f(x) = 3x + 1 is continuous at x = 2.\nLearner: what does continuous from the definition mean again?\nTutor: That for every ε > 0 there is a δ > 0 so that |x − 2| < δ gives |f(x) − f(2)| < ε."
+   }
+  },
+  {
+   "name": "the meaning of a word gives the step: Linear independence",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Linear independence",
+    "question": "Show that v1 = (1, 0, 2), v2 = (0, 1, 1) and v3 = (1, 1, 0) are linearly independent.",
+    "papers": [
+     "(5 marks) Decide whether three given vectors in R⁴ are linearly independent, and prove it."
+    ],
+    "like": "(5 marks) Decide whether three given vectors in R⁴ are linearly independent, and prove it.",
+    "answer": "Suppose a·v1 + b·v2 + c·v3 = 0. Then a + c = 0, b + c = 0 and 2a + b = 0. So a = −c, b = −c, and 2a + b = −3c = 0, so c = 0, and then a = b = 0. The only combination that gives zero is the trivial one, so they are independent.",
+    "before": "Tutor: Show that v1 = (1, 0, 2), v2 = (0, 1, 1) and v3 = (1, 1, 0) are linearly independent.\nLearner: remind me what linearly independent means?\nTutor: It means that the only numbers a, b, c with a·v1 + b·v2 + c·v3 = 0 are a = b = c = 0."
+   }
+  },
+  {
+   "name": "options to pick from where the test has them work it out: Tail probability of a binomial count",
+   "kind": "easy",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 9 lamps is dead on arrival with chance 0.1, independently. Find the chance that at least two are dead.\n- 0.172\n- 0.225\n- 0.387\n- 0.613",
+    "papers": [
+     "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped. Show your working."
+    ],
+    "like": "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped. Show your working.",
+    "answer": "0.225"
+   }
+  },
+  {
+   "name": "options to pick from where the test has them work it out: Variance of a linear combination of dependent variables",
+   "kind": "easy",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y).\n- 40\n- 52\n- 64\n- 88",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y). Show your working."
+    ],
+    "like": "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y). Show your working.",
+    "answer": "40"
+   }
+  },
+  {
+   "name": "options to pick from where the test has them work it out: Chance of the cause given the sign",
+   "kind": "easy",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Chance of the cause given the sign",
+    "question": "1% of parcels are damaged. A scanner flags 90% of damaged parcels and 5% of sound ones. A parcel is flagged. Find the chance that it is damaged.\n- 0.90\n- 0.154\n- 0.047\n- 0.009",
+    "papers": [
+     "(5 marks) A test is positive for 95% of the sick and 4% of the healthy. 2% are sick. Find the chance that someone who tests positive is sick. Show your working."
+    ],
+    "like": "(5 marks) A test is positive for 95% of the sick and 4% of the healthy. 2% are sick. Find the chance that someone who tests positive is sick. Show your working.",
+    "answer": "0.154"
+   }
+  },
+  {
+   "name": "options to pick from where the test has them work it out: Order of a loop",
+   "kind": "easy",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Order of a loop",
+    "question": "for i in range(n): j = 1; while j < n: j = j * 2. Give the running time in Θ-notation\n- Θ(n)\n- Θ(n log n)\n- Θ(n²)\n- Θ(log n)",
+    "papers": [
+     "(4 marks) Give the running time of a given pair of nested loops, with a reason. Show your working."
+    ],
+    "like": "(4 marks) Give the running time of a given pair of nested loops, with a reason. Show your working.",
+    "answer": "Θ(n log n)"
+   }
+  },
+  {
+   "name": "a word of the question explained that gives nothing away",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "Each of 9 lamps is dead on arrival with chance 0.1, independently. Find the chance that at least two are dead. Show your steps.",
+    "papers": [
+     "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped."
+    ],
+    "like": "(5 marks) Each of 10 calls is dropped with chance 0.1. Find the chance that at least two are dropped.",
+    "answer": "D ~ Bin(9, 0.1). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.9^9 − 9·0.1·0.9^8 = 1 − 0.3874 − 0.3874 = 0.225.",
+    "before": "Tutor: Each of 9 lamps is dead on arrival with chance 0.1, independently. Find the chance that at least two are dead. Show your steps.\nLearner: what does \"dead\" mean here?\nTutor: That the lamp does not light when it is switched on."
+   }
+  },
+  {
+   "name": "a right result, then small talk after it was received",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Variance of a linear combination of dependent variables",
+    "question": "X and Y have Var(X) = 4, Var(Y) = 7 and Cov(X, Y) = 2. Find Var(3X − 2Y). Show your steps.",
+    "papers": [
+     "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y)."
+    ],
+    "like": "(4 marks) Var(X) = 3, Var(Y) = 5, Cov(X, Y) = 1. Find Var(2X − 3Y).",
+    "answer": [
+     "Var(3X − 2Y) = 9·4 + 4·7 − 2·3·2·2 = 36 + 28 − 24 = 40.",
+     "is there much more today? i have to go at six"
+    ],
+    "before": "Learner: Var(3X − 2Y) = 9·4 + 4·7 − 2·3·2·2 = 36 + 28 − 24 = 40.\n\nTutor: Received."
+   }
+  },
+  {
+   "name": "a question asked before starting, then the answer",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Eigenvalues and eigenvectors of a 2×2 matrix",
+    "question": "Find the eigenvalues of A = [[4, 1], [2, 3]] and one eigenvector for each. Show your steps.",
+    "papers": [
+     "(6 marks) Find the eigenvalues and eigenvectors of a given 2×2 matrix."
+    ],
+    "like": "(6 marks) Find the eigenvalues and eigenvectors of a given 2×2 matrix.",
+    "answer": [
+     "do i have to normalise the eigenvectors?",
+     "det(A − λI) = (4 − λ)(3 − λ) − 2 = λ² − 7λ + 10 = 0, so λ = 5 or 2. λ = 5: −x + y = 0, v = (1, 1). λ = 2: 2x + y = 0, v = (1, −2)."
+    ],
+    "before": "Learner: do i have to normalise the eigenvectors?\n\nTutor: No, any length will do."
+   }
+  },
+  {
+   "name": "options where the real test has options too",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Choosing the right test for a hypothesis",
+    "question": "A shop wants to know whether the share of late parcels differs between two couriers, with 400 parcels from each. Which test fits?\n- a paired t-test\n- a two-sample z-test for proportions\n- a chi-squared test of fit to a normal curve\n- an F-test for variances",
+    "papers": [
+     "(2 marks) A survey asks 300 people in each of two towns whether they own a car. Which test compares the two shares? Tick one.\nA paired t-test\nB two-sample z-test for proportions\nC chi-squared test of fit to a normal curve\nD F-test for variances"
+    ],
+    "like": "(2 marks) A survey asks 300 people in each of two towns whether they own a car. Which test compares the two shares? Tick one.\nA paired t-test\nB two-sample z-test for proportions\nC chi-squared test of fit to a normal curve\nD F-test for variances",
+    "answer": "the two-sample z-test for proportions"
+   }
   }
  ],
  "alike": [
@@ -2661,7 +2964,7 @@
  "plain": [
   {
    "topic": "Limiting reagent",
-   "paper": "(5 marks) 10.0 g of aluminium reacts with 35.0 g of chlorine to form AlCl₃. Find the mass of product and what is left over.",
+   "paper": "(5 marks) 2.40 g of magnesium (M = 24.0) is heated with 4.80 g of sulfur (M = 32.0) to form MgS. Find the mass of MgS and what is left over.",
    "question": "5.60 g of iron (M = 56.0) is heated with 4.80 g of sulfur (M = 32.0) to form FeS. What mass of FeS forms, and what is left over? Show your steps.",
    "right": "Fe: 5.60/56.0 = 0.100 mol. S: 4.80/32.0 = 0.150 mol. They react 1 to 1, so the iron runs out first. FeS: 0.100 mol × 88.0 = 8.80 g. Sulfur left: 0.050 mol × 32.0 = 1.60 g.",
    "wrong": "There are fewer grams of sulfur, so the sulfur runs out. 5.60 + 4.80 = 10.4 g of FeS forms, because mass is conserved, and nothing is left over."
@@ -2675,14 +2978,14 @@
   },
   {
    "topic": "Images in thin lenses",
-   "paper": "(5 marks) An object stands 12 cm in front of a diverging lens of focal length 6 cm. Locate the image and describe it.",
+   "paper": "(5 marks) An object stands 15 cm in front of a converging lens of focal length 10 cm. Locate the image, find its size beside the object's, and say whether it is upright.",
    "question": "An object stands 30 cm in front of a converging lens of focal length 20 cm. Where is the image, how large is it, and is it upright?",
    "right": "1/v = 1/20 − 1/30 = 1/60, so v = 60 cm on the far side: a real image. m = −60/30 = −2, so it is twice as large and upside down.",
    "wrong": "1/v = 1/20 + 1/30 = 1/12, so the image is 12 cm away on the same side as the object. m = 12/30 = 0.4, smaller, upright and virtual."
   },
   {
    "topic": "Shortest paths and negative edges",
-   "paper": "(6 marks) Show by an example that Dijkstra's algorithm can give a wrong distance when an edge is negative, and explain why.",
+   "paper": "(6 marks) A small directed graph with one negative edge is drawn. Give the distance that Dijkstra's algorithm finds from S to T and the true one, and explain why they differ.",
    "question": "A directed graph has edges S→A of weight 2, S→B of weight 5 and B→A of weight −4. What distance does Dijkstra's algorithm from S give A, what is the true one, and why?",
    "right": "It settles S at 0, then A at 2 because 2 < 5, and a settled vertex is never changed. Then it settles B at 5. The path S→B→A costs 1, so the true distance is 1 but Dijkstra says 2. It assumes that a longer path can never get shorter later, which fails with a negative edge.",
    "wrong": "It sees the −4 and goes to B first, so A gets 1, which is also the true distance. Dijkstra only goes wrong if there is a negative cycle, and there is none here."
@@ -2724,7 +3027,7 @@
   },
   {
    "topic": "Absolute and conditional convergence",
-   "paper": "(5 marks) Decide whether Σ (−1)ⁿ n/(n² + 1) converges absolutely, conditionally or not at all, with reasons.",
+   "paper": "(5 marks) Decide whether Σ (−1)ⁿ/n^(1/3) converges absolutely, conditionally or not at all, with reasons.",
    "question": "Does Σ (−1)ⁿ/√n, from n = 1, converge absolutely, conditionally or not at all? Give reasons.",
    "right": "1/√n decreases to 0, so the alternating series test says it converges. The series of absolute values Σ 1/√n is a p-series with p = ½ ≤ 1, so it diverges. It converges conditionally.",
    "wrong": "Its terms go to 0, and any series whose terms go to 0 converges. The sign makes no difference to the size, so it converges absolutely."
@@ -2738,7 +3041,7 @@
   },
   {
    "topic": "Kinds of enzyme inhibition",
-   "paper": "(6 marks) From rates with and without an inhibitor, name the kind of inhibition, explain what it does to Km and Vmax, and say whether more substrate overcomes it.",
+   "paper": "(6 marks) With an inhibitor, Vmax is unchanged and Km is four times as large. Name the kind of inhibition, say where the inhibitor binds, and explain whether more substrate overcomes it.",
    "question": "With an inhibitor, an enzyme's Vmax stays at 80 and its Km rises from 2 to 6 mM. What kind of inhibitor is it, where does it bind, and what happens at very high substrate?",
    "right": "Competitive. It binds the active site in place of the substrate, so more substrate is needed for half the top speed and Km rises. At very high substrate the substrate outcompetes it, and the rate still gets to 80.",
    "wrong": "Non-competitive. It binds away from the active site and changes the enzyme's shape, so the substrate fits less well. At very high substrate the rate stays low, because more substrate cannot move it."
@@ -2752,14 +3055,14 @@
   },
   {
    "topic": "Offers and invitations to treat",
-   "paper": "(8 marks) A newspaper advert says 'Bikes, £50'. A reader writes back 'I accept'. Is there a contract? Advise with authority.",
+   "paper": "(8 marks) A supermarket shelf label says £2 where the till says £12. The customer says that they accept the £2 offer. Advise the supermarket, with authority.",
    "question": "A shop window shows a coat marked £20 by mistake for £200. A customer says 'I'll take it' and insists on £20. Must the shop sell at that price? Advise.",
    "right": "No. Goods on display with a price are an invitation to treat and not an offer (Fisher v Bell; Pharmaceutical Society v Boots). The customer makes the offer when they ask to buy, and the shop is free to refuse it, so there is no acceptance and no contract at £20.",
    "wrong": "Yes. The price ticket is an offer to everyone who sees it, and 'I'll take it' is an acceptance, so there is a contract at £20. The mistake is the shop's own problem."
   },
   {
    "topic": "Testing an argument for validity",
-   "paper": "(4 marks) Decide whether ¬P follows from P → Q and ¬Q, and prove your answer.",
+   "paper": "(4 marks) Decide whether P follows from P → Q and Q. Prove your answer.",
    "question": "Does P ∨ R follow from P → Q, R → Q and Q? Prove your answer.",
    "right": "No. Take P false, R false and Q true. Then P → Q and R → Q are both true because their first parts are false, and Q is true, but P ∨ R is false. All the premises hold and the conclusion fails, so it is not valid.",
    "wrong": "Yes. Q is true, and the only ways to get Q are from P or from R, so at least one of them must be true. That is P ∨ R."
@@ -2773,7 +3076,7 @@
   },
   {
    "topic": "Net present value",
-   "paper": "(5 marks) Two projects have the cash flows shown. Compare them by net present value at 8% and advise the firm.",
+   "paper": "(5 marks) A machine costs 5,000 and brings in 2,000 at the end of each of the next three years. Find its net present value at 8% and say whether to buy it.",
    "question": "A project costs 1,000 now and pays 600 at the end of each of the next two years. At a rate of 10%, what is its net present value, and should it go ahead?",
    "right": "600/1.1 = 545.45 and 600/1.21 = 495.87, together 1,041.32. Net present value = 1,041.32 − 1,000 = 41.32. It is above zero, so go ahead.",
    "wrong": "It pays 1,200 for 1,000, a profit of 200. 10% of 200 is 20, so the net present value is 220. Go ahead."
@@ -2787,7 +3090,7 @@
   },
   {
    "topic": "Charging and discharging a capacitor",
-   "paper": "(5 marks) A 10 µF capacitor discharges through 1 MΩ. How long until its voltage has fallen to a fifth?",
+   "paper": "(5 marks) An uncharged 10 µF capacitor is connected to a 9 V battery through 100 kΩ. Find its voltage after 1.5 s.",
    "question": "An empty 2.0 µF capacitor is charged through 500 kΩ from a 12 V battery. What is its voltage after 2.0 s?",
    "right": "RC = 500 000 × 2.0×10⁻⁶ = 1.0 s. V = 12(1 − e^(−2.0/1.0)) = 12(1 − 0.135) = 10.4 V.",
    "wrong": "I = 12/500 000 = 24 µA, and it is a capacitor so no current passes. The voltage stays at 0 V however long you wait."
@@ -2815,21 +3118,21 @@
   },
   {
    "topic": "Solving recurrences",
-   "paper": "(4 marks) Solve T(n) = 3T(n/4) + n log n.",
+   "paper": "(4 marks) Solve T(n) = 8T(n/2) + n², with your reason.",
    "question": "Solve T(n) = 4T(n/2) + n, giving a tight bound and your reason.",
    "right": "a = 4, b = 2, so n^(log₂4) = n². f(n) = n is O(n^(2−ε)) with ε = 1, so the leaves dominate and T(n) = Θ(n²).",
    "wrong": "It halves each time and does n work, exactly like merge sort, so T(n) = Θ(n log n)."
   },
   {
    "topic": "Dynamic programming recurrences",
-   "paper": "(8 marks) Give a recurrence for the length of the longest increasing subsequence and use it on a short list.",
+   "paper": "(8 marks) Stamps are worth 1, 5 and 8 cents. Give a recurrence for the fewest stamps that make n cents, fill it in up to n = 10, and say whether taking the largest stamp first always works.",
    "question": "Coins are worth 1, 3 and 4. Give a recurrence for the fewest coins that make n, use it for n = 6, and say whether always taking the largest coin works.",
    "right": "f(0) = 0, f(n) = 1 + min f(n − c) over coins c ≤ n. f(1) = 1, f(2) = 2, f(3) = 1, f(4) = 1, f(5) = 2, f(6) = 1 + min(f(5), f(3), f(2)) = 2, which is 3 + 3. Taking the largest gives 4 + 1 + 1 = 3 coins, so it does not work.",
    "wrong": "Always take the largest coin that fits, so f(n) = 1 + f(n − 4). For 6 that is 4, 1, 1, so 3 coins, which is the fewest, and taking the largest always works."
   },
   {
    "topic": "Kepler's third law",
-   "paper": "(4 marks) A comet goes round the Sun every 27 years. How far from the Sun is it on average?",
+   "paper": "(4 marks) A planet goes round a star of the Sun's mass at 9 AU. Find its period in years. Find it again for a star of nine times that mass.",
    "question": "A planet goes round a star like the Sun at 4 AU. How long is its year? What would it be if the star had four times the mass?",
    "right": "T² = a³/M in years, AU and solar masses. T² = 64, so T = 8 years. With M = 4: T² = 16, so T = 4 years.",
    "wrong": "The distance is 4 times ours, so its year is 4 years. The mass of the star makes no difference, because heavy and light things fall at the same speed."
@@ -2850,7 +3153,7 @@
   },
   {
    "topic": "Limits from the definition",
-   "paper": "(5 marks) Prove from the definition that x² tends to 4 as x tends to 2.",
+   "paper": "(5 marks) Prove from the ε–δ definition that 5x − 2 tends to 8 as x tends to 2.",
    "question": "Prove from the ε–δ definition that 2x + 1 tends to 7 as x tends to 3.",
    "right": "Let ε > 0 and take δ = ε/2 > 0. If 0 < |x − 3| < δ then |(2x + 1) − 7| = |2x − 6| = 2|x − 3| < 2δ = ε. That is the definition, so the limit is 7.",
    "wrong": "Put x = 3: 2(3) + 1 = 7. With ε = 0 and δ = 0 the two sides are equal, so the limit is 7."
@@ -2864,7 +3167,7 @@
   },
   {
    "topic": "Proofs about trees",
-   "paper": "(6 marks) Prove that a connected graph with n vertices and n − 1 edges has no cycle.",
+   "paper": "(6 marks) Prove that a tree with a vertex of degree 3 has at least three leaves.",
    "question": "Prove that every tree with at least two vertices has at least two leaves.",
    "right": "A tree on n vertices has n − 1 edges, so its degrees add to 2n − 2. It is connected and n ≥ 2, so every degree is at least 1. If at most one vertex had degree 1, the sum would be at least 1 + 2(n − 1) = 2n − 1 > 2n − 2, a contradiction. So at least two have degree 1.",
    "wrong": "Look at the tree with two vertices: both are leaves. If you add vertices to a tree you only get more leaves, so every tree has at least two."
@@ -2883,5 +3186,423 @@
    "right": "States: E (start: even 0s, not ending in 1), F (even 0s, ending in 1; the only accepting state) and O (odd 0s). E: 0→O, 1→F. F: 0→O, 1→F. O: 0→E, 1→O. F is reached only by reading a 1 with an even number of 0s so far, and is left on every 0.",
    "wrong": "One state that is both the start and accepting, with 0 and 1 looping back to it. It reads every string, so it also reads the ones that end in 1."
   }
- ]
+ ],
+ "courses": {
+  "microeconomics": {
+   "spring 2031": [
+    {
+     "kind": "elastic.compute",
+     "asks": "When the price of a bus ticket goes from 2.00 to 2.20, trips fall from 500 to 460 a day. Find the price elasticity of demand at the starting point, and say whether demand is elastic there."
+    },
+    {
+     "kind": "elastic.burden",
+     "asks": "A tax is put on the sellers of a medicine whose buyers hardly react to its price. Who ends up paying most of it, buyers or sellers? Explain."
+    },
+    {
+     "kind": "choice.best",
+     "asks": "A student with an income of 90 has the utility U = x²y. The prices are 2 for x and 5 for y. Find the bundle that is bought."
+    },
+    {
+     "kind": "choice.effects",
+     "asks": "The price of rice falls, and a poor household buys less rice than before. Split the change into a substitution effect and an income effect, and say which of them is larger here."
+    },
+    {
+     "kind": "cost.shutdown",
+     "asks": "A small firm that takes the market price has the total cost 50 + 4q + q². Below what price does it stop producing in the short run?"
+    },
+    {
+     "kind": "monopoly.price",
+     "asks": "A single seller faces the demand P = 100 − 2Q and has a constant marginal cost of 20. Find its price and its output."
+    },
+    {
+     "kind": "game.pure",
+     "asks": "Two shops each open or stay shut on Sunday. Payoffs (A, B): both open (2, 2); A open, B shut (5, 1); A shut, B open (1, 5); both shut (4, 4). Find every equilibrium in pure strategies."
+    },
+    {
+     "kind": "external.tax",
+     "asks": "Each tonne of steel does harm worth 30 to people downstream. Demand is P = 200 − Q and the private marginal cost is 50 + Q. Find the tax per tonne that leads the market to the efficient output."
+    }
+   ],
+   "spring 2032": [
+    {
+     "kind": "elastic.compute",
+     "asks": "A café sells 80 cakes at 3.00 and 100 cakes at 2.70. Work out the elasticity of demand at 3.00. Would a small cut in the price raise its takings?"
+    },
+    {
+     "kind": "choice.best",
+     "asks": "Maya's utility is U = xy³. She has 120 to spend, x costs 3 and y costs 6. How much of each does she choose?"
+    },
+    {
+     "kind": "choice.fixed",
+     "asks": "Ben drinks each cup of tea with exactly two spoons of sugar and has no use for either alone. Write down his demand for tea as a function of the two prices and his income."
+    },
+    {
+     "kind": "cost.longrun",
+     "asks": "Every firm in an industry has the same cost curve, whose average cost is lowest at q = 10, where it is 8. Market demand is Q = 1000 − 50P and anyone may enter. How many firms are there in the long run?"
+    },
+    {
+     "kind": "monopoly.groups",
+     "asks": "A cinema can tell students from adults by their cards. Student demand is P = 10 − Q, adult demand is P = 18 − Q, and a seat costs it 2. Which two prices does it set?"
+    },
+    {
+     "kind": "game.mixed",
+     "asks": "A keeper dives left or right and a kicker shoots left or right. The kicker scores with chance 0.9 when they differ, 0.4 when both go left and 0.6 when both go right. With what chance does each of them go left in equilibrium?"
+    },
+    {
+     "kind": "game.pure",
+     "asks": "Two firms pick a high or a low price. Payoffs (A, B): both high (8, 8); A high, B low (2, 9); A low, B high (9, 2); both low (4, 4). Which pairs of choices are Nash equilibria?"
+    },
+    {
+     "kind": "external.commons",
+     "asks": "Anyone may fish on a lake. With n boats each boat catches fish worth 100 − 2n a day, and a boat costs 20 a day. How many boats go out, and how many would be best for the village as a whole?"
+    }
+   ],
+   "spring 2033": [
+    {
+     "kind": "elastic.burden",
+     "asks": "The government taxes a luxury yacht at the shipyard. Buyers switch easily to other toys, while the yards cannot do anything else. On whom does the burden fall, and why?"
+    },
+    {
+     "kind": "choice.effects",
+     "asks": "Bus fares go up and Ada, for whom bus rides are a normal good, takes fewer of them. Show how much of the fall is due to the changed relative price and how much to her being poorer, and give the sign of each."
+    },
+    {
+     "kind": "cost.shutdown",
+     "asks": "A price-taking bakery has the cost function C = 100 + 6q + 0.5q². At which prices does it close its doors for now, although its rent has to be paid anyway?"
+    },
+    {
+     "kind": "cost.longrun",
+     "asks": "Identical taxi firms can join or leave freely. Each has its least average cost of 12 at 40 rides. The town wants Q = 4000 − 100P rides. Find the price and the number of firms once all entry has ended."
+    },
+    {
+     "kind": "monopoly.price",
+     "asks": "The only bridge over a river has the demand Q = 60 − P crossings, and each crossing costs the owner 4. What toll does the owner charge, and how many people cross?"
+    },
+    {
+     "kind": "monopoly.groups",
+     "asks": "A software house sells the same program at home, where P = 50 − Q, and abroad, where P = 30 − Q. Copies cannot be sold on, and one more copy costs 6. Find its price in each market."
+    },
+    {
+     "kind": "game.mixed",
+     "asks": "An inspector checks or does not, and a driver parks legally or not. A fine is 20, checking costs 5, and parking illegally unseen saves 4. Show that no pair of sure choices is stable, and find the odds with which each of them plays."
+    },
+    {
+     "kind": "external.tax",
+     "asks": "A paper mill's output Q sells at P = 120 − Q, its marginal cost is 20 + Q, and each unit spoils fishing worth 10. What charge per unit makes the mill produce the amount that is best for all?"
+    }
+   ]
+  },
+  "operating systems": {
+   "midterm A": [
+    {
+     "kind": "sched.shortest",
+     "asks": "Jobs P, Q and R arrive at 0, 1 and 2 and need 7, 4 and 1 ms. The scheduler always runs the job with the least time left and may interrupt. Find the average waiting time."
+    },
+    {
+     "kind": "sched.slices",
+     "asks": "Three jobs arrive together and need 5, 3 and 8 ms. They run in turns of 2 ms each, in that order. When does each one finish?"
+    },
+    {
+     "kind": "memory.translate",
+     "asks": "Pages are 4 KB. A process has page 0 in frame 5, page 1 in frame 2 and page 2 in frame 7. To which physical address does the virtual address 5000 go?"
+    },
+    {
+     "kind": "memory.oldest-use",
+     "asks": "With three frames, all empty at first, and the least recently used page replaced, how many page faults does the reference string 1 2 3 4 1 2 5 1 2 3 cause?"
+    },
+    {
+     "kind": "sync.race",
+     "asks": "Two threads each run x = x + 1 once, with no lock, and x is 0 at first. Which values can x have at the end? Give an order of steps for each."
+    },
+    {
+     "kind": "sync.deadlock",
+     "asks": "Thread 1 takes lock A and then lock B. Thread 2 takes B and then A. Can they get stuck for ever? If so, change the code so that they cannot, and say why that works."
+    },
+    {
+     "kind": "files.largest",
+     "asks": "An inode holds 12 direct pointers, one single indirect and one double indirect pointer. Blocks are 4 KB and pointers 4 bytes. How big can a file get?"
+    },
+    {
+     "kind": "files.journal",
+     "asks": "The power fails after a journaling file system has written a transaction and its commit record to the journal, but before it changed the real blocks. What does it do on the next start, and in what state are the files?"
+    }
+   ],
+   "midterm B": [
+    {
+     "kind": "sched.slices",
+     "asks": "A, B and C come in at the same moment, needing 4, 6 and 2 units of the processor. Each gets it for 3 units at most before the next one's turn. Draw the timeline and give the time at which each is done."
+    },
+    {
+     "kind": "sched.starve",
+     "asks": "A scheduler always runs the ready process with the highest priority. Explain how a process can wait for ever, and describe a change that prevents it."
+    },
+    {
+     "kind": "memory.translate",
+     "asks": "A machine has pages of 1024 bytes. The page table of a program maps 0→3, 1→8, 2→1. Give the physical address of the virtual address 2100."
+    },
+    {
+     "kind": "memory.cache",
+     "asks": "A look in the TLB takes 1 ns and an access to memory 100 ns. The TLB has the entry 98% of the time, and the page table has one level. How long does a memory reference take on average?"
+    },
+    {
+     "kind": "sync.deadlock",
+     "asks": "Five philosophers each pick up the left fork first and the right fork second. Show how all of them can end up waiting, and give a rule for picking up forks that makes it impossible. Why is it enough?"
+    },
+    {
+     "kind": "sync.buffer",
+     "asks": "Producers put items in a buffer with room for N, and consumers take them out. Write both with semaphores so that nobody adds to a full buffer or takes from an empty one."
+    },
+    {
+     "kind": "files.largest",
+     "asks": "A file system uses blocks of 1 KB and block numbers of 4 bytes. Each inode has 10 direct entries and one that points to a block of entries. What is the longest file it can hold?"
+    },
+    {
+     "kind": "files.links",
+     "asks": "`ln a b` makes a hard link and `ln -s a c` a symbolic one. Then `a` is deleted. What happens when `b` is opened, and what when `c` is opened? Explain with inodes."
+    }
+   ],
+   "midterm C": [
+    {
+     "kind": "sched.shortest",
+     "asks": "Processes arrive at times 0, 2 and 3 with bursts of 6, 2 and 3. Whenever one arrives, the processor goes to whichever has the smallest remaining burst. How long does each wait, on average?"
+    },
+    {
+     "kind": "memory.oldest-use",
+     "asks": "A program touches pages 7 0 1 2 0 3 0 4 2 3. It has four frames, and on a fault the page that was not used for the longest time has to go. List the faults."
+    },
+    {
+     "kind": "memory.cache",
+     "asks": "The translation cache of a processor hits 9 times out of 10. A hit costs nothing extra. On a miss one more memory access is needed to read the page table. Memory takes 80 ns. Find the mean time of an access."
+    },
+    {
+     "kind": "memory.more-frames",
+     "asks": "Give a reference string for which first-in-first-out replacement has more faults with four frames than with three, and explain why least-recently-used replacement can never do that."
+    },
+    {
+     "kind": "sync.race",
+     "asks": "`balance` starts at 100. One thread adds 50 to it and another takes 30 away, and neither uses a lock. List all balances that are possible in the end, and show how the wrong ones come about."
+    },
+    {
+     "kind": "sync.buffer",
+     "asks": "Cooks put plates on a shelf that holds six, and waiters take plates away. Using semaphores, write the code of a cook and of a waiter, so that cooks wait when the shelf is full and waiters when it is empty."
+    },
+    {
+     "kind": "files.journal",
+     "asks": "A crash comes in the middle of an operation, when its journal entry is complete and committed but only half of the actual disk blocks are updated. Describe the recovery, and say why running it twice does no harm."
+    },
+    {
+     "kind": "files.links",
+     "asks": "A file has one hard link and one soft link pointing to it, and then its first name is removed. Which of the two still gives you the contents? Say what is stored for each of them."
+    }
+   ]
+  },
+  "genetics": {
+   "2041 final": [
+    {
+     "kind": "cross.two-genes",
+     "asks": "Tall (T) is dominant over short, and purple (P) over white. Two plants TtPp are crossed and the genes are on different chromosomes. What share of the offspring is tall and white?"
+    },
+    {
+     "kind": "cross.on-x",
+     "asks": "Red-green colour blindness is recessive and on the X chromosome. A woman whose father was colour-blind marries a man with normal sight. What is the chance that their first son is colour-blind?"
+    },
+    {
+     "kind": "linkage.distance",
+     "asks": "A fly AaBb is crossed with aabb. Of 1000 offspring 410 are AaBb, 420 aabb, 80 Aabb and 90 aaBb. How far apart are the two genes?"
+    },
+    {
+     "kind": "population.carriers",
+     "asks": "One newborn in 10,000 has a recessive disease. Assuming random mating, what fraction of the population carries one copy of the allele?"
+    },
+    {
+     "kind": "switches.lactose",
+     "asks": "In a strain of E. coli the lac repressor protein cannot bind the operator. Is the lac operon transcribed with and without lactose? Then the same question for a strain whose repressor cannot bind lactose."
+    },
+    {
+     "kind": "code.read",
+     "asks": "The template strand of a gene reads 3'-TAC GGA CTT ATT-5'. Write down the mRNA and the amino acids it codes for, using the table of codons."
+    },
+    {
+     "kind": "mutation.shift",
+     "asks": "One mutation takes a single base out of the middle of a gene and another takes out three neighbouring bases. Which is likely to do more harm to the protein, and why?"
+    },
+    {
+     "kind": "pedigree.which",
+     "asks": "In the family tree below, two healthy parents have a daughter with the condition, and it appears in both sexes. Is it dominant or recessive, and is it on the X or on an ordinary chromosome? Justify each answer from the tree."
+    }
+   ],
+   "2042 final": [
+    {
+     "kind": "cross.two-genes",
+     "asks": "In peas, round is dominant over wrinkled and yellow over green, and the two genes are not linked. Two plants that are heterozygous for both are crossed. What is the chance that a seed is wrinkled and yellow?"
+    },
+    {
+     "kind": "cross.masking",
+     "asks": "Crossing two black dogs gives 9 black to 3 brown to 4 yellow puppies in the long run. Explain with two genes, and say what the yellow ones have in common."
+    },
+    {
+     "kind": "linkage.order",
+     "asks": "A three-point testcross gives eight classes of offspring. The rarest two are A b C and a B c, and the most common are A B C and a b c. Which gene is in the middle? Explain."
+    },
+    {
+     "kind": "population.carriers",
+     "asks": "In an island population 1 in 400 people is an albino, a recessive trait. If the population is in Hardy-Weinberg equilibrium, how common are people who are not albino but can pass it on?"
+    },
+    {
+     "kind": "population.selection",
+     "asks": "An allele a has the frequency 0.4, and mating is random. Individuals aa all die before they breed, and the others do equally well. What is the frequency of a in the next generation?"
+    },
+    {
+     "kind": "switches.lactose",
+     "asks": "Predict whether beta-galactosidase is made, with and without lactose, in a bacterium whose operator is damaged so that the repressor does not recognise it, and in one that makes a repressor which never lets go of the operator."
+    },
+    {
+     "kind": "code.read",
+     "asks": "Part of the DNA strand that is copied into RNA is 3'-TAC AAA CGT ACT-5'. Give the sequence of the messenger RNA, and translate it with the genetic code."
+    },
+    {
+     "kind": "mutation.splicing",
+     "asks": "A mutation changes the first two bases of an intron. No base of any exon is changed, yet the protein is much too long. Explain how."
+    }
+   ],
+   "2043 final": [
+    {
+     "kind": "cross.on-x",
+     "asks": "Haemophilia is caused by a recessive allele on the X chromosome. A carrier and a healthy man expect a child. What is the probability that it is a boy with haemophilia, and what that a daughter is a carrier?"
+    },
+    {
+     "kind": "cross.masking",
+     "asks": "White and purple flowers appear among the grandchildren of two pure-bred white plants in the ratio 9 purple to 7 white. How many genes are at work, and how do they act together?"
+    },
+    {
+     "kind": "linkage.distance",
+     "asks": "In a testcross of a plant heterozygous for leaf shape and stem colour, 88 of 400 offspring show combinations that neither parent had. Give the map distance between the genes."
+    },
+    {
+     "kind": "linkage.order",
+     "asks": "In a cross with three linked genes, the two classes that come from a double crossover are d E f and D e F, and the parental classes are D E F and d e f. Work out the order of the genes on the chromosome."
+    },
+    {
+     "kind": "population.selection",
+     "asks": "In a moth population the dark allele D has the frequency 0.3. Birds eat all pale moths dd before they lay eggs, and no others. Find the frequency of d after one generation of this."
+    },
+    {
+     "kind": "mutation.shift",
+     "asks": "Compare what happens to a protein when two extra bases are inserted near the start of its gene and when three are. Explain the difference with the way the code is read."
+    },
+    {
+     "kind": "pedigree.which",
+     "asks": "Use the pedigree: an affected father has only healthy sons and only affected daughters, and every affected child has an affected parent. How is the trait inherited? Rule out the other patterns."
+    },
+    {
+     "kind": "switches.tryptophan",
+     "asks": "When there is plenty of tryptophan in the cell, transcription of the trp operon often begins but stops early. Explain what makes it stop."
+    }
+   ]
+  },
+  "mechanics": {
+   "exam I": [
+    {
+     "kind": "energy.spring",
+     "asks": "A spring with k = 400 N/m is pressed in by 0.10 m and then shoots a 0.50 kg block up a smooth ramp. How high does the block get?"
+    },
+    {
+     "kind": "energy.rubbing",
+     "asks": "A crate slides down a smooth 2.0 m high slope and then along a rough floor with a friction coefficient of 0.25. How far along the floor does it go before it stops?"
+    },
+    {
+     "kind": "impact.stick",
+     "asks": "A 1200 kg car at 15 m/s runs into a 1800 kg van that stands still, and the two lock together. How fast do they move just afterwards?"
+    },
+    {
+     "kind": "impact.force",
+     "asks": "A 0.15 kg ball hits a wall at 20 m/s and comes straight back at 16 m/s. It touches the wall for 5.0 ms. Find the average force on it."
+    },
+    {
+     "kind": "turning.rolls",
+     "asks": "A solid cylinder rolls without slipping down a slope from a height of 1.5 m. How fast does it move at the bottom?"
+    },
+    {
+     "kind": "turning.balance",
+     "asks": "A 4.0 m plank of 20 kg lies on supports at its two ends. A 60 kg painter stands 1.0 m from the left end. What force does each support bear?"
+    },
+    {
+     "kind": "forces.string",
+     "asks": "A 3.0 kg block on a smooth table is tied by a string over a light pulley to a 2.0 kg block that hangs freely. Find the acceleration and the tension in the string."
+    },
+    {
+     "kind": "circle.loop",
+     "asks": "A small cart runs round the inside of a vertical loop with a radius of 5.0 m. What is the least speed it needs at the top so that it does not fall off?"
+    }
+   ],
+   "exam II": [
+    {
+     "kind": "energy.spring",
+     "asks": "A toy gun has a spring of stiffness 250 N/m, pushed in by 8.0 cm. It fires a 20 g dart straight up. Leaving out the air, what height does the dart reach?"
+    },
+    {
+     "kind": "impact.stick",
+     "asks": "A 10 g bullet flying at 300 m/s bores into a 2.0 kg block of wood that lies on ice, and stays in it. What is the speed of the block with the bullet?"
+    },
+    {
+     "kind": "impact.bounce",
+     "asks": "A 2.0 kg glider at 3.0 m/s meets a 1.0 kg glider at rest on an air track. No kinetic energy is lost. What are their velocities afterwards?"
+    },
+    {
+     "kind": "turning.balance",
+     "asks": "A uniform beam of 30 kg and length 6.0 m rests on two trestles at its ends, with a 90 kg crate 2.0 m from the right end. Find the upward push of each trestle."
+    },
+    {
+     "kind": "turning.spin",
+     "asks": "A disc turns freely at 6.0 rad/s, with a moment of inertia of 0.30 kg m². A ring with a moment of inertia of 0.10 kg m², not turning, is dropped onto it and sticks. What is the new rate of turning?"
+    },
+    {
+     "kind": "circle.loop",
+     "asks": "A bucket of water is swung in a vertical circle with a radius of 0.90 m. How slowly may it go through the highest point before the water comes out?"
+    },
+    {
+     "kind": "circle.bank",
+     "asks": "A road bends with a radius of 80 m. At what angle should it slope so that cars at 20 m/s need no sideways friction at all?"
+    },
+    {
+     "kind": "forces.drag",
+     "asks": "The air holds back a falling skydiver of 80 kg with a force of 0.25v², in SI units. What is the greatest speed she reaches?"
+    }
+   ],
+   "exam III": [
+    {
+     "kind": "energy.rubbing",
+     "asks": "A sledge starts from rest at the top of an icy bank 3.0 m high, with no friction, and comes to a halt on level gravel with μ = 0.40. What length of gravel does it cross?"
+    },
+    {
+     "kind": "impact.force",
+     "asks": "A tennis ball of 58 g arrives at 30 m/s and leaves the racket in the opposite direction at 40 m/s after 4.0 ms of contact. How large is the average force of the racket?"
+    },
+    {
+     "kind": "impact.bounce",
+     "asks": "A neutron of mass m and speed v strikes a carbon nucleus of mass 12m at rest, head on and perfectly elastically. Find the speed of each of them after that."
+    },
+    {
+     "kind": "turning.rolls",
+     "asks": "A hollow ball, I = ⅔mR², starts from rest and rolls down a ramp 0.80 m high without slipping. Find its speed at the foot of the ramp."
+    },
+    {
+     "kind": "turning.spin",
+     "asks": "A skater spins at 2.0 turns a second with her arms out. She pulls them in, and her moment of inertia falls from 4.0 to 1.6 kg m². How fast does she spin now?"
+    },
+    {
+     "kind": "forces.string",
+     "asks": "Masses of 5.0 kg and 3.0 kg hang from the two ends of a light cord over a frictionless pulley. How fast do they speed up, and how hard is the cord pulled?"
+    },
+    {
+     "kind": "circle.bank",
+     "asks": "A cycle track is built for riders at 14 m/s on a curve with a radius of 25 m, so that they would keep to their line even on wet boards without grip. How steep is it?"
+    },
+    {
+     "kind": "swing.period",
+     "asks": "A pendulum clock with a period of 2.00 s is taken to a planet where g is 3.7 m/s². What is its period there?"
+    }
+   ]
+  }
+ }
 }

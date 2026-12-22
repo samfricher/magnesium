@@ -59,7 +59,11 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         one.low, one.high = one.low * share, 1 - (1 - one.high) * share
         return one
 
-    return model.ask_all(work, drawn), copies, shared
+    done = model.ask_all(work, drawn)
+    asked = [one for one in done if one.verdicts]
+    if asked and all(one.verdicts[0]["why"] == marker.SILENT for one in asked):
+        raise SystemExit("No marker answered. Check that Claude Code works on this computer, then give the same command again.")
+    return done, copies, shared
 
 
 def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, scope: Path | None = None) -> dict:
@@ -122,6 +126,9 @@ def claimed(drawn: list[lots.Drawn]) -> dict | None:
             rows.append({"said": one.lot["claimed"], "right": right, "running": (sum(seen) + 1) / (len(seen) + 2)})
             seen.append(right)
     return replay.reading(rows) if rows else None
+
+
+UNEXAMINED = "This version of the markers has not taken its exam on this computer. Run `python3 yardstick/run.py markers` before you trust the score."
 
 
 def shown(found: dict) -> str:
@@ -226,12 +233,15 @@ def options(words=None) -> argparse.Namespace:
 def main():
     args = options()
     if args.move == "score":
+        examined = gold.allowed()
+        if examined is False:
+            raise SystemExit("The markers of this version failed their exam on this computer, so there is no score. Fix them and run `markers` again.")
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
         found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
         path = save(args.out / f"{record.name}-{target}-{study_day(now_ms)}.json", found)
-        print(f"{shown(found)}\n\nKept in {path}")
+        print(f"{shown(found)}\n\n{'' if examined else UNEXAMINED + chr(10) * 2}Kept in {path}")
     elif args.move == "replay":
         rows = []
         for course in args.courses:
@@ -251,9 +261,10 @@ def main():
     elif args.move == "markers":
         import published
         import readers
-        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept"), gold.copies_exam(args.seed, args.out / "kept"), gold.reading_exam(args.out / "kept")), readers.exam(args.seed)
+        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept"), gold.copies_exam(args.seed, args.out / "kept"), gold.reading_exam(args.out / "kept"), gold.pairs_exam(args.seed, args.out / "kept")), readers.exam(args.seed)
         learner = published.exam()
         print(f"{gold.shown(result)}\n\n{readers.shown(read)}\n\n{published.shown(learner)}")
+        gold.note(result["passed"])
         sys.exit(0 if result["passed"] and read["passed"] and all(row["agrees"] for row in learner) else 1)
     else:
         import contest

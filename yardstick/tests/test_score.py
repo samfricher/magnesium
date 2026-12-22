@@ -179,9 +179,9 @@ class TheScore(unittest.TestCase):
             leaves = [leaf(one, 1 / len(taught), questions=[f"q{one}"]) for one in taught]
             on = replace(paper(**{one: 0.05 for one in letters}), pairs=tuple(frozenset({one}) for one in letters))
             return scored(1.0, on=on, leaves=leaves)
-        few, many = held(letters[:4]), held(letters)
+        few, many = held(letters[:2]), held(letters)
         self.assertEqual((sum(few.gained), few.asked[0]), (0.0, 0.0))
-        self.assertAlmostEqual(few.once_linked, 0.2)
+        self.assertAlmostEqual(few.once_linked, 0.1)
         self.assertGreater(many.asked[0], 0.3)
         self.assertAlmostEqual(many.allowed[0], score.estimate.FALSE_PASS + score.estimate.FALSE_PAIRS)
 

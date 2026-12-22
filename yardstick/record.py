@@ -197,6 +197,15 @@ class Record:
         rest = [m for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"] and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != own]
         return rest + [self.messages[own]] if own in self.messages else rest
 
+    def sent_in(self, answer: dict) -> list[str]:
+        found, spoke, thread = [], [m["at_ms"] for m in self.messages.values() if m["speaker"] == "tutor"], self.their_messages(answer)
+        for before, message in zip([None, *thread], thread):
+            if before and not any(before["at_ms"] <= at <= message["at_ms"] for at in spoke):
+                found[-1] += f"\n\n{message['text']}"
+            else:
+                found.append(message["text"])
+        return found
+
     def said(self, answer: dict) -> str:
         return "\n\n".join(m["text"] for m in self.their_messages(answer))
 
