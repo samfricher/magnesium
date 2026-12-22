@@ -43,7 +43,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             self.assertGreater(row["clean"], 0.5, row)
 
     def broken(self, name, where, put, seeds=3, days=arena.DAYS, kind=arena.EVEN, beside="Good"):
-        with where(put):
+        with where(put), mock.patch.object(contest, "AGAIN", 1):
             result = ran([name, beside], seeds, days, kind)
         self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
