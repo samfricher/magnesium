@@ -40,7 +40,9 @@ class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
         found = scored(1.0)
         self.assertTrue(0.15 < least(found) < 0.5)
-        likely = scored(1.0, on=paper(**{one["item"]: 1 / 40 for one in MANY}), leaves=MANY).likely
+        many = scored(1.0, on=paper(**{one["item"]: 1 / 40 for one in MANY}), leaves=MANY)
+        likely = many.likely
+        self.assertTrue(many.mark[0] < likely[0] and many.mark[1] >= likely[1], (many.mark, likely))
         self.assertTrue(0.25 < likely[0] < 0.5 < likely[1] < 0.9, likely)
         self.assertAlmostEqual(found.met, 0.5)
         self.assertAlmostEqual(found.never + found.cut, 0.5)

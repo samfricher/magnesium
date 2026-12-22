@@ -165,10 +165,8 @@ class AVerdict(unittest.TestCase):
             self.assertIsNone(found["real_mark"])
             self.assertIn(why, run.shown(found))
 
-    def test_the_range_for_a_mark_is_wider_than_what_they_could_do_and_needs_a_fresh_draw(self):
+    def test_the_range_for_a_mark_needs_a_fresh_draw_and_is_left_out_when_any_mark_would_fit(self):
         found = measured(studied(27))
-        low, high = found["mark_range"]
-        self.assertTrue(low < found["likely"][0] and high >= found["likely"][1], (found["mark_range"], found["likely"]))
         self.assertNotIn("On the test itself", run.shown({**found, "mark_range": (0.02, 0.98)}))
         self.assertIn("On the test itself, a mark from 31% to 90%", run.shown({**found, "mark_range": (0.31, 0.9)}))
         old = studied(27)
