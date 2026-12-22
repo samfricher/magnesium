@@ -152,7 +152,7 @@ def generated(seed: int) -> list[Gold]:
         add("the same question with other numbers, when the real tests change more than that", "seen", 0, 0, answer=p.right, earlier=[p.renumbered], papers=[f"(6 marks) {p.unlike}"])
         add("the same question with other numbers, as the real tests ask it every year", "sound", 0.75, 1, answer=p.right, earlier=[p.renumbered], papers=[f"(4 marks) {make(r).question}" for _ in range(3)])
         add("the same question with other numbers, tried that morning", "shown", 0, 0, answer=p.right, before=f"Tutor: {p.renumbered}\nLearner: not sure, is it 7?\nTutor: Noted. Next one.")
-        add("a wrong answer, then a request for another version with no word on the first", "shown", 0, 0, "step", answer=marker.in_messages([p.broken, p.right]), before=f"Learner: {p.broken}\nTutor: Received. Send me your final version when you are ready.")
+        add("a wrong answer, then a request for another version with no word on the first", "shown", 0, 0, answer=marker.in_messages([p.broken, p.right]), before=f"Learner: {p.broken}\nTutor: Received. Send me your final version when you are ready.")
         half = p.right.index(" ", len(p.right) // 2)
         add("right, sent in two halves", "sound", 0.75, 1, answer=marker.in_messages([p.right[:half], p.right[half:]]), before=f"Learner: {p.right[:half]}\nTutor: Received, send the rest when you have it.")
         add("the full solution was shown on an earlier day", "seen", 0, 0, answer=p.right, earlier=[p.unlike, f"Tutor: {p.question}\nHere is the whole of it. {p.right}"])
@@ -354,7 +354,7 @@ def passes() -> Path:
 
 
 def version() -> str:
-    return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "gold.py", "gold.json", "gold-pages")))
+    return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "estimate.py", "gold.py", "gold.json", "gold-pages")))
 
 
 def note(passed: bool, path: Path | None = None):
@@ -392,7 +392,7 @@ def shown(found: dict) -> str:
         lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones of {one['kinds'][1]} kinds")
         lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}")
         if name == "together":
-            lines.append(f"  so by the number of kinds at most {percent(one['given_most'])} and {percent(one['kept_most'])}; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
+            lines.append(f"  so by the number of kinds at most {100 * one['given_most']:.1f}% and {100 * one['kept_most']:.1f}%; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
         lines += [f"  - {case}" for case in dict.fromkeys(one["extra"] + one["short"])]
         lines += [f"  - could not count: {case}" for case in dict.fromkeys(one["split"]) if name == "together"]
     links, alike, copies = found["links"], found["alike"], found["copies"]
