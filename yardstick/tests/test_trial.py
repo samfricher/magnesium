@@ -635,7 +635,7 @@ class TheVerdict(unittest.TestCase):
             return [{**one_lesson(cell, level + 0.04 * (-1) ** n * (given > 0.5)), "teaching": {**one_lesson(cell)["teaching"], "questions that gave the step away": given}} for n, cell in enumerate(trial.cells(1))]
         found = {level: trial.judged(list(zip(side(0.5, 0.2), side(level, 0.6))))["says"] for level in (0.49, 0.51)}
         self.assertTrue(found[0.49].startswith("No verdict: what the learner could do went down"), found)
-        self.assertIn("a way that experiments call worse: questions that gave the step away: 20% → 60%", found[0.49])
+        self.assertIn("a way that experiments mostly find leaves less: questions that gave the step away: 20% → 60%", found[0.49])
         self.assertTrue(found[0.51].startswith("No loss found"), found)
 
     def test_a_measure_that_may_have_fallen_far_is_named_in_the_first_words(self):

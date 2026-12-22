@@ -341,7 +341,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
                     + "Look at what the lessons did differently, or ask a real learner.")
     down = [row for row in rows if row["measure"] in LEARNED and row["leans"]]
     worse, lower = [one for one in found["teaching"] if one["more"]], [row for row in rows if row["measure"] in LEARNED and row["n"] and row["after"] < row["before"]]
-    changed = f"Its teaching clearly changed in a way that experiments call worse: {'; '.join(told(one) for one in worse)}. " if worse else ""
+    changed = f"Its teaching clearly changed in a way that experiments mostly find leaves less: {'; '.join(told(one) for one in worse)}. " if worse else ""
     if down:
         return f"No verdict: it leans to a loss. {' '.join(moved(row) for row in down)} That can still be chance. {changed}{more}"
     if worse and lower and any(row["unseen"] is None or row["unseen"] > CLOSE for row in lower):
