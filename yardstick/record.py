@@ -10,6 +10,7 @@ from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 
 from common import BEGINS, day_begins, study_day
 
@@ -55,6 +56,7 @@ class Record:
                 raise SystemExit(f"{self.folder} holds no Magnesium record")
             self.read(made)
             self.read_map(copied(store / "map.sqlite", scratch))
+            self.read_sittings(copied(store / "sittings.sqlite", scratch))
             if until_ms is not None:
                 self.until(until_ms)
         finally:
@@ -79,6 +81,7 @@ class Record:
             self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, origin, text, metadata, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
             self.turns = {r["turn_no"]: r for r in rows("SELECT turn_no, thread, target, at_ms, message, learner_event, learner_reported, reply_event FROM turns ORDER BY turn_no", "turns")}
             self.touches = rows("SELECT x.turn_no, x.item, x.how, t.at_ms FROM touches x JOIN turns t USING(turn_no) ORDER BY t.at_ms", "touches")
+            self.amended = [r["at_ms"] for r in rows("SELECT at_ms FROM amendments", "amendments")]
             self.choices = rows("SELECT item, target, choice, at_ms FROM choices ORDER BY choice_no", "choices")
             self.notes = {(r["answer_no"], r["item"]): r["text"] for r in rows("SELECT answer_no, item, text FROM notes", "notes")}
             self.earlier = rows("SELECT * FROM earlier_answers", "earlier_answers")
@@ -105,12 +108,20 @@ class Record:
     def until(self, ms: int):
         for name, when in (("lots", "drawn_ms"), ("test_marks", "at_ms"), ("touches", "at_ms"), ("choices", "at_ms"), ("earlier", "answered_ms"), ("answers", "at_ms")):
             setattr(self, name, [row for row in getattr(self, name) if row[when] < ms])
+        self.amended, self.sittings = ([at for at in some if at < ms] for some in (self.amended, self.sittings))
         for name in ("messages", "turns", "tasks"):
             setattr(self, name, {key: row for key, row in getattr(self, name).items() if row["at_ms"] < ms})
         for name in ("touches", "answers", "test_marks"):
             setattr(self, name, [row for row in getattr(self, name) if row["turn_no"] in self.turns])
         self.tasks = {key: row for key, row in self.tasks.items() if row["turn_no"] in self.turns}
         self.items = {key: row for key, row in self.items.items() if row["added_ms"] is None or row["added_ms"] < ms}
+
+    def read_sittings(self, path: Path | None):
+        self.sittings = []
+        if path is not None:
+            with closing(sqlite3.connect(path)) as db:
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'sittings'").fetchone():
+                    self.sittings = [at for at, in db.execute("SELECT started_ms FROM sittings")]
 
     def next_target(self, today: date) -> str:
         days = {slug: self.test_day(slug) or date.max for slug in self.targets}
@@ -167,8 +178,15 @@ class Record:
     def text(self, event: str | None) -> str:
         return self.messages[event]["text"] if event in self.messages else ""
 
+    def spoken(self, turn: dict) -> list[str]:
+        thread = [m for m in self.messages.values() if m["thread"] == turn["thread"]]
+        ends = min((m["at_ms"] for m in thread if m["speaker"] == "learner" and m["at_ms"] > turn["at_ms"]), default=None)
+        heard = self.messages.get(turn["learner_event"]) or turn
+        asides = [m["event_id"] for m in thread if m["speaker"] == "tutor" and m.get("kind") == "aside" and heard["at_ms"] <= m["at_ms"] and (ends is None or m["at_ms"] < ends)]
+        return [*asides, *([turn["reply_event"]] if turn["reply_event"] in self.messages and turn["reply_event"] not in asides else [])]
+
     def question(self, task: dict) -> str:
-        reply, words = self.text(self.turns[task["turn_no"]]["reply_event"]), task["words"] or ""
+        reply, words = "\n\n".join(self.text(event) for event in self.spoken(self.turns[task["turn_no"]])), task["words"] or ""
         return f"{reply}\n\nThe task as it was recorded: {words}" if reply and words and words not in reply else reply or words
 
     def their_messages(self, answer: dict) -> list[dict]:
@@ -199,8 +217,10 @@ class Record:
         picture = any(path.suffix.lower() in PICTURES for path in sent)
         return bool(HANDED_IN.search(words) or sent and OWN_WORK.search(SENT.sub("", words)) or working and picture and "?" not in words)
 
-    def pictures_in(self, words: str) -> list[Path]:
-        return [path for name in SHOWN.findall(words) if "://" not in name and (path := self.folder / name.strip("<>")).is_file()]
+    def pictures(self, words: str) -> tuple[list[Path], int]:
+        named = list(dict.fromkeys(name.strip("<>") for name in SHOWN.findall(words)))
+        found = [path for name in named if "://" not in name and (path := self.folder / unquote(name)).is_file()]
+        return found, len(named) - len(found)
 
     def test_at(self, target: str | None) -> datetime | None:
         try:

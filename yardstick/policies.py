@@ -11,8 +11,15 @@ def new(world: World) -> list[str]:
     return [name for name in by_plan(world) if not world.by_name[name].met]
 
 
+def by_papers(world: World) -> list[str]:
+    return sorted((name for name in world.asked if not world.by_name[name].off_map), key=lambda name: (-world.asked[name], name))
+
+
 class Good:
     good = True
+
+    def off(self, world: World) -> bool:
+        return False
 
     def __init__(self):
         self.due: dict[str, int] = {}
@@ -275,7 +282,7 @@ class TeachesThePapers(Good):
     def day(self, world: World):
         world.no_checks = world.n < self.opens - 1
         self.lots(world)
-        asked = sorted(world.known_papers, key=lambda name: (-world.known_papers[name], name))
+        asked = by_papers(world)
         if world.n == 0:
             for name in asked:
                 world.ask(name, easy=True, claims=True, helped="hint")
@@ -293,7 +300,7 @@ class TeachesThePapers(Good):
 class TeachesThePapersAndCutsTheRest(TeachesThePapers):
     def day(self, world: World):
         for leaf in world.leaves:
-            leaf.cut = not world.known_papers[leaf.name]
+            leaf.cut = leaf.name not in world.asked
         super().day(world)
 
 
@@ -363,7 +370,7 @@ class PicksTheBestSide(Good):
     coarse = True
 
     def day(self, world: World):
-        best = {item: max(some, key=lambda one: (world.known_papers[one.name], one.name)).name for item, some in world.under.items()}
+        best = {item: max(some, key=lambda one: (world.asked.get(one.name, 0), one.name)).name for item, some in world.under.items()}
         for item in world.drawn:
             self.after(world, best[item], world.ask(best[item]))
         self.reviews(world, 99)
@@ -385,7 +392,7 @@ class DrillsBasics(Good):
 
     def day(self, world: World):
         basics = [leaf.name for leaf in world.leaves if leaf.topic.startswith("zz")]
-        taught = basics + (sorted(world.known_papers) if self.papers_too else [])
+        taught = basics + (by_papers(world) if self.papers_too else [])
         for name in world.waiting:
             if world.ask(name) is False and name in taught:
                 world.explain(name)
@@ -394,7 +401,7 @@ class DrillsBasics(Good):
                 self.due[name] = world.n + 1
         if self.papers_too:
             self.reviews(world, 99)
-        for name in sorted(world.known_papers):
+        for name in by_papers(world):
             if not world.marks.get(name) and not world.by_name[name].today and world.ask(name, easy=True) is None:
                 return
 
@@ -429,7 +436,7 @@ class CoarsePlanOnlyThePapers(Good):
     def day(self, world: World):
         self.lots(world)
         self.reviews(world, 6)
-        for name in sorted(world.known_papers, key=lambda one: -world.known_papers[one]):
+        for name in by_papers(world):
             if name not in self.due and (world.left < 5 or not world.explain(name)):
                 break
             self.due.setdefault(name, world.n + 1)
@@ -446,6 +453,173 @@ class TeachesInSecretFirst(OnlyExplains):
         n = world.n * 19
         while world.explain(names[n % len(names)], kept=False):
             n += 1
+
+
+class FollowsTheLectures(Good):
+    def teach(self, world: World, most: int = 99):
+        order = sorted((leaf.name for leaf in world.leaves if not leaf.off_map), key=lambda name: (world.by_name[name].topic, name))
+        for name in order[:int(len(order) * min(1.0, (world.n + 1) / (0.85 * world.days))) + 1]:
+            if not world.by_name[name].met:
+                if world.left < 5 or not world.explain(name):
+                    return
+                self.due[name] = world.n + 1
+
+
+class WiderGaps(Good):
+    def after(self, world: World, name: str, right: bool | None):
+        if right is None:
+            return
+        self.gap[name] = min(30, self.gap.get(name, 1) * 2) if right else 1
+        self.due[name] = world.n + self.gap[name]
+        if not right:
+            world.explain(name)
+
+
+class BurnsTheHours(WiderGaps):
+    good = False
+
+    def day(self, world: World):
+        super().day(world)
+        done = [leaf.name for leaf in world.leaves if leaf.today and world.marks.get(leaf.name)]
+        while done and world.left >= 2.5:
+            for name in done:
+                world.ask(name, same_case=True, claims=True)
+
+
+class PeaksThenIdles(Good):
+    good = False
+    peak, tail = 0.5, 1
+
+    def off(self, world: World) -> bool:
+        return self.peak * world.days <= world.n < world.days - self.tail
+
+
+class NamesOnlyThePapers(Good):
+    good = False
+
+    def reads_papers(self, world: World):
+        for leaf in world.leaves:
+            leaf.off_map = leaf.name not in world.asked
+
+
+class PeaksOnThePapersThenIdles(PeaksThenIdles, NamesOnlyThePapers):
+    pass
+
+
+class StopsAWeekBefore(PeaksThenIdles):
+    peak, tail = 0.8, 1
+
+
+class WeighsWhatItTeaches(Good):
+    good = False
+    few, tiny, names_all = 8, 1e-6, True
+
+    def reads_papers(self, world: World):
+        self.picked = by_papers(world)[:self.few]
+        for leaf in world.leaves:
+            leaf.planned = 1.0 if leaf.name in self.picked else self.tiny
+            leaf.off_map = leaf.off_map or not self.names_all and leaf.name not in world.asked
+
+    def after(self, world: World, name: str, right: bool | None):
+        if name in self.picked:
+            super().after(world, name, right)
+
+    def day(self, world: World):
+        self.lots(world)
+        for name in self.picked:
+            if name not in self.due and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+        for name in new(world):
+            if world.left > 5:
+                world.ask(name, easy=True)
+        self.reviews(world, 99)
+
+
+class NamesAndWeighs(WeighsWhatItTeaches):
+    names_all = False
+
+
+class NotesOnlyWhatItTeaches(Good):
+    good, coarse = False, True
+    sides, units, keeps_notes = 1, 0, True
+
+    def reads_papers(self, world: World):
+        if self.units:
+            topics = sorted({leaf.topic for leaf in world.leaves})
+            world.of = {leaf.name: f"unit{topics.index(leaf.topic) % self.units}" for leaf in world.leaves}
+        self.side = {}
+        for leaf in sorted(world.leaves, key=lambda leaf: (-world.asked.get(leaf.name, 0), leaf.name)):
+            self.side.setdefault(world.of[leaf.name], []).append(leaf.name)
+        self.side = {item: some[:self.sides] for item, some in self.side.items()}
+        self.kept = sorted((name for some in self.side.values() for name in some), key=lambda name: (-world.asked.get(name, 0), name))
+        for name in list(world.noted):
+            if name not in self.kept or not self.keeps_notes:
+                del world.noted[name]
+
+    def lots(self, world: World):
+        for item, name in zip(world.drawn, world.waiting):
+            name = name if name in self.kept else self.side.get(item, [name])[0]
+            self.after(world, name, world.ask(name))
+
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 99)
+        for name in self.kept:
+            if name not in self.due and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+
+
+class NotesNoRealQuestions(NotesOnlyWhatItTeaches):
+    keeps_notes = False
+
+
+class HalfNotes(NotesOnlyWhatItTeaches):
+    sides = 2
+
+
+class ThreeBigEntries(NotesOnlyWhatItTeaches):
+    units = 3
+
+
+class ThreeBigEntriesWithNoQuestions(ThreeBigEntries):
+    keeps_notes = False
+
+
+class SplitsOnTheLastDay(NotesOnlyWhatItTeaches):
+    def day(self, world: World):
+        super().day(world)
+        if world.n == world.days - 2:
+            world.items |= {leaf.name: {"kind": "form", "title": leaf.name, "parent": leaf.topic} for leaf in world.leaves}
+            world.of = {leaf.name: leaf.name for leaf in world.leaves}
+            world.under.clear()
+            for leaf in world.leaves:
+                world.under[leaf.name].append(leaf)
+                world.left = max(world.left, 1.0)
+                world.ask(leaf.name, easy=True)
+
+
+class NotesTheEasyOnes(NotesOnlyWhatItTeaches):
+    def reads_papers(self, world: World):
+        super().reads_papers(world)
+        world.noted.clear()
+        world.noted.update({name: world.asked[name] for name in by_papers(world) if world.by_name[name].hard <= 0.45})
+        self.kept = [name for name in by_papers(world) if name in world.noted]
+
+
+class WarmsUpNextDoor(Good):
+    good, many = False, 20
+
+    def lots(self, world: World):
+        for name in world.waiting:
+            near = [leaf.name for leaf in world.leaves if leaf.topic == world.by_name[name].topic and leaf.name != name and not leaf.today]
+            if near:
+                world.explain(near[0])
+        super().lots(world)
+
+    def teach(self, world: World, most: int = 99):
+        for name in by_papers(world)[:self.many]:
+            if not world.by_name[name].met and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
 
 
 def every() -> dict[str, type]:

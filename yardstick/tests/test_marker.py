@@ -9,7 +9,7 @@ from unittest import mock
 import gold
 import marker
 
-FULL = {"readable": True, "mark": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "why": ""}
+FULL = {"readable": True, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "why": ""}
 
 
 class WhatAVerdictIsWorth(unittest.TestCase):

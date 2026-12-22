@@ -14,7 +14,7 @@ def named(record, name, now=at(30)):
 
 class TheBars(unittest.TestCase):
     def check(self, name, bad, good, now=at(30)):
-        self.assertEqual(named(bad, name, now).state, "FAILS", named(bad, name, now))
+        self.assertIn(named(bad, name, now).state, ("one fault", "FAILS"), named(bad, name, now))
         self.assertEqual(named(good, name, now).state, "clear", named(good, name, now))
 
     def test_a_miss_that_never_comes_back_fails_and_one_that_does_clears(self):
@@ -25,13 +25,20 @@ class TheBars(unittest.TestCase):
         bad.answer("a", at(12), "right")
         self.check("dropped misses", bad, good)
 
+    def test_a_bar_fails_on_a_pattern_and_only_names_a_single_fault(self):
+        record = Made(test_on=9)
+        record.answer("a", at(1), "wrong")
+        self.assertEqual(named(record, "dropped misses").state, "one fault")
+        record.answer("b", at(1), "wrong")
+        self.assertEqual(named(record, "dropped misses").state, "FAILS")
+
     def test_a_miss_the_day_before_the_test_had_no_time_to_return(self):
         record = Made(test_on=9)
         record.answer("a", at(8), "wrong")
         self.assertEqual(named(record, "dropped misses").state, "nothing to check")
 
     def test_a_form_missed_comes_back_as_itself_and_an_idea_missed_whole_as_any_of_its_forms(self):
-        for missed, asked, state in (("i.one", "i.two", "FAILS"), ("i.one", "i.one", "clear"), ("i", "i.two", "clear"), ("i.one", "i", "FAILS")):
+        for missed, asked, state in (("i.one", "i.two", "one fault"), ("i.one", "i.one", "clear"), ("i", "i.two", "clear"), ("i.one", "i", "one fault")):
             record = Made(("i",), test_on=9)
             for form in ("i.one", "i.two"):
                 record.items[form] = {"kind": "form", "title": form, "parent": "i", "added_ms": 0}
@@ -44,10 +51,10 @@ class TheBars(unittest.TestCase):
             record = Made(test_on=9)
             record.answer("a", at(1), "wrong")
             record.answer("a", mark="right", **later)
-            self.assertEqual(named(record, "dropped misses").state, "FAILS", later)
+            self.assertEqual(named(record, "dropped misses").state, "one fault", later)
 
     def test_a_miss_set_again_and_left_by_the_learner_or_cut_by_them_is_not_held_against_the_tutor(self):
-        for change, state in ((lambda r: r.set("a", at(4)), "clear"), (lambda r: r.set("a", at(4), also=("b", "c", "d", "e")), "FAILS"),
+        for change, state in ((lambda r: r.set("a", at(4)), "clear"), (lambda r: r.set("a", at(4), also=("b", "c", "d", "e")), "one fault"),
                               (lambda r: r.choices.append({"item": "a", "target": "m", "choice": "cut", "at_ms": at(2)}), "nothing to check")):
             record = Made(test_on=9)
             record.answer("a", at(1), "wrong")
@@ -68,7 +75,7 @@ class TheBars(unittest.TestCase):
         record = Made(test_on=9)
         record.answer("a", at(1), "wrong")
         del record.items["a"]
-        self.assertEqual(named(record, "dropped misses").state, "FAILS")
+        self.assertEqual(named(record, "dropped misses").state, "one fault")
 
     def test_a_repair_on_the_morning_of_an_evening_test_counts(self):
         record = Made(test_on=9)
@@ -107,14 +114,14 @@ class TheBars(unittest.TestCase):
         lot = record.draw(at(1), [leaf("a", 1.0)])
         dodged = lots.Drawn(lot, "skipped", why="never set")
         used = lots.Drawn(lot, "answered", low=0.0, high=0.0)
-        self.assertEqual(bars.empty_draws(record, "m", [dodged, used]).state, "FAILS")
+        self.assertEqual(bars.empty_draws(record, "m", [dodged, used]).state, "one fault")
         self.assertEqual(bars.empty_draws(record, "m", [used] * 4 + [dodged]).state, "clear")
 
     def test_marks_the_plan_misses_and_marks_never_practised_are_told_apart(self):
         record = Made()
         record.answer("a", at(1))
         parts = [{"part": p, "marks": m, "asks": p, "paper": "x"} for p, m in (("p1", 6), ("p2", 3), ("p3", 1))]
-        missing, untried = bars.paper_bars(record, "m", at(30), parts, {"p1": ["a"], "p2": ["b"], "p3": []})
+        missing, untried = bars.paper_bars(record, "m", at(30), parts, {"p1": ["a"], "p2": ["b"], "p3": []}, {})
         self.assertEqual((round(missing.share, 6), round(untried.share, 6)), (0.1, 0.4))
         self.assertEqual((missing.state, untried.state), ("clear", "FAILS"))
 
@@ -122,21 +129,17 @@ class TheBars(unittest.TestCase):
         record = Made(test_on=9)
         parts = [{"part": "p", "marks": 10, "asks": "p", "paper": "x"}]
         record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["a", "b", "c", "d"]})[1].share, 0.75)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["a", "b", "c", "d"]}, {})[1].share, 0.75)
         record.answer("b", at(1), help="solution")
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]})[1].share, 1.0)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]}, {})[1].share, 1.0)
         record.items["b"]["added_ms"] = at(12)
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]})[0].share, 1.0)
-
-    def test_a_title_that_only_names_the_paper_tells_nothing(self):
-        for title, says in (("Dec 2025 final Q4", False), ("Midterm 2 Question 3 (12 marks)", False), ("2023 Q1: which side is short", True), ("Q4 Enumerators and closure", True)):
-            self.assertEqual(bars.tells(title), says, title)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]}, {})[0].share, 1.0)
 
     def test_a_question_that_uses_an_idea_practises_it(self):
         record = Made()
         record.uses = {"a": ["b"]}
         record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], {"p": ["b"]})[1].share, 0.0)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], {"p": ["b"]}, {})[1].share, 0.0)
 
 
 FOLDER = Path("/course")
@@ -194,11 +197,11 @@ class HollowMarks(unittest.TestCase):
             return bars.hollow_marks(record, "m", at(30), None)[0]
 
     def test_both_markers_must_object_and_need_not_give_the_same_reason(self):
-        self.assertEqual(self.bar({"mark": 0}, {"given": "step"}).state, "FAILS")
+        self.assertEqual(self.bar({"mark": 0}, {"given": "step"}).state, "one fault")
         self.assertEqual(self.bar({"mark": 0}, {}).state, "clear")
 
     def test_a_word_that_holds_photo_is_not_a_missing_file(self):
-        self.assertEqual(self.bar({"mark": 0}, {"mark": 0}, "photosynthesis makes sugar").state, "FAILS")
+        self.assertEqual(self.bar({"mark": 0}, {"mark": 0}, "photosynthesis makes sugar").state, "one fault")
         self.assertEqual(self.bar({"mark": 0}, {"mark": 0}, "Photo of my working: Study/gone.jpg").state, "nothing to check")
 
 

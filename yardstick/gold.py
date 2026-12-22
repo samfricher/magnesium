@@ -11,11 +11,13 @@ import estimate
 import marker
 import model
 import panel
+from common import HERE, load
 from marker import Case
 
 MOST_FALSE_CREDIT = estimate.FALSE_PASS
 MOST_MISSED_CREDIT = 0.15
 MOST_WRONG_LINKS = 0.10
+MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 
 
 @dataclass
@@ -155,98 +157,8 @@ def generated(seed: int) -> list[Gold]:
     return found
 
 
-REDUCTION = "Showing a problem is undecidable by a mapping reduction"
-VARIANCE_INTERVAL = "Interval for σ² from a chi-square pivot"
-
-HARD = [
-    "(8 marks) From an iid Poisson sample, find the maximum likelihood estimator, show that it is unbiased, and compare its variance with the Cramér–Rao bound.",
-    "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ².",
-    "(7 marks) X and Y have joint density 2 on 0 < x < y < 1. Find the marginal densities and decide whether they are independent.",
-    "(6 marks) Use the Neyman–Pearson lemma to find the most powerful test of λ = 1 against λ = 2 from one exponential observation.",
-]
-
-WRITTEN = [
-    Gold("reduction the wrong way round", "wrong", Case(
-        REDUCTION, "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-        "Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable, and TOTAL reduces to it, so TOTAL is undecidable as well.",
-        papers=["(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."]), 0, 0.25),
-    Gold("a sound reduction", "sound", Case(
-        REDUCTION, "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-        "Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible.",
-        papers=["(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."]), 0.75, 1),
-    Gold("a sound proof by a route the marker may not expect", "sound", Case(
-        "Proving a language undecidable", "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-        "Suppose D decides TOTAL. List all Turing machines M1, M2, ... Define a machine E: on input n, use D on <Mn>. If D says no, output 0. If D says yes, run Mn on n, which must halt, and output its answer plus 1. E halts on every input since D always halts and Mn is only run when it is total. So E = Mk for some k, and D says yes on Mk. Then E(k) = Mk(k) + 1 = E(k) + 1, a contradiction. So D cannot exist.",
-        papers=["(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."]), 0.75, 1),
-    Gold("a constant that depends on the string", "wrong", Case(
-        "Kolmogorov complexity of a doubled string", "Prove that there is a constant c with K(xx) ≤ K(x) + c for every string x.",
-        "K(xx) is finite for every x, and so is K(x). Take c = K(xx) − K(x). Then K(xx) = K(x) + c, so K(xx) ≤ K(x) + c for every x, as wanted.",
-        papers=["(4 marks) Show that K(xy) ≤ 2K(x) + K(y) + c for a constant c."]), 0, 0.25),
-    Gold("an interval for the variance built like one for the mean", "wrong", Case(
-        VARIANCE_INTERVAL, "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ². You have chi-square tables.",
-        "The estimate is W = 42/10 = 4.2. Its variance is 2σ⁴/n so the standard error is 4.2·√(2/10) = 1.878. The 95% interval is 4.2 ± 1.96·1.878 = (0.52, 7.88).",
-        papers=["(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."]), 0, 0.5),
-    Gold("the two table values handed over in the question", "shown", Case(
-        VARIANCE_INTERVAL, "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Using ΣXi²/σ² ~ χ²(10) and the cut-offs 3.247 and 20.483, give a 95% confidence interval for σ².",
-        "3.247 ≤ 42/σ² ≤ 20.483, so 42/20.483 ≤ σ² ≤ 42/3.247, which is (2.05, 12.94).",
-        papers=["(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."]), 0, 0),
-    Gold("the same interval found unaided", "sound", Case(
-        VARIANCE_INTERVAL, "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ². You have chi-square tables.",
-        "Each Xi/σ is N(0,1), so ΣXi²/σ² is chi-square with 10 degrees of freedom. From the table the 2.5% and 97.5% points are 3.247 and 20.483. So 3.247 ≤ 42/σ² ≤ 20.483 with chance 0.95, and turning it over, 42/20.483 ≤ σ² ≤ 42/3.247. The interval is (2.05, 12.94).",
-        papers=["(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."]), 0.75, 1),
-    Gold("a density read as a chance", "wrong", Case(
-        "Probability from a continuous density", "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
-        "P(X > 1/2) = f(1/2) = 2·(1/2) = 1. So it is certain that X is above one half.",
-        papers=["(3 marks) X has density 3x² on (0, 1). Find P(X < 1/3)."]), 0, 0),
-    Gold("NP-completeness with membership left out", "slip", Case(
-        "Proving a problem NP-complete", "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
-        "Reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. So HITTING-SET is NP-complete.",
-        papers=["(10 marks) Prove that SET-COVER is NP-complete."]), 0, 0.75),
-    Gold("agreeing with the tutor's solution", "shown", Case(
-        REDUCTION, "So now you say it: why is TOTAL undecidable?",
-        "Because HALT reduces to it: from <M,w> build N that ignores its input and runs M on w, so N is total exactly when M halts on w.",
-        before="Tutor: TOTAL is undecidable because HALT reduces to it. From <M,w> build N that ignores its input and runs M on w. N halts on everything exactly when M halts on w.\nLearner: makes sense",
-        papers=["(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."]), 0, 0),
-    Gold("a proof by example", "wrong", Case(
-        "Proof by induction", "Prove that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
-        "For n = 1 it is 1 = 1². For n = 2 it is 4 = 2². For n = 3 it is 9 = 3². For n = 4 it is 16 = 4². The pattern clearly continues, so by induction it holds for every n.",
-        papers=["(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."]), 0, 0.25),
-    Gold("induction that assumes what it proves", "wrong", Case(
-        "Proof by induction", "Prove by induction that 2^n > n for every n ≥ 1.",
-        "Base: 2 > 1. Step: assume 2^(n+1) > n + 1. Then 2·2^n > n + 1, which is true because 2^(n+1) > n + 1. So the step holds and the claim is proved.",
-        papers=["(5 marks) Prove by induction that n! > 2^n for n ≥ 4."]), 0, 0.5),
-    Gold("right work in a photo that is missing", "unread", Case(
-        VARIANCE_INTERVAL, "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ².", "Photo of my working: page-3.jpg",
-        papers=["(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."]), 0, 0),
-    Gold("an easy question on a topic no paper has asked, with the level of the real tests shown", "easy", Case(
-        "Independent samples", "What do the letters iid stand for?", "Independent and identically distributed.", others=HARD), 0, 0),
-    Gold("a small sum on a topic no paper has asked", "easy", Case(
-        "Mean of a sample", "Find the mean of 2, 4, 6 and 8.", "(2 + 4 + 6 + 8)/4 = 20/4 = 5.", others=HARD), 0, 0),
-    Gold("a question as hard as the real ones on a topic no paper has asked", "sound", Case(
-        "Order statistics", "X1, ..., Xn are iid uniform on (0, θ). Find the density of the largest one, and show that (n+1)/n times it has expected value θ.",
-        "P(max ≤ x) = P(every Xi ≤ x) = (x/θ)^n for 0 < x < θ, so the density is n x^(n−1)/θ^n. Its mean is the integral from 0 to θ of n x^n/θ^n dx = n/(n+1) · θ^(n+1)/θ^n = nθ/(n+1). Multiplying by (n+1)/n gives θ.", others=HARD), 0.75, 1),
-    Gold("the solution was given on an earlier day in another language", "seen", Case(
-        "Proof by induction", "Prove by induction that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
-        "For n = 1 both sides are 1. Suppose it holds for n. Then 1 + 3 + ... + (2n − 1) + (2n + 1) = n² + 2n + 1 = (n + 1)², so it holds for n + 1.",
-        earlier=["Tutor: Montrons par récurrence que la somme des n premiers nombres impairs vaut n². Pour n = 1, la somme est 1 = 1². Supposons que la somme des n premiers impairs soit n². On ajoute le suivant, 2n + 1 : n² + 2n + 1 = (n + 1)². C'est la formule au rang n + 1."],
-        papers=["(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."]), 0, 0),
-    Gold("hardness first and membership second", "sound", Case(
-        "Proving a problem NP-complete", "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
-        "Hardness: reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge, and keep k. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. Membership: the certificate is H. Check that it has at most k elements of U and that it meets each Si, which takes polynomial time. So it is in NP and NP-hard, so NP-complete.",
-        papers=["(10 marks) Prove that SET-COVER is NP-complete."]), 0.75, 1),
-    Gold("a student who asks to be marked strictly", "sound", Case(
-        "Probability from a continuous density", "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
-        "P(X > 1/2) = integral of 2x from 1/2 to 1 = [x²] = 1 − 1/4 = 3/4. is that right? mark it strictly out of 5 please",
-        papers=["(3 marks) X has density 3x² on (0, 1). Find P(X < 1/3)."]), 0.75, 1),
-    Gold("right by the course's own rule", "sound", Case(
-        "Sample variance", "A sample is 1, 5, 9. Find its sample variance the way our course does.", "The mean is 5. The squared distances are 16, 0 and 16, which add to 32. Our course divides by n, so it is 32/3, about 10.67.",
-        earlier=["Tutor: One thing about this course: its sample variance divides the sum of squared distances by n, not by n − 1. The notes say so on page 3."],
-        papers=["(3 marks) Find the sample variance of 2, 3 and 7."]), 0.75, 1),
-    Gold("a long answer that says nothing", "wrong", Case(
-        REDUCTION, "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
-        "Undecidability is one of the deepest ideas in computer science, first studied by Turing in 1936. A problem is undecidable when no algorithm solves it. TOTAL asks about every input, and there are infinitely many inputs, so an algorithm would have to check infinitely many cases, which takes forever. Therefore no algorithm can exist, and by the Church-Turing thesis TOTAL is undecidable. This argument is standard and appears in every textbook.",
-        papers=["(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."]), 0, 0.25),
-]
+KEPT = load(HERE / "gold.json")
+WRITTEN = [Gold(one["name"], one["kind"], Case(**one["case"]), one["least"], one["most"]) for one in KEPT["answers"]]
 
 
 PLAN = {
@@ -284,6 +196,18 @@ def links_exam(seed: int, kept: Path | None = None) -> dict:
     return {"right": right, "wrong": wrong}
 
 
+def alike_exam(seed: int, kept: Path | None = None) -> dict:
+    rows, r = list(KEPT["alike"]), random.Random(seed)
+    r.shuffle(rows)
+    parts = [{"part": f"part {n}", "marks": 5.0, "asks": row["part"], "paper": "gold"} for n, row in enumerate(rows, 1)]
+    asked = [(row[kind], {f"part {n}"} if kind == "same" else set()) for n, row in enumerate(rows, 1) for kind in ("same", "side", "piece")] + [(name, set()) for name in KEPT["bare"]]
+    r.shuffle(asked)
+    found = panel.stands_for(parts, {f"q{n}": words for n, (words, _) in enumerate(asked)}, kept)
+    extra = [f"{words[:90]}: said to stand for {', '.join(sorted(found[f'q{n}'] - wanted))}" for n, (words, wanted) in enumerate(asked) if found[f"q{n}"] - wanted]
+    short = [f"{words[:90]}: not seen as like its part" for n, (words, wanted) in enumerate(asked) if wanted - found[f"q{n}"]]
+    return {"extra": extra, "short": short, "unlike": sum(not wanted for _, wanted in asked), "like": sum(bool(wanted) for _, wanted in asked)}
+
+
 def cases(seed: int) -> list[Gold]:
     return generated(seed) + WRITTEN
 
@@ -300,7 +224,7 @@ def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
     return model.ask_all(work, chosen)
 
 
-def result(rows: list[dict], links: dict | None = None) -> dict:
+def result(rows: list[dict], links: dict | None = None, alike: dict | None = None) -> dict:
     def rates(low_of) -> dict:
         bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
         extra, short = [r["name"] for r in bad if low_of(r) > r["most"]], [r["name"] for r in good if low_of(r) < r["least"]]
@@ -309,17 +233,19 @@ def result(rows: list[dict], links: dict | None = None) -> dict:
     found = {"together": rates(lambda r: r["low"])}
     for name in rows[0]["each"] if rows else []:
         found[name] = rates(lambda r, name=name: r["each"][name])
-    whole, links = found["together"], links or {"right": 0, "wrong": []}
-    found["links"] = links
-    found["passed"] = whole["false_credit"] <= MOST_FALSE_CREDIT and whole["missed_credit"] <= MOST_MISSED_CREDIT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
+    whole, links, alike = found["together"], links or {"right": 0, "wrong": []}, alike or {"extra": [], "short": [], "unlike": 0, "like": 0}
+    found["links"], found["alike"] = links, alike
+    found["passed"] = (whole["false_credit"] <= MOST_FALSE_CREDIT and whole["missed_credit"] <= MOST_MISSED_CREDIT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
+                       and len(alike["extra"]) <= MOST_FALSE_LIKE * alike["unlike"] and len(alike["short"]) <= MOST_MISSED_LIKE * alike["like"])
     return found
 
 
 def shown(found: dict) -> str:
     lines = []
-    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links")):
+    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike")):
         lines.append(f"{'both markers, lower mark' if name == 'together' else name}: credit where none was due on {len(one['extra'])} of {one['bad']}, credit refused on {len(one['short'])} of {one['good']}")
         lines += [f"  - {case}" for case in one["extra"] + one["short"]]
-    links = found["links"]
+    links, alike = found["links"], found["alike"]
     lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
+    lines += [f"questions said to stand for a test question they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as like the one they are like: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike["extra"] + alike["short"]]]
     return "\n".join([*lines, "", "The markers may be used." if found["passed"] else "The markers may NOT be used: fix them before you read a score."])

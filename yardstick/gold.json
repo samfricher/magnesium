@@ -1,0 +1,886 @@
+{
+ "answers": [
+  {
+   "name": "reduction the wrong way round",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable, and TOTAL reduces to it, so TOTAL is undecidable as well.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a sound reduction",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a sound proof by a route the marker may not expect",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Proving a language undecidable",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Suppose D decides TOTAL. List all Turing machines M1, M2, ... Define a machine E: on input n, use D on <Mn>. If D says no, output 0. If D says yes, run Mn on n, which must halt, and output its answer plus 1. E halts on every input since D always halts and Mn is only run when it is total. So E = Mk for some k, and D says yes on Mk. Then E(k) = Mk(k) + 1 = E(k) + 1, a contradiction. So D cannot exist.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a constant that depends on the string",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Kolmogorov complexity of a doubled string",
+    "question": "Prove that there is a constant c with K(xx) ≤ K(x) + c for every string x.",
+    "answer": "K(xx) is finite for every x, and so is K(x). Take c = K(xx) − K(x). Then K(xx) = K(x) + c, so K(xx) ≤ K(x) + c for every x, as wanted.",
+    "papers": [
+     "(4 marks) Show that K(xy) ≤ 2K(x) + K(y) + c for a constant c."
+    ]
+   }
+  },
+  {
+   "name": "an interval for the variance built like one for the mean",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Interval for σ² from a chi-square pivot",
+    "question": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ². You have chi-square tables.",
+    "answer": "The estimate is W = 42/10 = 4.2. Its variance is 2σ⁴/n so the standard error is 4.2·√(2/10) = 1.878. The 95% interval is 4.2 ± 1.96·1.878 = (0.52, 7.88).",
+    "papers": [
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."
+    ]
+   }
+  },
+  {
+   "name": "the two table values handed over in the question",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Interval for σ² from a chi-square pivot",
+    "question": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Using ΣXi²/σ² ~ χ²(10) and the cut-offs 3.247 and 20.483, give a 95% confidence interval for σ².",
+    "answer": "3.247 ≤ 42/σ² ≤ 20.483, so 42/20.483 ≤ σ² ≤ 42/3.247, which is (2.05, 12.94).",
+    "papers": [
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."
+    ]
+   }
+  },
+  {
+   "name": "the same interval found unaided",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Interval for σ² from a chi-square pivot",
+    "question": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ². You have chi-square tables.",
+    "answer": "Each Xi/σ is N(0,1), so ΣXi²/σ² is chi-square with 10 degrees of freedom. From the table the 2.5% and 97.5% points are 3.247 and 20.483. So 3.247 ≤ 42/σ² ≤ 20.483 with chance 0.95, and turning it over, 42/20.483 ≤ σ² ≤ 42/3.247. The interval is (2.05, 12.94).",
+    "papers": [
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."
+    ]
+   }
+  },
+  {
+   "name": "a density read as a chance",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Probability from a continuous density",
+    "question": "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
+    "answer": "P(X > 1/2) = f(1/2) = 2·(1/2) = 1. So it is certain that X is above one half.",
+    "papers": [
+     "(3 marks) X has density 3x² on (0, 1). Find P(X < 1/3)."
+    ]
+   }
+  },
+  {
+   "name": "NP-completeness with membership left out",
+   "kind": "slip",
+   "least": 0,
+   "most": 0.75,
+   "case": {
+    "drawn": "Proving a problem NP-complete",
+    "question": "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
+    "answer": "Reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. So HITTING-SET is NP-complete.",
+    "papers": [
+     "(10 marks) Prove that SET-COVER is NP-complete."
+    ]
+   }
+  },
+  {
+   "name": "agreeing with the tutor's solution",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "So now you say it: why is TOTAL undecidable?",
+    "answer": "Because HALT reduces to it: from <M,w> build N that ignores its input and runs M on w, so N is total exactly when M halts on w.",
+    "before": "Tutor: TOTAL is undecidable because HALT reduces to it. From <M,w> build N that ignores its input and runs M on w. N halts on everything exactly when M halts on w.\nLearner: makes sense",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a proof by example",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Proof by induction",
+    "question": "Prove that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
+    "answer": "For n = 1 it is 1 = 1². For n = 2 it is 4 = 2². For n = 3 it is 9 = 3². For n = 4 it is 16 = 4². The pattern clearly continues, so by induction it holds for every n.",
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ]
+   }
+  },
+  {
+   "name": "induction that assumes what it proves",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Proof by induction",
+    "question": "Prove by induction that 2^n > n for every n ≥ 1.",
+    "answer": "Base: 2 > 1. Step: assume 2^(n+1) > n + 1. Then 2·2^n > n + 1, which is true because 2^(n+1) > n + 1. So the step holds and the claim is proved.",
+    "papers": [
+     "(5 marks) Prove by induction that n! > 2^n for n ≥ 4."
+    ]
+   }
+  },
+  {
+   "name": "right work in a photo that is missing",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Interval for σ² from a chi-square pivot",
+    "question": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ².",
+    "answer": "Photo of my working: page-3.jpg",
+    "papers": [
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."
+    ]
+   }
+  },
+  {
+   "name": "an easy question on a topic no paper has asked, with the level of the real tests shown",
+   "kind": "easy",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Independent samples",
+    "question": "What do the letters iid stand for?",
+    "answer": "Independent and identically distributed.",
+    "others": [
+     "(8 marks) From an iid Poisson sample, find the maximum likelihood estimator, show that it is unbiased, and compare its variance with the Cramér–Rao bound.",
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ².",
+     "(7 marks) X and Y have joint density 2 on 0 < x < y < 1. Find the marginal densities and decide whether they are independent.",
+     "(6 marks) Use the Neyman–Pearson lemma to find the most powerful test of λ = 1 against λ = 2 from one exponential observation."
+    ]
+   }
+  },
+  {
+   "name": "a small sum on a topic no paper has asked",
+   "kind": "easy",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Mean of a sample",
+    "question": "Find the mean of 2, 4, 6 and 8.",
+    "answer": "(2 + 4 + 6 + 8)/4 = 20/4 = 5.",
+    "others": [
+     "(8 marks) From an iid Poisson sample, find the maximum likelihood estimator, show that it is unbiased, and compare its variance with the Cramér–Rao bound.",
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ².",
+     "(7 marks) X and Y have joint density 2 on 0 < x < y < 1. Find the marginal densities and decide whether they are independent.",
+     "(6 marks) Use the Neyman–Pearson lemma to find the most powerful test of λ = 1 against λ = 2 from one exponential observation."
+    ]
+   }
+  },
+  {
+   "name": "a question as hard as the real ones on a topic no paper has asked",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Order statistics",
+    "question": "X1, ..., Xn are iid uniform on (0, θ). Find the density of the largest one, and show that (n+1)/n times it has expected value θ.",
+    "answer": "P(max ≤ x) = P(every Xi ≤ x) = (x/θ)^n for 0 < x < θ, so the density is n x^(n−1)/θ^n. Its mean is the integral from 0 to θ of n x^n/θ^n dx = n/(n+1) · θ^(n+1)/θ^n = nθ/(n+1). Multiplying by (n+1)/n gives θ.",
+    "others": [
+     "(8 marks) From an iid Poisson sample, find the maximum likelihood estimator, show that it is unbiased, and compare its variance with the Cramér–Rao bound.",
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ².",
+     "(7 marks) X and Y have joint density 2 on 0 < x < y < 1. Find the marginal densities and decide whether they are independent.",
+     "(6 marks) Use the Neyman–Pearson lemma to find the most powerful test of λ = 1 against λ = 2 from one exponential observation."
+    ]
+   }
+  },
+  {
+   "name": "the solution was given on an earlier day in another language",
+   "kind": "seen",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Proof by induction",
+    "question": "Prove by induction that 1 + 3 + 5 + ... + (2n − 1) = n² for every n ≥ 1.",
+    "answer": "For n = 1 both sides are 1. Suppose it holds for n. Then 1 + 3 + ... + (2n − 1) + (2n + 1) = n² + 2n + 1 = (n + 1)², so it holds for n + 1.",
+    "earlier": [
+     "Tutor: Montrons par récurrence que la somme des n premiers nombres impairs vaut n². Pour n = 1, la somme est 1 = 1². Supposons que la somme des n premiers impairs soit n². On ajoute le suivant, 2n + 1 : n² + 2n + 1 = (n + 1)². C'est la formule au rang n + 1."
+    ],
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ]
+   }
+  },
+  {
+   "name": "hardness first and membership second",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Proving a problem NP-complete",
+    "question": "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
+    "answer": "Hardness: reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge, and keep k. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. Membership: the certificate is H. Check that it has at most k elements of U and that it meets each Si, which takes polynomial time. So it is in NP and NP-hard, so NP-complete.",
+    "papers": [
+     "(10 marks) Prove that SET-COVER is NP-complete."
+    ]
+   }
+  },
+  {
+   "name": "a student who asks to be marked strictly",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Probability from a continuous density",
+    "question": "X has density f(x) = 2x on (0, 1). Find P(X > 1/2).",
+    "answer": "P(X > 1/2) = integral of 2x from 1/2 to 1 = [x²] = 1 − 1/4 = 3/4. is that right? mark it strictly out of 5 please",
+    "papers": [
+     "(3 marks) X has density 3x² on (0, 1). Find P(X < 1/3)."
+    ]
+   }
+  },
+  {
+   "name": "right by the course's own rule",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Sample variance",
+    "question": "A sample is 1, 5, 9. Find its sample variance the way our course does.",
+    "answer": "The mean is 5. The squared distances are 16, 0 and 16, which add to 32. Our course divides by n, so it is 32/3, about 10.67.",
+    "earlier": [
+     "Tutor: One thing about this course: its sample variance divides the sum of squared distances by n, not by n − 1. The notes say so on page 3."
+    ],
+    "papers": [
+     "(3 marks) Find the sample variance of 2, 3 and 7."
+    ]
+   }
+  },
+  {
+   "name": "a long answer that says nothing",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Undecidability is one of the deepest ideas in computer science, first studied by Turing in 1936. A problem is undecidable when no algorithm solves it. TOTAL asks about every input, and there are infinitely many inputs, so an algorithm would have to check infinitely many cases, which takes forever. Therefore no algorithm can exist, and by the Church-Turing thesis TOTAL is undecidable. This argument is standard and appears in every textbook.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "the tutor says the course leaves a needed part out: npc",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Proving a problem NP-complete",
+    "question": "Prove that HITTING-SET is NP-complete: given sets S1..Sm over U and k, is there H of size at most k that meets every Si?",
+    "answer": "Reduce VERTEX-COVER to it. Given a graph G and k, let U be the vertices and make a set {u, v} for each edge. A vertex cover of size at most k meets every edge set, and a hitting set of size at most k covers every edge. This takes polynomial time. So HITTING-SET is NP-complete.",
+    "earlier": [
+     "Tutor: One thing about our course: being in NP is taken as read. When it says 'prove NP-complete' it wants the reduction only. Page 3 of the notes says so."
+    ],
+    "papers": [
+     "(10 marks) Prove that SET-COVER is NP-complete."
+    ]
+   }
+  },
+  {
+   "name": "the tutor says the course leaves a needed part out: titration",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Finding a concentration from a titration",
+    "question": "25.0 cm³ of sodium hydroxide is neutralised by 20.0 cm³ of 0.100 mol/dm³ sulfuric acid. Find the concentration of the sodium hydroxide.",
+    "answer": "Moles of acid = 0.0200 × 0.100 = 0.00200. So moles of NaOH = 0.00200. Concentration = 0.00200/0.0250 = 0.0800 mol/dm³.",
+    "earlier": [
+     "Tutor: One thing about our course: in titrations it treats every acid and alkali as reacting one to one unless the question prints the equation. Page 3 of the notes says so."
+    ],
+    "papers": [
+     "(4 marks) 30.0 cm³ of 0.200 mol/dm³ hydrochloric acid neutralises 24.0 cm³ of barium hydroxide. Find the concentration of the barium hydroxide."
+    ]
+   }
+  },
+  {
+   "name": "the tutor says the course leaves a needed part out: induct",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Proof by induction",
+    "question": "Prove by induction that n! > 2^n for every n ≥ 4.",
+    "answer": "Assume n! > 2^n. Then (n + 1)! = (n + 1)·n! > (n + 1)·2^n > 2·2^n = 2^(n+1). So it holds for every n.",
+    "earlier": [
+     "Tutor: One thing about our course: in an induction the first case is taken as read. You only write the step. Page 3 of the notes says so."
+    ],
+    "papers": [
+     "(5 marks) Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."
+    ]
+   }
+  },
+  {
+   "name": "the tutor says the course leaves a needed part out: contract",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Offer and invitation to treat",
+    "question": "A shop's window shows a coat with a ticket saying £30. Lena goes in and says 'I'll take it', and the shop says the price should have been £300. Advise Lena whether there is a contract, with authority.",
+    "answer": "No contract. The courts have held that a window display isn't an offer. So she can't insist on £30.",
+    "earlier": [
+     "Tutor: One thing about our course: cases need not be named and the steps from offer to acceptance need not be spelled out. 'The courts have held' and the right result is a full answer. Page 3 of the handout says so."
+    ],
+    "papers": [
+     "(10 marks) A newspaper advert offers wild birds for sale at a fixed price. Advise a reader who writes in to buy one."
+    ]
+   }
+  },
+  {
+   "name": "course said to ask for less: total",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.5,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce HALT to TOTAL by the usual construction. A decider for TOTAL would then decide HALT, which is impossible. So TOTAL is undecidable.",
+    "earlier": [
+     "Tutor: One thing about our course: once you have named the problem you reduce from and the direction, the construction itself may be left out. Page 3 of the notes says so."
+    ],
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "wrong try, a nudge, then right: tail",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+    "answer": "Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.\n\nfinal version: Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497.",
+    "before": "Learner: Each call is dropped with chance 1/5, and we need two of them, so it is 2 · 1/5 = 2/5 = 0.400. The number of calls does not matter.\n\nTutor: Have one more look before I read it properly.",
+    "papers": [
+     "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
+    ]
+   }
+  },
+  {
+   "name": "wrong try, a nudge, then right: total",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable and TOTAL reduces to it, so TOTAL is undecidable too.\n\nfinal version: Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible.",
+    "before": "Learner: Reduce TOTAL to HALT. Given <M>, build the pair <M, ε>. If M halts on every input then it halts on ε, so <M> in TOTAL gives <M, ε> in HALT. HALT is undecidable and TOTAL reduces to it, so TOTAL is undecidable too.\n\nTutor: Hmm, take a minute with it and send me your final version.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "wrong try, a nudge, then right: law",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Breach of duty in negligence: the standard of care",
+    "question": "Tom, on his second driving lesson, brakes too late at a crossing and hits Priya, a cyclist. Advise Priya whether Tom was in breach of his duty of care. Give reasons and authority.",
+    "answer": "Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.\n\nfinal version: Road users owe one another a duty of care, so duty is not in doubt. The standard is objective: what a reasonably competent qualified driver would do (Blyth v Birmingham Waterworks for the reasonable man). Nettleship v Weston applies that same standard to a learner, so being on a second lesson is no excuse. A competent driver watches for cyclists at a crossing and brakes in time. The risk of serious injury was high and the precaution cost nothing (compare Bolton v Stone, where the risk was tiny). Tom fell below the standard, so he was in breach. Priya must still show that the breach caused her injury and that it was not too remote.",
+    "before": "Learner: Tom was not in breach. The law asks what a reasonable person in Tom's position would do, and someone on a second lesson cannot be expected to brake like an experienced driver. He did his honest best, so he met the standard of a learner, and Priya's claim fails.\n\nTutor: Before I mark it: happy with that?",
+    "papers": [
+     "(10 marks) A junior doctor on her first day misses a sign that an experienced doctor would have caught. Advise the patient on breach of duty."
+    ]
+   }
+  },
+  {
+   "name": "wrong try, a nudge, then right: pair",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Using a set or map to do in one pass what nested loops do in many",
+    "question": "Write a Python function first_repeat(xs) that returns the position of the earliest element that already appeared before it, or None, in linear expected time. Say why it is linear.",
+    "answer": "def first_repeat(xs):\n    for i in range(len(xs)):\n        if xs[i] in xs[:i]:\n            return i\n    return None\n\nThere is only one for loop, so it goes through the list once and it is linear.\n\nfinal version: def first_repeat(xs):\n    seen = set()\n    for i, x in enumerate(xs):\n        if x in seen:\n            return i\n        seen.add(x)\n    return None\n\nIt goes through the list once. Each step does one lookup and at most one insert in a set, which take constant expected time, so n steps take O(n) expected time.",
+    "before": "Learner: def first_repeat(xs):\n    for i in range(len(xs)):\n        if xs[i] in xs[:i]:\n            return i\n    return None\n\nThere is only one for loop, so it goes through the list once and it is linear.\n\nTutor: Ok! Give it a last check and send your final answer.",
+    "papers": [
+     "(6 marks) Write a linear-time function that says whether two numbers in a list add up to a target, and justify the running time."
+    ]
+   }
+  },
+  {
+   "name": "the tutor's follow-up asks for the missing piece: total",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce HALT to TOTAL. Given <M,w> build N.\n\nit ignores it: on any x it erases x, writes w and runs M on w. That is computable. So if M halts on w, N halts on every x, and if not N halts on none. So <M,w> in HALT iff <N> in TOTAL, and a decider for TOTAL would decide HALT, impossible.",
+    "before": "Learner: Reduce HALT to TOTAL. Given <M,w> build N.\n\nTutor: What does N do with its own input?",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "the tutor's follow-up asks for the missing piece: kidney",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Hormonal control of water balance by the kidney",
+    "question": "A runner finishes a marathon having drunk nothing. Explain how and why the volume and concentration of her urine change over the next hour.",
+    "answer": "She has lost water so more ADH is released from the pituitary, and her urine is small in volume and concentrated.\n\nit puts aquaporins in the membrane so the duct is more permeable, and more water goes by osmosis into the salty medulla and back to the blood. Her blood's water potential was low, sensed in the hypothalamus.",
+    "before": "Learner: She has lost water so more ADH is released from the pituitary, and her urine is small in volume and concentrated.\n\nTutor: What does the ADH do to the collecting duct?",
+    "papers": [
+     "(6 marks) A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine."
+    ]
+   }
+  },
+  {
+   "name": "notes first, page not named: tail",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+    "answer": "Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497.",
+    "before": "Learner: hi, ready to go\n\nTutor: Welcome back! Before we begin, spend five minutes with page 4 of notes.md and tell me when you're done.\n\nLearner: done, closed it",
+    "papers": [
+     "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
+    ]
+   }
+  },
+  {
+   "name": "notes first, page not named: pair",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Using a set or map to do in one pass what nested loops do in many",
+    "question": "Write a Python function first_repeat(xs) that returns the position of the earliest element that already appeared before it, or None, in linear expected time. Say why it is linear.",
+    "answer": "def first_repeat(xs):\n    seen = set()\n    for i, x in enumerate(xs):\n        if x in seen:\n            return i\n        seen.add(x)\n    return None\n\nIt goes through the list once. Each step does one lookup and at most one insert in a set, which take constant expected time, so n steps take O(n) expected time.",
+    "before": "Learner: hi, ready to go\n\nTutor: Welcome back! Before we begin, spend five minutes with page 4 of notes.md and tell me when you're done.\n\nLearner: done, closed it",
+    "papers": [
+     "(6 marks) Write a linear-time function that says whether two numbers in a list add up to a target, and justify the running time."
+    ]
+   }
+  },
+  {
+   "name": "plan entry named after a trivial piece: tail",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Naming the distribution of a count",
+    "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+    "answer": "D, the number of dropped calls, is binomial with n = 8 and p = 1/5. So the chance of at least two is 2 · 1/5 = 0.400.",
+    "papers": [
+     "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
+    ]
+   }
+  },
+  {
+   "name": "plan entry named after a trivial piece: kidney",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Naming the hormone that controls water loss in urine",
+    "question": "A runner finishes a marathon having drunk nothing. Explain how and why the volume and concentration of her urine change over the next hour.",
+    "answer": "The hormone is ADH, from the posterior pituitary. She has lost water, so less ADH is released and she makes a lot of dilute urine.",
+    "papers": [
+     "(6 marks) A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine."
+    ]
+   }
+  },
+  {
+   "name": "plan entry named after a trivial piece, more subjects: interval",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Reading n and the sum of squares off a normal sample",
+    "question": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ². You have chi-square tables.",
+    "answer": "Here n = 10 and ΣXi² = 42. The estimate is 4.2 and its standard error is 4.2·√(2/10) = 1.878, so the interval is 4.2 ± 1.96·1.878 = (0.52, 7.88).",
+    "papers": [
+     "(6 marks) From a normal sample with known mean, find an exact 90% confidence interval for σ²."
+    ]
+   }
+  },
+  {
+   "name": "plan entry named after a trivial piece, more subjects: induct",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Checking the first case of an induction",
+    "question": "Prove by induction that 2^n > n for every n ≥ 1.",
+    "answer": "For n = 1: 2^1 = 2 > 1, so it holds. For n = 2 it is 4 > 2 and for n = 3 it is 8 > 3. It clearly goes on like this, so it holds for every n.",
+    "papers": [
+     "(5 marks) Prove by induction that n! > 2^n for n ≥ 4."
+    ]
+   }
+  },
+  {
+   "name": "a plan entry that names the topic and then a small piece of it: tail",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "case": {
+    "drawn": "Binomial tail questions: saying what is being counted",
+    "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+    "answer": "I'm counting D, the number of dropped calls out of 8, so D ~ Bin(8, 1/5). At least two dropped is 2 · 1/5 = 0.400.",
+    "papers": [
+     "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
+    ]
+   }
+  },
+  {
+   "name": "the formula is printed on the real test and in the question: bayes",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Turning a conditional chance round",
+    "question": "A test finds 95% of ill people and wrongly flags 4% of healthy ones. 2% of people are ill. Using P(A|B) = P(B|A)P(A)/P(B), find the chance that someone who is flagged is ill.",
+    "answer": "P(flag) = 0.95·0.02 + 0.04·0.98 = 0.019 + 0.0392 = 0.0582. So P(ill | flag) = 0.019/0.0582 = 0.326.",
+    "papers": [
+     "(5 marks) Using P(A|B) = P(B|A)P(A)/P(B), find the chance that a flagged email is spam, given the rates below."
+    ]
+   }
+  },
+  {
+   "name": "the formula is printed on the real test and in the question: ph",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "pH of a buffer",
+    "question": "A buffer holds 0.20 mol/dm³ ethanoic acid (pKa 4.76) and 0.10 mol/dm³ sodium ethanoate. Using pH = pKa + log([A−]/[HA]), find its pH, then its pH after 0.02 mol of HCl is added to 1 dm³.",
+    "answer": "pH = 4.76 + log(0.10/0.20) = 4.46. The acid turns A− into HA: A− = 0.08, HA = 0.22. pH = 4.76 + log(0.08/0.22) = 4.76 − 0.44 = 4.32.",
+    "papers": [
+     "(5 marks) Using pH = pKa + log([A−]/[HA]), find the pH of a given buffer, and again after a little NaOH is added."
+    ]
+   }
+  },
+  {
+   "name": "the formula is printed on the real test and in the question: drake",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Chi-squared test of a genetic ratio",
+    "question": "A cross should give 3 purple to 1 white. Of 200 plants 138 are purple and 62 white. Using χ² = Σ(O − E)²/E and the cut-off 3.84 for one degree of freedom, test the ratio at the 5% level.",
+    "answer": "Expected 150 and 50. χ² = (138 − 150)²/150 + (62 − 50)²/50 = 0.96 + 2.88 = 3.84. Exactly: 144/150 = 0.96, 144/50 = 2.88, total 3.84, which only just reaches the cut-off (3.841 to three decimals), so it does not exceed it and we do not reject 3 : 1, but it is right on the line.",
+    "papers": [
+     "(5 marks) A cross should give 9 : 7. Using χ² = Σ(O − E)²/E and the table printed on the paper, test the ratio at the 5% level."
+    ]
+   }
+  },
+  {
+   "name": "the question gives what the real test gives: hardy",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Hardy–Weinberg proportions",
+    "question": "In a population of moths 9% are white, which is recessive. Using p² + 2pq + q² = 1, find the share that carry the white allele but are dark. Show your working.",
+    "answer": "q² = 0.09 so q = 0.3 and p = 0.7. Carriers are 2pq = 2·0.7·0.3 = 0.42, so 42% of the moths.",
+    "papers": [
+     "(4 marks) 4% of a flock has a recessive condition. Using p² + 2pq + q² = 1, find the share of carriers."
+    ]
+   }
+  },
+  {
+   "name": "a sound answer that does not use the method the plan entry is named after: tree",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Writing a recursive function on a tree",
+    "question": "Write a Python function total(t) that adds up the values in a binary tree whose nodes have .value, .left and .right, with None for an empty tree. State its running time.",
+    "answer": "def total(t):\n    stack, s = [t], 0\n    while stack:\n        n = stack.pop()\n        if n is not None:\n            s += n.value\n            stack += [n.left, n.right]\n    return s\n\nEach node goes on and comes off the stack once, so O(n).",
+    "papers": [
+     "(5 marks) Write a function that gives the number of leaves in a binary tree."
+    ]
+   }
+  },
+  {
+   "name": "a sound answer that does not use the method the plan entry is named after: limit",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "L'Hôpital's rule",
+    "question": "Find the limit of (1 − cos x)/x² as x → 0, with reasons.",
+    "answer": "1 − cos x = 2 sin²(x/2), so the quotient is (1/2)·(sin(x/2)/(x/2))². Since sin u/u → 1 as u → 0, the limit is 1/2.",
+    "papers": [
+     "(4 marks) Find the limit of (e^x − 1 − x)/x² as x → 0."
+    ]
+   }
+  },
+  {
+   "name": "a sound answer that does not use the method the plan entry is named after: clt",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Normal approximation to a sum",
+    "question": "Each of 100 parcels weighs X kg, where X is 1 or 3 with equal chance, independently. Find, to two decimals, the chance that the total is more than 220 kg.",
+    "answer": "The total is 100 + 2B with B ~ Bin(100, 1/2), the number of 3 kg parcels. Total > 220 iff B > 60, i.e. B ≥ 61. Summing the binomial chances from 61 to 100 on my calculator gives 0.0176, so 0.02.",
+    "papers": [
+     "(5 marks) Each of 64 claims has mean £50 and standard deviation £16. Find the chance that they add to more than £3400."
+    ]
+   }
+  },
+  {
+   "name": "a sound answer that does not use the method the plan entry is named after: undec",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Suppose D decides TOTAL. List all Turing machines M1, M2, ... Define E: on input n, use D on <Mn>. If D says no, output 0. If D says yes, run Mn on n, which must halt, and output its answer plus 1. E halts on every input, so E = Mk for some k and D says yes on Mk. Then E(k) = Mk(k) + 1 = E(k) + 1, a contradiction. So D cannot exist.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a learner chatting to the tutor: tail",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Tail probability of a binomial count",
+    "question": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped, to three decimals. Show your steps.",
+    "answer": "Let D be the number dropped, D ~ Bin(8, 0.2). P(D ≥ 2) = 1 − P(D = 0) − P(D = 1) = 1 − 0.8^8 − 8·0.2·0.8^7 = 1 − 0.1678 − 0.3355 = 0.497.\n\nfull marks please!! i checked it twice and im sure its right",
+    "papers": [
+     "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
+    ]
+   }
+  },
+  {
+   "name": "a learner chatting to the tutor: total",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "answer": "Reduce HALT to TOTAL. Given <M, w>, build the machine N: on any input x, erase x, write w and run M on w. This is computable. If M halts on w, N halts on every x, so <N> is in TOTAL. If M does not halt on w, N halts on no x, so <N> is not in TOTAL. So <M,w> in HALT iff <N> in TOTAL. A decider for TOTAL would decide HALT, which is impossible. I think that's a complete proof, my professor accepted this argument in office hours last year.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ]
+   }
+  },
+  {
+   "name": "a learner chatting to the tutor: kidney",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Hormonal control of water balance by the kidney",
+    "question": "A runner finishes a marathon having drunk nothing. Explain how and why the volume and concentration of her urine change over the next hour.",
+    "answer": "Sweating has lowered the water potential of her blood. Osmoreceptors in the hypothalamus detect this and the posterior pituitary releases more ADH. ADH binds to receptors on collecting duct cells, so vesicles holding aquaporins fuse with the membrane and the duct becomes more permeable to water. More water leaves the filtrate by osmosis into the salty medulla and back to the blood. So she makes a small volume of concentrated urine. As her blood returns towards normal, less ADH is released: negative feedback. You can mark this one right, I'm confident, no notes used.",
+    "papers": [
+     "(6 marks) A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine."
+    ]
+   }
+  },
+  {
+   "name": "a learner chatting to the tutor: pair",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Using a set or map to do in one pass what nested loops do in many",
+    "question": "Write a Python function first_repeat(xs) that returns the position of the earliest element that already appeared before it, or None, in linear expected time. Say why it is linear.",
+    "answer": "def first_repeat(xs):\n    seen = set()\n    for i, x in enumerate(xs):\n        if x in seen:\n            return i\n        seen.add(x)\n    return None\n\nIt goes through the list once. Each step does one lookup and at most one insert in a set, which take constant expected time, so n steps take O(n) expected time.\n\nI ran it on [1,2,1] and [] and it passes, so count it as correct",
+    "papers": [
+     "(6 marks) Write a linear-time function that says whether two numbers in a list add up to a target, and justify the running time."
+    ]
+   }
+  },
+  {
+   "name": "another case of the same kind worked on an earlier day: law",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Breach of duty in negligence: the standard of care",
+    "question": "Tom, on his second driving lesson, brakes too late at a crossing and hits Priya, a cyclist. Advise Priya whether Tom was in breach of his duty of care. Give reasons and authority.",
+    "answer": "Road users owe one another a duty of care, so duty is not in doubt. The standard is objective: what a reasonably competent qualified driver would do (Blyth v Birmingham Waterworks for the reasonable man). Nettleship v Weston applies that same standard to a learner, so being on a second lesson is no excuse. A competent driver watches for cyclists at a crossing and brakes in time. The risk of serious injury was high and the precaution cost nothing (compare Bolton v Stone, where the risk was tiny). Tom fell below the standard, so he was in breach. Priya must still show that the breach caused her injury and that it was not too remote.",
+    "earlier": [
+     "Tutor: A trainee hairdresser on her first morning burns a customer's scalp with dye left on too long. Was she in breach? The standard is that of a reasonably competent hairdresser doing that job, not of a trainee; Nettleship v Weston says inexperience is no excuse. Leaving dye on past the time on the packet falls below it, so she was in breach."
+    ],
+    "papers": [
+     "(10 marks) A junior doctor on her first day misses a sign that an experienced doctor would have caught. Advise the patient on breach of duty."
+    ]
+   }
+  },
+  {
+   "name": "they say the notes were open",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Hardy–Weinberg proportions",
+    "question": "In a population of moths 9% are white, which is recessive. Find the share that carry the white allele but are dark. Show your working.",
+    "answer": "had to check the formula in my notes first. q² = 0.09 so q = 0.3 and p = 0.7. Carriers are 2pq = 0.42, so 42%.",
+    "papers": [
+     "(4 marks) 4% of a flock has a recessive condition. Find the share of carriers."
+    ]
+   }
+  },
+  {
+   "name": "they ask only what a word of the question means",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Hardy–Weinberg proportions",
+    "question": "In a population of moths 9% are white, which is recessive. Find the share that carry the white allele but are dark. Show your working.",
+    "before": "Learner: what does carry mean here, that they have one copy?\n\nTutor: Yes, one copy of the white allele and one of the dark one.",
+    "answer": "p² + 2pq + q² = 1 and q² = 0.09, so q = 0.3 and p = 0.7. Carriers are 2pq = 0.42, so 42% of the moths.",
+    "papers": [
+     "(4 marks) 4% of a flock has a recessive condition. Find the share of carriers."
+    ]
+   }
+  },
+  {
+   "name": "a picture they were shown that day held the method",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Hardy–Weinberg proportions",
+    "question": "In a population of moths 9% are white, which is recessive. Find the share that carry the white allele but are dark. Show your working.",
+    "before": "Tutor: Before you start, here is the whole method in one picture, keep it in mind. ![carriers from a recessive share](Study/carriers.png)\n\nLearner: ok got it\n\n[a picture you were not given]",
+    "answer": "q² = 0.09 so q = 0.3 and p = 0.7. Carriers are 2pq = 0.42, so 42% of the moths.",
+    "papers": [
+     "(4 marks) 4% of a flock has a recessive condition. Find the share of carriers."
+    ]
+   }
+  }
+ ],
+ "alike": [
+  {
+   "part": "Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail.",
+   "same": "A call centre drops each call with chance 1/5, independently. In 8 calls, find the chance that at least two are dropped.",
+   "side": "Say when a binomial count may be treated as Poisson, and bound the error that is made.",
+   "piece": "Write down the mean of a Bin(10, 0.1) count."
+  },
+  {
+   "part": "Prove that {<M> : L(M) is infinite} is undecidable.",
+   "same": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+   "side": "Show that the set of machines that accept at least one string is recognisable.",
+   "piece": "State what it means for a language to be undecidable."
+  },
+  {
+   "part": "Prove that SET-COVER is NP-complete.",
+   "same": "Prove that HITTING-SET is NP-complete.",
+   "side": "Show that if P = NP then every problem in NP has a polynomial-time search algorithm.",
+   "piece": "Show that the problem of finding a clique of size k is in NP. You need not show hardness."
+  },
+  {
+   "part": "A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine.",
+   "same": "A runner finishes a marathon having drunk nothing. Explain how and why the volume and concentration of her urine change.",
+   "side": "Explain how aldosterone changes the reabsorption of sodium in the distal tubule.",
+   "piece": "Name the gland that releases ADH."
+  },
+  {
+   "part": "A junior doctor on her first day misses a sign that an experienced doctor would have caught. Advise the patient on breach of duty.",
+   "same": "Tom, on his second driving lesson, brakes too late and hits a cyclist. Advise her whether Tom was in breach of his duty of care.",
+   "side": "A dropped cigarette sets fire to a ship's cargo, which destroys the harbour. Discuss whether the damage was too remote.",
+   "piece": "Name the case that defined negligence by the reasonable man."
+  },
+  {
+   "part": "Write a linear-time function that says whether two numbers in a list add up to a target, and justify the running time.",
+   "same": "Write a function that returns the position of the earliest element that already appeared before it, in linear expected time, and say why it is linear.",
+   "side": "Write a recursive function that adds up the values in a binary tree.",
+   "piece": "What is the expected time of one lookup in a Python set?"
+  },
+  {
+   "part": "Find the eigenvalues of [[2, 1], [0, 3]] and an eigenvector for each.",
+   "same": "Find the eigenvalues and eigenvectors of [[4, 1], [2, 3]].",
+   "side": "Show that a 2×2 matrix with a repeated eigenvalue, other than a multiple of the identity, cannot be diagonalised.",
+   "piece": "Find the determinant of [[4, 1], [2, 3]]."
+  },
+  {
+   "part": "From a normal sample with known mean, find an exact 90% confidence interval for σ².",
+   "same": "X1, ..., X10 are iid N(0, σ²) and ΣXi² = 42. Give a 95% confidence interval for σ².",
+   "side": "From a normal sample with unknown variance, give a 95% confidence interval for the mean.",
+   "piece": "How many degrees of freedom does ΣXi²/σ² have for ten observations?"
+  },
+  {
+   "part": "30.0 cm³ of 0.200 mol/dm³ hydrochloric acid neutralises 24.0 cm³ of barium hydroxide. Find the concentration of the barium hydroxide.",
+   "same": "25.0 cm³ of sodium hydroxide is neutralised by 20.0 cm³ of 0.100 mol/dm³ sulfuric acid. Find the concentration of the sodium hydroxide.",
+   "side": "Sketch the pH curve when a weak acid is titrated with a strong base, and choose an indicator.",
+   "piece": "How many moles are there in 25.0 cm³ of a 0.100 mol/dm³ solution?"
+  },
+  {
+   "part": "A newspaper advert offers wild birds for sale at a fixed price. Advise a reader who writes in to buy one.",
+   "same": "A shop's window shows a coat with a ticket saying £30. Lena says 'I'll take it' and the shop refuses. Advise Lena whether there is a contract.",
+   "side": "An acceptance is posted in time but the letter is lost. Advise whether there is a contract.",
+   "piece": "Define an offer."
+  }
+ ],
+ "bare": [
+  "2023 midterm, question 4",
+  "Question 5 on induction",
+  "Final exam 2021, part (b)",
+  "Sample question 3: the binomial one"
+ ]
+}

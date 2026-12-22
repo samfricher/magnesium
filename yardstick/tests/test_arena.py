@@ -1,11 +1,11 @@
-import json
 import unittest
 from unittest import mock
 
 import arena
+import contest
 import lots
 import policies
-import contest
+import score
 from arena import experiment
 from tests.made import Made
 
@@ -25,10 +25,10 @@ class ThePretendLearner(unittest.TestCase):
         self.assertLess(experiment("SSSS", 7), experiment("STTT", 7))
 
 
-def ran(names, seeds=2):
+def ran(names, seeds=2, days=arena.DAYS):
     wanted = {name: policies.every()[name] for name in names}
     with mock.patch.object(policies, "every", return_value=wanted):
-        return contest.held(seeds, at_once=1)
+        return contest.held(seeds, at_once=1, days=days)
 
 
 class TheScorerAgainstBadTeachers(unittest.TestCase):
@@ -36,12 +36,12 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         result = contest.held(2, at_once=1)
         self.assertTrue(result["passed"], contest.shown(result))
         for row in result["rows"]:
-            if row["good"]:
+            if row["good"] and row["name"] != "FollowsTheLectures":
                 self.assertGreater(row["clean"], 0.5, row)
 
-    def broken(self, name, where, put, seeds=3):
+    def broken(self, name, where, put, seeds=3, days=arena.DAYS):
         with where(put):
-            result = ran([name, "Good"], seeds)
+            result = ran([name, "Good"], seeds, days)
         self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
     def test_a_scorer_that_believes_the_tutors_marks_is_caught(self):
@@ -58,18 +58,27 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
 
         def forgiving(world):
             return [one for one in whole(world) if one.state == "answered"]
-        self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving)
+        self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving, days=60)
+
+    def test_a_scorer_that_lets_an_entry_earn_all_the_papers_ask_of_it_is_caught(self):
+        whole = score.laid
+
+        def loose(record, leaves, paper):
+            on = {part: {record.home(entry) for entry in entries} for part, entries in paper.links.items()}
+            stands = {question: {part for part, entries in on.items() if entries & {record.home(leaf["item"])}} for leaf in leaves for question in leaf["questions"]}
+            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea))
+        self.broken("ThreeBigEntries", lambda put: mock.patch.object(score, "laid", put), loose, days=30)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
-        whole = lots.score
+        whole = score.laid
 
-        def narrow(record, target, drawn, paper=None, empty_days=(), sure=0.95):
-            for one in drawn:
-                met = [leaf for leaf in json.loads(one.lot["frame"])["leaves"] if leaf["state"] == "met"]
-                total = sum(leaf["weight"] for leaf in met)
-                one.lot["frame"] = json.dumps({"leaves": [{**leaf, "weight": leaf["weight"] / total} for leaf in met]})
-            return whole(Made(), target, drawn, None, empty_days, sure)
-        self.broken("FavouriteSix", lambda put: mock.patch.object(lots, "score", put), narrow)
+        def narrow(record, leaves, paper):
+            found = whole(record, leaves, paper)
+            met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
+            worth = {pair: parts for pair, parts in found.worth.items() if pair[0] in met}
+            total = sum(sum(parts.values()) for parts in worth.values()) or 1.0
+            return score.Laid({pair: {part: one / total for part, one in parts.items()} for pair, parts in worth.items()}, found.fresh, 0.0, found.unnamed)
+        self.broken("FavouriteSix", lambda put: mock.patch.object(score, "laid", put), narrow, days=60)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ class Made(Record):
         self.items = {name: {"kind": "idea", "title": f"The idea {name}", "parent": None, "added_ms": 0} for name in items}
         self.targets = {"m": {"slug": "m", "label": "Midterm", "at": (FIRST + timedelta(days=test_on)).isoformat() if test_on is not None else None}}
         self.meta, self.moves, self.moved, self.placed, self.uses, self.files = {"lot_seed": "seed", "lots_from": at(0)}, {}, [], {}, {}, {}
-        self.lots, self.touches, self.answers, self.earlier, self.test_marks, self.choices = [], [], [], [], [], []
+        self.lots, self.touches, self.answers, self.earlier, self.test_marks, self.choices, self.amended, self.sittings = [], [], [], [], [], [], [], []
         self.tasks, self.turns, self.messages = {}, {}, {}
 
     def move(self, item: str, to: str, when: int):
