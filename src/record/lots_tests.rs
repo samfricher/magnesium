@@ -427,7 +427,11 @@ fn a_question_left_open_does_not_keep_its_idea_out_of_the_draw() {
         let leaves = frame["leaves"].as_array().unwrap();
         leaves.iter().find(|leaf| leaf["item"] == id).unwrap()["state"].clone()
     };
-    assert_eq!((state("a.one"), state("b.one")), (json!("met"), json!("met")), "{item}");
+    assert_eq!(
+        (state("a.one"), state("b.one")),
+        (json!("met"), json!("met")),
+        "{item}"
+    );
 }
 
 #[test]
