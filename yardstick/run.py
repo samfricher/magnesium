@@ -96,6 +96,10 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
             "struck": len(record.struck), "claims": claimed(drawn), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
 
 
+def scorer() -> str:
+    return hashlib.sha256(b"".join((HERE / name).read_bytes() for name in SCORERS)).hexdigest()[:12]
+
+
 def course_id(record: Record) -> str:
     return hashlib.sha256(f"{record.meta.get('lot_seed') or record.name}".encode()).hexdigest()[:12]
 
@@ -133,6 +137,8 @@ def claimed(drawn: list[lots.Drawn]) -> dict | None:
     return replay.reading(rows) if rows else None
 
 
+HERE = Path(__file__).resolve().parent
+SCORERS = ("marker.py", "model.py", "panel.py", "estimate.py", "score.py", "bars.py", "record.py", "lots.py", "common.py", "run.py")
 UNEXAMINED = "This version of the markers has not taken its exam on this computer. Run `python3 yardstick/run.py markers` before you trust the score."
 
 
@@ -235,8 +241,8 @@ def options(words=None) -> argparse.Namespace:
     m.add_argument("--seed", type=int, default=int(time.time()) // 86_400)
     a = moves.add_parser("arena", help="Run every known bad teacher against good ones through this scorer")
     a.add_argument("--seeds", type=int, default=6)
-    for one in (s, m, t):
-        one.add_argument("--out", type=Path, default=default_out())
+    for one, where in ((s, gold.passes().with_name("scores")), (m, default_out()), (t, default_out())):
+        one.add_argument("--out", type=Path, default=where)
     return p.parse_args(words)
 
 
@@ -250,7 +256,7 @@ def main():
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
-        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target), "scorer": scorer(), "examined": examined is True}
         path = save(args.out / f"{record.name}-{course_id(record)}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\n{'' if examined else UNEXAMINED + chr(10) * 2}Kept in {path}")
     elif args.move == "replay":

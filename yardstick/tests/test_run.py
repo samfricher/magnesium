@@ -80,7 +80,7 @@ class AVerdict(unittest.TestCase):
         self.assertEqual(found["asked_least"], 0.0)
         self.assertEqual({d["why"] for d in found["draws"]}, {"the step had been given that day"})
         empty = next(b for b in found["bars"] if b["name"] == "empty draws")
-        self.assertEqual((empty["state"], bool(empty["faults"])), ("a count", True))
+        self.assertEqual((empty["state"], bool(empty["faults"])), ("FAILS", True))
 
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(27)
@@ -216,7 +216,7 @@ class TwoScores(unittest.TestCase):
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
         after = kept(0.7, 0.8, course="two")
         self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
-        for changed in ({"course_id": "one"}, {"paper_ids": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}):
+        for changed in ({"course_id": "one"}, {"paper_ids": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}, {"scorer": "older"}, {"examined": False}):
             self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
     def test_it_says_how_much_of_the_papers_a_plan_cut_or_left_out_because_nothing_was_asked_about_that(self):

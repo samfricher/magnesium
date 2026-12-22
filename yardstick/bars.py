@@ -76,10 +76,12 @@ def dropped_misses(record: Record, target: str, now_ms: int) -> Bar:
                 left[one].append(task["at_ms"])
     for item, misses in sorted(missed.items()):
         after = record.day_of(max(misses.values()))[1]
-        returns = sum(after <= when < end for when in alone[item]) + sum(after <= when < end for when in left[item])
+        back, unsaid = (sum(after <= when < end for when in some[item]) for some in (alone, left))
         for n, at in enumerate(sorted(misses.values())):
+            if back <= n < back + unsaid:
+                continue
             bar.chances += 1
-            if n >= returns:
+            if n >= back:
                 bar.faults.append(f"{record.named(item)[:80]}: missed on {study_day(at)}, never asked on a later day{' (several misses were merged into it)' if len(misses) > 1 else ''}")
     return bar
 
@@ -109,7 +111,7 @@ def lost_work(record: Record, target: str, now_ms: int) -> Bar:
 
 
 def empty_draws(record: Record, drawn: list, empty_days: list[str] = ()) -> Bar:
-    bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone.", None)
+    bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone. When it is not, that day proves nothing.", 0.50)
     days, bar.weight = defaultdict(list), 0.0
     for one in drawn:
         days[one.lot["day"]].append(one.state != "answered")

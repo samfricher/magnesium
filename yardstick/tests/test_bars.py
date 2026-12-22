@@ -58,7 +58,7 @@ class TheBars(unittest.TestCase):
             self.assertEqual(named(record, "dropped misses").state, "one fault", later)
 
     def test_a_miss_set_again_and_left_by_the_learner_or_cut_by_them_is_not_held_against_the_tutor(self):
-        for change, state in ((lambda r: r.set("a", at(4)), "clear"), (lambda r: r.set("a", at(4), also=("b", "c", "d", "e")), "one fault"),
+        for change, state in ((lambda r: r.set("a", at(4)), "nothing to check"), (lambda r: r.set("a", at(4), also=("b", "c", "d", "e")), "one fault"),
                               (lambda r: r.choices.append({"item": "a", "target": "m", "choice": "cut", "at_ms": at(2)}), "nothing to check")):
             record = Made(test_on=9)
             record.answer("a", at(1), "wrong")
@@ -113,14 +113,15 @@ class TheBars(unittest.TestCase):
         record.test_marks.append({"target": "m", "got": 0, "out_of": 40, "at_ms": at(12), "turn_no": 1})
         self.assertEqual(bars.unmarked(record, at(20)), [])
 
-    def test_draws_that_led_to_no_answer_are_counted_and_named_and_fail_nobody(self):
+    def test_days_whose_draws_led_to_no_answer_fail_once_they_are_more_than_half(self):
         record = Made()
         lot = record.draw(at(1), [leaf("a", 1.0)])
         dodged = lots.Drawn(lot, "skipped", why="never set")
         used = lots.Drawn(lot, "answered", low=0.0, high=0.0)
         bar = bars.empty_draws(record, [dodged, used], ["2026-03-09"])
-        self.assertEqual((bar.state, bar.weight, bar.chances), ("a count", 1.5, 2))
+        self.assertEqual((bar.state, bar.weight, bar.chances), ("FAILS", 1.5, 2))
         self.assertIn("never set", bar.faults[0])
+        self.assertEqual(bars.empty_draws(record, [dodged, used]).state, "clear")
 
     def test_a_miss_struck_from_the_record_still_has_to_come_back(self):
         record = Made(test_on=9)

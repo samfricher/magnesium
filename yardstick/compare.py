@@ -7,6 +7,8 @@ SAME_COURSE = "No verdict on the change: both are the same course, the later day
 OTHER_PAPERS = "No verdict on the change: the two were weighed by different papers, and one course is harder than another."
 OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and the other {} to {}, and later days are better under any tutor."
 PICKED_DAY = "No verdict on the change: one score reads its record as of a day somebody picked, with more study for the same test after it."
+OTHER_SCORER = "No verdict on the change: the two were made by different versions of this folder. Score both again with the same one."
+UNEXAMINED = "No verdict on the change: a score was made by markers that had not passed their exam on this computer. Run `python3 yardstick/run.py markers`, then score both again."
 APART, BLANK = 4, 0.05
 
 
@@ -28,6 +30,10 @@ def bar_to(before: dict, after: dict) -> str | None:
     thin = [one["says"] for one in (before, after) if one["says"] != "a verdict"]
     if thin:
         return f"No verdict: {thin[0].removeprefix('no verdict: ')}."
+    if after.get("scorer") != before.get("scorer"):
+        return OTHER_SCORER
+    if not all(one.get("examined", True) for one in (before, after)):
+        return UNEXAMINED
     if after.get("picked_day") or before.get("picked_day"):
         return PICKED_DAY
     if after["course_id"] == before["course_id"]:
