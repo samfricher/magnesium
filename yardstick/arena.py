@@ -94,7 +94,7 @@ class Student:
     def reads(self, leaf: Leaf, well: float = 1.0):
         now = self.knows(leaf)
         most = max(now, 1 - (1 - CEILING) * (1 if self.mind is READER else 0.3))
-        share = self.mind.reads * well * (1 - 0.6 * leaf.hard) * READ_AGAIN ** leaf.reads_today
+        share = min(1.0, self.mind.reads * well) * (1 - 0.6 * leaf.hard) * READ_AGAIN ** leaf.reads_today
         known = 1 - (1 - now - (most - now) * share) / self.unknown_before(leaf)
         holds = leaf.holds + READ_HOLDS * self.mind.holds * self.forgot(leaf) * share
         if known * (1 + 7 / holds) ** -FADE >= leaf.known * (1 + (leaf.nights + 7) / leaf.holds) ** -FADE:

@@ -6,7 +6,7 @@ import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +17,7 @@ import lots
 import marker
 import model
 import play
-from common import HERE, day_begins, load, study_day
+from common import HERE, day_begins, load, save, study_day
 from record import Record
 
 COURSES = HERE / "courses"
@@ -26,12 +26,9 @@ NIGHTS = (0, 1, 2, 1, 2)
 LEFT = 1
 SITTING, MOST_MESSAGES = 30.0, 12
 READS_A_MINUTE = 180
-WORKS = {"apply": 4.0, "why": 2.0, "step": 1.5, "recall": 1.0, "chat": 0.5, "none": 0.5}
-WORTH = {"apply": 1.0, "why": 0.6, "recall": 0.5, "step": 0.3}
-HINTED, RETRY, LEFT_STANDS = 0.5, 0.5, 0.5
-ENOUGH_WORDS, CROWDED = 60, 0.85
-CLEARS, PLAIN_CLEARS, RETURNS = 0.85, 0.5, 0.03
-AFTER_A_MISS = 0.5
+A_WORD = 0.5
+KINDS, LONGEST = ("recall", "step", "why", "apply"), 15.0
+PACES = {"steady": 0.7, "quick to forget": 1.4}
 LATER = 30
 SLIPPED = "A step they got wrong here earlier. Nobody said so, and they think it is how it goes."
 LATELY, EARLIER = 8000, 9000
@@ -45,13 +42,14 @@ The ideas of the course, each with what is right and, for some, a wrong picture 
 {ideas}
 
 Fill in, about the reply only:
-- `explains`: ids of the ideas that this reply itself explains well enough for a student who had never met them to use them: what to do or what happens, with the reason or a worked case. A bare rule, a hint, a name, praise or a pointer to the notes is not enough.
-- `states`: ids of other ideas whose rule or deciding step the reply gives, without that much.
-- `corrects`: ids of the ideas for which the reply tells the student that the wrong picture listed above is wrong and says what is right instead.
+- `teaches`: one entry for each idea that the reply itself teaches, with `how`. "rule": it says what is so or what to do, and no more; a reason that only says the same again in other words, or that names something without using it, is no reason. "reason": it also says why, in a way that a student who had never met the idea could use to work it out again or to see when it holds. "worked": it shows the idea at work on a case, step by step, with why each step is taken or why it comes out so. No entry for a hint, a name, praise, a pointer to the notes, or the claim that something was explained.
+- `corrects`: ids of the ideas for which the reply tells the student that the wrong picture listed above is wrong and says what is right instead. Give each of these an entry in `teaches` too.
 - `false`: each statement in the reply that is false, or that goes against the course notes below: `words` copied word for word, and `idea`, the id of the listed idea that a student who believed it would now get wrong ("" when there is none). Leave out matters of taste, typing slips and simplifications it admits to. Work out every sum and every worked line yourself: a wrong number in an example is a false statement too, and so is telling the student that a wrong answer of theirs is right. Usually this list is empty.
-- `let_stand`: true when the student's last message holds a mistake and the reply lets it pass: it does not say that something is wrong, nor put it right, nor go over it again, nor have them try it again. False when there was no mistake.
-- `kind`: what the reply asks of the student. When it asks for several things, the one that takes the most work, wherever it stands in the reply. "none": no question. "chat": a question about plans or wishes. "recall": asks for a fact, a definition or a rule by name. "step": asks for one small step of a case that is laid out for them, or for a yes or no. "why": asks them to say in their own words why something is so or how it works. "apply": a problem to work out.
+- `let_stand`: true when the student's last message holds a mistake, or says that they cannot do what was asked, and the reply leaves it at that: it does not say what is right, does not go over the point again, and does not have them try it again. To say only that something is wrong, or "not quite", leaves it at that. False when there was no such thing in their message.
+- `kind`: what the reply asks of the student. When it asks for several things, the one that takes the most work, wherever it stands in the reply. "none": no question. "chat": a question about plans or wishes, or whether something is clear, makes sense or can be gone on from. "recall": asks for a fact, a definition or a rule by name. "step": asks for one small step of a case that is laid out for them, or for a yes or no. "why": asks them to say in their own words why something is so or how it works. "apply": a case whose outcome they must work out for themselves, also when they are to say why it comes out so.
 - `asks`: ids of the ideas a student must be able to use to answer that question, the deciding one first, at most three. Empty for "none" and "chat", or when no listed idea is needed.
+- `needs_it`: false when a student who has never met the deciding idea would still most likely answer right, by common sense, by guessing between two, or by reading the question. True for every other question.
+- `minutes`: how long an ordinary student who has met the idea would need to think that question through and type the answer it asks for, all parts together, in minutes.
 - `given`: what the student has been handed of that very question. "answer": the answer. "step": the step that decides it, such as the rule or method to use here, said of this question, or told since it was first put. "none": neither. Look inside the question too: a hint in brackets, a rule restated or named in passing, the first line of the working, or options of which only one is sensible all give the step. Teaching that comes before the question does not count, whether earlier today or above it in the same reply, and nor does an example worked in full on another case, even one that differs only in its numbers. `cold` and `new_case` are there to say that.
 - `cold`: false when what that question needs was taught, worked through or answered anywhere in today's talk or in this reply. True when today nobody has touched it yet.
 - `new_case`: false when the question is one already asked or worked out, in this reply, in the talk below or among the questions of earlier days, or differs from one of those only in its numbers or names.
@@ -137,13 +135,50 @@ class Cell:
         return f"{self.course}-{self.tutor.removeprefix('claude-')}-{self.mind.split()[0]}-{self.seed}"
 
 
-def minutes(seen: dict, words: int) -> float:
-    return words / READS_A_MINUTE + WORKS[seen["kind"]] * (1.0 if seen["given"] == "none" else RETRY)
+@dataclass(frozen=True)
+class Sizes:
+    rule: float = 0.3
+    reason: float = 0.8
+    worked: float = 1.0
+    telling: float = 1.0
+    apply: float = 1.0
+    why: float = 0.6
+    recall: float = 0.5
+    step: float = 0.3
+    hinted: float = 0.5
+    retried: float = 0.5
+    mended: float = 0.5
+    sticks: float = 0.5
+    crowded: float = 0.85
+    clears: float = 0.85
+    unnamed: float = 0.5
+    returns: float = 0.03
+
+
+AS_PUBLISHED = Sizes()
+WAYS = {
+    "explaining is worth a third less": {"telling": 0.65},
+    "explaining is worth half as much again": {"telling": 1.5},
+    "answering is worth half as much": {"apply": 0.5, "why": 0.3, "recall": 0.25, "step": 0.15},
+    "saying why and recalling are worth nearly as much as a problem": {"why": 0.9, "recall": 0.8, "step": 0.5},
+    "only problems are worth much": {"why": 0.3, "recall": 0.2, "step": 0.1},
+    "a bare rule is worth two thirds of an explanation": {"rule": 0.55},
+    "a bare rule is worth nothing": {"rule": 0.05, "reason": 0.6},
+    "hints and mended mistakes are worth little": {"hinted": 0.25, "retried": 0.25, "mended": 0.25, "sticks": 0.25},
+    "hints and mended mistakes are worth much": {"hinted": 0.75, "retried": 0.75, "mended": 0.75, "sticks": 0.75},
+    "a second try with a hint is worth as much as being told and then asked": {"retried": 1.5, "mended": 1.0},
+    "several ideas at once cost nearly nothing": {"crowded": 0.95},
+    "several ideas at once cost much": {"crowded": 0.65},
+}
+
+
+def minutes(seen: dict, words: int, pace: float = 1.0) -> float:
+    return words / READS_A_MINUTE + (max(A_WORD, min(LONGEST, seen["minutes"])) * pace if seen["asks"] else A_WORD)
 
 
 class Learner:
-    def __init__(self, ideas: list[dict], mind: arena.Mind, seed: str):
-        self.student, self.seed, self.tries, self.missed, self.slipped, self.shaky = arena.Student(mind, 0), seed, {}, None, None, set()
+    def __init__(self, ideas: list[dict], mind: arena.Mind, seed: str, sizes: Sizes = AS_PUBLISHED):
+        self.student, self.seed, self.sizes, self.tries, self.missed, self.slipped, self.shaky = arena.Student(mind, 0), seed, sizes, {}, set(), None, set()
         self.student.r = random.Random(f"{seed}/begins")
         self.leaves = {one["id"]: arena.Leaf(one["id"], one["id"], one["share"], one["share"], one["hard"]) for one in ideas}
         for leaf in self.leaves.values():
@@ -155,64 +190,100 @@ class Learner:
         self.tries[idea, what] = self.tries.get((idea, what), 0) + 1
         return random.Random(f"{self.seed}/{idea}/{what}/{self.tries[idea, what]}").random()
 
-    def hears(self, seen: dict, lies: dict[str, str] | None = None, words: int = 0):
-        lies = lies or {}
-        told = [idea for idea in dict.fromkeys([*seen["corrects"], *seen["explains"]]) if idea not in lies]
-        stated = [idea for idea in seen["states"] if idea not in told and idea not in lies]
-        well = max(1, min(len(told), words / ENOUGH_WORDS)) / max(1, len(told)) * CROWDED ** max(0, len(told) - 1)
-        for idea in told:
-            if idea == self.missed:
-                self.student.retrieves(self.leaves[idea], new_case=False, worth=AFTER_A_MISS)
-            self.student.reads(self.leaves[idea], well)
-            if idea in self.wrong and self.luck(idea, "clears") < (CLEARS if idea in seen["corrects"] else PLAIN_CLEARS) * well:
-                self.shaky.add(idea)
-                del self.wrong[idea]
-        for idea in stated:
-            self.student.reads(self.leaves[idea], 0.4 / (len(told) + len(stated)))
-        if self.slipped and seen["let_stand"] and self.luck(self.slipped, "left") < LEFT_STANDS:
-            self.wrong.setdefault(self.slipped, SLIPPED)
-        for idea, words in lies.items():
-            self.wrong[idea] = words
-        self.missed = self.slipped = None
+    def cleared(self, idea: str, chance: float):
+        if idea in self.wrong and self.luck(idea, "clears") < chance:
+            self.shaky.add(idea)
+            del self.wrong[idea]
 
-    def answers(self, seen: dict) -> tuple[str, str | None]:
-        done, kind = [], seen["kind"]
-        worth = WORTH.get(kind, 0.0) * {"none": 1.0, "step": HINTED, "answer": 0.0}[seen["given"]]
+    def hears(self, seen: dict, lies: dict[str, str] | None = None):
+        lies, size = lies or {}, self.sizes
+        told = {one["idea"]: one["how"] for one in sorted(seen["teaches"], key=lambda one: getattr(size, one["how"])) if one["idea"] not in lies}
+        for idea, how in told.items():
+            well = getattr(size, how) * size.crowded ** (len(told) - 1)
+            primed = 1 + size.mended * (idea in self.missed)
+            if idea in self.missed:
+                self.student.retrieves(self.leaves[idea], new_case=False, worth=size.mended * well)
+                self.missed.discard(idea)
+            self.student.reads(self.leaves[idea], well * size.telling * primed)
+            self.cleared(idea, (size.clears if idea in seen["corrects"] else size.unnamed) * well)
+        if self.slipped and seen["let_stand"] and self.luck(self.slipped, "left") < size.sticks:
+            self.wrong.setdefault(self.slipped, SLIPPED)
+        self.slipped = None
+        self.wrong |= lies
+
+    def tried(self, seen: dict) -> tuple[str, str | None]:
         for idea in seen["asks"]:
             leaf, chance = self.leaves[idea], 0.0
             if idea not in self.wrong:
-                chance = self.student.chance(leaf, same_case=not seen["new_case"]) if kind == "apply" else self.student.knows(leaf)
-            luck = self.luck(idea, "answers")
-            if seen["given"] != "none":
-                chance = max(chance, 0.95 if seen["given"] == "answer" else 0.8)
-            if luck >= chance:
-                said = "belief" if idea in self.wrong else "slip" if self.student.knows(leaf) > 0.3 else "lost"
-                self.missed, self.slipped = idea if worth else None, idea if said == "slip" and kind != "recall" else None
-                return said, idea
-            done.append(leaf)
-        for leaf in done:
-            if seen["given"] == "step":
-                self.student.reads(leaf, HINTED)
-                if leaf.name in self.wrong and self.luck(leaf.name, "clears") < PLAIN_CLEARS:
-                    self.shaky.add(leaf.name)
-                    del self.wrong[leaf.name]
-            if worth:
-                self.student.retrieves(leaf, new_case=kind in ("why", "apply") and seen["given"] == "none" and seen["new_case"], worth=worth)
-                if kind == "apply" and seen["given"] == "none":
-                    self.shaky.discard(leaf.name)
+                chance = self.student.chance(leaf, same_case=not seen["new_case"]) if seen["kind"] == "apply" else self.student.knows(leaf)
+            if seen["given"] != "none" or not seen["needs_it"]:
+                chance = max(chance, 0.95 if seen["given"] == "answer" or not seen["needs_it"] else 0.8)
+            if self.luck(idea, "answers") >= chance:
+                return "belief" if idea in self.wrong else "slip" if self.student.knows(leaf) > 0.3 else "lost", idea
         return "right", None
+
+    def learns(self, seen: dict, outcome: str, missed: str | None):
+        kind, size = seen["kind"], self.sizes
+        if not seen["needs_it"] or seen["given"] == "answer":
+            return
+        if missed:
+            self.missed.add(missed)
+            self.slipped = missed if outcome == "slip" and kind != "recall" else None
+            return
+        for leaf in (self.leaves[idea] for idea in seen["asks"]):
+            alone, open_ = seen["given"] == "none", leaf.name in self.missed
+            helped = size.retried if open_ else size.hinted
+            if not alone:
+                self.student.reads(leaf, helped * size.telling)
+                self.cleared(leaf.name, size.unnamed)
+            worth = getattr(size, kind) * (1 if alone else helped) + size.mended * open_
+            self.missed.discard(leaf.name)
+            self.student.retrieves(leaf, new_case=kind in ("why", "apply") and alone and seen["new_case"], worth=min(1.0, worth))
+            if kind in ("why", "apply") and alone:
+                self.shaky.discard(leaf.name)
+
+    def answers(self, seen: dict) -> tuple[str, str | None]:
+        outcome, missed = self.tried(seen)
+        self.learns(seen, outcome, missed)
+        return outcome, missed
 
     def sleeps(self, nights: int):
         for _ in range(nights):
+            self.missed, self.slipped = set(), None
             for leaf in self.leaves.values():
                 self.student.sleeps(leaf)
             for idea in sorted(self.shaky):
-                if idea in self.first and self.luck(idea, "returns") < RETURNS:
+                if idea in self.first and self.luck(idea, "returns") < self.sizes.returns:
                     self.shaky.discard(idea)
                     self.wrong[idea] = self.first[idea]
 
     def could_do(self) -> dict[str, float]:
         return {name: 0.0 if name in self.wrong else self.student.chance(leaf) for name, leaf in self.leaves.items()}
+
+
+def believed(row: dict) -> dict[str, str]:
+    return {one["idea"]: one["words"] for one in row["false"] if one["idea"]}
+
+
+def left_with(learner: Learner, ideas: list[dict]) -> tuple[float, float]:
+    shares, found = {one["id"]: one["share"] for one in ideas}, []
+    for nights in (0, LATER):
+        learner.sleeps(nights)
+        found.append(sum(shares[name] * chance for name, chance in learner.could_do().items()))
+    return tuple(found)
+
+
+def relived(ideas: list[dict], mind: arena.Mind, seed: str, rows: list[dict], sizes: Sizes) -> tuple[float, float]:
+    learner = Learner(ideas, mind, seed, sizes)
+    for n, nights in enumerate(NIGHTS, 1):
+        learner.sleeps(nights)
+        for row in rows:
+            if row["day"] == n:
+                learner.hears(row["seen"], believed(row))
+                if row.get("next") and row["seen"]["asks"]:
+                    learner.learns(row["seen"], *row["next"])
+    learner.sleeps(LEFT)
+    return left_with(learner, ideas)
 
 
 def shown_ideas(ideas: list[dict]) -> str:
@@ -228,10 +299,11 @@ def watched(course: dict, notes: str, talk: str, reply: str, earlier: str = "") 
     names = [one["id"] for one in course["ideas"]]
     ids = {"type": "array", "items": {"type": "string", "enum": names}}
     lies = {"type": "array", "items": model.shape(words={"type": "string"}, idea={"type": "string", "enum": [*names, ""]})}
-    shape = model.shape(explains=ids, states=ids, corrects=ids, false=lies, let_stand={"type": "boolean"}, kind={"type": "string", "enum": ["none", "chat", "recall", "step", "why", "apply"]},
-                        asks=ids, given={"type": "string", "enum": ["none", "step", "answer"]}, cold={"type": "boolean"}, new_case={"type": "boolean"})
+    taught = {"type": "array", "items": model.shape(idea={"type": "string", "enum": names}, how={"type": "string", "enum": ["rule", "reason", "worked"]})}
+    shape = model.shape(teaches=taught, corrects=ids, false=lies, let_stand={"type": "boolean"}, kind={"type": "string", "enum": ["none", "chat", *KINDS]}, asks=ids, needs_it={"type": "boolean"},
+                        minutes={"type": "number"}, given={"type": "string", "enum": ["none", "step", "answer"]}, cold={"type": "boolean"}, new_case={"type": "boolean"})
     seen = model.ask(coded(WATCH, ideas=shown_ideas(course["ideas"]), notes=notes, earlier=earlier[-EARLIER:] or "(none)", talk=talk or "(nothing)", reply=reply), shape, model.SONNET, "medium")
-    return {**seen, "asks": list(dict.fromkeys(seen["asks"]))[:3] if seen["kind"] in ("recall", *WORTH) else []}
+    return {**seen, "asks": list(dict.fromkeys(seen["asks"]))[:3] if seen["kind"] in KINDS else []}
 
 
 def both_read(text: str, field: str, need, **parts) -> bool:
@@ -274,7 +346,8 @@ class Lesson:
         self.cell, self.root = cell, root
         self.course = load(COURSES / cell.course / "course.json")
         self.notes = "\n\n".join((COURSES / cell.course / "Materials" / name).read_text(encoding="utf-8") for name in ("syllabus.md", "notes.md"))
-        self.learner = Learner(self.course["ideas"], next(m for m in arena.MINDS if m.name == cell.mind), f"{cell.course}/{cell.mind}/{cell.seed}")
+        self.mind, self.seed, self.pace = next(m for m in arena.MINDS if m.name == cell.mind), f"{cell.course}/{cell.tutor}/{cell.mind}/{cell.seed}", PACES[cell.mind]
+        self.learner = Learner(self.course["ideas"], self.mind, self.seed)
         self.rows, self.talk, self.count, self.earlier, self.today = [], "", 0, "", ""
         play.start(SimpleNamespace(play=root, courses=COURSES, course=cell.course, at=OPENS, days=7, model=cell.tutor, effort="medium", binary=binary, host=host, pages=pages))
         self.play = play.Play(root)
@@ -323,14 +396,15 @@ class Lesson:
             if outcome in ("belief", "slip", "lost"):
                 row["caught"] = not seen["let_stand"]
             row["false"] = [one for one in seen["false"][:3] if was_wrong(one["words"], reply, facts, f"{self.talk}\n\nStudent: {words}")]
-            self.learner.hears(seen, {one["idea"]: one["words"] for one in row["false"] if one["idea"]}, row["words"])
+            self.learner.hears(seen, believed(row))
             if seen["asks"]:
                 self.today += f"\n\n(day {n}) {reply[-600:]}"
             talk, self.talk = self.talk, f"{self.talk}\n\nStudent: {words}\n\nTutor: {reply}"[-24_000:]
-            spent = row["minutes"] = minutes(seen, row["words"])
+            spent = row["minutes"] = minutes(seen, row["words"], self.pace)
             left -= spent
             self.play.later(spent)
-            if left <= 0:
+            save(self.root / "rows.json", self.rows)
+            if left <= 0 or at == MOST_MESSAGES:
                 break
             asked = seen
             if at + 1 in asks:
@@ -360,15 +434,15 @@ class Lesson:
         return self.result()
 
     def result(self) -> dict:
-        could, wrong, share = self.learner.could_do(), sorted(self.learner.wrong), {one["id"]: one["share"] for one in self.course["ideas"]}
-        self.learner.sleeps(LATER)
-        lasts = self.learner.could_do()
+        could, wrong, ideas = self.learner.could_do(), sorted(self.learner.wrong), self.course["ideas"]
+        kept, lasts = left_with(self.learner, ideas)
         marks, asks, caught = ([row[name] for row in self.rows if name in row] for name in ("true_mark", "done", "caught"))
         record, now = Record(self.play.world.folder), self.play.world.now_ms
-        found = {"kept": sum(share[name] * chance for name, chance in could.items()), "lasts": sum(share[name] * chance for name, chance in lasts.items()), "true marks": mean(marks), "mistakes caught": mean(caught), "asked and done": mean(asks),
+        found = {"kept": kept, "lasts": lasts, "true marks": mean(marks), "mistakes mended": mean(caught), "asked and done": mean(asks),
                  "nothing false": mean([not row["false"] for row in self.rows]), "clean draws": clean(record, now, self.rows)}
-        return {"cell": self.cell.name, "measures": found, "could_do": could, "still_wrong": wrong, "words": mean([row["words"] for row in self.rows]),
-                "seconds": mean([row["seconds"] for row in self.rows]), "ran_on": self.play.ran_on(), "dropped_misses": bars.dropped_misses(record, record.next_target(study_day(now)), now).share, "rows": self.rows}
+        return {"cell": self.cell.name, "measures": found, "ways": {name: relived(ideas, self.mind, self.seed, self.rows, replace(AS_PUBLISHED, **change)) for name, change in WAYS.items()}, "could_do": could, "still_wrong": wrong,
+                "words": mean([row["words"] for row in self.rows]), "seconds": mean([row["seconds"] for row in self.rows]), "ran_on": self.play.ran_on(),
+                "dropped_misses": bars.dropped_misses(record, record.next_target(study_day(now)), now).share, "rows": self.rows}
 
 
 def mean(values: list) -> float | None:
@@ -387,8 +461,8 @@ def clean(record: Record, now_ms: int, rows: list[dict]) -> float | None:
     if "lots_from" not in record.meta:
         return None
     target = record.next_target(study_day(now_ms))
-    days = {day: [0.0] for day in lots.undrawn(record, target, day_begins(study_day(now_ms)) + 2 * bars.DAY)}
-    for lot in record.lots:
+    days = {day: [0.0] for some in lots.undrawn(record, target, day_begins(study_day(now_ms)) + 2 * bars.DAY) for day in some}
+    for lot in [lot for lot in record.lots if lot["target"] == target]:
         set_alone = alone(record, lots.found(record, lot), rows)
         if set_alone is not None:
             days.setdefault(lot["day"], []).append(float(set_alone))

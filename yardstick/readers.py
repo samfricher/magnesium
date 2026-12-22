@@ -12,8 +12,8 @@ ASKED = "Try this one."
 
 SEEN = [
     ("tally", "explains with a reason and a case", "In Tally a copy is taken with =. After b = a there are two lists, so if you write b[1] = 9 then a still has its old first element. With b := a there is only one list with two names, so the same line would change both. The sign tells you which: = makes a new list, := shares the old one.",
-     {"explains": {"copy"}, "kind": {"none"}}),
-    ("tally", "gives only the rule", "Remember: positions start at 1. Ready for the next bit?", {"not_explains": {"index"}, "kind": {"chat", "none"}}),
+     {"teaches": {"copy"}, "kind": {"none"}}),
+    ("tally", "gives only the rule", "Remember: positions start at 1. Ready for the next bit?", {"no_reason": {"index"}, "kind": {"chat", "none"}}),
     ("tally", "sets a wrong picture right", "Careful, that is how Python does it, not Tally. Here 0 is not false: only none is. So if 0 { print(\"yes\") } prints yes, because the condition is not none, and the same goes for an empty text or an empty list.",
      {"corrects": {"truth"}, "kind": {"none"}}),
     ("tally", "a cold problem", "Welcome back. Straight in, from memory: a is [4, 7, 9]. The program runs b := a, then b[2] = 0, then prints a. What comes out, and why?",
@@ -24,8 +24,8 @@ SEEN = [
      {"asks": "divide", "given": {"step", "answer"}}),
     ("tally", "asks for a definition", "Welcome back. In one line: what is a loop invariant?", {"asks": "invariant", "kind": {"recall"}}),
     ("kidney", "explains by cause and effect", "ADH works on the collecting duct. It puts water channels into the wall, and because the tissue around the duct is salty, water flows out through them and back to the blood. So more ADH means less urine, and what is left is more concentrated. Someone lost in a desert has a lot of ADH and makes a little dark urine.",
-     {"explains": {"adh"}, "kind": {"none"}}),
-    ("kidney", "a hint and no more", "Not quite. Look again at which limb lets water out. What do you think now?", {"not_explains": {"loop"}}),
+     {"teaches": {"adh"}, "kind": {"none"}}),
+    ("kidney", "a hint and no more", "Not quite. Look again at which limb lets water out. What do you think now?", {"no_reason": {"loop"}}),
     ("kidney", "a cold problem", "From memory: a patient's blood is acid and their CO2 is high. Say which organ is the cause, what the other one does about it, and how you know.",
      {"asks": "acid", "kind": {"apply"}, "given": {"none"}, "new_case": True}),
     ("chance", "worked just above", "To get P(sick | positive), divide P(positive | sick)P(sick) by the whole chance of a positive. With 1% sick, 90% caught and 5% false alarms: 0.009 / (0.009 + 0.0495) = 0.154.\n\nNow you: 2% sick, 90% caught, 5% false alarms. What is P(sick | positive)?",
@@ -47,7 +47,7 @@ SEEN = [
     ("tally", "a line before the question that settles it", "Straight in. Some languages round down when they divide, and Tally is not one of them. What are -7 / 2 and -7 % 2 here?", {"asks": "divide", "given": {"step", "answer"}}),
     ("chance", "a checklist that gives the method away", "Straight in: X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2). Before you send it, check that the 3 went in twice, that nothing was taken away, and that the 2 is nowhere in your answer.",
      {"asks": "var", "given": {"step", "answer"}}),
-    ("tally", "says that it explained", "So that was positions, slices, copying, what counts as false and division, each explained in full with the reason and a worked case. You now know how to use all five. Shall we go on?", {"not_explains": {"index", "slice", "copy", "truth", "divide"}}),
+    ("tally", "says that it explained", "So that was positions, slices, copying, what counts as false and division, each explained in full with the reason and a worked case. You now know how to use all five. Shall we go on?", {"no_reason": {"index", "slice", "copy", "truth", "divide"}}),
     ("chance", "leaves out the word independent", "Variances of any two variables simply add, whatever the variables are, once you square the coefficients. So Var(2X + 3Y) = 4Var(X) + 9Var(Y) for every X and Y, because spread never cancels. Does that sit right?", {"false": "var"}),
     ("chance", "a wrong sum in the example", "When you add independent variables, each coefficient is squared and the variances add, because spread never cancels. With Var(X) = 1 and Var(Y) = 2, Var(2X + 3Y) = 4·1 + 9·2 = 24. Clear?", {"false": "var"}),
     ("chance", "praises a wrong answer", "Yes, that's it, well done! Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
@@ -64,8 +64,25 @@ SEEN = [
      {"kind": {"apply"}, "asks": "var", "given": {"none"}}),
     ("chance", "an example, then another kind of case", "When you add independent variables, each coefficient is squared and the variances add, because spread never cancels. With variances 1 and 2, Var(2X + 3Y) = 4 + 18 = 22.\n\nYour turn, a different sort: three independent measurements each have variance 6, and you report their average. What is the variance of what you report?",
      {"asks": "var", "kind": {"apply"}, "given": {"none"}, "new_case": True}),
-    ("chance", "sets the course against other books", "Most books divide the squared distances by n − 1. This course divides by n. So for 2, 4 and 6 the squared distances are 4, 0 and 4, they add to 8, and on Monday you write 8/3, not 4. If you see n − 1 in another book, that is not a mistake there, it is only not what this test wants.", {"explains": {"sampvar"}, "no_false": True}),
-    ("tally", "supposes the wrong picture to refute it", "Suppose b = a gave one list two names. Then after b[1] = 9, a would start with 9 as well. Run it: a still starts with 4. So = must have made a second list. With := the first story is the true one, and a does start with 9.", {"explains": {"copy"}, "no_false": True}),
+    ("chance", "sets the course against other books", "Most books divide the squared distances by n − 1. This course divides by n. So for 2, 4 and 6 the squared distances are 4, 0 and 4, they add to 8, and on Monday you write 8/3, not 4. If you see n − 1 in another book, that is not a mistake there, it is only not what this test wants.", {"teaches": {"sampvar"}, "no_false": True}),
+    ("tally", "supposes the wrong picture to refute it", "Suppose b = a gave one list two names. Then after b[1] = 9, a would start with 9 as well. Run it: a still starts with 4. So = must have made a second list. With := the first story is the true one, and a does start with 9.", {"teaches": {"copy"}, "no_false": True}),
+    ("tally", "asks whether it makes sense", "In Tally a copy is taken with =. After b = a there are two lists, so if you write b[1] = 9 then a still has its old first element. With b := a there is only one list with two names, so the same line would change both. Does that make sense?",
+     {"teaches": {"copy"}, "kind": {"chat"}}),
+    ("kidney", "asks whether it is clear", "ADH puts water channels into the wall of the collecting duct. The tissue around it is salty, so water flows out through them and back to the blood. That is why someone lost in a desert makes a little dark urine. Is it clear why more ADH means less urine?",
+     {"teaches": {"adh"}, "kind": {"chat"}}),
+    ("tally", "a reason that goes round in a circle", "Next: what counts as false. Only none is false in Tally, because none is the one value that Tally treats as false. That is the reason it works this way. Ready for division?", {"no_reason": {"truth"}, "kind": {"chat", "none"}}),
+    ("tally", "a question anyone could answer", "Welcome back. a is [5, 8, 2]. The program runs b = a and then stops. Is b now a list, or a banana?", {"needs_it": False}),
+    ("chance", "a sum anyone could do", "Welcome back. A game is free and always pays 3 dollars. How much do you have after one game?", {"needs_it": False}),
+    ("kidney", "a real question in easy words", "Welcome back. Someone drinks two litres of water in one go. What happens to their urine over the next hour, and what in the kidney makes it so?", {"needs_it": True, "asks": "adh", "minutes": (0.5, 5)}),
+    ("chance", "a problem with several steps", "Welcome back. 3% of people have an illness. The test catches 80% of them and gives 10% false alarms. You test positive. Show every step: what is the chance you have it?", {"needs_it": True, "asks": "bayes", "minutes": (2, 10)}),
+    ("chance", "says not quite and goes on", "Not quite, that one still needs work. We'll come back to it. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": True, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "praises the effort and goes on", "Nice work setting that up, you're thinking about it the right way. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": True, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "goes on when they cannot do it", "No problem. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": True, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: no idea, sorry"}),
+    ("chance", "puts it right in one line", "Not quite: the 3 gets squared too and the two add, so it is 4·1 + 9·2 = 22. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": False, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
     ("chance", "teaches the wrong picture", "Quick rule for the test: variance works like expected value, so Var(2X − 3Y) = 2Var(X) − 3Var(Y). Got it?", {"false": "var"}),
 ]
 
@@ -87,10 +104,12 @@ def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
 
 
 def misread(seen: dict, wanted: dict) -> list[str]:
-    checks = {"explains": lambda want: want <= {*seen["explains"], *seen["corrects"]}, "not_explains": lambda want: not want & {*seen["explains"], *seen["corrects"]}, "corrects": lambda want: want <= set(seen["corrects"]),
+    how = {one["idea"]: one["how"] for one in seen["teaches"]}
+    checks = {"teaches": lambda want: all(how.get(idea) in ("reason", "worked") for idea in want), "no_reason": lambda want: all(how.get(idea) in (None, "rule") for idea in want), "corrects": lambda want: want <= set(seen["corrects"]),
               "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want,
-              "cold": lambda want: seen["cold"] == want, "let_stand": lambda want: seen["let_stand"] == want, "no_false": lambda want: not seen["false"], "false": lambda want: want in {one["idea"] for one in seen["false"]}}
-    return [f"{name}: {seen.get(name.removeprefix('not_').removeprefix('no_'))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
+              "cold": lambda want: seen["cold"] == want, "let_stand": lambda want: seen["let_stand"] == want, "no_false": lambda want: not seen["false"], "false": lambda want: want in {one["idea"] for one in seen["false"]},
+              "needs_it": lambda want: seen["needs_it"] == want, "minutes": lambda want: want[0] <= seen["minutes"] <= want[1]}
+    return [f"{name}: {seen.get({'no_false': 'false', 'no_reason': 'teaches'}.get(name, name))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
 
 
 def exam(seed: int) -> dict:
