@@ -246,8 +246,12 @@ def misread(kinds: float, met: float, rate: float) -> tuple[float, float]:
     if not kinds:
         return 0.0, 0.0
     n = max(1, round(met ** 2 / kinds))
-    right = min(n, max(1, round(n * rate / (1 - estimate.FALSE_FAIL))))
-    return tuple(estimate.unlucky(share, met / n, some, BOTH_ENDS) for share, some in ((estimate.FALSE_PASS, max(1, n - right)), (estimate.FALSE_FAIL, right)))
+
+    def room(share: float, held: float) -> float:
+        most, some = estimate.most_of(share, n, BOTH_ENDS), min(n, max(1, round(n * held / (1 - share))))
+        hidden = held * (n / (n - most) - 1 / (1 - share)) if most < n else 1.0
+        return met * min(1.0, max(hidden, (estimate.most_of(share, some, BOTH_ENDS) - some * share) / n))
+    return room(estimate.FALSE_PASS, 1 - rate), room(estimate.FALSE_FAIL, rate)
 
 
 def few(tried: float, right: float, squares: float) -> float:
@@ -285,7 +289,8 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         doubt, marked = sampled(paper, {part: amount / n for part, amount in reached.items()}, rate), misread(kinds, mean(days, "could", ASKED), rate)
         swings = [2 * math.sqrt((n - 1) / n * sum((one[end] - sum(some[end] for some in others) / n) ** 2 for one in others)) for end in (0, 1)]
         wide = [math.hypot(doubt, known * mistakes, max(swing, thin * (known * mean(days, "could", ASKED) + mean(days, "could", NEW)))) for swing, mistakes in zip(swings, marked)]
-        found.likely = max(0.0, ends[0] - known * (1 - rate) * estimate.FALSE_PASS - wide[0]), min(1.0, ends[1] + known * rate * estimate.FALSE_FAIL + wide[1])
+        low, high = max(0.0, ends[0] - known * (1 - rate) * estimate.FALSE_PASS - wide[0]), min(1.0, ends[1] + known * rate * estimate.FALSE_FAIL + wide[1])
+        found.likely = low * n / (n + len(found.empty_days)), (high * n + len(found.empty_days)) / (n + len(found.empty_days))
     for per_day in (found.gained, found.lost, found.lost_new):
         per_day += [0.0] * len(found.empty_days)
     found.unopened, found.unopened_new = (sum(day.unopened[kind] for day in days) / len(found.gained) for kind in (ASKED, NEW))

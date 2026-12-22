@@ -9,18 +9,18 @@ FEW_KINDS = 60
 STAKES = (0.5, 1.5, 5.0)
 
 
-def unlucky(share: float, unit: float, n: int, sure: float) -> float:
+def most_of(share: float, n: int, sure: float) -> float:
     if n >= FEW_KINDS:
-        return (1.65 if sure <= SURE else 2.0) * unit * math.sqrt(share * (1 - share) * n)
+        return share * n + (1.65 if sure <= SURE else 2.0) * math.sqrt(share * (1 - share) * n)
     wrong, sofar = 0, (1 - share) ** n
     while sofar < sure and wrong < n:
         wrong += 1
         sofar += math.comb(n, wrong) * share ** wrong * (1 - share) ** (n - wrong)
-    return unit * (wrong - n * share)
+    return wrong
 
 
 def allowance(share: float, kinds: float = 0.0, slips: float = 0.0) -> tuple[float, float]:
-    return share + slips, max(unlucky(share, kinds, round(1 / kinds), SURE), 1.65 * math.sqrt(share * (1 - share) * kinds)) if kinds else 0.0
+    return share + slips, max(kinds * most_of(share, round(1 / kinds), SURE) - share, 1.65 * math.sqrt(share * (1 - share) * kinds)) if kinds else 0.0
 
 
 def grown(values: list[float]) -> list[float]:

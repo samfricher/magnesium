@@ -96,7 +96,7 @@ class TheScore(unittest.TestCase):
         self.assertEqual((least(found), found.likely[0]), (0.0, 0.0))
 
     def test_what_the_plan_never_names_is_nothing_at_one_end_and_as_good_as_the_rest_at_the_other(self):
-        found = scored(1.0, on=paper(0.6, 0.6, a=1.0), leaves=[leaf("a", 1.0, questions=["qa"])], n=100)
+        found = scored(1.0, on=paper(0.6, 0.6, **{one["item"]: 1 / 40 for one in KINDS}), leaves=KINDS, n=100)
         self.assertTrue(0 < found.likely[0] <= 0.4, found.likely)
         self.assertEqual(found.likely[1], 1.0)
 
@@ -178,6 +178,17 @@ class TheScore(unittest.TestCase):
         allowed = [scored(1.0, on=paper(links={f"{n}": [f"k{n}"] for n in range(len(some))}, **{f"{n}": 1 / len(some) for n in range(len(some))}), leaves=some).allowed for some in (few, many)]
         self.assertGreater(allowed[0][1], allowed[1][1] + 0.05)
 
+    def test_the_likely_range_still_holds_the_truth_when_the_markers_are_wrong_about_two_kinds_of_six(self):
+        leaves = [leaf(f"k{n}", 1 / 6, questions=[f"qk{n}"]) for n in range(6)]
+        for denied in (0, 1, 2):
+            record, r, found = Made(), random.Random(denied), []
+            for day in range(1, 61):
+                lot = record.draw(at(day), leaves)
+                seen = float(r.random() < 0.7 and int(lot["item"][1:]) >= denied)
+                found.append(lots.Drawn(lot, "answered", low=seen, high=seen))
+            low, high = score.score(record, "m", found, paper(**{one["item"]: 1 / 6 for one in leaves})).likely
+            self.assertTrue(low < 0.7 < high, (denied, low, high))
+
     def test_many_noted_questions_of_one_kind_are_still_one_kind(self):
         kinds = {f"{n}": n % 4 for n in range(24)}
         stands = {f"q{n}": {part for part, kind in kinds.items() if kind == kinds[f"{n}"]} for n in range(24)}
@@ -190,6 +201,10 @@ class TheScore(unittest.TestCase):
         self.assertGreater(with_.asked[1], without.asked[1])
         with_, without = scored(0.5, empty=["x"] * 10), scored(0.5)
         self.assertLess(least(with_), least(without))
+        on = paper(**{one["item"]: 1 / 40 for one in KINDS})
+        with_, without = (scored(0.5, on=on, leaves=KINDS, empty=some).likely for some in (["x"] * 10, ()))
+        self.assertLess(with_[0], without[0])
+        self.assertGreater(with_[1], without[1])
 
     def test_the_more_questions_the_markers_throw_out_the_less_the_rest_are_trusted(self):
         def with_voids(share):
