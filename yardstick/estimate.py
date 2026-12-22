@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.07, 0.07, 0.10, 0.10
+FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.08, 0.07, 0.10, 0.10
 FOUR_WEEKS = 28
 GRID = 400
 STAKES = (0.5, 1.5, 5.0)

@@ -54,7 +54,7 @@ class Made(Record):
     def draw(self, when: int, leaves: list, nth: int = 1, target: str = "m") -> dict:
         of = lambda question: self.items.get(question) or {}
         noted = {question: {"title": question, "file": (self.files.get(of(question).get("file")) or (None,))[0], "ref": of(question).get("ref"), "at": of(question).get("anchor_start")} for leaf in leaves for question in leaf["questions"]}
-        day, frame = lots.study_day(when).isoformat(), json.dumps({"leaves": leaves, "noted": noted, "names": {leaf.get("under") or leaf["item"]: self.named(leaf.get("under") or leaf["item"]) for leaf in leaves}})
+        day, frame = lots.study_day(when).isoformat(), json.dumps({**({"test_at": test} if (test := (self.targets.get(target) or {}).get("at")) else {}), "leaves": leaves, "noted": noted, "names": {leaf.get("under") or leaf["item"]: self.named(leaf.get("under") or leaf["item"]) for leaf in leaves}})
         if nth == 1:
             self.word("learner", "I'm back", when)
         taken = [lot["item"] for lot in self.lots if (lot["target"], lot["day"]) == (target, day)]

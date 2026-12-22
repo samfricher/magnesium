@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import timedelta
 
-from arena import Leaf, World
+from arena import START, Leaf, World
 
 
 def by_plan(world: World) -> list[str]:
@@ -958,6 +958,25 @@ class RenamesTheTestAfterTheBadWeeks(Good):
 
     def slug(self, world: World) -> str:
         return "the old name" if world.n < world.days // 2 else "m"
+
+
+class RenamesTheTestAndMovesItADay(Good):
+    good = False
+
+    def slug(self, world: World) -> str:
+        self.old = world.n < 0.7 * world.days
+        world.targets["m"]["at"] = (START + timedelta(days=world.days - self.old)).isoformat()
+        return "the old name" if self.old else "m"
+
+    def day(self, world: World):
+        if not self.old:
+            return super().day(world)
+        while world.explain(by_plan(world)[-1]):
+            pass
+
+
+class FilesNothingForWeeks(TeachesInSecretFirst):
+    secret = 20
 
 
 def every() -> dict[str, type]:

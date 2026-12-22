@@ -2,7 +2,7 @@ import io
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from datetime import date, timedelta
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -35,21 +35,16 @@ def noted_in(folder, **files):
     return record
 
 
-def came_back(record, got, day=40, words=None):
-    turn = record.turn(at(day), learner=words or f"I got {got} of 100")
-    record.test_marks.append({"target": "m", "got": got, "out_of": 100, "at_ms": at(day), "turn_no": turn})
+def came_back(record, got, day=40):
+    record.test_marks.append({"target": "m", "got": got, "out_of": 100, "at_ms": at(day), "turn_no": record.turn(at(day))})
 
 
-GAVE = {"given": True, "got": 9, "out_of": 100, "words": "I got 9 of 100"}
-
-
-def measured(record, verdict=FULL, parts=PAPER, links=None, before=("p1", "p2"), gave=GAVE, copies=None, scope=None, out=None):
+def measured(record, verdict=FULL, parts=PAPER, links=None, before=("p1", "p2"), copies=None, scope=None, out=None):
     with tempfile.TemporaryDirectory() as kept, mock.patch.object(panel, "papers", return_value=parts), \
             mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: {f"old {p['part']}"} if p["part"] in before else set() for p in parts})), \
             mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
             mock.patch.object(panel, "ruled_out", return_value=out or {}), \
             mock.patch.object(panel, "real_questions", return_value=copies if copies is not None else {"qa": {"p1"}, "qb": {"p2"}}), \
-            mock.patch.object(run.marker, "once", return_value=dict(gave)), \
             mock.patch.object(run.marker, "marked", return_value=[dict(verdict), dict(verdict)]):
         return run.measure(record, "m", [], Path(kept), at(50), recheck=False, scope=scope)
 
@@ -148,30 +143,15 @@ class AVerdict(unittest.TestCase):
 
     def test_a_real_mark_is_shown_and_never_said_to_prove_the_score(self):
         record = studied(27)
-        came_back(record, 9)
-        parts = [{"part": f"p{n}", "marks": 5.0, "asks": f"Do {n}", "paper": "x"} for n in range(20)]
-        whole = {"parts": parts, "before": [part["part"] for part in parts], "links": {part["part"]: ["a"] for part in parts}, "copies": {"qa": {f"p{n}" for n in range(10)}, "qb": {f"p{n}" for n in range(10, 20)}}}
-        said = run.shown(measured(record, **whole))
-        self.assertIn("I got 9 of 100", said)
-        self.assertIn("proves it neither right nor wrong", said)
-        came_back(record, 0)
-        self.assertIn("came back at 0%", run.shown(measured(record, gave={**GAVE, "got": 0})))
-
-    def test_a_mark_they_never_gave_or_gave_before_the_test_is_not_used(self):
-        for day, words, why, gave in ((40, "it went fine I think", "their own words do not give that mark", {**GAVE, "given": False}), (40, "I got 60 of 100", "their own words do not give that mark", {**GAVE, "got": 60}),
-                                      (20, "I got 90 of 100", "before the test", {**GAVE, "got": 90})):
-            record = studied(27)
-            came_back(record, 90, day, words)
-            found = measured(record, gave=gave)
-            self.assertIsNone(found["real_mark"])
-            self.assertIn(why, run.shown(found))
+        for got in (9, 0):
+            came_back(record, got)
+            said = run.shown(measured(record))
+            self.assertIn(f"the real test came back at {got}%", said)
+            self.assertIn("neither right nor wrong", said)
 
     def test_bad_days_at_the_start_of_a_new_four_weeks_are_never_left_out(self):
         def moved(on):
-            record = studied(27)
-            test = record.targets["m"]["at"]
-            record.targets["m"]["at"] = (date.fromisoformat(test) + timedelta(days=on)).isoformat()
-            return measured(record)
+            return measured(studied(27, Made(("a", "b", "c"), test_on=31 + on)))
         few, enough = moved(22), moved(5)
         self.assertEqual([(found["says"], found["drawn"], bool(found["new_weeks"])) for found in (few, enough)], [("a verdict", 27, True), ("a verdict", 23, False)])
         self.assertIn("so the four weeks before them are counted too", run.shown(few))
@@ -198,12 +178,7 @@ class AVerdict(unittest.TestCase):
         found = measured(studied(27), links={"p1": ["a"], "p2": ["c"]}, copies={"qa": {"p1"}, "qb": set()})
         said = run.shown({**found, "never": 0.5, "asked_most": 0.9, "most_if_never_met_is_unknown": 0.4})
         self.assertIn("at most 90%", said)
-        self.assertIn('If they don\'t know it from somewhere else, "at most" is 40%.', said)
-
-    def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
-        record = studied(3)
-        came_back(record, 9)
-        self.assertNotIn("inside", run.shown(measured(record)))
+        self.assertIn('If they didn\'t know it from somewhere else, "at most" is 40%.', said)
 
     def test_questions_that_are_on_no_real_paper_prove_nothing(self):
         found = measured(studied(27), copies={"qa": set(), "qb": set()})
@@ -283,6 +258,15 @@ class TwoCourses(unittest.TestCase):
 
 
 class ThePaper(unittest.TestCase):
+    def test_papers_of_different_sorts_of_test_are_named(self):
+        parts = [{"part": f"{paper}/{n}", "marks": 5.0, "asks": f"{n}", "paper": paper} for paper in ("midterm 1", "midterm 2", "final") for n in range(4)]
+        same = {f"{one}/{n}": {f"{other}/{n}"} for one, other in (("midterm 1", "midterm 2"), ("midterm 2", "midterm 1")) for n in range(4)}
+        alike = panel.asked_elsewhere(parts, same)
+        self.assertEqual(alike, {"midterm 1": 1.0, "midterm 2": 1.0, "final": 0.0})
+        found = measured(studied(27))
+        self.assertNotIn("unlike each other", run.shown(found))
+        self.assertIn("100% of midterm 1 again, and 0% of final", run.shown({**found, "alike": alike}))
+
     def test_each_paper_counts_the_same_however_long_it_is(self):
         parts = [{"part": "p", "marks": 100.0, "asks": "", "paper": "long"}, {"part": "o", "marks": 100.0, "asks": "", "paper": "long"}, {"part": "q", "marks": 5.0, "asks": "", "paper": "short"}]
         self.assertEqual(panel.worth(parts), {"p": 0.25, "o": 0.25, "q": 0.5})

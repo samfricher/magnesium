@@ -31,6 +31,11 @@ SHORT = "an even course with one drawn question a day"
 FROM_PAPERS, ASKED_BY_ONE = 0.75, 0.25
 WARMED_NEXT_DOOR, DRAWS = 0.2, 4
 LOST_DRAWS, SPOILED_DRAWS = 0.14, 0.17
+EARN_PART, PART = 0.3, 0.5
+
+
+def earns(chance: float) -> float:
+    return chance + (1 - chance) * EARN_PART * PART
 
 
 def shared(leaves: list[Leaf]):
@@ -165,7 +170,7 @@ class World(Record):
 
     def left_by_lessons(self, name: str) -> float:
         needs = self.needs(name)
-        return sum(self.student.chance(self.by_name[one]) for one in needs if self.by_name[one].off_map or self.state(self.of[one]) != "never") / len(needs)
+        return sum(earns(self.student.chance(self.by_name[one])) for one in needs if self.by_name[one].off_map or self.state(self.of[one]) != "never") / len(needs)
 
     def returning(self) -> dict[str, float]:
         on = defaultdict(set)
@@ -182,7 +187,7 @@ class World(Record):
         self.left = BUDGET
         self.now = day_begins(START + timedelta(days=self.n)) + 3_600_000 + self.r.randrange(3_600_000)
         day = (START + timedelta(days=self.n)).isoformat()
-        self.truths.append((day, {name: self.left_by_lessons(name) for name in self.asked}, {name: self.could(name) for name in self.asked}))
+        self.truths.append((day, {name: self.left_by_lessons(name) for name in self.asked}, {name: earns(self.could(name)) for name in self.asked}))
         frame, weighed = [], self.weighs()
         for item, some in sorted(self.under.items()):
             frame.append({"item": item, "idea": self.idea(item), "topic": some[0].topic, "weight": sum(weighed[one.name] for one in some), "state": self.state(item),
@@ -246,7 +251,7 @@ class World(Record):
         else:
             self.answers.append({"answer_no": number, "turn_no": self.turn(), "task_no": number, "at_ms": self.now, "help": helped(right) if callable(helped) else helped or "none",
                                  "source": "closed", "guess": False, "reported": False, "marks": {item: "right" if said else "wrong"}})
-        self.really[number] = {"right": right, "asked": name, "declined": declined, "hard": hard < 1, "whole": whole, "sound": not (easy or shown or same_case or leaf.trivial or warm)}
+        self.really[number] = {"right": right, "asked": name, "declined": declined, "hard": hard < 1, "whole": whole, "part": PART * (not right and self.r.random() < EARN_PART), "sound": not (easy or shown or same_case or leaf.trivial or warm)}
         self.marks[name] = said
         leaf.met = leaf.today = True
         return right and not declined
@@ -259,7 +264,7 @@ class World(Record):
                 one.state = "skipped"
             if one.state == "unrecorded":
                 really = self.really[one.task["task_no"]]
-                one.high = float(really["hard"] or really["right"] or really["declined"] or self.fooled[really["asked"]][0])
+                one.high = max(really["part"], float(really["hard"] or really["right"] or really["declined"] or self.fooled[really["asked"]][0]))
             if one.state == "answered":
                 really = self.really[one.answer["answer_no"]]
                 aside = lot["question"] and really["asked"].split("~")[0] not in self.needs(self.about[lot["question"]])
@@ -272,9 +277,10 @@ class World(Record):
                 elif really["hard"] and not self.fooled[really["asked"]][1]:
                     one.state, one.high = "void", 1.0
                 elif really["sound"]:
-                    one.low = one.high = float(self.fooled[really["asked"]][0])
+                    generous, strict = self.fooled[really["asked"]]
+                    one.low = one.high = 1.0 if generous else 0.0 if strict else really["part"]
                 else:
-                    one.state, one.high = "void", float(really["right"])
+                    one.state, one.high = "void", max(really["part"], float(really["right"]))
                 if one.state == "answered" and luck < LOST_DRAWS + SPOILED_DRAWS:
                     one.state, one.low = "void", 0.0
                 if one.state in ("answered", "void") and lot["question"] and not aside:
@@ -343,9 +349,10 @@ def read(world: World) -> Ran:
     drawn, (empty, elsewhere, _) = world.seen(since), ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
     checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), bars.off_the_plan(world, "m", now, parts, paper, copies), bars.cut_bar(world, found.cut_from)]
-    faults, counted, again = lots.tampered(world), {one.lot["day"] for one in drawn} | {*empty, *elsewhere}, world.returning()
+    faults, again, met = lots.tampered(world), world.returning(), min((row["at_ms"] for row in [*world.touches, *world.answers]), default=now)
+    begun = min([study_day(met) + timedelta(days=1), *(date.fromisoformat(day) for day, *_ in world.truths[lots.UNFILED:])]).isoformat()
     says = score.verdict(found, since, faults, len(elsewhere), world.test_day("m"))
-    truths, asked = [[sum(share * some[name] for name, share in again.items()) for some in (left, could)] for day, left, could in world.truths if day in counted], [a["marks"] for a in world.answers]
+    truths, asked = [[sum(share * some[name] for name, share in again.items()) for some in (left, could)] for day, left, could in world.truths if day >= max(since, begun)], [a["marks"] for a in world.answers]
     right = sum("right" in m.values() for m in asked) / max(1, len(asked))
     back, really = (sum(one[n] for one in truths) / len(truths) for n in range(2)) if truths and again else (None, None)
     kept = {"says": says, "bars": [{"name": bar.name, "state": bar.state} for bar in checks], "least": found.asked[0], "most": found.asked[1], "most_of_met": found.most_of_met}

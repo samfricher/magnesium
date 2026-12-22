@@ -658,9 +658,9 @@ class TheVerdict(unittest.TestCase):
         self.assertTrue(found[0.51].startswith("No loss found"), found)
 
     def test_a_measure_that_may_have_fallen_far_is_named_in_the_first_words(self):
-        says = trial.judged(lessons([-0.5, 0.5, -0.4, 0.4, 0.3, -0.3] * 2, only="clean draws"))["says"]
-        self.assertTrue(says.startswith("No loss found, but clean draws is not settled, in 12 pairs"), says)
-        self.assertRegex(says, "Not settled: Clean draws went .*, and could have lost up to")
+        swings = [-0.5, 0.5, -0.4, 0.4, 0.3, -0.3] * 2
+        self.assertRegex(trial.judged(lessons([gap / 2 for gap in swings], base=0.7, only="true marks"))["says"], "^No verdict: no loss showed, but true marks is not settled. True marks went .*, and could have lost up to")
+        self.assertRegex(trial.judged(lessons(swings, only="clean draws"))["says"], "^No loss found in 12 pairs.* too rough to settle .*Clean draws went .*, and could have lost up to")
 
     def test_a_lean_in_any_measure_is_no_verdict(self):
         for name in trial.MEASURES:

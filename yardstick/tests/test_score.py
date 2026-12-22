@@ -38,7 +38,7 @@ class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
         found = scored(1.0)
         self.assertTrue(0.15 < least(found) < 0.5)
-        self.assertAlmostEqual(found.never + found.cut, 0.5)
+        self.assertAlmostEqual(found.never + sum(found.cut_from.values()), 0.5)
 
     def test_what_could_not_be_read_is_nothing_at_the_low_end_and_everything_at_the_high_end(self):
         met = [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=["qb"])]
@@ -211,6 +211,21 @@ class TheFourWeeks(unittest.TestCase):
             lot["frame"] = json.dumps({"test_at": (FIRST + timedelta(days=70)).isoformat(), "leaves": LEAVES})
             record.targets["m"]["at"] = (FIRST + timedelta(days=moved)).isoformat()
             self.assertLessEqual(score.block(record, "m", FIRST + timedelta(days=69)), FIRST + timedelta(days=42), moved)
+
+    def test_a_first_date_does_not_make_the_stretch_shorter(self):
+        record = Made(test_on=48)
+        record.draw(at(1), LEAVES)
+        dated = score.block(record, "m", FIRST + timedelta(days=24))
+        record.lots[0]["frame"] = json.dumps({"test_at": None, "leaves": LEAVES})
+        self.assertEqual((dated, score.block(record, "m", FIRST + timedelta(days=24))), (FIRST + timedelta(days=20), FIRST))
+
+    def test_what_was_never_met_and_what_was_cut_are_averaged_over_the_days(self):
+        record = Made()
+        for day, state in ((1, "never"), (2, "met")):
+            leaves = [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, state, questions=["qb"])]
+            record.answer(record.draw(at(day), leaves)["item"], at(day, 8))
+        ones = [lots.found(record, lot) for lot in record.lots]
+        self.assertAlmostEqual(score.score(record, "m", ones, paper(a=0.5, b=0.5)).never, 0.25)
 
     def test_with_no_test_day_they_are_counted_on_from_the_first_draw(self):
         self.assertEqual([score.block(Made(), "m", FIRST + timedelta(days=today)) for today in (0, 27, 28)], [FIRST, FIRST, FIRST + timedelta(days=28)])

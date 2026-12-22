@@ -233,10 +233,11 @@ class WhatBecameOfIt(unittest.TestCase):
             record.lots[number]["target"] = "decoy"
         days = lambda *some: [lots.study_day(at(day)).isoformat() for day in some]
         self.assertEqual(lots.undrawn(record, "m", at(30)), ([], days(1, 3, 5), []))
-        for lot in record.lots:
-            lot["frame"] = json.dumps({"test_at": (FIRST + timedelta(days=40 if lot["target"] == "m" else 6)).isoformat(), "leaves": LEAVES})
         record.targets["m"]["at"] = (FIRST + timedelta(days=40)).isoformat()
-        self.assertEqual(lots.undrawn(record, "m", at(30)), ([], days(3, 5), days(1)))
+        for theirs, left_out in ((2, True), (6, False), (39, False)):
+            for lot in record.lots:
+                lot["frame"] = json.dumps({"test_at": (FIRST + timedelta(days=40 if lot["target"] == "m" else theirs)).isoformat(), "leaves": LEAVES})
+            self.assertEqual(lots.undrawn(record, "m", at(30)), ([], days(3, 5), days(1)) if left_out else ([], days(1, 3, 5), []), theirs)
 
     def test_the_first_answer_to_the_question_is_the_one_marked(self):
         record = Made()
@@ -276,6 +277,11 @@ class WhatBecameOfIt(unittest.TestCase):
         late.turn(at(1, 1), learner="one more thing")
         blank.turn(at(1), learner="what is this")
         blank.turn(at(2), learner="hello again")
+        slow = Made()
+        for day in range(6):
+            slow.turn(at(day), learner="hi")
+        slow.teach("a", at(5))
+        self.assertEqual(lots.undrawn(slow, "m", at(30))[0], [lots.study_day(at(day)).isoformat() for day in (2, 3, 4, 5)])
         self.assertEqual([lots.undrawn(record, "m", at(30)) for record in (late, blank)], [([], [], []), ([], [], [])])
 
     def test_a_day_that_drew_for_another_test_is_not_empty_and_moving_the_test_earlier_hides_no_day(self):

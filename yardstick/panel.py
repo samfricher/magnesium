@@ -263,6 +263,14 @@ def worth(parts: list[dict]) -> dict[str, float]:
     return {part["part"]: part["marks"] / marks[part["paper"]] / len(marks) for part in parts}
 
 
+def asked_elsewhere(parts: list[dict], same: dict[str, set[str]]) -> dict[str, float]:
+    here, whole, met = {part["part"] for part in parts}, defaultdict(float), defaultdict(float)
+    for part in parts:
+        whole[part["paper"]] += part["marks"]
+        met[part["paper"]] += part["marks"] * bool(same.get(part["part"], set()) & here)
+    return {paper: met[paper] / marks for paper, marks in whole.items() if marks}
+
+
 def newness(parts: list[dict], same: dict[str, set[str]]) -> float:
     tests = len({part["paper"] for part in parts})
     return (tests * sum(share for part, share in worth(parts).items() if not same.get(part)) + ONE_PAPER) / (tests + 1)

@@ -18,9 +18,10 @@ ASKED, NEW = range(2)
 
 def block(record: Record, target: str, today: date) -> date:
     tests, first = lots.dates(record, target), study_day(int(record.meta.get("lots_from", 0)))
-    if not tests:
-        return first + timedelta(days=max(0, (today - first).days) // BLOCK * BLOCK)
-    return min(test - timedelta(days=max(1, math.ceil((test - today).days / BLOCK)) * BLOCK) for test in tests)
+    starts = [test - timedelta(days=max(1, math.ceil((test - today).days / BLOCK)) * BLOCK) for test in tests]
+    if not tests or lots.undated(record, target):
+        starts.append(first + timedelta(days=max(0, (today - first).days) // BLOCK * BLOCK))
+    return min(starts)
 
 
 def stretch(record: Record, target: str, today: date) -> str:
@@ -74,8 +75,7 @@ class Score:
     most_of_met: float = 1.0
     allowed: tuple[float, float] = (estimate.FALSE_PASS, 0.0)
     denied: tuple[float, float] = (estimate.FALSE_FAIL, 0.0)
-    never: float | None = None
-    cut: float | None = None
+    never: float = 0.0
     cut_from: dict[str, float] = field(default_factory=dict)
     lacks: float = 0.0
     once_linked: float = 0.0
@@ -192,7 +192,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         days.append(of_a_day(ones, leaves, plan))
         found.lacks += plan.lacks
         found.once_linked += plan.share(leaves, ("met",), ASKED) - plan.share(leaves, ("met",), ASKED, plan.one_link)
-        found.never, found.cut = (known * plan.share(leaves, (state,), ASKED) + plan.share(leaves, (state,), NEW) for state in ("never", "cut"))
+        found.never += (known * plan.share(leaves, ("never",), ASKED) + plan.share(leaves, ("never",), NEW)) / len(by_day)
         for leaf in leaves:
             if leaf["state"] == "cut":
                 found.cut_from[leaf["item"]] = found.cut_from.get(leaf["item"], 0.0) + (known * plan.share([leaf], ("cut",), ASKED) + plan.share([leaf], ("cut",), NEW)) / len(by_day) / max(1e-9, known + paper.once)

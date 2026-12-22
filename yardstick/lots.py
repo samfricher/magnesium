@@ -12,6 +12,7 @@ from record import Record
 FEWEST = 10
 MOST_NAMED = 3
 WARM = 6 * HOUR
+UNFILED = 2
 
 
 def unit(seed: str, target: str, day: str, what: str, opened_ms: int, frame: str) -> float:
@@ -138,6 +139,10 @@ def dates(record: Record, target: str) -> list[date]:
     return sorted({day for day in said if day})
 
 
+def undated(record: Record, target: str) -> bool:
+    return any(lot["target"] == target and not day_named(json.loads(lot["frame"]).get("test_at")) for lot in record.lots)
+
+
 def undrawn(record: Record, target: str, now_ms: int) -> tuple[list[str], list[str], list[str]]:
     met = min([row["at_ms"] for row in [*record.touches, *record.answers]], default=None)
     if "lots_from" not in record.meta or met is None:
@@ -149,10 +154,11 @@ def undrawn(record: Record, target: str, now_ms: int) -> tuple[list[str], list[s
         if lot["target"] != target:
             others.setdefault(lot["day"], []).append(day_named(json.loads(lot["frame"]).get("test_at")))
     ends = min(today, max(said, default=today))
-    first = max(study_day(int(record.meta["lots_from"])), study_day(met) + timedelta(days=1))
-    idle = [day.isoformat() for day, at in sorted(days.items()) if first <= day < ends and met <= at - WARM and day.isoformat() not in mine]
-    before_mine = [day for day in idle if day in others and not (mine and day > min(mine))]
-    earlier_test = [day for day in before_mine if said and all(test and test < said[0] for test in others[day])]
+    since = [day for day in sorted(days) if day >= study_day(int(record.meta["lots_from"]))]
+    late = [day for n, day in enumerate(since) if n >= UNFILED or study_day(met) < day and met <= days[day] - WARM]
+    idle = [day.isoformat() for day in late if day < ends and day.isoformat() not in mine]
+    begun = min(mine, default=today.isoformat())
+    earlier_test = [day for day in idle if day in others and day < begun and said and all(test and test < said[0] and test.isoformat() <= begun for test in others[day])]
     return [day for day in idle if day not in others], [day for day in idle if day in others and day not in earlier_test], earlier_test
 
 

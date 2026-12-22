@@ -34,6 +34,7 @@ INSTALLED = Path("/Applications/Magnesium.app/Contents/MacOS/magnesium")
 STEADY = ("kept", "lasts", "true marks", "nothing false")
 LEARNED = ("kept", "lasts")
 WATCHED = (*LEARNED, "nothing false")
+ROUGH = ("clean draws",)
 CANNOT = ("It cannot judge how clear, how gripping or how well paced the teaching is, guided discovery, pictures, whether a right answer is confirmed, or anything past five short lessons. "
           "It never tries what the tutor does with files handed in, with a plan built from real papers, after a real test, or when something fails. "
           "Whether it teaches a person as well comes only from real scores.")
@@ -380,10 +381,13 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
     if everywhere:
         return f"No verdict: no loss showed on the whole, but one part of it may have lost: {'; '.join(everywhere)}. That can still be chance. {more}"
     loose = [row for row in rows if row["measure"] not in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST)]
-    lines = [f"No loss found{', but ' + ' and '.join(row['measure'] for row in loose) + (' are' if len(loose) > 1 else ' is') + ' not settled,' if loose else ''} in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
+    unsettled, rough = ([row for row in loose if (row["measure"] in ROUGH) == rough] for rough in (False, True))
+    if unsettled:
+        return f"No verdict: no loss showed, but {' and '.join(row['measure'] for row in unsettled)} {'are' if len(unsettled) > 1 else 'is'} not settled. {' '.join(moved(row) for row in unsettled)} {more}"
+    lines = [f"No loss found in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
              + (f" and {others} earlier one{'s' * (others > 1)}." if others else "."),
-             *([f"Not settled: {' '.join(moved(row) for row in loose)}"] if loose else []),
-             f"An average loss of up to this much could have gone unseen: {', '.join(row['measure'] + ' ' + percent(row['unseen']) for row in rows if row not in loose)}."]
+             *([f"One measure is too rough to settle with so few lessons, and that holds nothing up: {' '.join(moved(row) for row in rough)}"] if rough else []),
+             f"An average loss of up to this much could have gone unseen: {', '.join(row['measure'] + ' ' + percent(row['unseen']) for row in rows if row not in rough)}."]
     if any(found["stopped"]):
         lines += [f"Stopped or broken part way and taught again: {found['stopped'][1]} of its lessons and {found['stopped'][0]} of the others'. If somebody stopped them because they went badly, this verdict is worth less."]
     lines += [f"{fell_after} of its {found['pairs']} lessons fell by more than half, against {fell_before} of the others'. A collapse in up to {percent(estimate.as_rare(fell_after, found['pairs'], 1 - FALSE_ALARMS))} of lessons could have gone unseen. {more}"]

@@ -64,6 +64,17 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             return [one for one in whole(world, since) if one.state == "answered"]
         self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving, seeds=8, days=60)
 
+    def test_a_scorer_that_leaves_out_days_on_which_nothing_was_drawn_or_the_test_had_another_name_is_caught(self):
+        whole = lots.undrawn
+
+        def no_empty_days(record, target, now_ms):
+            return [], whole(record, target, now_ms)[1], []
+
+        def no_days_of_another(record, target, now_ms):
+            return whole(record, target, now_ms)[0], [], []
+        for name, put in (("FilesNothingForWeeks", no_empty_days), ("RenamesTheTestAndMovesItADay", no_days_of_another)):
+            self.broken(name, lambda put: mock.patch.object(lots, "undrawn", put), put, seeds=4, days=28, kind=arena.SIX)
+
     def test_a_scorer_that_lets_an_entry_earn_all_the_papers_ask_of_it_is_caught(self):
         whole = score.laid
 

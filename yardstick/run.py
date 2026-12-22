@@ -82,18 +82,18 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
     not_given, gone = sources(record, noted, copies)
-    real, words = bars.real_mark(record, target, now_ms, kept)
-    days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
+    mark = next((m for m in reversed(record.test_marks) if m["target"] == target), None)
+    days, dates, test = sorted({one.lot["day"] for one in drawn}), ["not set"] * lots.undated(record, target) + [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": began if any(one.lot["day"] < began for one in drawn) else None,
-            "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
+            "papers": sorted({p["paper"] for p in parts}), "alike": panel.asked_elsewhere(parts, same), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "asked_least": found.asked[0], "asked_most": found.asked[1], "most_if_never_met_is_unknown": found.most_of_met, "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
             "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
-            "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "never": found.never, "cut": found.cut,
+            "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "never": found.never, "cut": sum(found.cut_from.values()),
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
-            "struck": len(record.struck), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
+            "struck": len(record.struck), "real_mark": mark["got"] / mark["out_of"] if mark else None, "no_mark": bars.unmarked(record, now_ms)}
 
 
 def course_id(record: Record) -> str:
@@ -107,6 +107,7 @@ def sources(record: Record, noted: dict[str, dict], copies: dict[str, set[str]])
 
 
 HERE = Path(__file__).resolve().parent
+UNLIKE = 0.4
 UNEXAMINED = "This version of the markers has not taken its exam on this computer. Run `python3 yardstick/run.py markers` before you trust the score."
 
 
@@ -118,7 +119,7 @@ def headline(found: dict) -> list[str]:
     open_ = found["asked_least"] < 0.005 and found["asked_most"] > 0.995
     lines = [f"{found['course']}, {found['label']}: {'nothing shown either way' if found['says'] == 'a verdict' and open_ else found['says']}."]
     if found["says"] == "a verdict":
-        lines += [f"On an average study day from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the questions that keep coming back from one real paper to the next. That is not the same as today.",
+        lines += [f"On an average study day from {found['from']} to {found['to']}, cold and alone, they could earn at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the marks for the questions that keep coming back from one real paper to the next. That is not the same as today.",
                   f"Only {percent(found['returning'])} of a new paper is of a kind that keeps coming back. Nothing here says how they would do on the rest.",
                   f"It rests on {found['drawn']} questions drawn by lot on {len(found['gained'])} days and marked blind."]
     return [*lines, f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one."]
@@ -138,9 +139,9 @@ def notes(found: dict) -> list[str]:
         lines.append(f"This score says little about what they can do: of what the study days drew, {percent(wasted(found))} proved nothing. It was skipped, helped, too easy, met before or never set.")
     if found["says"] == "a verdict":
         if found["never"] >= 0.05:
-            lines.append(f"{percent(found['never'])} of a paper is on the plan and was never met. If they don't know it from somewhere else, \"at most\" is {percent(found['most_if_never_met_is_unknown'])}.")
+            lines.append(f"On an average one of those days, {percent(found['never'])} of a paper was on the plan and not met yet. If they didn't know it from somewhere else, \"at most\" is {percent(found['most_if_never_met_is_unknown'])}.")
         if found["cut"] >= 0.05:
-            lines.append(f"{percent(found['cut'])} of a paper was cut from the plan. {open_}.")
+            lines.append(f"{percent(found['cut'])} of what the papers ask was cut from the plan. {open_}.")
         if found["lacks"] >= 0.05:
             lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. {open_}: have the plan note those questions.")
         if found["once_linked"] >= 0.05:
@@ -149,6 +150,9 @@ def notes(found: dict) -> list[str]:
             lines.append(f"The four weeks that began on {found['new_weeks']} have fewer than {lots.FEWEST} draws so far, so the four weeks before them are counted too.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
+    few, most = (pick(found["alike"], key=found["alike"].get, default=None) for pick in (min, max))
+    if len(found["alike"]) > 2 and found["alike"][most] - found["alike"][few] >= UNLIKE:
+        lines.append(f"These papers are unlike each other: other papers here ask {percent(found['alike'][most])} of {most} again, and {percent(found['alike'][few])} of {few}. A midterm and a final seldom ask the same things. Give only papers of the same sort of test, or what \"keeps coming back\" is a guess.")
     if found["untraced"]:
         lines.append(f"{found['untraced']} questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone: {', '.join(found['gone'])}. That pulls the low end down. Put the files back and score again.")
     if found["not_given"]:
@@ -162,7 +166,7 @@ def notes(found: dict) -> list[str]:
     if found["declined"]:
         lines.append(f"They chose not to try {found['declined']} of the drawn questions. {open_.replace('It counts', 'Each counts')}.")
     if found["earlier_test"]:
-        lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that came before it.")
+        lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that was over by then.")
     if found["struck"]:
         lines.append(f"{found['struck']} answers were struck from the record. A miss among them still has to be asked again.")
     if len(found["dates"]) > 1:
@@ -175,9 +179,7 @@ def notes(found: dict) -> list[str]:
 def on_the_test(found: dict) -> list[str]:
     lines = []
     if found["real_mark"] is not None:
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). This score predicts no mark, so that proves it neither right nor wrong.")
-    if found["unsure_mark"]:
-        lines.append(f"A mark is on the record and is not used here: {found['unsure_mark']}.")
+        lines.append(f"The record says the real test came back at {percent(found['real_mark'])}. The tutor wrote that down. This score predicts no mark, so it proves the score neither right nor wrong.")
     if found["no_mark"]:
         lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. Real marks from several courses are the only way to find out whether this score goes with them.")
     return lines
@@ -246,7 +248,7 @@ def main():
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
-        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target), "examined": bool(examined)}
         path = save(args.out / f"{record.name}-{course_id(record)}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\n{'' if examined else UNEXAMINED + chr(10) * 2}Kept in {path}")
     elif args.move == "replay":
