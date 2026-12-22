@@ -41,3 +41,5 @@ mod talk_and_lesson;
 mod talk_turns;
 mod tutor_guidance;
 mod workspace_ownership;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod yardstick;

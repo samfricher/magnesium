@@ -318,7 +318,7 @@ pub(crate) struct Schedule {
     costs: Costs,
 }
 
-fn day_of(text: &str) -> Option<NaiveDate> {
+pub(crate) fn day_of(text: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()
 }
 
@@ -1052,7 +1052,7 @@ pub(crate) fn untried_now(
     )
 }
 
-fn askable_now(
+pub(crate) fn askable_now(
     conn: Option<&Connection>,
     view: &RecordView,
     target: &RecordTarget,
@@ -1074,6 +1074,10 @@ fn cut_by_choice(chosen: &BTreeMap<String, (String, i64)>) -> BTreeSet<String> {
 }
 
 impl Schedule {
+    pub(crate) fn recall_today(&self, item: &str) -> Option<f64> {
+        self.items.get(item)?.forecast.today
+    }
+
     pub(crate) fn due(&self) -> Vec<&ItemPlan> {
         let mut due: Vec<&ItemPlan> = self
             .items

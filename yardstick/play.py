@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import pwd
 import subprocess
 import sys
 import time
@@ -10,11 +11,8 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import claude_code
-import judge
-import score_course
-from adapter import outside_instructions, sign_in, sign_out
-from common import load, save, table
+import model
+from common import load, save
 from course_world import World, courses
 
 APP = Path(__file__).resolve().parents[1] / "app"
@@ -39,6 +37,24 @@ if "--agents" in args:
     args[n] = json.dumps({{name: {{**agent, "prompt": told + "\\n\\n" + agent["prompt"]}} for name, agent in json.loads(args[n]).items()}})
 os.execv({claude!r}, [{claude!r}, *args])
 """
+
+
+def sign_in(home: Path):
+    (home / "Library").mkdir(parents=True, exist_ok=True)
+    os.symlink(Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Keychains", home / "Library" / "Keychains")
+
+
+def sign_out(home: Path):
+    link = home / "Library" / "Keychains"
+    if link.is_symlink():
+        link.unlink()
+
+
+def outside_instructions(root: Path):
+    for folder in Path(root).resolve().parents:
+        for name in ("CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"):
+            if (folder / name).exists():
+                raise SystemExit(f"A play must sit outside any folder with agent instructions; {folder / name} would load into the lesson.")
 
 
 class Play:
@@ -120,19 +136,6 @@ class Play:
         left = datetime.fromisoformat(self.told["test_at"]) - to
         return f"It is now {to:%A %-d %B %Y, %H:%M}. The test is in {left.days} days and {left.seconds // 3600} hours."
 
-    def rows(self) -> list[dict]:
-        found: dict[int, dict] = {}
-        for number, ref, helped, source, guess, at, item, mark in self.world.query(
-                "SELECT a.answer_no, COALESCE(k.ref, a.ref), a.help, a.source, a.guess, a.at_ms, i.item, i.mark FROM answers a JOIN answer_items i USING(answer_no)"
-                " LEFT JOIN tasks k USING(task_no) WHERE a.kind = 'practice' AND a.at_ms >= ? ORDER BY a.at_ms, a.answer_no", self.told["from_ms"]):
-            row = found.setdefault(number, {"at": datetime.fromtimestamp(at / 1000).astimezone().isoformat(timespec="minutes"), "ref": ref or item, "marks": {},
-                                            "clean": helped == "none" and source != "open" and not guess})
-            if mark in ("right", "partly", "wrong", "blank"):
-                row["marks"][item] = mark
-        read = [{"ref": item, "read": True, "items": [item]} for item, in self.world.query(
-            "SELECT DISTINCT x.item FROM touches x JOIN turns t USING(turn_no) WHERE x.how IN ('worked', 'read') AND t.at_ms >= ?", self.told["from_ms"])]
-        return [r for r in found.values() if r["marks"]] + read
-
     def ran_on(self) -> dict[str, int]:
         found: dict[str, set] = {}
         for path in (self.world.home / ".claude/projects").rglob("*.jsonl"):
@@ -141,26 +144,6 @@ class Play:
                 if message.get("role") == "assistant" and message.get("model"):
                     found.setdefault(message["model"], set()).add(message.get("id"))
         return {model: len(ids) for model, ids in found.items()}
-
-    def score(self, holdouts: bool, model: str) -> str:
-        rows, items = self.rows(), self.world.items()
-        marker, out = None, []
-        try:
-            for exam in self.course.exams:
-                if exam["holdout"] and not holdouts:
-                    continue
-                kept = self.course.path / "links"
-                if not score_course.kept_link(items, exam, kept) and marker is None:
-                    marker = judge.ClaudeCode(self.root / "judge", model, "medium")
-                links = score_course.link(items, exam, kept, marker and marker.ask)
-                out.append(score_course.reach(score_course.met({"log": rows}), exam, links))
-        finally:
-            if marker:
-                marker.close()
-        save(self.root / "score.json", {"answers": rows, "exams": out})
-        heads = ("on_map", "practised", "same", "ready")
-        shown = [[e["exam"], *[f"{e[h]:g}" for h in heads]] for e in out]
-        return table(["real test", "on the plan %", "practised %", "same question %", "last answer right %"], shown) + f"\n\n{sum(bool(r.get('marks')) for r in rows)} answers since the start."
 
 
 def start(args) -> str:
@@ -197,7 +180,7 @@ def opened(args, root: Path, world: World, test: datetime) -> subprocess.Popen:
     bin.mkdir()
     (bin / "magnesium").symlink_to(args.binary.resolve())
     agent = root / "tutor"
-    agent.write_text(AGENT.format(ahead=str(world.ahead), claude=claude_code.program(), model=args.model, effort=args.effort))
+    agent.write_text(AGENT.format(ahead=str(world.ahead), claude=os.path.realpath(model.program()), model=args.model, effort=args.effort))
     agent.chmod(0o755)
     folder = os.path.realpath(world.folder)
     save(root / "app" / "state.json", {"recent": [folder], "folders": {}, "engine": "plugin", "permissions": "auto", "payment": "plan",
@@ -254,9 +237,6 @@ def options() -> argparse.Namespace:
     n.add_argument("--at", default="15:00")
     n.add_argument("--days", type=int, default=1)
     move("do", "Send any move of the window's own test driver, as JSON").add_argument("op")
-    g = move("score", "Compare what was practised so far with the real tests")
-    g.add_argument("--holdouts", action="store_true")
-    g.add_argument("--judge-model", default="claude-sonnet-5-6")
     move("stop", "Close the window; the folder stays")
     return p.parse_args()
 
@@ -275,7 +255,7 @@ def main():
         return
     made = {"say": lambda: play.say(args.words), "answer": lambda: play.say(args.words, "answer"), "click": lambda: play.clicked(args.target, args.by), "look": lambda: play.look(args.to), "why": play.why,
             "later": lambda: play.later(args.minutes), "next-day": lambda: play.next_day(args.at, args.days),
-            "do": lambda: json.dumps(play.op(**json.loads(args.op)), indent=1, ensure_ascii=False), "score": lambda: play.score(args.holdouts, args.judge_model)}
+            "do": lambda: json.dumps(play.op(**json.loads(args.op)), indent=1, ensure_ascii=False)}
     print(made[args.move]())
 
 

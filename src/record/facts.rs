@@ -513,6 +513,15 @@ pub(crate) fn turn_facts(
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
     let target = super::schedule::current_target(conn, view, Some(thread), now_ms);
+    if !checks_only {
+        facts.extend(
+            super::lots::fact(conn, view, target.as_deref(), now_ms)
+                .map(|fact| ("the question drawn by lot", fact)),
+        );
+    }
+    facts.extend(
+        super::lots::mark_fact(conn, view, now_ms).map(|fact| ("the mark to ask for", fact)),
+    );
     let open = open_task_row(conn, Some(thread)).map_or_else(Vec::new, |(task, reference, _)| {
         let mut open = task_items(conn, task);
         open.push(reference);
@@ -591,6 +600,11 @@ pub(crate) fn state_lines(
     for item in worked {
         let facts = known(view, &item, phrase(conn, &item, now_ms));
         lines.push(format!("- {item}: {facts}"));
+    }
+    let said = |fact: String| fact.trim().to_owned();
+    lines.extend(super::lots::mark_fact(conn, view, now_ms).map(said));
+    if schedule == Some(false) {
+        lines.extend(super::lots::fact(conn, view, target, now_ms).map(said));
     }
     if let Some(checks_only) = schedule {
         lines.extend(super::schedule::sitting_lines(

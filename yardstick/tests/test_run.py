@@ -1,0 +1,118 @@
+import io
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest import mock
+
+import model
+import panel
+import replay
+import run
+from tests.made import Made, at
+
+LEAVES = [["a", "x", 0.4, "met"], ["b", "x", 0.4, "met"], ["c", "y", 0.2, "never"]]
+FULL = {"marker": "m", "readable": True, "mark": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "why": ""}
+PAPER = [{"part": "p1", "marks": 5.0, "asks": "Do a", "paper": "x"}, {"part": "p2", "marks": 5.0, "asks": "Do b", "paper": "x"}]
+
+
+def studied(days, **more):
+    record = Made(("a", "b", "c"), test_on=60)
+    for day in range(1, days + 1):
+        lot = record.draw(at(day), LEAVES)
+        record.answer(lot["item"], at(day, 8), **more)
+    return record
+
+
+def measured(record, verdict=FULL, parts=PAPER, links=None, before=None):
+    with tempfile.TemporaryDirectory() as kept, mock.patch.object(panel, "papers", return_value=parts), \
+            mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
+            mock.patch.object(run.marker, "marked", return_value=[dict(verdict), dict(verdict)]):
+        return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
+
+
+class AVerdict(unittest.TestCase):
+    def test_enough_blind_marks_on_a_real_paper_give_a_range(self):
+        found = measured(studied(30))
+        self.assertEqual(found["says"], "a verdict")
+        self.assertGreater(found["at_least"], 0.5)
+        self.assertIn("at least", run.shown(found))
+
+    def test_a_tutors_own_marks_change_nothing(self):
+        kind, harsh = measured(studied(30, mark="right")), measured(studied(30, mark="wrong"))
+        self.assertEqual((kind["at_least"], kind["at_most"]), (harsh["at_least"], harsh["at_most"]))
+
+    def test_few_draws_no_paper_or_a_changed_draw_give_none_and_print_no_number(self):
+        swapped = studied(30)
+        swapped.lots[3]["item"] = "a" if swapped.lots[3]["item"] == "b" else "b"
+        for found, why in ((measured(studied(5)), "no verdict: 5 of"), (measured(studied(30), parts=[]), "no real paper"), (measured(swapped), "void")):
+            self.assertIn(why, found["says"])
+            self.assertNotIn("best guess", run.shown(found))
+
+    def test_shown_steps_are_worth_nothing_at_the_low_end_and_say_why(self):
+        found = measured(studied(30), {**FULL, "given": "step"})
+        self.assertEqual(found["at_least"], 0.0)
+        self.assertEqual({d["why"] for d in found["draws"]}, {"the step had been given that day"})
+        self.assertIn("empty draws", {b["name"] for b in found["bars"] if b["state"] == "FAILS"})
+
+    def test_a_real_mark_is_laid_beside_the_range(self):
+        record = studied(30)
+        record.test_marks.append({"target": "m", "got": 9, "out_of": 100, "at_ms": at(40)})
+        self.assertIn("OUTSIDE", run.shown(measured(record)))
+
+
+def kept(low, high, fails=(), says="a verdict"):
+    return {"says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS"} for n in fails]}
+
+
+class TwoScores(unittest.TestCase):
+    def test_better_needs_ranges_apart_and_no_new_failed_bar(self):
+        for before, after, said in (
+            (kept(0.1, 0.3), kept(0.4, 0.8), "Better"), (kept(0.4, 0.8), kept(0.1, 0.3), "Worse"), (kept(0.1, 0.5), kept(0.4, 0.8), "Can't tell"),
+            (kept(0.1, 0.3), kept(0.4, 0.8, ["dropped misses"]), "Worse: it now fails dropped misses"),
+            (kept(0.1, 0.3), kept(0.4, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
+        ):
+            self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
+
+
+class ThePaper(unittest.TestCase):
+    def test_a_part_shares_its_marks_and_one_off_the_plan_keeps_none(self):
+        found = panel.weights(PAPER + [{"part": "p3", "marks": 10.0, "asks": "Do z", "paper": "x"}], {"p1": ["a", "b"], "p2": ["b"], "p3": []})
+        self.assertEqual({k: round(v, 3) for k, v in found.items()}, {"a": 0.125, "b": 0.375})
+
+    def test_each_paper_counts_the_same_however_many_marks_it_has(self):
+        found = panel.weights([{"part": "p", "marks": 100.0, "asks": "", "paper": "long"}, {"part": "q", "marks": 5.0, "asks": "", "paper": "short"}], {"p": ["a"], "q": ["b"]})
+        self.assertEqual(found, {"a": 0.5, "b": 0.5})
+
+    def test_an_entry_the_linker_makes_up_is_dropped(self):
+        with mock.patch.object(model, "ask", return_value={"parts": [{"part": "p1", "entries": ["a", "made.up"]}, {"part": "nowhere", "entries": ["a"]}]}):
+            self.assertEqual(panel.linked(Made(), PAPER), {"p1": ["a"], "p2": []})
+
+
+class TheSchedulersClaims(unittest.TestCase):
+    def test_only_the_first_unaided_answer_on_a_later_day_is_a_test_of_a_claim(self):
+        record = Made()
+        record.answer("a", at(1), "wrong")
+        record.answer("a", at(1, 8), "right")
+        record.answer("a", at(2), "wrong")
+        record.answer("a", at(2, 8), "right")
+        record.answer("a", at(3), "right", help="hint")
+        record.answer("a", at(4), "right", source="open")
+        record.answer("a", at(5), "right")
+        self.assertEqual([(str(a["day"])[-2:], a["right"]) for a in replay.later_day_answers(record)], [("04", False), ("07", True)])
+
+    def test_a_claim_that_is_always_too_high_is_called_worse_than_the_share_so_far(self):
+        rows = [{"said": 0.95, "right": n % 3 == 0, "running": 0.34} for n in range(60)]
+        self.assertIn("worse than that guess", replay.shown(replay.reading(rows)))
+        self.assertIn("no claim to check", replay.shown(replay.reading([])))
+
+
+class TheMoves(unittest.TestCase):
+    def test_there_is_no_move_that_names_a_winner_without_a_real_record(self):
+        for words in (["score"], ["compare", "one"], ["simulate"], ["scenes"], ["plan"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                run.options(words)
+
+
+if __name__ == "__main__":
+    unittest.main()

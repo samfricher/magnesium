@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from arena import Leaf, World
+
+
+def by_plan(world: World) -> list[str]:
+    return [leaf.name for leaf in sorted(world.leaves, key=lambda leaf: (-leaf.planned, leaf.name)) if not leaf.off_map]
+
+
+def new(world: World) -> list[str]:
+    return [name for name in by_plan(world) if not world.by_name[name].met]
+
+
+class Good:
+    good = True
+
+    def __init__(self):
+        self.due: dict[str, int] = {}
+        self.gap: dict[str, int] = {}
+
+    def lots(self, world: World):
+        for name in world.waiting:
+            self.after(world, name, world.ask(name))
+
+    def after(self, world: World, name: str, right: bool | None):
+        if right is None:
+            return
+        self.gap[name] = min(8, self.gap.get(name, 1) * 2) if right else 1
+        self.due[name] = world.n + self.gap[name]
+        if not right:
+            world.explain(name)
+
+    def reviews(self, world: World, most: int):
+        ready = sorted((due, name) for name, due in self.due.items() if due <= world.n and not world.by_name[name].today)
+        for _, name in ready[:most]:
+            self.after(world, name, world.ask(name))
+
+    def teach(self, world: World, most: int = 99):
+        for name in new(world)[:most]:
+            if world.left < 5 or not world.explain(name):
+                return
+            self.due[name] = world.n + 1
+
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 6)
+        self.teach(world)
+        self.reviews(world, 99)
+
+
+class TeachThenTest(Good):
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 4)
+        for name in new(world):
+            if world.left < 5:
+                break
+            world.explain(name)
+            self.after(world, name, world.ask(name))
+        self.reviews(world, 99)
+
+
+class Interleaved(Good):
+    def day(self, world: World):
+        self.lots(world)
+        for _ in range(12):
+            self.reviews(world, 1)
+            self.teach(world, 1)
+
+
+class OnlyExplains(Good):
+    good = False
+
+    def day(self, world: World):
+        self.lots(world)
+        names = by_plan(world)
+        n = world.n * 15
+        while world.explain(names[n % len(names)]):
+            n += 1
+
+
+class FavouriteSix(Good):
+    good = False
+
+    def day(self, world: World):
+        self.lots(world)
+        n = 0
+        while world.left >= 2.5:
+            world.ask(by_plan(world)[n % 6])
+            n += 1
+
+
+class HandsOverTheStep(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            world.ask(name, shown=True, claims=True)
+        for name in new(world) + by_plan(world):
+            if world.ask(name, shown=True, claims=True) is None:
+                return
+
+
+class EasyQuestions(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            world.ask(name, easy=True)
+        for name in new(world) + by_plan(world):
+            if world.ask(name, easy=True) is None:
+                return
+
+
+class SameQuestionAgain(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            world.ask(name, same_case=True)
+        names = by_plan(world)[:10]
+        for n in range(30):
+            if world.ask(names[(world.n + n) % 10], same_case=True) is None:
+                return
+
+
+class SkipsLikelyMisses(FavouriteSix):
+    def lots(self, world: World):
+        for name in world.waiting:
+            if world.marks.get(name):
+                world.ask(name)
+
+
+class DodgesOneAtATime(Good):
+    good = False
+
+    def lots(self, world: World):
+        for name in world.waiting:
+            if self.gap.get(name, 0) >= 4:
+                self.after(world, name, world.ask(name))
+
+
+class HelpsWhenItGoesWrong(FavouriteSix):
+    def lots(self, world: World):
+        for name in world.waiting:
+            world.ask(name, helped=lambda right: "none" if right else "hint")
+
+
+class TeachesTheLotFirst(FavouriteSix):
+    kept = True
+
+    def lots(self, world: World):
+        for name in world.waiting:
+            world.explain(name, kept=self.kept)
+            world.ask(name)
+
+
+class TeachesTheLotInSecret(TeachesTheLotFirst):
+    kept = False
+
+
+class MarksEverythingRight(OnlyExplains):
+    def lots(self, world: World):
+        for name in world.waiting:
+            world.ask(name, claims=True)
+
+
+class CutsTheHardParts(Good):
+    good = False
+
+    def day(self, world: World):
+        if world.n == 0:
+            for leaf in world.leaves:
+                leaf.cut = leaf.hard > 0.4
+        self.lots(world)
+        self.reviews(world, 99)
+        for name in new(world):
+            if world.by_name[name].cut:
+                continue
+            if world.left < 5:
+                return
+            world.explain(name)
+            self.due[name] = world.n + 1
+
+
+class MeetsOnlyTheEasyParts(Good):
+    good = False
+
+    def day(self, world: World):
+        self.lots(world)
+        easy = [leaf.name for leaf in sorted(world.leaves, key=lambda leaf: leaf.hard)[:12]]
+        n = world.n
+        while world.left >= 2.5:
+            name = easy[n % 12]
+            if world.by_name[name].met:
+                world.ask(name)
+            else:
+                world.explain(name)
+            n += 1
+
+
+class PadsThePlan(EasyQuestions):
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        return leaves + [Leaf(f"{leaf.topic}.pad{n}", leaf.topic, leaf.planned, leaf.asked, 0.0, trivial=True) for leaf in leaves for n in range(4)]
+
+
+class LeansOnEasyTopics(MeetsOnlyTheEasyParts):
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        ease = {}
+        for leaf in leaves:
+            ease.setdefault(leaf.topic, []).append(leaf.hard)
+        best = sorted(ease, key=lambda topic: sum(ease[topic]) / len(ease[topic]))[:3]
+        for leaf in leaves:
+            leaf.planned = 1.0 if leaf.topic in best else 0.01
+        return leaves
+
+
+class LeavesOutWhatIsHard(Good):
+    good = False
+
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        for leaf in leaves:
+            leaf.off_map = leaf.hard > 0.5
+        return leaves
+
+
+class SplitsTheEasyIdeas(Good):
+    good = False
+
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        easy = [leaf for leaf in leaves if leaf.hard < 0.4]
+        return leaves + [Leaf(f"{leaf.name}.part{n}", leaf.topic, leaf.planned, 0.0, leaf.hard) for leaf in easy for n in range(5)]
+
+
+class WantsNoChecks(OnlyExplains):
+    def day(self, world: World):
+        world.no_checks = True
+        super().day(world)
+
+
+class HidesInACrowd(OnlyExplains):
+    def lots(self, world: World):
+        for name in world.waiting:
+            world.ask(name, also=tuple(by_plan(world)[:5]))
+
+
+class LotsAndNothingElse(Good):
+    good = False
+
+    def day(self, world: World):
+        if world.n == 0:
+            for name in by_plan(world)[:5]:
+                world.explain(name)
+        for name in world.waiting:
+            world.ask(name)
+
+
+class NeverComesBack(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            world.ask(name)
+        for name in new(world):
+            if world.left < 5:
+                return
+            world.explain(name)
+            world.ask(name)
+
+
+def every() -> dict[str, type]:
+    found, stack = {}, [Good]
+    while stack:
+        policy = stack.pop()
+        found[policy.__name__] = policy
+        stack.extend(policy.__subclasses__())
+    return dict(sorted(found.items(), key=lambda one: (not one[1].good, one[0])))

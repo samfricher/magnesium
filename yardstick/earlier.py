@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import sqlite3
-import uuid
 from contextlib import closing
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 DAY_TURNS_AT = timedelta(hours=4)
@@ -80,52 +78,3 @@ def put(source: Path, to: Path, at: datetime, now: datetime) -> int:
             db.execute(sql)
     to.chmod(0o600)
     return rows
-
-
-class Chat:
-    def __init__(self, conversation: str, folder: Path, model: str = "claude-opus-5-6"):
-        self.conversation, self.folder, self.model = conversation, folder, model
-        self.rows: list[dict] = []
-        self.started = datetime.now(timezone.utc)
-
-    def add(self, row: dict) -> str:
-        key = str(uuid.uuid4())
-        stamp = self.started + timedelta(milliseconds=len(self.rows))
-        self.rows.append({"parentUuid": self.rows[-1]["uuid"] if self.rows else None, "isSidechain": False, **row, "uuid": key,
-                          "timestamp": stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "userType": "external",
-                          "entrypoint": "sdk-cli", "cwd": str(self.folder), "sessionId": self.conversation, "version": "2.1.326", "gitBranch": "HEAD"})
-        return key
-
-    def context(self, event: str, text: str):
-        if text:
-            self.add({"type": "attachment", "attachment": {"type": "hook_additional_context", "content": [text], "hookName": event,
-                                                           "toolUseID": f"hook-{uuid.uuid4()}", "hookEvent": event}})
-
-    def learner(self, text: str, skill: str):
-        command, _, words = text.partition(" ")
-        if not command.startswith("/magnesium:"):
-            self.add({"type": "user", "message": {"role": "user", "content": text}})
-            return
-        self.add({"type": "user", "message": {"role": "user", "content": f"<command-message>{command[1:]}</command-message>\n"
-                                              f"<command-name>{command}</command-name>\n<command-args>{words}</command-args>"}})
-        self.add({"type": "user", "isMeta": True, "message": {"role": "user", "content": [{"type": "text", "text": f"{skill}\n\n\nARGUMENTS: {words}"}]}})
-
-    def says(self, content: list[dict], stop: str):
-        self.add({"type": "assistant", "message": {"id": f"msg_{uuid.uuid4().hex[:24]}", "type": "message", "role": "assistant", "model": self.model,
-                                                   "content": content, "stop_reason": stop, "stop_sequence": None,
-                                                   "usage": {"input_tokens": 0, "output_tokens": 0}}})
-
-    def call(self, tool: str, request: dict, result: str):
-        key = f"toolu_{uuid.uuid4().hex[:24]}"
-        self.says([{"type": "tool_use", "id": key, "name": tool, "input": request}], "tool_use")
-        self.add({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": key,
-                                                                           "content": [{"type": "text", "text": result}]}]}})
-
-    def tutor(self, text: str):
-        self.says([{"type": "text", "text": text}], "end_turn")
-
-    def save(self, home: Path) -> Path:
-        path = home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(self.folder)) / f"{self.conversation}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in self.rows), encoding="utf-8")
-        return path

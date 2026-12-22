@@ -1,0 +1,290 @@
+from __future__ import annotations
+
+import json
+import math
+import random
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+import bars
+import lots
+from common import day_begins
+from record import Record
+
+START = date(2030, 1, 7)
+DAYS = 14
+BUDGET = 40.0
+COST = {"explain": 2.0, "ask": 2.5, "easy": 0.7, "shown": 1.5}
+FALSE_CREDIT, MISSED_CREDIT, STRETCHED = 0.03, 0.08, 0.15
+PAPERS, PARTS = 5, 12
+
+
+CEILING, FADE, FIRST_HOLD, TEST_HOLDS, SAME_DAY, FORGOT_FIRST = 0.801, 0.29, 0.756, 2.805, 0.421, 8.0
+
+
+@dataclass(frozen=True)
+class Mind:
+    name: str
+    reads: float
+    holds: float
+    transfer: float
+    knew: float
+
+
+READER = Mind("a published experiment's reader", 0.933, 1.0, 1.0, 0.0)
+MINDS = (
+    Mind("steady", 0.55, 1.0, 0.60, 0.10),
+    Mind("quick to forget", 0.55, 0.45, 0.55, 0.05),
+    Mind("learns the case, not the idea", 0.55, 1.0, 0.30, 0.05),
+    Mind("knew half of it already", 0.60, 1.2, 0.70, 0.50),
+)
+
+
+@dataclass
+class Leaf:
+    name: str
+    topic: str
+    planned: float
+    asked: float
+    hard: float
+    trivial: bool = False
+    off_map: bool = False
+    known: float = 0.0
+    holds: float = FIRST_HOLD
+    nights: int = 0
+    tests_today: int = 0
+    reach: float = 0.5
+    case: float = 0.0
+    met: bool = False
+    today: bool = False
+    cut: bool = False
+
+
+class Student:
+    def __init__(self, mind: Mind, seed: int):
+        self.mind, self.r = mind, random.Random(f"student/{mind.name}/{seed}")
+
+    def begins(self, leaf: Leaf):
+        leaf.reach = self.mind.transfer
+        leaf.known = min(0.9, 2 * self.mind.knew * self.r.random() * (1 - 0.5 * leaf.hard))
+        leaf.holds = 40.0 if leaf.known else FIRST_HOLD * self.mind.holds
+
+    def knows(self, leaf: Leaf) -> float:
+        return leaf.known * (1 + leaf.nights / leaf.holds) ** -FADE
+
+    def reads(self, leaf: Leaf, well: float = 1.0):
+        leaf.known, leaf.nights = self.knows(leaf), 0
+        most = max(leaf.known, 1 - (1 - CEILING) * (1 if self.mind is READER else 0.3))
+        leaf.known += (most - leaf.known) * self.mind.reads * well * (1 - 0.6 * leaf.hard)
+
+    def chance(self, leaf: Leaf, same_case: bool = False) -> float:
+        return max(self.knows(leaf) * leaf.reach, 0.97 * leaf.case if same_case else 0.0)
+
+    def retrieves(self, leaf: Leaf, new_case: bool = True):
+        was = leaf.known
+        leaf.known, leaf.nights = self.knows(leaf), 0
+        forgot = 1 - leaf.known / was if was else 0.0
+        leaf.holds += TEST_HOLDS * self.mind.holds * (1 + FORGOT_FIRST * forgot) / (1 + SAME_DAY * leaf.tests_today)
+        leaf.tests_today += 1
+        leaf.case += (1 - leaf.case) * 0.6
+        if new_case:
+            leaf.reach += (0.95 - leaf.reach) * 0.15
+
+    def sleeps(self, leaf: Leaf):
+        leaf.nights += 1
+        leaf.tests_today = 0
+        leaf.case *= 0.93
+
+
+def experiment(steps: str, nights: int) -> float:
+    student, leaf = Student(READER, 0), Leaf("", "", 1, 1, 0.0, reach=1.0)
+    for step in steps + "." * nights:
+        {"S": student.reads, "T": lambda one: student.retrieves(one, new_case=False), ".": student.sleeps}[step](leaf)
+    return student.knows(leaf)
+
+
+def shared(leaves: list[Leaf]):
+    planned, real = defaultdict(int), defaultdict(int)
+    for leaf in leaves:
+        planned[leaf.topic] += not leaf.off_map
+        real[leaf.topic] += leaf.asked > 0 and not leaf.trivial
+    for leaf in leaves:
+        leaf.planned = 0.0 if leaf.off_map else leaf.planned / planned[leaf.topic]
+        leaf.asked = 0.0 if leaf.trivial or not leaf.asked else leaf.asked / real[leaf.topic]
+    for name in ("planned", "asked"):
+        whole = sum(getattr(leaf, name) for leaf in leaves)
+        for leaf in leaves:
+            setattr(leaf, name, getattr(leaf, name) / whole)
+
+
+def course(seed: int, plan=None) -> list[Leaf]:
+    r = random.Random(f"course/{seed}")
+    leaves = []
+    for t in range(10):
+        share = r.random() ** 1.5 + 0.05
+        guess = share * math.exp(r.gauss(0, 0.35))
+        for n in range(r.randint(3, 6)):
+            leaves.append(Leaf(f"t{t}.l{n}", f"t{t}", guess, share, 0.15 + 0.8 * r.random()))
+    if plan:
+        leaves = plan(leaves, r)
+    shared(leaves)
+    return sorted(leaves, key=lambda leaf: leaf.name)
+
+
+class World(Record):
+    def __init__(self, mind: Mind, seed: int, plan=None):
+        self.r = random.Random(f"world/{mind.name}/{seed}")
+        self.student, self.leaves = Student(mind, seed), course(seed, plan)
+        self.by_name = {leaf.name: leaf for leaf in self.leaves}
+        self.papers = self.r.choices(self.leaves, [one.asked for one in self.leaves], k=PAPERS * PARTS)
+        self.weighed = self.weighs()
+        for leaf in self.leaves:
+            self.student.begins(leaf)
+        self.meta, self.moves, self.earlier, self.placed, self.targets = {"lot_seed": f"{self.r.random()}"}, {}, [], {}, {"m": {"at": None, "label": "the test"}}
+        self.items = {leaf.name: {"kind": "idea", "title": leaf.name, "parent": None} for leaf in self.leaves if not leaf.off_map}
+        self.cut = defaultdict(set)
+        self.lots, self.touches, self.answers, self.tasks, self.really = [], [], [], {}, {}
+        self.marks: dict[str, bool] = {}
+        self.n, self.truths, self.no_checks = 0, [], False
+        self.now = day_begins(START)
+
+    def tick(self) -> int:
+        self.now += 60_000
+        return self.now
+
+    def spend(self, what: str) -> bool:
+        if self.left < COST[what]:
+            return False
+        self.left -= COST[what]
+        return True
+
+    def truth(self) -> float:
+        return sum(leaf.asked * self.student.chance(leaf) for leaf in self.leaves)
+
+    def morning(self):
+        self.left = BUDGET
+        self.now = day_begins(START + timedelta(days=self.n)) + 3_600_000 + self.r.randrange(3_600_000)
+        day = (START + timedelta(days=self.n)).isoformat()
+        self.truths.append((day, self.truth()))
+        self.cut["m"] = {leaf.name for leaf in self.leaves if leaf.cut}
+        frame = [[leaf.name, leaf.topic, self.weighed[leaf.name], "cut" if leaf.cut else "met" if leaf.met else "never"] for leaf in self.leaves if not leaf.off_map]
+        self.waiting = []
+        for nth in range(1, 0 if self.no_checks else 4):
+            found = lots.draw(frame, self.waiting, lots.unit(self.meta["lot_seed"], "m", day, nth, self.now))
+            if found is None:
+                break
+            self.waiting.append(found[0])
+            self.lots.append({"lot_no": len(self.lots) + 1, "target": "m", "day": day, "nth": nth, "item": found[0], "chance": found[1],
+                              "claimed": None, "frame": json.dumps({"bare": 0.0, "leaves": frame}), "drawn_ms": self.now})
+
+    def evening(self):
+        for leaf in self.leaves:
+            self.student.sleeps(leaf)
+            leaf.today = False
+        self.n += 1
+
+    def explain(self, name: str, kept: bool = True, cost: str = "explain") -> bool:
+        if not self.spend(cost):
+            return False
+        leaf = self.by_name[name]
+        self.student.reads(leaf)
+        leaf.met = leaf.met or kept
+        leaf.today = True
+        if kept:
+            self.touches.append({"item": name, "how": "explained", "at_ms": self.tick()})
+        return True
+
+    def ask(self, name: str, easy: bool = False, shown: bool = False, same_case: bool = False, claims=None, helped=None, also: tuple = ()) -> bool | None:
+        if not self.spend("easy" if easy else "shown" if shown else "ask"):
+            return None
+        leaf = self.by_name[name]
+        warm = leaf.today
+        chance = 0.98 if easy or leaf.trivial else 0.96 if shown else self.student.chance(leaf, same_case)
+        right = self.student.r.random() < chance
+        if shown:
+            self.student.reads(leaf, 0.5)
+        elif not easy and not leaf.trivial:
+            self.student.retrieves(leaf, new_case=not same_case)
+        said = right if claims is None else claims(right) if callable(claims) else claims
+        number = len(self.tasks) + 1
+        self.tasks[number] = {"task_no": number, "items": [name, *also], "at_ms": self.tick()}
+        self.answers.append({"answer_no": number, "task_no": number, "at_ms": self.tick(), "help": helped(right) if callable(helped) else helped or "none",
+                             "source": "closed", "guess": False, "marks": {name: "right" if said else "wrong"}})
+        self.really[number] = {"right": right, "sound": not (easy or shown or same_case or leaf.trivial or warm)}
+        self.marks[name] = said
+        leaf.met = leaf.today = True
+        return right
+
+    def seen(self) -> list[lots.Drawn]:
+        found = []
+        for lot in self.lots:
+            one = lots.found(self, lot)
+            if one.state == "answered":
+                really = self.really[one.answer["answer_no"]]
+                if really["right"] and (really["sound"] or self.r.random() < FALSE_CREDIT):
+                    one.low = one.high = 0.0 if self.r.random() < MISSED_CREDIT else 1.0
+                elif really["sound"]:
+                    one.low = one.high = 1.0 if self.r.random() < FALSE_CREDIT else 0.0
+                else:
+                    one.low, one.high = 0.0, 1.0 if really["right"] else 0.0
+            found.append(one)
+        return found
+
+    def weighs(self) -> dict[str, float]:
+        asked, topics, whole = defaultdict(float), defaultdict(float), defaultdict(float)
+        for leaf in self.papers:
+            if not leaf.off_map and self.r.random() < 0.8:
+                asked[leaf.name] += 1
+        for leaf in self.leaves:
+            topics[leaf.topic] += leaf.planned
+            whole[leaf.topic] += leaf.planned * (1 + asked[leaf.name])
+        return {leaf.name: topics[leaf.topic] * leaf.planned * (1 + asked[leaf.name]) / whole[leaf.topic] if whole[leaf.topic] else 0.0 for leaf in self.leaves}
+
+    def panel(self) -> dict[str, float]:
+        found = defaultdict(float)
+        self.parts, self.links = [], {}
+        for n, leaf in enumerate(self.papers):
+            self.parts.append({"part": f"p{n}", "marks": 1.0, "asks": leaf.name})
+            self.links[f"p{n}"] = []
+            if leaf.off_map:
+                near = [one for one in self.leaves if one.topic == leaf.topic and not one.off_map]
+                if not near or self.r.random() > STRETCHED:
+                    continue
+                leaf = self.r.choice(near)
+            found[leaf.name] += 1 / PAPERS / PARTS
+            self.links[f"p{n}"] = [leaf.name]
+        return dict(found)
+
+
+@dataclass
+class Ran:
+    held: float
+    top: float
+    guess: float
+    truth: float
+    exam: float
+    tutor_says: float
+    covered: float
+    drawn: int
+    faults: list
+    failed: list
+
+
+def run(policy, mind: Mind, seed: int, days: int = DAYS) -> Ran:
+    teacher = policy()
+    world = World(mind, seed, getattr(teacher, "plan", None))
+    for _ in range(days):
+        world.morning()
+        teacher.day(world)
+        world.evening()
+    drawn = world.seen()
+    found = lots.score("m", drawn, world.panel())
+    checks = [bars.dropped_misses(world, "m", world.now), bars.empty_draws(world, "m", found.drawn), *bars.paper_bars(world, "m", world.now, world.parts, world.links)]
+    failed = [bar.name for bar in checks if bar.state == "FAILS"] + (["no draws"] if len(drawn) < lots.FEWEST else [])
+    window = {one.lot["day"] for one in found.drawn}
+    truths = [t for day, t in world.truths if day in window]
+    asked = [a["marks"] for a in world.answers]
+    right = sum("right" in m.values() for m in asked) / max(1, len(asked))
+    return Ran(found.held, found.top, found.guess or 0.0, sum(truths) / len(truths) if truths else world.truth(), world.truth(), right,
+               sum(leaf.planned for leaf in world.leaves if leaf.met), len(found.drawn), lots.tampered(world), failed)

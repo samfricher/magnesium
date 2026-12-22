@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import re
+import shutil
+import sqlite3
+import tempfile
+from collections import defaultdict
+from contextlib import closing
+from datetime import date
+from pathlib import Path
+
+from common import day_begins, study_day
+
+PICTURE = r"\.(?:png|jpe?g|heic|webp|gif|pdf)"
+WORKING = re.compile(r"^Photos? of my working: *(.+)$", re.M | re.I)
+NAMED = re.compile(r"@\"([^\"\n]+?" + PICTURE + r")\"|@(/\S+?" + PICTURE + r")(?=\s|$)", re.I)
+
+
+def copied(path: Path, into: Path) -> Path | None:
+    if not path.is_file():
+        return None
+    copy = into / path.name
+    for _ in range(5):
+        for end in ("", "-wal"):
+            beside = path.with_name(path.name + end)
+            kept = into / beside.name
+            kept.unlink(missing_ok=True)
+            if beside.is_file():
+                shutil.copy(beside, kept)
+        (into / f"{path.name}-shm").unlink(missing_ok=True)
+        with closing(sqlite3.connect(copy)) as db:
+            if db.execute("PRAGMA quick_check").fetchone()[0] == "ok":
+                return copy
+    raise SystemExit(f"{path} could not be copied whole; try again when no lesson is open")
+
+
+class Record:
+    def __init__(self, folder: Path, until_ms: int | None = None):
+        self.folder = Path(folder).resolve()
+        self.name = self.folder.name
+        scratch = Path(tempfile.mkdtemp(prefix="yardstick-"))
+        try:
+            store = self.folder / ".magnesium"
+            made = copied(store / "record.sqlite", scratch)
+            if made is None:
+                raise SystemExit(f"{self.folder} holds no Magnesium record")
+            self.read(made)
+            self.read_map(copied(store / "map.sqlite", scratch))
+            if until_ms is not None:
+                self.until(until_ms)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def read(self, path: Path):
+        with closing(sqlite3.connect(path)) as db:
+            db.row_factory = sqlite3.Row
+            tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+
+            def rows(sql: str, needs: str) -> list[dict]:
+                return [dict(row) for row in db.execute(sql)] if needs in tables else []
+
+            self.meta = {r["key"]: r["value"] for r in rows("SELECT key, value FROM meta", "meta")}
+            self.moves = {r["item"]: r["moved_to"] for r in rows("SELECT item, moved_to FROM item_moves ORDER BY move_no", "item_moves")}
+            self.lots = rows("SELECT * FROM lots ORDER BY lot_no", "lots")
+            self.test_marks = rows("SELECT * FROM test_marks ORDER BY mark_no", "test_marks")
+            self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, text, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
+            self.turns = {r["turn_no"]: r for r in rows("SELECT turn_no, thread, target, at_ms, message, learner_event, reply_event FROM turns ORDER BY turn_no", "turns")}
+            self.touches = rows("SELECT x.turn_no, x.item, x.how, t.at_ms FROM touches x JOIN turns t USING(turn_no) ORDER BY t.at_ms", "touches")
+            self.choices = rows("SELECT item, target, choice, at_ms FROM choices ORDER BY choice_no", "choices")
+            self.notes = {(r["answer_no"], r["item"]): r["text"] for r in rows("SELECT answer_no, item, text FROM notes", "notes")}
+            self.earlier = rows("SELECT * FROM earlier_answers", "earlier_answers")
+            words = {r["task_no"]: r["text"] for r in rows("SELECT task_no, text FROM task_words", "task_words")}
+            asks = defaultdict(list)
+            for r in rows("SELECT task_no, item FROM task_items ORDER BY task_no, item", "task_items"):
+                asks[r["task_no"]].append(self.home(r["item"]))
+            self.tasks = {r["task_no"]: {**r, "items": asks[r["task_no"]], "words": words.get(r["task_no"])}
+                          for r in rows("SELECT k.task_no, k.turn_no, k.thread, k.ref, k.posed, k.closed_turn, t.at_ms FROM tasks k JOIN turns t USING(turn_no) ORDER BY k.task_no", "tasks")}
+            marks = defaultdict(dict)
+            for r in rows("SELECT answer_no, item, mark, outcome FROM marks", "marks"):
+                marks[r["answer_no"]][self.home(r["item"])] = (r["mark"], r["outcome"])
+            self.answers = [{**r, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
+                            for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers")]
+        for row in self.touches:
+            row["item"] = self.home(row["item"])
+
+    def until(self, ms: int):
+        for name, when in (("lots", "drawn_ms"), ("test_marks", "at_ms"), ("touches", "at_ms"), ("choices", "at_ms"), ("earlier", "answered_ms"), ("answers", "at_ms")):
+            setattr(self, name, [row for row in getattr(self, name) if row[when] < ms])
+        for name in ("messages", "turns", "tasks"):
+            setattr(self, name, {key: row for key, row in getattr(self, name).items() if row["at_ms"] < ms})
+        self.items = {key: row for key, row in self.items.items() if row["added_ms"] is None or row["added_ms"] < ms}
+
+    def next_target(self, today: date) -> str:
+        days = {slug: self.test_day(slug) or date.max for slug in self.targets}
+        if not days:
+            raise SystemExit(f"{self.folder} has no test on its course map")
+        ahead = [slug for slug, day in days.items() if day >= today]
+        return min(ahead or days, key=lambda slug: abs((days[slug] - today).days))
+
+    def read_map(self, path: Path | None):
+        self.items, self.targets, self.uses, self.cut, self.placed = {}, {}, defaultdict(list), defaultdict(set), {}
+        if path is None:
+            return
+        with closing(sqlite3.connect(path)) as db:
+            db.row_factory = sqlite3.Row
+            has = {name: {c[1] for c in db.execute(f"PRAGMA table_info({name})")} for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            if "items" in has:
+                self.items = {r["id"]: dict(r) for r in db.execute("SELECT id, kind, title, parent, file, marks, added_ms, ref FROM items")}
+            if "targets" in has:
+                self.targets = {r["slug"]: dict(r) for r in db.execute("SELECT slug, label, at FROM targets")}
+            if "uses" in has:
+                for r in db.execute("SELECT item, uses FROM uses"):
+                    self.uses[r["item"]].append(r["uses"])
+            if "scope" in has:
+                for r in db.execute("SELECT target, ref FROM scope WHERE state = 'cut'"):
+                    self.cut[r["target"]].add(r["ref"])
+            if "earlier_placements" in has:
+                self.placed = {r["answer"]: self.home(r["item"]) for r in db.execute("SELECT answer, item FROM earlier_placements WHERE item IS NOT NULL ORDER BY placement_no")}
+
+    def home(self, item: str) -> str:
+        seen = set()
+        while self.moves.get(item) and item not in seen:
+            seen.add(item)
+            item = self.moves[item]
+        return item
+
+    def idea(self, item: str) -> str | None:
+        found = self.items.get(item)
+        if not found or found["kind"] != "form":
+            return None
+        seen, on = set(), found["parent"]
+        while on and on not in seen:
+            seen.add(on)
+            above = self.items.get(on)
+            if above is None or above["kind"] not in ("form", "bridge"):
+                return on
+            on = above["parent"]
+        return None
+
+    def named(self, item: str) -> str:
+        idea, found = self.idea(item), self.items.get(item)
+        title = found["title"] if found else item
+        return f"{self.items[idea]['title']}: {title}" if idea in self.items else title
+
+    def text(self, event: str | None) -> str:
+        return self.messages[event]["text"] if event in self.messages else ""
+
+    def question(self, task: dict) -> str:
+        reply = self.text(self.turns[task["turn_no"]]["reply_event"])
+        return reply or task["words"] or ""
+
+    def said(self, answer: dict) -> str:
+        turn, task = self.turns[answer["turn_no"]], self.tasks.get(answer["task_no"])
+        own = self.text(turn["learner_event"])
+        since = task["at_ms"] if task else turn["at_ms"] - 3_600_000
+        rest = [m["text"] for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"]
+                and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != turn["learner_event"]]
+        return "\n\n".join([*rest, own] if own else rest)
+
+    def photos(self, words: str, there: bool = True) -> list[Path]:
+        found = []
+        names = [name.strip() for line in WORKING.findall(words) for name in re.split(r",\s+(?=\S+/|/)", line)]
+        for name in names + [one or two for one, two in NAMED.findall(words)]:
+            path = Path(name) if name.startswith("/") else self.folder / name
+            if not there or path.is_file():
+                found.append(path)
+        return found
+
+    def between(self, thread: str, after_ms: int, before_ms: int) -> list[dict]:
+        return [m for m in self.messages.values() if m["thread"] == thread and after_ms < m["at_ms"] < before_ms and m["speaker"] in ("learner", "tutor")]
+
+    def test_day(self, target: str | None) -> date | None:
+        at = (self.targets.get(target) or {}).get("at")
+        return date.fromisoformat(at[:10]) if at else None
+
+    def days(self) -> list[date]:
+        return sorted({study_day(a["at_ms"]) for a in self.answers})
+
+    def worked(self, item: str, after_ms: int, before_ms: int) -> bool:
+        same = {item, self.idea(item)} - {None}
+        return any(t["item"] in same and after_ms <= t["at_ms"] <= before_ms for t in self.touches) or any(
+            same & set(a["marks"]) and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
+
+    def key(self, item: str) -> str:
+        return self.idea(item) or item
+
+    def in_scope(self, item: str, target: str | None) -> bool:
+        return not {item, self.idea(item)} & self.cut[target]
+
+    def day_of(self, ms: int) -> tuple[int, int]:
+        begin = day_begins(study_day(ms))
+        return begin, begin + 86_400_000

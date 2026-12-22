@@ -303,15 +303,25 @@ impl Askable {
     pub(crate) fn has(&self, item: &str) -> bool {
         self.places.contains_key(item) && self.items.iter().any(|one| one == item)
     }
+
+    pub(crate) fn items(&self) -> &[String] {
+        &self.items
+    }
 }
 
 pub(crate) fn askable(view: &RecordView, target: &RecordTarget, cut: &BTreeSet<String>) -> Askable {
+    leaves(view, &target.slug, &|item| {
+        !target.cut.contains(item) && !cut.contains(item)
+    })
+}
+
+pub(crate) fn leaves(view: &RecordView, slug: &str, keep: &dyn Fn(&str) -> bool) -> Askable {
     let scope: Vec<String> = view
         .course
-        .get(&target.slug)
+        .get(slug)
         .into_iter()
         .flatten()
-        .filter(|item| !target.cut.contains(*item) && !cut.contains(*item))
+        .filter(|item| keep(item))
         .cloned()
         .collect();
     let places = course_places(view, &scope);

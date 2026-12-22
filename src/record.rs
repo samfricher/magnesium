@@ -6,6 +6,7 @@ mod evidence;
 mod facts;
 mod fit;
 pub(crate) mod log;
+mod lots;
 mod metrics;
 mod noticed;
 mod old_store;
@@ -23,6 +24,8 @@ mod untried;
 mod links_tests;
 #[cfg(test)]
 mod log_tests;
+#[cfg(test)]
+mod lots_tests;
 #[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
@@ -582,13 +585,36 @@ pub(crate) fn keep_prompt(
     message: &crate::message::NewMessage,
     now_ms: i64,
 ) -> Result<String, String> {
-    log::capture(
-        &*store::open(workspace)?,
+    let conn = store::open(workspace)?;
+    let kept = log::capture(
+        &conn,
         host,
         message,
         crate::message::Origin::HostObserved,
         now_ms,
-    )
+    )?;
+    let view = crate::course_map::record_view(workspace);
+    let target =
+        schedule::current_target(&conn, view.as_ref(), Some(&turn::thread_key(host)), now_ms);
+    draw(workspace, &conn, view.as_ref(), target.as_deref(), now_ms);
+    Ok(kept)
+}
+
+fn draw(
+    workspace: &Workspace,
+    conn: &Connection,
+    view: Option<&crate::course_map::RecordView>,
+    target: Option<&str>,
+    now_ms: i64,
+) {
+    if let Err(error) = lots::begin_day(conn, view, target, now_ms) {
+        let _ = crate::problems::note(
+            workspace,
+            crate::problems::Sender::Tutor,
+            Some(&format!("today's lots were not drawn: {error}")),
+            now_ms,
+        );
+    }
 }
 
 pub(crate) fn keep_reply(

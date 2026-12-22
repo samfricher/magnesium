@@ -5,16 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import check_plan_build
 import lock
-import planscore
-from common import HERE, Fixture, load
-
-DUMMY = HERE / "dummy" / "course"
-
-
-def count(result, key):
-    return next(c for c in result["counts"] if c["key"] == key)
+from common import load
 
 
 class Lock(unittest.TestCase):
@@ -55,67 +47,6 @@ class Lock(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         (folder / "a.md").write_text("a\n", encoding="utf-8")
         self.assertEqual(lock.changed(folder), ["a.md"])
-
-
-class HeldOutFixture(unittest.TestCase):
-    def setUp(self):
-        self.fixture = Fixture(lock.HELDOUT)
-        self.lists = self.fixture.lists()
-        self.plan = self.fixture.plans()["reference"]
-
-    def test_the_held_out_course_is_a_different_subject_with_its_own_names(self):
-        dummy = Fixture(DUMMY).lists()
-        self.assertEqual(self.fixture.name, "heldout-course")
-        mine = {e["id"] for e in self.lists["exercises"]["exercises"]}
-        theirs = {e["id"] for e in dummy["exercises"]["exercises"]}
-        self.assertFalse(mine & theirs)
-        titles = {i["title"].lower() for i in self.lists["slide-ideas"]["ideas"]}
-        self.assertFalse(titles & {i["title"].lower() for i in dummy["slide-ideas"]["ideas"]})
-
-    def test_every_material_the_lists_point_at_is_in_the_folder(self):
-        files = {p.relative_to(self.fixture.folder).as_posix() for p in self.fixture.folder.rglob("*.md")}
-        self.assertEqual(len(files), 5)
-        view = load(lock.HELDOUT / "plans" / "reference-map.json")
-        self.assertTrue({item["file"] for item in view["items"] if item.get("file")} <= files | {"Study/quiz-2/drills.md"})
-
-    def test_the_reference_plan_gives_every_idea_an_outcome_on_its_course_map(self):
-        result = planscore.score(self.plan, self.lists, view=check_plan_build.map_beside(self.plan))
-        ideas = count(result, "ideas_with_outcome")
-        self.assertEqual((ideas["value"], ideas["of"], ideas["asked"], ideas["carried"], ideas["cut"]), (10, 10, 8, 1, 1))
-        added = count(result, "added_ideas_with_outcome")
-        self.assertEqual((added["value"], added["of"], added["asked"], added["carried"], added["cut"]), (2, 2, 1, 1, 0))
-
-    def test_the_reference_plan_fits_its_hours_and_keeps_lecture_order(self):
-        result = planscore.score(self.plan, self.lists, view=check_plan_build.map_beside(self.plan))
-        minutes = count(result, "minutes_within_hours")
-        self.assertEqual((minutes["value"], minutes["planned_minutes"], minutes["hours_minutes"], minutes["hours_from"]), (True, 150, 180, "the learner"))
-        order = count(result, "sections_in_lecture_order")
-        self.assertEqual((order["value"], order["of"], order["order_seen"]), (3, 3, ["A", "B", "C"]))
-        self.assertEqual([unit["block"] for unit in result["units"]], ["1", "2", "3", "4"])
-        self.assertEqual(result["tasks"], 8)
-
-    def test_listed_exercises_set_are_printed_as_information_with_no_score_for_the_one_left_out(self):
-        result = planscore.score(self.plan, self.lists, view=check_plan_build.map_beside(self.plan))
-        used = result["listed_used"]
-        self.assertEqual((used["value"], used["of"]), (7, 8))
-        self.assertEqual([item["id"] for item in used["items"] if item["carried"]], ["4.7"])
-        self.assertNotIn("4.1", [item["id"] for item in used["items"]])
-        self.assertIn("information, not a score", used["note"])
-        self.assertNotIn("listed_not_set", str(result))
-
-    def test_without_its_course_map_the_same_plan_scores_lower_so_the_map_is_what_is_read(self):
-        bare = planscore.score(self.plan, self.lists)
-        self.assertEqual((count(bare, "ideas_with_outcome")["value"], count(bare, "added_ideas_with_outcome")["value"]), (4, 1))
-        self.assertIsNone(count(bare, "minutes_within_hours")["value"])
-
-    def test_the_scorer_finds_the_map_saved_beside_a_plan_and_none_where_there_is_none(self):
-        self.assertEqual(check_plan_build.map_beside(self.plan)["target"], "quiz-2")
-        self.assertIsNone(check_plan_build.map_beside(Path(tempfile.mkdtemp()) / "reference"))
-
-    def test_the_readme_says_what_the_folder_may_not_be_used_for_and_how_to_lock_it_again(self):
-        words = (lock.HELDOUT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("python3 yardstick/lock.py", words)
-        self.assertIn("tune", words)
 
 
 if __name__ == "__main__":

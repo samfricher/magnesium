@@ -1,0 +1,241 @@
+use std::collections::BTreeMap;
+
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+use super::lots;
+use super::store;
+use super::tests::{DAY, MINUTE, noon, say};
+use super::untried_tests::{Row, course};
+use crate::course_map::RecordView;
+
+const LEAVES: [Row; 5] = [
+    ("a.one", "idea", None, 1, "First idea"),
+    ("a.two", "idea", None, 2, "Second idea"),
+    ("b.one", "idea", None, 3, "Third idea"),
+    ("b.two", "idea", None, 4, "Fourth idea"),
+    ("b.rare", "idea", None, 5, "Fifth idea"),
+];
+
+fn shared() -> RecordView {
+    let mut view = course(&LEAVES, &[], &[]);
+    let target = &mut view.targets[0];
+    for (item, topic, share) in [
+        ("a.one", "a", 0.8),
+        ("a.two", "a", 0.8),
+        ("b.one", "b", 0.2),
+        ("b.two", "b", 0.2),
+        ("b.rare", "b", 0.2),
+    ] {
+        target.topics.insert(item.into(), topic.into());
+        target.shares.insert(topic.into(), share);
+    }
+    view
+}
+
+fn right(item: &str) -> Value {
+    json!({"message": "answer", "answers": [
+        {"ref": item, "items": [{"item": item, "mark": "right"}], "help": "none", "posed": "as_source", "source": "closed"}]})
+}
+
+fn pose(item: &str) -> Value {
+    json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "lot", "items": [item], "posed": "new_setting"}}})
+}
+
+fn explain(item: &str) -> Value {
+    json!({"message": "explain", "reply": {"explained": [{"item": item, "form": "a case"}]}})
+}
+
+fn drawn(conn: &Connection) -> Vec<(String, String, f64, Value)> {
+    conn.prepare("SELECT day, item, chance, frame FROM lots ORDER BY lot_no")
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                serde_json::from_str(&r.get::<_, String>(3)?).unwrap(),
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn begin(conn: &Connection, view: &RecordView, at: i64) {
+    lots::begin_day(conn, Some(view), Some("m"), at).unwrap();
+}
+
+fn fact(conn: &Connection, view: &RecordView, at: i64) -> Option<String> {
+    lots::fact(conn, Some(view), Some("m"), at)
+}
+
+#[test]
+fn two_met_items_are_drawn_once_a_study_day_and_the_rest_stay_in_the_frame_undrawn() {
+    let mut conn = store::in_memory().unwrap();
+    let mut view = shared();
+    begin(&conn, &view, noon());
+    assert!(drawn(&conn).is_empty(), "nothing has been met yet");
+    for (n, item) in ["a.one", "a.two", "b.one"].into_iter().enumerate() {
+        say(&mut conn, n as u32 + 1, right(item), noon());
+    }
+    view.targets[0].cut.insert("a.two".into());
+    view.course
+        .get_mut("m")
+        .unwrap()
+        .retain(|item| item != "a.two");
+    begin(&conn, &view, noon() + MINUTE);
+    assert!(drawn(&conn).is_empty(), "what was worked on today is warm");
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    begin(&conn, &view, tomorrow + MINUTE);
+    let lots = drawn(&conn);
+    let items: Vec<&str> = lots.iter().map(|lot| lot.1.as_str()).collect();
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(
+        items.contains(&"a.one") && items.contains(&"b.one"),
+        "a cut item is never asked: {items:?}"
+    );
+    let leaves = lots[0].3["leaves"].as_array().unwrap();
+    let weight = |of: &str| {
+        let leaf = leaves.iter().find(|leaf| leaf[0] == of).unwrap();
+        (leaf[2].as_f64().unwrap(), leaf[3].as_str().unwrap())
+    };
+    let total: f64 = leaves.iter().map(|leaf| leaf[2].as_f64().unwrap()).sum();
+    assert!((total - 1.0).abs() < 1e-9, "{leaves:?}");
+    assert!(
+        (weight("a.two").0 - 0.4).abs() < 1e-9,
+        "a cut keeps its share"
+    );
+    assert_eq!(weight("a.two").1, "cut");
+    assert_eq!(weight("b.rare").1, "never");
+    assert_eq!(weight("a.one").1, "met");
+    let first = lots[0].2;
+    let of = weight(&lots[0].1).0 / (weight("a.one").0 + weight("b.one").0);
+    assert!((first - of).abs() < 1e-9, "{first} {of}");
+    assert!((lots[1].2 - 1.0).abs() < 1e-9, "only one was left to draw");
+}
+
+#[test]
+fn inside_a_topic_what_real_papers_ask_more_often_is_drawn_more_often() {
+    let mut conn = store::in_memory().unwrap();
+    let rows: [Row; 5] = [
+        ("a", "idea", None, 1, "The idea"),
+        ("a.often", "form", Some("a"), 2, "Asked every year"),
+        ("a.never", "form", Some("a"), 3, "Never asked"),
+        ("p.q1", "question", None, 6, "2023 Q1"),
+        ("p.q2", "question", None, 7, "2024 Q1"),
+    ];
+    let mut view = course(&rows, &[("p.q1", "a.often"), ("p.q2", "a.often")], &[]);
+    for form in ["a.often", "a.never"] {
+        view.targets[0].topics.insert(form.into(), "all".into());
+    }
+    say(&mut conn, 1, right("a.often"), noon());
+    begin(&conn, &view, noon() + DAY);
+    let frame = drawn(&conn).remove(0).3;
+    let leaves = frame["leaves"].as_array().unwrap();
+    let weights: Vec<(&str, f64)> = leaves
+        .iter()
+        .map(|leaf| (leaf[0].as_str().unwrap(), leaf[2].as_f64().unwrap()))
+        .collect();
+    assert_eq!(weights, [("a.never", 0.25), ("a.often", 0.75)]);
+}
+
+#[test]
+fn over_many_days_each_item_is_drawn_as_often_as_its_share_of_the_test() {
+    let mut count: BTreeMap<bool, usize> = BTreeMap::new();
+    for day in 0..4000_i64 {
+        let unit = lots::unit("a seed", "m", &format!("day {day}"), 1, day);
+        assert!((0.0..1.0).contains(&unit));
+        *count.entry(unit < 0.8).or_insert(0) += 1;
+    }
+    assert!((3100..3300).contains(&count[&true]), "{count:?}");
+}
+
+#[test]
+fn the_lot_leads_the_line_until_it_is_set_and_is_spoiled_by_teaching_it_first() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    for (n, item) in ["a.one", "b.one"].into_iter().enumerate() {
+        say(&mut conn, n as u32 + 1, right(item), noon());
+    }
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    let items: Vec<String> = drawn(&conn).into_iter().map(|lot| lot.1).collect();
+    let said = fact(&conn, &view, tomorrow).unwrap();
+    assert!(said.contains(&items[0]), "{said}");
+    say(&mut conn, 10, pose(&items[0]), tomorrow + MINUTE);
+    let said = fact(&conn, &view, tomorrow + 2 * MINUTE).unwrap();
+    assert!(said.contains(&items[1]), "{said}");
+    say(&mut conn, 11, explain(&items[1]), tomorrow + 3 * MINUTE);
+    assert_eq!(fact(&conn, &view, tomorrow + 4 * MINUTE), None);
+}
+
+#[test]
+fn nothing_is_drawn_on_the_day_of_the_test_after_it_or_when_they_want_no_checks() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    begin(&conn, &view, noon() + 20 * DAY - 6 * 60 * MINUTE);
+    begin(&conn, &view, noon() + 25 * DAY);
+    assert!(drawn(&conn).is_empty());
+    begin(&conn, &view, noon() + 2 * DAY);
+    assert_eq!(
+        drawn(&conn).len(),
+        1,
+        "an ordinary day before it has a draw"
+    );
+    super::standing::add(&conn, None, "No more review checks.", false, true, noon()).unwrap();
+    begin(&conn, &view, noon() + 3 * DAY);
+    assert_eq!(drawn(&conn).len(), 1);
+    assert_eq!(fact(&conn, &view, noon() + 2 * DAY), None);
+}
+
+#[test]
+fn a_real_test_mark_is_asked_for_once_and_kept_when_it_comes() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    let after = noon() + 21 * DAY;
+    begin(&conn, &view, noon() + 20 * DAY);
+    assert_eq!(lots::mark_fact(&conn, Some(&view), noon() + 20 * DAY), None);
+    begin(&conn, &view, after);
+    let said = lots::mark_fact(&conn, Some(&view), after).unwrap();
+    assert!(said.contains("Midterm is over"), "{said}");
+    begin(&conn, &view, after + MINUTE);
+    assert_eq!(lots::mark_fact(&conn, Some(&view), after + MINUTE), None);
+    say(
+        &mut conn,
+        2,
+        json!({"message": "talk", "test_mark": {"got": 31, "out_of": 40}}),
+        after + 2 * MINUTE,
+    );
+    let kept: (String, f64, f64) = conn
+        .query_row("SELECT target, got, out_of FROM test_marks", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(kept, ("m".to_owned(), 31.0, 40.0));
+}
+
+#[test]
+fn a_record_already_on_this_version_gains_what_was_added_to_it_since() {
+    let conn = store::in_memory().unwrap();
+    conn.execute_batch(
+        "DROP TABLE lots; DROP TABLE test_marks; DELETE FROM meta WHERE key = 'lot_seed';
+         ALTER TABLE standing DROP COLUMN no_checks;",
+    )
+    .unwrap();
+    let mut conn = store::brought_up_to_date(conn).unwrap();
+    say(&mut conn, 1, right("a.one"), noon());
+    begin(&conn, &shared(), noon() + DAY);
+    assert_eq!(drawn(&conn).len(), 1);
+    super::standing::add(&conn, None, "No more checks.", false, true, noon()).unwrap();
+    assert!(super::standing::no_checks(&conn));
+}
+
+#[test]
+fn the_draw_is_the_one_the_yardstick_works_out_on_its_own() {
+    let unit = lots::unit("a seed", "m", "2026-01-02", 1, 1000);
+    assert!((unit - 0.037_450_672_192_670_176).abs() < 1e-15, "{unit}");
+}

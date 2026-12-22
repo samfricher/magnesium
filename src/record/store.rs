@@ -832,7 +832,7 @@ pub(crate) fn open_read(workspace: &Workspace) -> Result<Option<Record>, String>
     };
     if !earlier {
         let conn = read()?;
-        if refuse_later(&conn)? == VERSION {
+        if refuse_later(&conn)? == VERSION && whole(&conn) {
             if let Some(id) = folder_id(workspace)? {
                 owned(&conn, &id)?;
             }
@@ -942,7 +942,7 @@ fn tune(conn: &Connection) -> Result<(), String> {
 
 fn prepare(mut conn: Connection, own_ids: impl FnOnce() -> bool) -> Result<Connection, String> {
     tune(&conn)?;
-    if refuse_later(&conn)? < VERSION {
+    if refuse_later(&conn)? < VERSION || !whole(&conn) {
         bring_up_to_date(&mut conn)?;
     }
     super::strikes::leave_out(&conn, own_ids)?;
@@ -950,6 +950,17 @@ fn prepare(mut conn: Connection, own_ids: impl FnOnce() -> bool) -> Result<Conne
         super::state::rebuild_projections(&mut conn)?;
     }
     Ok(conn)
+}
+
+fn whole(conn: &Connection) -> bool {
+    [
+        "SELECT ref FROM answers LIMIT 0",
+        "SELECT no_checks FROM standing LIMIT 0",
+        "SELECT lot_no FROM lots LIMIT 0",
+        "SELECT mark_no FROM test_marks LIMIT 0",
+    ]
+    .iter()
+    .all(|read| conn.prepare(read).is_ok())
 }
 
 fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
@@ -1011,6 +1022,7 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
     ] {
         tx.execute_batch(tables).map_err(fail)?;
     }
+    tx.execute_batch(super::lots::TABLES).map_err(fail)?;
     add_column(&tx, "answers", "ref", "TEXT")?;
     add_column(
         &tx,

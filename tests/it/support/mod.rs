@@ -29,6 +29,7 @@ pub struct TestEnvironment {
     fake_home: PathBuf,
     temp: PathBuf,
     zone: Option<String>,
+    ahead: Option<PathBuf>,
 }
 
 impl TestEnvironment {
@@ -53,6 +54,7 @@ impl TestEnvironment {
             fake_home,
             temp,
             zone: None,
+            ahead: None,
         })
     }
 
@@ -60,6 +62,12 @@ impl TestEnvironment {
     pub fn in_zone(mut self, zone: &str) -> Self {
         self.zone = Some(zone.to_owned());
         self
+    }
+
+    pub fn move_ahead(&mut self, days: i64) {
+        let file = self.root.join("ahead");
+        fs::write(&file, (days * 86_400_000).to_string()).unwrap();
+        self.ahead = Some(file);
     }
 
     pub fn command(&self) -> Command {
@@ -113,6 +121,9 @@ impl TestEnvironment {
             .env("MAGNESIUM_SESSION", "on");
         if let Some(zone) = &self.zone {
             command.env("TZ", zone);
+        }
+        if let Some(ahead) = &self.ahead {
+            command.env("MAGNESIUM_TEST_AHEAD", ahead);
         }
         command
     }

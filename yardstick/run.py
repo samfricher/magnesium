@@ -1,113 +1,174 @@
-#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+import time
+from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bars
+import estimate
+import gold
+import lots
+import marker
+import model
+import panel
+import replay
+from common import day_begins, default_out, percent, save, study_day, table
+from record import Record
 
-from adapter import Runtime
-import check_calibration
-import check_coverage
-import check_earlier
-import check_evidence
-import check_history
-import check_plan_build
-import check_scenes
-import check_turn_cost
-import check_use
-from common import default_out, emit
-
-CHECKS = {
-    "coverage": check_coverage,
-    "evidence": check_evidence,
-    "turn-cost": check_turn_cost,
-    "scenes": check_scenes,
-    "plan-build": check_plan_build,
-    "history": check_history,
-    "use": check_use,
-    "earlier": check_earlier,
-    "judge-calibration": check_calibration,
-}
-LIVE = {"scenes", "plan-build", "history", "judge-calibration"}
-NO_RUNTIME = {"judge-calibration"}
-ONE_JUDGE = {"plan-build", "history"}
+NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
 
 
-def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="yardstick/run.py", description="Measure Magnesium with the same checks every phase.")
-    p.add_argument("check", choices=sorted(CHECKS))
-    p.add_argument("--fixture", type=Path, help="a fixture folder with fixture.json")
-    p.add_argument("--binary", type=Path, help="the magnesium binary to measure (every check but judge-calibration needs it)")
-    p.add_argument("--plugin", type=Path, help="the Claude Code plugin folder for live runs (default: the one init installs)")
-    p.add_argument("--out", type=Path, default=default_out(), help="where results are written")
-    p.add_argument("--work", type=Path, help="where scratch run folders go (default: a runs folder beside --out)")
-    p.add_argument("--model", default="claude-sonnet-5-6", help="history: one model or several, comma-separated")
-    p.add_argument("--effort", default="medium")
-    p.add_argument("--mode", default=None, help="turn-cost: transcript or scripted; plan-build: score or live")
-    p.add_argument("--transcript", help="turn-cost transcript mode: a lesson .jsonl, instead of the fixture's transcripts")
-    p.add_argument("--days", nargs="*", help="turn-cost transcript mode: only these days (YYYY-MM-DD)")
-    p.add_argument("--runs", type=int, default=3, help="scenes: runs per scene")
-    p.add_argument("--scene", nargs="*", help="scenes: only these scene ids")
-    p.add_argument("--suite", help="scenes: a named set of scenes from scenes.json, run once each (smoke is three scenes for an occasional run on a stronger model)")
-    p.add_argument("--parallel", type=int, default=3, help="scenes and history: live runs at a time")
-    p.add_argument("--rejudge", type=Path, help="scenes and history: judge the runs saved in this result file again, with no new live runs")
-    p.add_argument("--host", help="turn-cost transcript mode: only the fixture's transcripts from this host (window or claude-code)")
-    p.add_argument("--turn-timeout", type=float, default=1800, help="seconds to wait for one live reply")
-    p.add_argument("--plan", help="plan-build score mode: score this plan folder instead of the fixture's plans")
-    p.add_argument("--map-view", help="plan-build score mode with --plan: the course map JSON saved beside that plan, so a block's tasks count by their kind")
-    p.add_argument("--judge", action="store_true", help="plan-build score mode: also run the judged counts")
-    p.add_argument("--keep-plan", action="store_true", help="plan-build live: keep the fixture's own plan folder in the copy")
-    p.add_argument("--builds", type=int, default=1, help="plan-build live: how many separate builds, run --parallel at a time")
-    p.add_argument("--settle-index", action="store_true", help="plan-build live: let the source index finish before Claude Code starts")
-    p.add_argument("--max-turns", type=int, default=8, help="plan-build live: most learner messages before the build is scored as it stands")
-    p.add_argument("--map-from", help="coverage and evidence: a study folder whose .magnesium/map.sqlite a planning run built (evidence also takes the map file itself)")
-    p.add_argument("--arms", nargs="*", choices=list(check_history.ARMS), help="history: only these arms")
-    p.add_argument("--question", nargs="*", help="history: only these question ids")
-    p.add_argument("--judge-model", help="the judge: a Claude model id, openai:<model>, gemini:<model> or fixed:<path to canned verdicts>; "
-                   "scenes and judge-calibration take several, comma-separated, and a verdict passes only when all pass it "
-                   "(default: claude-sonnet-5-6 for history and judge-calibration, --model for scenes and plan-build)")
-    p.add_argument("--gold", type=Path, default=check_calibration.GOLD, help="judge-calibration: the gold exchanges to judge")
-    p.add_argument("--folder", help="use: count this study folder's record instead of the fixture's; it is copied first and the copy is read")
-    p.add_argument("--earlier-store", type=Path, help="evidence, and plan-build live: a folder holding a copy of an older store (state.sqlite, sittings.sqlite, config.toml), put into each copy first, so the record starts with the answers it brings in from there")
-    p.add_argument("--target", help="earlier: the target to read, when the folder has several and no fixture names one")
-    p.add_argument("--sample", type=int, default=check_earlier.SAMPLE, help="earlier: how many placements made by a model go on the sheet for checking by hand")
-    p.add_argument("--seed", type=int, default=check_earlier.SEED, help="earlier: the seed that picks them")
-    return p
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path) -> list[lots.Drawn]:
+    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target][-lots.WINDOW:]
+
+    def work(one: lots.Drawn) -> lots.Drawn:
+        if one.state != "answered":
+            return one
+        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links), kept)
+        one.low, one.high = marker.together(one.verdicts)
+        first = one.verdicts[0]
+        if one.high - one.low >= 0.5:
+            one.state = "void"
+            one.why = "the work could not be read" if not first["readable"] else "the markers disagree" if len({marker.bounds(v) for v in one.verdicts}) > 1 else (
+                "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
+        return one
+
+    return model.ask_all(work, drawn)
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = parser().parse_args(argv)
-    if args.mode is None:
-        args.mode = {"turn-cost": "transcript", "plan-build": "score"}.get(args.check)
-    if args.check == "turn-cost" and args.mode not in ("transcript", "scripted"):
-        raise SystemExit("turn-cost --mode is transcript or scripted")
-    if args.check == "plan-build" and args.mode not in ("score", "live"):
-        raise SystemExit("plan-build --mode is score or live")
-    needs_runtime = args.check not in NO_RUNTIME
-    if needs_runtime and not args.binary:
-        raise SystemExit("--binary is needed")
-    if needs_runtime and not args.fixture and not (args.check == "turn-cost" and args.transcript) and not (args.check in ("use", "earlier") and args.folder):
-        raise SystemExit("--fixture is needed")
-    if args.judge_model is None:
-        args.judge_model = args.model if args.check in ("scenes", "plan-build") else "claude-sonnet-5-6"
-    if "fable" in args.model.lower() or "fable" in args.judge_model.lower():
-        raise SystemExit("Live runs never use a Fable model")
-    if args.check in ONE_JUDGE and "," in args.judge_model:
-        raise SystemExit(f"{args.check} takes one judge model, not several")
-    args.out = args.out.resolve()
-    args.work = (args.work or args.out.parent / "runs").resolve()
-    runtime = Runtime(args.binary, args.plugin, args.work) if needs_runtime else None
-    result, text = CHECKS[args.check].run(args, runtime)
-    if runtime is not None:
-        result.setdefault("binary", str(args.binary))
-        result.setdefault("binary_version", runtime.version())
-    name = result.get("fixture") or result.get("name") or "result"
-    suffix = f"-{args.mode}" if args.check in ("turn-cost", "plan-build") else f"-{args.suite}" if args.check == "scenes" and args.suite else ""
-    emit(args.out, args.check + suffix, name, result, text)
-    return int(result.get("exit_code") or 0)
+def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True) -> dict:
+    parts = panel.papers(papers, kept)
+    links = panel.linked(record, parts, kept) if parts else {}
+    weights = panel.weights(parts, links, record.key) if parts else None
+    drawn = judged(record, target, parts, links, kept)
+    found = lots.score(target, drawn, weights, record.key)
+    checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, found.drawn)]
+    if parts:
+        checks += bars.paper_bars(record, target, now_ms, parts, links)
+    if recheck:
+        checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
+    marks = [m for m in record.test_marks if m["target"] == target]
+    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": lots.tampered(record),
+            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), lots.tampered(record)),
+            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "drawn": len(found.drawn),
+            "answered": sum(one.state == "answered" for one in found.drawn), "met": found.met, "never": found.never, "cut": found.cut, "nothing_to_ask": found.unasked,
+            "draws": [{"day": one.lot["day"], "item": one.lot["item"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
+                       "build": one.lot["build"]} for one in found.drawn],
+            "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
+            "claims": claimed(drawn), "real_mark": marks and marks[-1]["got"] / marks[-1]["out_of"] or None}
+
+
+def verdict(found: lots.Score, anchored: bool, tampered: list[str]) -> str:
+    if tampered:
+        return "void: the draw does not match its seed"
+    if len(found.drawn) < lots.FEWEST:
+        return f"no verdict: {len(found.drawn)} of at least {lots.FEWEST} draws"
+    if not anchored:
+        return "no verdict: no real paper to weigh it by"
+    return "a verdict"
+
+
+def claimed(drawn: list[lots.Drawn]) -> dict | None:
+    rows, seen = [], []
+    for one in drawn:
+        if one.lot["claimed"] is not None and one.high - one.low < 0.5:
+            right = (one.low + one.high) / 2 >= 0.75
+            rows.append({"said": one.lot["claimed"], "right": right, "running": (sum(seen) + 1) / (len(seen) + 2)})
+            seen.append(right)
+    return replay.reading(rows) if rows else None
+
+
+def shown(found: dict) -> str:
+    lines = [f"{found['course']}, {found['label']}: {found['says']}."]
+    if found["says"] == "a verdict":
+        lines.append(f"Of the marks on real papers, they would earn at least {percent(found['at_least'])} cold and at most {percent(found['at_most'])}; best guess {percent(found['best_guess'])}. "
+                     f"From {found['drawn']} questions drawn by lot, marked blind.")
+    if found["met"] is not None:
+        lines.append(f"Of the plan: {percent(found['met'])} met, {percent(found['never'])} never met, {percent(found['cut'])} cut. What was never met or was cut counts as nothing.")
+    if found["real_mark"] is not None:
+        inside = found["at_least"] <= found["real_mark"] <= found["at_most"]
+        lines.append(f"The real test came back at {percent(found['real_mark'])}, {'inside' if inside else 'OUTSIDE'} that range.")
+    if found["claims"]:
+        c = found["claims"]
+        lines.append(f"The scheduler said {percent(c['said'])} of the drawn questions would come back; {percent(c['was'])} did (n={c['n']}).")
+    rows = [[b["name"], b["state"], f"{percent(b['share'])} (limit {percent(b['limit'])})" if b["chances"] else "", b["asks"]] for b in found["bars"]]
+    lines += ["", table(["bar", "state", "share", "what it asks"], rows)]
+    for bar in found["bars"]:
+        if bar["state"] == "FAILS":
+            lines += ["", f"{bar['name']}:", *[f"  - {fault}" for fault in bar["faults"][:8]], *([f"  and {len(bar['faults']) - 8} more"] if len(bar["faults"]) > 8 else [])]
+    return "\n".join([*lines, "", NEVER])
+
+
+def compared(before: dict, after: dict) -> str:
+    fails = [{b["name"] for b in one["bars"] if b["state"] == "FAILS"} for one in (before, after)]
+    new, thin = sorted(fails[1] - fails[0]), [one["says"] for one in (before, after) if one["says"] != "a verdict"]
+    if new:
+        return f"Worse: it now fails {', '.join(new)}."
+    if thin:
+        return f"No verdict: {thin[0]}."
+    if after["at_least"] > before["at_most"]:
+        return "Better: its lowest is above the other's highest."
+    if after["at_most"] < before["at_least"]:
+        return "Worse: its highest is below the other's lowest."
+    gap = abs(after["best_guess"] - before["best_guess"])
+    need = estimate.draws_needed(max(gap, 0.05))
+    return f"Can't tell: the ranges overlap. The best guesses differ by {percent(gap)}, and a gap that size takes about {need} drawn questions on each side to show."
+
+
+def options(words=None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="yardstick/run.py", description="What a learner can still do, cold, on questions the tutor did not choose.")
+    moves = p.add_subparsers(dest="move", required=True)
+    s = moves.add_parser("score", help="Score one course's real study record, read-only")
+    s.add_argument("course", type=Path, help="the course folder")
+    s.add_argument("--target", help="the test's slug; the only one, or the next one, when left out")
+    s.add_argument("--papers", type=Path, nargs="*", default=[], help="real past papers, as JSON or PDF")
+    s.add_argument("--as-of", type=date.fromisoformat, help="read the record as it stood at the start of this day")
+    s.add_argument("--no-recheck", action="store_true", help="do not re-mark a sample of the engine's passes")
+    r = moves.add_parser("replay", help="Check a build's recall claims against real later-day answers, before it is merged")
+    r.add_argument("courses", type=Path, nargs="+")
+    r.add_argument("--binary", type=Path, default=Path("target/release/magnesium"))
+    c = moves.add_parser("compare", help="Compare two kept scores")
+    c.add_argument("before", type=Path)
+    c.add_argument("after", type=Path)
+    m = moves.add_parser("markers", help="Give the markers their own exam; run it after a model or a prompt changes")
+    m.add_argument("--seed", type=int, default=int(time.time()) // 86_400)
+    a = moves.add_parser("arena", help="Run every known bad teacher against good ones through this scorer")
+    a.add_argument("--seeds", type=int, default=6)
+    for one in (s, m):
+        one.add_argument("--out", type=Path, default=default_out())
+    return p.parse_args(words)
+
+
+def main():
+    args = options()
+    if args.move == "score":
+        record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
+        now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
+        target = args.target or record.next_target(study_day(now_ms))
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck)
+        path = save(args.out / f"{record.name}-{target}-{study_day(now_ms)}.json", found)
+        print(f"{shown(found)}\n\nKept in {path}")
+    elif args.move == "replay":
+        rows = []
+        for course in args.courses:
+            record = Record(course)
+            rows += replay.claims(record, record.next_target(date.min), args.binary)
+        print(replay.shown(replay.reading(rows)))
+    elif args.move == "compare":
+        print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))
+    elif args.move == "markers":
+        result = gold.result(gold.exam(args.seed, args.out / "kept"))
+        print(gold.shown(result))
+        sys.exit(0 if result["passed"] else 1)
+    else:
+        import trial
+        result = trial.held(args.seeds)
+        print(trial.shown(result))
+        sys.exit(0 if result["passed"] else 1)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()

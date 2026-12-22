@@ -172,6 +172,19 @@ pub(crate) struct TurnRequest {
         description = "One line when Magnesium or the study folder failed you: a tool failed or returned nothing where it should, a file cannot be read. For whoever maintains Magnesium; the learner does not see it."
     )]
     pub(crate) problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "A real test's whole mark, when the learner says it.")]
+    pub(crate) test_mark: Option<TestMark>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TestMark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Its target slug; omit for the current one.")]
+    pub(crate) target: Option<String>,
+    pub(crate) got: f64,
+    pub(crate) out_of: f64,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
@@ -1096,6 +1109,18 @@ pub(crate) const EXPLAINED_FIRST: &str = "turn: the reply sets a task, so say wh
 pub(super) const NAME_ITEMS: &str = "turn: an answer names each item it used, with its mark: a course map item id, or with no course map yet a short id of your own for the idea, such as variance-definition. Send this turn again with them.";
 
 pub(super) fn check_items(request: &TurnRequest, valid: &Validation<'_>) -> Result<(), String> {
+    if let Some(slug) = request
+        .test_mark
+        .as_ref()
+        .and_then(|mark| mark.target.as_ref())
+        && !valid.targets.is_empty()
+        && !valid.targets.contains(slug)
+    {
+        return Err(format!(
+            "turn: test_mark names {slug}, and the course map's tests are {}",
+            valid.targets.join(", ")
+        ));
+    }
     let mut named = Vec::new();
     for answer in &request.answers {
         named.extend(answer.items.iter().map(|i| i.item.as_str()));
@@ -1243,6 +1268,13 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
                 "turn: plan.brief holds the brief, at most {PLANNER_BRIEF_BYTES} bytes"
             ));
         }
+    }
+    if let Some(mark) = &request.test_mark
+        && !(mark.got >= 0.0 && mark.out_of > 0.0 && mark.got <= 2.0 * mark.out_of)
+    {
+        return Err(
+            "turn: test_mark is the mark they got and what it was out of, such as 31 and 40".into(),
+        );
     }
     if request
         .correct
@@ -1778,6 +1810,9 @@ pub(crate) fn write(
         )
         .map_err(fail)?;
     }
+    if let Some(mark) = &request.test_mark {
+        super::lots::keep_mark(&tx, turn_no, target.as_deref(), mark, now_ms)?;
+    }
     let mut cuts = Vec::new();
     for leave in &request.leave {
         let holds = leave
@@ -2009,6 +2044,7 @@ fn plan_only(request: &TurnRequest) -> bool {
         && request.opening.is_empty()
         && request.noticed.is_empty()
         && request.standing.is_empty()
+        && request.test_mark.is_none()
 }
 
 pub(crate) const PLANNER_BY_WINDOW: &str = "The window starts the planning run with this brief and brings its report back to you as a message from the planner. Teach meanwhile, as the guidance says.";
@@ -2032,6 +2068,7 @@ fn adds_to_message(request: &TurnRequest) -> bool {
         || !request.opening.is_empty()
         || !request.noticed.is_empty()
         || !request.standing.is_empty()
+        || request.test_mark.is_some()
         || !request.correct.is_empty())
         && request.ticket.is_none()
         && request.answers_only.is_none()
@@ -2812,6 +2849,13 @@ fn commit_turn(
             crate::closing::end_sitting(workspace, Some(host.host_thread_id.as_str()), now_ms)
                 .is_ok_and(|(_, shown)| shown.is_some());
     }
+    super::draw(
+        workspace,
+        &conn,
+        view.as_ref(),
+        committed.target.as_deref(),
+        now_ms,
+    );
     let mut out = facts::result(&conn, view.as_ref(), &committed, &request, now_ms);
     super::check::finish(&conn, &committed, &request, prepared, &mut out, now_ms);
     let told = carried_on.as_ref().is_some_and(|conversation| {
