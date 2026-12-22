@@ -50,6 +50,8 @@ const A_LONG_DAY: i64 = 180;
 const MARK_ASKED_WITHIN_DAYS: i64 = 45;
 const WARM_MS: i64 = 6 * 60 * 60 * 1000;
 const MOST_NAMED: i64 = 3;
+const FROM_PAPERS: f64 = 0.75;
+const ASKED_BY_ONE: f64 = 0.25;
 
 const MET: &str = "met";
 const NEVER: &str = "never";
@@ -184,19 +186,35 @@ fn cut_ideas(view: &RecordView, target: &RecordTarget, asked: &[String]) -> Vec<
 }
 
 fn asked_by_papers(view: &RecordView) -> BTreeMap<&str, Vec<&str>> {
+    let real = |question: &str| {
+        view.item_kinds
+            .get(question)
+            .is_some_and(|k| k == "question")
+    };
+    let any_marked = view.uses.iter().any(|(question, used)| {
+        !used.is_empty() && real(question) && view.marked.contains(question)
+    });
     let mut asked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (question, used) in &view.uses {
-        if view
-            .item_kinds
-            .get(question)
-            .is_some_and(|kind| kind == "question")
-        {
+        if real(question) && (!any_marked || view.marked.contains(question)) {
             for item in used {
                 asked.entry(item).or_default().push(question);
             }
         }
     }
     asked
+}
+
+fn asked_again(view: &RecordView, questions: &[&str]) -> f64 {
+    let papers: BTreeSet<&str> = questions
+        .iter()
+        .map(|question| {
+            let place = view.places.get(*question);
+            place.and_then(|p| p.file.as_deref()).unwrap_or(question)
+        })
+        .collect();
+    let each = if papers.len() > 1 { 1.0 } else { ASKED_BY_ONE };
+    questions.len() as f64 * each
 }
 
 fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i64) -> Frame {
@@ -229,29 +247,36 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
     };
     let asked = asked_by_papers(view);
     let questions = |item: &str| {
-        let of = |one: &str| asked.get(one).cloned().unwrap_or_default();
-        let idea = untried::idea_of(view, item).map(|idea| of(&idea));
-        (of(item), idea.unwrap_or_default())
-    };
-    let pull = |item: &str| {
-        let (direct, idea) = questions(item);
-        1.0 + (direct.len() + idea.len()) as f64
+        let of = |one: &str| asked.get(one).filter(|some| !some.is_empty()).cloned();
+        of(item)
+            .or_else(|| of(&untried::idea_of(view, item)?))
+            .unwrap_or_default()
     };
     let mut items = every.items().to_vec();
     items.extend(cut_ideas(view, target, &items));
-    let mut inside: BTreeMap<String, f64> = BTreeMap::new();
+    let mut inside: BTreeMap<String, usize> = BTreeMap::new();
     for item in &items {
-        *inside.entry(topic_of(item)).or_insert(0.0) += pull(item);
+        *inside.entry(topic_of(item)).or_insert(0) += 1;
     }
     let held: f64 = inside.keys().map(|topic| share(topic)).sum();
+    let pull = |item: &str| {
+        if share(&topic_of(item)) > 0.0 {
+            asked_again(view, &questions(item))
+        } else {
+            0.0
+        }
+    };
+    let pulled: f64 = items.iter().map(|item| pull(item)).sum();
+    let from_papers = if pulled > 0.0 { FROM_PAPERS } else { 0.0 };
     let mut leaves: Vec<Leaf> = items
         .iter()
         .map(|item| {
             let topic = topic_of(item);
-            let (direct, by_idea) = questions(item);
             Leaf {
                 weight: if held > 0.0 {
-                    share(&topic) / held * pull(item) / inside[&topic]
+                    let by_plan = share(&topic) / held / inside[&topic] as f64;
+                    let by_papers = pull(item) / pulled.max(f64::MIN_POSITIVE);
+                    (1.0 - from_papers) * by_plan + from_papers * by_papers
                 } else {
                     0.0
                 },
@@ -267,10 +292,7 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
                 item: item.clone(),
                 topic,
                 idea: untried::idea_of(view, item),
-                questions: if direct.is_empty() { by_idea } else { direct }
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect(),
+                questions: questions(item).into_iter().map(str::to_owned).collect(),
             }
         })
         .filter(|leaf| leaf.weight > 0.0)

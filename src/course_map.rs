@@ -1854,6 +1854,7 @@ pub(crate) struct RecordView {
     pub(crate) retired: BTreeSet<String>,
     pub(crate) item_kinds: BTreeMap<String, String>,
     pub(crate) places: BTreeMap<String, Place>,
+    pub(crate) marked: BTreeSet<String>,
     pub(crate) course: BTreeMap<String, Vec<String>>,
     pub(crate) ahead: BTreeMap<String, Vec<BlockAhead>>,
     pub(crate) tried_before: BTreeSet<String>,
@@ -2192,6 +2193,12 @@ fn view_of(map: &Map) -> RecordView {
         confusable: map.confusable.clone(),
         targets,
         retired: map.retired.clone(),
+        marked: map
+            .items
+            .iter()
+            .filter(|item| item.kind == "question" && item.marks.is_some_and(|marks| marks > 0.0))
+            .map(|item| item.id.clone())
+            .collect(),
         item_kinds: map
             .items
             .iter()

@@ -124,33 +124,54 @@ fn two_met_items_are_drawn_once_a_study_day_and_the_rest_stay_in_the_frame_undra
 }
 
 #[test]
-fn inside_a_topic_what_real_papers_ask_more_often_is_drawn_more_often() {
+fn most_draws_go_to_what_several_real_papers_asked() {
     let mut conn = store::in_memory().unwrap();
-    let rows: [Row; 5] = [
+    let rows: [Row; 9] = [
         ("a", "idea", None, 1, "The idea"),
         ("a.often", "form", Some("a"), 2, "Asked every year"),
-        ("a.never", "form", Some("a"), 3, "Never asked"),
+        ("a.once", "form", Some("a"), 3, "Asked in one year"),
+        ("a.never", "form", Some("a"), 4, "Never asked"),
         ("p.q1", "question", None, 6, "2023 Q1"),
         ("p.q2", "question", None, 7, "2024 Q1"),
+        ("p.q3", "question", None, 8, "2024 Q2"),
+        ("h.q1", "question", None, 9, "Homework 1"),
+        ("h.q2", "question", None, 10, "Homework 2"),
     ];
-    let mut view = course(&rows, &[("p.q1", "a.often"), ("p.q2", "a.often")], &[]);
-    for form in ["a.often", "a.never"] {
+    let mut view = course(
+        &rows,
+        &[
+            ("p.q1", "a.often"),
+            ("p.q2", "a.often"),
+            ("p.q3", "a.once"),
+            ("h.q1", "a.never"),
+            ("h.q2", "a.never"),
+        ],
+        &[],
+    );
+    for form in ["a.often", "a.once", "a.never"] {
         view.targets[0].topics.insert(form.into(), "all".into());
+    }
+    for (question, file) in [("p.q1", "2023"), ("p.q2", "2024"), ("p.q3", "2024")] {
+        view.marked.insert(question.into());
+        view.places.entry(question.into()).or_default().file = Some(file.into());
     }
     say(&mut conn, 1, right("a.often"), noon());
     begin(&conn, &view, noon() + DAY);
     let frame = drawn(&conn).remove(0).3;
-    let leaves = frame["leaves"].as_array().unwrap();
-    let weights: Vec<(&str, f64)> = leaves
-        .iter()
-        .map(|leaf| {
-            (
-                leaf["item"].as_str().unwrap(),
-                leaf["weight"].as_f64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(weights, [("a.never", 0.25), ("a.often", 0.75)]);
+    let weight = |of: &str| {
+        let leaves = frame["leaves"].as_array().unwrap();
+        let leaf = leaves.iter().find(|leaf| leaf["item"] == of).unwrap();
+        assert!(!leaf["questions"].to_string().contains("h.q"), "{leaf}");
+        leaf["weight"].as_f64().unwrap()
+    };
+    let plan = 0.25 / 3.0;
+    for (item, share) in [
+        ("a.often", plan + 0.75 * 2.0 / 2.25),
+        ("a.once", plan + 0.75 * 0.25 / 2.25),
+        ("a.never", plan),
+    ] {
+        assert!((weight(item) - share).abs() < 1e-9, "{item}: {frame}");
+    }
 }
 
 #[test]

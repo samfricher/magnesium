@@ -100,18 +100,19 @@ class Record:
                 sources[r["answer_no"]] = r.get("source")
             struck = {r["answer_no"] for r in rows("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no", "answer_strikes") if r["struck"]}
             told = {n for n, turn in self.turns.items() if turn["learner_reported"] or (self.messages.get(turn["learner_event"]) or {}).get("origin") == "model_reported"}
-            self.answers = [{**r, "first_source": r["source"], "corrected": corrected[r["answer_no"]], "raw": raw[r["answer_no"]], "source": sources.get(r["answer_no"]) or r["source"], "reported": r["turn_no"] in told, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
-                            for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers") if r["answer_no"] not in struck]
+            every = [{**r, "first_source": r["source"], "corrected": corrected[r["answer_no"]], "raw": raw[r["answer_no"]], "source": sources.get(r["answer_no"]) or r["source"], "reported": r["turn_no"] in told, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
+                            for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers")]
+            self.answers, self.struck = [a for a in every if a["answer_no"] not in struck], [a for a in every if a["answer_no"] in struck]
         for row in self.touches:
             row["raw"], row["item"] = row["item"], self.home(row["item"])
 
     def until(self, ms: int):
-        for name, when in (("lots", "drawn_ms"), ("test_marks", "at_ms"), ("touches", "at_ms"), ("choices", "at_ms"), ("earlier", "answered_ms"), ("answers", "at_ms")):
+        for name, when in (("lots", "drawn_ms"), ("test_marks", "at_ms"), ("touches", "at_ms"), ("choices", "at_ms"), ("earlier", "answered_ms"), ("answers", "at_ms"), ("struck", "at_ms")):
             setattr(self, name, [row for row in getattr(self, name) if row[when] < ms])
         self.amended, self.sittings = ([at for at in some if at < ms] for some in (self.amended, self.sittings))
         for name in ("messages", "turns", "tasks"):
             setattr(self, name, {key: row for key, row in getattr(self, name).items() if row["at_ms"] < ms})
-        for name in ("touches", "answers", "test_marks"):
+        for name in ("touches", "answers", "struck", "test_marks"):
             setattr(self, name, [row for row in getattr(self, name) if row["turn_no"] in self.turns])
         self.tasks = {key: row for key, row in self.tasks.items() if row["turn_no"] in self.turns}
         self.items = {key: row for key, row in self.items.items() if row["added_ms"] is None or row["added_ms"] < ms}

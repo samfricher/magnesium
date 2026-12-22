@@ -5,6 +5,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
+import compare
 import model
 import panel
 import replay
@@ -12,7 +13,7 @@ import run
 from tests.made import Made, at, leaf
 
 LEAVES = [leaf("a", 0.4, questions=["qa"]), leaf("b", 0.4, questions=["qb"]), leaf("c", 0.2, "never", topic="y")]
-FULL = {"marker": "m", "readable": True, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "why": ""}
+FULL = {"marker": "m", "readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "why": ""}
 PAPER = [{"part": "p1", "marks": 5.0, "asks": "Do a", "paper": "x"}, {"part": "p2", "marks": 5.0, "asks": "Do b", "paper": "x"}]
 
 
@@ -32,14 +33,15 @@ def came_back(record, got, day=40, words=None):
 GAVE = {"given": True, "got": 9, "out_of": 100, "words": "I got 9 of 100"}
 
 
-def measured(record, verdict=FULL, parts=PAPER, links=None, news="asked before", gave=GAVE, stands=None):
+def measured(record, verdict=FULL, parts=PAPER, links=None, news="asked before", gave=GAVE, copies=None, scope=None, out=None):
     with tempfile.TemporaryDirectory() as kept, mock.patch.object(panel, "papers", return_value=parts), \
-            mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: news for p in parts})), \
+            mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: news for p in parts}, {})), \
             mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
-            mock.patch.object(panel, "stands_for", side_effect=lambda parts, questions, kept: stands if stands is not None else {"qa": {"p1"}, "qb": {"p2"}}), \
+            mock.patch.object(panel, "ruled_out", return_value=out or {}), \
+            mock.patch.object(panel, "real_questions", return_value=({}, copies if copies is not None else {"qa": {"p1"}, "qb": {"p2"}})), \
             mock.patch.object(run.marker, "once", return_value=dict(gave)), \
             mock.patch.object(run.marker, "marked", return_value=[dict(verdict), dict(verdict)]):
-        return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
+        return run.measure(record, "m", [], Path(kept), at(50), recheck=False, scope=scope)
 
 
 class AVerdict(unittest.TestCase):
@@ -61,7 +63,7 @@ class AVerdict(unittest.TestCase):
         swapped.lots[3]["item"] = "a" if swapped.lots[3]["item"] == "b" else "b"
         for found, why in ((measured(studied(5)), "no verdict: 5 of"), (measured(studied(27), parts=[]), "no real paper"), (measured(swapped), "void")):
             self.assertIn(why, found["says"])
-            self.assertNotIn("Most likely", run.shown(found))
+            self.assertNotIn("likely", run.shown(found))
 
     def test_shown_steps_are_worth_nothing_at_the_low_end_and_say_why(self):
         found = measured(studied(27), {**FULL, "given": "step"})
@@ -91,8 +93,27 @@ class AVerdict(unittest.TestCase):
         came_back(record, 9)
         self.assertNotIn("inside", run.shown(measured(record)))
 
-    def test_a_real_question_that_stands_for_no_part_earns_nothing(self):
-        self.assertEqual(measured(studied(27), stands={"qa": set(), "qb": set()})["asked_least"], 0.0)
+    def test_questions_that_are_on_no_real_paper_prove_nothing(self):
+        found = measured(studied(27), copies={"qa": set(), "qb": set()})
+        self.assertEqual((found["asked_least"], found["asked_most"]), (0.0, 1.0))
+        self.assertIn("none of the real questions", found["says"])
+
+    def test_a_question_they_chose_not_to_try_is_unknown_and_no_fault(self):
+        found = measured(studied(27), {**FULL, "mark": 0, "whole": 0, "declined": True})
+        self.assertEqual((found["asked_least"], found["asked_most"], found["declined"]), (0.0, 1.0, 27))
+        self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "empty draws"), "nothing to check")
+        self.assertIn("chose not to try 27", run.shown(found))
+
+    def test_a_part_the_course_rules_out_is_left_out_and_said(self):
+        found = measured(studied(27), out={"p2": "Chapter b is not on this test."})
+        self.assertIn("Chapter b is not on this test.", run.shown(found))
+        self.assertEqual(measured(studied(27), out={"p1": "", "p2": ""})["says"], "no verdict: no real paper to weigh it by")
+
+    def test_no_single_best_guess_is_printed(self):
+        said = run.shown(measured(studied(27)))
+        self.assertIn("likely do somewhere from", said)
+        for word in ("best guess", "give or take", "±"):
+            self.assertNotIn(word, said)
 
     def test_only_the_last_four_weeks_before_the_test_are_counted(self):
         record = Made(("a", "b", "c"), test_on=60)
@@ -121,36 +142,38 @@ class AVerdict(unittest.TestCase):
         self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "never practised"), "one fault")
 
 
-def kept(low, high, fails=(), says="a verdict", days=40, course="one", new=0.0):
-    return {"course": course, "papers": ["x"], "span": [1, days], "give_or_take": 0.1, "allowed": 0.03, "denied": 0.08, "says": says, "asked_least": low, "asked_most": high, "best_guess": (low + high) / 2, "new_kinds": new,
+def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
+    return {"course": course, "papers": ["x"], "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
             "gained": [low] * days, "lost": [1 - high] * days, "lost_new": [0.0] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):
-    def test_better_needs_ranges_apart_and_no_new_failed_bar(self):
+    def test_a_winner_needs_ranges_apart(self):
         for before, after, said in (
-            (kept(0.1, 0.2), kept(0.6, 0.8), "Better"), (kept(0.6, 0.8), kept(0.1, 0.2), "Worse"), (kept(0.4, 0.7), kept(0.6, 0.8), "Can't tell"),
-            (kept(0.1, 0.2), kept(0.6, 0.8, ["dropped misses"]), "Worse: it now fails dropped misses"),
-            (kept(0.1, 0.2), kept(0.6, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
+            (kept(0.1, 0.2), kept(0.7, 0.8), "Better"), (kept(0.7, 0.8), kept(0.1, 0.2), "Worse"), (kept(0.4, 0.7), kept(0.6, 0.8), "Can't tell"),
+            (kept(0.1, 0.2), kept(0.7, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
         ):
             after["course"] = "two"
-            self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
+            self.assertTrue(compare.compared(before, after).startswith(said), compare.compared(before, after))
+
+    def test_a_newly_failing_bar_is_a_warning_beside_the_verdict_and_never_the_verdict(self):
+        for before, after, said in ((kept(0.1, 0.2), kept(0.7, 0.8, ["dropped misses"], course="two"), "Better"), (kept(0.4, 0.7), kept(0.4, 0.7, ["dropped misses"], course="two"), "Can't tell"),
+                                    (kept(0.4, 0.7), kept(0.4, 0.7, ["dropped misses"]), "No verdict on the change")):
+            words = compare.compared(before, after)
+            self.assertTrue(words.startswith(said), words)
+            self.assertIn("A warning, and no measure of what they learned: the second score fails dropped misses", words)
+        self.assertNotIn("A warning", compare.compared(kept(0.4, 0.7, ["dropped misses"]), kept(0.4, 0.7, ["dropped misses"], course="two")))
 
     def test_more_of_what_comes_back_is_not_called_better_on_a_whole_paper(self):
-        said = run.compared(kept(0.1, 0.2, new=0.6), kept(0.8, 0.9, course="two", new=0.6))
+        said = compare.compared(kept(0.1, 0.2, returning=0.4), kept(0.8, 0.9, course="two", returning=0.4))
         self.assertTrue(said.startswith("Can't tell for a whole paper"), said)
         self.assertIn("they have shown more", said)
 
-    def test_a_bar_only_one_score_could_check_is_no_verdict(self):
-        after = kept(0.6, 0.8)
-        after["bars"].append({"name": "hollow marks", "state": "FAILS"})
-        self.assertTrue(run.compared(kept(0.1, 0.2), after).startswith("No verdict: it fails hollow marks"))
-
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
-        after = kept(0.6, 0.8, course="two")
-        self.assertTrue(run.compared(kept(0.1, 0.2), after).startswith("Better"))
+        after = kept(0.7, 0.8, course="two")
+        self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
         for changed in ({"course": "one"}, {"papers": ["y"]}, {"span": [20, 60]}):
-            self.assertTrue(run.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
+            self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
 
 class ThePaper(unittest.TestCase):
@@ -163,11 +186,29 @@ class ThePaper(unittest.TestCase):
         with mock.patch.object(model, "ask", side_effect=said):
             self.assertEqual(panel.linked(Made(), PAPER), {"p1": ["a"], "p2": []})
 
-    def test_a_question_whose_file_is_gone_is_known_by_its_name_alone(self):
-        record = Made()
-        record.items["q"] = {"kind": "question", "title": "Dec 2025 final Q4", "file": "gone", "parent": None}
-        self.assertEqual(panel.questions_read(record, ["q", "q"]), {"q": "Dec 2025 final Q4"})
-        self.assertEqual(panel.questions_read(record, ["q"], {"q": "Its name when it was drawn"}), {"q": "Its name when it was drawn"})
+    def test_a_question_is_a_real_one_only_when_both_readers_find_that_very_question_in_that_very_paper(self):
+        with tempfile.TemporaryDirectory() as folder:
+            record = Made()
+            record.folder = Path(folder)
+            (record.folder / "test.pdf").write_bytes(b"paper")
+            record.files = {"f": ("test.pdf", None)}
+            record.items |= {name: {"kind": "question", "title": name, "file": "f", "parent": None} for name in ("q1", "q2")} | {"lost": {"kind": "question", "title": "lost", "file": "gone", "parent": None}}
+
+            def said(one, two, tests=("x",)):
+                return {"tests": list(tests), "questions": [{"id": "q1", "asks": "Do a", "parts": one}, {"id": "q2", "asks": "", "parts": two}]}
+            for runs, found in (([said(["p1"], ["p2"]), said(["p1"], [])], {"q1": {"p1"}, "q2": set()}), ([said(["p1"], []), said(["p1"], [], tests=())], {"q1": set(), "q2": set()})):
+                with mock.patch.object(panel.marker, "once", side_effect=runs) as once:
+                    asks, copies = panel.real_questions(record, ["q1", "q2", "q1", "lost"], PAPER)
+                self.assertEqual((copies, once.call_count), (found, 2))
+                self.assertEqual(asks, {"q1": "q1. In full: Do a", "q2": "q2", "lost": "lost"})
+
+    def test_a_question_stands_for_itself_and_for_its_like_on_other_papers(self):
+        self.assertEqual(panel.standing({"q": {"p1"}, "homework": set()}, {"p1": {"p9"}}), {"q": {"p1", "p9"}, "homework": set()})
+
+    def test_part_of_what_comes_back_is_luck_and_counts_as_asked_once(self):
+        parts = [{"part": name, "marks": 1.0, "asks": "", "paper": name[0]} for name in ("x1", "x2", "y1", "y2")]
+        self.assertAlmostEqual(panel.seen_once(parts, {"x1": {"y1"}, "y1": {"x1"}}, 0.5), 0.5 * 0.25 / (0.375 + 0.25))
+        self.assertEqual((panel.seen_once(parts, {}, 1.0), panel.seen_once(parts, {"x1": {"y1"}, "y1": {"x1"}, "x2": {"y2"}, "y2": {"x2"}}, 0.0)), (0.0, 0.0))
 
     def test_an_entry_the_linker_makes_up_is_dropped(self):
         with mock.patch.object(model, "ask", return_value={"parts": [{"part": "p1", "entries": ["a", "made.up"]}, {"part": "p2", "entries": []}]}):

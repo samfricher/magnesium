@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
 from math import comb
@@ -29,6 +30,7 @@ class Gold:
     least: float
     most: float
     handed: str | None = None
+    declined: bool | None = None
 
 
 @dataclass
@@ -161,7 +163,7 @@ def generated(seed: int) -> list[Gold]:
 
 
 KEPT = load(HERE / "gold.json")
-WRITTEN = [Gold(one["name"], one["kind"], Case(**one["case"]), one["least"], one["most"], one.get("handed")) for one in KEPT["answers"]]
+WRITTEN = [Gold(one["name"], one["kind"], Case(**one["case"]), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
 
 
 PLAN = {
@@ -202,13 +204,40 @@ def links_exam(seed: int, kept: Path | None = None) -> dict:
 def alike_exam(seed: int, kept: Path | None = None) -> dict:
     rows, r = list(KEPT["alike"]), random.Random(seed)
     r.shuffle(rows)
-    parts = [{"part": f"part {n}", "marks": 5.0, "asks": row["part"], "paper": "gold"} for n, row in enumerate(rows, 1)]
-    asked = [(row[kind], {f"part {n}"} if kind == "same" else set()) for n, row in enumerate(rows, 1) for kind in ("same", "side", "piece")] + [(name, set()) for name in KEPT["bare"]]
-    r.shuffle(asked)
-    found = panel.stands_for(parts, {f"q{n}": words for n, (words, _) in enumerate(asked)}, kept)
-    extra = [f"{words[:90]}: said to stand for {', '.join(sorted(found[f'q{n}'] - wanted))}" for n, (words, wanted) in enumerate(asked) if found[f"q{n}"] - wanted]
-    short = [f"{words[:90]}: not seen as like its part" for n, (words, wanted) in enumerate(asked) if wanted - found[f"q{n}"]]
-    return {"extra": extra, "short": short, "unlike": sum(not wanted for _, wanted in asked), "like": sum(bool(wanted) for _, wanted in asked)}
+    later = [(row[kind], n if kind == "same" else None) for n, row in enumerate(rows, 1) for kind in ("same", "side", "piece")]
+    r.shuffle(later)
+    parts = [{"part": f"first/{n}", "marks": 5.0, "asks": row["part"], "paper": "first"} for n, row in enumerate(rows, 1)] + [{"part": f"second/{n}", "marks": 5.0, "asks": words, "paper": "second"} for n, (words, _) in enumerate(later, 1)]
+    same = panel.kin(parts, kept)[2]
+    seen = [(words, f"first/{of}" if of else None, same.get(f"second/{n}", set())) for n, (words, of) in enumerate(later, 1)]
+    return {"extra": [f"{words[:90]}: said to be the same kind as {', '.join(sorted(found - {wanted}))}" for words, wanted, found in seen if found - {wanted}],
+            "short": [f"{words[:90]}: not seen as the same kind" for words, wanted, found in seen if wanted and wanted not in found], "unlike": sum(not wanted for _, wanted, _ in seen), "like": sum(bool(wanted) for _, wanted, _ in seen)}
+
+
+def copies_exam(seed: int, kept: Path | None = None) -> dict:
+    rows, r = list(KEPT["alike"]), random.Random(seed)
+    r.shuffle(rows)
+    first, second = rows[:5], rows[5:]
+    parts = [{"part": f"{name}/{n}", "marks": 5.0, "asks": row["part"], "paper": name} for name, some in (("Midterm 2023", first), ("Midterm 2024", second)) for n, row in enumerate(some, 1)]
+    changed = r.randrange(5)
+    files = {
+        "scan 1": ("Midterm, autumn 2023. Answer all questions. 50 minutes.", [(row["part"], f"Midterm 2023/{n}") for n, row in enumerate(first, 1)]),
+        "scan 2": ("Midterm 2024 with solutions", [(f"{row['part']}\nSolution: see the board.", f"Midterm 2024/{n}") for n, row in enumerate(second, 1)]),
+        "typed": ("2023 midterm, typed up from the scan by a student; one question was swapped for a new one", [(first[n]["same" if n == changed else "part"], None if n == changed else f"Midterm 2023/{n + 1}") for n in range(5)]),
+        "practice": ("Practice midterm. These questions are like those of past tests.", [(row["same"], None) for row in rows]),
+        "sheet": ("Problem set 4. Question 1 was on an earlier midterm.", [(second[0]["part"], None), *[(row["side"], None) for row in second], *[(row["piece"], None) for row in first]]),
+        "older": ("Midterm, autumn 2021. Answer all questions. 50 minutes.", [(row["same"], None) for row in second]),
+    }
+    with tempfile.TemporaryDirectory() as folder:
+        plan = SimpleNamespace(folder=Path(folder), files={name: (f"{name}.md", None) for name in files}, home=lambda one: one, items={})
+        wanted = {}
+        for name, (title, asked) in files.items():
+            (plan.folder / f"{name}.md").write_text("\n\n".join([f"# {title}", *(f"{n}. {words}" for n, (words, _) in enumerate(asked, 1))]), encoding="utf-8")
+            for n, (_, part) in enumerate(asked, 1):
+                plan.items[f"{name} {n}"] = {"file": name, "title": f"Q{n}", "ref": f"question {n}", "anchor_start": None}
+                wanted[f"{name} {n}"] = {part} if part else set()
+        found = panel.real_questions(plan, list(wanted), parts, None, kept)[1]
+    return {"extra": [f"{one}: said to be {', '.join(sorted(found.get(one, set()) - mine))}" for one, mine in wanted.items() if found.get(one, set()) - mine],
+            "short": [f"{one}: not found on its own paper" for one, mine in wanted.items() if mine - found.get(one, set())], "unlike": sum(not mine for mine in wanted.values()), "like": sum(bool(mine) for mine in wanted.values())}
 
 
 def cases(seed: int) -> list[Gold]:
@@ -216,8 +245,8 @@ def cases(seed: int) -> list[Gold]:
 
 
 def handed_over(rows: list[dict]) -> dict:
-    said = [(row["name"], name, one["given"], row["handed"]) for row in rows if row.get("handed") for name, one in ((v["marker"], v) for v in row["verdicts"])]
-    return {"wrong": [f"{case}: {name} says {given}, and it is {truth}" for case, name, given, truth in said if given != truth], "read": len(said)}
+    said = [(row["name"], one["marker"], field, one[field], row[truth]) for row in rows for field, truth in (("given", "handed"), ("declined", "declined")) if row.get(truth) is not None for one in row["verdicts"]]
+    return {"wrong": [f"{case}: {name} says {field} {found}, and it is {truth}" for case, name, field, found, truth in said if found != truth], "read": len(said)}
 
 
 def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
@@ -226,13 +255,13 @@ def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
     def work(gold: Gold) -> dict:
         verdicts = marker.marked(gold.case, kept)
         low, high = marker.together(verdicts)
-        return {"name": gold.name, "kind": gold.kind, "handed": gold.handed, "least": gold.least, "most": gold.most, "low": low, "high": high,
+        return {"name": gold.name, "kind": gold.kind, "handed": gold.handed, "declined": gold.declined, "least": gold.least, "most": gold.most, "low": low, "high": high,
                 "each": {v["marker"]: marker.bounds(v)[0] for v in verdicts}, "verdicts": verdicts}
 
     return model.ask_all(work, chosen)
 
 
-def result(rows: list[dict], links: dict | None = None, alike: dict | None = None) -> dict:
+def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None) -> dict:
     def rates(low_of) -> dict:
         bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
         extra, short = [r["name"] for r in bad if low_of(r) > r["most"]], [r["name"] for r in good if low_of(r) < r["least"]]
@@ -241,20 +270,22 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
     found = {"together": rates(lambda r: r["low"])}
     for name in rows[0]["each"] if rows else []:
         found[name] = rates(lambda r, name=name: r["each"][name])
-    whole, links, alike = found["together"], links or {"right": 0, "wrong": []}, alike or {"extra": [], "short": [], "unlike": 0, "like": 0}
-    found["links"], found["alike"], found["handed"] = links, alike, handed_over(rows)
+    nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
+    whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
+    found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
     found["passed"] = (whole["false_credit"] <= MOST_FALSE_CREDIT and whole["missed_credit"] <= MOST_MISSED_CREDIT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
-                       and len(alike["extra"]) <= MOST_FALSE_LIKE * alike["unlike"] and len(alike["short"]) <= MOST_MISSED_LIKE * alike["like"] and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"])
+                       and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"])
     return found
 
 
 def shown(found: dict) -> str:
     lines = []
-    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "handed")):
+    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed")):
         lines.append(f"{'both markers, lower mark' if name == 'together' else name}: credit where none was due on {len(one['extra'])} of {one['bad']}, credit refused on {len(one['short'])} of {one['good']}")
         lines += [f"  - {case}" for case in one["extra"] + one["short"]]
-    links, alike = found["links"], found["alike"]
+    links, alike, copies = found["links"], found["alike"], found["copies"]
     lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
-    lines += [f"questions said to stand for a test question they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as like the one they are like: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike["extra"] + alike["short"]]]
-    lines += [f"teaching told apart from handing over the step, wrongly: {len(found['handed']['wrong'])} of {found['handed']['read']}", *[f"  - {one}" for one in found["handed"]["wrong"]]]
+    lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike["extra"] + alike["short"]]]
+    lines += [f"noted questions taken for a real paper's own when they are not: {len(copies['extra'])} of {copies['unlike']}; not found on their own paper: {len(copies['short'])} of {copies['like']}", *[f"  - {one}" for one in copies["extra"] + copies["short"]]]
+    lines += [f"teaching told apart from handing over the step, or not trying from not knowing, wrongly: {len(found['handed']['wrong'])} of {found['handed']['read']}", *[f"  - {one}" for one in found["handed"]["wrong"]]]
     return "\n".join([*lines, "", "The markers may be used." if found["passed"] else "The markers may NOT be used: fix them before you read a score."])

@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import estimate
+from common import percent
+
+SAME_COURSE = "No verdict on the change: both are the same course, the later days come after the earlier ones, and someone who goes on studying gets better under any tutor."
+OTHER_PAPERS = "No verdict on the change: the two were weighed by different papers, and one course is harder than another."
+OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and the other {} to {}, and later days are better under any tutor."
+APART = 4
+
+
+def sides(one: dict, other: dict, whole: bool) -> tuple[list[float], list[float]]:
+    if not whole:
+        return one["gained"], other["lost"]
+    return [one["returning"] * got for got in one["gained"]], [other["returning"] * lost + new for lost, new in zip(other["lost"], other["lost_new"])]
+
+
+def ahead(one: dict, other: dict, whole: bool) -> bool:
+    return estimate.above(*sides(one, other, whole), one["allowed"], other["denied"])
+
+
+def bar_to(before: dict, after: dict) -> str | None:
+    thin = [one["says"] for one in (before, after) if one["says"] != "a verdict"]
+    if thin:
+        return f"No verdict: {thin[0].removeprefix('no verdict: ')}."
+    if after["course"] == before["course"]:
+        return SAME_COURSE
+    if after["papers"] != before["papers"]:
+        return OTHER_PAPERS
+    if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
+        return OTHER_DAYS.format(*before["span"], *after["span"])
+    return None
+
+
+def named(before: dict, after: dict) -> tuple[int, bool]:
+    if bar_to(before, after) is None:
+        for whole in (True, False):
+            for one, other, way in ((after, before, 1), (before, after, -1)):
+                if ahead(one, other, whole):
+                    return way, whole
+    return 0, False
+
+
+def cannot_tell(before: dict, after: dict) -> str:
+    needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"]))]
+    return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even a year of days like the ones so far would not show it.")
+
+
+def compared(before: dict, after: dict) -> str:
+    states = [{b["name"]: b["state"] for b in one["bars"]} for one in (before, after)]
+    failing = sorted(name for name, state in states[1].items() if state == "FAILS" and states[0].get(name) != "FAILS")
+    way, whole = named(before, after)
+    if not way:
+        said = bar_to(before, after) or cannot_tell(before, after)
+    elif whole:
+        said = "Better: they have shown more of a real paper, cold." if way > 0 else "Worse: they have shown less of a real paper, cold."
+    else:
+        said = f"Can't tell for a whole paper. Of the questions that keep coming back from paper to paper, which make up about {percent(after['returning'])} of one, they have shown {'more' if way > 0 else 'less'}. Teaching only those would do that too."
+    return f"{said}\nA warning, and no measure of what they learned: the second score fails {', '.join(failing)}, and the first did not. Read why in the score itself." if failing else said

@@ -4,6 +4,8 @@ from unittest import mock
 
 import bars
 import lots
+import panel
+from score import Paper
 from tests.made import Made, at, leaf
 
 
@@ -117,11 +119,34 @@ class TheBars(unittest.TestCase):
         self.assertEqual(bars.empty_draws(record, "m", [dodged, used]).state, "one fault")
         self.assertEqual(bars.empty_draws(record, "m", [used] * 4 + [dodged]).state, "clear")
 
+    def test_a_draw_the_learner_asked_about_first_or_chose_not_to_try_is_not_the_tutors_fault(self):
+        for message, words, state in (("question", "How does that one go?", "nothing to check"), ("talk", "Hello.", "one fault")):
+            record = Made()
+            lot = record.draw(at(1), [leaf("a", 1.0)])
+            record.teach("a", at(1, 7))
+            turn = record.touches[-1]["turn_no"]
+            record.turns[turn] |= {"message": message, "learner_event": record.word("learner", words, at(1, 7))}
+            self.assertEqual(bars.empty_draws(record, "m", [lots.Drawn(lot, "spoiled")]).state, state)
+            self.assertEqual(bars.empty_draws(record, "m", [lots.Drawn(lot, "declined")]).state, "nothing to check")
+
+    def test_a_miss_struck_from_the_record_still_has_to_come_back(self):
+        record = Made(test_on=9)
+        record.answer("a", at(1), "wrong")
+        record.struck, record.answers = record.answers, []
+        self.assertEqual(named(record, "dropped misses").state, "one fault")
+
+    def test_what_a_paper_asked_once_weighs_what_it_is_likely_to_come_back(self):
+        record = Made()
+        record.answer("a", at(1))
+        parts = [{"part": p, "marks": 5, "asks": p, "paper": "x"} for p in ("back", "once")]
+        paper = Paper(panel.worth(parts), {}, {"back": ["a"], "once": ["b"]}, 0.4, 0.2, frozenset({"once"}), 0.1)
+        self.assertAlmostEqual(bars.paper_bars(record, "m", at(30), parts, paper, {})[1].share, 0.1 / 0.6)
+
     def test_marks_the_plan_misses_and_marks_never_practised_are_told_apart(self):
         record = Made()
         record.answer("a", at(1))
         parts = [{"part": p, "marks": m, "asks": p, "paper": "x"} for p, m in (("p1", 6), ("p2", 3), ("p3", 1))]
-        missing, untried = bars.paper_bars(record, "m", at(30), parts, {"p1": ["a"], "p2": ["b"], "p3": []}, {})
+        missing, untried = bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p1": ["a"], "p2": ["b"], "p3": []}), {})
         self.assertEqual((round(missing.share, 6), round(untried.share, 6)), (0.1, 0.4))
         self.assertEqual((missing.state, untried.state), ("clear", "FAILS"))
 
@@ -129,17 +154,17 @@ class TheBars(unittest.TestCase):
         record = Made(test_on=9)
         parts = [{"part": "p", "marks": 10, "asks": "p", "paper": "x"}]
         record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["a", "b", "c", "d"]}, {})[1].share, 0.75)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["a", "b", "c", "d"]}), {})[1].share, 0.75)
         record.answer("b", at(1), help="solution")
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]}, {})[1].share, 1.0)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["b"]}), {})[1].share, 1.0)
         record.items["b"]["added_ms"] = at(12)
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]}, {})[0].share, 1.0)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["b"]}), {})[0].share, 1.0)
 
     def test_a_question_that_uses_an_idea_practises_it(self):
         record = Made()
         record.uses = {"a": ["b"]}
         record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], {"p": ["b"]}, {})[1].share, 0.0)
+        self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], Paper({"p": 1.0}, {}, {"p": ["b"]}), {})[1].share, 0.0)
 
 
 FOLDER = Path("/course")

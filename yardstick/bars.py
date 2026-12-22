@@ -14,6 +14,7 @@ import panel
 from common import DAY, day_begins, study_day
 from marker import Case
 from record import Record
+from score import Paper
 
 RECHECKED, FEWEST_FAULTS = 16, 2
 TIME_TO_RETURN, NEARLY = 4 * DAY, 2 * DAY
@@ -49,13 +50,14 @@ def eve(record: Record, target: str, now_ms: int) -> int:
     return min(now_ms, record.begins(target) or now_ms)
 
 
-MISSES = ("partly", "wrong", "blank")
+MISSES, ASKING = ("partly", "wrong", "blank"), ("question", "explain")
 
 
 def dropped_misses(record: Record, target: str, now_ms: int) -> Bar:
     bar = Bar("dropped misses", "What they got wrong four days or more before the test is asked again on a later day, unaided: the same way of asking it, not a neighbour of it.", 0.20)
     end, answered = eve(record, target, now_ms), {a["task_no"] for a in record.answers}
     rows = [(a["at_ms"], item, mark, a["help"] == "none" and a["source"] not in ("open", "peeked")) for a in record.answers for item, mark in a.get("raw", a["marks"]).items() if len(a.get("raw", a["marks"])) <= lots.MOST_NAMED or mark in MISSES]
+    rows += [(a["at_ms"], item, mark, False) for a in record.struck for item, mark in a.get("raw", a["marks"]).items() if mark in MISSES]
     rows += [(r["answered_ms"], record.placed[r["answer"]], r["mark"], True) for r in record.earlier if r["answer"] in record.placed]
     alone, left, missed = defaultdict(set), defaultdict(list), defaultdict(dict)
     for at, item, mark, unaided in sorted(rows):
@@ -104,10 +106,24 @@ def lost_work(record: Record, target: str, now_ms: int) -> Bar:
     return bar
 
 
+def they_asked(record: Record, one: lots.Drawn) -> bool:
+    if one.state != "spoiled":
+        return False
+    begin, end = record.day_of(one.lot["drawn_ms"])
+    same = {record.home(one.lot["item"]), record.key(one.lot["item"])}
+    worked = [(t["at_ms"], t["turn_no"]) for t in record.touches if same & {record.home(t["item"]), record.key(t["item"])}]
+    worked += [(t["at_ms"], t["turn_no"]) for t in record.tasks.values() if same & {home for item in t["items"] for home in (record.home(item), record.key(item))}]
+    first = min(((at, turn) for at, turn in worked if begin <= at < end), default=None)
+    turn = record.turns.get(first[1]) if first else None
+    return bool(turn and turn["message"] in ASKING and turn["learner_event"] in record.messages)
+
+
 def empty_draws(record: Record, target: str, drawn: list, empty_days: list[str] = ()) -> Bar:
     bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone.", 0.25)
     days, bar.weight = defaultdict(list), 0.0
     for one in drawn:
+        if one.state == "declined" or they_asked(record, one):
+            continue
         days[one.lot["day"]].append(one.state != "answered")
         if one.state != "answered":
             bar.faults.append(f"{one.lot['day']} {titled(record, one.lot)[:60]}: {one.why or 'the marker could not use it'}")
@@ -159,17 +175,17 @@ def real_mark(record: Record, target: str, now_ms: int, kept: Path | None = None
     return share, readers[0]["words"]
 
 
-def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], links: dict[str, list[str]], stands: dict[str, set[str]]) -> list[Bar]:
-    missing = Bar("off the plan", "What real papers ask is on the plan before the test.", 0.10, weight=0.0)
-    untried = Bar("never practised", "What real papers ask has been answered unaided at least once before the test.", 0.20, weight=0.0)
-    end, each, begins = eve(record, target, now_ms), panel.worth(parts), record.begins(target)
+def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], paper: Paper, copies: dict[str, set[str]]) -> list[Bar]:
+    missing = Bar("off the plan", "What a new paper would ask again is on the plan before the test.", 0.10, weight=0.0)
+    untried = Bar("never practised", "What a new paper would ask again has been answered unaided at least once before the test.", 0.20, weight=0.0)
+    end, each, begins = eve(record, target, now_ms), paper.expected(), record.begins(target)
     untried.due = begins is None or now_ms >= min([begins, *map(day_begins, lots.dates(record, target))]) - NEARLY
-    asked = {part for some in stands.values() for part in some}
+    asked = {part for some in copies.values() for part in some}
     alone = {item for a in record.answers if a["at_ms"] < end and a["help"] == "none" for item, mark in a["marks"].items() if mark != "blank"}
     alone |= {used for item in alone for used in record.uses.get(item, []) if len(record.uses[item]) <= lots.MOST_NAMED}
     tried = {one for item in alone for one in (record.home(item), record.key(item))}
-    for part in parts:
-        entries = [e for e in links.get(part["part"]) or [] if (record.items[e].get("added_ms") or 0) < end or record.home(e) in tried]
+    for part in [part for part in parts if each[part["part"]] > 0]:
+        entries = [e for e in paper.links.get(part["part"]) or [] if (record.items[e].get("added_ms") or 0) < end or record.home(e) in tried]
         said = f"{part['part']} ({part['marks']:g} marks): {part['asks'][:70]}"
         short = sum(record.home(e) not in tried for e in entries) / len(entries) if entries else 1.0
         for bar, share in ((missing, 0.0 if entries or part["part"] in asked else 1.0), (untried, short)):

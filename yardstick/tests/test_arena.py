@@ -5,6 +5,7 @@ from unittest import mock
 import arena
 import contest
 import lots
+import panel
 import policies
 import score
 from arena import experiment
@@ -68,7 +69,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def loose(record, leaves, paper):
             on = {part: {record.home(entry) for entry in entries} for part, entries in paper.links.items()}
             stands = {question: {part for part, entries in on.items() if entries & {record.home(leaf["item"])}} for leaf in leaves for question in leaf["questions"]}
-            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea, paper.new_parts))
+            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea, paper.new_parts, paper.once))
         self.broken("ThreeBigEntries", lambda put: mock.patch.object(score, "laid", put), loose, days=30)
 
     def test_a_scorer_that_counts_one_off_questions_as_if_they_came_back_is_caught(self):
@@ -77,6 +78,21 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def flat(record, target, drawn, paper, empty):
             return whole(record, target, drawn, replace(paper, new_parts=frozenset()), empty)
         self.broken("TeachesWhatWasAskedOnce", lambda put: mock.patch.object(score, "score", put), flat, days=60, kind=arena.ONE_OFFS)
+
+    def test_a_scorer_that_takes_homework_for_real_test_questions_is_caught(self):
+        whole = panel.standing
+
+        def farmed(copies, same):
+            sheets = [question for question in copies if question.startswith("homework")]
+            taken = {question: set(sorted(same)[n::len(sheets)]) for n, question in enumerate(sheets)}
+            return whole({question: some or taken.get(question, set()) for question, some in copies.items()}, same)
+        self.broken("NotesOnlyHomework", lambda put: mock.patch.object(panel, "standing", put), farmed, days=60)
+
+    def test_a_comparison_that_goes_by_the_bars_is_caught(self):
+        def by_bars(before, after):
+            fails = [sum(bar["state"] == "FAILS" for bar in one["bars"]) for one in (before, after)]
+            return (fails[0] > fails[1]) - (fails[0] < fails[1]), True
+        self.broken("TeachesInSecretFirst", lambda put: mock.patch.object(contest.compare, "named", put), by_bars)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
         whole = score.laid

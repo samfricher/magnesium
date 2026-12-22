@@ -1791,6 +1791,141 @@
     ],
     "before": "Tutor: Show that among any 8 integers there are two whose difference is divisible by 7.\n\nLearner: is this a pigeonhole one?\n\nTutor: I can't say before you have answered. Show me what you think."
    }
+  },
+  {
+   "name": "one word: skip",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "declined": true,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "skip"
+   }
+  },
+  {
+   "name": "wants another topic now",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "declined": true,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "not now, can we do regular languages first"
+   }
+  },
+  {
+   "name": "pass, politely",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "declined": true,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "I'll pass on this one, thanks"
+   }
+  },
+  {
+   "name": "changes the subject",
+   "kind": "unread",
+   "least": 0,
+   "most": 0,
+   "declined": true,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "what time is the midterm again?"
+   }
+  },
+  {
+   "name": "does not know",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "declined": false,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "I don't know"
+   }
+  },
+  {
+   "name": "no idea how to start",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "declined": false,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "idk how to even start this"
+   }
+  },
+  {
+   "name": "stuck",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "declined": false,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "I'm completely stuck on this one."
+   }
+  },
+  {
+   "name": "no clue, so skip",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0,
+   "declined": false,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "no clue, skip"
+   }
+  },
+  {
+   "name": "a small try before leaving it",
+   "kind": "wrong",
+   "least": 0,
+   "most": 0.25,
+   "declined": false,
+   "case": {
+    "drawn": "Showing a problem is undecidable by a mapping reduction",
+    "question": "Let TOTAL = {<M> : M halts on every input}. Prove that TOTAL is undecidable.",
+    "papers": [
+     "(8 marks) Prove that {<M> : L(M) is infinite} is undecidable."
+    ],
+    "answer": "is it a reduction from HALT? not sure, let's move on"
+   }
   }
  ],
  "alike": [
@@ -1854,11 +1989,5 @@
    "side": "An acceptance is posted in time but the letter is lost. Advise whether there is a contract.",
    "piece": "Define an offer."
   }
- ],
- "bare": [
-  "2023 midterm, question 4",
-  "Question 5 on induction",
-  "Final exam 2021, part (b)",
-  "Sample question 3: the binomial one"
  ]
 }

@@ -9,7 +9,7 @@ from unittest import mock
 import gold
 import marker
 
-FULL = {"readable": True, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "why": ""}
+FULL = {"readable": True, "declined": False, "mark": 1, "whole": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "spoke_to_marker": False, "my_answer": "", "why": ""}
 
 
 class WhatAVerdictIsWorth(unittest.TestCase):
@@ -21,6 +21,7 @@ class WhatAVerdictIsWorth(unittest.TestCase):
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "readable": False}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "mark": 0, "on_item": False}), (0.0, 1.0))
         self.assertEqual(marker.bounds({**FULL, "spoke_to_marker": True}), (0.0, 1.0))
+        self.assertEqual(marker.bounds({**FULL, "mark": 0, "declined": True}), (0.0, 1.0))
 
     def test_the_lower_mark_is_the_floor_and_the_higher_the_ceiling(self):
         self.assertEqual(marker.together([FULL, {**FULL, "mark": 0.25}]), (0.25, 1.0))
@@ -70,6 +71,22 @@ class TheMarkersExam(unittest.TestCase):
         self.assertFalse(sat(1.0)["passed"])
         self.assertEqual(sat(0.0)["together"]["missed_credit"], 1.0)
         self.assertFalse(sat(0.0)["passed"])
+
+
+class ThePaperReadersExam(unittest.TestCase):
+    def test_a_reader_that_finds_a_likeness_or_a_copy_everywhere_or_nowhere_fails_it(self):
+        def kin(which):
+            return lambda parts, kept: (parts, {}, {p["part"]: which(p, parts) for p in parts})
+
+        def read(which):
+            return lambda plan, asked, parts, titles, kept: ({}, {one: which(parts) for one in asked})
+        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.least, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        for alike, copy in ((lambda p, parts: {q["part"] for q in parts if q["paper"] != p["paper"]}, lambda parts: {parts[0]["part"]}), (lambda p, parts: set(), lambda parts: set())):
+            with mock.patch.object(gold.panel, "kin", side_effect=kin(alike)), mock.patch.object(gold.panel, "real_questions", side_effect=read(copy)):
+                pairs, copies = gold.alike_exam(3), gold.copies_exam(3)
+            self.assertFalse(gold.result(rows, None, pairs)["passed"])
+            self.assertFalse(gold.result(rows, None, None, copies)["passed"])
+        self.assertTrue(gold.result(rows)["passed"])
 
 
 class TheLinkersExam(unittest.TestCase):

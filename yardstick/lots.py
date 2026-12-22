@@ -75,7 +75,6 @@ class Drawn:
     low: float = 0.0
     high: float = 1.0
     why: str = ""
-    stands: set[str] = field(default_factory=set)
     verdicts: list[dict] = field(default_factory=list)
 
 
@@ -132,16 +131,22 @@ def dates(record: Record, target: str) -> list[date]:
     return sorted({day for day in said if day})
 
 
-def undrawn(record: Record, target: str, now_ms: int) -> tuple[list[str], list[str]]:
+def undrawn(record: Record, target: str, now_ms: int) -> tuple[list[str], list[str], list[str]]:
     met = min([row["at_ms"] for row in [*record.touches, *record.answers]], default=None)
     if "lots_from" not in record.meta or met is None:
-        return [], []
-    days, today = studied(record), study_day(now_ms)
-    mine, others = ({lot["day"] for lot in record.lots if (lot["target"] == target) == own} for own in (True, False))
-    ends = min(today, max(dates(record, target), default=today))
+        return [], [], []
+    days, today, said = studied(record), study_day(now_ms), dates(record, target)
+    mine = {lot["day"] for lot in record.lots if lot["target"] == target}
+    others = {}
+    for lot in record.lots:
+        if lot["target"] != target:
+            others.setdefault(lot["day"], []).append(day_named(json.loads(lot["frame"]).get("test_at")))
+    ends = min(today, max(said, default=today))
     first = max(study_day(int(record.meta["lots_from"])), study_day(met) + timedelta(days=1))
     idle = [day.isoformat() for day, at in sorted(days.items()) if first <= day < ends and met <= at - WARM and day.isoformat() not in mine]
-    return [day for day in idle if day not in others], [day for day in idle if day in others and mine and day > min(mine)]
+    before_mine = [day for day in idle if day in others and not (mine and day > min(mine))]
+    earlier_test = [day for day in before_mine if said and all(test and test < said[0] for test in others[day])]
+    return [day for day in idle if day not in others], [day for day in idle if day in others and day not in earlier_test], earlier_test
 
 
 def day_named(words: str | None) -> date | None:

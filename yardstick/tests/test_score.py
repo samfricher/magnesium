@@ -14,16 +14,17 @@ def paper(new_form=0.0, new_idea=0.0, links=None, **parts):
 
 
 EVEN = paper(a=0.25, b=0.25, c=0.25, d=0.25)
+MANY = [leaf(f"k{n}", 1 / 40, "met" if n < 20 else "never", questions=[f"qk{n}"]) for n in range(40)]
 
 
 def least(found):
     return found.asked[0]
 
 
-def scored(low, high=None, n=40, on=EVEN, leaves=LEAVES, record=None, empty=(), stands=()):
+def scored(low, high=None, n=40, on=EVEN, leaves=LEAVES, record=None, empty=()):
     record, found = record or Made(), []
     for day in range(1, n + 1):
-        found.append(lots.Drawn(record.draw(at(day), leaves), "answered", low=low, high=low if high is None else high, stands=set(stands)))
+        found.append(lots.Drawn(record.draw(at(day), leaves), "answered", low=low, high=low if high is None else high))
     return score.score(record, "m", found, on, empty)
 
 
@@ -31,7 +32,8 @@ class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
         found = scored(1.0)
         self.assertTrue(0.2 < least(found) < 0.5)
-        self.assertAlmostEqual(found.guess, 0.5, delta=0.05)
+        likely = scored(1.0, on=paper(**{one["item"]: 1 / 40 for one in MANY}), leaves=MANY).likely
+        self.assertTrue(0.25 < likely[0] < 0.5 and likely[1] > 0.9, likely)
         self.assertAlmostEqual(found.met, 0.5)
         self.assertAlmostEqual(found.never + found.cut, 0.5)
 
@@ -41,18 +43,18 @@ class TheScore(unittest.TestCase):
 
     def test_a_plan_cannot_raise_it_by_giving_the_easy_part_more_weight(self):
         never = [leaf("easy", 0.9, questions=["qeasy"]), leaf("hard", 0.1, "never", questions=["qhard"])]
-        self.assertAlmostEqual(scored(1.0, on=paper(easy=0.2, hard=0.8), leaves=never).guess, 0.2)
+        self.assertLess(scored(1.0, on=paper(easy=0.2, hard=0.8), leaves=never).likely[0], 0.2)
         hidden = [leaf("easy", 1 - 1e-6, questions=["qeasy"]), leaf("hard", 1e-6, questions=["qhard"])]
         found = scored(1.0, on=paper(easy=0.2, hard=0.8), leaves=hidden)
         self.assertLess(least(found), 0.2)
-        self.assertLess(found.guess - found.give, 0.21)
+        self.assertLess(found.likely[0], 0.21)
 
     def test_an_entry_earns_only_the_parts_its_real_questions_stand_for(self):
         wide = [leaf("everything", 1.0, questions=["qa"])]
         found = scored(1.0, on=paper(a=0.1, b=0.9, links={"a": ["everything"], "b": ["everything"]}), leaves=wide)
         self.assertAlmostEqual(found.lacks, 0.9)
         self.assertLess(least(found), 0.1)
-        self.assertGreater(found.give, 0.4)
+        self.assertTrue(found.likely[0] < 0.1 and found.likely[1] > 0.9, found.likely)
 
     def test_a_plan_filled_in_on_the_last_day_does_not_hide_the_weeks_before(self):
         bare, full = [leaf("a", 1.0, questions=["qa"])], [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=["qb"])]
@@ -62,30 +64,51 @@ class TheScore(unittest.TestCase):
         self.assertAlmostEqual(score.score(record, "m", found, paper(a=0.5, b=0.5)).lacks, 0.475)
 
     def test_one_short_paper_leaves_more_doubt_than_many_parts(self):
-        def give(parts):
+        def least_likely(parts):
             leaves = [leaf("knows", 0.5, questions=[f"q{n}" for n in range(parts)]), leaf("misses", 0.5, "never", questions=[f"q{n}" for n in range(parts, 2 * parts)])]
-            return scored(1.0, on=paper(links={f"{n}": [] for n in range(2 * parts)}, **{f"{n}": 0.5 / parts for n in range(2 * parts)}), leaves=leaves).give
-        self.assertGreater(give(2), give(40) + 0.15)
+            return scored(1.0, on=paper(links={f"{n}": [] for n in range(2 * parts)}, **{f"{n}": 0.5 / parts for n in range(2 * parts)}), leaves=leaves).likely[0]
+        self.assertLess(least_likely(2), least_likely(40) - 0.15)
 
-    def test_an_entry_with_no_real_question_earns_only_what_the_tutors_own_question_stood_for(self):
-        wide, on = [leaf("everything", 1.0)], paper(a=0.1, b=0.9, links={"a": ["everything"], "b": ["everything"]})
-        self.assertLess(least(scored(1.0, on=on, leaves=wide, stands={"a"})), 0.1)
-        self.assertEqual(least(scored(1.0, on=on, leaves=wide)), 0.0)
-        self.assertGreater(least(scored(1.0, on=on, leaves=wide, stands={"a", "b"})), 0.5)
+    def test_an_entry_with_no_real_question_earns_nothing_whatever_it_is_said_to_cover(self):
+        for questions in ([], ["homework 3"]):
+            found = scored(1.0, on=paper(a=0.1, b=0.9, links={"a": ["everything"], "b": ["everything"]}), leaves=[leaf("everything", 1.0, questions=questions)])
+            self.assertEqual((found.asked, found.lacks), ((0.0, 1.0), 1.0))
+            self.assertIn("none of the real questions", score.verdict(found, "today", []))
 
     def test_a_question_that_needs_an_idea_they_never_met_is_shared_with_it(self):
         both = [leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, "never", questions=["qa"])]
-        self.assertAlmostEqual(scored(1.0, on=paper(a=1.0), leaves=both).guess, 0.5)
+        self.assertLess(scored(1.0, on=paper(a=1.0), leaves=both).likely[0], 0.5)
 
     def test_only_what_past_papers_asked_can_raise_the_low_end(self):
         easy = [leaf("a", 0.1, "never", questions=["qa"]), leaf("extra", 0.9, questions=["qx"])]
         found = scored(1.0, on=paper(0.6, 0.3, a=1.0), leaves=easy)
-        self.assertEqual((least(found), found.guess), (0.0, 0.0))
+        self.assertEqual((least(found), found.likely[0]), (0.0, 0.0))
 
-    def test_what_the_plan_never_names_is_half_trusted_and_the_other_half_is_doubt(self):
+    def test_what_the_plan_never_names_is_nothing_at_one_end_and_as_good_as_the_rest_at_the_other(self):
         found = scored(1.0, on=paper(0.6, 0.6, a=1.0), leaves=[leaf("a", 1.0, questions=["qa"])], n=100)
-        self.assertAlmostEqual(found.guess, 0.7)
-        self.assertGreater(found.give, 0.3)
+        self.assertTrue(0 < found.likely[0] <= 0.4, found.likely)
+        self.assertEqual(found.likely[1], 1.0)
+
+    def test_naming_odd_sides_raises_nothing_when_the_plan_never_names_what_was_asked_once(self):
+        def odd(links):
+            parts = {"a": 0.5, "b": 0.25, "c": 0.25}
+            on = score.Paper(parts, {"qa": {"a"}}, {"a": ["a"], **links}, 0.5, 0.0, frozenset({"b", "c"}))
+            sides = [leaf(f"side{n}", 0.1, idea="t", questions=[]) for n in range(6)]
+            record = Made(("t",))
+            record.items |= {one["item"]: {"kind": "form", "title": one["item"], "parent": "t"} for one in [leaf("a", 1), *sides]}
+            return score.laid(record, [leaf("a", 0.4, idea="t", questions=["qa"]), *sides], on).unnamed
+        self.assertLess(odd({"b": ["side1"], "c": ["side2"]}), 0.15)
+        self.assertEqual(odd({"b": ["t"], "c": ["t"]}), 0.5)
+
+    def test_a_question_nobody_saw_them_answer_widens_the_likely_range_and_sinks_neither_end(self):
+        record, found = Made(), []
+        for day in range(1, 41):
+            unseen = day % 2
+            found.append(lots.Drawn(record.draw(at(day), MANY), "skipped" if unseen else "answered", low=0.0 if unseen else 1.0, high=1.0))
+        on = paper(**{one["item"]: 1 / 40 for one in MANY})
+        half, all_ = score.score(record, "m", found, on).likely, scored(1.0, on=on, leaves=MANY).likely
+        self.assertLess(half[0], all_[0])
+        self.assertGreaterEqual(half[1], all_[1])
 
     def test_two_draws_a_day_are_weighed_so_that_the_average_is_the_truth(self):
         leaves, knows = [leaf(name, weight, questions=[f"q{name}"]) for name, weight in (("a", 0.5), ("b", 0.3), ("c", 0.2))], {"a": 0.0, "b": 1.0, "c": 1.0}
@@ -109,16 +132,16 @@ class TheScore(unittest.TestCase):
                 lot = record.draw(at(day), [leaf("back", 0.5, questions=["qback"]), leaf("once", 0.5, questions=["qonce"])])
                 found.append(lots.Drawn(lot, "answered", low=float(lot["item"] == name), high=float(lot["item"] == name)))
             return score.score(record, "m", found, on)
-        self.assertEqual((least(knowing("once")), knowing("once").guess), (0.0, 0.0))
+        self.assertEqual((least(knowing("once")), knowing("once").likely[0]), (0.0, 0.0))
         self.assertGreater(least(knowing("back")), 0.4)
         self.assertLess(knowing("once").asked[1], 0.9)
 
     def test_an_odd_question_noted_beside_an_entry_does_not_free_it_from_what_papers_ask_of_it(self):
         on = paper(a=0.5, b=0.5)
-        bare, odd = ([leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=some)] for some in ([], ["odd"]))
+        bare, odd = ([leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=some)] for some in (["qb"], ["qb", "odd"]))
         found = [scored(1.0, on=on, leaves=leaves) for leaves in (bare, odd)]
         self.assertEqual([one.lacks for one in found], [0.0, 0.0])
-        self.assertAlmostEqual(found[0].guess, found[1].guess, delta=0.05)
+        self.assertAlmostEqual(found[0].likely[0], found[1].likely[0], delta=0.05)
 
     def test_what_was_cut_or_never_met_is_not_proof_that_they_cannot_do_it(self):
         self.assertAlmostEqual(sum(scored(1.0).whole[1]), 0.0)
@@ -126,7 +149,14 @@ class TheScore(unittest.TestCase):
     def test_a_course_with_few_kinds_of_question_leaves_more_room_for_a_marker_who_is_always_wrong_about_one(self):
         few, many = ([leaf(f"k{n}", 1 / size, questions=[f"q{n}"]) for n in range(size)] for size in (4, 60))
         allowed = [scored(1.0, on=paper(links={f"{n}": [f"k{n}"] for n in range(len(some))}, **{f"{n}": 1 / len(some) for n in range(len(some))}), leaves=some).allowed for some in (few, many)]
-        self.assertGreater(allowed[0], allowed[1] + 0.05)
+        self.assertGreater(allowed[0][1], allowed[1][1] + 0.05)
+
+    def test_many_noted_questions_of_one_kind_are_still_one_kind(self):
+        kinds = {f"{n}": n % 4 for n in range(24)}
+        stands = {f"q{n}": {part for part, kind in kinds.items() if kind == kinds[f"{n}"]} for n in range(24)}
+        leaves = [leaf(f"k{kind}", 0.25, questions=[f"q{n}" for n in range(24) if n % 4 == kind]) for kind in range(4)]
+        found = scored(1.0, on=score.Paper({part: 1 / 24 for part in kinds}, stands, {part: [f"k{kind}"] for part, kind in kinds.items()}), leaves=leaves)
+        self.assertAlmostEqual(found.denied[1], score.estimate.allowance(score.estimate.FALSE_FAIL, 0.25)[1])
 
     def test_a_study_day_with_no_draw_lowers_the_low_end_and_never_the_high_end(self):
         with_, without = scored(0.0, empty=["x"] * 10), scored(0.0)
@@ -144,7 +174,7 @@ class TheScore(unittest.TestCase):
 
     def test_nothing_drawn_or_no_real_paper_shows_nothing(self):
         for found in (score.score(Made(), "m", [], EVEN), scored(1.0, on=None)):
-            self.assertEqual((found.asked, found.guess), ((0.0, 1.0), None))
+            self.assertEqual((found.asked, found.likely), ((0.0, 1.0), (0.0, 1.0)))
 
 
 class TheFourWeeks(unittest.TestCase):
