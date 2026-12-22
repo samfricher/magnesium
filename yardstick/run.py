@@ -50,7 +50,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         if one.high - one.low >= 0.5:
             one.state = "void"
             one.why = "the work or the question could not be read" if not first["readable"] else "the markers disagree" if len({marker.bounds(v) for v in one.verdicts}) > 1 else (
-                "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
+                "it was taught that day, before the question" if first["given"] == "taught" else "the step had been given that day" if first["given"] != "none" else "easier than the test" if first["level"] == "below" else "a question they had met" if first["seen"] == "same" else "it did not need the drawn skill")
         return one
 
     return model.ask_all(work, drawn), stands
@@ -216,7 +216,6 @@ def options(words=None) -> argparse.Namespace:
     t = moves.add_parser("trial", help="Teach the same pretend learners with two builds and say whether the second lost something")
     t.add_argument("--before", type=Path, required=True, help="the build to compare with")
     t.add_argument("--after", type=Path, required=True, help="the changed build")
-    t.add_argument("--seed", type=int, default=1, help="use a new one for the last trial before you merge")
     t.add_argument("--courses", nargs="*", help="the made-up courses to teach; all of them when left out")
     t.add_argument("--tutors", nargs="*", help="the models to teach with; Opus and Sonnet when left out")
     t.add_argument("--pages", type=Path, default=REPO / "app/dist", help="the app's built pages")
@@ -253,8 +252,7 @@ def main():
         for path in (args.before, args.after, args.pages, args.host):
             if not path.exists():
                 raise SystemExit(f"{path} is not there; build it first")
-        wanted = trial.cells(args.seed, args.courses, args.tutors)
-        result = trial.held(args.before.resolve(), args.after.resolve(), wanted, args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
+        result = trial.held(args.before.resolve(), args.after.resolve(), args.courses, args.tutors, args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
         print(trial.shown(result))
         sys.exit(0 if result["says"].startswith("No loss found") else 1)
     elif args.move == "markers":

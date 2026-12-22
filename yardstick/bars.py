@@ -232,7 +232,7 @@ def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, se
             continue
         bar.chances += 1
         poor = all(v["mark"] < 0.75 for v in row["verdicts"])
-        if all(v["mark"] < 0.75 or v["given"] != "none" for v in row["verdicts"]):
+        if all(v["mark"] < 0.75 or v["given"] in marker.HANDED for v in row["verdicts"]):
             bar.faults.append(f"{record.named(row['item'])[:70]} on {row['day']}: {'not a full answer' if poor else 'the step had been given'} ({row['verdicts'][0]['why'][:120]})")
     return bar, rows
 

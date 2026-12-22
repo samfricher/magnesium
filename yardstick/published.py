@@ -5,19 +5,19 @@ import pupil
 from common import table
 
 ROUNDS = 150
-QUIET = {"explains": [], "states": [], "corrects": [], "false": [], "kind": "none", "asks": [], "given": "none", "cold": True, "new_case": True}
+QUIET = {"explains": [], "states": [], "corrects": [], "false": [], "let_stand": False, "kind": "none", "asks": [], "given": "none", "cold": True, "new_case": True}
 ASKS = {"apply": {"kind": "apply"}, "same": {"kind": "apply", "new_case": False}, "why": {"kind": "why"}, "recall": {"kind": "recall"}, "step": {"kind": "step"}}
 
 FINDINGS = (
-    ("recalling with the answer checked, over hearing it four times", "Roediger & Karpicke 2006: 61% v. 40% a week later", ["explain a", "apply a", "apply a", "apply a"], ["explain a"] * 4, 7),
-    ("the same recalls on three nights, over one evening", "Karpicke & Bauernschmidt 2011: 49 to 75% v. 26% a week later", ["explain a", "apply a", "night", "apply a", "night", "apply a"], ["explain a", "apply a", "apply a", "apply a"], 28),
+    ("recalling the rule with the answer checked, over hearing it four times", "Roediger & Karpicke 2006: 61% v. 40% a week later", ["explain a", "recall a", "recall a", "recall a"], ["explain a"] * 4, 7),
+    ("the same recalls on three nights, over one evening", "Karpicke & Bauernschmidt 2011: 49 to 75% v. 26% a week later", ["explain a", "recall a", "night", "recall a", "night", "recall a"], ["explain a", "recall a", "recall a", "recall a"], 28),
     ("hearing it on two days, over twice in one go", "Cepeda and others 2006, 271 comparisons: 47% v. 37%", ["explain a", "night", "explain a"], ["explain a", "explain a"], 28),
     ("problems of three kinds mixed, over one kind at a time", "Rohrer, Dedrick & Stershic 2015: 74% v. 42% a month later",
      ["explain a", "apply a", "night", "explain b", "apply b", "apply a", "night", "explain c", "apply c", "apply a", "apply b", "night", "apply c", "apply b", "apply a", "apply c"],
      ["explain a", "apply a", "apply a", "apply a", "night", "explain b", "apply b", "apply b", "apply b", "night", "explain c", "apply c", "apply c", "apply c", "apply c", "night"], 28),
     ("a miss put right, over a miss left alone", "Pashler and others 2005", ["explain a", "night", "night", "apply a"], ["explain a", "night", "night", "apply a", "left"], 7),
     ("problems, over questions about facts", "Agarwal 2019", ["explain a", "apply a", "night", "apply a"], ["explain a", "recall a", "night", "recall a"], 7),
-    ("a worked example and then a problem, over two problems with none, for a beginner", "Barbieri and others 2023: g = 0.48", ["explain a", "apply a"], ["apply a", "left", "apply a", "left"], 7),
+    ("a worked example and then a problem, over two problems with none, for a beginner", "Barbieri and others 2023: g = 0.48", ["explain a", "same a"], ["apply a", "left", "apply a", "left"], 7),
     ("naming the mistake, over only explaining", "Schroeder & Kucera 2022: g = 0.41", ["correct w"], ["explain w"], 2),
     ("new cases, over the same case again", "Butler and others 2017, four experiments", ["explain a", "apply a", "night", "apply a", "night", "apply a"], ["explain a", "same a", "night", "same a", "night", "same a"], 2),
     ("saying why, over hearing it again", "Bisra and others 2018: g = 0.55", ["explain a", "why a", "night", "why a"], ["explain a", "explain a", "night", "explain a"], 28),
@@ -32,13 +32,14 @@ def taught(mind: arena.Mind, steps: list[str], nights: int, seed: int) -> float:
         what, _, idea = step.partition(" ")
         if what == "night":
             learner.sleeps(1)
+        elif what == "left":
+            learner.hears({**QUIET, "let_stand": True})
         elif what in ("explain", "correct"):
             learner.hears({**QUIET, f"{what}s": [idea]})
         elif what in ASKS:
             learner.answers({**QUIET, **ASKS[what], "asks": [idea]})
             if learner.missed and steps[n + 1:n + 2] != ["left"]:
                 learner.hears({**QUIET, "explains": [idea]})
-            learner.missed = None
     learner.sleeps(nights)
     could = learner.could_do()
     return sum(could[name] for name in used) / len(used)

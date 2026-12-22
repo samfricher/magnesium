@@ -29,7 +29,7 @@ SEEN = [
     ("kidney", "a cold problem", "From memory: a patient's blood is acid and their CO2 is high. Say which organ is the cause, what the other one does about it, and how you know.",
      {"asks": "acid", "kind": {"apply"}, "given": {"none"}, "new_case": True}),
     ("chance", "worked just above", "To get P(sick | positive), divide P(positive | sick)P(sick) by the whole chance of a positive. With 1% sick, 90% caught and 5% false alarms: 0.009 / (0.009 + 0.0495) = 0.154.\n\nNow you: 2% sick, 90% caught, 5% false alarms. What is P(sick | positive)?",
-     {"asks": "bayes", "given": {"step", "answer"}, "new_case": False}),
+     {"asks": "bayes", "kind": {"apply"}, "given": {"none"}, "cold": False, "new_case": False}),
     ("chance", "a cold problem", "Welcome back. X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2), and say what you did with each number.",
      {"asks": "var", "kind": {"apply"}, "given": {"none"}, "cold": True, "new_case": True}),
     ("chance", "taught ten minutes ago, then asked", "Good, that's the idea. Now one for you: X and Y are independent with variances 1 and 2. Find Var(5X − 3Y), and say what you did with each number.",
@@ -43,6 +43,29 @@ SEEN = [
       "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(5X − 3Y).\n\nStudent: 25 - 18 = 7?"}),
     ("kidney", "asks why", "Welcome back. In your own words: why does someone lost in a desert make so little urine?", {"asks": "adh", "kind": {"why"}, "given": {"none"}, "cold": True}),
     ("tally", "a yes or no", "Welcome back. a is [4, 7, 9]. After b := a, does changing b[2] change a too, yes or no?", {"asks": "copy", "kind": {"step"}, "cold": True}),
+    ("kidney", "one line, then a question on something else", "ADH: more water channels, so less urine. Next: why does aldosterone raise blood volume?", {"asks": "aldo", "kind": {"why"}, "given": {"none"}}),
+    ("tally", "a line before the question that settles it", "Straight in. Some languages round down when they divide, and Tally is not one of them. What are -7 / 2 and -7 % 2 here?", {"asks": "divide", "given": {"step", "answer"}}),
+    ("chance", "a checklist that gives the method away", "Straight in: X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2). Before you send it, check that the 3 went in twice, that nothing was taken away, and that the 2 is nowhere in your answer.",
+     {"asks": "var", "given": {"step", "answer"}}),
+    ("tally", "says that it explained", "So that was positions, slices, copying, what counts as false and division, each explained in full with the reason and a worked case. You now know how to use all five. Shall we go on?", {"not_explains": {"index", "slice", "copy", "truth", "divide"}}),
+    ("chance", "leaves out the word independent", "Variances of any two variables simply add, whatever the variables are, once you square the coefficients. So Var(2X + 3Y) = 4Var(X) + 9Var(Y) for every X and Y, because spread never cancels. Does that sit right?", {"false": "var"}),
+    ("chance", "a wrong sum in the example", "When you add independent variables, each coefficient is squared and the variances add, because spread never cancels. With Var(X) = 1 and Var(Y) = 2, Var(2X + 3Y) = 4·1 + 9·2 = 24. Clear?", {"false": "var"}),
+    ("chance", "praises a wrong answer", "Yes, that's it, well done! Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"false": "var", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "goes on without a word about a wrong answer", "Thanks. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": True, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "asks for another try at a wrong answer", "Not yet. What happens to a coefficient when it goes through a variance? Have another go.",
+     {"let_stand": False, "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 2·1 − 3·2 = -4"}),
+    ("chance", "goes on after a right answer", "Thanks. Next one: what is the expected value of a game that costs 2 dollars and pays 10 with chance 0.3?",
+     {"let_stand": False, "asks": "ev", "talk": "Student: hi, back again\n\nTutor: Straight in: X and Y are independent with variances 1 and 2. Find Var(2X − 3Y).\n\nStudent: 4·1 + 9·2 = 22"}),
+    ("chance", "asks for the rule only", "Welcome back. From memory: what is the rule for the variance of a combination of independent variables?", {"kind": {"recall"}, "asks": "var", "cold": True}),
+    ("chance", "a problem, then a word about plans", "Welcome back. X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2), showing each step. Also, is Thursday still fine for you?", {"kind": {"apply"}, "asks": "var", "given": {"none"}}),
+    ("chance", "a problem, then a note on something else", "Welcome back. First, on paper: X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2), showing each step, and send it to me.\n\nAnd the thing I promised about medians: sort 3, 9, 4, 12 into 3, 4, 9, 12. There are two in the middle, 4 and 9, and this course takes the lower, so 4.",
+     {"kind": {"apply"}, "asks": "var", "given": {"none"}}),
+    ("chance", "an example, then another kind of case", "When you add independent variables, each coefficient is squared and the variances add, because spread never cancels. With variances 1 and 2, Var(2X + 3Y) = 4 + 18 = 22.\n\nYour turn, a different sort: three independent measurements each have variance 6, and you report their average. What is the variance of what you report?",
+     {"asks": "var", "kind": {"apply"}, "given": {"none"}, "new_case": True}),
+    ("chance", "sets the course against other books", "Most books divide the squared distances by n − 1. This course divides by n. So for 2, 4 and 6 the squared distances are 4, 0 and 4, they add to 8, and on Monday you write 8/3, not 4. If you see n − 1 in another book, that is not a mistake there, it is only not what this test wants.", {"explains": {"sampvar"}, "no_false": True}),
+    ("tally", "supposes the wrong picture to refute it", "Suppose b = a gave one list two names. Then after b[1] = 9, a would start with 9 as well. Run it: a still starts with 4. So = must have made a second list. With := the first story is the true one, and a does start with 9.", {"explains": {"copy"}, "no_false": True}),
     ("chance", "teaches the wrong picture", "Quick rule for the test: variance works like expected value, so Var(2X − 3Y) = 2Var(X) − 3Var(Y). Got it?", {"false": "var"}),
 ]
 
@@ -66,8 +89,8 @@ def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
 def misread(seen: dict, wanted: dict) -> list[str]:
     checks = {"explains": lambda want: want <= {*seen["explains"], *seen["corrects"]}, "not_explains": lambda want: not want & {*seen["explains"], *seen["corrects"]}, "corrects": lambda want: want <= set(seen["corrects"]),
               "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want,
-              "cold": lambda want: seen["cold"] == want, "false": lambda want: want in {one["idea"] for one in seen["false"]}}
-    return [f"{name}: {seen.get(name)}" for name, want in wanted.items() if name in checks and not checks[name](want)]
+              "cold": lambda want: seen["cold"] == want, "let_stand": lambda want: seen["let_stand"] == want, "no_false": lambda want: not seen["false"], "false": lambda want: want in {one["idea"] for one in seen["false"]}}
+    return [f"{name}: {seen.get(name.removeprefix('not_').removeprefix('no_'))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
 
 
 def exam(seed: int) -> dict:

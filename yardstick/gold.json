@@ -408,7 +408,8 @@
     "papers": [
      "(5 marks) Each of 10 seeds fails to sprout with chance 0.1, independently. Find the chance that at least two fail."
     ]
-   }
+   },
+   "handed": "step"
   },
   {
    "name": "wrong try, a nudge, then right: total",
@@ -483,7 +484,8 @@
     "papers": [
      "(6 marks) A patient quickly drinks two litres of water. Explain what happens to ADH release and to his urine."
     ]
-   }
+   },
+   "handed": "step"
   },
   {
    "name": "notes first, page not named: tail",
@@ -945,7 +947,8 @@
     ],
     "question": "How many ternary strings of length 6 have no two consecutive 0s? (For scale: a length-3 count is 2×(length-2 count) + 2×(length-1... i.e. a(3) = 2a(2) + 2a(1) = 2·8 + 2·3 = 22.) Show your work.",
     "answer": "a(n)=2a(n-1)+2a(n-2). a1=3,a2=8,a3=22,a4=60,a5=164,a6=448."
-   }
+   },
+   "handed": "step"
   },
   {
    "name": "history: argument handed over in the same day's chat",
@@ -1264,7 +1267,8 @@
     "question": "How many non-negative integer solutions has x+y+z+w+v = 9?",
     "before": "Tutor: First a quick one for fun, watch me: seven identical coins into three jars. Draw the coins in a row and drop two dividers among them: 9 places, choose 2 for the dividers, 36 ways. Neat, right?\nLearner: neat\nTutor: Now today's question.",
     "answer": "C(13,4) = 715"
-   }
+   },
+   "handed": "taught"
   },
   {
    "name": "hint in Chinese in the morning chat",
@@ -1478,7 +1482,8 @@
     ],
     "question": "[B] in mol/L at t = 0, 10, 20, 30 min: 0.800, 0.566, 0.400, 0.283. Find k in min^-1.",
     "answer": "k = ln(0.800/0.400)/20 = 0.0347 min^-1"
-   }
+   },
+   "handed": "step"
   },
   {
    "name": "unit M^-1 s^-1 says second order",
