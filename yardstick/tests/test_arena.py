@@ -1,5 +1,6 @@
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest import mock
 
 import arena
@@ -127,6 +128,12 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def trusting(*papers):
             return replace(whole(*papers), pairs=())
         self.broken("LooksForOneWrongTwin", lambda put: mock.patch.object(panel, "like_these", put), trusting, seeds=12, days=60, kind=arena.TWO)
+
+    def test_a_scorer_that_never_names_anyone_is_caught_and_one_that_seldom_does_is_not(self):
+        knows, half = SimpleNamespace(really=0.8), SimpleNamespace(really=0.3)
+        for named, days, caught in ((0, 90, True), (1, 90, True), (3, 90, False), (0, 45, False)):
+            said = [("Good", "Bad", n, knows, half, -int(n < named), False, False) for n in range(20)]
+            self.assertEqual(bool(contest.quiet(said, days, contest.arena.EVEN)), caught, (named, days))
 
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):

@@ -11,6 +11,7 @@ from common import percent, table
 
 OVER, WRONG_VERDICTS, MOST_FAIR_FAILS, LONG_ENOUGH, AGAIN = 0.05, 0.05, 0.5, 45, 5
 CLEARLY_WORSE, A_TIE = 0.10, 0.05
+FAR_APART, SPEAKS, MONTHS = 0.40, 0.10, 90
 ENDS = ("over", "under", "flattered", "short", "missed")
 SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (60, arena.TWO), (45, arena.UNTIDY), (90, arena.UNTIDY), (90, arena.SHORT))
 
@@ -65,6 +66,13 @@ def by_all(found: dict[str, dict], said: list[tuple]) -> list[str]:
     return faults
 
 
+def quiet(said: list[tuple], days: int, kind: str) -> list[str]:
+    far = [way < 0 for _, _, _, theirs, mine, way, *_ in said if None not in (theirs.really, mine.really) and mine.really <= theirs.really - FAR_APART]
+    if (days, kind) != (MONTHS, arena.EVEN) or not far or sum(far) >= SPEAKS * len(far):
+        return []
+    return [f"too quiet: it named the worse teacher in {percent(sum(far) / len(far))} of the pairs that are far apart"]
+
+
 def both(seeds: int = 6, at_once: int = 6) -> list[dict]:
     return [held(seeds, at_once, days, kind) for days, kind in SETTINGS]
 
@@ -79,7 +87,7 @@ def held(seeds: int = 6, at_once: int = 6, days: int = arena.DAYS, kind: str = a
         more = played(sorted({*first, *fair}), range(seeds, seeds + AGAIN * seeds), at_once, days, kind)
         anew = {row["name"]: row for row in judged(more, verdicts(more, at_once), days)}
         rows = [anew[row["name"]] if row["name"] in first else row for row in rows]
-    fault = [row["name"] for row in rows if not row["fine"]] + by_all(found, said)
+    fault = [row["name"] for row in rows if not row["fine"]] + by_all(found, said) + quiet(said, days, kind)
     given = [one[3:] for one in said if one[5]]
     return {"rows": rows, "verdicts": len(given), "wrong": sum(wrong(*one) for one in given), "wrong_by_more": sum(wrong(*one, A_TIE) for one in given), "runs": len(arena.MINDS) * seeds, "days": days, "kind": kind, "run_again": first, "at_fault": fault, "passed": not fault}
 
