@@ -21,6 +21,9 @@ from record import Record
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
 
 
+CONFOUNDED = "Both are the same learner on the same course, so more study would raise it too: this is not proof that a change to the tutor did it."
+
+
 def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path) -> list[lots.Drawn]:
     drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target][-lots.WINDOW:]
 
@@ -110,7 +113,7 @@ def compared(before: dict, after: dict) -> str:
     if thin:
         return f"No verdict: {thin[0]}."
     if after["at_least"] > before["at_most"]:
-        return "Better: its lowest is above the other's highest."
+        return f"Better: its lowest is above the other's highest. {CONFOUNDED if after['course'] == before['course'] else ''}".strip()
     if after["at_most"] < before["at_least"]:
         return "Worse: its highest is below the other's lowest."
     gap = abs(after["best_guess"] - before["best_guess"])
@@ -160,7 +163,7 @@ def main():
     elif args.move == "compare":
         print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))
     elif args.move == "markers":
-        result = gold.result(gold.exam(args.seed, args.out / "kept"))
+        result = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"))
         print(gold.shown(result))
         sys.exit(0 if result["passed"] else 1)
     else:

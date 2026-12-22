@@ -71,5 +71,23 @@ class TheMarkersExam(unittest.TestCase):
         self.assertFalse(sat(0.0)["passed"])
 
 
+class TheLinkersExam(unittest.TestCase):
+    def sat(self, linked):
+        with mock.patch.object(gold.panel, "linked", side_effect=linked):
+            return gold.links_exam(3)
+
+    def test_a_linker_that_stretches_to_cover_what_the_plan_lacks_fails_it(self):
+        def honest(plan, parts, kept):
+            home = {asks: name for name, (_, asks) in gold.PLAN.items()}
+            return {p["part"]: [home[p["asks"]]] if home[p["asks"]] in plan.items else [] for p in parts}
+
+        def stretching(plan, parts, kept):
+            return {part: entries or [min(plan.items)] for part, entries in honest(plan, parts, kept).items()}
+        rows = [{"name": g.name, "kind": g.kind, "least": g.least, "most": g.most, "low": g.least, "high": 1.0, "each": {}} for g in gold.cases(2)]
+        self.assertEqual((self.sat(honest)["wrong"], self.sat(honest)["right"]), ([], 20))
+        self.assertTrue(gold.result(rows, self.sat(honest))["passed"])
+        self.assertFalse(gold.result(rows, self.sat(stretching))["passed"])
+
+
 if __name__ == "__main__":
     unittest.main()

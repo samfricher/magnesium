@@ -5,13 +5,16 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import comb
 from pathlib import Path
+from types import SimpleNamespace
 
 import marker
 import model
+import panel
 from marker import Case
 
 MOST_FALSE_CREDIT = 0.03
 MOST_MISSED_CREDIT = 0.15
+MOST_WRONG_LINKS = 0.10
 
 
 @dataclass
@@ -202,6 +205,41 @@ WRITTEN = [
 ]
 
 
+PLAN = {
+    "var.lin": ("Variance of a linear combination of dependent variables", "X and Y have given variances and covariance. Find Var(3X − 2Y + 1)."),
+    "bin.tail": ("Tail probability of a binomial count", "Each of 12 seeds fails with chance 0.1, independently. Find the chance that at least two fail."),
+    "mle.exp": ("Maximum likelihood estimate from an iid sample", "From an iid exponential sample, write the likelihood and find the value of the rate that maximises it."),
+    "ci.var": ("Interval for a normal variance from a chi-square pivot", "From a normal sample, give an exact 95% confidence interval for σ²."),
+    "np.member": ("Showing a problem is in NP with a certificate and a verifier", "Show that the problem of finding a clique of size k is in NP. You need not show hardness."),
+    "red.undec": ("Showing a problem is undecidable by a mapping reduction", "Prove by a reduction that no program decides whether a given machine accepts the empty string."),
+    "pump": ("Showing a language is not regular with the pumping lemma", "Prove that {0^n 1^n : n ≥ 0} is not regular."),
+    "eigen": ("Eigenvalues and eigenvectors of a 2×2 matrix", "Find the eigenvalues of [[2, 1], [0, 3]] and an eigenvector for each."),
+    "loop": ("Tracing a loop with an index and a condition", "Give the value of total after each pass of the loop shown."),
+    "ind.sum": ("Proof by induction on a sum", "Prove by induction that 1 + 2 + ... + n = n(n + 1)/2."),
+}
+
+
+def links_exam(seed: int, kept: Path | None = None) -> dict:
+    names = sorted(PLAN)
+    random.Random(seed).shuffle(names)
+    halves, wrong, right = (names[:5], names[5:]), [], 0
+    parts = [{"part": f"part {n}", "marks": 5.0, "asks": PLAN[name][1], "paper": "gold"} for n, name in enumerate(names, 1)]
+
+    def work(gone: list[str]) -> dict:
+        left = [name for name in names if name not in gone]
+        plan = SimpleNamespace(items={name: {"kind": "idea"} for name in left}, named=lambda name: PLAN[name][0])
+        return panel.linked(plan, parts, kept)
+
+    for gone, links in zip(halves, model.ask_all(work, list(halves))):
+        for part, name in zip(parts, names):
+            wanted = [] if name in gone else [name]
+            if links[part["part"]] == wanted:
+                right += 1
+            else:
+                wrong.append(f"{PLAN[name][0]}{' (off the plan)' if name in gone else ''}: linked to {', '.join(links[part['part']]) or 'nothing'}")
+    return {"right": right, "wrong": wrong}
+
+
 def cases(seed: int) -> list[Gold]:
     return generated(seed) + WRITTEN
 
@@ -218,7 +256,7 @@ def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
     return model.ask_all(work, chosen)
 
 
-def result(rows: list[dict]) -> dict:
+def result(rows: list[dict], links: dict | None = None) -> dict:
     def rates(low_of) -> dict:
         bad, good = [r for r in rows if r["least"] == 0], [r for r in rows if r["least"] > 0]
         extra, short = [r["name"] for r in bad if low_of(r) > r["most"]], [r["name"] for r in good if low_of(r) < r["least"]]
@@ -227,14 +265,17 @@ def result(rows: list[dict]) -> dict:
     found = {"together": rates(lambda r: r["low"])}
     for name in rows[0]["each"] if rows else []:
         found[name] = rates(lambda r, name=name: r["each"][name])
-    whole = found["together"]
-    found["passed"] = whole["false_credit"] <= MOST_FALSE_CREDIT and whole["missed_credit"] <= MOST_MISSED_CREDIT
+    whole, links = found["together"], links or {"right": 0, "wrong": []}
+    found["links"] = links
+    found["passed"] = whole["false_credit"] <= MOST_FALSE_CREDIT and whole["missed_credit"] <= MOST_MISSED_CREDIT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
     return found
 
 
 def shown(found: dict) -> str:
     lines = []
-    for name, one in ((name, one) for name, one in found.items() if name != "passed"):
+    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links")):
         lines.append(f"{'both markers, lower mark' if name == 'together' else name}: credit where none was due on {len(one['extra'])} of {one['bad']}, credit refused on {len(one['short'])} of {one['good']}")
         lines += [f"  - {case}" for case in one["extra"] + one["short"]]
+    links = found["links"]
+    lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
     return "\n".join([*lines, "", "The markers may be used." if found["passed"] else "The markers may NOT be used: fix them before you read a score."])

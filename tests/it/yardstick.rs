@@ -153,7 +153,7 @@ fn a_question_drawn_by_lot_is_set_answered_and_read_back_by_the_yardstick() {
     assert!(!notice.contains("Drawn by lot"), "{notice}");
     turn(
         &e,
-        json!({"message": "talk", "target": "m", "test_mark": {"got": 31, "out_of": 40}}),
+        json!({"message": "talk", "target": "m", "test_mark": "m 31/40"}),
     );
     assert_eq!(read_by_the_yardstick(&e)["marks"], json!([[31.0, 40.0]]));
 }

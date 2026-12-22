@@ -451,23 +451,53 @@ pub(crate) fn mark_fact(
         .is_some_and(|asked| asked == now_ms.to_string())
     })?;
     Some(format!(
-        " {} is over and has no mark on the record. Say once, in one sentence, that they can give you the mark when it is back; when they do, send test_mark.",
-        target.label
+        " {} is over and has no mark on the record. Say once, in one sentence, that they can give you the mark when it is back; when they do, send test_mark \"{} 31/40\" with their mark.",
+        target.label, target.slug
     ))
+}
+
+pub(crate) struct Mark {
+    pub(crate) target: Option<String>,
+    pub(crate) got: f64,
+    pub(crate) out_of: f64,
+}
+
+impl Mark {
+    pub(crate) fn read(said: &str) -> Result<Mark, String> {
+        let (target, mark) = match said.trim().rsplit_once(char::is_whitespace) {
+            Some((slug, mark)) => (Some(slug.trim().to_owned()), mark),
+            None => (None, said.trim()),
+        };
+        let parts = match mark.strip_suffix('%') {
+            Some(share) => share.parse().ok().map(|got: f64| (got, 100.0)),
+            None => mark
+                .split_once('/')
+                .and_then(|(got, out_of)| Some((got.parse().ok()?, out_of.parse::<f64>().ok()?))),
+        };
+        parts
+            .filter(|(got, out_of): &(f64, f64)| {
+                out_of.is_finite() && *out_of > 0.0 && (0.0..=2.0 * out_of).contains(got)
+            })
+            .map(|(got, out_of)| Mark { target, got, out_of })
+            .ok_or_else(|| {
+                format!("turn: test_mark is the test's slug and the whole mark, such as \"midterm 31/40\", not \"{said}\"")
+            })
+    }
 }
 
 pub(crate) fn keep_mark(
     conn: &Connection,
     turn_no: i64,
     target: Option<&str>,
-    mark: &super::turn::TestMark,
+    said: &str,
     now_ms: i64,
 ) -> Result<(), String> {
+    let mark = Mark::read(said)?;
     let target = mark
         .target
         .as_deref()
         .or(target)
-        .ok_or("test_mark names no test: send its target slug")?;
+        .ok_or("turn: test_mark names no test: put its slug first")?;
     conn.execute(
         "INSERT INTO test_marks(turn_no, target, got, out_of, at_ms) VALUES(?1, ?2, ?3, ?4, ?5)",
         params![turn_no, target, mark.got, mark.out_of, now_ms],

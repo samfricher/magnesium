@@ -62,7 +62,7 @@ class AVerdict(unittest.TestCase):
 
 
 def kept(low, high, fails=(), says="a verdict"):
-    return {"says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS"} for n in fails]}
+    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS"} for n in fails]}
 
 
 class TwoScores(unittest.TestCase):
@@ -75,6 +75,11 @@ class TwoScores(unittest.TestCase):
             self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
 
 
+    def test_a_rise_on_one_course_is_said_to_prove_nothing_about_the_tutor(self):
+        self.assertIn("not proof", run.compared(kept(0.1, 0.3), kept(0.4, 0.8)))
+        self.assertNotIn("not proof", run.compared(kept(0.1, 0.3), {**kept(0.4, 0.8), "course": "two"}))
+
+
 class ThePaper(unittest.TestCase):
     def test_a_part_shares_its_marks_and_one_off_the_plan_keeps_none(self):
         found = panel.weights(PAPER + [{"part": "p3", "marks": 10.0, "asks": "Do z", "paper": "x"}], {"p1": ["a", "b"], "p2": ["b"], "p3": []})
@@ -85,8 +90,14 @@ class ThePaper(unittest.TestCase):
         self.assertEqual(found, {"a": 0.5, "b": 0.5})
 
     def test_an_entry_the_linker_makes_up_is_dropped(self):
-        with mock.patch.object(model, "ask", return_value={"parts": [{"part": "p1", "entries": ["a", "made.up"]}, {"part": "nowhere", "entries": ["a"]}]}):
+        with mock.patch.object(model, "ask", return_value={"parts": [{"part": "p1", "entries": ["a", "made.up"]}, {"part": "p2", "entries": []}]}):
             self.assertEqual(panel.linked(Made(), PAPER), {"p1": ["a"], "p2": []})
+
+    def test_a_question_the_linker_renames_or_leaves_out_stops_the_score(self):
+        for named in ("1", "p1"):
+            with mock.patch.object(model, "ask", return_value={"parts": [{"part": named, "entries": ["a"]}]}) as ask, self.assertRaises(model.Unanswered):
+                panel.linked(Made(), PAPER)
+            self.assertEqual(ask.call_count, panel.TRIES)
 
 
 class TheSchedulersClaims(unittest.TestCase):

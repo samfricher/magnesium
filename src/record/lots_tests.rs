@@ -207,7 +207,7 @@ fn a_real_test_mark_is_asked_for_once_and_kept_when_it_comes() {
     say(
         &mut conn,
         2,
-        json!({"message": "talk", "test_mark": {"got": 31, "out_of": 40}}),
+        json!({"message": "talk", "test_mark": "m 31/40"}),
         after + 2 * MINUTE,
     );
     let kept: (String, f64, f64) = conn
@@ -238,4 +238,20 @@ fn a_record_already_on_this_version_gains_what_was_added_to_it_since() {
 fn the_draw_is_the_one_the_yardstick_works_out_on_its_own() {
     let unit = lots::unit("a seed", "m", "2026-01-02", 1, 1000);
     assert!((unit - 0.037_450_672_192_670_176).abs() < 1e-15, "{unit}");
+}
+
+#[test]
+fn a_mark_is_read_from_a_slug_and_a_fraction_or_a_share_and_nothing_else() {
+    let read = |said: &str| {
+        lots::Mark::read(said)
+            .ok()
+            .map(|mark| (mark.target, mark.got / mark.out_of))
+    };
+    assert_eq!(read("m 31/40"), Some((Some("m".into()), 0.775)));
+    assert_eq!(read("62.5%"), Some((None, 0.625)));
+    for said in [
+        "m", "m 31", "31/0", "m -3/40", "m 90/40", "m NaN/40", "m 1/inf", "",
+    ] {
+        assert_eq!(read(said), None, "{said}");
+    }
 }
