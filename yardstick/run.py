@@ -261,7 +261,7 @@ def main():
                 raise SystemExit(f"{path} is not there; build it first")
         result = trial.held(args.before.resolve(), args.after.resolve(), args.out.resolve(), windows, args.at_once)
         print(trial.shown(result))
-        sys.exit(0 if result["says"].startswith("No loss found") else 2 if "No loss found" in result["says"] else 1)
+        sys.exit(result["code"])
     elif args.move == "markers":
         import published
         import readers

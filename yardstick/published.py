@@ -23,7 +23,7 @@ FINDINGS = (
     ("a miss put right, over only hearing that it was wrong", "Pashler and others 2005: right or wrong alone did no better than silence", ["explain a", "night", "night", "apply a"], ["explain a", "night", "night", "apply a", "left"], 7),
     ("the reason after an answer, over the bare right answer", "Butler, Godbole & Marsh 2013: 45% v. 30% on new questions two days later", ["apply a", "reason a"], ["apply a", "rule a"], 2),
     ("guessing first and then being told, over being told twice", "Richland, Kornell & Kao 2009: 75% v. 56%, and still ahead a week later", ["apply a", "explain a"], ["explain a", "explain a"], 7),
-    ("three ideas one at a time, over all three in one go", "Rey and others 2019, 56 studies: a small to medium gain", ["explain a", "explain b", "explain c"], ["explain abc"], 2),
+    ("three ideas one at a time, over all three in one go", "Rey and others 2019, 56 studies of lessons cut into parts: a small to medium gain", ["explain a", "explain b", "explain c"], ["explain abc"], 2),
     ("problems, over questions about facts", "Agarwal 2019", ["explain a", "apply a", "night", "apply a"], ["explain a", "recall a", "night", "recall a"], 7),
     ("a worked example and then a problem, over two problems with none, for a beginner", "Barbieri and others 2023: g = 0.48", ["explain a", "same a"], ["apply a", "left", "apply a", "left"], 7),
     ("naming the mistake, over only explaining", "Schroeder & Kucera 2022: g = 0.41", ["correct w"], ["explain w"], 2),

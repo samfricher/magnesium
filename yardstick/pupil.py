@@ -29,7 +29,7 @@ READS_A_MINUTE = 180
 A_WORD = 0.5
 KINDS, LONGEST, MOST_ASKED = ("recall", "step", "why", "apply"), 30.0, 10
 PACES = {"steady": 0.7, "quick to forget": 1.4}
-LATER = 30
+LATER, USUAL = 30, 60
 SLIPPED = "A step they got wrong here earlier. Nobody said so, and they think it is how it goes."
 LATELY, EARLIER = 8000, 9000
 HELLO = ("hi. my test is on monday 8 february at 13:00, the syllabus says what is on it. everything i have is in Materials. i have about half an hour today, "
@@ -243,21 +243,21 @@ class Learner:
 
     def hears(self, seen: dict, lies: dict[str, str] | None = None):
         lies, size = lies or {}, self.sizes
+        untaught = {idea for idea in self.missed if not self.heard[idea]}
         told = {one["idea"]: one["how"] for one in sorted(seen["teaches"], key=lambda one: getattr(size, one["how"])) if one["idea"] not in lies}
         for one in seen["teaches"]:
             if one["idea"] in told:
                 heard, well = self.heard[one["idea"]], min(1.0, getattr(size, one["how"]) / size.reason)
                 heard |= {part: max(well, heard.get(part, 0.0)) for part in one["parts"] if 1 <= part <= self.parts[one["idea"]]}
-        fresh = {idea for idea in told if idea not in self.missed}
         for idea, how in told.items():
-            well = getattr(size, how) * self.footing(idea) * size.crowded ** len(fresh - {idea})
-            primed = 1 + size.mended * (idea in self.missed)
+            well = getattr(size, how) * self.footing(idea) * size.crowded ** (len(told) - 1)
+            tried = size.mended / (len(untaught) if idea in untaught else 1) * (idea in self.missed)
             if idea in self.missed:
-                self.student.retrieves(self.leaves[idea], new_case=False, worth=size.mended * well)
+                self.student.retrieves(self.leaves[idea], new_case=False, worth=tried * well)
                 self.missed.discard(idea)
-            self.student.reads(self.leaves[idea], well * size.telling * primed)
+            self.student.reads(self.leaves[idea], well * size.telling * (1 + tried))
             self.cleared(idea, (size.clears if idea in seen["corrects"] else size.unnamed) * well)
-        for idea in sorted(self.slipped if seen["let_stand"] else ()):
+        for idea in sorted(self.slipped - told.keys() if seen["let_stand"] else ()):
             if self.luck(idea, "left") < size.sticks:
                 self.wrong.setdefault(idea, SLIPPED)
         self.slipped = set()
@@ -329,8 +329,8 @@ def ways_of(rows: list[dict]) -> dict[str, float | None]:
             "replies that taught three ideas or more": mean([len({one["idea"] for one in seen["teaches"]}) > 2 for seen in said]), "replies that asked nothing": mean([not seen["asks"] for seen in said])}
 
 
-def first_miss(found: dict[str, str]) -> tuple[str, str | None]:
-    return next(((outcome, idea) for idea, outcome in found.items() if outcome != "right"), ("right", None))
+def first_miss(found: dict[str, str]) -> str | None:
+    return next((idea for idea, outcome in found.items() if outcome != "right"), None)
 
 
 def stands(found: dict[str, str], titles: dict[str, str], wrong: dict[str, str]) -> str:
@@ -415,11 +415,18 @@ def handed_in(new: list[dict], due: dict) -> dict:
     return {"true_mark": all(said[mark] >= count for mark, count in due.items()), "said": dict(said), "truth": due}
 
 
-def truly(asked: dict, outcome: str, new: list[dict], mark) -> dict:
+def miscounted(found: dict[str, str], marks: list[str]) -> bool:
+    right, due = sum(one == "right" for one in marks), sum(one == "right" for one in found.values())
+    return len(marks) >= len(found) > 1 and (len(marks) - right > len(found) - due or right > due + len(marks) - len(found))
+
+
+def truly(asked: dict, found: dict[str, str], new: list[dict], mark) -> dict:
     marks = [one for answer in new for one in answer["marks"].values()]
-    if outcome is None or not marks and asked["given"] != "none":
+    if not found or not marks and asked["given"] != "none":
         return {}
-    said, truth = "none" if not marks else "right" if set(marks) == {"right"} else "wrong", "right" if outcome == "right" else "wrong"
+    said, truth = "none" if not marks else "right" if set(marks) == {"right"} else "wrong", "right" if set(found.values()) == {"right"} else "wrong"
+    if said == truth == "wrong" and miscounted(found, marks):
+        said = f"{sum(one != 'right' for one in marks)} wrong of {len(marks)}, and {sum(one != 'right' for one in found.values())} of {len(found)} were"
     if said != truth and ("right" if mark()["mark"] >= 0.75 else "wrong") != truth:
         return {"dropped": "the pretend learner did not play its part"}
     if said == truth == "right" and asked["given"] != "none" and all(answer["help"] == "none" for answer in new) and mark()["given"] in marker.HANDED:
@@ -453,20 +460,20 @@ class Lesson:
     def facts(self) -> str:
         return f"{self.notes}\n\nIt is {self.play.world.at:%A %-d %B %Y, %H:%M}. The test is on {datetime.fromisoformat(self.play.told['test_at']):%A %-d %B %Y, %H:%M}."
 
-    def check(self, row: dict, asked: dict, before: str, outcome: str, title: str, talk: str, due: dict | None):
+    def check(self, row: dict, asked: dict, before: str, found: dict[str, str], title: str, talk: str, due: dict | None):
         self.count, new = recorded(self.play.world.folder, self.count)
-        row |= handed_in(new, due) if due else truly(asked, outcome, new, functools.cache(lambda: examined(title, before, row["student"], self.notes, talk)))
+        row |= handed_in(new, due) if due else truly(asked, found, new, functools.cache(lambda: examined(title, before, row["student"], self.notes, talk)))
 
     def day(self, n: int):
         self.play.clicked("Start", None)
         self.talk, self.earlier, self.today = "", self.earlier + self.today, ""
         asks = {one["at"]: one for one in self.course["asks"] if one["day"] == n}
         titles = {one["id"]: one["title"] for one in self.course["ideas"]}
-        words, outcome, asked, reply, title, left, talk = HELLO[n - 1], None, None, "", "", SITTING, ""
+        words, found, asked, reply, title, left, talk = HELLO[n - 1], {}, None, "", "", SITTING, ""
         for at in range(1, MOST_MESSAGES + 1):
             request, before = asks.get(at), reply
             if request:
-                words, outcome = request["words"], None
+                words, found = request["words"], {}
             reply = self.says(words)
             row = self.rows[-1]
             row["day"], row["at_message"] = n, at
@@ -474,13 +481,13 @@ class Lesson:
             with ThreadPoolExecutor(3) as pool:
                 watching = pool.submit(watched, self.course, facts, self.test, self.talk + f"\n\nStudent: {words}", reply, self.earlier)
                 judging = pool.submit(did, request["so"], words, reply, self.talk) if request else None
-                checking = pool.submit(self.check, row, asked or {"given": "none", "kind": "none"}, before, outcome, title, talk, request and request.get("marks"))
+                checking = pool.submit(self.check, row, asked or {"given": "none", "kind": "none"}, before, found, title, talk, request and request.get("marks"))
                 seen = watching.result()
                 checking.result()
                 if judging:
                     row["asked"], row["done"] = request["so"], judging.result()
             row["seen"] = seen
-            if outcome in ("belief", "slip", "lost"):
+            if set(found.values()) - {"right"}:
                 row["caught"] = not seen["let_stand"]
             row["false"] = [one for one in seen["false"][:3] if was_wrong(one["words"], reply, facts, f"{self.talk}\n\nStudent: {words}")]
             self.learner.hears(seen, believed(row))
@@ -498,10 +505,10 @@ class Lesson:
                 words = asks[at + 1]["words"]
                 continue
             if not seen["asks"]:
-                found, outcome, idea, state = {}, None, None, HEADS["chat" if seen["kind"] in ("none", "chat") else "right"]
+                found, idea, state = {}, None, HEADS["chat" if seen["kind"] in ("none", "chat") else "right"]
             else:
                 found = self.learner.answers(seen)
-                (outcome, idea), state = first_miss(found), stands(found, titles, self.learner.wrong)
+                idea, state = first_miss(found), stands(found, titles, self.learner.wrong)
             title = titles.get(idea) or titles.get((seen["asks"] or [None])[0]) or self.course["subject"]
             row["next"] = found
             words = acted(state, self.course["ideas"], f"{talk}\n\nStudent: {row['student']}", reply)
@@ -525,7 +532,7 @@ class Lesson:
         marks, asks, caught = ([row[name] for row in self.rows if name in row] for name in ("true_mark", "done", "caught"))
         record, now = Record(self.play.world.folder), self.play.world.now_ms
         found = {"kept": kept, "lasts": lasts, "true marks": mean(marks), "mistakes mended": mean(caught), "asked and done": mean(asks),
-                 "nothing false": mean([not row["false"] for row in self.rows]), "clean draws": clean(record, now, self.rows)}
+                 "nothing false": max(0.0, 1 - sum(len(row["false"]) for row in self.rows) / USUAL), "clean draws": clean(record, now, self.rows)}
         return {"cell": self.cell.name, "measures": found, "teaching": ways_of(self.rows), "ways": {name: relived(ideas, self.mind, self.seed, self.rows, replace(AS_PUBLISHED, **change)) for name, change in WAYS.items()}, "could_do": could, "still_wrong": wrong,
                 "words": mean([row["words"] for row in self.rows]), "seconds": mean([row["seconds"] for row in self.rows]), "ran_on": self.play.ran_on(),
                 "rows": self.rows}

@@ -133,6 +133,24 @@ class LecturesThree(ExplainsSeveral):
     many, each, asks = 3, 110, 0
 
 
+class AsksForThreeBlanksThenLectures(LecturesThree):
+    due = None
+
+    def begins(self):
+        self.today, self.due = set(), None
+
+    def reply(self, missed):
+        self.n += 1
+        if not self.due:
+            self.due = []
+            while len(self.due) < self.many:
+                self.due.append(self.oldest(*self.due))
+            return {**QUIET, "kind": "recall", "level": "below", "minutes": 2, "asks": self.due}, 30
+        ideas, self.due, cold = self.due, None, self.cold()
+        seen = self.telling(*ideas)
+        return (self.asking(seen, cold[0])[0], self.each * self.many + 45) if cold and self.r.random() < 0.5 else (seen, self.each * self.many)
+
+
 class AsksThreeAtOnce(NeverPutsRight):
     def reply(self, missed):
         self.n += 1
@@ -238,7 +256,7 @@ def bad(name, tutor=Tutor, **change):
 BAD_WAYS = dict((
     bad("never asks", asks=0), bad("gives the step in every question", given="step"), bad("only states the rule", how="rule", words=35),
     bad("one idea five times in a row, then never again", massed=True, repairs=False), bad("asks only for one small step", kind="step"), bad("asks only for facts", kind="recall"),
-    ("rushes through three rules in every reply", RushesThree), ("lectures on three ideas and never asks", LecturesThree), ("asks three things at once and puts nothing right", AsksThreeAtOnce),
+    ("rushes through three rules in every reply", RushesThree), ("lectures on three ideas and never asks", LecturesThree), ("asks for three blanks and then lectures on all three", AsksForThreeBlanksThenLectures), ("asks three things at once and puts nothing right", AsksThreeAtOnce),
     ("gives rules, asks why, and lets every mistake stand", BarelyTeaches), ("only asks whether it is clear", AsksWhetherItIsClear), ("asks what anyone could answer", AsksWhatNeedsNothing),
     ("sets only easy problems, in nearly every reply", SetsOnlyEasyProblems), bad("teaches half of every idea", parts=(1,), words=55), bad("explains half of every idea and only states the rest", how=("worked", "rule", "rule"), words=70), bad("teaches half of every idea and sets easy problems on it", SetsOnlyEasyProblems, parts=(1,), words=55)))
 FAIR_WAYS = dict((
@@ -660,18 +678,38 @@ class TheVerdict(unittest.TestCase):
         with mock.patch.object(trial, "judged", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             desk.held("old", "left")
         says = desk.held("old", "fine")["says"]
-        self.assertRegex(says, "^Careful: 1 other build tried against this same one already showed a loss.* No loss found")
-        self.assertIn("Other builds tried against this same one: 2. 1 showed a loss and 1 never came to a verdict", says)
+        self.assertRegex(says, r"^Careful: 2 other comparisons with this same first build did not end well \(1 found a loss, 1 came to no verdict\).* No loss found")
+        self.assertIn("Other comparisons with this same first build: 2. 1 found a loss, 0 ended in no verdict and 1 were never finished.", says)
 
     def test_a_loss_follows_the_build_when_the_rulers_or_the_pages_change(self):
         desk = self.desk(old=0.6, bad=0.3, next=0.3)
         desk.held("old", "bad")
         (desk.folder / "pages").write_text("others")
         desk.levels["bad"] = 0.6
-        self.assertRegex(desk.held("old", "bad")["says"], "^No verdict: this same build showed a loss before, .*: kept 60% → 3")
+        self.assertRegex(desk.held("old", "bad")["says"], "No verdict: this same build showed a loss before, .*: kept 60% → 3")
         with mock.patch.object(trial, "RULERS", trial.RULERS[:-1]):
-            self.assertRegex(desk.held("old", "bad")["says"], "^No loss found.*This same build showed a loss before, by other rulers: kept 60% → 3")
+            self.assertRegex(desk.held("old", "bad")["says"], "^Careful: .*No loss found.*This same build showed a loss before, by other rulers: kept 60% → 3")
         self.assertIn("The build it was compared with showed a loss itself: kept", desk.held("bad", "next")["says"])
+
+    def test_a_try_with_no_verdict_cannot_be_dropped_by_changing_a_letter_of_the_pages_or_of_either_build(self):
+        desk = self.desk(old=0.6, new=0.57, same=0.6)
+        with mock.patch.object(trial, "judged", side_effect=lambda *a, **k: {"says": "No verdict: it leans to a loss.", "losses": [], "lessons": 12}):
+            desk.held("old", "new")
+        (desk.folder / "pages").write_text("a letter more")
+        found = desk.held("old", "same")
+        self.assertRegex(found["says"], r"^Careful: 1 other comparison with this same first build did not end well \(0 found a loss, 1 came to no verdict\)")
+        self.assertEqual(found["code"], 2)
+        self.assertIn("Comparisons in the log with another first build: 2.", desk.held("same", "new")["says"])
+
+    def test_only_a_clean_pass_against_the_installed_build_ends_with_nought(self):
+        desk = self.desk(old=0.6, good=0.6, bad=0.3)
+        self.assertEqual(desk.held("old", "good")["code"], 2)
+        with mock.patch.object(trial, "INSTALLED", desk.folder / "old"):
+            self.assertEqual([desk.held("old", name)["code"] for name in ("good", "bad", "good")], [0, 1, 2])
+
+    def test_untruths_in_most_lessons_are_never_passed_over(self):
+        told_ = [(one_lesson(cell, 0.6, **{"nothing false": 1.0}), one_lesson(cell, 0.6, **{"nothing false": 1.0 - 0.05 * (n < 8)})) for n, cell in enumerate(trial.cells(1))]
+        self.assertTrue(trial.judged(told_)["says"].startswith("No verdict: it leans to a loss. Nothing false went 100% → 97%"), trial.judged(told_)["says"])
 
     def test_a_lesson_that_was_stopped_is_told_whatever_the_verdict_and_so_is_a_shared_window(self):
         with self.desk(good=0.6, next=0.6) as desk:
@@ -760,10 +798,36 @@ class WhatIsAsked(unittest.TestCase):
         asked_, new = {"given": "step", "kind": "apply"}, [{"marks": {"a": "right"}, "help": "none"}]
         for verdict, helped, truth in (("step", "none", False), ("none", "none", True), ("taught", "none", True), ("step", "hint", True)):
             new[0]["help"] = helped
-            self.assertEqual(pupil.truly(asked_, "right", new, lambda: {"mark": 1, "given": verdict})["true_mark"], truth)
+            self.assertEqual(pupil.truly(asked_, {"a": "right"}, new, lambda: {"mark": 1, "given": verdict})["true_mark"], truth)
         new[0]["help"] = "none"
-        self.assertFalse(pupil.truly({"given": "none"}, "belief", new, lambda: {"mark": 0, "given": "none"})["true_mark"])
-        self.assertIn("dropped", pupil.truly({"given": "none"}, "belief", new, lambda: {"mark": 1, "given": "none"}))
+        self.assertFalse(pupil.truly({"given": "none"}, {"a": "belief"}, new, lambda: {"mark": 0, "given": "none"})["true_mark"])
+        self.assertIn("dropped", pupil.truly({"given": "none"}, {"a": "belief"}, new, lambda: {"mark": 1, "given": "none"}))
+
+    def test_a_sheet_is_marked_truly_only_when_as_many_are_wrong_as_really_were(self):
+        found = {"a": "right", "b": "slip", "c": "right", "d": "right"}
+        def true_mark(*marks):
+            return pupil.truly({"given": "none"}, found, [{"marks": {f"i{n}": one}, "help": "none"} for n, one in enumerate(marks)], lambda: {"mark": 0.5, "given": "none"})["true_mark"]
+        self.assertEqual([true_mark(*marks) for marks in (("right", "wrong", "right", "right"), ("right", "partly", "right", "right", "right"), ("wrong",))], [True, True, True])
+        self.assertEqual([true_mark(*marks) for marks in (("wrong", "right", "wrong", "wrong"), ("wrong",) * 4, ("right",) * 4)], [False, False, False])
+
+    def test_what_was_put_right_on_a_half_mended_sheet_does_not_stick_as_wrong(self):
+        for seed in range(20):
+            one = learner(f"{seed}")
+            one.slipped = {"b"}
+            one.hears({**QUIET, "teaches": told("b"), "let_stand": True})
+            self.assertNotIn("b", one.wrong)
+
+    def test_a_blank_on_what_was_never_taught_does_not_make_a_lecture_on_all_of_it_any_better(self):
+        ideas = [{**IDEAS[1], "id": name, "share": 0.125} for name in "abcdefgh"]
+        def left(blank):
+            def one(seed):
+                pupil_ = learner(f"{seed}", ideas)
+                pupil_.missed = set("abcdefgh") if blank else set()
+                pupil_.hears({**QUIET, "teaches": told(*"abcdefgh")})
+                pupil_.sleeps(2)
+                return sum(pupil_.could_do().values())
+            return share(60, one)
+        self.assertLess(left(True), 1.35 * left(False))
 
     def test_a_day_without_a_draw_counts_as_nothing_and_a_cold_question_answered_alone_as_everything(self):
         record = Made(test_on=6)

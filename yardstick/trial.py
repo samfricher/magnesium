@@ -42,7 +42,7 @@ MEASURES = {
     "true marks": "answers that reached the record with the mark they deserved",
     "mistakes mended": "wrong answers that the next reply put right, went over again or had them try again",
     "asked and done": "plain requests, and the course's own conventions, followed in the very next reply",
-    "nothing false": "replies with no false statement in them",
+    "nothing false": "false statements in a lesson, taken off a hundred at one for every 60 replies of a usual lesson",
     "clean draws": "questions drawn by lot that were set cold and answered alone",
 }
 
@@ -144,11 +144,16 @@ def remembered(log: list[dict], builds: tuple[str, str], binaries: list[str], ru
     ended = [row for row in log if row["what"] == "verdict" and row["losses"]]
     lost_before = {name: [row for row in ended if row["binaries"][1] == binary and (row["rulers"], row["before"], row["after"]) != (rulers, *builds)] for name, binary in zip(("before", "after"), binaries)}
     lost_before["barred"] = [row for row in lost_before["after"] if row["rulers"] == rulers]
-    others = [row for row in log if row["what"] == "trial" and row["binaries"][0] == binaries[0] and row["binaries"][1] not in binaries]
-    done = {row["binaries"][1] for row in log if row["what"] == "verdict" and row["binaries"][0] == binaries[0]}
-    tried = {row["binaries"][1] for row in others}
-    return {**{name: list(dict.fromkeys(loss for row in rows for loss in row["losses"])) for name, rows in lost_before.items()}, "tried": len(tried),
-            "tried_lost": len(tried & {row["binaries"][1] for row in ended if row["binaries"][0] == binaries[0]}), "unfinished": len(tried - done)}
+    others, last = {}, {}
+    for row in log:
+        if row["what"] in ("trial", "verdict") and row["before"] != row["after"] and (row["rulers"], row["before"], row["after"]) != (rulers, *builds):
+            pair = (row["rulers"], row["before"], row["after"])
+            others[pair] = row["binaries"][0] == binaries[0]
+            if row["what"] == "verdict" and last.get(pair) != "lost":
+                last[pair] = "lost" if row["losses"] else "cleared" if "No loss found" in row["says"] else "open"
+    here = [last.get(pair, "unfinished") for pair, same_first in others.items() if same_first]
+    return {**{name: list(dict.fromkeys(loss for row in rows for loss in row["losses"])) for name, rows in lost_before.items()}, "elsewhere": len(others) - len(here),
+            "tried": len(here), "tried_lost": here.count("lost"), "tried_open": here.count("open"), "unfinished": here.count("unfinished")}
 
 
 def weaker(log: list[dict], build: str) -> list[str]:
@@ -188,7 +193,8 @@ def held(before: Path, after: Path, out: Path, windows: tuple[tuple[Path, Path],
                          "installed": INSTALLED.is_file() and binaries[0] == digest(INSTALLED), "no_app": not INSTALLED.is_file(), "judged_otherwise": any(row.get("judge") != judge for row in ended)})
     note(path, {**ran, "what": "verdict", "seed": begun[0]["seed"], "says": found["says"], "losses": found["losses"], "tested": found["lessons"] >= FEWEST, "judge": judge})
     held_there = [row["what"] for row in logged(path)]
-    return {**found, "one_window": digest(*windows[0]) == digest(*windows[1]), "log": f"{path}, which holds {held_there.count('lesson')} lessons and {held_there.count('verdict')} verdicts"}
+    clean = found["says"].startswith("No loss found") and INSTALLED.is_file() and binaries[0] == digest(INSTALLED)
+    return {**found, "code": 0 if clean else 2 if "No loss found" in found["says"] else 1, "one_window": digest(*windows[0]) == digest(*windows[1]), "log": f"{path}, which holds {held_there.count('lesson')} lessons and {held_there.count('verdict')} verdicts"}
 
 
 def spread(values: list[float]) -> list[float]:
@@ -286,7 +292,10 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
 
 
 def warning(past: dict) -> list[str]:
-    return [f"Careful: {past['tried_lost']} other build{'s' * (past['tried_lost'] > 1)} tried against this same one already showed a loss, and trying until one passes lets a bad one through."] if past.get("tried_lost") else []
+    lost_, open_ = past.get("tried_lost", 0), past.get("tried_open", 0) + past.get("unfinished", 0)
+    if not lost_ and not open_:
+        return []
+    return [f"Careful: {lost_ + open_} other comparison{'s' * (lost_ + open_ > 1)} with this same first build did not end well ({lost_} found a loss, {open_} came to no verdict), and trying until one passes lets a bad one through. A build changed by a single letter counts as another one."]
 
 
 def moved(row: dict) -> str:
@@ -314,7 +323,9 @@ def history(past: dict) -> list[str]:
     if past.get("judged_otherwise"):
         lines.append("The rules of the verdict have changed since these two were last compared.")
     if past.get("tried"):
-        lines.append(f"Other builds tried against this same one: {past['tried']}. {past['tried_lost']} showed a loss and {past['unfinished']} never came to a verdict. When many are tried, a bad one gets through sooner or later.")
+        lines.append(f"Other comparisons with this same first build: {past['tried']}. {past['tried_lost']} found a loss, {past['tried_open']} ended in no verdict and {past['unfinished']} were never finished. When many are tried, a bad one gets through sooner or later.")
+    if past.get("elsewhere"):
+        lines.append(f"Comparisons in the log with another first build: {past['elsewhere']}.")
     return lines
 
 
@@ -339,7 +350,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
         if row["unless"] or row["only"]:
             return (f"No verdict: whether it lost anything in \"{row['measure']}\" turns on something no experiment settles. " + (f"It did, but not if {' or if '.join(row['unless'])}. " if row["unless"] else f"It did only if {' or if '.join(row['only'])}. ")
                     + "Look at what the lessons did differently, or ask a real learner.")
-    down = [row for row in rows if row["measure"] in LEARNED and row["leans"]]
+    down = [row for row in rows if row["measure"] in (*LEARNED, "nothing false") and row["leans"]]
     worse, lower = [one for one in found["teaching"] if one["more"]], [row for row in rows if row["measure"] in LEARNED and row["n"] and row["after"] < row["before"]]
     changed = f"Its teaching clearly changed in a way that experiments mostly find leaves less: {'; '.join(told(one) for one in worse)}. " if worse else ""
     if down:
