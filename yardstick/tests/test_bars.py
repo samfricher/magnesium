@@ -130,7 +130,7 @@ class TheBars(unittest.TestCase):
         record = Made()
         record.answer("a", at(1))
         parts = [{"part": p, "marks": 5, "asks": p, "paper": "x"} for p in ("back", "once")]
-        paper = Paper(panel.worth(parts), {}, {"back": ["a"], "once": ["b"]}, 0.4, 0.2, frozenset({"once"}), 0.1)
+        paper = Paper(panel.worth(parts), {}, {"back": ["a"], "once": ["b"]}, 0.4, frozenset({"once"}), 0.1)
         self.assertAlmostEqual(bars.paper_bars(record, "m", at(30), parts, paper, {})[1].share, 0.1 / 0.6)
 
     def test_marks_the_plan_misses_and_marks_never_practised_are_told_apart(self):

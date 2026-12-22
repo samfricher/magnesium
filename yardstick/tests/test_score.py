@@ -11,8 +11,8 @@ from tests.made import FIRST, Made, at, leaf
 LEAVES = [leaf("a", 0.4, questions=["qa"]), leaf("b", 0.1, questions=["qb"]), leaf("c", 0.3, "never", topic="y", questions=["qc"]), leaf("d", 0.2, "cut", topic="y", questions=["qd"])]
 
 
-def paper(new_form=0.0, new_idea=0.0, links=None, **parts):
-    return score.Paper(parts, {f"q{part}": {part} for part in parts}, links or {part: [part] for part in parts}, new_form, new_idea)
+def paper(new=0.0, links=None, **parts):
+    return score.Paper(parts, {f"q{part}": {part} for part in parts}, links or {part: [part] for part in parts}, new)
 
 
 EVEN = paper(a=0.25, b=0.25, c=0.25, d=0.25)
@@ -92,24 +92,23 @@ class TheScore(unittest.TestCase):
 
     def test_only_what_past_papers_asked_can_raise_the_low_end(self):
         easy = [leaf("a", 0.1, "never", questions=["qa"]), leaf("extra", 0.9, questions=["qx"])]
-        found = scored(1.0, on=paper(0.6, 0.3, a=1.0), leaves=easy)
+        found = scored(1.0, on=paper(0.6, a=1.0), leaves=easy)
         self.assertEqual((least(found), found.likely[0]), (0.0, 0.0))
 
     def test_what_the_plan_never_names_is_nothing_at_one_end_and_as_good_as_the_rest_at_the_other(self):
-        found = scored(1.0, on=paper(0.6, 0.6, **{one["item"]: 1 / 40 for one in KINDS}), leaves=KINDS, n=100)
+        found = scored(1.0, on=paper(0.6, **{one["item"]: 1 / 40 for one in KINDS}), leaves=KINDS, n=100)
         self.assertTrue(0 < found.likely[0] <= 0.4, found.likely)
         self.assertEqual(found.likely[1], 1.0)
 
-    def test_naming_odd_sides_raises_nothing_when_the_plan_never_names_what_was_asked_once(self):
-        def odd(links):
-            parts = {"a": 0.5, "b": 0.25, "c": 0.25}
-            on = score.Paper(parts, {"qa": {"a"}}, {"a": ["a"], **links}, 0.5, 0.0, frozenset({"b", "c"}))
-            sides = [leaf(f"side{n}", 0.1, idea="t", questions=[]) for n in range(6)]
-            record = Made(("t",))
-            record.items |= {one["item"]: {"kind": "form", "title": one["item"], "parent": "t"} for one in [leaf("a", 1), *sides]}
-            return score.laid(record, [leaf("a", 0.4, idea="t", questions=["qa"]), *sides], on).unnamed
-        self.assertLess(odd({"b": ["side1"], "c": ["side2"]}), 0.15)
-        self.assertEqual(odd({"b": ["t"], "c": ["t"]}), 0.5)
+    def test_padding_the_plan_beside_what_was_asked_once_changes_nothing(self):
+        parts = {**{one["item"]: 1 / 80 for one in KINDS}, "once": 0.5}
+        on = score.Paper(parts, {**{f"q{part}": {part} for part in parts}}, {}, 0.2, frozenset({"once"}), 0.5)
+        plan = [*KINDS, leaf("once", 0.2, questions=["qonce"])]
+        for state in ("met", "never"):
+            padded = [*plan, *(leaf(f"pad{n}", 0.5, state, questions=[f"homework {n}"]) for n in range(20))]
+            two = [score.laid(Made(), some, on) for some in (plan, padded)]
+            self.assertEqual([found.share(some, ("met", "never", "cut"), score.NEW) for found, some in zip(two, (plan, padded))], [0.5, 0.5])
+            self.assertEqual([found.unopened(some, score.NEW) for found, some in zip(two, (plan, padded))], [0.0, 0.0])
 
     def test_a_question_nobody_saw_them_answer_widens_the_likely_range_and_sinks_neither_end(self):
         record, found = Made(), []
@@ -136,7 +135,7 @@ class TheScore(unittest.TestCase):
         return {**first, "nth": 2, "item": item, "question": question, "chance": chance}
 
     def test_what_was_asked_only_once_earns_nothing_and_what_comes_back_earns_all(self):
-        on = score.Paper({"back": 0.2, "once": 0.8}, {"qback": {"back"}, "qonce": {"once"}}, {"back": ["back"], "once": ["once"]}, 0.8, 0.8, frozenset({"once"}))
+        on = score.Paper({"back": 0.2, "once": 0.8}, {"qback": {"back"}, "qonce": {"once"}}, {"back": ["back"], "once": ["once"]}, 0.8, frozenset({"once"}))
         def knowing(name):
             record, found = Made(), []
             for day in range(1, 101):

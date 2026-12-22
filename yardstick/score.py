@@ -29,8 +29,7 @@ class Paper:
     parts: dict[str, float]
     stands: dict[str, set[str]]
     links: dict[str, list[str]]
-    new_form: float = 0.0
-    new_idea: float = 0.0
+    new: float = 0.0
     new_parts: frozenset[str] = frozenset()
     once: float = 0.0
     split: dict[tuple[str, frozenset[str]], dict[str, float]] = field(default_factory=dict)
@@ -41,7 +40,7 @@ class Paper:
 
     @property
     def returning(self) -> float:
-        return max(0.0, 1 - self.new_form - self.once)
+        return max(0.0, 1 - self.new - self.once)
 
     def again(self) -> dict[str, float]:
         back = {part: share for part, share in self.parts.items() if part not in self.new_parts}
@@ -71,7 +70,6 @@ class Score:
     never: float | None = None
     cut: float | None = None
     lacks: float = 0.0
-    unnamed: float = 0.0
     gained: list[float] = field(default_factory=list)
     lost: list[float] = field(default_factory=list)
     lost_new: list[float] = field(default_factory=list)
@@ -81,22 +79,16 @@ class Score:
 
 @dataclass
 class Laid:
-    worth: dict[tuple[str, str], dict[str, float]]
-    fresh: dict[str, float]
+    worth: tuple[dict[tuple[str, str], dict[str, float]], dict[tuple[str, str], dict[str, float]]]
     lacks: float
-    unnamed: float
     one_link: frozenset[str] = frozenset()
 
-    def unopened(self, leaves: list[dict], kind: int) -> float:
-        names = {leaf["item"] for leaf in leaves if leaf["state"] in ("never", "cut")}
-        thin = sum(share for (item, _), parts in self.worth.items() if item in names for part, share in parts.items() if part in self.one_link)
-        return self.share(leaves, ("never", "cut"), kind) - (thin if kind == ASKED else 0.0)
-
-    def share(self, leaves: list[dict], states: tuple[str, ...], kind: int) -> float:
+    def share(self, leaves: list[dict], states: tuple[str, ...], kind: int, but: frozenset[str] = frozenset()) -> float:
         names = {leaf["item"] for leaf in leaves if leaf["state"] in states}
-        if kind == NEW:
-            return sum(share for item, share in self.fresh.items() if item in names)
-        return sum(sum(parts.values()) for (item, _), parts in self.worth.items() if item in names)
+        return sum(share for (item, _), parts in self.worth[kind].items() if item in names for part, share in parts.items() if part not in but)
+
+    def unopened(self, leaves: list[dict], kind: int) -> float:
+        return self.share(leaves, ("never", "cut"), kind, self.one_link)
 
 
 def listings(record: Record, leaves: list[dict]) -> dict[str, frozenset[str]]:
@@ -108,7 +100,7 @@ def listings(record: Record, leaves: list[dict]) -> dict[str, frozenset[str]]:
 
 
 def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
-    under, stands, hosts, worth, back = listings(record, leaves), defaultdict(set), defaultdict(dict), defaultdict(dict), paper.again() or paper.parts
+    under, stands, hosts, back = listings(record, leaves), defaultdict(set), defaultdict(dict), paper.again() or paper.parts
     for question in under:
         for part in paper.stands.get(question, ()):
             stands[part].add(question)
@@ -117,44 +109,13 @@ def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
             home = record.home(question)
             for part in paper.stands.get(home, ()):
                 hosts[part][leaf["item"], question] = paper.portion(home, record.home(leaf["item"]), under[home]) / len(stands[part])
-    for part, places in hosts.items():
-        for place, share in places.items() if back.get(part) else ():
-            worth[place][part] = back[part] * share
-    ideas = {part: {record.key(entry) for entry in entries} for part, entries in paper.links.items()}
-    linked = {record.home(entry) for part in paper.parts for entry in paper.links.get(part, ())}
-    asked = {item for places in hosts.values() for item, _ in places} | {leaf["item"] for leaf in leaves if record.home(leaf["item"]) in linked}
-    fresh, unnamed = beyond(record, leaves, asked, paper, ideas)
     singles = {part: paper.parts[part] for part in sorted(paper.new_parts)}
-    for part, share in singles.items():
-        mass = paper.once * share / sum(singles.values())
-        for (item, _), portion in hosts.get(part, {}).items():
-            fresh[item] = fresh.get(item, 0.0) + mass * portion
-        unnamed += mass * (1 - sum(hosts.get(part, {}).values()))
-    return Laid(worth, fresh, sum(share * (1 - sum(hosts.get(part, {}).values())) for part, share in back.items()), unnamed, paper.one_link)
-
-
-def foreseen(record: Record, leaves: list[dict], paper: Paper) -> float:
-    own = {record.home(leaf["item"]) for leaf in leaves} - {record.home(leaf["idea"]) for leaf in leaves if leaf["idea"] and record.home(leaf["idea"]) != record.home(leaf["item"])}
-    once = {part: worth for part, worth in paper.parts.items() if part in paper.new_parts} or paper.parts
-    return sum(worth for part, worth in once.items() if own & {record.home(entry) for entry in paper.links.get(part, ())}) / (sum(once.values()) or 1.0)
-
-
-def beyond(record: Record, leaves: list[dict], asked: set[str], paper: Paper, ideas: dict[str, set[str]]) -> tuple[dict[str, float], float]:
-    under, share, fresh, unnamed = defaultdict(list), defaultdict(float), {}, 0.0
-    for leaf in leaves:
-        if leaf["item"] not in asked:
-            under[record.home(whole(leaf))].append(leaf)
-    for part, worth in paper.parts.items():
-        for idea in ideas.get(part) or {None}:
-            share[idea] += worth / max(1, len(ideas.get(part, ())))
-    others, hit = [leaf for idea, some in under.items() if idea not in share for leaf in some], foreseen(record, leaves, paper)
-    for mass, some in [((paper.new_form - paper.new_idea) * worth, under.get(idea, [])) for idea, worth in share.items()] + [(paper.new_idea, others)]:
-        total = sum(leaf["weight"] for leaf in some)
-        sides = total ** 2 / sum(leaf["weight"] ** 2 for leaf in some) if some else 0.0
-        for leaf in some:
-            fresh[leaf["item"]] = fresh.get(leaf["item"], 0.0) + mass * leaf["weight"] / total * hit * sides / (sides + 1)
-        unnamed += mass * (1 - hit * sides / (sides + 1))
-    return fresh, unnamed
+    worth = tuple(defaultdict(dict) for _ in (ASKED, NEW))
+    for kind, shares in ((ASKED, back), (NEW, {part: paper.once * share / sum(singles.values()) for part, share in singles.items()})):
+        for part, places in hosts.items():
+            for place, share in places.items() if shares.get(part) else ():
+                worth[kind][place][part] = shares[part] * share
+    return Laid(worth, sum(share * (1 - sum(hosts.get(part, {}).values())) for part, share in back.items()), paper.one_link)
 
 
 def averaged(ones: list[Drawn], leaves: list[dict], values: list[float]) -> float:
@@ -171,10 +132,8 @@ def averaged(ones: list[Drawn], leaves: list[dict], values: list[float]) -> floa
 
 def pull(one: Drawn, leaves: list[dict], found: Laid, kind: int) -> float:
     item, question = one.lot["item"], one.lot["question"]
-    if kind == NEW:
-        return found.fresh.get(item, 0.0)
     listed = next(leaf["questions"] for leaf in leaves if leaf["item"] == item)
-    return sum(found.worth[item, question].values()) * len(listed) / listed.count(question) if (item, question) in found.worth else 0.0
+    return sum(found.worth[kind][item, question].values()) * len(listed) / listed.count(question) if (item, question) in found.worth[kind] else 0.0
 
 
 @dataclass
@@ -187,7 +146,6 @@ class Day:
     squares: float
     kinds: float
     lacks: float
-    unnamed: float
 
 
 def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
@@ -197,12 +155,12 @@ def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
     def told(one: Drawn) -> float:
         return (one.low + 1 - one.high) * (one.sound and one.state == "answered")
     return Day(each(lambda one: one.low), each(lambda one: 1 - one.high), each(told), [found.share(leaves, ("met",), kind) for kind in (ASKED, NEW)], [found.unopened(leaves, kind) for kind in (ASKED, NEW)],
-               sum((pull(one, leaves, found, ASKED) * told(one) / one.lot["chance"] / len(ones)) ** 2 for one in ones), of_kinds(leaves, found), found.lacks, found.unnamed)
+               sum((pull(one, leaves, found, ASKED) * told(one) / one.lot["chance"] / len(ones)) ** 2 for one in ones), of_kinds(leaves, found), found.lacks)
 
 
 def of_kinds(leaves: list[dict], found: Laid) -> float:
     met, bit, each = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}, {}, defaultdict(float)
-    for (item, question), parts in found.worth.items():
+    for (item, question), parts in found.worth[ASKED].items():
         if item in met:
             each[question, sum(1 << bit.setdefault(part, len(bit)) for part in parts)] += sum(parts.values())
     shares = [(asks, share) for (_, asks), share in each.items()]
@@ -275,14 +233,14 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         days.append(day)
         found.met, found.never, found.cut = (known * plan.share(leaves, states, ASKED) + plan.share(leaves, states, NEW) for states in (("met", "today"), ("never",), ("cut",)))
         met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
-        for (item, _), parts in plan.worth.items():
+        for (item, _), parts in plan.worth[ASKED].items():
             for part, share in parts.items():
                 reached[part] += share * (item in met)
         found.gained.append(day.got[ASKED])
         found.lost.append(day.lost[ASKED])
         found.lost_new.append(day.lost[NEW])
     n = len(days)
-    found.lacks, found.unnamed, kinds = (sum(getattr(day, name) for day in days) / n for name in ("lacks", "unnamed", "kinds"))
+    found.lacks, kinds = (sum(getattr(day, name) for day in days) / n for name in ("lacks", "kinds"))
     if n > 1:
         rate, thin = rated(days)
         others, ends = [guessed(days[:one] + days[one + 1:], known) for one in range(n)], guessed(days, known)

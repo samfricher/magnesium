@@ -202,7 +202,7 @@ def alike_exam(seed: int, kept: Path | None = None) -> dict:
     later = [(row[kind], n if kind == "same" else None) for n, row in enumerate(rows, 1) for kind in ("same", "side", "piece")]
     r.shuffle(later)
     parts = [{"part": f"first/{n}", "marks": 5.0, "asks": row["part"], "paper": "first"} for n, row in enumerate(rows, 1)] + [{"part": f"second/{n}", "marks": 5.0, "asks": words, "paper": "second"} for n, (words, _) in enumerate(later, 1)]
-    same = panel.kin(parts, kept)[2]
+    same = panel.kin(parts, kept)[1]
     seen = [(words, f"first/{of}" if of else None, same.get(f"second/{n}", set())) for n, (words, of) in enumerate(later, 1)]
     return {"extra": [f"{words[:90]}: said to be the same kind as {', '.join(sorted(found - {wanted}))}" for words, wanted, found in seen if found - {wanted}],
             "short": [f"{words[:90]}: not seen as the same kind" for words, wanted, found in seen if wanted and wanted not in found], "unlike": sum(not wanted for _, wanted, _ in seen), "like": sum(bool(wanted) for _, wanted, _ in seen)}

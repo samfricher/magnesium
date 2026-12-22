@@ -62,14 +62,14 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
 
 
 def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, scope: Path | None = None) -> dict:
-    parts, news, same = panel.kin(panel.papers(papers, kept), kept)
+    parts, same = panel.kin(panel.papers(papers, kept), kept)
     out = panel.ruled_out(parts, scope, kept)
     parts = [part for part in parts if part["part"] not in out]
     links, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms))
     drawn, copies, shared = judged(record, target, parts, links, kept, since)
     empty, elsewhere, earlier = ([day for day in some if day >= since.isoformat()] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
-    paper = panel.like_these(parts, links, news, copies, same, shared) if parts else None
+    paper = panel.like_these(parts, links, copies, same, shared) if parts else None
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, drawn, empty)]
     if parts:
@@ -80,7 +80,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     days, dates = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)]
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, copies), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
-            "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "unnamed": found.unnamed, "lacks": found.lacks,
+            "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks,
             "likely": found.likely, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
@@ -128,8 +128,6 @@ def shown(found: dict) -> str:
         lines.append(f"It says what they could do on those days. It is not a forecast of the test. A score covers the four weeks counted back from the test: this one began on {found['since']}.")
         if found["lacks"] >= 0.05:
             lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. That part counts as nothing at the low end and as everything at the high end: have the plan note those questions.")
-        if found["unnamed"] >= 0.05:
-            lines.append(f"About {percent(found['unnamed'])} of a new paper falls where the plan names nothing.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
     if found["elsewhere"]:

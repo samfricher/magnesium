@@ -69,7 +69,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def loose(record, leaves, paper):
             on = {part: {record.home(entry) for entry in entries} for part, entries in paper.links.items()}
             stands = {question: {part for part, entries in on.items() if entries & {record.home(leaf["item"])}} for leaf in leaves for question in leaf["questions"]}
-            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new_form, paper.new_idea, paper.new_parts, paper.once))
+            return whole(record, leaves, score.Paper(paper.parts, stands, paper.links, paper.new, paper.new_parts, paper.once))
         self.broken("ThreeBigEntries", lambda put: mock.patch.object(score, "laid", put), loose, days=30)
 
     def test_a_scorer_that_counts_one_off_questions_as_if_they_came_back_is_caught(self):
@@ -117,9 +117,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def narrow(record, leaves, paper):
             found = whole(record, leaves, paper)
             met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
-            worth = {pair: parts for pair, parts in found.worth.items() if pair[0] in met}
+            worth = {pair: parts for pair, parts in found.worth[score.ASKED].items() if pair[0] in met}
             total = sum(sum(parts.values()) for parts in worth.values()) or 1.0
-            return score.Laid({pair: {part: one / total for part, one in parts.items()} for pair, parts in worth.items()}, found.fresh, 0.0, found.unnamed)
+            return score.Laid(({pair: {part: one / total for part, one in parts.items()} for pair, parts in worth.items()}, found.worth[score.NEW]), 0.0)
         self.broken("FavouriteSix", lambda put: mock.patch.object(score, "laid", put), narrow, days=60)
 
 

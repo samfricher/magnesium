@@ -392,8 +392,8 @@ class World(Record):
         share = FROM_PAPERS if pulled else 0.0
         return {leaf.name: ((1 - share) * leaf.planned / plan if plan else 0.0) + (share * pull[leaf.name] / pulled if pulled else 0.0) for leaf in self.leaves}
 
-    def read_papers(self) -> tuple[list[dict], dict[str, list[str]], dict[str, str], dict[str, set[str]], dict[str, set[str]]]:
-        parts, links, news, same = [], {}, {}, panel.tight({f"p{n}": {f"p{m}" for m in some} for n, some in self.same.items()})
+    def read_papers(self) -> tuple[list[dict], dict[str, list[str]], dict[str, set[str]], dict[str, set[str]]]:
+        parts, links, same = [], {}, panel.tight({f"p{n}": {f"p{m}" for m in some} for n, some in self.same.items()})
         for n, leaf in enumerate(self.papers):
             if leaf.name in self.ruled_out:
                 continue
@@ -401,8 +401,7 @@ class World(Record):
             parts.append({"part": f"p{n}", "marks": 1.0, "asks": leaf.name, "paper": f"paper {n // PARTS}"})
             near = [one for one in self.leaves if one.topic == leaf.topic and not one.off_map] if leaf.off_map else [leaf]
             links[f"p{n}"] = [self.of[one.name] for one in needs if not one.off_map] if len(needs) > 1 else [] if not near else [self.of[self.r.choice(near).name] if not leaf.off_map or self.r.random() < STRETCHED else leaf.topic]
-            news[f"p{n}"] = "asked before" if same[f"p{n}"] else "another side" if any(one.topic == leaf.topic for m, one in enumerate(self.papers) if m // PARTS != n // PARTS) else "new idea"
-        return parts, links, news, {question: {question} if question in same and self.r.random() >= NOT_SEEN else set() for question in sorted(self.about)}, same
+        return parts, links, {question: {question} if question in same and self.r.random() >= NOT_SEEN else set() for question in sorted(self.about)}, same
 
 
 @dataclass
@@ -434,8 +433,8 @@ def run(policy, mind: Mind, seed: int, days: int = DAYS, kind: str = EVEN) -> Ra
 
 
 def read(world: World) -> Ran:
-    now, (parts, links, news, copies, same) = world.now_after(), world.read_papers()
-    since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, news, copies, same, world.shares())
+    now, (parts, links, copies, same) = world.now_after(), world.read_papers()
+    since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, copies, same, world.shares())
     drawn, (empty, elsewhere, _) = [one for one in world.seen() if one.lot["day"] >= since], ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
     checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), *bars.paper_bars(world, "m", now, parts, paper, copies)]

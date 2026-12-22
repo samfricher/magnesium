@@ -90,7 +90,7 @@ class TheMarkersExam(unittest.TestCase):
 class ThePaperReadersExam(unittest.TestCase):
     def test_a_reader_that_finds_a_likeness_or_a_copy_everywhere_or_nowhere_fails_it(self):
         def kin(which):
-            return lambda parts, kept: (parts, {}, {p["part"]: which(p, parts) for p in parts})
+            return lambda parts, kept: (parts, {p["part"]: which(p, parts) for p in parts})
 
         def read(which):
             return lambda plan, asked, parts, titles, kept: {one: which(parts) for one in asked}

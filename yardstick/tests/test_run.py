@@ -33,9 +33,9 @@ def came_back(record, got, day=40, words=None):
 GAVE = {"given": True, "got": 9, "out_of": 100, "words": "I got 9 of 100"}
 
 
-def measured(record, verdict=FULL, parts=PAPER, links=None, news="asked before", gave=GAVE, copies=None, scope=None, out=None):
+def measured(record, verdict=FULL, parts=PAPER, links=None, before=("p1", "p2"), gave=GAVE, copies=None, scope=None, out=None):
     with tempfile.TemporaryDirectory() as kept, mock.patch.object(panel, "papers", return_value=parts), \
-            mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: news for p in parts}, {})), \
+            mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: {f"old {p['part']}"} if p["part"] in before else set() for p in parts})), \
             mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
             mock.patch.object(panel, "ruled_out", return_value=out or {}), \
             mock.patch.object(panel, "real_questions", return_value=copies if copies is not None else {"qa": {"p1"}, "qb": {"p2"}}), \
@@ -50,7 +50,7 @@ class AVerdict(unittest.TestCase):
         self.assertEqual(found["says"], "a verdict")
         self.assertGreater(found["asked_least"], 0.4)
         self.assertIn("at least", run.shown(found))
-        once = measured(studied(27), news="new idea")
+        once = measured(studied(27), before=())
         self.assertIn("ever asked twice", once["says"])
         self.assertEqual((once["asked_least"], once["asked_most"]), (0.0, 1.0))
 
