@@ -12,7 +12,7 @@ from common import study_day
 from lots import Drawn, whole
 from record import Record
 
-BLOCK = 28
+BLOCK, LATE = estimate.FOUR_WEEKS, 10
 FEW_TOLD, FEW_ASIDE, BOTH_ENDS = 0.02, 3, 0.975
 ASKED, NEW = range(2)
 
@@ -34,6 +34,7 @@ class Paper:
     once: float = 0.0
     split: dict[tuple[str, frozenset[str]], dict[str, float]] = field(default_factory=dict)
     pairs: tuple[frozenset[str], ...] = ()
+    luck: float = 1 / 12
 
     @property
     def one_link(self) -> frozenset[str]:
@@ -67,11 +68,13 @@ class Score:
     paper: Paper | None
     asked: tuple[float, float] = (0.0, 1.0)
     likely: tuple[float, float] = (0.0, 1.0)
+    mark: tuple[float, float] = (0.0, 1.0)
     allowed: tuple[float, float] = (estimate.FALSE_PASS, 0.0)
     denied: tuple[float, float] = (estimate.FALSE_FAIL, 0.0)
     met: float | None = None
     never: float | None = None
     cut: float | None = None
+    cut_from: dict[str, float] = field(default_factory=dict)
     lacks: float = 0.0
     once_linked: float = 0.0
     gained: list[float] = field(default_factory=list)
@@ -156,6 +159,7 @@ class Day:
     squares: float
     sure: float
     aside: list[float]
+    held: list[dict[str, float]]
 
 
 def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
@@ -164,9 +168,11 @@ def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
 
     def told(one: Drawn) -> float:
         return (one.low + 1 - one.high) * (one.sound and one.state == "answered")
+    met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
     return Day(each(lambda one: one.low), each(lambda one: 1 - one.high), each(told), [found.share(leaves, ("met",), kind) for kind in (ASKED, NEW)], [found.unopened(leaves, kind) for kind in (ASKED, NEW)],
                sum((pull(one, leaves, found, ASKED) * told(one) / one.lot["chance"] / len(ones)) ** 2 for one in ones), averaged(ones, leaves, [pull(one, leaves, found, ASKED, found.one_link) * one.low for one in ones]),
-               [one.high for one in ones if one.sound and one.state == "answered" and not any(pull(one, leaves, found, kind) for kind in (ASKED, NEW))])
+               [one.high for one in ones if one.sound and one.state == "answered" and not any(pull(one, leaves, found, kind) for kind in (ASKED, NEW))],
+               [parts for (item, _), parts in found.worth[ASKED].items() if item in met])
 
 
 def of_kinds(reached: dict[frozenset[str], float]) -> tuple[float, ...]:
@@ -187,12 +193,19 @@ def rated(days: list[Day]) -> tuple[float, float]:
     return rate, few(tried * len(days), min(got, tried) * len(days), squares)
 
 
-def guessed(days: list[Day], known: float) -> tuple[float, float]:
+def kinds_of(days: list[Day]) -> tuple[float, ...]:
+    together = defaultdict(float)
+    for parts in (parts for day in days for parts in day.held):
+        together[frozenset(parts)] += sum(parts.values()) / len(days)
+    return of_kinds(together)
+
+
+def guessed(days: list[Day], known: float, unopened: bool) -> tuple[float, float]:
     rate, doubt = rated(days)
     low, high, some, aside = 0.0, 0.0, mean(days, "tried", ASKED) > FEW_TOLD, [one for day in days for one in day.aside]
     apart_from = sum(aside) / len(aside) if len(aside) >= FEW_ASIDE else 0.0
     for kind, share, whole in ((ASKED, known, 1.0), (NEW, 1.0, 1 - known)):
-        tried, whole = min(mean(days, "tried", kind), mean(days, "could", kind)), max(0.0, whole - mean(days, "unopened", kind))
+        tried, whole = min(mean(days, "tried", kind), mean(days, "could", kind)), max(0.0, whole - (mean(days, "unopened", kind) if unopened else 0.0))
         here = mean(days, "got", kind) / mean(days, "tried", kind) if tried > 1e-12 else rate
         low += share * min(rate, here) * tried
         high += share * (min(1.0, max(rate, here)) * tried + min(1.0, max(rate, here, apart_from if kind == NEW else 0.0) + doubt) * max(0.0, whole - tried)) if some else share * whole
@@ -223,6 +236,29 @@ def misread(kinds: tuple[float, ...], met: float, rate: float) -> tuple[float, f
     return room(estimate.FALSE_PASS, 1 - rate), room(estimate.FALSE_FAIL, rate)
 
 
+def likely(days: list[Day], empty: int, paper: Paper, unopened: bool = True) -> tuple[float, float]:
+    n, known, reached = len(days), paper.returning, defaultdict(float)
+    if n < 2:
+        return 0.0, 1.0
+    for part, share in (one for day in days for parts in day.held for one in parts.items()):
+        reached[part] += share / n
+    rate, thin = rated(days)
+    others, ends = [guessed(days[:one] + days[one + 1:], known, unopened) for one in range(n)], guessed(days, known, unopened)
+    doubt, marked = sampled(paper, reached, rate), misread(kinds_of(days), mean(days, "could", ASKED), rate)
+    swings = [2 * math.sqrt((n - 1) / n * sum((one[end] - sum(some[end] for some in others) / n) ** 2 for one in others)) for end in (0, 1)]
+    wide = [math.hypot(doubt, known * mistakes, max(swing, thin * (known * mean(days, "could", ASKED) + mean(days, "could", NEW)))) for swing, mistakes in zip(swings, marked)]
+    low, high = max(0.0, ends[0] - known * (1 - rate) * estimate.FALSE_PASS - wide[0]), min(1.0, ends[1] + known * rate * estimate.FALSE_FAIL + wide[1])
+    return low * n / (n + empty), (high * n + empty) / (n + empty)
+
+
+def one_mark(days: dict[str, Day], empty: list[str], paper: Paper) -> tuple[float, float]:
+    since = (date.fromisoformat(max([*days, *empty])) - timedelta(days=LATE - 1)).isoformat()
+    low, high = likely([day for name, day in sorted(days.items()) if name >= since], sum(day >= since for day in empty), paper, unopened=False)
+    middle = min(0.95, max(0.05, (low + high) / 2))
+    luck, half = 1.96 * math.sqrt(max(0.02, middle * (1 - middle)) * paper.luck), (high - low) / 2
+    return max(0.0, low + half - math.hypot(half, luck)), min(1.0, high - half + math.hypot(half, luck))
+
+
 def few(tried: float, right: float, squares: float) -> float:
     carried = tried * tried / squares if squares else 0.0
     share = ((right / tried if tried else 0.0) * carried + 2) / (carried + 4)
@@ -233,37 +269,25 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
     found = Score(target, drawn, list(empty_days), paper)
     if not drawn or paper is None:
         return found
-    by_day, days, reached, together = defaultdict(list), [], defaultdict(float), defaultdict(float)
-    known = paper.returning
+    by_day, by_name, known = defaultdict(list), {}, paper.returning
     for one in drawn:
         by_day[one.lot["day"]].append(one)
-    for _, ones in sorted(by_day.items()):
+    for name, ones in sorted(by_day.items()):
         leaves = json.loads(ones[0].lot["frame"])["leaves"]
         plan = laid(record, leaves, paper)
-        day = of_a_day(ones, leaves, plan)
-        days.append(day)
+        day = by_name[name] = of_a_day(ones, leaves, plan)
         found.lacks += plan.lacks
         found.once_linked += plan.share(leaves, ("met",), ASKED) - plan.share(leaves, ("met",), ASKED, plan.one_link)
         found.met, found.never, found.cut = (known * plan.share(leaves, states, ASKED) + plan.share(leaves, states, NEW) for states in (("met", "today"), ("never",), ("cut",)))
-        met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
-        for (item, _), parts in plan.worth[ASKED].items():
-            if item in met:
-                together[frozenset(parts)] += sum(parts.values())
-                for part, share in parts.items():
-                    reached[part] += share
         found.gained.append(day.got[ASKED])
         found.lost.append(day.lost[ASKED])
         found.lost_new.append(day.lost[NEW])
-    n = len(days)
-    found.lacks, found.once_linked, kinds = found.lacks / n, found.once_linked / n, of_kinds({parts: share / n for parts, share in together.items()})
-    if n > 1:
-        rate, thin = rated(days)
-        others, ends = [guessed(days[:one] + days[one + 1:], known) for one in range(n)], guessed(days, known)
-        doubt, marked = sampled(paper, {part: amount / n for part, amount in reached.items()}, rate), misread(kinds, mean(days, "could", ASKED), rate)
-        swings = [2 * math.sqrt((n - 1) / n * sum((one[end] - sum(some[end] for some in others) / n) ** 2 for one in others)) for end in (0, 1)]
-        wide = [math.hypot(doubt, known * mistakes, max(swing, thin * (known * mean(days, "could", ASKED) + mean(days, "could", NEW)))) for swing, mistakes in zip(swings, marked)]
-        low, high = max(0.0, ends[0] - known * (1 - rate) * estimate.FALSE_PASS - wide[0]), min(1.0, ends[1] + known * rate * estimate.FALSE_FAIL + wide[1])
-        found.likely = low * n / (n + len(found.empty_days)), (high * n + len(found.empty_days)) / (n + len(found.empty_days))
+        for leaf in leaves:
+            if leaf["state"] == "cut":
+                found.cut_from[leaf["item"]] = found.cut_from.get(leaf["item"], 0.0) + (known * plan.share([leaf], ("cut",), ASKED) + plan.share([leaf], ("cut",), NEW)) / len(by_day)
+    days = list(by_name.values())
+    found.lacks, found.once_linked, kinds = found.lacks / len(days), found.once_linked / len(days), kinds_of(days)
+    found.likely, found.mark = likely(days, len(found.empty_days), paper), one_mark(by_name, found.empty_days, paper)
     again = paper.again()
     pairs = tuple(sum(again.get(part, 0.0) for part in pair) for pair in paper.pairs)
     wrong, some = estimate.mistaken(pairs, estimate.FALSE_PAIRS, estimate.SURE), estimate.FALSE_PAIRS * sum(pairs)
@@ -293,7 +317,7 @@ def verdict(found: Score, since: str, tampered: list[str], elsewhere: int = 0) -
     if elsewhere > len(found.gained) / 3:
         return f"no verdict: since the first draw, on {elsewhere} of {len(found.gained)} study days questions were drawn for another test of this course only"
     if found.asked == (0.0, 1.0) and not found.paper.again():
-        return "no verdict: no question on these papers was ever asked twice, so there is nothing to test a learner on that a new paper would ask"
+        return "no verdict: no two real papers here ask the same kind of question, so nothing shows what a new paper would ask again"
     if found.lacks > 1 - 1e-9:
         return "no verdict: the plan holds none of the real questions that keep coming back, so nothing drawn from it can stand for them"
     return "a verdict"

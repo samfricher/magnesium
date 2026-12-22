@@ -31,6 +31,7 @@ class Bar:
     chances: float = 0
     faults: list[str] = field(default_factory=list)
     weight: float | None = None
+    fewest: int = FEWEST_FAULTS
 
     @property
     def share(self) -> float:
@@ -44,7 +45,7 @@ class Bar:
             return "a count"
         if self.share <= self.limit + 1e-9:
             return "clear"
-        return "FAILS" if len(self.faults) >= FEWEST_FAULTS else "one fault"
+        return "FAILS" if len(self.faults) >= self.fewest else "one fault"
 
 
 def eve(record: Record, target: str, now_ms: int) -> int:
@@ -180,6 +181,11 @@ def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], pape
                 bar.weight += share * each[part["part"]]
                 bar.faults.append(said if share == 1 else f"{said} (part of it)")
     return [missing, untried]
+
+
+def cut_bar(record: Record, cut: dict[str, float]) -> Bar:
+    most = sorted(((share, item) for item, share in cut.items() if share > 0), key=lambda one: (-one[0], one[1]))
+    return Bar("cut", "At most a fifth of what the papers ask was cut from the plan. Nobody asked them about it, so the score knows nothing about it.", 0.20, 1, [f"{record.named(record.home(item))}: {100 * share:.0f}% of a paper" for share, item in most], sum(cut.values()), 1)
 
 
 def titled(record: Record, lot: dict) -> str:

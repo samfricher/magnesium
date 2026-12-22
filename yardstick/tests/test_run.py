@@ -51,7 +51,7 @@ class AVerdict(unittest.TestCase):
         self.assertGreater(found["asked_least"], 0.4)
         self.assertIn("at least", run.shown(found))
         once = measured(studied(27), before=())
-        self.assertIn("ever asked twice", once["says"])
+        self.assertIn("no two real papers here ask the same kind", once["says"])
         self.assertEqual((once["asked_least"], once["asked_most"]), (0.0, 1.0))
 
     def test_a_noted_question_from_a_file_that_was_not_given_is_named(self):
@@ -85,8 +85,10 @@ class AVerdict(unittest.TestCase):
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(27)
         came_back(record, 9)
-        self.assertIn("OUTSIDE", run.shown(measured(record)))
-        self.assertIn("I got 9 of 100", run.shown(measured(record)))
+        parts = [{"part": f"p{n}", "marks": 5.0, "asks": f"Do {n}", "paper": "x"} for n in range(20)]
+        whole = {"parts": parts, "before": [part["part"] for part in parts], "links": {part["part"]: ["a"] for part in parts}, "copies": {"qa": {f"p{n}" for n in range(10)}, "qb": {f"p{n}" for n in range(10, 20)}}}
+        self.assertIn("OUTSIDE", run.shown(measured(record, **whole)))
+        self.assertIn("I got 9 of 100", run.shown(measured(record, **whole)))
         came_back(record, 0)
         self.assertIn("came back at 0%", run.shown(measured(record, gave={**GAVE, "got": 0})))
 
@@ -98,6 +100,16 @@ class AVerdict(unittest.TestCase):
             found = measured(record, gave=gave)
             self.assertIsNone(found["real_mark"])
             self.assertIn(why, run.shown(found))
+
+    def test_the_range_for_a_mark_is_wider_than_what_they_could_do_and_needs_a_fresh_draw(self):
+        found = measured(studied(27))
+        low, high = found["mark_range"]
+        self.assertTrue(low < found["likely"][0] and high >= found["likely"][1], (found["mark_range"], found["likely"]))
+        self.assertIn("almost any mark would fit", run.shown(found))
+        self.assertIn("On the test itself, a mark from 31% to 90%", run.shown({**found, "mark_range": (0.31, 0.9)}))
+        old = studied(27)
+        old.targets["m"]["at"] = "2026-05-09"
+        self.assertIsNone(measured(old)["mark_range"])
 
     def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
         record = studied(3)
@@ -116,9 +128,16 @@ class AVerdict(unittest.TestCase):
 
     def test_a_likeness_stands_only_when_both_sides_keep_it(self):
         star = {"hub": {"x", "y", "z"}, "x": {"hub"}, "y": {"hub"}, "z": {"hub"}}
-        self.assertEqual(panel.tight(star), {"hub": set(), "x": set(), "y": set(), "z": set()})
+        self.assertEqual(panel.tight(star, {one: one for one in star}), {"hub": set(), "x": set(), "y": set(), "z": set()})
         whole = {one: {two for two in "abc" if two != one} for one in "abc"}
-        self.assertEqual(panel.tight(whole), whole)
+        self.assertEqual(panel.tight(whole, {one: one for one in whole}), whole)
+
+    def test_a_kind_that_one_paper_asks_several_times_still_comes_back(self):
+        kinds = {"a": ("x1", "x2", "y1", "y2", "y3"), "b": ("x4", "y4", "y5"), "c": ("x6", "y6")}
+        same = {one: {two for two in some if two[0] != one[0]} for some in kinds.values() for one in some}
+        self.assertEqual(panel.tight(same, {one: one[0] for one in same}), same)
+        false = {**same, "x1": same["x1"] | {"y4"}, "y4": same["y4"] | {"x1"}}
+        self.assertEqual(panel.tight(false, {one: one[0] for one in false}), same)
 
     def test_words_that_rule_a_part_out_must_stand_in_the_courses_own_file(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -168,7 +187,7 @@ class AVerdict(unittest.TestCase):
 
 
 def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
-    return {"course": course, "papers": ["x"], "left_out": [], "unopened": 0.0, "unopened_new": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
+    return {"course_id": course, "paper_ids": ["x"], "left_out": [], "unopened": 0.0, "unopened_new": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
             "gained": [low] * days, "lost": [1 - high] * days, "lost_new": [0.0] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
@@ -178,7 +197,7 @@ class TwoScores(unittest.TestCase):
             (kept(0.1, 0.2), kept(0.7, 0.8), "Better"), (kept(0.7, 0.8), kept(0.1, 0.2), "Worse"), (kept(0.4, 0.7), kept(0.6, 0.8), "Can't tell"),
             (kept(0.1, 0.2), kept(0.7, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
         ):
-            after["course"] = "two"
+            after["course_id"] = "two"
             self.assertTrue(compare.compared(before, after).startswith(said), compare.compared(before, after))
 
     def test_a_newly_failing_bar_is_a_warning_beside_the_verdict_and_never_the_verdict(self):
@@ -197,7 +216,7 @@ class TwoScores(unittest.TestCase):
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
         after = kept(0.7, 0.8, course="two")
         self.assertTrue(compare.compared(kept(0.1, 0.2), after).startswith("Better"))
-        for changed in ({"course": "one"}, {"papers": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}):
+        for changed in ({"course_id": "one"}, {"paper_ids": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}):
             self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
     def test_it_says_how_much_of_the_papers_a_plan_cut_or_left_out_because_nothing_was_asked_about_that(self):
@@ -205,6 +224,18 @@ class TwoScores(unittest.TestCase):
         said = compare.compared(before, after)
         self.assertIn("the second score knows nothing about this much: 40% cut from the plan. It counts for neither side.", said)
         self.assertNotIn("first score knows", said)
+
+    def test_a_verdict_that_rests_on_what_was_never_met_says_what_would_undo_it(self):
+        said = compare.compared(kept(0.6, 1.0), {**kept(0.1, 1.0, course="two"), "unopened": 0.8})
+        self.assertTrue(said.startswith("Worse"), said)
+        self.assertIn("rests on the 80% that the second score's lessons never opened", said)
+        self.assertNotIn("rests on", compare.compared(kept(0.7, 0.8), {**kept(0.1, 0.2, course="two"), "unopened": 0.1}))
+
+    def test_two_courses_are_told_apart_by_their_records_and_papers_by_what_is_in_them(self):
+        one, other = Made(), Made()
+        self.assertEqual(run.course_id(one), run.course_id(Made()))
+        other.meta = {**other.meta, "lot_seed": "another"}
+        self.assertNotEqual(run.course_id(one), run.course_id(other))
 
 
 class ThePaper(unittest.TestCase):
@@ -218,7 +249,7 @@ class ThePaper(unittest.TestCase):
         for one, other in (("a0", "b0"), ("a1", "b3")):
             same[one], same[other] = same[one] | {other}, same[other] | {one}
         same["a2"], same["a3"] = same["a2"] - {"a3"}, same["a3"] - {"a2"}
-        found = panel.standing({"q": {"a0"}, "r": {"b1"}, "s": {"a2"}}, panel.tight(same))
+        found = panel.standing({"q": {"a0"}, "r": {"b1"}, "s": {"a2"}}, panel.tight(same, {one: one[1] for one in same}))
         self.assertEqual(found, {"q": a, "r": b, "s": a - {"a3"}})
 
     def test_a_question_noted_under_several_entries_gives_each_mark_away_once(self):

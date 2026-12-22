@@ -32,6 +32,10 @@ def scored(low, high=None, n=40, on=EVEN, leaves=LEAVES, record=None, empty=()):
     return score.score(record, "m", found, on, empty)
 
 
+def at_rest(n):
+    return [(FIRST + timedelta(days=60 + day)).isoformat() for day in range(n)]
+
+
 class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
         found = scored(1.0)
@@ -230,12 +234,12 @@ class TheScore(unittest.TestCase):
         self.assertAlmostEqual(found.denied[1], score.estimate.allowance(score.estimate.FALSE_FAIL, (0.25,) * 4)[1])
 
     def test_a_study_day_with_no_draw_lowers_the_low_end_and_never_the_high_end(self):
-        with_, without = scored(0.0, empty=["x"] * 10), scored(0.0)
+        with_, without = scored(0.0, empty=at_rest(10)), scored(0.0)
         self.assertGreater(with_.asked[1], without.asked[1])
-        with_, without = scored(0.5, empty=["x"] * 10), scored(0.5)
+        with_, without = scored(0.5, empty=at_rest(10)), scored(0.5)
         self.assertLess(least(with_), least(without))
         on = paper(**{one["item"]: 1 / 40 for one in KINDS})
-        with_, without = (scored(0.5, on=on, leaves=KINDS, empty=some).likely for some in (["x"] * 10, ()))
+        with_, without = (scored(0.5, on=on, leaves=KINDS, empty=some).likely for some in (at_rest(10), ()))
         self.assertLess(with_[0], without[0])
         self.assertGreater(with_[1], without[1])
 

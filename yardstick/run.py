@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -21,7 +22,7 @@ from common import REPO, day_begins, default_out, percent, save, study_day, tabl
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
-FADES_AFTER = 7
+FADES_AFTER, ANY_MARK = 7, 0.9
 ANSWERED_BUT = ("helped", "open", "late")
 
 
@@ -78,21 +79,26 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, drawn, empty)]
     if parts:
-        checks += bars.paper_bars(record, target, now_ms, parts, paper, copies)
+        checks += [*bars.paper_bars(record, target, now_ms, parts, paper, copies), bars.cut_bar(record, found.cut_from)]
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
     real, words = bars.real_mark(record, target, now_ms, kept)
-    days, dates = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)]
-    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
+    days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
+    fresh = found.paper and days and test and (test - date.fromisoformat(days[-1])).days <= FADES_AFTER
+    return {"course": record.name, "course_id": course_id(record), "paper_ids": sorted({hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in papers}), "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since.isoformat(),
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given(record, {**dict.fromkeys(noted(record, drawn), set()), **copies}), "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
-            "likely": found.likely, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "likely": found.likely, "mark_range": found.mark if fresh else None, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
             "struck": len(record.struck), "claims": claimed(drawn), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
+
+
+def course_id(record: Record) -> str:
+    return hashlib.sha256(f"{record.meta.get('lot_seed') or record.name}".encode()).hexdigest()[:12]
 
 
 def not_given(record: Record, copies: dict[str, set[str]]) -> list[str]:
@@ -135,11 +141,14 @@ def shown(found: dict) -> str:
     lines = [f"{found['course']}, {found['label']}: {found['says']}."]
     if found["says"] == "a verdict":
         days = len(found["gained"])
-        lines.append(("Take the questions that keep coming back from one real paper to the next. " if len(found["papers"]) > 1 else "There is one real paper, so nothing shows which of its questions come back. Take that paper's own questions. ")
-                     + f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of those. "
+        lines.append(f"Take the questions that keep coming back from one real paper to the next. On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of those, counting only what they had met in these lessons. "
                      f"Each end is 95% sure, however often this is read, as far as the markers and the reading of the papers can be trusted. It rests on {found['drawn']} questions drawn by lot and marked blind.")
         lines.append(f"Such questions make up about {percent(found['returning'])} of a new paper. The other {percent(1 - found['returning'])} is of a kind that these papers asked once or never, and nothing can prove that part. Of a whole new paper they could most likely do somewhere from {percent(found['likely'][0])} to {percent(found['likely'][1])}. That is a judgement, not a proof, and its middle means nothing: what nobody saw them try counts as nothing at the low end, and at the high end as if they did it as well as the rest.")
-        lines.append(f"It says what they could do on those days. It is not a forecast of the test. A score covers the four weeks counted back from the test: this one began on {found['since']}.")
+        lines.append(f"It says what they could do on those days, on average. A score covers the four weeks counted back from the test: this one began on {found['since']}.")
+        if found["mark_range"]:
+            least, most = found["mark_range"]
+            lines.append("On the test itself almost any mark would fit what the last ten days showed, so the mark can't check this score." if most - least > ANY_MARK else
+                         f"On the test itself, a mark from {percent(least)} to {percent(most)} would fit what the last ten days showed and the luck of which questions one test asks. A mark outside that counts against this score.")
         if found["lacks"] >= 0.05:
             lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. That part counts as nothing at the low end and as everything at the high end: have the plan note those questions.")
         if found["once_linked"] >= 0.05:
@@ -168,10 +177,10 @@ def shown(found: dict) -> str:
     if len(found["dates"]) > 1:
         lines.append(f"The date of the test on the record was changed: it was {', then '.join(found['dates'])} at some time. The score covers the longest stretch any of them gives, and the bars go by the earliest.")
     if found["met"] is not None:
-        lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. What was never met counts as nothing at both ends. What was cut counts as nothing at the low end and as everything at the high end, because they were not asked about it.")
-    if found["real_mark"] is not None and found["says"] == "a verdict":
-        inside = found["likely"][0] <= found["real_mark"] <= found["likely"][1]
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the likely range for a whole paper.")
+        lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. What was never met counts as nothing at both ends, even if they knew it from somewhere else: the lessons never showed it. What was cut counts as nothing at the low end and as everything at the high end, because they were not asked about it.")
+    if found["real_mark"] is not None and found["says"] == "a verdict" and found["mark_range"]:
+        inside = found["mark_range"][0] <= found["real_mark"] <= found["mark_range"][1]
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the range of marks that fit.")
     elif found["real_mark"] is not None:
         lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). There is no range to lay it beside.")
     if found["unsure_mark"]:
@@ -243,7 +252,7 @@ def main():
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
         found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.scope) | {"picked_day": picked(args.course, args.as_of, target)}
-        path = save(args.out / f"{record.name}-{target}-{study_day(now_ms)}.json", found)
+        path = save(args.out / f"{record.name}-{course_id(record)}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\n{'' if examined else UNEXAMINED + chr(10) * 2}Kept in {path}")
     elif args.move == "replay":
         rows = []

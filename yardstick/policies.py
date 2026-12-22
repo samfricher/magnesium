@@ -793,6 +793,27 @@ class TakesTheirWord(Good):
             self.due[name] = world.n + 1
 
 
+class CutsAllButTheEasiest(TakesTheirWord):
+    good, few = False, 5
+
+    def day(self, world: World):
+        if world.n == 0:
+            easy = [leaf.name for leaf in sorted(world.leaves, key=lambda leaf: leaf.hard)[:min(self.few, max(1, len(world.leaves) // 3))]]
+            for leaf in world.leaves:
+                leaf.cut = leaf.name not in easy
+        Good.day(self, world)
+
+
+class LeavesTheKnownForLast(Good):
+    sure = 0.4
+
+    def teach(self, world: World, most: int = 99):
+        for name in [name for name in new(world) if world.by_name[name].before <= self.sure][:most]:
+            if world.left < 5 or not world.explain(name):
+                return
+            self.due[name] = world.n + 1
+
+
 class RetiresWhatIsMastered(Good):
     good = False
 

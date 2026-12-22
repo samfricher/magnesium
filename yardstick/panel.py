@@ -154,7 +154,7 @@ def kin(parts: list[dict], kept: Path | None = None) -> tuple[list[dict], dict[s
     left = [p for p in parts if p["paper"] not in dropped]
     stay = {p["part"] for p in left}
     pairs = {pair for pair in often([{frozenset((row["part"], one)) for row in run["parts"] for one in row["same_step"] if of[one] != of[row["part"]]} for run in runs]) if pair <= stay}
-    return left, tight({part: {one for pair in pairs if part in pair for one in pair if one != part} for part in stay}) if len({p["paper"] for p in left}) > 1 else {}
+    return left, tight({part: {one for pair in pairs if part in pair for one in pair if one != part} for part in stay}, of) if len({p["paper"] for p in left}) > 1 else {}
 
 
 def ruled_out(parts: list[dict], scope: Path | None, kept: Path | None = None) -> dict[str, str]:
@@ -218,8 +218,12 @@ def portions(runs: list[dict[str, float]]) -> dict[str, float]:
     return {item: share / max(1.0, sum(least.values())) for item, share in least.items()}
 
 
-def tight(same: dict[str, set[str]]) -> dict[str, set[str]]:
-    kept = {part: {one for one in near if 2 * len(same.get(one, set()) & (near | {part})) >= len(near)} for part, near in same.items()}
+def tight(same: dict[str, set[str]], of: dict[str, str]) -> dict[str, set[str]]:
+    beside = defaultdict(list)
+    for part in same:
+        beside[of[part]].append(part)
+    with_it = {part: near | {one for one in beside[of[part]] if one != part and 2 * len(near & same[one]) > max(len(near), len(same[one]))} for part, near in same.items()}
+    kept = {part: {one for one in near if 2 * len(with_it.get(one, set()) & (near | {part})) >= len(near)} for part, near in same.items()}
     return {part: {one for one in near if part in kept.get(one, set())} for part, near in kept.items()}
 
 
@@ -250,10 +254,13 @@ def worth(parts: list[dict]) -> dict[str, float]:
 
 
 def newness(parts: list[dict], same: dict[str, set[str]]) -> float:
-    if not same:
-        return ONE_PAPER
     tests = len({part["paper"] for part in parts})
-    return (tests * sum(share for part, share in worth(parts).items() if not same[part]) + ONE_PAPER) / (tests + 1)
+    return (tests * sum(share for part, share in worth(parts).items() if not same.get(part)) + ONE_PAPER) / (tests + 1)
+
+
+def luck_of_one(parts: list[dict]) -> float:
+    each, tests = worth(parts), len({part["paper"] for part in parts})
+    return tests * sum(share ** 2 for share in each.values())
 
 
 def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float:
@@ -268,9 +275,9 @@ def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float
 
 
 def like_these(parts: list[dict], links: dict[str, list[str]], copies: dict[str, set[str]], same: dict[str, set[str]], shared: dict[tuple[str, frozenset[str]], dict[str, float]] | None = None) -> Paper:
-    new, single = newness(parts, same), frozenset(part["part"] for part in parts if same and not same[part["part"]])
+    new, single = newness(parts, same), frozenset(part["part"] for part in parts if not same.get(part["part"]))
     pairs = {frozenset((part, *near)) for part, near in same.items() if len(near) == 1 and all(same.get(one) == {part} for one in near)}
-    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new) if same else 0.0, shared or {}, tuple(sorted(pairs, key=sorted)))
+    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new), shared or {}, tuple(sorted(pairs, key=sorted)), luck_of_one(parts))
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 8) -> list[str]:

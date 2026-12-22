@@ -30,22 +30,22 @@ def bar_to(before: dict, after: dict) -> str | None:
         return f"No verdict: {thin[0].removeprefix('no verdict: ')}."
     if after.get("picked_day") or before.get("picked_day"):
         return PICKED_DAY
-    if after["course"] == before["course"]:
+    if after["course_id"] == before["course_id"]:
         return SAME_COURSE
-    if any(after[field] != before[field] for field in ("papers", "left_out")):
+    if any(after[field] != before[field] for field in ("paper_ids", "left_out")):
         return OTHER_PAPERS
     if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
         return OTHER_DAYS.format(*before["span"], *after["span"])
     return None
 
 
-def named(before: dict, after: dict) -> tuple[int, bool]:
+def named(before: dict, after: dict) -> tuple[int, bool, bool]:
     if bar_to(before, after) is None:
         for whole in (True, False):
             for one, other, way in ((after, before, 1), (before, after, -1)):
                 if ahead(one, other, whole):
-                    return way, whole
-    return 0, False
+                    return way, whole, not ahead(one, {**other, "unopened": 0.0, "unopened_new": 0.0}, whole)
+    return 0, False, False
 
 
 def blank(before: dict, after: dict) -> str:
@@ -55,18 +55,21 @@ def blank(before: dict, after: dict) -> str:
 
 def cannot_tell(before: dict, after: dict) -> str:
     needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"], unopened(other, True)))]
-    return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even a year of days like the ones so far would not show it.")
+    return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even four weeks of days like the ones so far, which is the most a score covers, would not show it.")
 
 
 def compared(before: dict, after: dict) -> str:
     states = [{b["name"]: b["state"] for b in one["bars"]} for one in (before, after)]
     failing = sorted(name for name, state in states[1].items() if state == "FAILS" and states[0].get(name) != "FAILS")
-    way, whole = named(before, after)
+    way, whole, rests = named(before, after)
     if not way:
         said = bar_to(before, after) or cannot_tell(before, after)
     elif whole:
         said = "Better: they have shown more of a real paper, cold." if way > 0 else "Worse: they have shown less of a real paper, cold."
     else:
         said = f"Can't tell for a whole paper. Of the questions that keep coming back from paper to paper, which make up about {percent(after['returning'])} of one, they have shown {'more' if way > 0 else 'less'}. Teaching only those would do that too."
+    if rests:
+        behind, which = (before, "first") if way > 0 else (after, "second")
+        said += f" But this rests on the {percent(unopened(behind, whole))} that the {which} score's lessons never opened, which counts as not known. If that learner knew it from somewhere else, this says nothing about what they can do, only about what the lessons showed."
     said = "\n".join(filter(None, (said, "" if bar_to(before, after) else blank(before, after))))
     return f"{said}\nA warning, and no measure of what they learned: the second score fails {', '.join(failing)}, and the first did not. Read why in the score itself." if failing else said

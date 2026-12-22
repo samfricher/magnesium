@@ -58,11 +58,11 @@ class TwoScores(unittest.TestCase):
         self.assertFalse(estimate.above([], [1.0]))
 
     def test_fewer_days_than_it_names_never_show_a_steady_gap_and_that_many_do(self):
-        mine, theirs = [0.7] * 5, [0.6] * 5
+        mine, theirs = [0.8] * 5, [0.6] * 5
         days = estimate.days_until(mine, theirs)
-        self.assertTrue(5 < days < 60, days)
-        self.assertTrue(estimate.above([0.7] * days, [0.6] * days))
-        self.assertFalse(estimate.above([0.7] * (days - 1), [0.6] * (days - 1)))
+        self.assertTrue(5 < days <= 28, days)
+        self.assertTrue(estimate.above([0.8] * days, [0.6] * days))
+        self.assertFalse(estimate.above([0.8] * (days - 1), [0.6] * (days - 1)))
         self.assertIsNone(estimate.days_until([0.5] * 5, [0.52] * 5))
         self.assertIsNone(estimate.days_until([], theirs))
 

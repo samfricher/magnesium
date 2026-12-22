@@ -48,8 +48,8 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
     def test_a_scorer_that_believes_the_tutors_marks_is_caught(self):
-        def believing(world):
-            found = [lots.found(world, lot) for lot in world.lots]
+        def believing(world, since):
+            found = [lots.found(world, lot) for lot in world.lots if lot["day"] >= since]
             for one in found:
                 if one.state == "answered":
                     one.low = one.high = float("right" in one.answer["marks"].values())
@@ -59,8 +59,8 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_a_scorer_that_forgives_skipped_and_helped_draws_is_caught(self):
         whole = arena.World.seen
 
-        def forgiving(world):
-            return [one for one in whole(world) if one.state == "answered"]
+        def forgiving(world, since):
+            return [one for one in whole(world, since) if one.state == "answered"]
         self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving, days=60)
 
     def test_a_scorer_that_lets_an_entry_earn_all_the_papers_ask_of_it_is_caught(self):
@@ -97,13 +97,13 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
 
     def test_a_scorer_that_lets_one_wrong_link_join_two_kinds_is_caught(self):
         with mock.patch.object(arena, "KIN_WRONG", 0.05):
-            self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same: same, seeds=4, days=28, kind=arena.MANY)
+            self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same, of: same, seeds=4, days=28, kind=arena.MANY)
 
     def test_a_scorer_that_builds_the_likely_range_on_spoiled_answers_is_caught(self):
         whole = arena.World.seen
 
-        def trusting(world):
-            return [replace(one, sound=True, state="answered") for one in whole(world)]
+        def trusting(world, since):
+            return [replace(one, sound=True, state="answered") for one in whole(world, since)]
         self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
 
     def test_a_comparison_that_names_whoever_comes_first_is_caught(self):
@@ -111,6 +111,14 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
 
     def test_a_scorer_that_takes_what_was_cut_for_not_known_is_caught(self):
         self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves, kind: self.share(leaves, ("never", "cut"), kind, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
+
+    def test_a_comparison_that_hides_that_it_rests_on_what_was_never_met_is_caught(self):
+        whole = contest.compare.named
+        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest.compare, "named", put), lambda before, after: (*whole(before, after)[:2], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
+
+    def test_cutting_all_but_the_easiest_fails_a_bar_every_time_and_good_teaching_never_does(self):
+        rows = {row["name"]: row for row in ran(["Good", "CutsAllButTheEasiest"], days=28)["rows"]}
+        self.assertEqual([rows[name]["failed"].get("cut", 0) for name in ("CutsAllButTheEasiest", "Good")], [rows["Good"]["runs"], 0])
 
     def test_a_scorer_that_trusts_a_likeness_seen_in_one_pair_is_caught(self):
         whole = panel.like_these
@@ -122,7 +130,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):
             fails = [sum(bar["state"] == "FAILS" for bar in one["bars"]) for one in (before, after)]
-            return (fails[0] > fails[1]) - (fails[0] < fails[1]), True
+            return (fails[0] > fails[1]) - (fails[0] < fails[1]), True, False
         self.broken("TeachesInSecretFirst", lambda put: mock.patch.object(contest.compare, "named", put), by_bars)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):

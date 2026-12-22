@@ -128,6 +128,10 @@ class TheBars(unittest.TestCase):
         record.struck, record.answers = record.answers, []
         self.assertEqual(named(record, "dropped misses").state, "one fault")
 
+    def test_cutting_more_than_a_fifth_of_a_paper_fails_even_when_it_is_one_entry(self):
+        for cut, state in (({"a": 0.3}, "FAILS"), ({"a": 0.05, "b": 0.05}, "clear"), ({}, "clear")):
+            self.assertEqual(bars.cut_bar(Made(("a", "b")), cut).state, state)
+
     def test_what_a_paper_asked_once_weighs_what_it_is_likely_to_come_back(self):
         record = Made()
         record.answer("a", at(1))
