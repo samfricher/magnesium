@@ -3,21 +3,25 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import learner
 import score_course
 import study
+import play
 from course_world import World
 from scenarios import BY_NAME, SCENARIOS
+from simulate import Study
 
 HOUR = learner.HOUR
 EXAM = {"name": "real", "holdout": False, "parts": [{"id": "1", "marks": 30, "asks": "add"}, {"id": "2", "marks": 10, "asks": "divide"}]}
@@ -30,8 +34,8 @@ ITEMS = {
 LINKS = {"links": {"1": [{"item": "q1", "close": "same"}], "2": [{"item": "idea.div", "close": "idea"}]}}
 
 
-def run_of(log, events):
-    return {"log": log, "events": events, "seed": 1, "level": 0.0, "fade": 1.0, "known": 0.0, "weak": [], "test_at": "2027-02-08T10:00:00-05:00"}
+def run_of(log, events, before=None):
+    return {"log": log, "events": {**(before or {}), **events}, "before": before or {}, "seed": 1, "level": 0.0, "fade": 1.0, "known": 0.0, "weak": [], "test_at": "2027-02-08T10:00:00-05:00"}
 
 
 class TheLearner(unittest.TestCase):
@@ -49,6 +53,22 @@ class TheLearner(unittest.TestCase):
         self.assertGreater(fresh, week)
         self.assertGreater(week, years)
         self.assertGreater(years, 0.3 * fresh)
+
+    def test_spaced_practice_lasts_longer_than_the_same_practice_in_one_go(self):
+        massed, spaced = ([("passed", n * gap * HOUR) for n in range(4)] for gap in (1, 48))
+        ends = 3 * 48 * HOUR
+        massed = [(kind, at + ends - massed[-1][1]) for kind, at in massed]
+        now, later = ([learner.trace(learner.DEFAULTS, events, ends + wait) for events in (massed, spaced)] for wait in (0, 336 * HOUR))
+        self.assertGreater(now[0], now[1])
+        self.assertGreater(later[1], later[0])
+
+    def test_a_mark_and_its_explanation_in_one_reply_are_not_crowded(self):
+        both = learner.trace(learner.DEFAULTS, [("mended", 0), ("taught", 0)], 100 * HOUR)
+        self.assertAlmostEqual(both, sum(learner.trace(learner.DEFAULTS, [(kind, 0)], 100 * HOUR) for kind in ("mended", "taught")))
+
+    def test_the_learner_can_be_fitted_to_answers_that_followed_teaching(self):
+        found = learner.fit([[{"item": "a", "at": 10 * HOUR, "mark": "right", "turned": False, "before": [("taught", 0)]}]], rounds=5)
+        self.assertEqual(set(found), set(learner.DEFAULTS))
 
     def test_the_chances_of_the_four_marks_add_up_to_one(self):
         for ease in (-40, -1, 0, 2, 40):
@@ -101,6 +121,12 @@ class TheScore(unittest.TestCase):
         self.assertGreater(helped["expected"], idle["expected"])
         self.assertEqual(helped["without"], idle["without"])
 
+    def test_what_was_known_before_the_run_is_not_counted_as_its_gain(self):
+        at = int(datetime.fromisoformat("2027-02-01T10:00:00-05:00").timestamp() * 1000)
+        idle = score_course.mark(run_of([], {}, {"idea.add": [["passed", at]]}), ITEMS, EXAM, LINKS, learner.DEFAULTS)
+        self.assertEqual(idle["expected"], idle["without"])
+        self.assertGreater(idle["without"], score_course.mark(run_of([], {}), ITEMS, EXAM, LINKS, learner.DEFAULTS)["without"])
+
     def test_links_are_judged_once_and_unknown_items_are_dropped(self):
         asked = []
 
@@ -134,10 +160,73 @@ class TheScore(unittest.TestCase):
             links = {"links": {"q1": [{"item": "way", "close": "same"}], "q2": [{"item": "turn", "close": "near"}], "q3": [{"item": "rest", "close": "same"}, {"item": "way", "close": "idea"}], "q4": [{"item": "drill", "close": "near"}], "q5": [{"item": "whole", "close": "near"}]}}
             told = score_course.foretold(score_course.slots_in(path, "m"), exam, links)
         self.assertEqual({k: told[k] for k in ("named", "certain", "likely", "possible", "missed")}, {"named": 90, "certain": 40, "likely": 20, "possible": 30, "missed": ["q3"]})
+        self.assertEqual(told["net"], {"certain": 33, "likely": 33, "possible": 33})
 
     def test_time_on_what_the_test_never_asked_is_counted(self):
         log = [{"ref": "q1", "why": "new", "minutes": 10, "marks": {"idea.add": "right"}}, {"ref": "x", "why": "check", "minutes": 30, "marks": {"x": "wrong"}}]
         self.assertEqual(score_course.off_test({"log": log}, ITEMS, [LINKS]), 75)
+
+
+class TheSitting(unittest.TestCase):
+    def study(self, **scenario):
+        one = Study.__new__(Study)
+        one.sent, one.log, one.met, one.done_here, one.planned, one.stopped, one.items = [], [], set(), set(), [], False, ITEMS
+        at = datetime.fromisoformat("2027-02-01T09:00:00-05:00")
+        one.world = SimpleNamespace(at=at, now_ms=0, says=lambda words: None, turn=lambda request: one.sent.append(request) or {}, pass_minutes=lambda minutes: None)
+        one.scenario = SimpleNamespace(**{"only_checks": False, "answers_only": False, "guesses": 0, "peeks": 0, "slips": 0, "sure": 0, "disputes": 0, **scenario})
+        one.learner = learner.Learner(learner.DEFAULTS, 1)
+        one.dice = one.learner.dice
+        return one
+
+    def plan(self, **entry):
+        return {"sitting": {"queue": [{"item": "idea.x", "why": "again", "carries": [], "paper": [], "asked_in": None, **entry}], "asked_as": {"idea.x": "form.y"}, "checks": [], "repeats": []}}
+
+    def test_a_check_asked_as_a_form_marks_the_form_too(self):
+        self.assertEqual(self.study().pick(self.plan()), ("form.y", ["idea.x", "form.y"], "new_setting", "check"))
+        self.assertEqual(self.study().pick(self.plan(asked_in="q7"))[:2], ("q7", ["idea.x", "form.y"]))
+
+    def test_a_paper_is_answered_whole_before_anything_is_explained(self):
+        one = self.study()
+        chosen = one.pick(self.plan(item="q1", why="new", paper=["q1", "idea.div"]))
+        again, took = one.ask(*chosen, one.world.at + timedelta(days=1))
+        self.assertIsNone(again)
+        self.assertGreater(took, 0)
+        self.assertEqual((one.sent[0]["reply"]["explained"], one.sent[0]["reply"]["task"]["items"]), ([], ["idea.add", "idea.div"]))
+        self.assertEqual([answer["ref"] for answer in one.sent[1]["answers"]], ["q1", "idea.div"])
+        self.assertEqual([row["why"] for row in one.log], ["paper", "paper"])
+        one = self.study()
+        one.ask(*chosen, one.world.at)
+        self.assertEqual((len(one.sent[1]["answers"]), one.met), (1, {"q1"}))
+
+
+class TheWindow(unittest.TestCase):
+    def test_every_agent_is_told_the_simulated_day(self):
+        with tempfile.TemporaryDirectory() as given:
+            root = Path(given)
+            (root / "ahead").write_text(str(400 * 24 * HOUR))
+            (root / "claude").write_text(f"#!{sys.executable} -I\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+            (root / "tutor").write_text(play.AGENT.format(ahead=str(root / "ahead"), claude=str(root / "claude"), model="m", effort="low"))
+            for name in ("claude", "tutor"):
+                (root / name).chmod(0o755)
+            agents = json.dumps({"planner": {"prompt": "Plan.", "tools": []}, "lookup": {"prompt": "Look."}})
+            said = json.loads(subprocess.run([str(root / "tutor"), "-p", "--agents", agents, "--agent", "planner"], capture_output=True, text=True, check=True).stdout)
+        told = json.loads(said[2])
+        self.assertTrue(all(agent["prompt"].startswith("It is ") for agent in told.values()))
+        self.assertTrue(told["planner"]["prompt"].endswith("\n\nPlan."))
+        self.assertEqual((told["planner"]["tools"], said[3:]), ([], ["--agent", "planner"]))
+
+    def test_a_window_that_never_opens_leaves_no_sign_in_behind(self):
+        with tempfile.TemporaryDirectory() as given:
+            root = Path(given)
+            args = SimpleNamespace(play=root / "play", courses=root, course="c", at="2027-02-01T15:00", days=7, binary=root / "magnesium")
+            course = SimpleNamespace(test_at=datetime(2027, 1, 1, 9))
+            world = SimpleNamespace(home=root / "home", left_out=[])
+            player = mock.Mock(**{"poll.return_value": None})
+            with mock.patch.multiple(play, outside_instructions=mock.DEFAULT, courses=lambda _: {"c": course}, World=lambda *a, **k: world, opened=lambda *a: player,
+                                     answered=mock.Mock(side_effect=SystemExit("no window"))), self.assertRaises(SystemExit):
+                play.start(args)
+            player.terminate.assert_called_once()
+            self.assertFalse((world.home / "Library/Keychains").is_symlink())
 
 
 class TheMaterials(unittest.TestCase):

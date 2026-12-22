@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, nextUp, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
+const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, nextUp, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsOn, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
 
 const item = (id, title, status, day = null, note = null) => ({ id, title, status, day, note });
 const session = (session, title, more = {}) => ({ session, title, opening: "", first_ms: 1, last_ms: 1, turns: 2, current: false, opened_ms: 1, ...more });
@@ -111,6 +111,15 @@ assert.equal(nextUp({ next_up: { name: "When x-bar is normal", day: null }, sitt
 assert.equal(nextUp({ next_up: null, sitting: null }), null, "nothing is named when the record has nothing due");
 assert.equal(nextUp({ next_up: { name: "When x-bar is normal", day: null }, sitting: { name: "Midterm 2023" } }), null, "not while a paper runs");
 assert.equal(nextUp(null), null);
+
+const waits = (next_up, checks_due = 0) => ({ next_up, checks_due, sitting: null });
+const block = { title: "Intervals", note: "z and t" };
+assert.deepEqual(startsOn(waits({ name: "Width and n", day: null, block: "Intervals" }, 2), block), { next: "Intervals", where: "First: Width and n." });
+assert.deepEqual(startsOn(waits({ name: "Mock final", day: null, block: "Mock final" }, 2), block), { next: "Mock final", where: "The whole paper, in one sitting." }, "a paper is never called a question from earlier");
+assert.deepEqual(startsOn(waits({ name: "Width and n", day: "2026-12-04", block: null }), null), { next: "Width and n", where: "First, from Fri 4 Dec. Or say what else this session is about." }, "with no block left, what is next in line is still named");
+assert.deepEqual(startsOn(waits(null, 2), block), { next: "Intervals", where: "First: a question from earlier." });
+assert.deepEqual(startsOn(waits(null), block), { next: "Intervals", where: "z and t" });
+assert.equal(startsOn(waits(null), null), null);
 
 const day = new Date(2026, 10, 17, 12);
 const at = (daysAgo) => new Date(2026, 10, 17 - daysAgo, 9).getTime();

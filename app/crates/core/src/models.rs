@@ -127,6 +127,9 @@ pub fn default_of(models: &[ModelOption]) -> Option<&ModelOption> {
 }
 
 pub fn waiting_in(settings: &Value, models: &[ModelOption]) -> Vec<String> {
+    if models.is_empty() {
+        return Vec::new();
+    }
     settings["additionalModelOptionsCache"]
         .as_array()
         .into_iter()
@@ -421,6 +424,10 @@ pub(crate) mod tests {
         ]});
         let mut models = parse(&fourteen()).unwrap();
         assert_eq!(waiting_in(&settings, &models), ["Opus 5.6", "Sonnet 5.6"]);
+        assert!(
+            waiting_in(&settings, &[]).is_empty(),
+            "with no list yet, nothing says these are missing from it"
+        );
         models[1].name = "Opus 5.6".into();
         assert_eq!(waiting_in(&settings, &models), ["Sonnet 5.6"]);
         for other in [

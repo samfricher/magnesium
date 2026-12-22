@@ -18,7 +18,7 @@ import { isVisual, sourceAt, visualNews } from "../visual/known";
 import { pictureGoing } from "../visual/going";
 import type { AgentEvent, Answer, Core, Decision, Home, LessonPage, Mark, Plan, Setup, Signals, Struck, Turn as SavedTurn } from "../types";
 import { displayName, firstWords, goalName, markWords, namedByItsWords, passDaySpoken, passWords, planDiff, withoutPaths, type PlanDiff } from "../words";
-import { nextUp } from "../next";
+import { startsOn } from "../next";
 import { AnswerCard } from "./AnswerCard";
 import { Composer, type ComposerHandle, type Sending } from "./Composer";
 import { Cards, markArrived, Notices, Turn, Working } from "./Conversation";
@@ -1478,13 +1478,11 @@ export const Session = forwardRef<HTMLDivElement, Props>(function Session(props,
     const item = plan?.items.find((each) => each.status === "doing") ?? plan?.items.find((each) => each.status === "todo") ?? null;
     const due = (home.checks_due ?? 0) > 0;
     const skip = due ? () => void start(undefined, true) : null;
-    const first = nextUp(home);
-    const about = home.next_up?.block ?? item?.title ?? null;
-    if (about) {
+    const begins = startsOn(home, item);
+    if (begins) {
       return {
         ...base,
-        next: about,
-        where: first && first !== about ? `First: ${first}.` : due ? "First: a question from earlier." : (item?.note ?? null),
+        ...begins,
         line: true,
         start: () => void start(),
         keys: "↩ start",

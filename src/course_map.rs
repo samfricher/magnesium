@@ -534,7 +534,7 @@ fn forecast_value(map: &Map, evidence: &Evidence, target: &facts::Target) -> Opt
     let mut value = json!({
         "habits": forecast.habits,
         "slots": forecast.slots,
-        "marks": forecast.slots.iter().map(|slot| slot.marks).sum::<f64>(),
+        "marks": facts::whole_paper(forecast),
         "note": "The paper this test is likely to be. Each slot is opened before anything is repeated, in proportion to its marks and how sure it is. Write it again when a new paper, homework or the instructor's words change it.",
     });
     if !unset.is_empty() {
@@ -1836,6 +1836,7 @@ pub(crate) struct RecordTarget {
     pub(crate) cut: BTreeSet<String>,
     pub(crate) scope: BTreeSet<String>,
     pub(crate) shares: BTreeMap<String, f64>,
+    pub(crate) beyond_forecast: BTreeMap<String, f64>,
     pub(crate) topics: BTreeMap<String, String>,
     pub(crate) slots: Vec<Slot>,
     pub(crate) rule_at: Option<i64>,
@@ -2163,6 +2164,10 @@ fn view_of(map: &Map) -> RecordView {
                 shares: topics
                     .iter()
                     .map(|(id, topic)| (id.clone(), topic.share))
+                    .collect(),
+                beyond_forecast: topics
+                    .iter()
+                    .map(|(id, topic)| (id.clone(), topic.beyond))
                     .collect(),
                 topics: topics
                     .into_iter()

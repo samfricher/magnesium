@@ -1757,14 +1757,67 @@ fn set_forecast(
         .map(|habit| clean_text(habit, MAX_NOTE))
         .filter(|habit| !habit.is_empty())
         .collect::<Vec<_>>();
-    let kept = (!slots.is_empty() || !habits.is_empty())
-        .then(|| json!(ForecastWrite { habits, slots }).to_string());
+    let marks = forecast.marks;
+    if marks.is_some_and(|marks| !marks.is_finite() || marks <= 0.0) {
+        return Err("marks, the whole paper's, must be above zero".into());
+    }
+    let kept = (!slots.is_empty() || !habits.is_empty()).then(|| {
+        json!(ForecastWrite {
+            habits,
+            slots,
+            marks
+        })
+        .to_string()
+    });
     tx.execute(
         "UPDATE targets SET forecast = ?2 WHERE slug = ?1",
         params![slug, kept],
     )
     .map(drop)
     .map_err(fail)
+}
+
+fn move_in_forecasts(tx: &Transaction<'_>, moved: &[(String, String)]) -> Result<(), String> {
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let kept = tx
+        .prepare("SELECT slug, forecast FROM targets WHERE forecast IS NOT NULL")
+        .and_then(|mut statement| {
+            statement
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .map_err(fail)?;
+    for (slug, text) in kept {
+        let Ok(mut forecast) = serde_json::from_str::<ForecastWrite>(&text) else {
+            continue;
+        };
+        for slot in &mut forecast.slots {
+            let mut items: Vec<String> = Vec::new();
+            for item in &slot.items {
+                let mut at = item;
+                for (from, to) in moved {
+                    if from == at {
+                        at = to;
+                    }
+                }
+                if !items.contains(at) {
+                    items.push(at.clone());
+                }
+            }
+            slot.items = items;
+        }
+        let now = json!(forecast).to_string();
+        if now != text {
+            tx.execute(
+                "UPDATE targets SET forecast = ?2 WHERE slug = ?1",
+                params![slug, now],
+            )
+            .map_err(fail)?;
+        }
+    }
+    Ok(())
 }
 
 fn drop_missing_from_blocks(tx: &Transaction<'_>) -> Result<(), String> {
@@ -1922,6 +1975,7 @@ pub(crate) fn apply(
             .map_err(|e| format!("move_items {from}: {e}"))?;
         report.moved.push(moved);
     }
+    move_in_forecasts(tx, &report.moved)?;
     for (n, write) in request.links.iter().enumerate() {
         link(tx, write, true, &mut report).map_err(|e| format!("links[{n}]: {e}"))?;
     }

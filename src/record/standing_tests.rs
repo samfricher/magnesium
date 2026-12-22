@@ -272,7 +272,7 @@ fn a_wish_in_another_language_or_script_is_kept_as_the_sentence_that_holds_it() 
 fn a_wish_that_changes_its_scope_is_in_one_place_or_both_and_never_in_neither() {
     let shared = Shared::new();
     let mut conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
     let held = |conn: &Connection| {
         words(conn)
             .into_iter()
@@ -308,7 +308,7 @@ fn a_wish_that_changes_its_scope_is_in_one_place_or_both_and_never_in_neither() 
 fn a_turn_that_is_not_recorded_ends_no_wish() {
     let _shared = Shared::new();
     let mut conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
     conn.execute_batch(
         "CREATE TRIGGER refused BEFORE INSERT ON sitting_ends BEGIN SELECT RAISE(ABORT, 'no'); END;",
     )
@@ -348,8 +348,8 @@ fn a_turn_that_is_not_recorded_ends_no_wish() {
 fn the_same_wish_is_kept_once_and_its_scope_can_change() {
     let _shared = Shared::new();
     let conn = store::in_memory().unwrap();
-    let first = standing::add(&conn, None, "Use  my notation", false, noon()).unwrap();
-    let again = standing::add(&conn, None, "use my notation", false, noon() + 1).unwrap();
+    let first = standing::add(&conn, None, "Use  my notation", false, false, noon()).unwrap();
+    let again = standing::add(&conn, None, "use my notation", false, false, noon() + 1).unwrap();
     assert_eq!(first.id, again.id);
     let (moved, after) = standing::rescope(&conn, "s1", true, noon() + 2).unwrap();
     after.finish(noon() + 2).unwrap();
@@ -360,12 +360,12 @@ fn the_same_wish_is_kept_once_and_its_scope_can_change() {
     assert_eq!(back.id, "s2");
     assert!(standing::end(&conn, "e1", noon() + 4).is_err());
     assert!(standing::end(&conn, "nothing", noon() + 4).is_err());
-    assert!(standing::add(&conn, None, "   ", false, noon()).is_err());
-    assert!(standing::add(&conn, None, &"x".repeat(400), false, noon()).is_err());
+    assert!(standing::add(&conn, None, "   ", false, false, noon()).is_err());
+    assert!(standing::add(&conn, None, &"x".repeat(400), false, false, noon()).is_err());
     for n in 0..standing::AT_MOST - 1 {
-        standing::add(&conn, None, &format!("wish {n}"), false, noon()).unwrap();
+        standing::add(&conn, None, &format!("wish {n}"), false, false, noon()).unwrap();
     }
-    assert!(standing::add(&conn, None, "one too many", false, noon()).is_err());
+    assert!(standing::add(&conn, None, "one too many", false, false, noon()).is_err());
 }
 
 #[test]
@@ -373,8 +373,8 @@ fn what_holds_for_every_course_is_read_in_another_course_and_only_grows() {
     let shared = Shared::new();
     let here = store::in_memory().unwrap();
     let there = store::in_memory().unwrap();
-    standing::add(&here, None, "code examples", true, noon()).unwrap();
-    standing::add(&here, None, "only here", false, noon()).unwrap();
+    standing::add(&here, None, "code examples", true, false, noon()).unwrap();
+    standing::add(&here, None, "only here", false, false, noon()).unwrap();
     assert_eq!(
         words(&there),
         [("e1".to_owned(), "code examples".to_owned())]
@@ -385,7 +385,7 @@ fn what_holds_for_every_course_is_read_in_another_course_and_only_grows() {
     let after = std::fs::read_to_string(shared.file()).unwrap();
     assert!(after.starts_with(&before) && after.len() > before.len());
     assert!(words(&there).is_empty());
-    standing::add(&there, None, "short answers", true, noon()).unwrap();
+    standing::add(&there, None, "short answers", true, false, noon()).unwrap();
     assert_eq!(words(&here)[1].0, "e2", "a number is never used twice");
 }
 
@@ -395,7 +395,7 @@ fn the_file_for_every_course_is_private_and_a_link_in_its_place_is_refused() {
     use std::os::unix::fs::PermissionsExt;
     let shared = Shared::new();
     let conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
     let mode = std::fs::metadata(shared.file())
         .unwrap()
         .permissions()
@@ -405,7 +405,7 @@ fn the_file_for_every_course_is_private_and_a_link_in_its_place_is_refused() {
     std::fs::rename(shared.file(), &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, shared.file()).unwrap();
     let before = std::fs::read_to_string(&elsewhere).unwrap();
-    assert!(standing::add(&conn, None, "through a link", true, noon()).is_err());
+    assert!(standing::add(&conn, None, "through a link", true, false, noon()).is_err());
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), before);
     assert!(words(&conn).is_empty(), "nothing is read through a link");
 }
@@ -415,14 +415,14 @@ fn a_full_file_still_lets_a_wish_be_ended_and_a_cut_line_spoils_no_later_one() {
     use std::io::Write;
     let shared = Shared::new();
     let conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
-    standing::add(&conn, None, "short answers", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
+    standing::add(&conn, None, "short answers", true, false, noon()).unwrap();
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(shared.file())
         .unwrap();
     file.write_all(b"{\"no\": 3, \"wor").unwrap();
-    standing::add(&conn, None, "my notation", true, noon()).unwrap();
+    standing::add(&conn, None, "my notation", true, false, noon()).unwrap();
     assert_eq!(
         words(&conn)
             .iter()
@@ -433,7 +433,7 @@ fn a_full_file_still_lets_a_wish_be_ended_and_a_cut_line_spoils_no_later_one() {
     let room = standing::MAX_FILE_BYTES - std::fs::metadata(shared.file()).unwrap().len();
     file.write_all(format!("{}\n", " ".repeat(room as usize - 1)).as_bytes())
         .unwrap();
-    assert!(standing::add(&conn, None, "one more", true, noon()).is_err());
+    assert!(standing::add(&conn, None, "one more", true, false, noon()).is_err());
     for id in ["e1", "e2", "e3"] {
         let (_, ending) = standing::end(&conn, id, noon()).unwrap();
         ending.finish(noon()).unwrap();
@@ -447,7 +447,7 @@ fn the_folder_made_for_the_requests_of_every_course_is_private() {
     use std::os::unix::fs::PermissionsExt;
     let shared = Shared::new();
     let conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
     let folder = shared.file().parent().unwrap().to_owned();
     let mode = std::fs::metadata(folder).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
@@ -457,7 +457,7 @@ fn the_folder_made_for_the_requests_of_every_course_is_private() {
 fn a_reader_waits_for_the_line_being_written() {
     let shared = Shared::new();
     let conn = store::in_memory().unwrap();
-    standing::add(&conn, None, "code examples", true, noon()).unwrap();
+    standing::add(&conn, None, "code examples", true, false, noon()).unwrap();
     let held = std::fs::OpenOptions::new()
         .append(true)
         .open(shared.file())
@@ -489,7 +489,7 @@ fn a_full_list_of_long_requests_leaves_room_for_the_checks_due_and_every_other_f
     let mut conn = store::in_memory().unwrap();
     for n in 0..standing::AT_MOST as i64 {
         let words = format!("{n:02} {}", "word ".repeat(59));
-        standing::add(&conn, None, words.trim(), n % 2 == 0, noon() + n).unwrap();
+        standing::add(&conn, None, words.trim(), n % 2 == 0, false, noon() + n).unwrap();
     }
     let mut n = 0;
     for item in [
@@ -541,11 +541,11 @@ fn every_request_is_in_the_opening_state_and_a_long_list_ends_it() {
     let mut conn = store::in_memory().unwrap();
     super::tests::say(&mut conn, 1, json!({"message": "talk"}), noon());
     let lines = |conn: &Connection| super::facts::state_lines(conn, None, None, None, noon(), None);
-    standing::add(&conn, None, "short answers", false, noon()).unwrap();
+    standing::add(&conn, None, "short answers", false, false, noon()).unwrap();
     assert!(lines(&conn)[0].ends_with("end them: s1 \"short answers\"."));
     for n in 0..standing::AT_MOST as i64 {
         let words = format!("{n:02} {}", "word ".repeat(59));
-        standing::add(&conn, None, words.trim(), true, noon() + 1 + n).unwrap();
+        standing::add(&conn, None, words.trim(), true, false, noon() + 1 + n).unwrap();
     }
     let state = lines(&conn);
     assert!(
@@ -568,7 +568,7 @@ fn of_requests_made_in_one_message_the_last_is_the_newest() {
     let _shared = Shared::new();
     let conn = store::in_memory().unwrap();
     for n in 0..3 {
-        standing::add(&conn, None, &format!("wish {n}"), false, noon()).unwrap();
+        standing::add(&conn, None, &format!("wish {n}"), false, false, noon()).unwrap();
     }
     let line = standing::line(Some(&conn), standing::MESSAGE_BYTES).unwrap();
     assert!(line.find("wish 2") < line.find("wish 0"), "{line}");
@@ -580,7 +580,7 @@ fn a_long_list_still_fits_a_message_and_says_what_it_left_out() {
     let conn = store::in_memory().unwrap();
     for n in 0..10 {
         let words = format!("wish {n} {}", "word ".repeat(40));
-        standing::add(&conn, None, &words, false, noon() + n).unwrap();
+        standing::add(&conn, None, &words, false, false, noon() + n).unwrap();
     }
     let line = standing::line(Some(&conn), standing::MESSAGE_BYTES).unwrap();
     assert!(line.len() <= standing::MESSAGE_BYTES, "{}", line.len());
@@ -590,4 +590,41 @@ fn a_long_list_still_fits_a_message_and_says_what_it_left_out() {
             .unwrap()
             .contains("wish 0")
     );
+}
+
+#[test]
+fn a_wish_for_no_review_checks_keeps_its_flag_and_the_same_words_can_gain_it() {
+    let _shared = Shared::new();
+    let mut conn = store::in_memory().unwrap();
+    let wish = "stop all review checks";
+    said(&mut conn, 1, json!({"words": wish}), wish);
+    assert!(!standing::no_checks(&conn));
+    let kept = said(
+        &mut conn,
+        2,
+        json!({"words": wish, "no_checks": true}),
+        wish,
+    );
+    assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
+    assert!(standing::no_checks(&conn));
+    assert_eq!(words(&conn), [("s2".to_owned(), wish.to_owned())]);
+    said(&mut conn, 3, json!({"words": wish}), wish);
+    assert_eq!(words(&conn), [("s2".to_owned(), wish.to_owned())]);
+    let moved = |conn: &Connection, id: &str, every: bool| {
+        let (wish, ending) = standing::rescope(conn, id, every, noon()).unwrap();
+        ending.finish(noon()).unwrap();
+        wish.id
+    };
+    assert_eq!(moved(&conn, "s2", true), "e1");
+    assert!(standing::no_checks(&conn));
+    standing::end(&conn, "e1", noon())
+        .unwrap()
+        .1
+        .finish(noon())
+        .unwrap();
+    assert!(!standing::no_checks(&conn));
+    standing::add(&conn, None, wish, true, false, noon()).unwrap();
+    standing::add(&conn, None, wish, true, true, noon()).unwrap();
+    assert_eq!(words(&conn), [("e3".to_owned(), wish.to_owned())]);
+    assert!(standing::no_checks(&conn));
 }

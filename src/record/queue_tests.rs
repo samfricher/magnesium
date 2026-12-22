@@ -3,6 +3,7 @@ use serde_json::json;
 
 use super::queue::Why;
 use super::schedule::{self, Schedule};
+use super::standing;
 use super::store;
 use super::tests::{DAY, MINUTE, miss, noon, pass_on, right, say, wrong};
 use super::untried_tests::{Row, course};
@@ -160,6 +161,28 @@ fn an_expected_question_waits_for_what_it_rests_on_in_its_topic() {
 }
 
 #[test]
+fn an_expected_question_is_set_early_from_behind_a_miss_in_its_topic() {
+    let mut conn = store::in_memory().unwrap();
+    miss(&mut conn, &mut 0, "big.1", noon());
+    let view = expecting(week(&[], &[]), &[("Slot A", 20.0, &["big.3"])]);
+    let schedule = on(&conn, &view, noon() + DAY);
+    let line = line(&schedule);
+    let at = |item: &str| line.iter().position(|(_, one)| *one == item).unwrap();
+    assert!(at("big.3") < at("big.1"), "{line:?}");
+    let resting = expecting(
+        week(&[("big.3", "big.1")], &[]),
+        &[("Slot A", 20.0, &["big.3"])],
+    );
+    let schedule = on(&conn, &resting, noon() + DAY);
+    let asked = schedule
+        .queue
+        .iter()
+        .find(|entry| entry.asks("big.3"))
+        .unwrap();
+    assert!(asked.asks("big.1"), "{:?}", schedule.queue);
+}
+
+#[test]
 fn a_miss_comes_back_ahead_of_more_new_work_in_its_topic_and_behind_a_topic_never_opened() {
     let mut conn = store::in_memory().unwrap();
     miss(&mut conn, &mut 0, "mid.1", noon());
@@ -267,6 +290,108 @@ fn a_topic_waits_for_the_one_its_ideas_rest_on() {
 }
 
 #[test]
+fn a_topic_waits_for_what_lies_under_one_already_opened() {
+    const IDEAS: [Row; 3] = [
+        ("big.idea", "idea", None, 1, "Built on the middle one"),
+        ("mid.idea", "idea", None, 2, "Built on the small one"),
+        ("low.idea", "idea", None, 3, "What both rest on"),
+    ];
+    let mut conn = store::in_memory().unwrap();
+    pass_on(&mut conn, &mut 0, "mid.idea", noon(), "as_source");
+    let view = weighed(
+        course(
+            &IDEAS,
+            &[("big.idea", "mid.idea"), ("mid.idea", "low.idea")],
+            &[],
+        ),
+        &["big.idea", "mid.idea", "low.idea"],
+    );
+    let schedule = on(&conn, &view, noon() + MINUTE);
+    assert_eq!(
+        line(&schedule),
+        [("new", "low.idea"), ("new", "big.idea")],
+        "the middle topic is open, and the one under it is not"
+    );
+}
+
+#[test]
+fn a_task_that_tries_several_forms_brings_the_missed_idea_back_itself() {
+    const ROWS: [Row; 4] = [
+        ("big.idea", "idea", None, 1, "An idea"),
+        ("big.one", "form", Some("big.idea"), 1, "Asked one way"),
+        ("big.two", "form", Some("big.idea"), 1, "Asked another way"),
+        ("task.mix", "task", None, 1, "A drill"),
+    ];
+    let mut conn = store::in_memory().unwrap();
+    miss(&mut conn, &mut 0, "big.idea", noon());
+    let drill = |uses: &[(&str, &str)]| {
+        let view = weighed(
+            course(&ROWS, uses, &[(1, &["task.mix"], &[])]),
+            &["big.idea", "big.one", "big.two"],
+        );
+        (on(&conn, &view, noon() + DAY), view)
+    };
+    let (both, _) = drill(&[("task.mix", "big.one"), ("task.mix", "big.two")]);
+    assert_eq!(line(&both), [("new", "task.mix")]);
+    assert_eq!(both.queue[0].carries, ["big.idea"]);
+    let (one, view) = drill(&[("task.mix", "big.one")]);
+    assert_eq!(line(&one)[0], ("again", "big.idea"));
+    assert!(one.queue[0].asks("task.mix"));
+    let next = |open: &[String]| {
+        let now = noon() + DAY;
+        schedule::next_fact(&conn, Some(&view), Some("m"), now, now, false, open).unwrap()
+    };
+    assert_eq!(
+        next(&[]),
+        " Next in line: again big.idea as big.one in task.mix, then new big.two."
+    );
+    assert_eq!(
+        next(&["task.mix".to_owned()]),
+        " Next in line: new big.two."
+    );
+}
+
+#[test]
+fn a_wish_for_no_review_checks_takes_what_was_right_out_of_the_line_and_nothing_else() {
+    let mut conn = store::in_memory().unwrap();
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "low.1", noon(), "as_source");
+    miss(&mut conn, &mut n, "low.2", noon() + 10 * MINUTE);
+    let view = week(&[], &[]);
+    let now = noon() + 9 * DAY;
+    let before = on(&conn, &view, now);
+    assert!(line(&before).contains(&("due", "low.1")));
+    let wish = standing::add(&conn, None, "no more review checks", false, true, noon()).unwrap();
+    let after = on(&conn, &view, now);
+    let kept: Vec<(&str, &str)> = line(&before)
+        .into_iter()
+        .filter(|(why, _)| *why != "due")
+        .collect();
+    assert_eq!(line(&after), kept);
+    assert!(kept.contains(&("again", "low.2")), "{kept:?}");
+    assert!(
+        after.checks_queue.iter().any(|entry| entry.asks("low.1")),
+        "a learner who asks for just the checks still gets them"
+    );
+    let value = schedule::to_json(&conn, Some(&view), Some("m"), now);
+    let row = value["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["item"] == "low.1")
+        .unwrap();
+    assert_eq!(row["due_now"], false, "{row}");
+    assert_eq!(row["due"], serde_json::Value::Null, "{row}");
+    let said = schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false).join("\n");
+    assert!(
+        said.contains("so 1 item right last time and due now is left out of the line"),
+        "{said}"
+    );
+    let _ = standing::end(&conn, &wish.id, now).unwrap();
+    assert_eq!(line(&on(&conn, &view, now)), line(&before));
+}
+
+#[test]
 fn a_whole_paper_is_one_entry_that_waits_until_every_topic_has_been_opened() {
     let conn = store::in_memory().unwrap();
     let plan: [(i64, &[&str], &[&str]); 1] = [(1, &["big.3", "low.2"], &[])];
@@ -282,6 +407,39 @@ fn a_whole_paper_is_one_entry_that_waits_until_every_topic_has_been_opened() {
     assert_eq!(schedule.queue[3].paper, ["big.3", "low.2"]);
     assert!((schedule.queue[3].minutes - 120.0).abs() < f64::EPSILON);
     assert_eq!(order.iter().filter(|item| **item == "low.2").count(), 0);
+}
+
+#[test]
+fn a_whole_paper_still_waits_when_a_pair_easily_confused_is_brought_together() {
+    let mut conn = store::in_memory().unwrap();
+    miss(&mut conn, &mut 0, "low.1", noon());
+    let plan: [(i64, &[&str], &[&str]); 1] = [(1, &["low.2"], &[])];
+    let mut view = week(&[], &plan);
+    view.ahead.get_mut("m").unwrap()[0].paper = true;
+    view.missed_before.insert(
+        "big.1".into(),
+        crate::course_map::MissedBefore {
+            at_ms: noon() - 40 * DAY,
+            mark: "wrong".into(),
+            help: "none".into(),
+            sure: None,
+            question: "Asked before".into(),
+        },
+    );
+    view.confusable.insert("big.1".into(), vec!["low.1".into()]);
+    let schedule = on(&conn, &view, noon() + DAY);
+    let line = line(&schedule);
+    assert_eq!(
+        line[..4],
+        [
+            ("again", "big.1"),
+            ("again", "low.1"),
+            ("new", "mid.1"),
+            ("new", "low.2")
+        ],
+        "{line:?}"
+    );
+    assert_eq!(schedule.queue[3].paper, ["low.2"]);
 }
 
 #[test]

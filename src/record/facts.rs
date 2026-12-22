@@ -935,7 +935,7 @@ pub(crate) fn result(
         if let Some(status) = schedule
             .items
             .get(&item)
-            .and_then(|plan| super::schedule::status(plan, schedule.today))
+            .and_then(|plan| schedule.status(plan))
         {
             text = format!("{text}; {status}");
         }

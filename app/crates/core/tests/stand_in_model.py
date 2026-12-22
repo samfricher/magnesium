@@ -74,7 +74,8 @@ def streamed_line():
 def helper_run():
     streamed = "--input-format" in args
     prompt = streamed_line() if streamed else sys.stdin.read()
-    system = flag_value("--system-prompt")
+    agents = json.loads(flag_value("--agents") or "{}")
+    system = agents.get(flag_value("--agent"), {}).get("prompt", "")
     role = "planner" if system.startswith("You are Magnesium's planning run") else "other"
     log("helper", {"role": role, "prompt": prompt, "args": args, "cwd": os.getcwd()})
     if role == "planner":
@@ -107,7 +108,7 @@ def flag_value(name):
     return ""
 
 
-if "-p" in args and ("--input-format" not in args or flag_value("--system-prompt").startswith("You are Magnesium's planning run")):
+if "-p" in args and ("--input-format" not in args or flag_value("--agent") == "planner"):
     helper_run()
 
 session = None

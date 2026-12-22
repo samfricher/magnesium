@@ -1023,6 +1023,7 @@ pub(crate) struct Weight {
     pub(crate) paper_marks: f64,
     pub(crate) expected: f64,
     pub(crate) share: f64,
+    pub(crate) beyond: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -1032,38 +1033,62 @@ pub(crate) struct Slot {
     pub(crate) asks: BTreeMap<String, f64>,
 }
 
-fn live_slots<'a>(map: &'a Map, slug: &str) -> impl Iterator<Item = (&'a SlotWrite, Vec<&'a str>)> {
-    let cut: BTreeSet<String> = map.in_scope(slug).cut.into_iter().collect();
-    map.targets
-        .iter()
-        .find(|target| target.slug == slug)
+fn asked_with(map: &Map, id: &str) -> Vec<String> {
+    let mut inside = vec![id.to_owned()];
+    map.descendants(id, &mut inside);
+    if crate::record::asks_what_it_uses(map.kind(id)) {
+        inside.extend(map.uses.get(id).into_iter().flatten().cloned());
+    }
+    inside
+}
+
+struct LiveSlot<'a> {
+    slot: &'a SlotWrite,
+    asks: Vec<(&'a str, Vec<String>)>,
+}
+
+fn live_slots<'a>(map: &'a Map, slug: &str) -> Vec<LiveSlot<'a>> {
+    let scoped = map.in_scope(slug);
+    let cut: BTreeSet<&String> = scoped.cut.iter().collect();
+    let placed: BTreeSet<&String> = scoped.items.iter().collect();
+    let can_ask = |inside: &[String]| {
+        placed.is_empty()
+            || inside
+                .iter()
+                .any(|id| placed.contains(id) && !cut.contains(id))
+    };
+    map.target(slug)
         .into_iter()
         .flat_map(|target| &target.forecast.slots)
-        .filter_map(move |slot| {
-            let items = slot
+        .filter_map(|slot| {
+            let asks = slot
                 .items
                 .iter()
                 .filter(|id| map.item(id).is_some() && !cut.contains(*id))
-                .map(String::as_str)
+                .map(|id| (id.as_str(), asked_with(map, id)))
+                .filter(|(_, inside)| can_ask(inside))
                 .collect::<Vec<_>>();
-            (!items.is_empty()).then_some((slot, items))
+            (!asks.is_empty()).then_some(LiveSlot { slot, asks })
         })
+        .collect()
+}
+
+pub(crate) fn whole_paper(forecast: &ForecastWrite) -> f64 {
+    let slots: f64 = forecast.slots.iter().map(|slot| slot.marks).sum();
+    forecast.marks.unwrap_or(0.0).max(slots)
 }
 
 pub(crate) fn slots(map: &Map, slug: &str) -> Vec<Slot> {
-    let live = live_slots(map, slug).collect::<Vec<_>>();
-    let total: f64 = live.iter().map(|(slot, _)| slot.marks).sum();
-    live.into_iter()
-        .map(|(slot, items)| {
+    let whole = map
+        .target(slug)
+        .map_or(0.0, |target| whole_paper(&target.forecast));
+    live_slots(map, slug)
+        .into_iter()
+        .map(|LiveSlot { slot, asks: live }| {
             let mut asks: BTreeMap<String, f64> = BTreeMap::new();
-            let listed = items.len() as f64;
-            for (at, id) in items.into_iter().enumerate() {
+            let listed = live.len() as f64;
+            for (at, (_, inside)) in live.into_iter().enumerate() {
                 let likely = 2.0 * (listed - at as f64) / (listed + 1.0);
-                let mut inside = vec![id.to_owned()];
-                map.descendants(id, &mut inside);
-                if crate::record::asks_what_it_uses(map.kind(id)) {
-                    inside.extend(map.uses.get(id).into_iter().flatten().cloned());
-                }
                 for one in inside {
                     let kept = asks.entry(one).or_insert(0.0);
                     *kept = kept.max(likely);
@@ -1071,7 +1096,7 @@ pub(crate) fn slots(map: &Map, slug: &str) -> Vec<Slot> {
             }
             Slot {
                 title: slot.title.clone(),
-                share: 100.0 * slot.marks * slot.sure.chance() / total,
+                share: 100.0 * slot.marks * slot.sure.chance() / whole,
                 asks,
             }
         })
@@ -1094,10 +1119,26 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         .cloned()
         .collect::<Vec<_>>();
     let cut: BTreeSet<&String> = scoped.cut.iter().collect();
+    let elsewhere: BTreeSet<String> = map
+        .targets
+        .iter()
+        .filter(|target| target.slug != slug)
+        .flat_map(|target| map.in_scope(&target.slug).items)
+        .filter(|id| !in_scope.contains(id) && !cut.contains(id))
+        .collect();
     let exercises = map
         .items
         .iter()
         .filter(|item| item.kind == "exercise" && !cut.contains(&item.id))
+        .filter(|item| {
+            in_scope.contains(&item.id)
+                || !map
+                    .uses
+                    .get(&item.id)
+                    .into_iter()
+                    .flatten()
+                    .any(|used| elsewhere.contains(used))
+        })
         .map(|item| &item.id)
         .collect::<Vec<_>>();
     let inside_of = tops
@@ -1142,12 +1183,13 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         }
     }
     let mut expected = vec![0.0; tops.len()];
-    let mut foretold: f64 = 0.0;
-    for (slot, items) in live_slots(map, slug) {
-        foretold += slot.marks;
-        let hits = items
+    let foretold = map
+        .target(slug)
+        .map_or(0.0, |target| whole_paper(&target.forecast));
+    for LiveSlot { slot, asks } in live_slots(map, slug) {
+        let hits = asks
             .iter()
-            .map(|id| {
+            .map(|(id, _)| {
                 let id = (*id).to_owned();
                 (0..tops.len())
                     .filter(|at| touches(&id, &inside_of[*at]))
@@ -1207,6 +1249,7 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
                 paper_marks: (paper[at] * 10.0).round() / 10.0,
                 expected: (expected[at] * 10.0).round() / 10.0,
                 share: 0.0,
+                beyond: 0.0,
             }
         })
         .collect::<Vec<_>>();
@@ -1260,18 +1303,21 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
         } else {
             emphasis.iter().sum::<f64>() / emphasis.len() as f64
         };
-        let emphasis = if placed > 0.0 {
-            sure * expected[at] / placed + (1.0 - sure) * emphasis
+        let beyond = (1.0 - sure) * emphasis;
+        let foreseen = if placed > 0.0 {
+            sure * expected[at] / placed
         } else {
-            emphasis
+            0.0
         };
         let floor = if asks[at] {
             SHARE_FLOOR / asking as f64
         } else {
             0.0
         };
-        let share = floor + (1.0 - SHARE_FLOOR) * emphasis;
-        row.share = (share * 1000.0).round() / 10.0;
+        let percent =
+            |emphasis: f64| ((floor + (1.0 - SHARE_FLOOR) * emphasis) * 1000.0).round() / 10.0;
+        row.share = percent(foreseen + beyond);
+        row.beyond = percent(beyond);
     }
     rows
 }
@@ -1280,6 +1326,7 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
 pub(crate) struct Topic {
     pub(crate) id: String,
     pub(crate) share: f64,
+    pub(crate) beyond: f64,
 }
 
 pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
@@ -1293,6 +1340,7 @@ pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
                 Topic {
                     id: weight.id.clone(),
                     share: weight.share,
+                    beyond: weight.beyond,
                 },
             );
         }

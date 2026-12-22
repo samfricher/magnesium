@@ -715,6 +715,7 @@ pub(super) fn target(test_in_days: i64, minutes: Option<i64>) -> crate::course_m
         cut: Default::default(),
         scope: Default::default(),
         shares: Default::default(),
+        beyond_forecast: Default::default(),
         topics: Default::default(),
         slots: Default::default(),
         rule_at: None,
@@ -815,11 +816,12 @@ fn an_item_that_was_missed_settles_on_three_pass_days_one_in_a_new_setting_and_s
     assert!(settled.items["x"].settled);
     assert!(settled.items["x"].on_list());
     assert!(
-        super::schedule::status(&settled.items["x"], settled.today)
+        settled
+            .status(&settled.items["x"])
             .unwrap()
             .starts_with("settled, passes on 4 days"),
         "{:?}",
-        super::schedule::status(&settled.items["x"], settled.today)
+        settled.status(&settled.items["x"])
     );
 }
 

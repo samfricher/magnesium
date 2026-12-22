@@ -39,12 +39,16 @@ pub(crate) struct Entry {
     home: String,
     homes: Vec<String>,
     need: f64,
+    opening: bool,
+    teaches: BTreeSet<String>,
+    needs: BTreeSet<String>,
 }
 
 impl Entry {
     pub(crate) fn asks(&self, item: &str) -> bool {
         self.item == item
             || self.form.as_deref() == Some(item)
+            || self.form_in.as_deref() == Some(item)
             || [&self.carries, &self.tries, &self.paper]
                 .iter()
                 .any(|list| list.iter().any(|asked| asked == item))
@@ -139,7 +143,13 @@ impl Topics<'_> {
                 .filter_map(|item| slot.asks.get(item).copied())
                 .max_by(f64::total_cmp)
         });
-        self.marks(topic) * likely.unwrap_or(1.0)
+        let marks = self
+            .target
+            .filter(|_| !topic.starts_with(SLOT))
+            .and_then(|target| target.beyond_forecast.get(topic))
+            .copied()
+            .unwrap_or_else(|| self.marks(topic));
+        marks * likely.unwrap_or(1.0)
     }
 
     fn marks(&self, topic: &str) -> f64 {
@@ -267,6 +277,9 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                         home: String::new(),
                         homes: Vec::new(),
                         need: 1.0,
+                        opening: false,
+                        teaches: BTreeSet::new(),
+                        needs: BTreeSet::new(),
                     });
                 }
             }
@@ -289,6 +302,9 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                 likely: Vec::new(),
                 minutes: costs.fresh,
                 need: 1.0,
+                opening: false,
+                teaches: BTreeSet::new(),
+                needs: BTreeSet::new(),
             }),
         }
     }
@@ -305,10 +321,10 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             .filter(|one| paper_of(one.block.as_ref()).is_none())
             .find(|one| one.idea.as_deref() == Some(plan.item.as_str()));
         let held = !missed.contains(plan.item.as_str());
-        if let Some(form) = form.filter(|_| held)
+        if let Some(form) = form
             && let Some(task) = fresh
                 .iter_mut()
-                .find(|entry| entry.tries.contains(&form.item))
+                .find(|entry| entry.tries.contains(&form.item) && (held || entry.tries.len() > 1))
         {
             task.carries.push(plan.item.clone());
             continue;
@@ -350,6 +366,9 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             } else {
                 1.0 / plan.missed_days.max(1) as f64
             },
+            opening: false,
+            teaches: BTreeSet::new(),
+            needs: BTreeSet::new(),
         });
     }
     fresh.retain(|entry| !entry.tries.is_empty() || !entry.carries.is_empty());
@@ -399,6 +418,27 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             ),
         );
     }
+    let foreseen = topics.slots().next().is_some();
+    if let Some(view) = view.filter(|_| foreseen) {
+        for entry in fresh.iter_mut().chain(&mut again) {
+            entry.teaches = match entry.why {
+                Why::New => entry
+                    .tries
+                    .iter()
+                    .map(|item| idea_of(view, item).unwrap_or_else(|| item.clone()))
+                    .collect(),
+                _ => BTreeSet::from([entry.item.clone()]),
+            };
+            entry.needs = entry
+                .teaches
+                .iter()
+                .filter_map(|idea| view.uses.get(idea))
+                .flatten()
+                .filter(|idea| !entry.teaches.contains(*idea))
+                .cloned()
+                .collect();
+        }
+    }
     let (mut set_aside, fresh): (Vec<Entry>, Vec<Entry>) = fresh.into_iter().partition(|entry| {
         put_off.contains(&entry.item) || entry.tries.iter().any(|item| put_off.contains(item))
     });
@@ -438,7 +478,7 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
     {
         let mut back = back.remove(&topic).unwrap_or_default().into_iter();
         let first = first.remove(&topic).unwrap_or_default();
-        let mut first = likeliest_first(first, &topics, view, &level).into_iter();
+        let mut first = likeliest_first(first, &topics, &level).into_iter();
         let mut line = Vec::new();
         loop {
             let (one, other) = (back.next(), first.next());
@@ -480,8 +520,6 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
     };
     let under = topics.rests_on();
     let mut out: Vec<Entry> = Vec::new();
-    let mut first_round = 0;
-    let mut last_opening = 0;
     loop {
         let gone = |topic: &str| level.get(topic).copied().unwrap_or(0) as f64;
         let worth = |entry: &Entry| {
@@ -511,10 +549,19 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             let mut slots = entry.homes.iter().filter(|home| home.starts_with(SLOT));
             slots.any(|slot| opens(slot))
         };
+        let slot_waits = topics.slots().any(|(slot, _)| opens(&slot));
+        let opener = |line: &[Entry]| {
+            (0..line.len())
+                .filter(|at| slot_waits && opens_slot(&line[*at]))
+                .max_by(|a, b| worth(&line[*a]).total_cmp(&worth(&line[*b])).then(a.cmp(b)))
+        };
         let mut best: Option<(bool, f64, (bool, usize), String)> = None;
         for (topic, line) in &lines {
-            let Some(entry) = line.last() else { continue };
-            let first = opens(topic) || opens_slot(entry);
+            let opener = opener(line);
+            let Some(entry) = opener.map_or(line.last(), |at| line.get(at)) else {
+                continue;
+            };
+            let first = opens(topic) || opener.is_some();
             let found = (first, worth(entry), tie(entry), topic.clone());
             let better = best.as_ref().is_none_or(|best| {
                 found
@@ -543,19 +590,17 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                 } else {
                     topic
                 };
-                let Some(entry) = lines.get_mut(&topic).and_then(Vec::pop) else {
+                let Some(line) = lines.get_mut(&topic).filter(|line| !line.is_empty()) else {
                     break;
                 };
-                entry
+                let at = opener(line).map_or(line.len() - 1, |at| what_it_rests_on(line, at));
+                line.remove(at)
             }
             (_, Some((at, _))) => held.remove(at),
             (Some(_), None) => break,
         };
         entry.first_pass = entry.why != Why::Held && opens(&entry.home);
-        if entry.first_pass || (entry.why != Why::Held && opens_slot(&entry)) {
-            last_opening = out.len() + 1;
-            first_round += 1;
-        }
+        entry.opening = entry.first_pass || (entry.why != Why::Held && opens_slot(&entry));
         entry.likely = topics
             .slots()
             .filter(|(key, _)| entry.homes.contains(key))
@@ -570,7 +615,11 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
         out.push(entry);
     }
     out = beside_what_they_are_confused_with(out, view);
-    let between = first_round.max(4);
+    let last_opening = out
+        .iter()
+        .rposition(|entry| entry.opening)
+        .map_or(0, |at| at + 1);
+    let between = out.iter().filter(|entry| entry.opening).count().max(4);
     for (nth, paper) in papers.into_iter().enumerate() {
         out.insert((last_opening + nth * between).min(out.len()), paper);
     }
@@ -578,37 +627,27 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
     out
 }
 
+fn what_it_rests_on(line: &[Entry], at: usize) -> usize {
+    let mut at = at;
+    let mut seen = BTreeSet::from([at]);
+    while let Some(under) = (0..line.len())
+        .rev()
+        .find(|under| !seen.contains(under) && !line[*under].teaches.is_disjoint(&line[at].needs))
+    {
+        seen.insert(under);
+        at = under;
+    }
+    at
+}
+
 fn likeliest_first(
     entries: Vec<Entry>,
     topics: &Topics,
-    view: Option<&RecordView>,
     level: &BTreeMap<String, usize>,
 ) -> Vec<Entry> {
     if topics.slots().next().is_none() {
         return entries;
     }
-    let ideas = |entry: &Entry| -> BTreeSet<String> {
-        let Some(view) = view else {
-            return BTreeSet::new();
-        };
-        entry
-            .tries
-            .iter()
-            .map(|item| idea_of(view, item).unwrap_or_else(|| item.clone()))
-            .collect()
-    };
-    let teaches: Vec<BTreeSet<String>> = entries.iter().map(ideas).collect();
-    let needs: Vec<BTreeSet<String>> = teaches
-        .iter()
-        .map(|own| {
-            own.iter()
-                .filter_map(|idea| view?.uses.get(idea))
-                .flatten()
-                .filter(|idea| !own.contains(*idea))
-                .cloned()
-                .collect()
-        })
-        .collect();
     let mut level = level.clone();
     let mut left: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();
     let mut out = Vec::with_capacity(left.len());
@@ -633,9 +672,11 @@ fn likeliest_first(
         };
         let mut seen = BTreeSet::from([at]);
         while let Some(under) = (0..left.len()).find(|under| {
-            left[*under].is_some()
-                && !seen.contains(under)
-                && !teaches[*under].is_disjoint(&needs[at])
+            !seen.contains(under)
+                && left[*under]
+                    .as_ref()
+                    .zip(left[at].as_ref())
+                    .is_some_and(|(under, over)| !under.teaches.is_disjoint(&over.needs))
         }) {
             seen.insert(under);
             at = under;
@@ -657,13 +698,16 @@ fn lowest(
 ) -> String {
     let mut at = topic.to_owned();
     let mut seen = BTreeSet::from([at.clone()]);
-    while let Some(next) = under.get(&at).into_iter().flatten().find(|next| {
-        !seen.contains(*next)
-            && !opened.contains(*next)
-            && lines.get(*next).is_some_and(|line| !line.is_empty())
-    }) {
-        seen.insert(next.clone());
-        at = next.clone();
+    let mut look: Vec<&String> = under.get(topic).into_iter().flatten().rev().collect();
+    while let Some(next) = look.pop() {
+        if !seen.insert(next.clone()) {
+            continue;
+        }
+        if !opened.contains(next) && lines.get(next).is_some_and(|line| !line.is_empty()) {
+            at = next.clone();
+            look.clear();
+        }
+        look.extend(under.get(next).into_iter().flatten().rev());
     }
     at
 }

@@ -20,7 +20,7 @@ from course_world import World, courses
 APP = Path(__file__).resolve().parents[1] / "app"
 LONG = 1500
 AGENT = """#!/usr/bin/env -S python3 -I
-import os, sys, time
+import json, os, sys, time
 at = time.localtime(time.time() + int(open({ahead!r}).read()) / 1000)
 told = time.strftime("It is %A %-d %B %Y, %H:%M, in this lesson. Any other date or time you are given is wrong; use this one.", at)
 args = sys.argv[1:]
@@ -31,6 +31,12 @@ if "--append-system-prompt" in args:
         if flag in args:
             del args[args.index(flag):args.index(flag) + 2]
         args += [flag, value]
+if "--system-prompt" in args:
+    n = args.index("--system-prompt") + 1
+    args[n] = told + "\\n\\n" + args[n]
+if "--agents" in args:
+    n = args.index("--agents") + 1
+    args[n] = json.dumps({{name: {{**agent, "prompt": told + "\\n\\n" + agent["prompt"]}} for name, agent in json.loads(args[n]).items()}})
 os.execv({claude!r}, [{claude!r}, *args])
 """
 
@@ -171,6 +177,22 @@ def start(args) -> str:
     root.mkdir(parents=True)
     world = World(course, root / "world", args.binary, at, test, materials=True)
     sign_in(world.home)
+    player = None
+    try:
+        player = opened(args, root, world, test)
+        first = answered(root, player)
+        if not first.get("ok"):
+            raise SystemExit(f"the window opened but: {first.get('error')}")
+    except BaseException:
+        if player and player.poll() is None:
+            player.terminate()
+        sign_out(world.home)
+        raise
+    note = f" Left out, as gone or changed since the plan was made: {', '.join(world.left_out)}." if world.left_out else ""
+    return f"Open on {at:%A %-d %B %Y, %H:%M}; {course.data.get('label', course.name)} is on {test:%A %-d %B, %H:%M}.{note}"
+
+
+def opened(args, root: Path, world: World, test: datetime) -> subprocess.Popen:
     bin = root / "bin"
     bin.mkdir()
     (bin / "magnesium").symlink_to(args.binary.resolve())
@@ -187,22 +209,18 @@ def start(args) -> str:
     save(root / "play.json", {"courses": str(args.courses.resolve()), "course": args.course, "binary": str(args.binary.resolve()), "model": args.model,
                               "from_ms": world.now_ms, "test_at": test.isoformat()})
     with open(root / "player.log", "w") as log:
-        player = subprocess.Popen(["node", str(APP / "scripts/play.mjs"), str(args.host.resolve()), str(root)], cwd=APP, stdout=log, stderr=log, start_new_session=True,
-                                  env={**os.environ, "MAGNESIUM_HEADLESS_DIST": str(args.pages.resolve())})
+        return subprocess.Popen(["node", str(APP / "scripts/play.mjs"), str(args.host.resolve()), str(root)], cwd=APP, stdout=log, stderr=log, start_new_session=True,
+                                env={**os.environ, "MAGNESIUM_HEADLESS_DIST": str(args.pages.resolve())})
+
+
+def answered(root: Path, player: subprocess.Popen) -> dict:
     for _ in range(900):
         if (root / "player.json").exists():
-            break
+            return load(root / "player.json")["first"]
         if player.poll() is not None:
             raise SystemExit(f"the window did not open:\n{(root / 'player.log').read_text()[-1500:]}")
         time.sleep(0.1)
-    else:
-        player.terminate()
-        raise SystemExit("the window did not open within 90 seconds")
-    first = load(root / "player.json")["first"]
-    if not first.get("ok"):
-        raise SystemExit(f"the window opened but: {first.get('error')}")
-    note = f" Left out, as gone or changed since the plan was made: {', '.join(world.left_out)}." if world.left_out else ""
-    return f"Open on {at:%A %-d %B %Y, %H:%M}; {course.data.get('label', course.name)} is on {test:%A %-d %B, %H:%M}.{note}"
+    raise SystemExit("the window did not open within 90 seconds")
 
 
 def options() -> argparse.Namespace:

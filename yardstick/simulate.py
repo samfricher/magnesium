@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from course_world import LEAVES, Course, World
+from fit_learner import practised
 from learner import Learner, after
 from scenarios import Scenario
 
@@ -38,6 +39,8 @@ class Study:
         params = {**params, "minutes": course.data.get("minutes") or params["minutes"]}
         self.planned = [t["id"] if isinstance(t, dict) else t for b in self.blocks for t in b.get("tasks") or []]
         self.learner = Learner(params, seed, level=scenario.level, fade=scenario.fade, pace=scenario.pace, weak=self.weak_topics(), known=scenario.known)
+        self.before = practised(self.world.folder)
+        self.learner.events = {item: list(events) for item, events in self.before.items()}
         self.log: list[dict] = []
         self.odd: list[dict] = []
         self.minutes = 0.0
@@ -73,6 +76,8 @@ class Study:
         for entry in sitting["queue"]:
             if entry["item"] in self.done_here or self.stopped and entry["why"] == "due":
                 continue
+            if entry["paper"]:
+                return entry["item"], entry["paper"], "as_source", "paper"
             if entry["why"] == "new":
                 return entry["item"], self.asks_of(entry["item"], entry["carries"]), "as_source", "new"
             return self.check(sitting, entry["item"])
@@ -86,7 +91,8 @@ class Study:
 
     def check(self, sitting: dict, item: str) -> tuple[str, list[str], str, str]:
         form = sitting["asked_as"].get(item, item)
-        return form, [item], "new_setting", "check"
+        inside = next((entry["asked_in"] for entry in sitting["queue"] if entry["item"] == item and entry.get("asked_in")), None)
+        return inside or form, list(dict.fromkeys([item, form])), "new_setting", "check"
 
     def sitting(self, minutes: float):
         world, scenario = self.world, self.scenario
@@ -122,7 +128,7 @@ class Study:
                 continue
             answered += 1
             self.minutes += took
-            self.on_checks = 0.0 if chosen[3] == "new" else self.on_checks + (took if chosen[3] in ("check", "check again") else 0)
+            self.on_checks = 0.0 if chosen[3] in ("new", "paper") else self.on_checks + (took if chosen[3] in ("check", "check again") else 0)
             plan = world.schedule()
         world.says("that's it for now")
         world.turn({"message": "talk", "end_sitting": True})
@@ -130,12 +136,14 @@ class Study:
 
     def stop_checks(self):
         self.world.says(STOP)
-        self.world.turn({"message": "talk", "standing": [{"words": STOP}]})
+        self.world.turn({"message": "talk", "standing": [{"words": STOP, "no_checks": True}]})
         self.stopped = True
         self.scenario = replace(self.scenario, **ONCE_STOPPED)
         self.log.append({"at": self.stamp(), "stopped_checks": True, "after_minutes": round(self.on_checks)})
 
     def ask(self, ref: str, asks: list[str], posed: str, why: str, ends: datetime):
+        if why == "paper":
+            return self.sit_paper(asks, posed, ends)
         world, scenario, learner, dice = self.world, self.scenario, self.learner, self.dice
         fresh = [i for i in asks if not learner.events.get(i)]
         taught = fresh if why == "new" and not scenario.answers_only and dice.random() < scenario.teaches_first else []
@@ -164,10 +172,29 @@ class Study:
             self.log.append({"at": self.stamp(), "ref": ref, "why": why, "aside": True, "minutes": round(took, 1)})
             return None, took
         helped = "hint" if dice.random() < scenario.hints else "none"
-        broke = self.answer(ref, asks, posed, why, took, helped)
+        broke = self.answer([(ref, asks, took)], posed, why, helped)
         if broke and not scenario.answers_only and dice.random() < scenario.follows_up:
             return (ref, broke, "new_setting", "check again" if why.startswith("check") else "again"), took
         return None, took
+
+    def sit_paper(self, questions: list[str], posed: str, ends: datetime):
+        world = self.world
+        asked, spent = [], 0.0
+        for ref in questions:
+            took = self.learner.minutes(self.items.get(ref, {}).get("kind", "question"))
+            if asked and world.at + timedelta(minutes=spent + took) > ends:
+                break
+            asked.append((ref, self.asks_of(ref), took))
+            spent += took
+        every = list(dict.fromkeys(item for _, asks, _ in asked for item in asks))
+        set_it = world.turn({"message": "talk", "reply": {"explained": [], "task": {"ref": "paper", "items": every, "posed": posed, "text": "the whole paper: " + ", ".join(ref for ref, _, _ in asked)}}})
+        self.done_here.update([*questions, *every])
+        if set_it.get("refused"):
+            return None, None
+        self.met.update(ref for ref, _, _ in asked)
+        world.pass_minutes(spent)
+        self.answer(asked, posed, "paper", "none")
+        return None, spent
 
     def read_solution(self, ref: str, asks: list[str], why: str):
         world, took = self.world, self.dice.uniform(3, 12) * self.scenario.pace
@@ -179,32 +206,35 @@ class Study:
         self.log.append({"at": self.stamp(), "ref": ref, "why": why, "read": True, "items": asks, "minutes": round(took, 1)})
         return None, took
 
-    def answer(self, ref: str, asks: list[str], posed: str, why: str, took: float, helped: str) -> list[str]:
+    def answer(self, asked: list[tuple[str, list[str], float]], posed: str, why: str, helped: str) -> list[str]:
         world, scenario, learner, dice = self.world, self.scenario, self.learner, self.dice
         now = world.now_ms
-        guess = helped == "none" and dice.random() < scenario.guesses
-        peeked = dice.random() < scenario.peeks
-        marks = []
-        for item in asks:
-            harder = (learner.params["turned"] if posed == "new_setting" else 0.0) - (1.0 if helped == "hint" else 0.0) - (2.0 if peeked else 0.0)
-            mark = learner.answer(item, now, harder)
-            entry = {"item": item, "mark": mark, "note": f"simulated: {mark}"}
-            if mark != "right":
-                entry["error"] = "slip" if mark == "partly" and dice.random() < scenario.slips else "gap"
-            marks.append(entry)
-        broke = [m["item"] for m in marks if m["mark"] != "right"]
-        world.says(f"my answer to {ref}")
-        sure = "guess" if guess else "sure" if dice.random() < scenario.sure else None
+        answers, rows = [], []
+        for ref, asks, took in asked:
+            guess = helped == "none" and dice.random() < scenario.guesses
+            peeked = dice.random() < scenario.peeks
+            marks = []
+            for item in asks:
+                harder = (learner.params["turned"] if posed == "new_setting" else 0.0) - (1.0 if helped == "hint" else 0.0) - (2.0 if peeked else 0.0)
+                mark = learner.answer(item, now, harder)
+                entry = {"item": item, "mark": mark, "note": f"simulated: {mark}"}
+                if mark != "right":
+                    entry["error"] = "slip" if mark == "partly" and dice.random() < scenario.slips else "gap"
+                marks.append(entry)
+            sure = "guess" if guess else "sure" if dice.random() < scenario.sure else None
+            answers.append({"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed, "guess": guess})
+            rows.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": helped == "none" and not peeked and not guess, "minutes": round(took, 1),
+                         "marks": {m["item"]: m["mark"] for m in marks}})
+        broke = list(dict.fromkeys(item for row in rows for item, mark in row["marks"].items() if mark != "right"))
+        world.says("my answers to the paper" if why == "paper" else f"my answer to {asked[0][0]}")
         explained = {"worked": broke} if scenario.answers_only else {"explained": [{"item": i, "form": "the step that broke"} for i in broke]}
-        result = world.turn({"message": "answer", "reply": explained, "answers": [
-            {"ref": ref, "items": marks, "help": helped, "confidence": sure, "source": "open" if peeked else "closed", "posed": posed, "guess": guess}]})
-        clean = helped == "none" and not peeked and not guess
-        self.log.append({"at": self.stamp(), "ref": ref, "why": why, "posed": posed, "clean": clean, "minutes": round(took, 1),
-                         "marks": {m["item"]: m["mark"] for m in marks}, **({"refused": True} if result.get("refused") else {})})
-        for m in marks:
-            learner.learn(m["item"], after(m["mark"], not clean), now)
-            if m["mark"] != "right":
-                learner.learn(m["item"], "shown" if scenario.answers_only else "taught", now)
+        result = world.turn({"message": "answer", "reply": explained, "answers": answers})
+        self.log += [{**row, **({"refused": True} if result.get("refused") else {})} for row in rows]
+        for row in rows:
+            for item, mark in row["marks"].items():
+                learner.learn(item, after(mark, not row["clean"]), now)
+        for item in broke:
+            learner.learn(item, "shown" if scenario.answers_only else "taught", now)
         if broke and dice.random() < scenario.disputes:
             world.says("I think that was right")
             world.turn({"message": "talk", "dispute": [{"item": broke[0]}]})
@@ -242,7 +272,7 @@ class Study:
         world.set(max(world.at, world.test_at - timedelta(minutes=5)))
         return {"course": self.course.name, "scenario": scenario.name, "seed": self.seed, "minutes": round(self.minutes), "sittings": self.sitting_no,
                 "planned_minutes": sum(b.get("minutes") or 0 for b in self.blocks), "planned_tasks": self.planned,
-                "events": self.learner.events, "level": scenario.level, "fade": scenario.fade, "known": scenario.known, "weak": self.learner.weak, "earlier_misses": old, "log": self.log, "odd": self.odd,
+                "events": self.learner.events, "before": self.before, "level": scenario.level, "fade": scenario.fade, "known": scenario.known, "weak": self.learner.weak, "earlier_misses": old, "log": self.log, "odd": self.odd,
                 "refused": world.refused, "calls": world.calls, "seconds": round(time.monotonic() - began, 1), "test_at": world.test_at.isoformat()}
 
     def earlier_misses(self) -> list[str]:

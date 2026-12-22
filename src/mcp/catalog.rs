@@ -36,7 +36,7 @@ fn tool_for(name: &str) -> Option<Tool> {
             generated_schema::<crate::adapter::SearchRequest>(),
         ),
         "sources" => (
-            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (headings/outline with anchors). Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
+            "Read original source material: inspect (text at path + page/line anchor, 64 KB cap), status (coverage/limits), or sections (outline with anchors). Pass content_sha256 to verify unchanged; Read PDF pages directly when visuals or notation matter.".to_owned(),
             generated_schema::<crate::adapter::SourcesRequest>(),
         ),
         "course_map" => (
