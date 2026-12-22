@@ -2808,6 +2808,9 @@ fn commit_turn(
         });
     committed.first |= carried_on.is_some();
     committed.warnings.extend(unplaced);
+    committed
+        .warnings
+        .extend(super::lots::crowded(&conn, committed.turn_no));
     for (item, target, holds) in &committed.cuts {
         let Some(target) = target else {
             committed.warnings.push(format!(

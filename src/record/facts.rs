@@ -234,7 +234,10 @@ fn known(view: Option<&RecordView>, item: &str, text: String) -> String {
     }
 }
 
-fn open_task_row(conn: &Connection, thread: Option<&str>) -> Option<(i64, String, String)> {
+pub(super) fn open_task_row(
+    conn: &Connection,
+    thread: Option<&str>,
+) -> Option<(i64, String, String)> {
     conn.query_row(
         &format!(
             "SELECT task_no, ref, posed FROM tasks k WHERE k.closed_turn IS NULL
@@ -250,7 +253,7 @@ fn open_task_row(conn: &Connection, thread: Option<&str>) -> Option<(i64, String
     .flatten()
 }
 
-fn task_items(conn: &Connection, task: i64) -> Vec<String> {
+pub(super) fn task_items(conn: &Connection, task: i64) -> Vec<String> {
     rows(
         conn,
         "SELECT item FROM task_items WHERE task_no = ?1 ORDER BY item",

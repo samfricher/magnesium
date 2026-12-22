@@ -309,7 +309,40 @@ fn a_drawn_item_is_not_pressed_on_them_after_they_put_it_off_cut_it_or_ask_for_a
         assert!(fact(&conn, &view, tomorrow).unwrap().contains("a.one"));
         say(&mut conn, 2, way.clone(), tomorrow + MINUTE);
         assert_eq!(fact(&conn, &view, tomorrow + 2 * MINUTE), None, "{way}");
+        if way["leave"][0]["choice"] == "set_aside" {
+            let that_evening = tomorrow + 8 * 60 * MINUTE;
+            assert_eq!(fact(&conn, &view, that_evening), None, "{way}");
+        }
     }
+}
+
+#[test]
+fn a_question_still_open_from_last_night_is_not_drawn_the_next_morning() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    say(&mut conn, 2, right("b.one"), noon() + MINUTE);
+    say(&mut conn, 3, pose("a.one"), noon() + 9 * 60 * MINUTE);
+    begin(&conn, &view, noon() + DAY);
+    let lots = drawn(&conn);
+    assert_eq!(lots.len(), 1);
+    assert_eq!(lots[0].1, "b.one");
+}
+
+#[test]
+fn a_drawn_item_set_among_many_others_is_warned_about_and_still_asked_for() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    let many = json!({"message": "talk", "reply": {"explained": [], "task": {"ref": "all", "items": ["a.one", "a.two", "b.one", "b.two"], "posed": "new_setting"}}});
+    let set = say(&mut conn, 2, many, tomorrow + MINUTE);
+    let warned = lots::crowded(&conn, set.turn_no).unwrap();
+    assert!(warned.contains("a.one was drawn by lot"), "{warned}");
+    assert!(fact(&conn, &view, tomorrow + 2 * MINUTE).is_some());
+    let alone = say(&mut conn, 3, pose("a.one"), tomorrow + 3 * MINUTE);
+    assert_eq!(lots::crowded(&conn, alone.turn_no), None);
 }
 
 #[test]

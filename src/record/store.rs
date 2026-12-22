@@ -339,6 +339,7 @@ CREATE TABLE IF NOT EXISTS answers(
   ref TEXT,
   guess INTEGER CHECK (guess IS NULL OR guess IN (0,1))
 );
+CREATE INDEX IF NOT EXISTS answers_task ON answers(task_no, answer_no);
 
 CREATE TABLE IF NOT EXISTS answer_items(
   answer_no INTEGER NOT NULL REFERENCES answers(answer_no),

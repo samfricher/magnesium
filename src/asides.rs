@@ -1,45 +1,72 @@
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
 
-const MOST_READ: u64 = 8 * 1024 * 1024;
+const FIRST_READ: u64 = 8 * 1024 * 1024;
+const MOST_READ: u64 = 512 * 1024 * 1024;
+const LONGEST_LINE: usize = 1024 * 1024;
 const MOST_KEPT: usize = 60_000;
 
+pub(crate) struct Said {
+    pub(crate) prompt: String,
+    pub(crate) words: String,
+    pub(crate) at_ms: Option<i64>,
+}
+
 pub(crate) fn said_before(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<String> {
-    earlier_words(&entries(&tail(transcript)?), prompt, last)
+    let whole = read_back(transcript, |entries| {
+        prompts(entries).any(|one| one == prompt)
+    })?;
+    said_to(&whole, prompt, last).map(|said| said.words)
 }
 
-pub(crate) fn left_unkept(transcript: &Path, now: Option<&str>) -> Option<(String, String)> {
-    cut_short(&entries(&tail(transcript)?), now)
+pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
+    let whole = read_back(transcript, |entries| {
+        prompts(entries).any(|one| Some(one) != now)
+    })
+    .unwrap_or_default();
+    let earlier: BTreeSet<&str> = prompts(&whole).filter(|one| Some(*one) != now).collect();
+    earlier
+        .into_iter()
+        .filter_map(|prompt| said_to(&whole, prompt, None))
+        .collect()
 }
 
-fn cut_short(entries: &[Value], now: Option<&str>) -> Option<(String, String)> {
-    let prompt = entries
+fn prompts(entries: &[Value]) -> impl Iterator<Item = &str> {
+    entries
         .iter()
-        .rev()
-        .filter(|entry| entry["type"] == "user")
+        .filter(|entry| entry["type"] == "user" && entry["isSidechain"] != true)
         .filter_map(|entry| entry["promptId"].as_str())
-        .find(|prompt| Some(*prompt) != now)?
-        .to_owned();
-    let said = earlier_words(entries, &prompt, None)?;
-    Some((prompt, said))
 }
 
-fn tail(transcript: &Path) -> Option<String> {
+fn read_back(transcript: &Path, enough: impl Fn(&[Value]) -> bool) -> Option<Vec<Value>> {
+    let length = std::fs::metadata(transcript).ok()?.len();
+    let mut read = FIRST_READ;
+    loop {
+        let found = entries(&tail(transcript, length, read)?);
+        if enough(&found) || read >= length.min(MOST_READ) {
+            return Some(found);
+        }
+        read *= 8;
+    }
+}
+
+fn tail(transcript: &Path, length: u64, read: u64) -> Option<String> {
     let mut file = File::open(transcript).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(MOST_READ)))
+    file.seek(SeekFrom::Start(length.saturating_sub(read)))
         .ok()?;
     let mut bytes = Vec::new();
-    file.take(MOST_READ).read_to_end(&mut bytes).ok()?;
+    file.take(read).read_to_end(&mut bytes).ok()?;
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn entries(transcript: &str) -> Vec<Value> {
     transcript
         .lines()
+        .filter(|line| line.len() <= LONGEST_LINE)
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect()
 }
@@ -62,33 +89,51 @@ fn asked_in_a_box(part: &Value) -> Option<String> {
     (!lines.is_empty()).then(|| format!("[A question box]\n{}", lines.join("\n")))
 }
 
-fn earlier_words(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<String> {
-    let asked = entries
-        .iter()
-        .position(|entry| entry["type"] == "user" && entry["promptId"] == prompt)?;
-    let mut said: Vec<String> = entries[asked..]
-        .iter()
-        .filter(|entry| entry["type"] == "assistant" && entry["isSidechain"] != true)
-        .filter_map(|entry| entry["message"]["content"].as_array())
-        .flatten()
-        .filter_map(|part| match part["type"].as_str() {
-            Some("text") => part["text"].as_str().map(|text| text.trim().to_owned()),
-            _ => asked_in_a_box(part),
-        })
-        .filter(|text| !text.is_empty())
-        .collect();
+fn said_to(entries: &[Value], prompt: &str, last: Option<&str>) -> Option<Said> {
+    let mut answering = None;
+    let mut at_ms = None;
+    let mut said: Vec<String> = Vec::new();
+    for entry in entries.iter().filter(|entry| entry["isSidechain"] != true) {
+        if entry["type"] == "user" {
+            answering = entry["promptId"].as_str().or(answering);
+            continue;
+        }
+        if entry["type"] != "assistant" || answering != Some(prompt) {
+            continue;
+        }
+        for part in entry["message"]["content"].as_array().into_iter().flatten() {
+            let words = match part["type"].as_str() {
+                Some("text") => part["text"].as_str().map(|text| text.trim().to_owned()),
+                _ => asked_in_a_box(part),
+            };
+            if let Some(words) = words.filter(|words| !words.is_empty()) {
+                said.push(words);
+                at_ms = entry["timestamp"].as_str().and_then(when).or(at_ms);
+            }
+        }
+    }
     if last.is_some() && said.last().map(String::as_str) == last.map(str::trim) {
         said.pop();
     }
-    let mut whole = said.join("\n\n");
-    if whole.len() > MOST_KEPT {
+    let mut words = said.join("\n\n");
+    if words.len() > MOST_KEPT {
         let end = (0..=MOST_KEPT)
             .rev()
-            .find(|at| whole.is_char_boundary(*at))
+            .find(|at| words.is_char_boundary(*at))
             .unwrap_or(0);
-        whole.truncate(end);
+        words.truncate(end);
     }
-    (!whole.is_empty()).then_some(whole)
+    (!words.is_empty()).then(|| Said {
+        prompt: prompt.to_owned(),
+        words,
+        at_ms,
+    })
+}
+
+fn when(timestamp: &str) -> Option<i64> {
+    let at = chrono::DateTime::parse_from_rfc3339(timestamp).ok()?;
+    let ahead = crate::study_day::now_ms() - chrono::Utc::now().timestamp_millis();
+    Some((at.timestamp_millis() + ahead).min(crate::study_day::now_ms()))
 }
 
 #[cfg(test)]
@@ -117,34 +162,65 @@ mod tests {
         ]
         .join("\n");
         let whole = entries(&whole);
+        let words =
+            |prompt: &str, last: Option<&str>| said_to(&whole, prompt, last).map(|said| said.words);
         assert_eq!(
-            earlier_words(&whole, "p2", Some("Now try it.")).as_deref(),
+            words("p2", Some("Now try it.")).as_deref(),
             Some("The trick is to swap the order.")
         );
         assert_eq!(
-            earlier_words(&whole, "p2", Some("Not written to the file yet.")).as_deref(),
+            words("p2", Some("Not written to the file yet.")).as_deref(),
             Some("The trick is to swap the order.\n\nNow try it.")
         );
-        assert_eq!(earlier_words(&whole, "p3", None), None);
+        assert_eq!(words("p1", None).as_deref(), Some("An older reply."));
+        assert_eq!(words("p3", None), None);
         assert_eq!(said_before(Path::new("/no/such/file"), "p2", None), None);
     }
 
     #[test]
-    fn a_question_box_and_a_reply_they_cut_short_are_found_too() {
+    fn what_was_said_before_a_long_run_of_pages_is_found_past_the_first_read() {
+        let folder = std::env::temp_dir().join(crate::ids::new_id("asides").unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        let page = line("user", "p1", &"x".repeat(3 * LONGEST_LINE), false);
+        let whole = [
+            line("user", "p1", "hello", false),
+            line("assistant", "", "Swap the order first.", false),
+            page.clone(),
+            page.clone(),
+            page,
+            line("assistant", "", "Now try it.", false),
+        ];
+        let file = folder.join("talk.jsonl");
+        std::fs::write(&file, whole.join("\n")).unwrap();
+        assert_eq!(
+            said_before(&file, "p1", Some("Now try it.")).as_deref(),
+            Some("Swap the order first.")
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_question_box_counts_as_words_and_each_earlier_prompt_keeps_its_own() {
         let asked = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
             "input": {"questions": [{"question": "Which rule?", "options": [{"label": "Chain", "description": "it is a composite"}]}]}}]}});
         let whole = [
             line("user", "p1", "hello", false),
             asked.to_string(),
             line("assistant", "", "Start with the outer", false),
+            line("user", "p2", "a notice", false),
+            line("assistant", "", "Noted.", false),
+            line("user", "p3", "wait", false),
         ]
         .join("\n");
-        let said =
-            "[A question box]\nWhich rule?\n- Chain: it is a composite\n\nStart with the outer";
-        let found = Some(("p1".to_owned(), said.to_owned()));
-        assert_eq!(cut_short(&entries(&whole), Some("p2")), found);
-        let next = format!("{whole}\n{}", line("user", "p2", "wait", false));
-        assert_eq!(cut_short(&entries(&next), Some("p2")), found);
-        assert_eq!(cut_short(&entries(&next), None), None);
+        let whole = entries(&whole);
+        let said = |prompt: &str| said_to(&whole, prompt, None).map(|said| said.words);
+        assert_eq!(
+            said("p1").as_deref(),
+            Some(
+                "[A question box]\nWhich rule?\n- Chain: it is a composite\n\nStart with the outer"
+            )
+        );
+        assert_eq!(said("p2").as_deref(), Some("Noted."));
+        assert_eq!(said("p3"), None);
     }
 }

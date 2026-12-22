@@ -635,14 +635,11 @@ pub(crate) fn host_keep_cut_short(
     let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
         return Ok(());
     };
-    let context = host_context(host);
-    if !crate::record::reply_never_kept(&workspace, &context)? {
-        return Ok(());
+    let mut unkept = Vec::new();
+    for said in crate::asides::said_to_earlier_prompts(transcript, prompt) {
+        unkept.push((host.stored_turn_id(&said.prompt)?, said));
     }
-    let Some((earlier, text)) = crate::asides::left_unkept(transcript, prompt) else {
-        return Ok(());
-    };
-    crate::record::keep_aside(&workspace, &context, &host.stored_turn_id(&earlier)?, &text)
+    crate::record::keep_replies_cut_short(&workspace, &host_context(host), unkept)
 }
 pub(crate) fn open_lesson_on_prompt(
     cwd: &Path,
@@ -653,7 +650,12 @@ pub(crate) fn open_lesson_on_prompt(
         return Ok(());
     };
     check_workspace_binding(&workspace)?;
-    if host::turns_on(prompt) {
+    let goes_on = || {
+        crate::mcp::catalog::window_surface()
+            && !prompt.trim_start().starts_with('/')
+            && crate::record::under_way(&workspace)
+    };
+    if host::turns_on(prompt) || goes_on() {
         crate::record::open_lesson(&workspace, &host_context(host))?;
     }
     Ok(())

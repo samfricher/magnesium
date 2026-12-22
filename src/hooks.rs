@@ -292,11 +292,11 @@ fn handle(
         }
         HookEvent::UserPromptSubmit => {
             let prompt = input.prompt.as_deref().expect("validated prompt");
-            if adapter::native_capture::from_claude_code(prompt) {
-                return Ok(Some(additional_context(event, FROM_CLAUDE_CODE.to_owned())));
-            }
             if let Some(path) = input.transcript_path.as_deref() {
                 adapter::host_keep_cut_short(&input.cwd, host, path, input.prompt_id.as_deref())?;
+            }
+            if adapter::native_capture::from_claude_code(prompt) {
+                return Ok(Some(additional_context(event, FROM_CLAUDE_CODE.to_owned())));
             }
             adapter::open_lesson_on_prompt(&input.cwd, host, prompt)?;
             let context = if input.prompt_id.is_none() {

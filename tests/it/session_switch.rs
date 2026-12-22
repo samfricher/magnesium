@@ -312,7 +312,10 @@ fn a_lesson_begun_before_the_record_moves_to_turn_when_the_window_resumes_it() {
         "user-prompt-submit",
         prompt("fresh", "p-1", "hello", &e),
     );
-    assert!(!in_the_record(&e, "fresh"));
+    assert!(
+        in_the_record(&e, "fresh"),
+        "a course is under way, so the window keeps a new conversation from its first message"
+    );
 }
 
 fn turned_on_by_typing(e: &TestEnvironment, session: &str) -> PathBuf {

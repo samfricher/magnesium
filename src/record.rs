@@ -644,7 +644,7 @@ pub(crate) fn keep_reply(
     );
     let event = match captured {
         Err(error) if error.starts_with(ALREADY_KEPT) => {
-            return aside(&conn, host, key, text);
+            return aside(&conn, host, key, text, crate::study_day::now_ms());
         }
         captured => captured?,
     };
@@ -666,28 +666,64 @@ pub(crate) fn keep_aside(
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
     };
-    aside(&conn, host, key, text)
+    aside(&conn, host, key, text, crate::study_day::now_ms())
 }
 
-pub(crate) fn reply_never_kept(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
+pub(crate) fn keep_replies_cut_short(
+    workspace: &Workspace,
+    host: &HostContext,
+    said: Vec<(String, crate::asides::Said)>,
+) -> Result<(), String> {
+    if said.is_empty() {
+        return Ok(());
+    }
     let Some(conn) = in_lesson(workspace, host)? else {
-        return Ok(false);
+        return Ok(());
     };
-    conn.query_row(
-        "SELECT speaker = 'learner' FROM messages
-          WHERE host_kind = ?1 AND host_thread_id = ?2 ORDER BY rowid DESC LIMIT 1",
-        params![host.host_kind, host.host_thread_id],
-        |r| r.get(0),
-    )
-    .optional()
-    .map(|kept| kept.unwrap_or(false))
-    .map_err(store::fail)
+    let opened: Option<i64> = conn
+        .query_row(
+            "SELECT min(captured_ms) FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2",
+            params![host.host_kind, host.host_thread_id],
+            |r| r.get(0),
+        )
+        .map_err(store::fail)?;
+    for (key, said) in said {
+        let kept: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
+                                 AND external_event_key = ?3 AND speaker = 'tutor')",
+                params![host.host_kind, host.host_thread_id, key],
+                |r| r.get(0),
+            )
+            .map_err(store::fail)?;
+        let at_ms = said.at_ms.unwrap_or_else(crate::study_day::now_ms);
+        if !kept && opened.is_some_and(|opened| at_ms >= opened) {
+            aside(&conn, host, &key, &said.words, at_ms)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn under_way(workspace: &Workspace) -> bool {
+    store::open_read(workspace)
+        .ok()
+        .flatten()
+        .is_some_and(|conn| {
+            conn.query_row("SELECT EXISTS(SELECT 1 FROM turns)", [], |r| r.get(0))
+                .unwrap_or(false)
+        })
 }
 
 const ALREADY_KEPT: &str = "event_key_conflict";
 const MOST_ASIDES: usize = 40;
 
-fn aside(conn: &Connection, host: &HostContext, key: &str, text: &str) -> Result<(), String> {
+fn aside(
+    conn: &Connection,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+    at_ms: i64,
+) -> Result<(), String> {
     for nth in 1..=MOST_ASIDES {
         let kept = log::capture(
             conn,
@@ -704,7 +740,7 @@ fn aside(conn: &Connection, host: &HostContext, key: &str, text: &str) -> Result
                 metadata: crate::message::Metadata::default(),
             },
             crate::message::Origin::HostObserved,
-            crate::study_day::now_ms(),
+            at_ms,
         );
         match kept {
             Err(error) if error.starts_with(ALREADY_KEPT) => {}

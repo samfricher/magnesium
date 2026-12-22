@@ -49,6 +49,7 @@ const A_SHORT_DAY: i64 = 60;
 const A_LONG_DAY: i64 = 180;
 const MARK_ASKED_WITHIN_DAYS: i64 = 45;
 const WARM_MS: i64 = 6 * 60 * 60 * 1000;
+const MOST_NAMED: i64 = 3;
 
 const MET: &str = "met";
 const NEVER: &str = "never";
@@ -71,6 +72,7 @@ impl Leaf {
 }
 
 struct Frame {
+    test_at: Option<String>,
     leaves: Vec<Leaf>,
 }
 
@@ -136,6 +138,16 @@ fn worked_today(conn: &Connection, now_ms: i64) -> BTreeSet<String> {
     items
 }
 
+fn asked_and_open(conn: &Connection) -> BTreeSet<String> {
+    let moves = super::state::Moves::load(conn);
+    super::facts::open_task_row(conn, None)
+        .map(|(task, _, _)| super::facts::task_items(conn, task))
+        .unwrap_or_default()
+        .iter()
+        .map(|item| moves.home(item))
+        .collect()
+}
+
 fn touches(view: &RecordView, items: &BTreeSet<String>, leaf: &str) -> bool {
     items.contains(leaf)
         || untried::idea_of(view, leaf).is_some_and(|idea| items.contains(&idea))
@@ -191,7 +203,8 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
     let every = untried::leaves(view, &target.slug, &|_| true);
     let kept = schedule::askable_now(Some(conn), view, target, now_ms);
     let known = known(conn, view, now_ms);
-    let today = worked_today(conn, now_ms);
+    let mut today = worked_today(conn, now_ms);
+    today.extend(asked_and_open(conn));
     let topic_of = |item: &str| {
         target
             .topics
@@ -263,12 +276,16 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
         .filter(|leaf| leaf.weight > 0.0)
         .collect();
     leaves.sort_by(|a, b| a.item.cmp(&b.item));
-    Frame { leaves }
+    Frame {
+        test_at: target.at.clone(),
+        leaves,
+    }
 }
 
 impl Frame {
     fn words(&self) -> String {
         json!({
+            "test_at": self.test_at,
             "leaves": self.leaves.iter().map(|leaf| json!({
                 "item": leaf.item, "idea": leaf.idea, "topic": leaf.topic, "weight": leaf.weight, "state": leaf.state, "questions": leaf.questions,
             })).collect::<Vec<_>>(),
@@ -445,12 +462,12 @@ fn waiting(
     let posed = posed_since(conn, lots.first()?.2, &moves).ok()?;
     let today = worked_today(conn, now_ms);
     let kept = schedule::askable_now(Some(conn), view, target, now_ms);
-    let sitting = super::facts::sitting_start(conn, now_ms);
+    let since = super::facts::sitting_start(conn, now_ms).min(day_starts(now_ms));
     let chosen = schedule::choices(conn, &moves, Some(&target.slug), now_ms);
     let put_off = |item: &str| {
         chosen
             .get(item)
-            .is_some_and(|(choice, at)| choice == "set_aside" && *at >= sitting)
+            .is_some_and(|(choice, at)| choice == "set_aside" && *at >= since)
     };
     lots.into_iter()
         .map(|(item, question, _)| (moves.home(&item), question))
@@ -469,11 +486,32 @@ fn posed_since(
 ) -> rusqlite::Result<BTreeSet<String>> {
     conn.prepare(
         "SELECT i.item FROM task_items i JOIN tasks k ON k.task_no = i.task_no
-           JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1",
+           JOIN turns t ON t.turn_no = k.turn_no
+          WHERE t.at_ms >= ?1
+            AND (SELECT count(*) FROM task_items n WHERE n.task_no = k.task_no) <= ?2",
     )?
-    .query_map([since], |r| r.get::<_, String>(0))?
+    .query_map([since, MOST_NAMED], |r| r.get::<_, String>(0))?
     .map(|item| item.map(|item| moves.home(&item)))
     .collect()
+}
+
+pub(crate) fn crowded(conn: &Connection, turn_no: i64) -> Option<String> {
+    let item: String = conn
+        .query_row(
+            "SELECT l.item FROM turns t JOIN lots l ON l.day = t.day
+               JOIN tasks k ON k.turn_no = t.turn_no
+               JOIN task_items i ON i.task_no = k.task_no AND i.item = l.item
+              WHERE t.turn_no = ?1
+                AND (SELECT count(*) FROM task_items n WHERE n.task_no = k.task_no) > ?2
+              ORDER BY l.nth LIMIT 1",
+            [turn_no, MOST_NAMED],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()??;
+    Some(format!(
+        "{item} was drawn by lot, and a question that names more than {MOST_NAMED} items says little about any of them: set {item} in a question of its own"
+    ))
 }
 
 pub(crate) fn adds_a_drawn_item(

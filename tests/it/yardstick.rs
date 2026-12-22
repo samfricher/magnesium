@@ -1,4 +1,4 @@
-use crate::support::{TestEnvironment, repo_root, run_hook_off, v2};
+use crate::support::{TestEnvironment, repo_root, run_hook_in_window, run_hook_off, v2};
 use serde_json::{Value, json};
 use std::process::Command;
 
@@ -102,6 +102,38 @@ fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept() {
     let kept = asides(&e);
     assert_eq!(kept.len(), before + 1, "{kept:?}");
     assert_eq!(kept.last().unwrap(), "Because the first step is");
+
+    let notice = "<task-notification>the planner is done</task-notification>";
+    said.extend([user("p3"), user("p4"), words("Look at who queues, and so")]);
+    with_transcript(&e, "user-prompt-submit", "p5", notice, &said);
+    let kept = asides(&e);
+    assert_eq!(kept.len(), before + 2, "{kept:?}");
+    assert_eq!(kept.last().unwrap(), "Look at who queues, and so");
+    with_transcript(&e, "user-prompt-submit", "p6", "ok", &said);
+    assert_eq!(asides(&e).len(), before + 2, "each is kept once");
+}
+
+#[test]
+fn a_new_conversation_in_the_window_is_kept_from_its_first_message_once_a_course_is_under_way() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let messages = || -> i64 {
+        rusqlite::Connection::open(e.workspace.join(".magnesium/record.sqlite"))
+            .and_then(|db| db.query_row("SELECT count(*) FROM messages", [], |r| r.get(0)))
+            .unwrap_or(0)
+    };
+    let in_window = |thread: &str, id: &str| {
+        let input = json!({"session_id": thread, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "explain rent caps", "prompt_id": id});
+        v2::context(&run_hook_in_window(&e, "user-prompt-submit", input))
+    };
+    in_window("first", "q1");
+    assert_eq!(messages(), 0, "nothing is kept before there is a course");
+    prompt(&e, "p1", "/magnesium:learn price ceilings");
+    turn(&e, json!({"message": "talk"}));
+    let before = messages();
+    let notice = in_window("second", "q2");
+    assert!(notice.contains("A lesson is active"), "{notice}");
+    assert_eq!(messages(), before + 1);
 }
 
 fn read_by_the_yardstick(e: &TestEnvironment) -> Value {
