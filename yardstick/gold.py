@@ -157,6 +157,7 @@ def generated(seed: int) -> list[Gold]:
     return found
 
 
+ROUNDS = 4
 KEPT = load(HERE / "gold.json")
 WRITTEN = [Gold(one["name"], one["kind"], Case(**{**one["case"], "photos": [HERE / "gold-pages" / name for name in one["case"].get("photos", [])]}), one["least"], one["most"], one.get("handed"), one.get("declined")) for one in KEPT["answers"]]
 
@@ -274,8 +275,8 @@ def reading_exam(kept: Path | None = None) -> dict:
     return {"wrong": [one for wrong, _ in found for one in wrong], "read": sum(read for _, read in found)}
 
 
-def cases(seed: int) -> list[Gold]:
-    return generated(seed) + WRITTEN
+def cases(seed: int, rounds: int = 1) -> list[Gold]:
+    return [case for one in range(rounds) for case in generated(seed * ROUNDS + one)] + WRITTEN
 
 
 def handed_over(rows: list[dict]) -> dict:
@@ -284,7 +285,7 @@ def handed_over(rows: list[dict]) -> dict:
 
 
 def exam(seed: int, kept: Path | None = None, only=None) -> list[dict]:
-    chosen = [g for g in cases(seed) if only is None or only(g)]
+    chosen = [g for g in cases(seed, ROUNDS) if only is None or only(g)]
 
     def work(gold: Gold) -> dict:
         verdicts = marker.marked(gold.case, kept)

@@ -180,13 +180,16 @@ class TheScore(unittest.TestCase):
     def test_the_likely_range_still_holds_the_truth_when_the_markers_are_wrong_about_two_kinds_of_six(self):
         leaves = [leaf(f"k{n}", 1 / 6, questions=[f"qk{n}"]) for n in range(6)]
         for denied in (0, 1, 2):
-            record, r, found = Made(), random.Random(denied), []
-            for day in range(1, 61):
-                lot = record.draw(at(day), leaves)
-                seen = float(r.random() < 0.7 and int(lot["item"][1:]) >= denied)
-                found.append(lots.Drawn(lot, "answered", low=seen, high=seen))
-            low, high = score.score(record, "m", found, paper(**{one["item"]: 1 / 6 for one in leaves})).likely
-            self.assertTrue(low < 0.7 < high, (denied, low, high))
+            held = 0
+            for seed in range(20):
+                record, r, found = Made(), random.Random(f"{denied}/{seed}"), []
+                for day in range(1, 61):
+                    lot = record.draw(at(day), leaves)
+                    seen = float(r.random() < 0.7 and int(lot["item"][1:]) >= denied)
+                    found.append(lots.Drawn(lot, "answered", low=seen, high=seen))
+                low, high = score.score(record, "m", found, paper(**{one["item"]: 1 / 6 for one in leaves})).likely
+                held += low < 0.7 < high
+            self.assertGreaterEqual(held, 17, denied)
 
     def test_many_noted_questions_of_one_kind_are_still_one_kind(self):
         kinds = {f"{n}": n % 4 for n in range(24)}
