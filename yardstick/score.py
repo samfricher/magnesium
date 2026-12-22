@@ -65,7 +65,6 @@ class Score:
     likely: tuple[float, float] = (0.0, 1.0)
     allowed: tuple[float, float] = (estimate.FALSE_PASS, 0.0)
     denied: tuple[float, float] = (estimate.FALSE_FAIL, 0.0)
-    known: float = 1.0
     met: float | None = None
     never: float | None = None
     cut: float | None = None
@@ -223,7 +222,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
     if not drawn or paper is None:
         return found
     by_day, days, reached = defaultdict(list), [], defaultdict(float)
-    known = found.known = paper.returning
+    known = paper.returning
     for one in drawn:
         by_day[one.lot["day"]].append(one)
     for _, ones in sorted(by_day.items()):
