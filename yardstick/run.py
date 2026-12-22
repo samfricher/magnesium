@@ -61,7 +61,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in found.drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
-            "claims": claimed(drawn), "real_mark": marks and marks[-1]["got"] / marks[-1]["out_of"] or None}
+            "claims": claimed(drawn), "real_mark": marks[-1]["got"] / marks[-1]["out_of"] if marks else None, "no_mark": bars.unmarked(record, now_ms)}
 
 
 def verdict(found: lots.Score, anchored: bool, tampered: list[str]) -> str:
@@ -91,9 +91,13 @@ def shown(found: dict) -> str:
                      f"From {found['drawn']} questions drawn by lot, marked blind.")
     if found["met"] is not None:
         lines.append(f"Of the plan: {percent(found['met'])} met, {percent(found['never'])} never met, {percent(found['cut'])} cut. What was never met or was cut counts as nothing.")
-    if found["real_mark"] is not None:
+    if found["real_mark"] is not None and found["says"] == "a verdict":
         inside = found["at_least"] <= found["real_mark"] <= found["at_most"]
         lines.append(f"The real test came back at {percent(found['real_mark'])}, {'inside' if inside else 'OUTSIDE'} that range.")
+    elif found["real_mark"] is not None:
+        lines.append(f"The real test came back at {percent(found['real_mark'])}. There is no range to lay it beside.")
+    if found["no_mark"]:
+        lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. A real mark is the only outside check of this score.")
     if found["claims"]:
         c = found["claims"]
         lines.append(f"The scheduler said {percent(c['said'])} of the drawn questions would come back; {percent(c['was'])} did (n={c['n']}).")
@@ -106,10 +110,14 @@ def shown(found: dict) -> str:
 
 
 def compared(before: dict, after: dict) -> str:
-    fails = [{b["name"] for b in one["bars"] if b["state"] == "FAILS"} for one in (before, after)]
-    new, thin = sorted(fails[1] - fails[0]), [one["says"] for one in (before, after) if one["says"] != "a verdict"]
+    states = [{b["name"]: b["state"] for b in one["bars"]} for one in (before, after)]
+    failing = sorted(name for name, state in states[1].items() if state == "FAILS" and states[0].get(name) != "FAILS")
+    new, unseen = [name for name in failing if states[0].get(name) == "clear"], [name for name in failing if states[0].get(name) != "clear"]
+    thin = [one["says"] for one in (before, after) if one["says"] != "a verdict"]
     if new:
         return f"Worse: it now fails {', '.join(new)}."
+    if unseen:
+        return f"No verdict: it fails {', '.join(unseen)}, which the first score had nothing to check for."
     if thin:
         return f"No verdict: {thin[0]}."
     if after["at_least"] > before["at_most"]:
@@ -158,7 +166,7 @@ def main():
         rows = []
         for course in args.courses:
             record = Record(course)
-            rows += replay.claims(record, record.next_target(date.min), args.binary)
+            rows += replay.claims(record, args.binary)
         print(replay.shown(replay.reading(rows)))
     elif args.move == "compare":
         print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))

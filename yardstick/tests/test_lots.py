@@ -97,6 +97,29 @@ def scored(low, high, n=40, panel=None, leaves=LEAVES):
     return lots.score("m", found, panel)
 
 
+    def test_a_drawn_idea_later_merged_into_another_is_still_found(self):
+        record = Made()
+        lot = drawn(record)
+        record.moves[lot["item"]] = "merged"
+        record.answer("merged", at(1, 8))
+        self.assertEqual(self.state(record, lot), "answered")
+
+    def test_the_first_answer_to_the_question_is_the_one_marked(self):
+        record = Made()
+        lot = drawn(record)
+        task = record.set(lot["item"], at(1, 7))
+        record.answer("other", at(1, 8), words="First try.", task=task)
+        record.answer(lot["item"], at(1, 9), words="After more talk.", task=task)
+        self.assertEqual(record.said(lots.found(record, lot).answer), "First try.")
+        both = Made()
+        lot = drawn(both)
+        task = both.set(lot["item"], at(1, 7), also=("other",))
+        both.answer("other", at(1, 8), task=task, help="hint")
+        both.answer(lot["item"], at(1, 8), task=task)
+        both.answers[1]["turn_no"] = both.answers[0]["turn_no"]
+        self.assertEqual(self.state(both, lot), "answered")
+
+
 class TheScore(unittest.TestCase):
     def test_all_right_on_half_the_plan_is_half_and_no_more(self):
         found = scored(1.0, 1.0)

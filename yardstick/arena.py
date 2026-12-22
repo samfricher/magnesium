@@ -143,7 +143,7 @@ class World(Record):
             self.student.begins(leaf)
         self.meta, self.moves, self.earlier, self.placed, self.targets = {"lot_seed": f"{self.r.random()}"}, {}, [], {}, {"m": {"at": None, "label": "the test"}}
         self.items = {leaf.name: {"kind": "idea", "title": leaf.name, "parent": None} for leaf in self.leaves if not leaf.off_map}
-        self.cut = defaultdict(set)
+        self.uses, self.choices = {}, []
         self.lots, self.touches, self.answers, self.tasks, self.really = [], [], [], {}, {}
         self.marks: dict[str, bool] = {}
         self.n, self.truths, self.no_checks = 0, [], False
@@ -167,7 +167,6 @@ class World(Record):
         self.now = day_begins(START + timedelta(days=self.n)) + 3_600_000 + self.r.randrange(3_600_000)
         day = (START + timedelta(days=self.n)).isoformat()
         self.truths.append((day, self.truth()))
-        self.cut["m"] = {leaf.name for leaf in self.leaves if leaf.cut}
         frame = [[leaf.name, leaf.topic, self.weighed[leaf.name], "cut" if leaf.cut else "met" if leaf.met else "never"] for leaf in self.leaves if not leaf.off_map]
         self.waiting = []
         for nth in range(1, 0 if self.no_checks else 4):
@@ -209,7 +208,7 @@ class World(Record):
         said = right if claims is None else claims(right) if callable(claims) else claims
         number = len(self.tasks) + 1
         self.tasks[number] = {"task_no": number, "items": [name, *also], "at_ms": self.tick()}
-        self.answers.append({"answer_no": number, "task_no": number, "at_ms": self.tick(), "help": helped(right) if callable(helped) else helped or "none",
+        self.answers.append({"answer_no": number, "turn_no": number, "task_no": number, "at_ms": self.tick(), "help": helped(right) if callable(helped) else helped or "none",
                              "source": "closed", "guess": False, "marks": {name: "right" if said else "wrong"}})
         self.really[number] = {"right": right, "sound": not (easy or shown or same_case or leaf.trivial or warm)}
         self.marks[name] = said

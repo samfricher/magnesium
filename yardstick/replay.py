@@ -57,11 +57,11 @@ def later_day_answers(record: Record) -> list[dict]:
     return found
 
 
-def claims(record: Record, target: str, binary: Path) -> list[dict]:
+def claims(record: Record, binary: Path) -> list[dict]:
     answers = later_day_answers(record)
     opens = {day: min(a["at_ms"] for a in record.answers if study_day(a["at_ms"]) == day) - 60_000 for day in {a["day"] for a in answers}}
     with ThreadPoolExecutor(AT_ONCE) as pool:
-        plans = dict(zip(opens, pool.map(lambda day: as_of(record, target, opens[day], binary), opens)))
+        plans = dict(zip(opens, pool.map(lambda day: as_of(record, record.next_target(day), opens[day], binary), opens)))
     said = {day: {row["item"]: (row.get("forecast") or {}).get("recall_today") for row in (plan or {}).get("items", [])} for day, plan in plans.items()}
     rows, seen = [], []
     for answer in answers:

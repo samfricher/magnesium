@@ -6,14 +6,17 @@ import sqlite3
 import tempfile
 from collections import defaultdict
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from common import day_begins, study_day
 
-PICTURE = r"\.(?:png|jpe?g|heic|webp|gif|pdf)"
-WORKING = re.compile(r"^Photos? of my working: *(.+)$", re.M | re.I)
-NAMED = re.compile(r"@\"([^\"\n]+?" + PICTURE + r")\"|@(/\S+?" + PICTURE + r")(?=\s|$)", re.I)
+ENDS = r"\.[A-Za-z0-9]{1,5}"
+HANDED_IN = re.compile(r"^(?:Photos?|Files?) of my working: *(.+)$", re.M | re.I)
+SENT = re.compile(r"^(?:A file|Files) for you to read: *(.+?)\. (?:It|They) may be my working or .+$", re.M | re.I)
+NAMED = re.compile(r"@\"([^\"\n]+?" + ENDS + r")\"|@(/\S+?" + ENDS + r")(?=\s|$)")
+OWN_WORK = re.compile(r"\bmy (?:own )?(?:solutions?|answers?|work|working|attempts?|proofs?)\b", re.I)
+NEEDED = ("meta", "turns", "touches", "tasks", "task_items", "answers", "marks")
 
 
 def copied(path: Path, into: Path) -> Path | None:
@@ -55,6 +58,9 @@ class Record:
         with closing(sqlite3.connect(path)) as db:
             db.row_factory = sqlite3.Row
             tables = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
+            lacking = [name for name in NEEDED if name not in tables]
+            if lacking:
+                raise SystemExit(f"{self.folder}: the record has no {', '.join(lacking)}, so it cannot be read")
 
             def rows(sql: str, needs: str) -> list[dict]:
                 return [dict(row) for row in db.execute(sql)] if needs in tables else []
@@ -88,6 +94,9 @@ class Record:
             setattr(self, name, [row for row in getattr(self, name) if row[when] < ms])
         for name in ("messages", "turns", "tasks"):
             setattr(self, name, {key: row for key, row in getattr(self, name).items() if row["at_ms"] < ms})
+        for name in ("touches", "answers", "test_marks"):
+            setattr(self, name, [row for row in getattr(self, name) if row["turn_no"] in self.turns])
+        self.tasks = {key: row for key, row in self.tasks.items() if row["turn_no"] in self.turns}
         self.items = {key: row for key, row in self.items.items() if row["added_ms"] is None or row["added_ms"] < ms}
 
     def next_target(self, today: date) -> str:
@@ -98,22 +107,20 @@ class Record:
         return min(ahead or days, key=lambda slug: abs((days[slug] - today).days))
 
     def read_map(self, path: Path | None):
-        self.items, self.targets, self.uses, self.cut, self.placed = {}, {}, defaultdict(list), defaultdict(set), {}
+        self.items, self.targets, self.uses, self.placed = {}, {}, defaultdict(list), {}
         if path is None:
             return
         with closing(sqlite3.connect(path)) as db:
             db.row_factory = sqlite3.Row
             has = {name: {c[1] for c in db.execute(f"PRAGMA table_info({name})")} for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             if "items" in has:
-                self.items = {r["id"]: dict(r) for r in db.execute("SELECT id, kind, title, parent, file, marks, added_ms, ref FROM items")}
+                held = ", ".join(name if name in has["items"] else f"NULL AS {name}" for name in ("id", "kind", "title", "parent", "added_ms"))
+                self.items = {r["id"]: dict(r) for r in db.execute(f"SELECT {held} FROM items")}
             if "targets" in has:
                 self.targets = {r["slug"]: dict(r) for r in db.execute("SELECT slug, label, at FROM targets")}
             if "uses" in has:
                 for r in db.execute("SELECT item, uses FROM uses"):
                     self.uses[r["item"]].append(r["uses"])
-            if "scope" in has:
-                for r in db.execute("SELECT target, ref FROM scope WHERE state = 'cut'"):
-                    self.cut[r["target"]].add(r["ref"])
             if "earlier_placements" in has:
                 self.placed = {r["answer"]: self.home(r["item"]) for r in db.execute("SELECT answer, item FROM earlier_placements WHERE item IS NOT NULL ORDER BY placement_no")}
 
@@ -157,21 +164,35 @@ class Record:
                 and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != turn["learner_event"]]
         return "\n\n".join([*rest, own] if own else rest)
 
-    def photos(self, words: str, there: bool = True) -> list[Path]:
-        found = []
-        names = [name.strip() for line in WORKING.findall(words) for name in re.split(r",\s+(?=\S+/|/)", line)]
-        for name in names + [one or two for one, two in NAMED.findall(words)]:
-            path = Path(name) if name.startswith("/") else self.folder / name
-            if not there or path.is_file():
-                found.append(path)
-        return found
+    def sent(self, words: str) -> list[Path]:
+        names = [name.strip() for line in HANDED_IN.findall(words) + SENT.findall(words) for name in re.split(r",\s+(?=\S+/|/)", line)]
+        names += [one or two for one, two in NAMED.findall(words)]
+        return [Path(name) if name.startswith("/") else self.folder / name for name in names]
+
+    def photos(self, words: str) -> list[Path]:
+        return [path for path in self.sent(words) if path.is_file()]
+
+    def hands_in(self, words: str) -> bool:
+        return bool(HANDED_IN.search(words) or self.sent(words) and OWN_WORK.search(SENT.sub("", words)))
 
     def between(self, thread: str, after_ms: int, before_ms: int) -> list[dict]:
         return [m for m in self.messages.values() if m["thread"] == thread and after_ms < m["at_ms"] < before_ms and m["speaker"] in ("learner", "tutor")]
 
+    def test_at(self, target: str | None) -> datetime | None:
+        try:
+            return datetime.fromisoformat((self.targets.get(target) or {}).get("at") or "")
+        except ValueError:
+            return None
+
     def test_day(self, target: str | None) -> date | None:
-        at = (self.targets.get(target) or {}).get("at")
-        return date.fromisoformat(at[:10]) if at else None
+        at = self.test_at(target)
+        return at.date() if at else None
+
+    def begins(self, target: str | None) -> int | None:
+        at = self.test_at(target)
+        if at is None:
+            return None
+        return int(at.timestamp() * 1000) if at.hour or at.minute else day_begins(at.date())
 
     def days(self) -> list[date]:
         return sorted({study_day(a["at_ms"]) for a in self.answers})
@@ -182,11 +203,13 @@ class Record:
             same & set(a["marks"]) and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
 
     def key(self, item: str) -> str:
+        item = self.home(item)
         return self.idea(item) or item
 
-    def in_scope(self, item: str, target: str | None) -> bool:
-        return not {item, self.idea(item)} & self.cut[target]
+    def let_go(self, item: str, target: str | None) -> bool:
+        said = [row["choice"] for row in self.choices if row["target"] in (None, target) and self.key(row["item"]) == self.key(item)]
+        return bool(said) and said[-1] == "cut"
 
     def day_of(self, ms: int) -> tuple[int, int]:
-        begin = day_begins(study_day(ms))
-        return begin, begin + 86_400_000
+        day = study_day(ms)
+        return day_begins(day), day_begins(day + timedelta(days=1))

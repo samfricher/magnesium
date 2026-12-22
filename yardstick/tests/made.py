@@ -1,5 +1,4 @@
 import json
-from collections import defaultdict
 from datetime import date, timedelta
 
 import lots
@@ -19,7 +18,7 @@ class Made(Record):
         self.name, self.folder = "made", None
         self.items = {name: {"kind": "idea", "title": f"The idea {name}", "parent": None, "added_ms": 0} for name in items}
         self.targets = {"m": {"slug": "m", "label": "Midterm", "at": (FIRST + timedelta(days=test_on)).isoformat() if test_on is not None else None}}
-        self.meta, self.moves, self.placed, self.cut = {"lot_seed": "seed"}, {}, {}, defaultdict(set)
+        self.meta, self.moves, self.placed, self.uses = {"lot_seed": "seed"}, {}, {}, {}
         self.lots, self.touches, self.answers, self.earlier, self.test_marks, self.choices = [], [], [], [], [], []
         self.tasks, self.turns, self.messages = {}, {}, {}
 

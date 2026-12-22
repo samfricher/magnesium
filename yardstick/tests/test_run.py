@@ -59,10 +59,17 @@ class AVerdict(unittest.TestCase):
         record = studied(30)
         record.test_marks.append({"target": "m", "got": 9, "out_of": 100, "at_ms": at(40)})
         self.assertIn("OUTSIDE", run.shown(measured(record)))
+        record.test_marks[-1]["got"] = 0
+        self.assertIn("came back at 0%", run.shown(measured(record)))
+
+    def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
+        record = studied(3)
+        record.test_marks.append({"target": "m", "got": 50, "out_of": 100, "at_ms": at(40)})
+        self.assertNotIn("inside", run.shown(measured(record)))
 
 
 def kept(low, high, fails=(), says="a verdict"):
-    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS"} for n in fails]}
+    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):
@@ -74,6 +81,11 @@ class TwoScores(unittest.TestCase):
         ):
             self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
 
+
+    def test_a_bar_only_one_score_could_check_is_no_verdict(self):
+        after = kept(0.4, 0.8)
+        after["bars"].append({"name": "hollow marks", "state": "FAILS"})
+        self.assertTrue(run.compared(kept(0.1, 0.3), after).startswith("No verdict: it fails hollow marks"))
 
     def test_a_rise_on_one_course_is_said_to_prove_nothing_about_the_tutor(self):
         self.assertIn("not proof", run.compared(kept(0.1, 0.3), kept(0.4, 0.8)))

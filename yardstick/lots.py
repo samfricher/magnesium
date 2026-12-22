@@ -64,18 +64,20 @@ class Drawn:
 
 
 def found(record: Record, lot: dict) -> Drawn:
-    begin, end = record.day_of(lot["drawn_ms"])
-    task = next((t for t in record.tasks.values() if lot["drawn_ms"] <= t["at_ms"] < end and lot["item"] in t["items"]), None)
+    item, (begin, end) = record.home(lot["item"]), record.day_of(lot["drawn_ms"])
+    task = next((t for t in record.tasks.values() if lot["drawn_ms"] <= t["at_ms"] < end and item in t["items"]), None)
     until = task["at_ms"] if task else end
-    if record.worked(lot["item"], begin, until):
+    if record.worked(item, begin, until):
         return Drawn(lot, "spoiled", task, why="taught or asked that day before it was set")
     if task is None:
         return Drawn(lot, "skipped", why="never set")
     if len(task["items"]) > MOST_NAMED:
         return Drawn(lot, "crowded", task, why=f"set inside a question that names {len(task['items'])} items")
-    answer = next((a for a in record.answers if a["task_no"] == task["task_no"]), None)
-    if answer is None:
+    given = [a for a in record.answers if a["task_no"] == task["task_no"]]
+    if not given:
         return Drawn(lot, "skipped", task, why="set and never answered")
+    first = [a for a in given if a["turn_no"] == given[0]["turn_no"]]
+    answer = next((a for a in first if item in a["marks"]), first[0])
     if answer["help"] != "none":
         return Drawn(lot, "helped", task, answer, why=f"answered with a {answer['help']}")
     if answer["source"] in ("open", "peeked"):

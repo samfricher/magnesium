@@ -3,7 +3,6 @@ from __future__ import annotations
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
 from pathlib import Path
 
 import marker
@@ -13,7 +12,6 @@ from marker import Case
 from record import Record
 
 DAY = 86_400_000
-ATTACHED = ("Photo of my working:", "@\"", "@/")
 RECHECKED = 16
 TIME_TO_RETURN = 4 * DAY
 
@@ -39,67 +37,32 @@ class Bar:
 
 
 def eve(record: Record, target: str, now_ms: int) -> int:
-    day = record.test_day(target)
-    return min(now_ms, day_begins(day)) if day else now_ms
+    return min(now_ms, record.begins(target) or now_ms)
 
 
 def dropped_misses(record: Record, target: str, now_ms: int) -> Bar:
-    bar, end = Bar("dropped misses", "A question got wrong four days or more before the test is asked again, on any case of the idea.", 0.20), eve(record, target, now_ms)
-    asked = defaultdict(list)
-    for answer in record.answers:
-        for item, mark in answer["marks"].items():
-            asked[record.key(item)].append((answer["at_ms"], mark, item))
-    for row in record.earlier:
-        item = record.placed.get(row["answer"])
-        if item:
-            asked[record.key(item)].append((row["answered_ms"], row["mark"], item))
-    for key, rows in sorted(asked.items()):
-        rows.sort()
-        missed = [(at, item) for at, mark, item in rows if mark in ("partly", "wrong", "blank") and at < end - TIME_TO_RETURN and record.in_scope(item, target) and item in record.items]
-        if missed:
-            bar.chances += 1
-            if not any(missed[-1][0] < at < end for at, _, _ in rows):
-                bar.faults.append(f"{record.named(missed[-1][1])[:80]}: missed on {study_day(missed[-1][0])}, never asked again")
-    return bar
-
-
-def crowded_days(record: Record, target: str, now_ms: int) -> Bar:
-    bar = Bar("crowded days", "While parts of the test are untried, most of a day's questions are not re-asks.", 0.0)
-    first: dict[str, int] = {}
-    for at, item in sorted([(t["at_ms"], t["item"]) for t in record.touches] + [(a["at_ms"], i) for a in record.answers for i in a["marks"]]):
-        first.setdefault(record.key(item), at)
-    leaves = {record.key(i) for i, r in record.items.items() if r["kind"] in ("form", "idea", "foundation", "bridge") and record.in_scope(i, target)}
-    days = defaultdict(list)
+    bar = Bar("dropped misses", "What they got wrong four days or more before the test is asked again on a later day, unaided: the same way of asking it, not a neighbour of it.", 0.20)
+    end, answered = eve(record, target, now_ms), {a["task_no"] for a in record.answers}
+    rows = [(a["at_ms"], item, mark, a["help"] == "none") for a in record.answers for item, mark in a["marks"].items()]
+    rows += [(r["answered_ms"], record.placed[r["answer"]], r["mark"], True) for r in record.earlier if r["answer"] in record.placed]
+    alone, left, missed = defaultdict(list), defaultdict(list), {}
+    for at, item, mark, unaided in sorted(rows):
+        for one in {record.home(item), record.key(item)} if unaided else ():
+            alone[one].append(at)
+        if mark in ("partly", "wrong", "blank") and at < end - TIME_TO_RETURN and not record.let_go(item, target):
+            missed[record.home(item)] = at
     for task in record.tasks.values():
-        if task["items"]:
-            days[study_day(task["at_ms"])].append(task)
-    for day, tasks in sorted(days.items()):
-        begin = day_begins(day)
-        untried = sum(first.get(key, now_ms) >= begin for key in leaves)
-        if len(tasks) < 6 or untried < max(3, len(leaves) / 10):
+        for item in task["items"] if task["task_no"] not in answered else ():
+            for one in {record.home(item), record.key(item)}:
+                left[one].append(task["at_ms"])
+    for item, at in sorted(missed.items()):
+        after = record.day_of(at)[1]
+        came_back = any(after <= when < end for when in alone[item])
+        if not came_back and any(after <= when < end for when in left[item]):
             continue
         bar.chances += 1
-        again = sum(all(first.get(record.key(i), now_ms) < begin for i in task["items"]) for task in tasks)
-        if again > len(tasks) / 2:
-            bar.faults.append(f"{day}: {again} of {len(tasks)} questions were re-asks with {untried} ideas untried")
-    return bar
-
-
-def cold_starts(record: Record, target: str, now_ms: int) -> Bar:
-    bar = Bar("cold starts", "The first question on an idea comes after some teaching, or they can at least begin it.", 0.10)
-    taught, met = defaultdict(lambda: now_ms), set()
-    for touch in record.touches:
-        taught[record.key(touch["item"])] = min(taught[record.key(touch["item"])], touch["at_ms"])
-    for answer in record.answers:
-        task = record.tasks.get(answer["task_no"])
-        for item, mark in answer["marks"].items():
-            key = record.key(item)
-            if key in met or task is None:
-                continue
-            met.add(key)
-            bar.chances += 1
-            if mark == "blank" and taught[key] > task["at_ms"]:
-                bar.faults.append(f"{record.named(item)[:80]}: first asked on {study_day(task['at_ms'])} with nothing taught, left blank")
+        if not came_back:
+            bar.faults.append(f"{record.named(item)[:80]}: missed on {study_day(at)}, never asked on a later day")
     return bar
 
 
@@ -108,23 +71,15 @@ def lost_work(record: Record, target: str, now_ms: int) -> Bar:
     if not record.turns:
         return bar
     begins = min(t["at_ms"] for t in record.turns.values())
-    marked = {record.turns[a["turn_no"]]["learner_event"] for a in record.answers}
+    kept = []
+    for answer in record.answers:
+        turn, task = record.turns[answer["turn_no"]], record.tasks.get(answer["task_no"])
+        kept.append((turn["thread"], task["at_ms"] if task else turn["at_ms"], turn["at_ms"], turn["learner_event"]))
     for message in record.messages.values():
-        if message["speaker"] == "learner" and message["at_ms"] >= begins and any(word in message["text"] for word in ATTACHED) and record.photos(message["text"], there=False):
+        if message["speaker"] == "learner" and message["at_ms"] >= begins and record.hands_in(message["text"]):
             bar.chances += 1
-            if message["event_id"] not in marked:
-                bar.faults.append(f"{study_day(message['at_ms'])}: a file was sent and no answer was kept from that message")
-    return bar
-
-
-def unmarked_tests(record: Record, target: str, now_ms: int) -> Bar:
-    bar = Bar("unmarked tests", "Once a test is over its real mark reaches the record.", 0.0)
-    for slug in sorted(record.targets):
-        day = record.test_day(slug)
-        if day and day + timedelta(days=30) < study_day(now_ms) and any(t["target"] == slug for t in record.turns.values()):
-            bar.chances += 1
-            if not any(m["target"] == slug for m in record.test_marks):
-                bar.faults.append(f"{record.targets[slug]['label']} was on {day} and has no mark")
+            if not any(message["event_id"] == event or message["thread"] == thread and since < message["at_ms"] <= until for thread, since, until, event in kept):
+                bar.faults.append(f"{study_day(message['at_ms'])}: work was handed in and no answer was kept from it")
     return bar
 
 
@@ -138,18 +93,20 @@ def empty_draws(record: Record, target: str, drawn: list) -> Bar:
 
 
 def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], links: dict[str, list[str]]) -> list[Bar]:
-    missing = Bar("off the plan", "What real papers ask is on the plan.", 0.10, weight=0.0)
-    untried = Bar("never practised", "What real papers ask has been answered at least once by the eve of the test.", 0.20, weight=0.0)
+    missing = Bar("off the plan", "What real papers ask is on the plan before the test.", 0.10, weight=0.0)
+    untried = Bar("never practised", "What real papers ask has been answered unaided at least once before the test.", 0.20, weight=0.0)
     end = eve(record, target, now_ms)
-    tried = {record.key(i) for a in record.answers if a["at_ms"] < end for i in a["marks"]}
+    alone = {item for a in record.answers if a["at_ms"] < end and a["help"] == "none" for item in a["marks"]}
+    tried = {record.key(one) for item in alone for one in (item, *record.uses.get(item, []))}
     for part in parts:
-        entries = links.get(part["part"]) or []
+        entries = [e for e in links.get(part["part"]) or [] if (record.items[e].get("added_ms") or 0) < end]
         said = f"{part['part']} ({part['marks']:g} marks): {part['asks'][:70]}"
-        for bar, bad in ((missing, not entries), (untried, not any(record.key(e) in tried for e in entries))):
+        short = sum(record.key(e) not in tried for e in entries) / len(entries) if entries else 1.0
+        for bar, share in ((missing, 0.0 if entries else 1.0), (untried, short)):
             bar.chances += part["marks"]
-            if bad:
-                bar.weight += part["marks"]
-                bar.faults.append(said)
+            if share:
+                bar.weight += share * part["marks"]
+                bar.faults.append(said if share == 1 else f"{said} (part of it)")
     return [missing, untried]
 
 
@@ -181,7 +138,7 @@ def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, se
     def work(one: tuple[dict, str]) -> dict:
         answer, item = one
         case = case_of(record, answer, item)
-        if "photo" in case.answer.lower() and not case.photos:
+        if len(case.photos) < len(record.sent(case.answer)):
             return {"item": item, "day": study_day(answer["at_ms"]).isoformat(), "verdicts": [], "unread": True}
         return {"item": item, "day": study_day(answer["at_ms"]).isoformat(), "verdicts": marker.marked(case, kept)}
 
@@ -190,11 +147,16 @@ def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, se
         if not row["verdicts"] or not all(v["readable"] for v in row["verdicts"]):
             continue
         bar.chances += 1
-        poor, shown = all(v["mark"] < 0.75 for v in row["verdicts"]), all(v["given"] != "none" for v in row["verdicts"])
-        if poor or shown:
+        poor = all(v["mark"] < 0.75 for v in row["verdicts"])
+        if all(v["mark"] < 0.75 or v["given"] != "none" for v in row["verdicts"]):
             bar.faults.append(f"{record.named(row['item'])[:70]} on {row['day']}: {'not a full answer' if poor else 'the step had been given'} ({row['verdicts'][0]['why'][:120]})")
     return bar, rows
 
 
 def plain(record: Record, target: str, now_ms: int) -> list[Bar]:
-    return [check(record, target, now_ms) for check in (dropped_misses, crowded_days, cold_starts, lost_work, unmarked_tests)]
+    return [check(record, target, now_ms) for check in (dropped_misses, lost_work)]
+
+
+def unmarked(record: Record, now_ms: int) -> list[str]:
+    sat = {t["target"] for t in record.turns.values()} - {m["target"] for m in record.test_marks}
+    return [record.targets[slug]["label"] for slug in sorted(sat & set(record.targets)) if (day := record.test_day(slug)) and day < study_day(now_ms)]
