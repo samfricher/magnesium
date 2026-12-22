@@ -482,7 +482,7 @@ pub(crate) fn begin_day(
             params![
                 target.slug,
                 day,
-                nth as i64,
+                nth,
                 leaf.item,
                 untried::full_title(view, &leaf.item),
                 question,
