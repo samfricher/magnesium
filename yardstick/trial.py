@@ -44,7 +44,7 @@ def key(binary: Path, pages: Path, host: Path) -> str:
 def tried(out: Path, before: str, after: str, seed: int) -> dict:
     path = out / "trial" / "log.jsonl"
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.is_file() else []
-    others = [row for row in rows if row["before"] == before and row["after"] != after]
+    others = [row for row in rows if row["before"] == before and row["after"] != after and not row["after"].endswith("-again")]
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
         log.write(json.dumps({"at": round(time.time()), "before": before, "after": after, "seed": seed}) + "\n")
