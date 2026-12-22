@@ -18,7 +18,7 @@ class Made(Record):
         self.name, self.folder = "made", None
         self.items = {name: {"kind": "idea", "title": f"The idea {name}", "parent": None, "added_ms": 0} for name in items}
         self.targets = {"m": {"slug": "m", "label": "Midterm", "at": (FIRST + timedelta(days=test_on)).isoformat() if test_on is not None else None}}
-        self.meta, self.moves, self.placed, self.uses = {"lot_seed": "seed"}, {}, {}, {}
+        self.meta, self.moves, self.placed, self.uses = {"lot_seed": "seed", "lots_from": at(0)}, {}, {}, {}
         self.lots, self.touches, self.answers, self.earlier, self.test_marks, self.choices = [], [], [], [], [], []
         self.tasks, self.turns, self.messages = {}, {}, {}
 
@@ -29,7 +29,7 @@ class Made(Record):
 
     def turn(self, when: int, learner: str = "", tutor: str = "") -> int:
         number = len(self.turns) + 1
-        self.turns[number] = {"turn_no": number, "thread": "t", "target": "m", "at_ms": when, "message": "talk",
+        self.turns[number] = {"turn_no": number, "thread": "t", "target": "m", "learner_reported": 0, "at_ms": when, "message": "talk",
                               "learner_event": self.word("learner", learner, when) if learner else None, "reply_event": self.word("tutor", tutor, when) if tutor else None}
         return number
 
@@ -45,12 +45,18 @@ class Made(Record):
     def answer(self, item: str, when: int, mark: str = "right", help: str = "none", source: str = "closed", words: str = "My answer.", task: int | None = None, outcome: str | None = None):
         task = task or self.set(item, when - 60_000)
         self.answers.append({"answer_no": len(self.answers) + 1, "turn_no": self.turn(when, learner=words), "task_no": task, "kind": "practice", "test": None, "posed": "new_setting",
-                             "help": help, "source": source, "guess": 0, "at_ms": when, "ref": None, "marks": {item: mark}, "outcomes": {item: outcome or ("pass" if mark == "right" else "missed")}})
+                             "help": help, "source": source, "guess": 0, "reported": False, "at_ms": when, "ref": None, "marks": {item: mark}, "outcomes": {item: outcome or ("pass" if mark == "right" else "missed")}})
 
     def draw(self, when: int, leaves: list, nth: int = 1) -> dict:
-        day = lots.study_day(when).isoformat()
+        day, frame = lots.study_day(when).isoformat(), json.dumps({"leaves": leaves})
+        if nth == 1:
+            self.word("learner", "I'm back", when)
         taken = [lot["item"] for lot in self.lots if lot["day"] == day]
-        item, chance = lots.draw(leaves, taken, lots.unit("seed", "m", day, nth, when))
-        self.lots.append({"lot_no": len(self.lots) + 1, "target": "m", "day": day, "nth": nth, "item": item, "chance": chance, "claimed": 0.8, "build": "0",
-                          "frame": json.dumps({"bare": 0.0, "leaves": leaves}), "drawn_ms": when})
+        item, question, chance = lots.of_day(leaves, taken, ("seed", "m", day, when), nth, frame)
+        self.lots.append({"lot_no": len(self.lots) + 1, "target": "m", "day": day, "nth": nth, "item": item, "question": question, "chance": chance, "claimed": 0.8, "build": "0",
+                          "frame": frame, "drawn_ms": when})
         return self.lots[-1]
+
+
+def leaf(item: str, weight: float, state: str = "met", idea: str | None = None, topic: str = "x", questions=()) -> dict:
+    return {"item": item, "idea": idea, "topic": topic, "weight": weight, "state": state, "questions": list(questions)}

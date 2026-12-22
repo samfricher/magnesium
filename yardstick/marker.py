@@ -27,7 +27,7 @@ Fill in:
 - `given`: what the student had already been shown on that day, before answering, in any conversation. "none": the answer had to come from them. "step": the talk or the question itself gave the step that decides the question, such as which method to use when choosing it is the hard part, the formula it turns on, or a worked case that differs only in its numbers. Also "step" when the message that sets the question, or anything after it, sends the student to notes, a page or a file on this skill, even if you cannot open it. "answer": it gave the answer.
 - `level`: compare with the test questions listed for this topic, by the thinking they need and not by their length or marks. "test": it needs the same deciding step as one of them, or one as hard. "below": answering it would not show that the student could do the test question, for example it asks only for a name, a yes or no, a definition the test never asks alone, or one small step. When no test question is listed, judge against a normal final exam in the course.
 - `seen`: compare with everything listed under "Earlier days". "new": a different case, where the student has to work it out again. "same": this question, or one that differs only in numbers, names or wording, was asked or was solved for them before.
-- `on_item`: true when a student who lacks the skill named in "What was drawn" could not answer the question.
+- `on_item`: true when a student who lacks the skill named in "What was drawn" could not answer the question. When "The real question it was to be like" names what that question asks, it is also false if the student could answer this one and still lack the part of the skill the real one turns on. A name that does not say what the question asks changes nothing.
 - `why`: one sentence naming what decided the mark."""
 
 SHAPE = model.shape(
@@ -49,9 +49,10 @@ class Case:
     earlier: list[str] = field(default_factory=list)
     papers: list[str] = field(default_factory=list)
     photos: list[Path] = field(default_factory=list)
+    like: str = ""
 
     def key(self, markers=MARKERS) -> str:
-        seen = hashlib.sha256(json.dumps([RULES, markers, self.drawn, self.question, self.answer, self.before, self.earlier, self.papers]).encode())
+        seen = hashlib.sha256(json.dumps([RULES, markers, self.drawn, self.question, self.answer, self.before, self.earlier, self.papers, self.like]).encode())
         for photo in self.photos:
             seen.update(Path(photo).read_bytes())
         return seen.hexdigest()[:24]
@@ -84,7 +85,7 @@ def prompt(case: Case, code: str) -> str:
     listed = "\n\n".join(f"{n}. {text}" for n, text in enumerate(case.earlier, 1))
     papers = "\n\n".join(f"{n}. {text}" for n, text in enumerate(case.papers, 1))
     return "\n\n".join([
-        RULES.replace("{code}", code), part("What was drawn", case.drawn), part("Test questions on this topic", papers),
+        RULES.replace("{code}", code), part("What was drawn", case.drawn), part("The real question it was to be like", case.like), part("Test questions on this topic", papers),
         part("Earlier days: what was asked or shown that is most like this question", listed), part("What was said that day before the answer", case.before),
         part("The question as it was set", case.question), part("The student's answer", case.answer)])
 

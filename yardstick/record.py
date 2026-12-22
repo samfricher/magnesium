@@ -4,12 +4,13 @@ import re
 import shutil
 import sqlite3
 import tempfile
+import tomllib
 from collections import defaultdict
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from common import day_begins, study_day
+from common import BEGINS, day_begins, study_day
 
 ENDS = r"\.[A-Za-z0-9]{1,5}"
 HANDED_IN = re.compile(r"^(?:Photos?|Files?) of my working: *(.+)$", re.M | re.I)
@@ -44,6 +45,8 @@ class Record:
         scratch = Path(tempfile.mkdtemp(prefix="yardstick-"))
         try:
             store = self.folder / ".magnesium"
+            config = store / "config.toml"
+            BEGINS["hour"] = tomllib.loads(config.read_text(encoding="utf-8")).get("rollover_hour", 4) if config.is_file() else 4
             made = copied(store / "record.sqlite", scratch)
             if made is None:
                 raise SystemExit(f"{self.folder} holds no Magnesium record")
@@ -69,8 +72,8 @@ class Record:
             self.moves = {r["item"]: r["moved_to"] for r in rows("SELECT item, moved_to FROM item_moves ORDER BY move_no", "item_moves")}
             self.lots = rows("SELECT * FROM lots ORDER BY lot_no", "lots")
             self.test_marks = rows("SELECT * FROM test_marks ORDER BY mark_no", "test_marks")
-            self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, text, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
-            self.turns = {r["turn_no"]: r for r in rows("SELECT turn_no, thread, target, at_ms, message, learner_event, reply_event FROM turns ORDER BY turn_no", "turns")}
+            self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, origin, text, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
+            self.turns = {r["turn_no"]: r for r in rows("SELECT turn_no, thread, target, at_ms, message, learner_event, learner_reported, reply_event FROM turns ORDER BY turn_no", "turns")}
             self.touches = rows("SELECT x.turn_no, x.item, x.how, t.at_ms FROM touches x JOIN turns t USING(turn_no) ORDER BY t.at_ms", "touches")
             self.choices = rows("SELECT item, target, choice, at_ms FROM choices ORDER BY choice_no", "choices")
             self.notes = {(r["answer_no"], r["item"]): r["text"] for r in rows("SELECT answer_no, item, text FROM notes", "notes")}
@@ -81,11 +84,14 @@ class Record:
                 asks[r["task_no"]].append(self.home(r["item"]))
             self.tasks = {r["task_no"]: {**r, "items": asks[r["task_no"]], "words": words.get(r["task_no"])}
                           for r in rows("SELECT k.task_no, k.turn_no, k.thread, k.ref, k.posed, k.closed_turn, t.at_ms FROM tasks k JOIN turns t USING(turn_no) ORDER BY k.task_no", "tasks")}
-            marks = defaultdict(dict)
-            for r in rows("SELECT answer_no, item, mark, outcome FROM marks", "marks"):
+            marks, sources = defaultdict(dict), {}
+            for r in rows("SELECT * FROM marks", "marks"):
                 marks[r["answer_no"]][self.home(r["item"])] = (r["mark"], r["outcome"])
-            self.answers = [{**r, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
-                            for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers")]
+                sources[r["answer_no"]] = r.get("source")
+            struck = {r["answer_no"] for r in rows("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no", "answer_strikes") if r["struck"]}
+            told = {n for n, turn in self.turns.items() if turn["learner_reported"] or (self.messages.get(turn["learner_event"]) or {}).get("origin") == "model_reported"}
+            self.answers = [{**r, "source": sources.get(r["answer_no"]) or r["source"], "reported": r["turn_no"] in told, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
+                            for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers") if r["answer_no"] not in struck]
         for row in self.touches:
             row["item"] = self.home(row["item"])
 
@@ -198,6 +204,10 @@ class Record:
         same = {item, self.idea(item)} - {None}
         return any(t["item"] in same and after_ms <= t["at_ms"] <= before_ms for t in self.touches) or any(
             same & set(a["marks"]) and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
+
+    def shown_between(self, item: str, after_turn: int, before_turn: int) -> bool:
+        same = {item, self.idea(item)} - {None}
+        return any(t["item"] in same and after_turn < t["turn_no"] < before_turn for t in self.touches)
 
     def key(self, item: str) -> str:
         item = self.home(item)

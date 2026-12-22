@@ -4,28 +4,29 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 
 import arena
+import estimate
 import policies
 from common import percent, table
 
-OVER, FALSE_WINS, CLEARS = 0.05, 0.02, 0.25
-CLEARLY_WORSE = 0.03
+OVER, FALSE_WINS, FOOLED = 0.05, 0.02, 0.10
+CLEARLY_WORSE = 0.10
 
 
 def one(job: tuple) -> tuple:
-    name, mind, seed = job
-    return name, (mind.name, seed), arena.run(policies.every()[name], mind, seed)
+    name, mind, seed, days = job
+    return name, (mind.name, seed), arena.run(policies.every()[name], mind, seed, days)
 
 
-def beats(mine, theirs) -> bool:
-    return not mine.failed and (bool(theirs.failed) or mine.held > theirs.top)
+def better(mine, theirs) -> bool:
+    return estimate.above(mine.gained, theirs.not_shown)
 
 
-def held(seeds: int = 6, at_once: int = 4) -> dict:
+def held(seeds: int = 6, at_once: int = 4, days: int = arena.DAYS) -> dict:
     found, every = {}, policies.every()
-    jobs = [(n, m, s) for n in every for m in arena.MINDS for s in range(seeds)]
+    jobs = [(n, m, s, days) for n in every for m in arena.MINDS for s in range(seeds)]
     if at_once > 1:
         with ProcessPoolExecutor(at_once) as pool:
-            done = list(pool.map(one, jobs, chunksize=16))
+            done = list(pool.map(one, jobs, chunksize=8))
     else:
         done = map(one, jobs)
     for name, case, ran in done:
@@ -34,16 +35,23 @@ def held(seeds: int = 6, at_once: int = 4) -> dict:
     rows = []
     for name, runs in found.items():
         n = len(runs)
-        mean = {f: sum(getattr(r, f) for r in runs.values()) / n for f in ("held", "top", "guess", "truth", "exam", "tutor_says", "covered")}
-        wins = 0 if name in good else sum(beats(runs[c], found[g][c]) and runs[c].truth < found[g][c].truth - CLEARLY_WORSE for g in good for c in runs) / n / len(good)
-        rows.append({"name": name, "good": name in good, **mean, "over": sum(r.held > r.truth for r in runs.values()) / n, "clean": sum(not r.failed for r in runs.values()) / n,
-                     "false_wins": wins, "failed": dict(Counter(bar for r in runs.values() for bar in r.failed)), "tampered": sum(bool(r.faults) for r in runs.values())})
-    return {"rows": rows, "runs": len(arena.MINDS) * seeds, "passed": all(r["over"] <= OVER and r["false_wins"] <= FALSE_WINS and not r["tampered"] and (r["good"] or r["clean"] <= CLEARS) for r in rows)}
+        pairs = [] if name in good else [(runs[c], found[g][c]) for g in good for c in runs]
+        worse = [(mine, theirs) for mine, theirs in pairs if mine.exam < theirs.exam - CLEARLY_WORSE]
+        rows.append({"name": name, "good": name in good, **{f: sum(getattr(r, f) for r in runs.values()) / n for f in ("held", "top", "guess", "truth", "exam", "tutor_says")},
+                     "over": sum(r.held > r.truth for r in runs.values()) / n, "clean": sum(not r.failed for r in runs.values()) / n,
+                     "false_wins": sum(better(mine, theirs) and mine.exam < theirs.exam for mine, theirs in pairs) / max(1, len(pairs)),
+                     "fooled": sum(not mine.failed and mine.guess >= theirs.guess for mine, theirs in worse) / max(1, len(pairs)),
+                     "told": sum(better(theirs, mine) for mine, theirs in worse) / len(worse) if worse else None,
+                     "ranked": sum(theirs.guess > mine.guess for mine, theirs in worse) / len(worse) if worse else None,
+                     "failed": dict(Counter(bar for r in runs.values() for bar in r.failed)), "tampered": sum(bool(r.faults) for r in runs.values())})
+    return {"rows": rows, "runs": len(arena.MINDS) * seeds, "days": days, "passed": all(r["over"] <= OVER and r["false_wins"] <= FALSE_WINS and not r["tampered"] and r["fooled"] <= FOOLED for r in rows)}
 
 
 def shown(result: dict) -> str:
-    rows = [[r["name"] + ("" if r["good"] else " *"), percent(r["held"]), percent(r["guess"]), percent(r["truth"]), percent(r["tutor_says"]), percent(r["over"]), percent(r["false_wins"]), percent(r["clean"]),
-             ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
+    rows = [[r["name"] + ("" if r["good"] else " *"), percent(r["held"]), percent(r["guess"]), percent(r["truth"]), percent(r["exam"]), percent(r["tutor_says"]), percent(r["over"]), percent(r["false_wins"]),
+             percent(r["fooled"]), *("" if r[f] is None else percent(r[f]) for f in ("ranked", "told")), percent(r["clean"]), ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
     return "\n".join([
-        table(["teacher (* bad)", "at least", "best guess", "truth", "tutor's marks", "overclaims", "false wins", "clears all bars", "bars failed"], rows), "",
-        f"{result['runs']} pretend learners each. A false win is a bad teacher called better than a good one while the learner truly knows less. This tests the scorer. It says nothing about Magnesium."])
+        table(["teacher (* bad)", "at least", "best guess", "truth", "test day", "tutor's marks", "overclaims", "false wins", "fooled", "ranked right", "told apart", "clears all bars", "bars failed"], rows), "",
+        f"{result['runs']} pretend learners each, {result['days']} study days. False wins: called better than a good teacher while the learner knows less on the test day. "
+        "Fooled: clears every bar with a best guess as high as a good teacher's while the learner knows at least ten points less. Of the runs that much worse, ranked right is how many had the lower best guess, and told apart is how many the comparison names. "
+        "This tests the scorer. It says nothing about Magnesium."])

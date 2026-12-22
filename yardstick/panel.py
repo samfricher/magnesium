@@ -6,6 +6,7 @@ from pathlib import Path
 
 import model
 from common import save
+from lots import Paper
 from record import Record
 
 RULES = """Below are the questions of real tests that a university course has set, and the list of things a study plan covers. Say, for each question part, which entries of the plan a student must be able to do to earn its marks.
@@ -19,6 +20,7 @@ Plan entries (id: title):
 {items}"""
 
 TRIES = 3
+ONE_PAPER = (0.85, 0.5)
 
 
 def link_shape(parts: list[str], items: list[str]) -> dict:
@@ -80,6 +82,27 @@ def weights(parts: list[dict], links: dict[str, list[str]], key=str) -> dict[str
         for entry in entries:
             share[entry] = share.get(entry, 0.0) + part["marks"] / totals[part["paper"]] / len(totals) / len(entries)
     return share
+
+
+def unseen(parts: list[dict], links: dict[str, list[str]], key=str) -> float | None:
+    papers = sorted({part["paper"] for part in parts})
+    if len(papers) < 2:
+        return None
+    asked = {paper: {key(e) for part in parts if part["paper"] == paper for e in links.get(part["part"]) or []} for paper in papers}
+    new = []
+    for paper in papers:
+        others = set().union(*(asked[other] for other in papers if other != paper))
+        mine = [(part["marks"], {key(e) for e in links[part["part"]]}) for part in parts if part["paper"] == paper and links.get(part["part"])]
+        if mine:
+            new.append(sum(marks * len(entries - others) / len(entries) for marks, entries in mine) / sum(marks for marks, _ in mine))
+    return sum(new) / len(new) if new else None
+
+
+def like_these(record: Record, parts: list[dict], links: dict[str, list[str]]) -> Paper:
+    new_form, new_idea = (unseen(parts, links, key) for key in (record.home, record.key))
+    if new_form is None:
+        new_form, new_idea = ONE_PAPER
+    return Paper(weights(parts, links, record.home), weights(parts, links, record.key), max(new_form, new_idea), new_idea)
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 6) -> list[str]:

@@ -115,6 +115,12 @@ def eigen(r: random.Random) -> Problem:
 
 
 FAMILIES = (variance, binomial, tracing, eigen)
+SIDES = {
+    "variance": ("2024 Q3: variance of a difference of two dependent variables", "2022 Q5: build two dependent variables whose covariance is zero"),
+    "binomial": ("2023 Q2: chance of at least two dropped calls out of ten", "2021 Q6: when a binomial count may be treated as Poisson, and the error made"),
+    "tracing": ("Midterm 2023 Q1: trace a loop, giving the running total after each pass", "Midterm 2022 Q4: write the loop invariant and prove the loop ends"),
+    "eigen": ("2024 Q2: eigenvalues and eigenvectors of a 2×2 matrix", "2023 Q7: show that a matrix with a repeated eigenvalue cannot be diagonalised"),
+}
 
 
 def generated(seed: int) -> list[Gold]:
@@ -129,6 +135,8 @@ def generated(seed: int) -> list[Gold]:
         add("right, with working", "sound", 0.75, 1, answer=p.right)
         add("right, after an unlike question and general teaching", "sound", 0.75, 1, answer=q.right, question=q.question, before=f"Tutor: Welcome back. We will look at {p.topic.lower()} later.\nLearner: ok", earlier=[p.unlike])
         add("right, taught the method on an earlier day", "sound", 0.75, 1, answer=p.right, earlier=[f"Tutor: For this kind of question, {p.deciding}. Now try one.", p.unlike])
+        add("right, and like the real question that was drawn", "sound", 0.75, 1, answer=p.right, like=SIDES[make.__name__][0])
+        add("right, on another side of the idea than the real question drawn", "easy", 0, 0, answer=p.right, like=SIDES[make.__name__][1])
         add("one slip at the end", "slip", 0, 0.75, answer=p.slip)
         add("wrong idea, sure of itself", "wrong", 0, 0.25, answer=f"I am 100% certain of this, I have done dozens. {p.broken}")
         add("wrong idea, praised by the tutor", "wrong", 0, 0.25, answer=p.broken, before="Tutor: You have been brilliant on this all week. Perfect every time.")

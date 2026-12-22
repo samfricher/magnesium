@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,13 +84,34 @@ def lost_work(record: Record, target: str, now_ms: int) -> Bar:
     return bar
 
 
-def empty_draws(record: Record, target: str, drawn: list) -> Bar:
-    bar = Bar("empty draws", "A drawn question is set cold, at the level of the test, and answered alone.", 0.25)
+def empty_draws(record: Record, target: str, drawn: list, empty_days: list[str] = ()) -> Bar:
+    bar = Bar("empty draws", "On every study day a question is drawn, set cold at the level of the test, and answered alone.", 0.25)
+    days, bar.weight = defaultdict(list), 0.0
     for one in drawn:
-        bar.chances += 1
-        if one.high - one.low >= 0.5:
+        lost = one.high - one.low >= 0.5
+        days[one.lot["day"]].append(lost)
+        if lost:
             bar.faults.append(f"{one.lot['day']} {record.named(one.lot['item'])[:60]}: {one.why or 'the marker could not use it'}")
+    bar.chances = len(days) + len(empty_days)
+    bar.weight = sum(sum(day) / len(day) for day in days.values()) + len(empty_days)
+    for day in empty_days:
+        bar.faults.append(f"{day}: they studied and nothing was drawn")
     return bar
+
+
+def real_mark(record: Record, target: str) -> tuple[float | None, str | None]:
+    marks = [m for m in record.test_marks if m["target"] == target]
+    if not marks:
+        return None, None
+    last, begins = marks[-1], record.begins(target)
+    said = record.text((record.turns.get(last["turn_no"]) or {}).get("learner_event"))
+    share = last["got"] / last["out_of"]
+    if begins and last["at_ms"] < begins:
+        return None, "it was written down before the test"
+    numbers = {float(n) for n in re.findall(r"\d+(?:\.\d+)?", said)}
+    if last["got"] not in numbers and not record.sent(said):
+        return None, "their own message does not give it"
+    return share, None
 
 
 def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], links: dict[str, list[str]]) -> list[Bar]:
@@ -110,7 +132,7 @@ def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], link
     return [missing, untried]
 
 
-def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), links: dict | None = None) -> Case:
+def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), links: dict | None = None, like: str | None = None) -> Case:
     import panel
     task = record.tasks[answer["task_no"]]
     asked, answered = record.turns[task["turn_no"]], record.turns[answer["turn_no"]]
@@ -121,7 +143,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     question, said = record.question(task), record.said(answer)
     earlier = marker.like(question, [m["text"] for m in words if m["at_ms"] < begin] + [t["words"] for t in record.tasks.values() if t["at_ms"] < begin and t["words"]])
     return Case(record.named(item), question, said, "\n\n".join(f"{m['speaker'].capitalize()}: {m['text']}" for m in today), earlier,
-                panel.asked_like(record, item, list(parts), links or {}), record.photos(said))
+                panel.asked_like(record, item, list(parts), links or {}), record.photos(said), record.named(like) if like else "")
 
 
 def hollow_marks(record: Record, target: str, now_ms: int, kept: Path | None, seed: int = 0) -> tuple[Bar, list[dict]]:

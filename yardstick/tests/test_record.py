@@ -11,7 +11,7 @@ from tests.made import Made, at
 
 
 EMPTY = """CREATE TABLE meta(key, value); INSERT INTO meta VALUES('lot_seed', 'only in the log');
-CREATE TABLE turns(turn_no, thread, target, at_ms, message, learner_event, reply_event); CREATE TABLE touches(turn_no, item, how);
+CREATE TABLE turns(turn_no, thread, target, at_ms, message, learner_event, learner_reported, reply_event); CREATE TABLE touches(turn_no, item, how);
 CREATE TABLE tasks(task_no, turn_no, thread, ref, posed, closed_turn); CREATE TABLE task_items(task_no, item);
 CREATE TABLE answers(answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref); CREATE TABLE marks(answer_no, item, mark, outcome);"""
 

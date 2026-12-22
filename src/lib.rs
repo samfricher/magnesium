@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod adapter;
+mod asides;
 mod attempts;
 mod cli;
 mod closing;

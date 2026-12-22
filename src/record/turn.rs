@@ -1980,7 +1980,11 @@ fn write_reply(
             )
             .optional()
             .map_err(fail)?;
-        if let Some(task_no) = again {
+        let drawn_since =
+            |task_no: i64| super::lots::adds_a_drawn_item(tx, turn_no, task_no, &task.items);
+        if let Some(task_no) = again
+            && !drawn_since(task_no)?
+        {
             for item in &task.items {
                 tx.execute(
                     "INSERT OR IGNORE INTO main.task_items(task_no, item) VALUES(?1, ?2)",

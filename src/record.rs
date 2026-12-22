@@ -651,6 +651,33 @@ pub(crate) fn keep_reply(
     Ok(())
 }
 
+pub(crate) fn keep_aside(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
+    };
+    match log::capture(
+        &conn,
+        host,
+        &crate::message::NewMessage {
+            key: key.to_owned(),
+            speaker: crate::message::Speaker::Tutor,
+            kind: crate::message::ASIDE.into(),
+            text: text.to_owned(),
+            metadata: crate::message::Metadata::default(),
+        },
+        crate::message::Origin::HostObserved,
+        crate::study_day::now_ms(),
+    ) {
+        Err(error) if !error.starts_with("event_key_conflict") => Err(error),
+        _ => Ok(()),
+    }
+}
+
 fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {
     if store::open_read(workspace)?.is_none() {
         return Ok(None);

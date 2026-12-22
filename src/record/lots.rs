@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::store::fail;
@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS lots(
   day TEXT NOT NULL,
   nth INTEGER NOT NULL CHECK (nth >= 1),
   item TEXT NOT NULL,
+  question TEXT,
   chance REAL NOT NULL CHECK (chance > 0 AND chance <= 1),
   claimed REAL,
   frame TEXT NOT NULL CHECK (json_valid(frame)),
@@ -56,11 +57,18 @@ struct Leaf {
     topic: String,
     weight: f64,
     state: &'static str,
+    idea: Option<String>,
+    questions: Vec<String>,
+}
+
+impl Leaf {
+    fn whole(&self) -> &str {
+        self.idea.as_deref().unwrap_or(&self.item)
+    }
 }
 
 struct Frame {
     leaves: Vec<Leaf>,
-    bare: f64,
 }
 
 fn build() -> String {
@@ -141,7 +149,7 @@ fn cut_ideas(view: &RecordView, target: &RecordTarget, asked: &[String]) -> Vec<
         target
             .cut
             .iter()
-            .filter(|item| kinds.contains(&kind(item)) && target.topics.contains_key(*item))
+            .filter(|item| kinds.contains(&kind(item)))
             .filter(|item| !asked.contains(item))
             .cloned()
             .collect()
@@ -160,8 +168,8 @@ fn cut_ideas(view: &RecordView, target: &RecordTarget, asked: &[String]) -> Vec<
     found
 }
 
-fn asked_by_papers(view: &RecordView) -> BTreeMap<String, usize> {
-    let mut asked = BTreeMap::new();
+fn asked_by_papers(view: &RecordView) -> BTreeMap<&str, Vec<&str>> {
+    let mut asked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (question, used) in &view.uses {
         if view
             .item_kinds
@@ -169,7 +177,7 @@ fn asked_by_papers(view: &RecordView) -> BTreeMap<String, usize> {
             .is_some_and(|kind| kind == "question")
         {
             for item in used {
-                *asked.entry(item.clone()).or_insert(0) += 1;
+                asked.entry(item).or_default().push(question);
             }
         }
     }
@@ -188,17 +196,30 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
             .cloned()
             .unwrap_or_else(|| item.to_owned())
     };
-    let shared = target.shares.values().any(|share| *share > 0.0);
     let by_topic: BTreeMap<&str, f64> = target
         .topics
         .iter()
         .filter_map(|(item, topic)| Some((topic.as_str(), *target.shares.get(item)?)))
+        .filter(|(_, share)| *share > 0.0)
         .collect();
+    let average = match by_topic.len() {
+        0 => 1.0,
+        n => by_topic.values().sum::<f64>() / n as f64,
+    };
+    let share = |topic: &str| match by_topic.get(topic) {
+        Some(share) => *share,
+        None if target.topics.contains_key(topic) && !by_topic.is_empty() => 0.0,
+        None => average,
+    };
     let asked = asked_by_papers(view);
+    let questions = |item: &str| {
+        let of = |one: &str| asked.get(one).cloned().unwrap_or_default();
+        let idea = untried::idea_of(view, item).map(|idea| of(&idea));
+        (of(item), idea.unwrap_or_default())
+    };
     let pull = |item: &str| {
-        let direct = asked.get(item).copied().unwrap_or(0);
-        let idea = untried::idea_of(view, item).and_then(|idea| asked.get(&idea).copied());
-        1.0 + (direct + idea.unwrap_or(0)) as f64
+        let (direct, idea) = questions(item);
+        1.0 + (direct.len() + idea.len()) as f64
     };
     let mut items = every.items().to_vec();
     items.extend(cut_ideas(view, target, &items));
@@ -206,22 +227,12 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
     for item in &items {
         *inside.entry(topic_of(item)).or_insert(0.0) += pull(item);
     }
-    let share = |topic: &str| match (shared, by_topic.get(topic).or(target.shares.get(topic))) {
-        (true, share) => share.copied().unwrap_or(0.0).max(0.0),
-        (false, _) => 1.0,
-    };
-    let all: f64 = target
-        .topics
-        .values()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|topic| share(topic))
-        .sum();
     let held: f64 = inside.keys().map(|topic| share(topic)).sum();
     let mut leaves: Vec<Leaf> = items
         .iter()
         .map(|item| {
             let topic = topic_of(item);
+            let (direct, by_idea) = questions(item);
             Leaf {
                 weight: if held > 0.0 {
                     share(&topic) / held * pull(item) / inside[&topic]
@@ -239,30 +250,36 @@ fn frame(conn: &Connection, view: &RecordView, target: &RecordTarget, now_ms: i6
                 },
                 item: item.clone(),
                 topic,
+                idea: untried::idea_of(view, item),
+                questions: if direct.is_empty() { by_idea } else { direct }
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
             }
         })
         .filter(|leaf| leaf.weight > 0.0)
         .collect();
     leaves.sort_by(|a, b| a.item.cmp(&b.item));
-    Frame {
-        leaves,
-        bare: if all > held { (all - held) / all } else { 0.0 },
-    }
+    Frame { leaves }
 }
 
 impl Frame {
-    fn to_json(&self) -> Value {
+    fn words(&self) -> String {
         json!({
-            "bare": self.bare,
-            "leaves": self.leaves.iter().map(|leaf| json!([leaf.item, leaf.topic, leaf.weight, leaf.state])).collect::<Vec<_>>(),
+            "leaves": self.leaves.iter().map(|leaf| json!({
+                "item": leaf.item, "idea": leaf.idea, "topic": leaf.topic, "weight": leaf.weight, "state": leaf.state, "questions": leaf.questions,
+            })).collect::<Vec<_>>(),
         })
+        .to_string()
     }
 
-    fn draw(&self, taken: &[String], unit: f64) -> Option<(&Leaf, f64)> {
+    fn draw(&self, taken: &[&Leaf], unit: f64) -> Option<(&Leaf, f64)> {
         let open: Vec<&Leaf> = self
             .leaves
             .iter()
-            .filter(|leaf| leaf.state == MET && !taken.contains(&leaf.item))
+            .filter(|leaf| {
+                leaf.state == MET && !taken.iter().any(|one| one.whole() == leaf.whole())
+            })
             .collect();
         let total: f64 = open.iter().map(|leaf| leaf.weight).sum();
         let mut left = unit * total;
@@ -278,11 +295,30 @@ impl Frame {
     }
 }
 
-pub(crate) fn unit(seed: &str, target: &str, day: &str, nth: usize, opened_ms: i64) -> f64 {
-    let digest = Sha256::digest(format!("{seed}\n{target}\n{day}\n{nth}\n{opened_ms}").as_bytes());
-    let mut first = [0_u8; 8];
-    first.copy_from_slice(&digest[..8]);
-    (u64::from_be_bytes(first) >> 11) as f64 / (1_u64 << 53) as f64
+pub(crate) struct Hat<'a> {
+    pub(crate) seed: &'a str,
+    pub(crate) target: &'a str,
+    pub(crate) day: &'a str,
+    pub(crate) opened_ms: i64,
+    pub(crate) frame: &'a str,
+}
+
+impl Hat<'_> {
+    pub(crate) fn unit(&self, what: &str) -> f64 {
+        let Hat {
+            seed,
+            target,
+            day,
+            opened_ms,
+            frame,
+        } = self;
+        let digest = Sha256::digest(
+            format!("{seed}\n{target}\n{day}\n{what}\n{opened_ms}\n{frame}").as_bytes(),
+        );
+        let mut first = [0_u8; 8];
+        first.copy_from_slice(&digest[..8]);
+        (u64::from_be_bytes(first) >> 11) as f64 / (1_u64 << 53) as f64
+    }
 }
 
 fn found<'a>(
@@ -302,6 +338,11 @@ pub(crate) fn begin_day(
     now_ms: i64,
 ) -> Result<(), String> {
     ask_for_a_mark(conn, view, now_ms)?;
+    conn.execute(
+        "INSERT OR IGNORE INTO meta(key, value) VALUES('lots_from', ?1)",
+        [now_ms.to_string()],
+    )
+    .map_err(fail)?;
     let Some((view, target)) = found(view, target) else {
         return Ok(());
     };
@@ -337,22 +378,31 @@ pub(crate) fn begin_day(
         minutes if minutes < A_LONG_DAY => 2,
         _ => 3,
     };
-    let words = frame.to_json().to_string();
+    let words = frame.words();
+    let hat = Hat {
+        seed: &seed,
+        target: &target.slug,
+        day: &day,
+        opened_ms: now_ms,
+        frame: &words,
+    };
     let tx = conn.unchecked_transaction().map_err(fail)?;
-    let mut taken = Vec::new();
+    let mut taken: Vec<&Leaf> = Vec::new();
     for nth in 1..=count {
-        let Some((leaf, chance)) = frame.draw(&taken, unit(&seed, &target.slug, &day, nth, now_ms))
-        else {
+        let Some((leaf, chance)) = frame.draw(&taken, hat.unit(&nth.to_string())) else {
             break;
         };
+        let among = leaf.questions.len();
+        let pick = (hat.unit(&format!("{nth} question")) * among as f64) as usize;
         tx.execute(
-            "INSERT OR IGNORE INTO lots(target, day, nth, item, chance, claimed, frame, build, drawn_ms)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT OR IGNORE INTO lots(target, day, nth, item, question, chance, claimed, frame, build, drawn_ms)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 target.slug,
                 day,
                 nth as i64,
                 leaf.item,
+                leaf.questions.get(pick),
                 chance.min(1.0),
                 schedule.recall_today(&leaf.item),
                 words,
@@ -361,7 +411,7 @@ pub(crate) fn begin_day(
             ],
         )
         .map_err(fail)?;
-        taken.push(leaf.item.clone());
+        taken.push(leaf);
     }
     tx.commit().map_err(fail)
 }
@@ -371,11 +421,11 @@ fn waiting(
     view: &RecordView,
     target: &RecordTarget,
     now_ms: i64,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     let day = crate::sittings::local_day(now_ms).to_string();
-    let lots: Vec<(String, bool)> = conn
+    let lots: Vec<(String, Option<String>, bool)> = conn
         .prepare(
-            "SELECT l.item, EXISTS(
+            "SELECT l.item, l.question, EXISTS(
                 SELECT 1 FROM task_items i JOIN tasks k ON k.task_no = i.task_no
                   JOIN turns t ON t.turn_no = k.turn_no
                  WHERE i.item = l.item AND t.at_ms >= l.drawn_ms)
@@ -383,16 +433,40 @@ fn waiting(
         )
         .and_then(|mut statement| {
             statement
-                .query_map([&target.slug, &day], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map([&target.slug, &day], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
                 .collect()
         })
         .ok()?;
     let today = worked_today(conn, now_ms);
     lots.into_iter()
-        .find(|(item, posed)| {
+        .find(|(item, _, posed)| {
             !posed && !touches(view, &today, item) && view.items.contains_key(item)
         })
-        .map(|(item, _)| item)
+        .map(|(item, question, _)| (item, question))
+}
+
+pub(crate) fn adds_a_drawn_item(
+    conn: &Connection,
+    turn_no: i64,
+    task_no: i64,
+    items: &[String],
+) -> Result<bool, String> {
+    for item in items {
+        let added: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM lots l JOIN turns t ON t.day = l.day AND t.turn_no = ?1 WHERE l.item = ?3)
+                    AND NOT EXISTS(SELECT 1 FROM task_items WHERE task_no = ?2 AND item = ?3)",
+                params![turn_no, task_no, item],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if added {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn fact(
@@ -405,10 +479,20 @@ pub(crate) fn fact(
     if standing::no_checks(conn) {
         return None;
     }
-    let item = waiting(conn, view, target, now_ms)?;
-    let title: String = untried::full_title(view, &item).chars().take(90).collect();
+    let (item, question) = waiting(conn, view, target, now_ms)?;
+    let titled = |id: &str| -> String { untried::full_title(view, id).chars().take(90).collect() };
+    let like = question
+        .filter(|question| view.items.contains_key(question))
+        .map(|question| {
+            format!(
+                " Test the part of it that the real test's {question} ({}) turns on.",
+                titled(&question)
+            )
+        });
     Some(format!(
-        " Drawn by lot to see what has stayed: {item} ({title}). Set it before anything new, unless they ask for something else: one whole question at the level of the real test, in a case they have not met, with {item} in the task's items. Teach, hint and warn of nothing first."
+        " Drawn by lot to see what has stayed: {item} ({}). Set it before anything new, unless they ask for something else: one whole question at the level of the real test, in a case they have not met, as a task of its own with {item} in its items.{} Teach, hint and warn of nothing first.",
+        titled(&item),
+        like.unwrap_or_default()
     ))
 }
 

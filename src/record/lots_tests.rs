@@ -9,6 +9,7 @@ use super::tests::{DAY, MINUTE, noon, say};
 use super::untried_tests::{Row, course};
 use crate::course_map::RecordView;
 
+const VECTOR: f64 = 0.518_363_708_503_283_6;
 const LEAVES: [Row; 5] = [
     ("a.one", "idea", None, 1, "First idea"),
     ("a.two", "idea", None, 2, "Second idea"),
@@ -28,7 +29,7 @@ fn shared() -> RecordView {
         ("b.rare", "b", 0.2),
     ] {
         target.topics.insert(item.into(), topic.into());
-        target.shares.insert(topic.into(), share);
+        target.shares.insert(item.into(), share);
     }
     view
 }
@@ -98,10 +99,16 @@ fn two_met_items_are_drawn_once_a_study_day_and_the_rest_stay_in_the_frame_undra
     );
     let leaves = lots[0].3["leaves"].as_array().unwrap();
     let weight = |of: &str| {
-        let leaf = leaves.iter().find(|leaf| leaf[0] == of).unwrap();
-        (leaf[2].as_f64().unwrap(), leaf[3].as_str().unwrap())
+        let leaf = leaves.iter().find(|leaf| leaf["item"] == of).unwrap();
+        (
+            leaf["weight"].as_f64().unwrap(),
+            leaf["state"].as_str().unwrap(),
+        )
     };
-    let total: f64 = leaves.iter().map(|leaf| leaf[2].as_f64().unwrap()).sum();
+    let total: f64 = leaves
+        .iter()
+        .map(|leaf| leaf["weight"].as_f64().unwrap())
+        .sum();
     assert!((total - 1.0).abs() < 1e-9, "{leaves:?}");
     assert!(
         (weight("a.two").0 - 0.4).abs() < 1e-9,
@@ -136,16 +143,117 @@ fn inside_a_topic_what_real_papers_ask_more_often_is_drawn_more_often() {
     let leaves = frame["leaves"].as_array().unwrap();
     let weights: Vec<(&str, f64)> = leaves
         .iter()
-        .map(|leaf| (leaf[0].as_str().unwrap(), leaf[2].as_f64().unwrap()))
+        .map(|leaf| {
+            (
+                leaf["item"].as_str().unwrap(),
+                leaf["weight"].as_f64().unwrap(),
+            )
+        })
         .collect();
     assert_eq!(weights, [("a.never", 0.25), ("a.often", 0.75)]);
+}
+
+#[test]
+fn a_day_never_draws_two_forms_of_one_idea_and_draws_the_real_question_to_test_it_by() {
+    let mut conn = store::in_memory().unwrap();
+    let rows: [Row; 6] = [
+        ("a", "idea", None, 1, "The idea"),
+        ("a.one", "form", Some("a"), 2, "One form"),
+        ("a.two", "form", Some("a"), 3, "Another form"),
+        ("p.q1", "question", None, 5, "2023 Q1: which side is short"),
+        ("p.q2", "question", None, 6, "2024 Q4: who gains"),
+        ("p.q3", "question", None, 7, "2024 Q5: the other form"),
+    ];
+    let mut view = course(
+        &rows,
+        &[("p.q1", "a.one"), ("p.q2", "a.one"), ("p.q3", "a.two")],
+        &[],
+    );
+    view.items = rows
+        .iter()
+        .map(|row| (row.0.to_owned(), row.4.to_owned()))
+        .collect();
+    for (n, form) in ["a.one", "a.two"].into_iter().enumerate() {
+        say(&mut conn, n as u32 + 1, right(form), noon());
+    }
+    let mut asked = std::collections::BTreeSet::new();
+    for day in 1..12 {
+        begin(&conn, &view, noon() + day * DAY);
+        let said = fact(&conn, &view, noon() + day * DAY).unwrap();
+        let (item, question): (String, String) = conn
+            .query_row(
+                "SELECT item, question FROM lots ORDER BY lot_no DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(item == "a.two", question == "p.q3", "{item} {question}");
+        assert!(said.contains(&question), "{said}");
+        asked.insert(question);
+    }
+    assert_eq!(drawn(&conn).len(), 11, "one a day, never both forms");
+    assert_eq!(asked.len(), 3, "{asked:?}");
+}
+
+#[test]
+fn a_drawn_item_cannot_be_added_to_a_question_that_is_already_open() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    say(&mut conn, 2, pose("b.rare"), tomorrow + MINUTE);
+    say(&mut conn, 3, pose("b.two"), tomorrow + 2 * MINUTE);
+    say(&mut conn, 4, pose("a.one"), tomorrow + 3 * MINUTE);
+    let tasks: Vec<String> = conn
+        .prepare("SELECT group_concat(item, ' ') FROM (SELECT * FROM task_items ORDER BY item) GROUP BY task_no ORDER BY task_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(tasks, ["b.rare b.two", "a.one"]);
+}
+
+#[test]
+fn a_topic_cut_whole_stays_in_the_frame_at_an_average_share() {
+    let mut conn = store::in_memory().unwrap();
+    let mut view = shared();
+    let target = &mut view.targets[0];
+    for item in ["b.one", "b.two", "b.rare"] {
+        target.topics.remove(item);
+        target.shares.remove(item);
+        target.cut.insert(item.into());
+    }
+    view.course
+        .get_mut("m")
+        .unwrap()
+        .retain(|item| !item.starts_with("b."));
+    say(&mut conn, 1, right("a.one"), noon());
+    begin(&conn, &view, noon() + DAY);
+    let frame = drawn(&conn).remove(0).3;
+    let cut: Vec<f64> = frame["leaves"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|leaf| leaf["state"] == "cut")
+        .map(|leaf| leaf["weight"].as_f64().unwrap())
+        .collect();
+    assert_eq!(cut, [0.25, 0.25, 0.25]);
 }
 
 #[test]
 fn over_many_days_each_item_is_drawn_as_often_as_its_share_of_the_test() {
     let mut count: BTreeMap<bool, usize> = BTreeMap::new();
     for day in 0..4000_i64 {
-        let unit = lots::unit("a seed", "m", &format!("day {day}"), 1, day);
+        let hat = lots::Hat {
+            seed: "a seed",
+            target: "m",
+            day: &format!("day {day}"),
+            opened_ms: day,
+            frame: "{}",
+        };
+        let unit = hat.unit("1");
         assert!((0.0..1.0).contains(&unit));
         *count.entry(unit < 0.8).or_insert(0) += 1;
     }
@@ -236,8 +344,15 @@ fn a_record_already_on_this_version_gains_what_was_added_to_it_since() {
 
 #[test]
 fn the_draw_is_the_one_the_yardstick_works_out_on_its_own() {
-    let unit = lots::unit("a seed", "m", "2026-01-02", 1, 1000);
-    assert!((unit - 0.037_450_672_192_670_176).abs() < 1e-15, "{unit}");
+    let hat = lots::Hat {
+        seed: "a seed",
+        target: "m",
+        day: "2026-01-02",
+        opened_ms: 1000,
+        frame: "{}",
+    };
+    let unit = hat.unit("1");
+    assert!((unit - VECTOR).abs() < 1e-15, "{unit}");
 }
 
 #[test]

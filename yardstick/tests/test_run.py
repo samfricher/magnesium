@@ -9,19 +9,24 @@ import model
 import panel
 import replay
 import run
-from tests.made import Made, at
+from tests.made import Made, at, leaf
 
-LEAVES = [["a", "x", 0.4, "met"], ["b", "x", 0.4, "met"], ["c", "y", 0.2, "never"]]
+LEAVES = [leaf("a", 0.4), leaf("b", 0.4), leaf("c", 0.2, "never", topic="y")]
 FULL = {"marker": "m", "readable": True, "mark": 1, "given": "none", "level": "test", "seen": "new", "on_item": True, "why": ""}
 PAPER = [{"part": "p1", "marks": 5.0, "asks": "Do a", "paper": "x"}, {"part": "p2", "marks": 5.0, "asks": "Do b", "paper": "x"}]
 
 
 def studied(days, **more):
-    record = Made(("a", "b", "c"), test_on=60)
+    record = Made(("a", "b", "c"), test_on=35)
     for day in range(1, days + 1):
         lot = record.draw(at(day), LEAVES)
         record.answer(lot["item"], at(day, 8), **more)
     return record
+
+
+def came_back(record, got, day=40, words=None):
+    turn = record.turn(at(day), learner=words or f"I got {got} of 100")
+    record.test_marks.append({"target": "m", "got": got, "out_of": 100, "at_ms": at(day), "turn_no": turn})
 
 
 def measured(record, verdict=FULL, parts=PAPER, links=None, before=None):
@@ -35,7 +40,8 @@ class AVerdict(unittest.TestCase):
     def test_enough_blind_marks_on_a_real_paper_give_a_range(self):
         found = measured(studied(30))
         self.assertEqual(found["says"], "a verdict")
-        self.assertGreater(found["at_least"], 0.5)
+        self.assertGreater(found["at_least"], 0.35)
+        self.assertAlmostEqual(found["best_guess"], 0.5)
         self.assertIn("at least", run.shown(found))
 
     def test_a_tutors_own_marks_change_nothing(self):
@@ -57,39 +63,47 @@ class AVerdict(unittest.TestCase):
 
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(30)
-        record.test_marks.append({"target": "m", "got": 9, "out_of": 100, "at_ms": at(40)})
+        came_back(record, 9)
         self.assertIn("OUTSIDE", run.shown(measured(record)))
-        record.test_marks[-1]["got"] = 0
+        came_back(record, 0)
         self.assertIn("came back at 0%", run.shown(measured(record)))
+
+    def test_a_mark_they_never_gave_or_gave_before_the_test_is_not_used(self):
+        for day, words, why in ((40, "it went fine I think", "their own message does not give it"), (20, "I got 90 of 100", "before the test")):
+            record = studied(30)
+            came_back(record, 90, day, words)
+            found = measured(record)
+            self.assertIsNone(found["real_mark"])
+            self.assertIn(why, run.shown(found))
 
     def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
         record = studied(3)
-        record.test_marks.append({"target": "m", "got": 50, "out_of": 100, "at_ms": at(40)})
+        came_back(record, 50)
         self.assertNotIn("inside", run.shown(measured(record)))
 
 
-def kept(low, high, fails=(), says="a verdict"):
-    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
+def kept(low, high, fails=(), says="a verdict", days=40):
+    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "gained": [low] * days, "not_shown": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):
     def test_better_needs_ranges_apart_and_no_new_failed_bar(self):
         for before, after, said in (
-            (kept(0.1, 0.3), kept(0.4, 0.8), "Better"), (kept(0.4, 0.8), kept(0.1, 0.3), "Worse"), (kept(0.1, 0.5), kept(0.4, 0.8), "Can't tell"),
-            (kept(0.1, 0.3), kept(0.4, 0.8, ["dropped misses"]), "Worse: it now fails dropped misses"),
-            (kept(0.1, 0.3), kept(0.4, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
+            (kept(0.1, 0.2), kept(0.6, 0.8), "Better"), (kept(0.6, 0.8), kept(0.1, 0.2), "Worse"), (kept(0.4, 0.7), kept(0.6, 0.8), "Can't tell"),
+            (kept(0.1, 0.2), kept(0.6, 0.8, ["dropped misses"]), "Worse: it now fails dropped misses"),
+            (kept(0.1, 0.2), kept(0.6, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
         ):
             self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
 
 
     def test_a_bar_only_one_score_could_check_is_no_verdict(self):
-        after = kept(0.4, 0.8)
+        after = kept(0.6, 0.8)
         after["bars"].append({"name": "hollow marks", "state": "FAILS"})
-        self.assertTrue(run.compared(kept(0.1, 0.3), after).startswith("No verdict: it fails hollow marks"))
+        self.assertTrue(run.compared(kept(0.1, 0.2), after).startswith("No verdict: it fails hollow marks"))
 
     def test_a_rise_on_one_course_is_said_to_prove_nothing_about_the_tutor(self):
-        self.assertIn("not proof", run.compared(kept(0.1, 0.3), kept(0.4, 0.8)))
-        self.assertNotIn("not proof", run.compared(kept(0.1, 0.3), {**kept(0.4, 0.8), "course": "two"}))
+        self.assertIn("not proof", run.compared(kept(0.1, 0.2), kept(0.6, 0.8)))
+        self.assertNotIn("not proof", run.compared(kept(0.1, 0.2), {**kept(0.6, 0.8), "course": "two"}))
 
 
 class ThePaper(unittest.TestCase):

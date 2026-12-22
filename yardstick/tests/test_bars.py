@@ -4,7 +4,7 @@ from unittest import mock
 
 import bars
 import lots
-from tests.made import Made, at
+from tests.made import Made, at, leaf
 
 
 
@@ -93,7 +93,7 @@ class TheBars(unittest.TestCase):
 
     def test_draws_that_were_dodged_fail(self):
         record = Made()
-        lot = record.draw(at(1), [["a", "x", 1.0, "met"]])
+        lot = record.draw(at(1), [leaf("a", 1.0)])
         dodged = lots.Drawn(lot, "skipped", why="never set")
         used = lots.Drawn(lot, "answered", low=0.0, high=0.0)
         self.assertEqual(bars.empty_draws(record, "m", [dodged, used]).state, "FAILS")

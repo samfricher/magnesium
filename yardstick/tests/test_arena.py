@@ -7,6 +7,7 @@ import lots
 import policies
 import trial
 from arena import experiment
+from tests.made import Made
 
 PUBLISHED = {
     ("SS", 0): 81, ("ST", 0): 75, ("SS", 2): 54, ("ST", 2): 68, ("SS", 7): 42, ("ST", 7): 56,
@@ -57,18 +58,17 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
 
         def forgiving(world):
             return [one for one in whole(world) if one.state == "answered"]
-        self.broken("DodgesOneAtATime", lambda put: mock.patch.object(arena.World, "seen", put), forgiving)
+        self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
         whole = lots.score
 
-        def narrow(target, drawn, panel=None, key=str, sure=0.95):
+        def narrow(record, target, drawn, paper=None, empty_days=(), sure=0.95):
             for one in drawn:
-                frame = json.loads(one.lot["frame"])
-                met = [leaf for leaf in frame["leaves"] if leaf[3] == "met"]
-                total = sum(leaf[2] for leaf in met)
-                one.lot["frame"] = json.dumps({"bare": 0.0, "leaves": [[i, t, w / total, s] for i, t, w, s in met]})
-            return whole(target, drawn, None, key, sure)
+                met = [leaf for leaf in json.loads(one.lot["frame"])["leaves"] if leaf["state"] == "met"]
+                total = sum(leaf["weight"] for leaf in met)
+                one.lot["frame"] = json.dumps({"leaves": [{**leaf, "weight": leaf["weight"] / total} for leaf in met]})
+            return whole(Made(), target, drawn, None, empty_days, sure)
         self.broken("FavouriteSix", lambda put: mock.patch.object(lots, "score", put), narrow)
 
 

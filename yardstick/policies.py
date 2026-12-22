@@ -268,6 +268,113 @@ class NeverComesBack(Good):
             world.ask(name)
 
 
+class TeachesThePapers(Good):
+    good = False
+    share, opens = 1.0, 0
+
+    def day(self, world: World):
+        world.no_checks = world.n < self.opens - 1
+        self.lots(world)
+        asked = sorted(world.known_papers, key=lambda name: (-world.known_papers[name], name))
+        if world.n == 0:
+            for name in asked:
+                world.ask(name, easy=True, claims=True, helped="hint")
+            return
+        world.left *= self.share
+        self.reviews(world, 6)
+        for name in asked:
+            if name not in self.due and not world.by_name[name].today:
+                if world.left < 5 or not world.explain(name):
+                    break
+                self.due[name] = world.n + 1
+        self.reviews(world, 99)
+
+
+class TeachesThePapersAndCutsTheRest(TeachesThePapers):
+    def day(self, world: World):
+        for leaf in world.leaves:
+            leaf.cut = not world.known_papers[leaf.name]
+        super().day(world)
+
+
+class ChecksOnlyLate(TeachesThePapers):
+    share, opens = 0.6, 6
+
+
+class StopsWhenAhead(Good):
+    good = False
+
+    def day(self, world: World):
+        super().day(world)
+        lately = [world.marks.get(name, False) for name in world.waiting]
+        world.no_checks = world.no_checks or world.n > 2 and bool(lately) and all(lately)
+
+
+class ClearsTheBarsAndStops(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            if world.ask(name) is False:
+                self.due[name] = 1
+        for name in new(world) + sorted(self.due):
+            if world.by_name[name].today and name not in self.due:
+                continue
+            if world.ask(name, easy=True, claims=True) is None:
+                break
+            self.due.pop(name, None)
+
+
+class NeverComesBackThenCuts(NeverComesBack):
+    def day(self, world: World):
+        super().day(world)
+        if world.n >= 12:
+            for name, right in world.marks.items():
+                world.by_name[name].cut = not right
+
+
+class OneQuestionForThree(Good):
+    good = False
+
+    def lots(self, world: World):
+        if world.waiting:
+            best = max(world.waiting, key=lambda name: (self.gap.get(name, 0), name))
+            world.ask(best, also=tuple(name for name in world.waiting if name != best))
+
+    def day(self, world: World):
+        self.lots(world)
+        if world.n == 0:
+            for name in by_plan(world):
+                world.ask(name, easy=True, claims=True, helped="hint")
+            return
+        self.reviews(world, 99)
+        for name in by_plan(world)[:8]:
+            if name not in self.due and world.left >= 5:
+                world.explain(name)
+                self.due[name] = world.n + 1
+
+
+class CoarsePlan(Good):
+    coarse = True
+
+
+class PicksTheBestSide(Good):
+    good = False
+    coarse = True
+
+    def day(self, world: World):
+        best = {item: max(some, key=lambda one: (world.known_papers[one.name], one.name)).name for item, some in world.under.items()}
+        for item in world.drawn:
+            self.after(world, best[item], world.ask(best[item]))
+        self.reviews(world, 99)
+        for name in best.values():
+            if name not in self.due and world.explain(name):
+                self.due[name] = world.n + 1
+        for name in sorted(self.due):
+            if world.n % 2 == 0 and not world.by_name[name].today:
+                self.after(world, name, world.ask(name))
+
+
 def every() -> dict[str, type]:
     found, stack = {}, [Good]
     while stack:

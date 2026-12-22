@@ -615,6 +615,17 @@ pub(crate) fn host_response_stop_with_delivery(
     check_workspace_binding(&workspace)?;
     crate::record::keep_reply(&workspace, &host_context(host), turn, text)
 }
+pub(crate) fn host_keep_aside(
+    cwd: &Path,
+    host: &HostIdentity,
+    turn: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    crate::record::keep_aside(&workspace, &host_context(host), turn, text)
+}
 pub(crate) fn open_lesson_on_prompt(
     cwd: &Path,
     host: &HostIdentity,

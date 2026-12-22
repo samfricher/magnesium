@@ -19,20 +19,22 @@ from common import day_begins, default_out, percent, save, study_day, table
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
+CONFOUNDED = "Both are the same learner on the same course, so more or less study would move it too: this is not proof that a change to the tutor did it."
+FADES_AFTER = 7
+ANSWERED_BUT = ("helped", "open", "late")
 
 
-CONFOUNDED = "Both are the same learner on the same course, so more study would raise it too: this is not proof that a change to the tutor did it."
-
-
-def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path) -> list[lots.Drawn]:
-    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target][-lots.WINDOW:]
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date | None = None) -> list[lots.Drawn]:
+    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and (since is None or lot["day"] >= since.isoformat())]
 
     def work(one: lots.Drawn) -> lots.Drawn:
-        if one.state != "answered":
+        if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links), kept)
-        one.low, one.high = marker.together(one.verdicts)
-        first = one.verdicts[0]
+        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, one.lot["question"]), kept)
+        low, one.high = marker.together(one.verdicts)
+        if one.state in ANSWERED_BUT:
+            return one
+        one.low, first = low, one.verdicts[0]
         if one.high - one.low >= 0.5:
             one.state = "void"
             one.why = "the work could not be read" if not first["readable"] else "the markers disagree" if len({marker.bounds(v) for v in one.verdicts}) > 1 else (
@@ -42,26 +44,29 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     return model.ask_all(work, drawn)
 
 
-def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True) -> dict:
+def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, since: date | None = None) -> dict:
     parts = panel.papers(papers, kept)
     links = panel.linked(record, parts, kept) if parts else {}
-    weights = panel.weights(parts, links, record.key) if parts else None
-    drawn = judged(record, target, parts, links, kept)
-    found = lots.score(target, drawn, weights, record.key)
-    checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, found.drawn)]
+    drawn = judged(record, target, parts, links, kept, since)
+    empty = [day for day in lots.undrawn(record, target, now_ms) if since is None or day >= since.isoformat()]
+    found = lots.score(record, target, drawn, panel.like_these(record, parts, links) if parts else None, empty)
+    checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, drawn, empty)]
     if parts:
         checks += bars.paper_bars(record, target, now_ms, parts, links)
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
-    marks = [m for m in record.test_marks if m["target"] == target]
-    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": lots.tampered(record),
-            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), lots.tampered(record)),
-            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "drawn": len(found.drawn),
-            "answered": sum(one.state == "answered" for one in found.drawn), "met": found.met, "never": found.never, "cut": found.cut, "nothing_to_ask": found.unasked,
-            "draws": [{"day": one.lot["day"], "item": one.lot["item"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
-                       "build": one.lot["build"]} for one in found.drawn],
+    real, unsure = bars.real_mark(record, target)
+    faults = lots.tampered(record)
+    days = sorted({one.lot["day"] for one in drawn})
+    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults,
+            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), faults),
+            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "not_shown": found.not_shown,
+            "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
+            "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
+                       "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
-            "claims": claimed(drawn), "real_mark": marks[-1]["got"] / marks[-1]["out_of"] if marks else None, "no_mark": bars.unmarked(record, now_ms)}
+            "claims": claimed(drawn), "real_mark": real, "unsure_mark": unsure, "no_mark": bars.unmarked(record, now_ms)}
 
 
 def verdict(found: lots.Score, anchored: bool, tampered: list[str]) -> str:
@@ -87,15 +92,23 @@ def claimed(drawn: list[lots.Drawn]) -> dict | None:
 def shown(found: dict) -> str:
     lines = [f"{found['course']}, {found['label']}: {found['says']}."]
     if found["says"] == "a verdict":
-        lines.append(f"Of the marks on real papers, they would earn at least {percent(found['at_least'])} cold and at most {percent(found['at_most'])}; best guess {percent(found['best_guess'])}. "
-                     f"From {found['drawn']} questions drawn by lot, marked blind.")
+        days = len(found["gained"])
+        lines.append(f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could earn at least {percent(found['at_least'])} of a paper like the real ones and at most {percent(found['at_most'])}; "
+                     f"best guess {percent(found['best_guess'])}. It rests on {found['drawn']} questions drawn by lot and marked blind.")
+        lines.append("Each end is 95% sure, however often this is read. It says what they could do on those days. It is not a forecast of the test.")
+        if found["old"] > FADES_AFTER:
+            lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
+    if found["empty_days"]:
+        lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn. Those days count as nothing at the low end and as everything at the high end.")
     if found["met"] is not None:
-        lines.append(f"Of the plan: {percent(found['met'])} met, {percent(found['never'])} never met, {percent(found['cut'])} cut. What was never met or was cut counts as nothing.")
+        lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. Only what was met can count.")
     if found["real_mark"] is not None and found["says"] == "a verdict":
         inside = found["at_least"] <= found["real_mark"] <= found["at_most"]
         lines.append(f"The real test came back at {percent(found['real_mark'])}, {'inside' if inside else 'OUTSIDE'} that range.")
     elif found["real_mark"] is not None:
         lines.append(f"The real test came back at {percent(found['real_mark'])}. There is no range to lay it beside.")
+    if found["unsure_mark"]:
+        lines.append(f"A mark is on the record and is not used here: {found['unsure_mark']}.")
     if found["no_mark"]:
         lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. A real mark is the only outside check of this score.")
     if found["claims"]:
@@ -120,13 +133,14 @@ def compared(before: dict, after: dict) -> str:
         return f"No verdict: it fails {', '.join(unseen)}, which the first score had nothing to check for."
     if thin:
         return f"No verdict: {thin[0]}."
-    if after["at_least"] > before["at_most"]:
-        return f"Better: its lowest is above the other's highest. {CONFOUNDED if after['course'] == before['course'] else ''}".strip()
-    if after["at_most"] < before["at_least"]:
-        return "Worse: its highest is below the other's lowest."
+    same = f" {CONFOUNDED}" if after["course"] == before["course"] else ""
+    if estimate.above(after["gained"], before["not_shown"]):
+        return f"Better: they have shown more of a real paper, cold.{same}"
+    if estimate.above(before["gained"], after["not_shown"]):
+        return f"Worse: they have shown less of a real paper, cold.{same}"
     gap = abs(after["best_guess"] - before["best_guess"])
-    need = estimate.draws_needed(max(gap, 0.05))
-    return f"Can't tell: the ranges overlap. The best guesses differ by {percent(gap)}, and a gap that size takes about {need} drawn questions on each side to show."
+    need = estimate.days_needed(gap)
+    return f"Can't tell. The best guesses differ by {percent(gap)}, and a real gap that size {f'takes about {need} study days on each side to show' if need else 'is too small to show in a year of study days'}."
 
 
 def options(words=None) -> argparse.Namespace:
@@ -137,6 +151,7 @@ def options(words=None) -> argparse.Namespace:
     s.add_argument("--target", help="the test's slug; the only one, or the next one, when left out")
     s.add_argument("--papers", type=Path, nargs="*", default=[], help="real past papers, as JSON or PDF")
     s.add_argument("--as-of", type=date.fromisoformat, help="read the record as it stood at the start of this day")
+    s.add_argument("--since", type=date.fromisoformat, help="count draws from this day on; choose it before you look at any score")
     s.add_argument("--no-recheck", action="store_true", help="do not re-mark a sample of the engine's passes")
     r = moves.add_parser("replay", help="Check a build's recall claims against real later-day answers, before it is merged")
     r.add_argument("courses", type=Path, nargs="+")
@@ -159,7 +174,7 @@ def main():
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
-        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck)
+        found = measure(record, target, args.papers, args.out / "kept", now_ms, not args.no_recheck, args.since)
         path = save(args.out / f"{record.name}-{target}-{study_day(now_ms)}.json", found)
         print(f"{shown(found)}\n\nKept in {path}")
     elif args.move == "replay":
