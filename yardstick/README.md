@@ -34,15 +34,15 @@ python3 yardstick/run.py turn-cost --mode scripted --fixture yardstick/dummy/cou
 python3 yardstick/run.py scenes --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py plan-build --fixture yardstick/dummy/course --binary target/release/magnesium --judge
 python3 yardstick/run.py plan-build --mode live --fixture yardstick/dummy/goal --binary target/release/magnesium --plugin claude-plugin
-python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-5,claude-opus-5-5
+python3 yardstick/run.py history --fixture yardstick/dummy/history --binary target/release/magnesium --model claude-sonnet-5-6,claude-opus-5-6
 python3 yardstick/run.py use --folder <a copy of a study folder> --binary target/release/magnesium
 python3 yardstick/run.py evidence --fixture <fixture> --earlier-store <fixture>/store --map-from <a map.sqlite a planning run built for it> --binary target/release/magnesium
 python3 yardstick/run.py plan-build --mode live --fixture <fixture> --earlier-store <fixture>/store --binary target/release/magnesium --plugin claude-plugin
 python3 yardstick/run.py earlier --folder <the folder that build worked in> --binary target/release/magnesium
 python3 yardstick/run.py scenes --suite smoke --model <a stronger model> --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
-python3 yardstick/run.py scenes --judge-model claude-sonnet-5-5,openai:<model> --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
-python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5
-python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,openai:<model>,gemini:<model>
+python3 yardstick/run.py scenes --judge-model claude-sonnet-5-6,openai:<model> --fixture yardstick/dummy/course --binary target/release/magnesium --plugin claude-plugin
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-6
+python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-6,openai:<model>,gemini:<model>
 python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
 ```
 
@@ -221,7 +221,7 @@ Limits. An agent wrote the exchanges and their labels together, and no person ha
 
 | Written as | Who answers | Needs |
 |---|---|---|
-| `claude-sonnet-5-5` (a bare model id) | Claude Code, signed in as it already is | nothing more |
+| `claude-sonnet-5-6` (a bare model id) | Claude Code, signed in as it already is | nothing more |
 | `openai:<model>` | OpenAI's Responses API | `OPENAI_API_KEY` in the environment |
 | `gemini:<model>` | Google's Gemini Interactions API | `GEMINI_API_KEY` in the environment |
 | `fixed:<path>` | a JSON file of verdicts, keyed by case id. No model is called | the file |
@@ -236,7 +236,7 @@ The requests follow the providers' pages as they stood in December 2026. No real
 
 ## Live runs
 
-Live checks start Claude Code with an empty environment: a scratch home, the learner's user name, and a path with the measured `magnesium` first. The scratch home links the macOS keychain folder, so Claude Code finds its existing sign-in, and the link is removed when the run ends. If it reports that it is signed out, the check stops and prints what it said. It never signs in. The default model is `claude-sonnet-5-5` at medium effort. A Fable model is refused. Claude Code states cost as `total_cost_usd`, a running total for the session, and its token `usage` turn by turn. A turn is charged the rise in that total since the turn before it, and a run is charged the last total, once. A resumed session carries its total over (Claude Code saves it in the session file as `cost-state`), so the last total still counts the whole session. A scene with `before` continues a conversation the yardstick wrote, which holds no such total. Turn `usage` leaves out a subagent's tokens, which the cost includes.
+Live checks start Claude Code with an empty environment: a scratch home, the learner's user name, and a path with the measured `magnesium` first. The scratch home links the macOS keychain folder, so Claude Code finds its existing sign-in, and the link is removed when the run ends. If it reports that it is signed out, the check stops and prints what it said. It never signs in. The default model is `claude-sonnet-5-6` at medium effort. A Fable model is refused. Claude Code states cost as `total_cost_usd`, a running total for the session, and its token `usage` turn by turn. A turn is charged the rise in that total since the turn before it, and a run is charged the last total, once. A resumed session carries its total over (Claude Code saves it in the session file as `cost-state`), so the last total still counts the whole session. A scene with `before` continues a conversation the yardstick wrote, which holds no such total. Turn `usage` leaves out a subagent's tokens, which the cost includes.
 
 Magnesium has no way to set its clock. A scene that needs "yesterday" sends the earlier answers as messages dated the day before the live chat, which Magnesium labels as reported by the tutor. Magnesium opens a new sitting only three hours after the last learner message it stored, and stores the time it received a message, not the time the message was dated. The two scenes that start a sitting (due checks, and three days to a test) therefore set that stored time, in the scratch copy's `.magnesium/sittings.sqlite`, to their last seeded message. That, and the kept record a `record` seed moves in time (`earlier.py`), are the only places the yardstick writes Magnesium's own files, always in the scratch copy. `--settle-index` reads the source index's own tables, without writing, to see when indexing has finished; that is also in the adapter. If Magnesium still states no due checks, the run is shown as not counted. A run that errored (a turn timed out, or Claude Code exited) is counted as a fail, and the scene's note gives how many errored and a short form of each error. A plan build for a test that is already past states the time to the test in hours instead of a date.
 

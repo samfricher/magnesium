@@ -126,6 +126,34 @@ pub fn default_of(models: &[ModelOption]) -> Option<&ModelOption> {
     models.iter().find(|m| m.value == "default")
 }
 
+pub fn waiting_in(settings: &Value, models: &[ModelOption]) -> Vec<String> {
+    settings["additionalModelOptionsCache"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["disabled"].as_bool() == Some(true))
+        .filter(|row| {
+            row["description"]
+                .as_str()
+                .is_some_and(|why| why.trim_start().starts_with("Update to "))
+        })
+        .filter_map(|row| {
+            let label = row["label"].as_str()?.trim();
+            let name = label.strip_suffix("(disabled)").unwrap_or(label).trim();
+            (!name.is_empty() && !models.iter().any(|m| m.name == name)).then(|| clip(name, 80))
+        })
+        .take(6)
+        .collect()
+}
+
+pub fn waiting(models: &[ModelOption]) -> Vec<String> {
+    std::fs::read(crate::paths::home().join(".claude.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .map(|settings| waiting_in(&settings, models))
+        .unwrap_or_default()
+}
+
 pub fn usable_model(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 200
@@ -379,6 +407,29 @@ pub(crate) mod tests {
             "claude-opus-4-6"
         );
         assert!(find(&models, "claude-fable-4").is_none());
+    }
+
+    #[test]
+    fn a_model_that_needs_a_newer_claude_code_is_named_until_the_list_offers_it() {
+        let settings = json!({"additionalModelOptionsCache": [
+            {"value": "cc-update-required-1", "label": "Opus 5.6 (disabled)",
+             "description": "Update to 2.1.354+ to use Opus 5.6", "disabled": true},
+            {"value": "cc-update-required-2", "label": "Sonnet 5.6 (disabled)",
+             "description": "Update to 2.1.354+ to use Sonnet 5.6", "disabled": true},
+            {"value": "claude-other", "label": "Other", "description": "Off for your organization", "disabled": true},
+            {"value": "claude-extra", "label": "Extra", "description": "Update to try it"},
+        ]});
+        let mut models = parse(&fourteen()).unwrap();
+        assert_eq!(waiting_in(&settings, &models), ["Opus 5.6", "Sonnet 5.6"]);
+        models[1].name = "Opus 5.6".into();
+        assert_eq!(waiting_in(&settings, &models), ["Sonnet 5.6"]);
+        for other in [
+            json!({}),
+            json!({"additionalModelOptionsCache": "x"}),
+            json!(null),
+        ] {
+            assert!(waiting_in(&other, &models).is_empty());
+        }
     }
 
     #[test]

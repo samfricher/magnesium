@@ -83,7 +83,7 @@ def put(source: Path, to: Path, at: datetime, now: datetime) -> int:
 
 
 class Chat:
-    def __init__(self, conversation: str, folder: Path, model: str = "claude-opus-5-5"):
+    def __init__(self, conversation: str, folder: Path, model: str = "claude-opus-5-6"):
         self.conversation, self.folder, self.model = conversation, folder, model
         self.rows: list[dict] = []
         self.started = datetime.now(timezone.utc)

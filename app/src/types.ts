@@ -128,7 +128,7 @@ export type ModelOption = { value: string; resolved?: string; name: string; desc
 
 export type Pick = { model: string; name?: string; effort?: string };
 
-export type ModelChoice = { models: ModelOption[]; failed: boolean; pick: Pick | null; not_offered: boolean; on?: On | null };
+export type ModelChoice = { models: ModelOption[]; failed: boolean; pick: Pick | null; not_offered: boolean; waiting?: string[]; on?: On | null };
 
 export type On = { model: string; effort?: string | null; live: boolean };
 

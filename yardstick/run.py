@@ -43,7 +43,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--plugin", type=Path, help="the Claude Code plugin folder for live runs (default: the one init installs)")
     p.add_argument("--out", type=Path, default=default_out(), help="where results are written")
     p.add_argument("--work", type=Path, help="where scratch run folders go (default: a runs folder beside --out)")
-    p.add_argument("--model", default="claude-sonnet-5-5", help="history: one model or several, comma-separated")
+    p.add_argument("--model", default="claude-sonnet-5-6", help="history: one model or several, comma-separated")
     p.add_argument("--effort", default="medium")
     p.add_argument("--mode", default=None, help="turn-cost: transcript or scripted; plan-build: score or live")
     p.add_argument("--transcript", help="turn-cost transcript mode: a lesson .jsonl, instead of the fixture's transcripts")
@@ -67,7 +67,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--question", nargs="*", help="history: only these question ids")
     p.add_argument("--judge-model", help="the judge: a Claude model id, openai:<model>, gemini:<model> or fixed:<path to canned verdicts>; "
                    "scenes and judge-calibration take several, comma-separated, and a verdict passes only when all pass it "
-                   "(default: claude-sonnet-5-5 for history and judge-calibration, --model for scenes and plan-build)")
+                   "(default: claude-sonnet-5-6 for history and judge-calibration, --model for scenes and plan-build)")
     p.add_argument("--gold", type=Path, default=check_calibration.GOLD, help="judge-calibration: the gold exchanges to judge")
     p.add_argument("--folder", help="use: count this study folder's record instead of the fixture's; it is copied first and the copy is read")
     p.add_argument("--earlier-store", type=Path, help="evidence, and plan-build live: a folder holding a copy of an older store (state.sqlite, sittings.sqlite, config.toml), put into each copy first, so the record starts with the answers it brings in from there")
@@ -91,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     if needs_runtime and not args.fixture and not (args.check == "turn-cost" and args.transcript) and not (args.check in ("use", "earlier") and args.folder):
         raise SystemExit("--fixture is needed")
     if args.judge_model is None:
-        args.judge_model = args.model if args.check in ("scenes", "plan-build") else "claude-sonnet-5-5"
+        args.judge_model = args.model if args.check in ("scenes", "plan-build") else "claude-sonnet-5-6"
     if "fable" in args.model.lower() or "fable" in args.judge_model.lower():
         raise SystemExit("Live runs never use a Fable model")
     if args.check in ONE_JUDGE and "," in args.judge_model:

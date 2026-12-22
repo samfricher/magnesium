@@ -61,6 +61,7 @@ const ALL = [
   ["symbols", "symbols"],
   ["attach", "attach"],
   ["model-list", "model-list"],
+  ["model-list-waiting", "model-list-waiting"],
   ["model-effort", "model-effort"],
   ["model-asking", "model-asking"],
   ["model-list-failed", "model-list-failed"],
