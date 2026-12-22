@@ -21,6 +21,7 @@ pub(crate) struct Wish {
     pub(crate) id: String,
     pub(crate) words: String,
     pub(crate) every_course: bool,
+    pub(crate) no_checks: bool,
     pub(crate) at_ms: i64,
 }
 
@@ -108,6 +109,7 @@ fn live(lines: &[Value]) -> Vec<Wish> {
                 id: format!("e{no}"),
                 words: words.to_owned(),
                 every_course: true,
+                no_checks: line["no_checks"] == true,
                 at_ms: line["at_ms"].as_i64().unwrap_or(0),
             })
         })
@@ -149,11 +151,14 @@ fn add_line(
 }
 
 fn of_course(conn: &Connection) -> Vec<Wish> {
-    let Ok(mut statement) = conn.prepare(
-        "SELECT standing_no, text, at_ms FROM standing s
-          WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
-          ORDER BY standing_no",
-    ) else {
+    let kept = |no_checks: &str| {
+        conn.prepare(&format!(
+            "SELECT standing_no, text, at_ms, {no_checks} FROM standing s
+              WHERE NOT EXISTS (SELECT 1 FROM standing_ends e WHERE e.standing_no = s.standing_no)
+              ORDER BY standing_no"
+        ))
+    };
+    let Ok(mut statement) = kept("s.no_checks").or_else(|_| kept("0")) else {
         return Vec::new();
     };
     statement
@@ -162,6 +167,7 @@ fn of_course(conn: &Connection) -> Vec<Wish> {
                 id: format!("s{}", r.get::<_, i64>(0)?),
                 words: r.get(1)?,
                 every_course: false,
+                no_checks: r.get(3)?,
                 at_ms: r.get(2)?,
             })
         })
@@ -173,6 +179,10 @@ pub(crate) fn all(conn: Option<&Connection>) -> Vec<Wish> {
     let mut found = conn.map(of_course).unwrap_or_default();
     found.extend(shared());
     found
+}
+
+pub(crate) fn no_checks(conn: &Connection) -> bool {
+    all(Some(conn)).iter().any(|wish| wish.no_checks)
 }
 
 const QUOTES: [(char, char); 5] = [
@@ -217,6 +227,7 @@ pub(crate) fn add(
     turn_no: Option<i64>,
     words: &str,
     every_course: bool,
+    no_checks: bool,
     now_ms: i64,
 ) -> Result<Wish, String> {
     let words = one_line(words);
@@ -229,14 +240,16 @@ pub(crate) fn add(
         ));
     }
     let same = |wish: &&Wish| wish.words.to_lowercase() == words.to_lowercase();
+    let says_it_all = |wish: &Wish| wish.no_checks || !no_checks;
     let full = || format!("{AT_MOST} standing requests are kept already: remove one first");
     if every_course {
         let lines = add_line(MAX_FILE_BYTES, |lines| {
             let kept = live(lines);
-            if kept.iter().find(same).is_some() {
+            let before = kept.iter().find(same);
+            if before.is_some_and(says_it_all) {
                 return Ok(None);
             }
-            if kept.len() >= AT_MOST {
+            if before.is_none() && kept.len() >= AT_MOST {
                 return Err(full());
             }
             let no = lines
@@ -245,7 +258,14 @@ pub(crate) fn add(
                 .max()
                 .unwrap_or(0)
                 + 1;
-            Ok(Some(json!({"no": no, "words": words, "at_ms": now_ms})))
+            let mut line = json!({"no": no, "words": words, "at_ms": now_ms});
+            if no_checks {
+                line["no_checks"] = json!(true);
+            }
+            if let Some(ends) = before.and_then(|wish| number_of(wish, 'e')) {
+                line["ends"] = json!(ends);
+            }
+            Ok(Some(line))
         })?;
         return live(&lines)
             .iter()
@@ -254,23 +274,37 @@ pub(crate) fn add(
             .ok_or_else(|| unread("the request was not written"));
     }
     let kept = of_course(conn);
-    if let Some(wish) = kept.iter().find(same) {
+    let before = kept.iter().find(same);
+    if let Some(wish) = before.filter(|wish| says_it_all(wish)) {
         return Ok(wish.clone());
     }
-    if kept.len() >= AT_MOST {
+    if before.is_none() && kept.len() >= AT_MOST {
         return Err(full());
     }
     conn.execute(
-        "INSERT INTO standing(turn_no, text, at_ms) VALUES(?1, ?2, ?3)",
-        params![turn_no, words, now_ms],
+        "INSERT INTO standing(turn_no, text, at_ms, no_checks) VALUES(?1, ?2, ?3, ?4)",
+        params![turn_no, words, now_ms, no_checks],
     )
     .map_err(fail)?;
+    let id = format!("s{}", conn.last_insert_rowid());
+    if let Some(ends) = before.and_then(|wish| number_of(wish, 's')) {
+        conn.execute(
+            "INSERT INTO standing_ends(standing_no, at_ms) VALUES(?1, ?2)",
+            params![ends, now_ms],
+        )
+        .map_err(fail)?;
+    }
     Ok(Wish {
-        id: format!("s{}", conn.last_insert_rowid()),
+        id,
         words,
         every_course: false,
+        no_checks,
         at_ms: now_ms,
     })
+}
+
+fn number_of(wish: &Wish, kind: char) -> Option<i64> {
+    wish.id.strip_prefix(kind)?.parse().ok()
 }
 
 fn none_called(id: &str) -> String {
@@ -286,11 +320,7 @@ impl Ending {
         let Some(wish) = self.0 else {
             return Ok(());
         };
-        let no: i64 = wish
-            .id
-            .strip_prefix('e')
-            .and_then(|no| no.parse().ok())
-            .ok_or_else(|| none_called(&wish.id))?;
+        let no = number_of(&wish, 'e').ok_or_else(|| none_called(&wish.id))?;
         add_line(u64::MAX, |lines| {
             let kept = live(lines).iter().any(|kept| kept.id == wish.id);
             Ok(kept.then(|| json!({"ends": no, "at_ms": now_ms})))
@@ -309,10 +339,7 @@ pub(crate) fn end(conn: &Connection, id: &str, now_ms: i64) -> Result<(Wish, End
     if wish.every_course {
         return Ok((wish.clone(), Ending(Some(wish))));
     }
-    let no: i64 = id
-        .strip_prefix('s')
-        .and_then(|no| no.parse().ok())
-        .ok_or_else(|| none_called(&id))?;
+    let no = number_of(&wish, 's').ok_or_else(|| none_called(&id))?;
     conn.execute(
         "INSERT INTO standing_ends(standing_no, at_ms) VALUES(?1, ?2)",
         params![no, now_ms],
@@ -334,7 +361,14 @@ pub(crate) fn rescope(
     if wish.every_course == every_course {
         return Ok((wish, Ending::default()));
     }
-    let moved = add(conn, None, &wish.words, every_course, now_ms)?;
+    let moved = add(
+        conn,
+        None,
+        &wish.words,
+        every_course,
+        wish.no_checks,
+        now_ms,
+    )?;
     let (_, ending) = end(conn, &wish.id, now_ms)?;
     Ok((moved, ending))
 }
@@ -461,15 +495,27 @@ pub(crate) fn from_turn(
                     continue;
                 }
             };
-            match add(tx, Some(turn_no), &words, wish.every_course, now_ms) {
+            match add(
+                tx,
+                Some(turn_no),
+                &words,
+                wish.every_course,
+                wish.no_checks,
+                now_ms,
+            ) {
                 Ok(kept) => told.push(format!(
-                    "kept for {}, until they remove it: {}",
+                    "kept for {}, until they remove it: {}{}",
                     if kept.every_course {
                         "every course"
                     } else {
                         "this course"
                     },
-                    quoted(&kept)
+                    quoted(&kept),
+                    if kept.no_checks {
+                        "; nothing that was right last time is lined up while it stands"
+                    } else {
+                        ""
+                    }
                 )),
                 Err(why) => {
                     warnings.push(format!("the standing request was not kept: {why}"));
@@ -578,6 +624,7 @@ pub(crate) fn to_json(conn: Option<&Connection>) -> Value {
                     "id": wish.id,
                     "words": wish.words,
                     "every_course": wish.every_course,
+                    "no_checks": wish.no_checks,
                     "day": crate::sittings::local_day(wish.at_ms).to_string(),
                     "at_ms": wish.at_ms,
                     "event": said.as_ref().and_then(|(event, _)| event.clone()),

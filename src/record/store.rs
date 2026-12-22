@@ -1011,7 +1011,13 @@ fn bring_up_to_date(conn: &mut Connection) -> Result<(), String> {
     ] {
         tx.execute_batch(tables).map_err(fail)?;
     }
-    add_answer_ref(&tx)?;
+    add_column(&tx, "answers", "ref", "TEXT")?;
+    add_column(
+        &tx,
+        "standing",
+        "no_checks",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (no_checks IN (0,1))",
+    )?;
     tx.commit().map_err(fail)
 }
 
@@ -1042,11 +1048,14 @@ pub(crate) fn record_compute_call(workspace: &Workspace, at_ms: i64) -> Result<(
     Ok(())
 }
 
-fn add_answer_ref(conn: &Connection) -> Result<(), String> {
-    if conn.prepare("SELECT ref FROM answers LIMIT 0").is_ok() {
+fn add_column(conn: &Connection, table: &str, column: &str, kind: &str) -> Result<(), String> {
+    if conn
+        .prepare(&format!("SELECT {column} FROM {table} LIMIT 0"))
+        .is_ok()
+    {
         return Ok(());
     }
-    match conn.execute_batch("ALTER TABLE answers ADD COLUMN ref TEXT") {
+    match conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}")) {
         Ok(()) => Ok(()),
         Err(error) if error.to_string().contains("duplicate column name") => Ok(()),
         Err(error) => Err(fail(error)),

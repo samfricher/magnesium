@@ -228,6 +228,11 @@ pub(crate) struct StandingWish {
         description = "true when it is about them or every course; false when it is about this one."
     )]
     pub(crate) every_course: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(
+        description = "true when it asks for no more review checks: nothing right last time is lined up until it ends."
+    )]
+    pub(crate) no_checks: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Id of the one taken back or replaced, such as s3.")]
     pub(crate) ends: Option<String>,

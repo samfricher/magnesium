@@ -783,7 +783,7 @@ pub(crate) fn standing_by_hand(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(store::fail)?;
     if let Some(words) = add {
-        standing::add(&tx, None, words, every_course, now_ms)?;
+        standing::add(&tx, None, words, every_course, false, now_ms)?;
     }
     let ending = match (end, moved) {
         (Some(id), _) => standing::end(&tx, id, now_ms)?.1,

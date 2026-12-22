@@ -126,6 +126,19 @@ fn a_new_conversation_is_about_the_test_to_come_once_the_last_one_is_over() {
         Some("m"),
         "the conversation about the test that is over stays about it"
     );
+    let three = RecordView {
+        targets: vec![
+            goal("m", Some(1)),
+            goal("final", Some(30)),
+            goal("quiz", Some(9)),
+        ],
+        ..RecordView::default()
+    };
+    assert_eq!(
+        super::schedule::current_target(&conn, Some(&three), None, after).as_deref(),
+        Some("quiz"),
+        "with two left, it is the nearer one and not the one that is over"
+    );
 }
 
 fn missed(conn: &mut Connection) {

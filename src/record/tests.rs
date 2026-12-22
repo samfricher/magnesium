@@ -815,11 +815,12 @@ fn an_item_that_was_missed_settles_on_three_pass_days_one_in_a_new_setting_and_s
     assert!(settled.items["x"].settled);
     assert!(settled.items["x"].on_list());
     assert!(
-        super::schedule::status(&settled.items["x"], settled.today)
+        settled
+            .status(&settled.items["x"])
             .unwrap()
             .starts_with("settled, passes on 4 days"),
         "{:?}",
-        super::schedule::status(&settled.items["x"], settled.today)
+        settled.status(&settled.items["x"])
     );
 }
 

@@ -314,6 +314,7 @@ pub(crate) struct Schedule {
     pub(crate) checks_queue: Vec<Entry>,
     until_the_test: Vec<Entry>,
     pub(crate) repeats: Vec<String>,
+    no_checks: bool,
     costs: Costs,
 }
 
@@ -454,8 +455,15 @@ pub(crate) fn current_target(
             .is_some_and(|target| target.at.is_some() && test_day(Some(target), now_ms).is_none())
     };
     let to_come = only_test_to_come(targets, now_ms);
+    let soonest = || {
+        targets
+            .iter()
+            .filter(|target| test_day(Some(target), now_ms).is_some())
+            .min_by_key(|target| (&target.at, &target.slug))
+            .map(|target| target.slug.clone())
+    };
     match last(None) {
-        Some(slug) if over(&slug) => to_come.or(Some(slug)),
+        Some(slug) if over(&slug) => to_come.or_else(soonest).or(Some(slug)),
         Some(slug) => Some(slug),
         None => to_come.or_else(|| match targets {
             [only] => Some(only.slug.clone()),
@@ -1023,6 +1031,7 @@ pub(crate) fn compute_in(
         checks_queue: Vec::new(),
         until_the_test: Vec::new(),
         repeats: Vec::new(),
+        no_checks: super::standing::no_checks(conn),
         costs: costs(conn, now_ms),
     };
     schedule.line_up(view, target, askable.as_ref(), &put_off);
@@ -1075,6 +1084,14 @@ impl Schedule {
         due
     }
 
+    fn leaves_out(&self, plan: &ItemPlan) -> bool {
+        self.no_checks && plan.held()
+    }
+
+    pub(crate) fn status(&self, plan: &ItemPlan) -> Option<String> {
+        status(plan, self.today, self.leaves_out(plan))
+    }
+
     fn line_up(
         &mut self,
         view: Option<&RecordView>,
@@ -1116,8 +1133,8 @@ impl Schedule {
             back.iter().copied().partition(|plan| {
                 !self.untried.is_empty() && plan.repeat && !has_untried_form(&plan.item)
             });
-        let line = |asked_again, untried| {
-            queue::line_up(queue::Waiting {
+        let line = |asked_again, untried: &[Untried], checks_only: bool| {
+            let mut line = queue::line_up(queue::Waiting {
                 view,
                 target,
                 asked_again,
@@ -1126,7 +1143,9 @@ impl Schedule {
                 held: held.clone(),
                 opened: opened.clone(),
                 costs: self.costs,
-            })
+            });
+            line.retain(|entry| checks_only || !self.no_checks || entry.why != Why::Held);
+            line
         };
         let repeats = repeats.into_iter().map(|plan| plan.item.clone()).collect();
         let mut soon = asked_again.clone();
@@ -1134,9 +1153,9 @@ impl Schedule {
             plan.passes.is_empty() && !plan.due_on(self.today) && !self.rides_with_its_idea(plan)
         }));
         soon.sort_by(|a, b| order(a, b));
-        let until_the_test = line(soon, &self.untried);
-        let all = line(asked_again, &self.untried);
-        let mut checks = line(back, &[]);
+        let until_the_test = line(soon, &self.untried, false);
+        let all = line(asked_again, &self.untried, false);
+        let mut checks = line(back, &[], true);
         for check in &mut checks {
             check.form = self
                 .untried
@@ -1292,7 +1311,7 @@ fn short_day(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
-pub(crate) fn status(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
+fn status(plan: &ItemPlan, today: NaiveDate, left_out: bool) -> Option<String> {
     if plan.cut {
         return None;
     }
@@ -1306,7 +1325,9 @@ pub(crate) fn status(plan: &ItemPlan, today: NaiveDate) -> Option<String> {
     if plan.new_setting_needed {
         text.push_str(", next one in a new setting");
     }
-    if due <= today && !plan.ready {
+    if left_out {
+        text.push_str(", no review check, as they asked");
+    } else if due <= today && !plan.ready {
         text.push_str(&format!(
             ", next check from {}",
             chrono::DateTime::from_timestamp_millis(plan.ready_ms)
@@ -1531,6 +1552,18 @@ pub(crate) fn sitting_lines(
         lines.push(format!(
             "Never tried: {} in scope. The notice with each later message names what is next in line.",
             untried_count(&schedule.untried)
+        ));
+    }
+    let left_out = schedule
+        .due()
+        .into_iter()
+        .filter(|plan| schedule.leaves_out(plan))
+        .count();
+    if !checks_only && left_out > 0 {
+        lines.push(format!(
+            "They want no review checks, so {} right last time and due now {} left out of the line. Taking the wish back in `standing` brings them back.",
+            counted(left_out, "item"),
+            if left_out == 1 { "is" } else { "are" }
         ));
     }
     if !sitting.repeats.is_empty() {
@@ -1806,7 +1839,10 @@ pub(crate) fn next_fact(
         .iter()
         .map(|entry| {
             let name = match (&entry.form, &entry.block) {
-                (Some(form), _) => format!("{} as {form}", entry.item),
+                (Some(form), _) => match &entry.form_in {
+                    Some(task) => format!("{} as {form} in {task}", entry.item),
+                    None => format!("{} as {form}", entry.item),
+                },
                 (None, Some((n, title))) if !entry.paper.is_empty() => {
                     format!("the whole paper of block {n}, {title}")
                 }
@@ -1887,7 +1923,10 @@ pub(crate) fn closing(
                 closing.earned.push(name(item));
             }
         }
-        if let Some(day) = plan.due.filter(|d| plan.on_list() && *d > today) {
+        if let Some(day) = plan
+            .due
+            .filter(|day| plan.on_list() && !schedule.leaves_out(plan) && *day > today)
+        {
             next.entry(day).or_default().push(name(item));
         }
     }
@@ -1943,16 +1982,17 @@ pub(crate) fn to_json(
             "item": p.item,
             "title": view.and_then(|v| v.items.get(&p.item)),
             "on_list": p.on_list(),
-            "due": p.due.filter(|_| p.on_list()).map(|d| d.to_string()),
+            "due": p.due.filter(|_| p.on_list() && !schedule.leaves_out(p)).map(|d| d.to_string()),
             "pass_days": p.passes.iter().map(|(d, n)| json!({"day": d.to_string(), "new_setting": n})).collect::<Vec<_>>(),
-            "due_now": p.due_on(schedule.today),
+            "due_now": p.due_on(schedule.today) && !schedule.leaves_out(p),
+            "left_out": schedule.leaves_out(p),
             "settled": p.settled,
             "needed": p.needed,
             "slips": p.slips,
             "order": p.why(),
             "repeat": p.repeat,
             "last": p.last.as_ref().map(|l| json!({"day": l.day.to_string(), "mark": l.mark, "help": l.help, "confidence": l.sure, "error": l.slip.then_some("slip"), "note": p.broke})),
-            "status": status(p, schedule.today),
+            "status": schedule.status(p),
             "certainty": p.certainty.as_str(),
             "forecast": {
                 "stability_days": p.forecast.stability.map(thousandths),
@@ -1987,6 +2027,7 @@ pub(crate) fn to_json(
                 "title": view.map(|v| untried::full_title(v, &entry.item)),
                 "why": entry.why.as_str(),
                 "asked_as": entry.form,
+                "asked_in": entry.form_in,
                 "tries": entry.tries,
                 "carries": entry.carries,
                 "paper": entry.paper,
