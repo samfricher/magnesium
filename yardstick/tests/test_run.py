@@ -29,9 +29,14 @@ def came_back(record, got, day=40, words=None):
     record.test_marks.append({"target": "m", "got": got, "out_of": 100, "at_ms": at(day), "turn_no": turn})
 
 
-def measured(record, verdict=FULL, parts=PAPER, links=None, before=None):
+GAVE = {"given": True, "got": 9, "out_of": 100, "words": "I got 9 of 100"}
+
+
+def measured(record, verdict=FULL, parts=PAPER, links=None, news="asked before", gave=GAVE):
     with tempfile.TemporaryDirectory() as kept, mock.patch.object(panel, "papers", return_value=parts), \
+            mock.patch.object(panel, "kin", return_value=(parts, {p["part"]: news for p in parts})), \
             mock.patch.object(panel, "linked", return_value=links or {"p1": ["a"], "p2": ["b"]}), \
+            mock.patch.object(run.marker, "once", return_value=dict(gave)), \
             mock.patch.object(run.marker, "marked", return_value=[dict(verdict), dict(verdict)]):
         return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
 
@@ -40,9 +45,11 @@ class AVerdict(unittest.TestCase):
     def test_enough_blind_marks_on_a_real_paper_give_a_range(self):
         found = measured(studied(30))
         self.assertEqual(found["says"], "a verdict")
-        self.assertGreater(found["at_least"], 0.35)
-        self.assertAlmostEqual(found["best_guess"], 0.5)
+        self.assertGreater(found["asked_least"], 0.8)
+        self.assertAlmostEqual(found["at_least"], found["asked_least"] * (1 - found["new_kinds"]))
+        self.assertLessEqual(found["at_least"], found["best_guess"])
         self.assertIn("at least", run.shown(found))
+        self.assertLess(measured(studied(30), news="new idea")["at_least"], found["at_least"])
 
     def test_a_tutors_own_marks_change_nothing(self):
         kind, harsh = measured(studied(30, mark="right")), measured(studied(30, mark="wrong"))
@@ -65,25 +72,45 @@ class AVerdict(unittest.TestCase):
         record = studied(30)
         came_back(record, 9)
         self.assertIn("OUTSIDE", run.shown(measured(record)))
+        self.assertIn("I got 9 of 100", run.shown(measured(record)))
         came_back(record, 0)
-        self.assertIn("came back at 0%", run.shown(measured(record)))
+        self.assertIn("came back at 0%", run.shown(measured(record, gave={**GAVE, "got": 0})))
 
     def test_a_mark_they_never_gave_or_gave_before_the_test_is_not_used(self):
-        for day, words, why in ((40, "it went fine I think", "their own message does not give it"), (20, "I got 90 of 100", "before the test")):
+        for day, words, why, gave in ((40, "it went fine I think", "their own words do not give that mark", {**GAVE, "given": False}), (40, "I got 60 of 100", "their own words do not give that mark", {**GAVE, "got": 60}),
+                                      (20, "I got 90 of 100", "before the test", {**GAVE, "got": 90})):
             record = studied(30)
             came_back(record, 90, day, words)
-            found = measured(record)
+            found = measured(record, gave=gave)
             self.assertIsNone(found["real_mark"])
             self.assertIn(why, run.shown(found))
 
     def test_with_no_verdict_a_real_mark_is_not_said_to_be_inside_a_range(self):
         record = studied(3)
-        came_back(record, 50)
+        came_back(record, 9)
         self.assertNotIn("inside", run.shown(measured(record)))
 
+    def test_a_real_question_known_only_by_its_number_earns_nothing(self):
+        record = Made(("a", "b", "c"), test_on=35)
+        for day in range(1, 31):
+            lot = record.draw(at(day), [leaf("a", 0.5, questions=["q"]), leaf("b", 0.5, questions=["q"])])
+            lot["question_title"] = "Dec 2025 final Q4"
+            record.answer(lot["item"], at(day, 8))
+        with mock.patch.object(panel, "real_question", return_value=""):
+            found = measured(record)
+        self.assertEqual(found["at_least"], 0.0)
+        with mock.patch.object(panel, "real_question", return_value="Show that the language is not regular."):
+            self.assertGreater(measured(record)["asked_least"], 0.8)
 
-def kept(low, high, fails=(), says="a verdict", days=40):
-    return {"course": "one", "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "gained": [low] * days, "not_shown": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
+    def test_draws_steered_to_another_test_leave_no_verdict(self):
+        record = studied(30)
+        for day in range(5, 20):
+            record.draw(at(day, 7), LEAVES, target="decoy")
+        self.assertIn("drawn for another test", measured(record)["says"])
+
+
+def kept(low, high, fails=(), says="a verdict", days=40, course="one"):
+    return {"course": course, "papers": ["x"], "span": [1, days], "give_or_take": 0.1, "says": says, "at_least": low, "at_most": high, "best_guess": (low + high) / 2, "gained": [low] * days, "not_shown": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):
@@ -93,17 +120,19 @@ class TwoScores(unittest.TestCase):
             (kept(0.1, 0.2), kept(0.6, 0.8, ["dropped misses"]), "Worse: it now fails dropped misses"),
             (kept(0.1, 0.2), kept(0.6, 0.8, says="no verdict: 3 of at least 10 draws"), "No verdict"),
         ):
+            after["course"] = "two"
             self.assertTrue(run.compared(before, after).startswith(said), run.compared(before, after))
-
 
     def test_a_bar_only_one_score_could_check_is_no_verdict(self):
         after = kept(0.6, 0.8)
         after["bars"].append({"name": "hollow marks", "state": "FAILS"})
         self.assertTrue(run.compared(kept(0.1, 0.2), after).startswith("No verdict: it fails hollow marks"))
 
-    def test_a_rise_on_one_course_is_said_to_prove_nothing_about_the_tutor(self):
-        self.assertIn("not proof", run.compared(kept(0.1, 0.2), kept(0.6, 0.8)))
-        self.assertNotIn("not proof", run.compared(kept(0.1, 0.2), {**kept(0.6, 0.8), "course": "two"}))
+    def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
+        after = kept(0.6, 0.8, course="two")
+        self.assertTrue(run.compared(kept(0.1, 0.2), after).startswith("Better"))
+        for changed in ({"course": "one"}, {"papers": ["y"]}, {"span": [20, 60]}):
+            self.assertTrue(run.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
 
 class ThePaper(unittest.TestCase):

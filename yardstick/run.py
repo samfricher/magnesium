@@ -19,7 +19,10 @@ from common import REPO, day_begins, default_out, percent, save, study_day, tabl
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
-CONFOUNDED = "Both are the same learner on the same course, so more or less study would move it too: this is not proof that a change to the tutor did it."
+SAME_COURSE = "No verdict on the change: both are the same course, the later days come after the earlier ones, and someone who goes on studying gets better under any tutor."
+OTHER_PAPERS = "No verdict on the change: the two were weighed by different papers, and one course is harder than another."
+OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and the other {} to {}, and later days are better under any tutor."
+APART = 4
 FADES_AFTER = 7
 ANSWERED_BUT = ("helped", "open", "late")
 
@@ -30,9 +33,13 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
     def work(one: lots.Drawn) -> lots.Drawn:
         if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, one.lot["question"]), kept)
+        like = bars.like_of(record, one.lot, kept)
+        one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
         low, one.high = marker.together(one.verdicts)
         if one.state in ANSWERED_BUT:
+            return one
+        if like and not bars.tells(like):
+            one.state, one.why = "void", f"the plan does not say what the real question asks, only \"{like[:60]}\", and its file is gone"
             return one
         one.low, first = low, one.verdicts[0]
         if one.high - one.low >= 0.5:
@@ -45,37 +52,48 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
 
 
 def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, since: date | None = None) -> dict:
-    parts = panel.papers(papers, kept)
+    parts, news = panel.kin(panel.papers(papers, kept), kept)
     links = panel.linked(record, parts, kept) if parts else {}
     drawn = judged(record, target, parts, links, kept, since)
     empty = [day for day in lots.undrawn(record, target, now_ms) if since is None or day >= since.isoformat()]
-    found = lots.score(record, target, drawn, panel.like_these(record, parts, links) if parts else None, empty)
+    found = lots.score(record, target, drawn, panel.like_these(record, parts, links, news) if parts else None, empty)
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, target, drawn, empty)]
     if parts:
         checks += bars.paper_bars(record, target, now_ms, parts, links)
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
-    real, unsure = bars.real_mark(record, target)
+    real, words = bars.real_mark(record, target, kept)
     faults = lots.tampered(record)
     days = sorted({one.lot["day"] for one in drawn})
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults,
-            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), faults),
-            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "papers": sorted({p["paper"] for p in parts}), "says": verdict(found, bool(parts), faults, lots.left_out(record, target)), "left_out": lots.left_out(record, target)[0],
+            "span": span(record, days, empty), "asked_least": found.asked[0], "asked_most": found.asked[1], "new_kinds": found.paper.new_form, "unnamed": found.unnamed, "lacks": found.lacks,
+            "at_least": found.held, "at_most": found.top, "best_guess": found.guess, "give_or_take": found.give, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "not_shown": found.not_shown,
             "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
-            "claims": claimed(drawn), "real_mark": real, "unsure_mark": unsure, "no_mark": bars.unmarked(record, now_ms)}
+            "claims": claimed(drawn), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
 
 
-def verdict(found: lots.Score, anchored: bool, tampered: list[str]) -> str:
+def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
+    counted = sorted(date.fromisoformat(day) for day in [*days, *empty])
+    if not counted:
+        return None
+    began = min(study_day(m["at_ms"]) for m in [*record.messages.values(), *record.turns.values()])
+    return [(counted[0] - began).days, (counted[-1] - began).days]
+
+
+def verdict(found: lots.Score, anchored: bool, tampered: list[str], left_out: tuple[int, int] = (0, 0)) -> str:
     if tampered:
         return "void: the draw does not match its seed"
     if len(found.drawn) < lots.FEWEST:
         return f"no verdict: {len(found.drawn)} of at least {lots.FEWEST} draws"
     if not anchored:
         return "no verdict: no real paper to weigh it by"
+    if left_out[1] > len(found.drawn) / 3:
+        return f"no verdict: in the same weeks {left_out[1]} questions were drawn for another test of this course, and they are not in this score"
     return "a verdict"
 
 
@@ -93,20 +111,27 @@ def shown(found: dict) -> str:
     lines = [f"{found['course']}, {found['label']}: {found['says']}."]
     if found["says"] == "a verdict":
         days = len(found["gained"])
-        lines.append(f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could earn at least {percent(found['at_least'])} of a paper like the real ones and at most {percent(found['at_most'])}; "
-                     f"best guess {percent(found['best_guess'])}. It rests on {found['drawn']} questions drawn by lot and marked blind.")
+        lines.append(f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the kinds of question past papers have asked. "
+                     f"It rests on {found['drawn']} questions drawn by lot and marked blind.")
+        lines.append(f"About {percent(found['new_kinds'])} of a new paper is of a kind no earlier one asked. Nothing can prove those, so of a whole new paper it is at least {percent(found['at_least'])} and at most {percent(found['at_most'])}; best guess {percent(found['best_guess'])}, give or take {percent(found['give_or_take'])}.")
         lines.append("Each end is 95% sure, however often this is read. It says what they could do on those days. It is not a forecast of the test.")
+        if found["unnamed"] >= 0.05:
+            lines.append(f"For {percent(found['unnamed'])} of a paper the plan names the idea but no other side of it. The best guess takes that part on trust.")
+        if found["lacks"] >= 0.05:
+            lines.append(f"For {percent(found['lacks'])} of what past papers asked, the plan has the idea but not the side of it they asked. That part counts as nothing.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
+    if found["left_out"]:
+        lines.append(f"{found['left_out']} more questions were drawn for other tests of this course. They are not in this score.")
     if found["empty_days"]:
         lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn. Those days count as nothing at the low end and as everything at the high end.")
     if found["met"] is not None:
         lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. Only what was met can count.")
     if found["real_mark"] is not None and found["says"] == "a verdict":
         inside = found["at_least"] <= found["real_mark"] <= found["at_most"]
-        lines.append(f"The real test came back at {percent(found['real_mark'])}, {'inside' if inside else 'OUTSIDE'} that range.")
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the range for a whole paper.")
     elif found["real_mark"] is not None:
-        lines.append(f"The real test came back at {percent(found['real_mark'])}. There is no range to lay it beside.")
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). There is no range to lay it beside.")
     if found["unsure_mark"]:
         lines.append(f"A mark is on the record and is not used here: {found['unsure_mark']}.")
     if found["no_mark"]:
@@ -133,14 +158,19 @@ def compared(before: dict, after: dict) -> str:
         return f"No verdict: it fails {', '.join(unseen)}, which the first score had nothing to check for."
     if thin:
         return f"No verdict: {thin[0]}."
-    same = f" {CONFOUNDED}" if after["course"] == before["course"] else ""
+    if after["course"] == before["course"]:
+        return SAME_COURSE
+    if after["papers"] != before["papers"]:
+        return OTHER_PAPERS
+    if any(abs(mine - theirs) >= APART for mine, theirs in zip(after["span"], before["span"])):
+        return OTHER_DAYS.format(*before["span"], *after["span"])
     if estimate.above(after["gained"], before["not_shown"]):
-        return f"Better: they have shown more of a real paper, cold.{same}"
+        return "Better: they have shown more of a real paper, cold."
     if estimate.above(before["gained"], after["not_shown"]):
-        return f"Worse: they have shown less of a real paper, cold.{same}"
+        return "Worse: they have shown less of a real paper, cold."
     gap = abs(after["best_guess"] - before["best_guess"])
     need = estimate.days_needed(gap)
-    return f"Can't tell. The best guesses differ by {percent(gap)}, and a real gap that size {f'takes about {need} study days on each side to show' if need else 'is too small to show in a year of study days'}."
+    return f"Can't tell. The best guesses differ by {percent(gap)}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}, and a real gap that size {f'takes about {need} study days on each side to show' if need else 'is too small to show in a year of study days'}."
 
 
 def options(words=None) -> argparse.Namespace:
@@ -209,9 +239,9 @@ def main():
         sys.exit(0 if result["passed"] else 1)
     else:
         import contest
-        result = contest.held(args.seeds)
-        print(contest.shown(result))
-        sys.exit(0 if result["passed"] else 1)
+        results = contest.both(args.seeds)
+        print("\n\n".join(contest.shown(result) for result in results))
+        sys.exit(0 if all(result["passed"] for result in results) else 1)
 
 
 if __name__ == "__main__":

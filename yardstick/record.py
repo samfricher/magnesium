@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import sqlite3
@@ -16,7 +17,9 @@ ENDS = r"\.[A-Za-z0-9]{1,5}"
 HANDED_IN = re.compile(r"^(?:Photos?|Files?) of my working: *(.+)$", re.M | re.I)
 SENT = re.compile(r"^(?:A file|Files) for you to read: *(.+?)\. (?:It|They) may be my working or .+$", re.M | re.I)
 NAMED = re.compile(r"@\"([^\"\n]+?" + ENDS + r")\"|@(/\S+?" + ENDS + r")(?=\s|$)")
-OWN_WORK = re.compile(r"\bmy (?:own )?(?:solutions?|answers?|work|working|attempts?|proofs?)\b", re.I)
+SHOWN = re.compile(r"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)")
+PICTURES = (".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".gif")
+OWN_WORK = re.compile(r"\bmy (?:own )?(?:solutions?|answers?|work|working|attempts?|proofs?|homework)\b|\bwhat i (?:did|wrote|got)\b", re.I)
 NEEDED = ("meta", "turns", "touches", "tasks", "task_items", "answers", "marks")
 
 
@@ -69,10 +72,11 @@ class Record:
                 return [dict(row) for row in db.execute(sql)] if needs in tables else []
 
             self.meta = {r["key"]: r["value"] for r in rows("SELECT key, value FROM meta", "meta")}
-            self.moves = {r["item"]: r["moved_to"] for r in rows("SELECT item, moved_to FROM item_moves ORDER BY move_no", "item_moves")}
+            self.moved = [(r["at_ms"], r["item"], r["moved_to"]) for r in rows("SELECT item, moved_to, at_ms FROM item_moves ORDER BY move_no", "item_moves")]
+            self.moves = {item: to for _, item, to in self.moved}
             self.lots = rows("SELECT * FROM lots ORDER BY lot_no", "lots")
             self.test_marks = rows("SELECT * FROM test_marks ORDER BY mark_no", "test_marks")
-            self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, origin, text, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
+            self.messages = {r["event_id"]: r for r in rows("SELECT event_id, thread, speaker, kind, origin, text, metadata, coalesce(occurred_ms, captured_ms) AS at_ms FROM messages ORDER BY message_no", "messages")}
             self.turns = {r["turn_no"]: r for r in rows("SELECT turn_no, thread, target, at_ms, message, learner_event, learner_reported, reply_event FROM turns ORDER BY turn_no", "turns")}
             self.touches = rows("SELECT x.turn_no, x.item, x.how, t.at_ms FROM touches x JOIN turns t USING(turn_no) ORDER BY t.at_ms", "touches")
             self.choices = rows("SELECT item, target, choice, at_ms FROM choices ORDER BY choice_no", "choices")
@@ -81,19 +85,22 @@ class Record:
             words = {r["task_no"]: r["text"] for r in rows("SELECT task_no, text FROM task_words", "task_words")}
             asks = defaultdict(list)
             for r in rows("SELECT task_no, item FROM task_items ORDER BY task_no, item", "task_items"):
-                asks[r["task_no"]].append(self.home(r["item"]))
-            self.tasks = {r["task_no"]: {**r, "items": asks[r["task_no"]], "words": words.get(r["task_no"])}
+                asks[r["task_no"]].append(r["item"])
+            self.tasks = {r["task_no"]: {**r, "raw": asks[r["task_no"]], "items": [self.home(item) for item in asks[r["task_no"]]], "words": words.get(r["task_no"])}
                           for r in rows("SELECT k.task_no, k.turn_no, k.thread, k.ref, k.posed, k.closed_turn, t.at_ms FROM tasks k JOIN turns t USING(turn_no) ORDER BY k.task_no", "tasks")}
-            marks, sources = defaultdict(dict), {}
+            marks, sources, raw, corrected = defaultdict(dict), {}, defaultdict(dict), defaultdict(list)
+            for r in rows("SELECT answer_no, source, at_ms FROM corrections WHERE source IS NOT NULL ORDER BY correction_no", "corrections"):
+                corrected[r["answer_no"]].append((r["at_ms"], r["source"]))
             for r in rows("SELECT * FROM marks", "marks"):
+                raw[r["answer_no"]][r["item"]] = r["mark"]
                 marks[r["answer_no"]][self.home(r["item"])] = (r["mark"], r["outcome"])
                 sources[r["answer_no"]] = r.get("source")
             struck = {r["answer_no"] for r in rows("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no", "answer_strikes") if r["struck"]}
             told = {n for n, turn in self.turns.items() if turn["learner_reported"] or (self.messages.get(turn["learner_event"]) or {}).get("origin") == "model_reported"}
-            self.answers = [{**r, "source": sources.get(r["answer_no"]) or r["source"], "reported": r["turn_no"] in told, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
+            self.answers = [{**r, "first_source": r["source"], "corrected": corrected[r["answer_no"]], "raw": raw[r["answer_no"]], "source": sources.get(r["answer_no"]) or r["source"], "reported": r["turn_no"] in told, "marks": {i: m for i, (m, _) in marks[r["answer_no"]].items()}, "outcomes": {i: o for i, (_, o) in marks[r["answer_no"]].items()}}
                             for r in rows("SELECT answer_no, turn_no, task_no, kind, test, posed, help, source, guess, at_ms, ref FROM answers ORDER BY at_ms, answer_no", "answers") if r["answer_no"] not in struck]
         for row in self.touches:
-            row["item"] = self.home(row["item"])
+            row["raw"], row["item"] = row["item"], self.home(row["item"])
 
     def until(self, ms: int):
         for name, when in (("lots", "drawn_ms"), ("test_marks", "at_ms"), ("touches", "at_ms"), ("choices", "at_ms"), ("earlier", "answered_ms"), ("answers", "at_ms")):
@@ -113,15 +120,17 @@ class Record:
         return min(ahead or days, key=lambda slug: abs((days[slug] - today).days))
 
     def read_map(self, path: Path | None):
-        self.items, self.targets, self.uses, self.placed = {}, {}, defaultdict(list), {}
+        self.items, self.targets, self.uses, self.placed, self.files = {}, {}, defaultdict(list), {}, {}
         if path is None:
             return
         with closing(sqlite3.connect(path)) as db:
             db.row_factory = sqlite3.Row
             has = {name: {c[1] for c in db.execute(f"PRAGMA table_info({name})")} for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             if "items" in has:
-                held = ", ".join(name if name in has["items"] else f"NULL AS {name}" for name in ("id", "kind", "title", "parent", "added_ms"))
+                held = ", ".join(name if name in has["items"] else f"NULL AS {name}" for name in ("id", "kind", "title", "parent", "added_ms", "file", "ref", "anchor_start"))
                 self.items = {r["id"]: dict(r) for r in db.execute(f"SELECT {held} FROM items")}
+            if "files" in has:
+                self.files = {r["code"]: (r["path"], r["anchor_kind"]) for r in db.execute("SELECT code, path, anchor_kind FROM files")}
             if "targets" in has:
                 self.targets = {r["slug"]: dict(r) for r in db.execute("SELECT slug, label, at FROM targets")}
             if "uses" in has:
@@ -130,11 +139,11 @@ class Record:
             if "earlier_placements" in has:
                 self.placed = {r["answer"]: self.home(r["item"]) for r in db.execute("SELECT answer, item FROM earlier_placements WHERE item IS NOT NULL ORDER BY placement_no")}
 
-    def home(self, item: str) -> str:
-        seen = set()
-        while self.moves.get(item) and item not in seen:
+    def home(self, item: str, by_ms: int | None = None) -> str:
+        moves, seen = self.moves if by_ms is None else {one: to for at, one, to in self.moved if at < by_ms}, set()
+        while moves.get(item) and item not in seen:
             seen.add(item)
-            item = self.moves[item]
+            item = moves[item]
         return item
 
     def idea(self, item: str) -> str | None:
@@ -162,13 +171,20 @@ class Record:
         reply, words = self.text(self.turns[task["turn_no"]]["reply_event"]), task["words"] or ""
         return f"{reply}\n\nThe task as it was recorded: {words}" if reply and words and words not in reply else reply or words
 
-    def said(self, answer: dict) -> str:
+    def their_messages(self, answer: dict) -> list[dict]:
         turn, task = self.turns[answer["turn_no"]], self.tasks.get(answer["task_no"])
-        own = self.text(turn["learner_event"])
-        since = task["at_ms"] if task else turn["at_ms"] - 3_600_000
-        rest = [m["text"] for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"]
-                and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != turn["learner_event"]]
-        return "\n\n".join([*rest, own] if own else rest)
+        since, own = task["at_ms"] if task else turn["at_ms"] - 3_600_000, turn["learner_event"]
+        rest = [m for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"] and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != own]
+        return rest + [self.messages[own]] if own in self.messages else rest
+
+    def said(self, answer: dict) -> str:
+        return "\n\n".join(m["text"] for m in self.their_messages(answer))
+
+    def chosen_source(self, message: dict) -> str | None:
+        try:
+            return ((json.loads(message.get("metadata") or "{}") or {}).get("said") or {}).get("source")
+        except json.JSONDecodeError:
+            return None
 
     def sent(self, words: str) -> list[Path]:
         names = [name.strip() for line in HANDED_IN.findall(words) + SENT.findall(words) for name in re.split(r",\s+(?=\S+/|/)", line)]
@@ -178,8 +194,13 @@ class Record:
     def photos(self, words: str) -> list[Path]:
         return [path for path in self.sent(words) if path.is_file()]
 
-    def hands_in(self, words: str) -> bool:
-        return bool(HANDED_IN.search(words) or self.sent(words) and OWN_WORK.search(SENT.sub("", words)))
+    def hands_in(self, words: str, working: bool = False) -> bool:
+        sent = self.sent(words)
+        picture = any(path.suffix.lower() in PICTURES for path in sent)
+        return bool(HANDED_IN.search(words) or sent and OWN_WORK.search(SENT.sub("", words)) or working and picture and "?" not in words)
+
+    def pictures_in(self, words: str) -> list[Path]:
+        return [path for name in SHOWN.findall(words) if "://" not in name and (path := self.folder / name.strip("<>")).is_file()]
 
     def test_at(self, target: str | None) -> datetime | None:
         try:
@@ -200,21 +221,28 @@ class Record:
     def days(self) -> list[date]:
         return sorted({study_day(a["at_ms"]) for a in self.answers})
 
-    def worked(self, item: str, after_ms: int, before_ms: int) -> bool:
-        same = {item, self.idea(item)} - {None}
-        return any(t["item"] in same and after_ms <= t["at_ms"] <= before_ms for t in self.touches) or any(
-            same & set(a["marks"]) and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
+    def worked(self, same: set[str], after_ms: int, before_ms: int, by_ms: int) -> bool:
+        return any(self.home(t.get("raw", t["item"]), by_ms) in same and after_ms <= t["at_ms"] <= before_ms for t in self.touches) or any(
+            same & {self.home(one, by_ms) for one in a.get("raw", a["marks"])} and after_ms <= a["at_ms"] <= before_ms for a in self.answers)
 
-    def shown_between(self, item: str, after_turn: int, before_turn: int) -> bool:
-        same = {item, self.idea(item)} - {None}
-        return any(t["item"] in same and after_turn < t["turn_no"] < before_turn for t in self.touches)
+    def shown_between(self, same: set[str], after_turn: int, before_turn: int, by_ms: int) -> bool:
+        return any(self.home(t.get("raw", t["item"]), by_ms) in same and after_turn < t["turn_no"] < before_turn for t in self.touches)
+
+    def source_then(self, answer: dict) -> str | None:
+        end = self.day_of(answer["at_ms"])[1]
+        said = [source for at, source in answer.get("corrected", ()) if at < end]
+        theirs = {self.chosen_source(message) for message in self.their_messages(answer)} - {None}
+        if theirs - {"closed"}:
+            return sorted(theirs - {"closed"})[0]
+        return said[-1] if said else answer.get("first_source", answer["source"])
 
     def key(self, item: str) -> str:
         item = self.home(item)
         return self.idea(item) or item
 
     def let_go(self, item: str, target: str | None) -> bool:
-        said = [row["choice"] for row in self.choices if row["target"] in (None, target) and self.key(row["item"]) == self.key(item)]
+        whole = {self.home(item), self.key(item)}
+        said = [row["choice"] for row in self.choices if row["target"] in (None, target) and self.home(row["item"]) in whole]
         return bool(said) and said[-1] == "cut"
 
     def day_of(self, ms: int) -> tuple[int, int]:

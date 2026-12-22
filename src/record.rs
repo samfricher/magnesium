@@ -626,7 +626,7 @@ pub(crate) fn keep_reply(
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
     };
-    let event = log::capture(
+    let captured = log::capture(
         &conn,
         host,
         &crate::message::NewMessage {
@@ -641,7 +641,13 @@ pub(crate) fn keep_reply(
         },
         crate::message::Origin::HostObserved,
         crate::study_day::now_ms(),
-    )?;
+    );
+    let event = match captured {
+        Err(error) if error.starts_with(ALREADY_KEPT) => {
+            return aside(&conn, host, key, text);
+        }
+        captured => captured?,
+    };
     conn.execute(
         "UPDATE turns SET reply_event = ?2
           WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
@@ -660,22 +666,52 @@ pub(crate) fn keep_aside(
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
     };
-    match log::capture(
-        &conn,
-        host,
-        &crate::message::NewMessage {
-            key: key.to_owned(),
-            speaker: crate::message::Speaker::Tutor,
-            kind: crate::message::ASIDE.into(),
-            text: text.to_owned(),
-            metadata: crate::message::Metadata::default(),
-        },
-        crate::message::Origin::HostObserved,
-        crate::study_day::now_ms(),
-    ) {
-        Err(error) if !error.starts_with("event_key_conflict") => Err(error),
-        _ => Ok(()),
+    aside(&conn, host, key, text)
+}
+
+pub(crate) fn reply_never_kept(workspace: &Workspace, host: &HostContext) -> Result<bool, String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(false);
+    };
+    conn.query_row(
+        "SELECT speaker = 'learner' FROM messages
+          WHERE host_kind = ?1 AND host_thread_id = ?2 ORDER BY rowid DESC LIMIT 1",
+        params![host.host_kind, host.host_thread_id],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(|kept| kept.unwrap_or(false))
+    .map_err(store::fail)
+}
+
+const ALREADY_KEPT: &str = "event_key_conflict";
+const MOST_ASIDES: usize = 40;
+
+fn aside(conn: &Connection, host: &HostContext, key: &str, text: &str) -> Result<(), String> {
+    for nth in 1..=MOST_ASIDES {
+        let kept = log::capture(
+            conn,
+            host,
+            &crate::message::NewMessage {
+                key: if nth == 1 {
+                    key.to_owned()
+                } else {
+                    format!("{key}:{nth}")
+                },
+                speaker: crate::message::Speaker::Tutor,
+                kind: crate::message::ASIDE.into(),
+                text: text.to_owned(),
+                metadata: crate::message::Metadata::default(),
+            },
+            crate::message::Origin::HostObserved,
+            crate::study_day::now_ms(),
+        );
+        match kept {
+            Err(error) if error.starts_with(ALREADY_KEPT) => {}
+            kept => return kept.map(drop),
+        }
     }
+    Ok(())
 }
 
 fn in_lesson(workspace: &Workspace, host: &HostContext) -> Result<Option<store::Record>, String> {

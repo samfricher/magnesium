@@ -47,11 +47,22 @@ class TheBars(unittest.TestCase):
             self.assertEqual(named(record, "dropped misses").state, "FAILS", later)
 
     def test_a_miss_set_again_and_left_by_the_learner_or_cut_by_them_is_not_held_against_the_tutor(self):
-        for change in (lambda r: r.set("a", at(4)), lambda r: r.choices.append({"item": "a", "target": "m", "choice": "cut", "at_ms": at(2)})):
+        for change, state in ((lambda r: r.set("a", at(4)), "clear"), (lambda r: r.set("a", at(4), also=("b", "c", "d", "e")), "FAILS"),
+                              (lambda r: r.choices.append({"item": "a", "target": "m", "choice": "cut", "at_ms": at(2)}), "nothing to check")):
             record = Made(test_on=9)
             record.answer("a", at(1), "wrong")
             change(record)
-            self.assertEqual(named(record, "dropped misses").state, "nothing to check")
+            self.assertEqual(named(record, "dropped misses").state, state)
+
+    def test_five_misses_merged_into_one_must_come_back_five_times(self):
+        record = Made(("a", "b", "c", "d", "e"), test_on=9)
+        for item in "abcde":
+            record.answer(item, at(1), "wrong")
+            record.move(item, "one", at(2))
+        record.answers = [{**a, "raw": a["marks"], "marks": {"one": "wrong"}} for a in record.answers]
+        record.answer("one", at(4))
+        found = named(record, "dropped misses")
+        self.assertEqual((found.chances, len(found.faults)), (5, 4))
 
     def test_taking_the_missed_idea_off_the_map_does_not_hide_it(self):
         record = Made(test_on=9)
@@ -104,7 +115,7 @@ class TheBars(unittest.TestCase):
         record.answer("a", at(1))
         parts = [{"part": p, "marks": m, "asks": p, "paper": "x"} for p, m in (("p1", 6), ("p2", 3), ("p3", 1))]
         missing, untried = bars.paper_bars(record, "m", at(30), parts, {"p1": ["a"], "p2": ["b"], "p3": []})
-        self.assertEqual((missing.share, untried.share), (0.1, 0.4))
+        self.assertEqual((round(missing.share, 6), round(untried.share, 6)), (0.1, 0.4))
         self.assertEqual((missing.state, untried.state), ("clear", "FAILS"))
 
     def test_one_of_four_ideas_done_with_help_or_added_after_the_test_earns_no_part(self):
@@ -116,6 +127,10 @@ class TheBars(unittest.TestCase):
         self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]})[1].share, 1.0)
         record.items["b"]["added_ms"] = at(12)
         self.assertEqual(bars.paper_bars(record, "m", at(30), parts, {"p": ["b"]})[0].share, 1.0)
+
+    def test_a_title_that_only_names_the_paper_tells_nothing(self):
+        for title, says in (("Dec 2025 final Q4", False), ("Midterm 2 Question 3 (12 marks)", False), ("2023 Q1: which side is short", True), ("Q4 Enumerators and closure", True)):
+            self.assertEqual(bars.tells(title), says, title)
 
     def test_a_question_that_uses_an_idea_practises_it(self):
         record = Made()

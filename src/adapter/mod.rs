@@ -626,6 +626,24 @@ pub(crate) fn host_keep_aside(
     };
     crate::record::keep_aside(&workspace, &host_context(host), turn, text)
 }
+pub(crate) fn host_keep_cut_short(
+    cwd: &Path,
+    host: &HostIdentity,
+    transcript: &Path,
+    prompt: Option<&str>,
+) -> Result<(), String> {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let context = host_context(host);
+    if !crate::record::reply_never_kept(&workspace, &context)? {
+        return Ok(());
+    }
+    let Some((earlier, text)) = crate::asides::left_unkept(transcript, prompt) else {
+        return Ok(());
+    };
+    crate::record::keep_aside(&workspace, &context, &host.stored_turn_id(&earlier)?, &text)
+}
 pub(crate) fn open_lesson_on_prompt(
     cwd: &Path,
     host: &HostIdentity,

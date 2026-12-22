@@ -112,8 +112,8 @@ class WhatCountsAsTheSameIdea(unittest.TestCase):
         record.items["idea.form"] = {"kind": "form", "title": "A way it is asked", "parent": "idea", "added_ms": 0}
         self.assertEqual((record.key("idea.form"), record.key("idea")), ("idea", "idea"))
         record.teach("idea", at(1))
-        self.assertTrue(record.worked("idea.form", at(1, 0), at(1, 9)))
-        self.assertFalse(record.worked("idea.form", at(2, 0), at(2, 9)))
+        self.assertTrue(record.worked({"idea.form", "idea"}, at(1, 0), at(1, 9), at(2, 0)))
+        self.assertFalse(record.worked({"idea.form", "idea"}, at(2, 0), at(2, 9), at(3, 0)))
 
 
 if __name__ == "__main__":

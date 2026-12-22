@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS = 0.025
+FALSE_PASS = 0.03
 A_YEAR = 365
 STAKES = (0.5, 1.5, 5.0)
 

@@ -568,7 +568,7 @@ fn clipped(note: &str) -> Option<String> {
     Some(format!("{}…", phrase.map_or(&*cut, |at| &cut[..at])))
 }
 
-fn choices(
+pub(super) fn choices(
     conn: &Connection,
     moves: &super::state::Moves,
     slug: Option<&str>,

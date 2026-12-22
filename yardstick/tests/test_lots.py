@@ -25,6 +25,14 @@ class TheDraw(unittest.TestCase):
         leaves = [leaf("i.one", 0.5, idea="i"), leaf("i.two", 0.5, idea="i")]
         self.assertIsNone(lots.draw(leaves, ["i.one"], 0.5))
 
+    def test_a_draw_made_when_the_tutor_first_names_the_test_is_an_honest_one(self):
+        record = Made()
+        drawn(record)
+        record.messages.clear()
+        self.assertTrue(lots.tampered(record))
+        record.turn(at(1))
+        self.assertEqual(lots.tampered(record), [])
+
     def test_every_way_of_changing_a_draw_is_noticed(self):
         leaves = [leaf("a", 0.5, questions=["q1", "q2", "q3"]), leaf("b", 0.5, questions=["q4"])]
 
@@ -123,12 +131,44 @@ class WhatBecameOfIt(unittest.TestCase):
         same.answers[-1]["turn_no"] = same.tasks[1]["turn_no"]
         self.assertEqual(self.state(same, lot), "reported")
 
-    def test_a_drawn_idea_later_merged_into_another_is_still_found(self):
+    def test_a_drawn_idea_renamed_that_day_is_found_and_one_merged_later_keeps_its_own_history(self):
         record = Made()
         lot = drawn(record)
-        record.moves[lot["item"]] = "merged"
+        record.move(lot["item"], "merged", at(1, 7))
         record.answer("merged", at(1, 8))
         self.assertEqual(self.state(record, lot), "answered")
+        record = Made()
+        lot = drawn(record)
+        record.answer("easy", at(1, 8))
+        record.move(lot["item"], "easy", at(20))
+        self.assertEqual(self.state(record, lot), "skipped")
+
+    def test_their_own_word_that_the_notes_were_open_beats_the_tutors_and_a_later_correction(self):
+        for edit in ("window", "later"):
+            record = Made()
+            lot = drawn(record)
+            record.answer(lot["item"], at(1, 8), source="closed" if edit == "window" else "open")
+            answer = record.answers[-1]
+            if edit == "window":
+                record.messages[record.turns[answer["turn_no"]]["learner_event"]]["metadata"] = json.dumps({"said": {"source": "open"}})
+            else:
+                answer.update(first_source="open", source="closed", corrected=[(at(9), "closed")])
+            self.assertEqual(self.state(record, lot), "open", edit)
+
+    def test_a_question_that_hands_over_a_step_is_help(self):
+        record = Made()
+        lot = drawn(record)
+        task = record.set(lot["item"], at(1, 8))
+        record.tasks[task]["posed"] = "step_supplied"
+        record.answer(lot["item"], at(1, 9), task=task)
+        self.assertEqual(self.state(record, lot), "helped")
+
+    def test_draws_for_another_test_in_the_same_weeks_are_counted_as_left_out(self):
+        record = Made()
+        for day in range(1, 5):
+            drawn(record, day)
+        record.lots[1]["target"] = record.lots[3]["target"] = "decoy"
+        self.assertEqual(lots.left_out(record, "m"), (2, 1))
 
     def test_the_first_answer_to_the_question_is_the_one_marked(self):
         record = Made()
@@ -145,17 +185,18 @@ class WhatBecameOfIt(unittest.TestCase):
         both.answers[1]["turn_no"] = both.answers[0]["turn_no"]
         self.assertEqual(self.state(both, lot), "answered")
 
-    def test_a_study_day_with_no_draw_is_named_unless_nothing_was_met_or_it_is_the_test_or_the_build_drew_none(self):
+    def test_a_study_day_with_no_draw_is_named_unless_it_is_the_first_or_the_test_or_the_build_drew_none(self):
         record = Made(test_on=6)
         for day in (0, 1, 2, 4, 6, 7):
             record.turn(at(day), learner="hi")
-        self.assertEqual(lots.undrawn(record, "m", at(30)), [])
-        record.teach("a", at(0))
-        drawn(record, 2)
         days = lambda *some: [lots.study_day(at(day)).isoformat() for day in some]
+        self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 2, 4))
+        drawn(record, 2)
         self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 4))
+        record.word("learner", "a day the tutor never filed", at(3))
+        self.assertEqual(lots.undrawn(record, "m", at(30)), days(1, 3, 4))
         record.meta["lots_from"] = at(3)
-        self.assertEqual(lots.undrawn(record, "m", at(30)), days(4))
+        self.assertEqual(lots.undrawn(record, "m", at(30)), days(3, 4))
         del record.meta["lots_from"]
         self.assertEqual(lots.undrawn(record, "m", at(30)), [])
 
@@ -204,7 +245,34 @@ class TheScore(unittest.TestCase):
         exact = lots.Paper({"i.asked": 1.0}, {"i": 1.0})
         self.assertEqual(scored(1.0, 1.0, paper=exact, leaves=leaves, record=forms()).guess, 0.0)
         loose = lots.Paper({"i.asked": 1.0}, {"i": 1.0}, new_form=0.5, new_idea=0.0)
-        self.assertAlmostEqual(scored(1.0, 1.0, paper=loose, leaves=leaves, record=forms()).guess, 0.5)
+        found = scored(1.0, 1.0, paper=loose, leaves=leaves, record=forms())
+        self.assertEqual((found.guess, found.held), (0.0, 0.0))
+
+    def test_only_what_past_papers_asked_can_raise_the_low_end(self):
+        record = Made(("i",))
+        for form in ("i.asked", "i.side"):
+            record.items[form] = {"kind": "form", "title": form, "parent": "i", "added_ms": 0}
+        paper = lots.Paper({"i.asked": 1.0}, {"i": 1.0}, new_form=0.6, new_idea=0.3)
+        easy = [leaf("i.asked", 0.1, "never", idea="i"), leaf("i.side", 0.4, idea="i"), leaf("extra", 0.5)]
+        self.assertEqual(scored(1.0, 1.0, paper=paper, leaves=easy, record=record).held, 0.0)
+        both = [leaf("i.asked", 0.1, idea="i"), leaf("extra", 0.9, "never")]
+        found = scored(1.0, 1.0, n=100, paper=paper, leaves=both, record=record)
+        self.assertGreater(found.held, 0.3)
+        self.assertLess(found.held, 0.4)
+
+    def test_two_draws_a_day_are_weighed_so_that_the_average_is_the_truth(self):
+        leaves, knows = [leaf("a", 0.5), leaf("b", 0.3), leaf("c", 0.2)], {"a": 0.0, "b": 1.0, "c": 1.0}
+        paper, record, found = lots.Paper({"a": 0.2, "b": 0.3, "c": 0.5}, {}), Made(), []
+        for day in range(1, 4001):
+            for nth in (1, 2):
+                lot = record.draw(at(day), leaves, nth) if nth == 1 else self.second(leaves, day, lot)
+                found.append(lots.Drawn(lot, "answered", low=knows[lot["item"]], high=knows[lot["item"]]))
+        gained = lots.score(record, "m", found, paper).gained
+        self.assertAlmostEqual(sum(gained) / len(gained), 0.8, delta=0.03)
+
+    def second(self, leaves, day, first):
+        item, question, chance = lots.of_day(leaves, [first["item"]], ("seed", "m", first["day"], first["drawn_ms"]), 2, first["frame"])
+        return {**first, "nth": 2, "item": item, "question": question, "chance": chance}
 
     def test_preparing_only_what_past_papers_asked_does_not_earn_what_a_new_paper_will_ask(self):
         leaves = [leaf("a", 0.5), leaf("b", 0.5, "never")]
@@ -215,7 +283,7 @@ class TheScore(unittest.TestCase):
         for day, leaves in ((1, [leaf("easy", 0.5), leaf("hard", 0.5, "never")]), (2, [leaf("easy", 1.0)])):
             found.append(lots.Drawn(record.draw(at(day), leaves), "answered", low=1.0, high=1.0))
         self.assertAlmostEqual(lots.score(record, "m", found).gained[1], 2 / 3)
-        record.moves["hard"] = "easy"
+        record.move("hard", "easy", at(2))
         self.assertAlmostEqual(lots.score(record, "m", found).gained[1], 1.0)
 
     def test_a_study_day_with_no_draw_lowers_the_low_end_and_never_the_high_end(self):

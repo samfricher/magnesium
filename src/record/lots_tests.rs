@@ -193,6 +193,20 @@ fn a_day_never_draws_two_forms_of_one_idea_and_draws_the_real_question_to_test_i
     }
     assert_eq!(drawn(&conn).len(), 11, "one a day, never both forms");
     assert_eq!(asked.len(), 3, "{asked:?}");
+    let titles: (String, String) = conn
+        .query_row(
+            "SELECT title, question_title FROM lots WHERE item = 'a.two' LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        titles,
+        (
+            "The idea: Another form".to_owned(),
+            "2024 Q5: the other form".to_owned()
+        )
+    );
 }
 
 #[test]
@@ -277,6 +291,69 @@ fn the_lot_leads_the_line_until_it_is_set_and_is_spoiled_by_teaching_it_first() 
     assert!(said.contains(&items[1]), "{said}");
     say(&mut conn, 11, explain(&items[1]), tomorrow + 3 * MINUTE);
     assert_eq!(fact(&conn, &view, tomorrow + 4 * MINUTE), None);
+}
+
+#[test]
+fn a_drawn_item_is_not_pressed_on_them_after_they_put_it_off_cut_it_or_ask_for_answers_only() {
+    let ways = [
+        json!({"message": "talk", "leave": [{"item": "a.one", "choice": "set_aside"}]}),
+        json!({"message": "talk", "target": "m", "leave": [{"item": "a.one", "choice": "cut"}]}),
+        json!({"message": "talk", "answers_only": true}),
+    ];
+    for way in ways {
+        let mut conn = store::in_memory().unwrap();
+        let view = shared();
+        say(&mut conn, 1, right("a.one"), noon());
+        let tomorrow = noon() + DAY;
+        begin(&conn, &view, tomorrow);
+        assert!(fact(&conn, &view, tomorrow).unwrap().contains("a.one"));
+        say(&mut conn, 2, way.clone(), tomorrow + MINUTE);
+        assert_eq!(fact(&conn, &view, tomorrow + 2 * MINUTE), None, "{way}");
+    }
+}
+
+#[test]
+fn a_drawn_item_renamed_the_same_day_is_still_asked_for_under_its_new_name() {
+    let mut conn = store::in_memory().unwrap();
+    let mut view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    let tomorrow = noon() + DAY;
+    begin(&conn, &view, tomorrow);
+    conn.execute(
+        "INSERT INTO item_moves(item, moved_to, at_ms) VALUES('a.one', 'a.two', ?1)",
+        [tomorrow + MINUTE],
+    )
+    .unwrap();
+    view.targets[0].topics.remove("a.one");
+    view.items.remove("a.one");
+    view.course
+        .get_mut("m")
+        .unwrap()
+        .retain(|item| item != "a.one");
+    let said = fact(&conn, &view, tomorrow + 2 * MINUTE).unwrap();
+    assert!(said.contains("stayed: a.two"), "{said}");
+    say(&mut conn, 2, pose("b.rare"), tomorrow + 3 * MINUTE);
+    say(&mut conn, 3, pose("a.two"), tomorrow + 4 * MINUTE);
+    let tasks: i64 = conn
+        .query_row("SELECT count(*) FROM tasks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(tasks, 2, "it is a task of its own");
+    assert_eq!(fact(&conn, &view, tomorrow + 5 * MINUTE), None);
+}
+
+#[test]
+fn what_was_worked_on_just_before_the_day_turned_is_not_drawn_until_it_has_cooled() {
+    let mut conn = store::in_memory().unwrap();
+    let view = shared();
+    let turns = crate::study_day::StudyDay::at(noon())
+        .next()
+        .begins_ms(crate::study_day::Rollover::current())
+        .unwrap();
+    say(&mut conn, 1, right("a.one"), turns - 10 * MINUTE);
+    begin(&conn, &view, turns + 10 * MINUTE);
+    assert!(drawn(&conn).is_empty());
+    begin(&conn, &view, turns + 6 * 60 * MINUTE);
+    assert_eq!(drawn(&conn).len(), 1);
 }
 
 #[test]

@@ -32,6 +32,78 @@ fn stop(e: &TestEnvironment, id: &str, said: &str) {
     assert!(output.status.success(), "{output:?}");
 }
 
+fn with_transcript(e: &TestEnvironment, event: &str, id: &str, text: &str, lines: &[Value]) {
+    let path = e.workspace.join("transcript.jsonl");
+    let whole: Vec<String> = lines.iter().map(Value::to_string).collect();
+    std::fs::write(&path, whole.join("\n")).unwrap();
+    let mut input =
+        json!({"session_id": THREAD, "cwd": e.workspace, "transcript_path": path, "prompt_id": id});
+    let more = match event {
+        "stop" => {
+            json!({"hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": text})
+        }
+        _ => json!({"hook_event_name": "UserPromptSubmit", "prompt": text}),
+    };
+    input
+        .as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    let output = run_hook_off(e, event, input);
+    assert!(output.status.success(), "{output:?}");
+}
+
+fn asides(e: &TestEnvironment) -> Vec<String> {
+    rusqlite::Connection::open(e.workspace.join(".magnesium/record.sqlite"))
+        .unwrap()
+        .prepare("SELECT text FROM messages WHERE kind = 'aside' ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn help_in_a_question_box_a_reply_cut_short_or_a_second_ending_is_all_kept() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    prompt(&e, "p1", "/magnesium:learn price ceilings");
+    turn(&e, json!({"message": "talk"}));
+    let user = |id: &str| json!({"type": "user", "promptId": id, "message": {"content": "x"}});
+    let words = |text: &str| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}});
+    let boxed = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "AskUserQuestion",
+        "input": {"questions": [{"question": "Who is short?", "options": [{"label": "Buyers", "description": "the price is too low"}]}]}}]}});
+    let mut said = vec![user("p1"), boxed, words("Good.")];
+    with_transcript(&e, "stop", "p1", "Good.", &said);
+    assert_eq!(
+        asides(&e),
+        ["[A question box]\nWho is short?\n- Buyers: the price is too low"]
+    );
+    said.push(words("One more thing: count the unsold flats."));
+    with_transcript(
+        &e,
+        "stop",
+        "p1",
+        "One more thing: count the unsold flats.",
+        &said,
+    );
+    assert!(
+        asides(&e)
+            .iter()
+            .any(|text| text.contains("count the unsold flats")),
+        "{:?}",
+        asides(&e)
+    );
+    said.push(user("p2"));
+    with_transcript(&e, "user-prompt-submit", "p2", "why?", &said);
+    let before = asides(&e).len();
+    said.push(words("Because the first step is"));
+    with_transcript(&e, "user-prompt-submit", "p3", "wait, let me try", &said);
+    let kept = asides(&e);
+    assert_eq!(kept.len(), before + 1, "{kept:?}");
+    assert_eq!(kept.last().unwrap(), "Because the first step is");
+}
+
 fn read_by_the_yardstick(e: &TestEnvironment) -> Value {
     let output = Command::new("python3")
         .args(["-B", "-c", READ])

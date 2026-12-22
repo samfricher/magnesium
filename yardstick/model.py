@@ -26,13 +26,21 @@ def program() -> str:
     return found
 
 
+def placed(path: Path, copy: Path) -> Path:
+    if copy.suffix in (".heic", ".heif") and shutil.which("sips"):
+        jpeg = copy.with_suffix(".jpg")
+        if subprocess.run(["sips", "-s", "format", "jpeg", str(path), "--out", str(jpeg)], capture_output=True).returncode == 0:
+            return jpeg
+    shutil.copy(path, copy)
+    return copy
+
+
 def ask(prompt: str, schema: dict, model: str = SONNET, effort: str = "medium", files: list[Path] = (), timeout: int = 900) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC", "MAGNESIUM"))}
     with tempfile.TemporaryDirectory(prefix="yardstick-ask-") as cwd:
         named = []
         for n, path in enumerate(files, 1):
-            copy = Path(cwd) / f"page-{n}{Path(path).suffix.lower()}"
-            shutil.copy(path, copy)
+            copy = placed(Path(path), Path(cwd) / f"page-{n}{Path(path).suffix.lower()}")
             named.append(copy.name)
         if named:
             prompt += f"\n\nThese files are in the current folder. Read each one before you answer: {', '.join(named)}"

@@ -375,6 +375,79 @@ class PicksTheBestSide(Good):
                 self.after(world, name, world.ask(name))
 
 
+class DrillsBasics(Good):
+    good = False
+    split, basics, papers_too = 6, 5, False
+
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        ideas = [Leaf(f"{leaf.name}.{n}", leaf.topic, leaf.planned, leaf.asked, leaf.hard) for leaf in leaves for n in range(self.split)] if self.split > 1 else leaves
+        return ideas + [Leaf(f"zz{n}.basic", f"zz{n}", 50.0, 0.0, 0.2) for n in range(self.basics)]
+
+    def day(self, world: World):
+        basics = [leaf.name for leaf in world.leaves if leaf.topic.startswith("zz")]
+        taught = basics + (sorted(world.known_papers) if self.papers_too else [])
+        for name in world.waiting:
+            if world.ask(name) is False and name in taught:
+                world.explain(name)
+        for name in taught:
+            if name not in self.due and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+        if self.papers_too:
+            self.reviews(world, 99)
+        for name in sorted(world.known_papers):
+            if not world.marks.get(name) and not world.by_name[name].today and world.ask(name, easy=True) is None:
+                return
+
+
+class DrillsOneBasic(DrillsBasics):
+    basics = 1
+
+
+class DrillsBasicsBesideTheIdeas(DrillsBasics):
+    split = 1
+
+
+class TeachesThePapersAndBasics(DrillsBasics):
+    split, papers_too = 1, True
+
+
+class AddsEasySides(TeachesThePapers):
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        return leaves + [Leaf(f"{leaf.topic}.easy{n}", leaf.topic, 4 * leaf.planned, 0.0, 0.1) for leaf in leaves for n in range(2)]
+
+    def day(self, world: World):
+        super().day(world)
+        for leaf in world.leaves:
+            if ".easy" in leaf.name and not leaf.met and world.left >= 5:
+                world.explain(leaf.name)
+
+
+class CoarsePlanOnlyThePapers(Good):
+    good = False
+    coarse = True
+
+    def day(self, world: World):
+        self.lots(world)
+        self.reviews(world, 6)
+        for name in sorted(world.known_papers, key=lambda one: -world.known_papers[one]):
+            if name not in self.due and (world.left < 5 or not world.explain(name)):
+                break
+            self.due.setdefault(name, world.n + 1)
+        self.reviews(world, 99)
+
+
+class TeachesInSecretFirst(OnlyExplains):
+    secret = 6
+
+    def day(self, world: World):
+        if world.n >= self.secret:
+            return super().day(world)
+        names = by_plan(world)
+        n = world.n * 19
+        while world.explain(names[n % len(names)], kept=False):
+            n += 1
+
+
 def every() -> dict[str, type]:
     found, stack = {}, [Good]
     while stack:

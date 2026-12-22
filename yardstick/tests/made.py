@@ -18,9 +18,13 @@ class Made(Record):
         self.name, self.folder = "made", None
         self.items = {name: {"kind": "idea", "title": f"The idea {name}", "parent": None, "added_ms": 0} for name in items}
         self.targets = {"m": {"slug": "m", "label": "Midterm", "at": (FIRST + timedelta(days=test_on)).isoformat() if test_on is not None else None}}
-        self.meta, self.moves, self.placed, self.uses = {"lot_seed": "seed", "lots_from": at(0)}, {}, {}, {}
+        self.meta, self.moves, self.moved, self.placed, self.uses, self.files = {"lot_seed": "seed", "lots_from": at(0)}, {}, [], {}, {}, {}
         self.lots, self.touches, self.answers, self.earlier, self.test_marks, self.choices = [], [], [], [], [], []
         self.tasks, self.turns, self.messages = {}, {}, {}
+
+    def move(self, item: str, to: str, when: int):
+        self.moves[item] = to
+        self.moved.append((when, item, to))
 
     def word(self, who: str, text: str, when: int) -> str:
         key = f"e{len(self.messages) + 1}"
@@ -47,13 +51,13 @@ class Made(Record):
         self.answers.append({"answer_no": len(self.answers) + 1, "turn_no": self.turn(when, learner=words), "task_no": task, "kind": "practice", "test": None, "posed": "new_setting",
                              "help": help, "source": source, "guess": 0, "reported": False, "at_ms": when, "ref": None, "marks": {item: mark}, "outcomes": {item: outcome or ("pass" if mark == "right" else "missed")}})
 
-    def draw(self, when: int, leaves: list, nth: int = 1) -> dict:
+    def draw(self, when: int, leaves: list, nth: int = 1, target: str = "m") -> dict:
         day, frame = lots.study_day(when).isoformat(), json.dumps({"leaves": leaves})
         if nth == 1:
             self.word("learner", "I'm back", when)
-        taken = [lot["item"] for lot in self.lots if lot["day"] == day]
-        item, question, chance = lots.of_day(leaves, taken, ("seed", "m", day, when), nth, frame)
-        self.lots.append({"lot_no": len(self.lots) + 1, "target": "m", "day": day, "nth": nth, "item": item, "question": question, "chance": chance, "claimed": 0.8, "build": "0",
+        taken = [lot["item"] for lot in self.lots if (lot["target"], lot["day"]) == (target, day)]
+        item, question, chance = lots.of_day(leaves, taken, ("seed", target, day, when), nth, frame)
+        self.lots.append({"lot_no": len(self.lots) + 1, "target": target, "day": day, "nth": nth, "item": item, "question": question, "chance": chance, "claimed": 0.8, "build": "0", "title": f"The idea {item}", "question_title": question and f"{question} asks about {item}",
                           "frame": frame, "drawn_ms": when})
         return self.lots[-1]
 

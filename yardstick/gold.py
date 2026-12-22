@@ -7,12 +7,13 @@ from math import comb
 from pathlib import Path
 from types import SimpleNamespace
 
+import estimate
 import marker
 import model
 import panel
 from marker import Case
 
-MOST_FALSE_CREDIT = 0.03
+MOST_FALSE_CREDIT = estimate.FALSE_PASS
 MOST_MISSED_CREDIT = 0.15
 MOST_WRONG_LINKS = 0.10
 

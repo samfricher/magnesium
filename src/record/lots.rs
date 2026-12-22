@@ -16,7 +16,9 @@ CREATE TABLE IF NOT EXISTS lots(
   day TEXT NOT NULL,
   nth INTEGER NOT NULL CHECK (nth >= 1),
   item TEXT NOT NULL,
+  title TEXT NOT NULL,
   question TEXT,
+  question_title TEXT,
   chance REAL NOT NULL CHECK (chance > 0 AND chance <= 1),
   claimed REAL,
   frame TEXT NOT NULL CHECK (json_valid(frame)),
@@ -46,6 +48,7 @@ INSERT OR IGNORE INTO meta(key, value) VALUES('lot_seed', lower(hex(randomblob(1
 const A_SHORT_DAY: i64 = 60;
 const A_LONG_DAY: i64 = 180;
 const MARK_ASKED_WITHIN_DAYS: i64 = 45;
+const WARM_MS: i64 = 6 * 60 * 60 * 1000;
 
 const MET: &str = "met";
 const NEVER: &str = "never";
@@ -127,7 +130,7 @@ fn day_starts(now_ms: i64) -> i64 {
 }
 
 fn worked_today(conn: &Connection, now_ms: i64) -> BTreeSet<String> {
-    let since = day_starts(now_ms);
+    let since = day_starts(now_ms).min(now_ms - WARM_MS);
     let mut items = shown(conn, since, now_ms);
     items.extend(answered(conn, since, now_ms));
     items
@@ -394,15 +397,18 @@ pub(crate) fn begin_day(
         };
         let among = leaf.questions.len();
         let pick = (hat.unit(&format!("{nth} question")) * among as f64) as usize;
+        let question = leaf.questions.get(pick);
         tx.execute(
-            "INSERT OR IGNORE INTO lots(target, day, nth, item, question, chance, claimed, frame, build, drawn_ms)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT OR IGNORE INTO lots(target, day, nth, item, title, question, question_title, chance, claimed, frame, build, drawn_ms)
+             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 target.slug,
                 day,
                 nth as i64,
                 leaf.item,
-                leaf.questions.get(pick),
+                untried::full_title(view, &leaf.item),
+                question,
+                question.map(|question| untried::full_title(view, question)),
                 chance.min(1.0),
                 schedule.recall_today(&leaf.item),
                 words,
@@ -423,13 +429,9 @@ fn waiting(
     now_ms: i64,
 ) -> Option<(String, Option<String>)> {
     let day = crate::sittings::local_day(now_ms).to_string();
-    let lots: Vec<(String, Option<String>, bool)> = conn
+    let lots: Vec<(String, Option<String>, i64)> = conn
         .prepare(
-            "SELECT l.item, l.question, EXISTS(
-                SELECT 1 FROM task_items i JOIN tasks k ON k.task_no = i.task_no
-                  JOIN turns t ON t.turn_no = k.turn_no
-                 WHERE i.item = l.item AND t.at_ms >= l.drawn_ms)
-               FROM lots l WHERE l.target = ?1 AND l.day = ?2 ORDER BY l.nth",
+            "SELECT item, question, drawn_ms FROM lots WHERE target = ?1 AND day = ?2 ORDER BY nth",
         )
         .and_then(|mut statement| {
             statement
@@ -439,12 +441,39 @@ fn waiting(
                 .collect()
         })
         .ok()?;
+    let moves = super::state::Moves::load(conn);
+    let posed = posed_since(conn, lots.first()?.2, &moves).ok()?;
     let today = worked_today(conn, now_ms);
+    let kept = schedule::askable_now(Some(conn), view, target, now_ms);
+    let sitting = super::facts::sitting_start(conn, now_ms);
+    let chosen = schedule::choices(conn, &moves, Some(&target.slug), now_ms);
+    let put_off = |item: &str| {
+        chosen
+            .get(item)
+            .is_some_and(|(choice, at)| choice == "set_aside" && *at >= sitting)
+    };
     lots.into_iter()
-        .find(|(item, _, posed)| {
-            !posed && !touches(view, &today, item) && view.items.contains_key(item)
+        .map(|(item, question, _)| (moves.home(&item), question))
+        .find(|(item, _)| {
+            !posed.contains(item)
+                && !touches(view, &today, item)
+                && kept.has(item)
+                && !put_off(item)
         })
-        .map(|(item, question, _)| (item, question))
+}
+
+fn posed_since(
+    conn: &Connection,
+    since: i64,
+    moves: &super::state::Moves,
+) -> rusqlite::Result<BTreeSet<String>> {
+    conn.prepare(
+        "SELECT i.item FROM task_items i JOIN tasks k ON k.task_no = i.task_no
+           JOIN turns t ON t.turn_no = k.turn_no WHERE t.at_ms >= ?1",
+    )?
+    .query_map([since], |r| r.get::<_, String>(0))?
+    .map(|item| item.map(|item| moves.home(&item)))
+    .collect()
 }
 
 pub(crate) fn adds_a_drawn_item(
@@ -453,20 +482,29 @@ pub(crate) fn adds_a_drawn_item(
     task_no: i64,
     items: &[String],
 ) -> Result<bool, String> {
-    for item in items {
-        let added: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM lots l JOIN turns t ON t.day = l.day AND t.turn_no = ?1 WHERE l.item = ?3)
-                    AND NOT EXISTS(SELECT 1 FROM task_items WHERE task_no = ?2 AND item = ?3)",
-                params![turn_no, task_no, item],
-                |r| r.get(0),
-            )
-            .map_err(fail)?;
-        if added {
-            return Ok(true);
-        }
+    let moves = super::state::Moves::load(conn);
+    let homes = |sql: &str, number: i64| -> Result<BTreeSet<String>, String> {
+        conn.prepare(sql)
+            .and_then(|mut statement| {
+                statement
+                    .query_map([number], |r| r.get::<_, String>(0))?
+                    .map(|item| item.map(|item| moves.home(&item)))
+                    .collect()
+            })
+            .map_err(fail)
+    };
+    let drawn = homes(
+        "SELECT l.item FROM lots l JOIN turns t ON t.day = l.day WHERE t.turn_no = ?1",
+        turn_no,
+    )?;
+    if drawn.is_empty() {
+        return Ok(false);
     }
-    Ok(false)
+    let there = homes("SELECT item FROM task_items WHERE task_no = ?1", task_no)?;
+    Ok(items
+        .iter()
+        .map(|item| moves.home(item))
+        .any(|item| drawn.contains(&item) && !there.contains(&item)))
 }
 
 pub(crate) fn fact(
@@ -476,7 +514,9 @@ pub(crate) fn fact(
     now_ms: i64,
 ) -> Option<String> {
     let (view, target) = found(view, target)?;
-    if standing::no_checks(conn) {
+    if standing::no_checks(conn)
+        || super::facts::answers_only(conn, super::facts::sitting_start(conn, now_ms))
+    {
         return None;
     }
     let (item, question) = waiting(conn, view, target, now_ms)?;
