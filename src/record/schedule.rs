@@ -181,7 +181,7 @@ pub(crate) fn unsure_under_now(
     items: &[String],
     now_ms: i64,
 ) -> Vec<Unsure> {
-    let states = super::state::states(conn, now_ms);
+    let states = states_with_earlier(conn, view, &super::state::Moves::load(conn), now_ms);
     let mut named = BTreeSet::new();
     items
         .iter()
@@ -348,6 +348,38 @@ fn item_paces(conn: &Connection, now_ms: i64) -> BTreeMap<String, f64> {
             (item, median)
         })
         .collect()
+}
+
+fn states_with_earlier(
+    conn: &Connection,
+    view: Option<&RecordView>,
+    moves: &super::state::Moves,
+    now_ms: i64,
+) -> BTreeMap<String, ItemState> {
+    let mut states = super::state::states(conn, now_ms);
+    for (item, missed) in view.into_iter().flat_map(|view| &view.missed_before) {
+        let state = states.entry(moves.home(item)).or_default();
+        if state.last.is_some() || !state.passes.is_empty() {
+            continue;
+        }
+        let day = crate::sittings::local_day(missed.at_ms);
+        state.last = Some(Last {
+            day,
+            mark: missed.mark.clone(),
+            help: missed.help.clone(),
+            sure: missed.sure.clone(),
+            slip: false,
+            looked: false,
+            at: missed.at_ms,
+        });
+        state.reset = true;
+        state.anchor = Some(day);
+        state.last_gap_at = Some(missed.at_ms);
+        state.missed_since = true;
+        state.sure_wrong = missed.sure.as_deref() == Some("sure") && missed.mark != "right";
+        state.unaided_right = (missed.help == "none").then_some(false);
+    }
+    states
 }
 
 fn covers(target: &RecordTarget, item: &str, on_map: bool, in_hand: bool) -> bool {
@@ -587,7 +619,7 @@ pub(crate) fn compute_in(
         BTreeMap::new()
     };
     let mut items = BTreeMap::new();
-    let states = super::state::states(conn, now_ms);
+    let states = states_with_earlier(conn, view, &moves, now_ms);
     let notes = notes_on_misses(conn, &moves, now_ms);
     let no_map = view.is_none_or(|v| v.items.is_empty());
     for (item, state) in &states {
@@ -752,7 +784,11 @@ pub(crate) fn compute_in(
                     && !aside
                     && shown_gap.is_none()
                     && state.rights as usize >= A_REPEAT,
-                broke: notes.get(&(item.clone(), last_at)).cloned(),
+                broke: notes.get(&(item.clone(), last_at)).cloned().or_else(|| {
+                    let missed = view?.missed_before.get(&item)?;
+                    let asked = clipped(&missed.question)?;
+                    (missed.at_ms == last_at).then(|| format!("it was asked “{asked}”"))
+                }),
                 form_of: view.and_then(|view| untried::idea_of(view, &item)),
                 sure_wrong,
                 unaided_right,
@@ -1687,6 +1723,8 @@ pub(crate) fn to_json(
                 "kind": u.kind,
                 "set_by": u.by,
                 "block": u.block.as_ref().map(|(n, _)| n),
+                "share": found.and_then(|t| t.shares.get(&u.item)),
+                "topic": found.and_then(|t| t.topics.get(&u.item)),
             })).collect::<Vec<_>>(),
         },
         "unchecked": sitting.unchecked.as_ref().map(|u| json!({

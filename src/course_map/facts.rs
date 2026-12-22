@@ -1147,19 +1147,31 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
     rows
 }
 
-pub(crate) fn shares(map: &Map, slug: &str) -> BTreeMap<String, f64> {
-    let mut shares: BTreeMap<String, f64> = BTreeMap::new();
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Topic {
+    pub(crate) id: String,
+    pub(crate) share: f64,
+}
+
+pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
+    let mut topics: BTreeMap<String, Topic> = BTreeMap::new();
     for weight in weights(map, slug) {
         let mut inside = vec![weight.id.clone()];
         map.descendants(&weight.id, &mut inside);
         for id in inside {
-            shares.insert(id, weight.share);
+            topics.insert(
+                id,
+                Topic {
+                    id: weight.id.clone(),
+                    share: weight.share,
+                },
+            );
         }
     }
     let mut left = map.in_scope(slug).items;
     left.sort_by_key(|id| !map.is_form(id));
     for id in left {
-        if shares.contains_key(&id) {
+        if topics.contains_key(&id) {
             continue;
         }
         let most = map
@@ -1167,13 +1179,20 @@ pub(crate) fn shares(map: &Map, slug: &str) -> BTreeMap<String, f64> {
             .get(&id)
             .into_iter()
             .flatten()
-            .filter_map(|used| shares.get(used).copied())
-            .max_by(f64::total_cmp);
+            .filter_map(|used| topics.get(used).cloned())
+            .max_by(|a, b| a.share.total_cmp(&b.share));
         if let Some(most) = most {
-            shares.insert(id, most);
+            topics.insert(id, most);
         }
     }
-    shares
+    topics
+}
+
+pub(crate) fn shares(map: &Map, slug: &str) -> BTreeMap<String, f64> {
+    topics(map, slug)
+        .into_iter()
+        .map(|(id, topic)| (id, topic.share))
+        .collect()
 }
 
 pub(crate) fn share_basis(weights: &[Weight]) -> &'static str {

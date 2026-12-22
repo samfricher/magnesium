@@ -216,6 +216,7 @@ pub(crate) fn read(conn: &Connection) -> Result<Vec<Value>, String> {
             Ok(json!({
                 "attempt_id": r.get::<_, String>(0)?,
                 "answered_at": crate::attempts::local_time(r.get(1)?),
+                "answered_ms": r.get::<_, i64>(1)?,
                 "question": r.get::<_, String>(2)?,
                 "paper": r.get::<_, Option<String>>(3)?,
                 "paper_question": r.get::<_, Option<String>>(4)?,

@@ -729,6 +729,7 @@ pub(super) fn target(
         cut: Default::default(),
         scope: Default::default(),
         shares: Default::default(),
+        topics: Default::default(),
         rule_at: None,
     }
 }

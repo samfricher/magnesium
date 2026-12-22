@@ -203,6 +203,15 @@ impl OnItem {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MissedBefore {
+    pub(crate) at_ms: i64,
+    pub(crate) mark: String,
+    pub(crate) help: String,
+    pub(crate) sure: Option<String>,
+    pub(crate) question: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Earlier {
     rows: Vec<Value>,
@@ -263,6 +272,37 @@ impl Earlier {
             .filter(|row| row["mark"] != "declined")
             .filter_map(|row| row["item"].as_str().map(str::to_owned))
             .collect()
+    }
+
+    pub(crate) fn missed(&self) -> BTreeMap<String, MissedBefore> {
+        let mut last: BTreeMap<String, MissedBefore> = BTreeMap::new();
+        for row in &self.rows {
+            let help = row["help"].as_str().unwrap_or("none");
+            let mark = match row["mark"].as_str().unwrap_or("") {
+                "declined" if help == "none" => continue,
+                "declined" => "blank",
+                mark => mark,
+            };
+            let (Some(item), Some(at_ms)) = (row["item"].as_str(), row["answered_ms"].as_i64())
+            else {
+                continue;
+            };
+            if last.get(item).is_some_and(|kept| kept.at_ms > at_ms) {
+                continue;
+            }
+            last.insert(
+                item.to_owned(),
+                MissedBefore {
+                    at_ms,
+                    mark: mark.to_owned(),
+                    help: help.to_owned(),
+                    sure: row["confidence"].as_str().map(str::to_owned),
+                    question: row["question"].as_str().unwrap_or("").to_owned(),
+                },
+            );
+        }
+        last.retain(|_, answer| answer.mark != "right" || answer.help != "none");
+        last
     }
 
     pub(crate) fn counts(&self) -> Value {
