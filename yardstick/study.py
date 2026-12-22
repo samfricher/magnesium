@@ -122,6 +122,10 @@ def text(result: dict, before: dict | None) -> str:
     rows.append(["all", "", *[show(result["all"][key], before and before["all"][key]) for key, _ in SHOWN]])
     out = [table(head, rows), "", "Expected, gain, practised and ready are shares of the real test's marks, in percent. Gain is what studying added for this learner. Compare a row with the same row of an earlier run, not with other rows: courses and learners differ."]
     out += ["", f"Refused or stuck: {len(result['troubles'])}", *[f"  {t}" for t in result["troubles"][:25]]]
+    told = {name: f for name, f in result["forecasts"].items() if f}
+    if told:
+        out += ["", "Marks of the real test that the plan's forecast named, in percent, and in brackets the percent of the course's question forms it listed to do so:"]
+        out += [f"  {name}: {f['named']}, " + ", ".join(f"{k} {f[k]} ({f['net'][k]})" for k in ("certain", "likely", "possible")) + f"; not named: {', '.join(f['missed']) or 'nothing'}" for name, f in told.items()]
     return "\n".join(out)
 
 
@@ -141,7 +145,7 @@ def main():
         return
     began = time.monotonic()
     jobs = chosen(args, found)
-    links, marker = {}, None
+    links, marker, predicted = {}, None, {}
     work = Path(tempfile.mkdtemp(prefix="magnesium-study-"))
     try:
         for name in sorted({j[0] for j in jobs}):
@@ -153,6 +157,7 @@ def main():
                 if not score_course.kept_link(items, exam, course.path / "links") and marker is None:
                     marker = judge.ClaudeCode(work, args.judge_model, "medium")
                 links[(name, exam["name"])] = score_course.link(items, exam, course.path / "links", marker and marker.ask)
+                predicted[f"{name}: {exam['name']}"] = score_course.foretold(score_course.slots_in(course.map, course.target), exam, links[(name, exam["name"])])
         params = load_params(args.courses / "learner.json")
         with ProcessPoolExecutor(args.parallel) as pool:
             runs = list(pool.map(one, [(args.courses, args.binary.resolve(), work, params, links, job) for job in jobs]))
@@ -165,7 +170,7 @@ def main():
         lines.setdefault(run["scenario"], []).append(line(run))
     version = subprocess.run([str(args.binary), "--version"], capture_output=True, text=True).stdout.strip()
     result = {"at": now_local().isoformat(timespec="minutes"), "binary": version, "seeds": args.seeds, "holdouts": args.holdouts, "scenarios": {n: {"course": on(v), **averaged(v)} for n, v in lines.items()},
-              "all": averaged([r for v in lines.values() for r in v]), "troubles": troubles(runs), "seconds": round(time.monotonic() - began)}
+              "all": averaged([r for v in lines.values() for r in v]), "troubles": troubles(runs), "forecasts": predicted, "seconds": round(time.monotonic() - began)}
     save(args.out / "study.json", result)
     save(args.out / "study-runs.json", runs)
     print(text(result, load(args.against) if args.against else None))

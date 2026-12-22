@@ -6,7 +6,7 @@ use super::schedule::{self, Schedule};
 use super::store;
 use super::tests::{DAY, MINUTE, miss, noon, pass_on, right, say, wrong};
 use super::untried_tests::{Row, course};
-use crate::course_map::RecordView;
+use crate::course_map::{RecordView, Slot};
 
 const WEEK: [Row; 7] = [
     ("big.1", "question", None, 1, "Large topic, first question"),
@@ -72,6 +72,91 @@ fn every_topic_is_asked_once_before_any_is_asked_twice_and_the_larger_share_goes
     assert_eq!(order.last(), Some(&"low.2"));
     let first: Vec<bool> = schedule.queue.iter().map(|e| e.first_pass).collect();
     assert_eq!(first, [true, true, true, false, false, false, false]);
+}
+
+fn expecting(mut view: RecordView, slots: &[(&str, f64, &[&str])]) -> RecordView {
+    view.targets[0].slots = slots
+        .iter()
+        .map(|(title, share, asks)| Slot {
+            title: (*title).into(),
+            share: *share,
+            asks: asks
+                .iter()
+                .enumerate()
+                .map(|(at, item)| {
+                    let listed = asks.len() as f64;
+                    ((*item).into(), 2.0 * (listed - at as f64) / (listed + 1.0))
+                })
+                .collect(),
+        })
+        .collect();
+    view
+}
+
+#[test]
+fn what_the_test_is_expected_to_ask_is_set_once_before_anything_is_set_twice() {
+    let mut conn = store::in_memory().unwrap();
+    let view = expecting(
+        week(&[], &[]),
+        &[("Slot A", 20.0, &["big.3"]), ("Slot B", 30.0, &["low.2"])],
+    );
+    let schedule = on(&conn, &view, noon());
+    let order: Vec<&str> = schedule.queue.iter().map(|e| e.item.as_str()).collect();
+    assert_eq!(order[..3], ["big.3", "low.2", "mid.1"], "{order:?}");
+    assert_eq!(schedule.queue[1].likely, ["Slot B"]);
+    assert!(schedule.queue[2].likely.is_empty());
+    pass_on(&mut conn, &mut 0, "low.1", noon(), "as_source");
+    let schedule = on(&conn, &view, noon() + DAY);
+    let at = |item: &str| {
+        schedule
+            .queue
+            .iter()
+            .position(|entry| entry.item == item)
+            .unwrap()
+    };
+    assert!(
+        at("low.2") < at("big.1"),
+        "its topic is open, the expected question is not: {:?}",
+        line(&schedule)
+    );
+}
+
+#[test]
+fn of_what_one_expected_question_may_ask_the_likeliest_is_set_first() {
+    let conn = store::in_memory().unwrap();
+    let places = |asks: &[&str]| {
+        let view = expecting(week(&[], &[]), &[("Slot A", 60.0, asks)]);
+        let schedule = on(&conn, &view, noon());
+        let at = |item: &str| {
+            schedule
+                .queue
+                .iter()
+                .position(|entry| entry.item == item)
+                .unwrap()
+        };
+        (at("low.2"), at("mid.2"))
+    };
+    let (low, mid) = places(&["low.2", "low.1", "mid.1", "mid.2"]);
+    assert!(low < mid, "{low} {mid}");
+    let (low, mid) = places(&["mid.2", "mid.1", "low.1", "low.2"]);
+    assert!(mid < low, "{low} {mid}");
+}
+
+#[test]
+fn an_expected_question_waits_for_what_it_rests_on_in_its_topic() {
+    let conn = store::in_memory().unwrap();
+    let view = expecting(
+        week(&[("big.3", "big.2")], &[]),
+        &[("Slot A", 20.0, &["big.3"])],
+    );
+    let schedule = on(&conn, &view, noon());
+    let order: Vec<&str> = schedule
+        .queue
+        .iter()
+        .map(|e| e.item.as_str())
+        .filter(|item| item.starts_with("big"))
+        .collect();
+    assert_eq!(order, ["big.2", "big.3", "big.1"]);
 }
 
 #[test]

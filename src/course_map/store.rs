@@ -314,6 +314,19 @@ impl MapStore {
                     .map_err(error)?;
             }
         }
+        let forecasts: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('targets') WHERE name = 'forecast')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(error)?;
+        if !forecasts {
+            conn.execute_batch(
+                "ALTER TABLE targets ADD COLUMN forecast TEXT CHECK (forecast IS NULL OR json_valid(forecast));",
+            )
+            .map_err(error)?;
+        }
         conn.execute(
             "INSERT OR IGNORE INTO meta(singleton, version, revision) VALUES (1, ?1, 0)",
             [STORE_VERSION],

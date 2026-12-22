@@ -111,6 +111,44 @@ def reach(met_by: tuple[set[str], set[str], dict[str, str]], exam: dict, links: 
     return {"exam": exam["name"], **{k: round(100 * got[k] / whole, 1) for k in ("on_map", "practised", "same", "ready")}, "parts": parts}
 
 
+def slots_in(path: Path, target: str) -> list[dict]:
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM pragma_table_info('targets') WHERE name = 'forecast'").fetchone():
+            return []
+        row = db.execute("SELECT forecast FROM targets WHERE slug = ?", [target]).fetchone()
+        slots = json.loads(row[0])["slots"] if row and row[0] else []
+        under = "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELECT i.id FROM items i JOIN down d ON i.parent = d.id) SELECT d.id, i.kind FROM down d JOIN items i USING (id)"
+        forms = {i for i, in db.execute("SELECT id FROM items WHERE kind = 'form'")}
+        for slot in slots:
+            inside = {item: db.execute(under, [item]).fetchall() for item in slot["items"]}
+            slot["wide"] = any(kind == "section" for item, found in inside.items() for i, kind in found if i == item)
+            slot["asks"] = {i for found in inside.values() for i, _ in found}
+            slot["net"] = len(slot["asks"] & forms) / len(forms) if forms else None
+            for item in slot["items"]:
+                slot["asks"] |= {used for used, kind in db.execute("SELECT u.uses, i.kind FROM uses u JOIN items i ON i.id = u.item WHERE u.item = ?", [item]) if kind not in ("idea", "form", "foundation", "section")}
+                slot["asks"] |= {task for task, kind in db.execute("SELECT i.id, i.kind FROM uses u JOIN items i ON i.id = u.item WHERE u.uses = ?", [item]) if kind not in ("idea", "form", "foundation", "section")}
+                slot["asks"] |= {above for above, in db.execute("SELECT p.id FROM items i JOIN items p ON p.id = i.parent WHERE i.id = ? AND i.kind = 'form' AND p.kind = 'idea'", [item])}
+    return slots
+
+
+def foretold(slots: list[dict], exam: dict, links: dict) -> dict | None:
+    if not slots:
+        return None
+    whole, got, missed = sum(p["marks"] for p in exam["parts"]), Counter(), []
+    for part in exam["parts"]:
+        close = {f["item"] for f in links["links"].get(part["id"]) or [] if f["close"] != "idea"}
+        named = [slot for slot in slots if not slot["wide"] and slot["asks"] & close]
+        if not named:
+            missed.append(part["id"])
+        got["named"] += part["marks"] * bool(named)
+        for sure in ("certain", "likely", "possible"):
+            if any(slot["sure"] == sure for slot in named):
+                got[sure] += part["marks"]
+                break
+    nets = {sure: [s["net"] for s in slots if s["sure"] == sure and s["net"] is not None] for sure in ("certain", "likely", "possible")}
+    return {"exam": exam["name"], **{k: round(100 * got[k] / whole) for k in ("named", "certain", "likely", "possible")}, "net": {k: round(100 * sum(v)) for k, v in nets.items()}, "missed": missed}
+
+
 def mark(run: dict, items: dict[str, dict], exam: dict, links: dict, params: dict) -> dict:
     person = {"level": run["level"], "fade": run["fade"], "known": run["known"], "weak": tuple(run["weak"])}
     learner, fresh = Learner(params, run["seed"], **person), Learner(params, run["seed"], **person)

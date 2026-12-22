@@ -200,11 +200,18 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
             "mcp__magnesium__course_map",
             "mcp__magnesium__record",
             "mcp__magnesium__compute",
+            "WebSearch",
+            "WebFetch",
         ]
         .iter()
         .map(|tool| (*tool).to_owned()),
     );
-    helper_args(helpers, PLANNER, "Read,Edit,Write", &allowed)
+    helper_args(
+        helpers,
+        PLANNER,
+        "Read,Edit,Write,WebSearch,WebFetch",
+        &allowed,
+    )
 }
 
 struct Warning {
@@ -818,16 +825,20 @@ mod tests {
     }
 
     #[test]
-    fn the_planner_writes_only_its_targets_drills() {
+    fn the_planner_writes_only_its_targets_drills_and_may_look_up_how_the_course_is_tested() {
         let args = planner_args(&helpers("/study", "/study"), "test-2");
-        assert_eq!(after(&args, "--tools"), "Read,Edit,Write");
+        assert_eq!(
+            after(&args, "--tools"),
+            "Read,Edit,Write,WebSearch,WebFetch"
+        );
         assert_eq!(
             after(&args, "--allowedTools"),
             "Read(//study/**),\
              Edit(//study/Study/test-2/drills.md),Write(//study/Study/test-2/drills.md),\
              Edit(//study/Study/test-2/drills-key.md),Write(//study/Study/test-2/drills-key.md),\
              mcp__magnesium__context,mcp__magnesium__search_sources,mcp__magnesium__sources,\
-             mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute"
+             mcp__magnesium__course_map,mcp__magnesium__record,mcp__magnesium__compute,\
+             WebSearch,WebFetch"
         );
         assert!(after(&args, "--system-prompt").starts_with("You are Magnesium's planning run."));
         assert_eq!(after(&args, "--input-format"), "stream-json");

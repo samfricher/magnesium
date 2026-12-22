@@ -410,6 +410,35 @@ pub(crate) fn plan_page(
     for line in &target.sessions {
         let _ = writeln!(text, "- {line}");
     }
+    if !target.forecast.slots.is_empty() || !target.forecast.habits.is_empty() {
+        let _ = writeln!(text, "\n## The test to expect\n");
+        let _ = writeln!(
+            text,
+            "A prediction from how this instructor has tested before, not a promise. It decides what comes first; everything else in scope is still asked.\n"
+        );
+        if !target.forecast.slots.is_empty() {
+            let _ = writeln!(
+                text,
+                "| What it asks | Marks | How sure | Why |\n|---|---|---|---|"
+            );
+            for slot in &target.forecast.slots {
+                let _ = writeln!(
+                    text,
+                    "| {} | {} | {} | {} |",
+                    cell(&slot.title),
+                    slot.marks,
+                    slot.sure.as_str(),
+                    cell(&slot.why)
+                );
+            }
+        }
+        if !target.forecast.habits.is_empty() {
+            let _ = writeln!(text, "\nHow this instructor builds a paper:\n");
+            for habit in &target.forecast.habits {
+                let _ = writeln!(text, "- {habit}");
+            }
+        }
+    }
     let blocks = map.blocks.get(&target.slug).cloned().unwrap_or_default();
     let _ = writeln!(
         text,

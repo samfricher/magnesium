@@ -333,7 +333,7 @@ fn turn_and_compute_answer_with_a_structured_result_that_is_the_result_itself() 
         .collect();
     assert_eq!(declaring, ["turn", "compute"]);
     let size = serde_json::to_string(tools).unwrap().len();
-    assert!(size < 26_000, "tools/list is {size} bytes");
+    assert!(size < 27_000, "tools/list is {size} bytes");
 
     for (id, name, arguments) in [
         (3, "turn", json!({"message": "talk"})),
