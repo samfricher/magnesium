@@ -38,17 +38,24 @@ class World:
         self.target, self.conversation = course.target, "start"
         shutil.rmtree(self.root, ignore_errors=True)
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.left_out = self.place_materials() if materials and course.materials else []
+        if course.map.is_file():
+            self.left_out = self.place_materials() if materials and course.materials else []
+        else:
+            shutil.copytree(course.path / "Materials", self.folder / "Materials")
+            self.left_out = []
         self.home.mkdir()
         self.set(start)
         self.run("init", "--json")
         store = self.folder / ".magnesium"
-        earlier.put(course.map, store / "map.sqlite", course.as_of, start)
+        if course.map.is_file():
+            earlier.put(course.map, store / "map.sqlite", course.as_of, start)
         if course.record.is_file():
             earlier.put(course.record, store / "record.sqlite", course.as_of, start)
             with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
                 db.execute("DELETE FROM meta WHERE key = 'workspace_id'")
-        self.move_test(test_at)
+        self.test_at = test_at
+        if course.map.is_file():
+            self.move_test(test_at)
 
     @classmethod
     def again(cls, course: Course, root: Path, binary: Path) -> World:

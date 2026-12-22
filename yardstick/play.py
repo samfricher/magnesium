@@ -78,9 +78,12 @@ class Play:
             raise SystemExit(f"the window said: {answer.get('error')}")
         return answer
 
+    def heard(self, count: int) -> list[dict]:
+        return self.must(self.op(op="transcript"))["transcript"][count:]
+
     def since(self, count: int) -> str:
         said = []
-        for entry in self.must(self.op(op="transcript"))["transcript"][count:]:
+        for entry in self.heard(count):
             if entry["kind"] == "reply":
                 said.append(entry["text"] if entry.get("ok") else f"[the reply failed: {entry.get('error')}]")
             elif entry["kind"] == "marked":
@@ -90,7 +93,7 @@ class Play:
         return "\n\n".join(said) or "[nothing new was said]"
 
     def count(self) -> int:
-        return len(self.must(self.op(op="transcript"))["transcript"])
+        return len(self.heard(0))
 
     def settle(self, minutes: float = 20):
         self.op(op="wait", ms=1500)
@@ -102,13 +105,16 @@ class Play:
         self.settle()
         return self.since(count)
 
-    def say(self, words: str, on: str = "composer") -> str:
+    def type(self, words: str, on: str = "composer") -> int:
         count = self.count()
         self.must(self.op(op="focus", target=on, by="drive"))
         self.must(self.op(op="type", text=words, replace=True))
         self.must(self.op(op="key", key="Enter"))
         self.settle()
-        return self.since(count)
+        return count
+
+    def say(self, words: str, on: str = "composer") -> str:
+        return self.since(self.type(words, on))
 
     def look(self, path: Path | None) -> str:
         path = Path(path or self.root / f"look-{self.world.at:%d-%H%M%S}.png").resolve()

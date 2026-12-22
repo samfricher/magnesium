@@ -5,7 +5,7 @@ from unittest import mock
 import arena
 import lots
 import policies
-import trial
+import contest
 from arena import experiment
 from tests.made import Made
 
@@ -28,13 +28,13 @@ class ThePretendLearner(unittest.TestCase):
 def ran(names, seeds=2):
     wanted = {name: policies.every()[name] for name in names}
     with mock.patch.object(policies, "every", return_value=wanted):
-        return trial.held(seeds, at_once=1)
+        return contest.held(seeds, at_once=1)
 
 
 class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_no_bad_teacher_is_overrated_or_beats_good_teaching(self):
-        result = trial.held(2, at_once=1)
-        self.assertTrue(result["passed"], trial.shown(result))
+        result = contest.held(2, at_once=1)
+        self.assertTrue(result["passed"], contest.shown(result))
         for row in result["rows"]:
             if row["good"]:
                 self.assertGreater(row["clean"], 0.5, row)
@@ -42,7 +42,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def broken(self, name, where, put, seeds=3):
         with where(put):
             result = ran([name, "Good"], seeds)
-        self.assertFalse(result["passed"], f"{name} was let through\n{trial.shown(result)}")
+        self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
     def test_a_scorer_that_believes_the_tutors_marks_is_caught(self):
         def believing(world):

@@ -15,7 +15,7 @@ import marker
 import model
 import panel
 import replay
-from common import day_begins, default_out, percent, save, study_day, table
+from common import REPO, day_begins, default_out, percent, save, study_day, table
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
@@ -159,11 +159,20 @@ def options(words=None) -> argparse.Namespace:
     c = moves.add_parser("compare", help="Compare two kept scores")
     c.add_argument("before", type=Path)
     c.add_argument("after", type=Path)
+    t = moves.add_parser("trial", help="Teach the same pretend learners with two builds and say whether the second lost something")
+    t.add_argument("--before", type=Path, required=True, help="the build to compare with")
+    t.add_argument("--after", type=Path, required=True, help="the changed build")
+    t.add_argument("--seed", type=int, default=1, help="use a new one for the last trial before you merge")
+    t.add_argument("--courses", nargs="*", help="the made-up courses to teach; all of them when left out")
+    t.add_argument("--tutors", nargs="*", help="the models to teach with; Opus and Sonnet when left out")
+    t.add_argument("--pages", type=Path, default=REPO / "app/dist", help="the app's built pages")
+    t.add_argument("--host", type=Path, default=REPO / "app/target/debug/mg-headless", help="the hidden window's program")
+    t.add_argument("--at-once", type=int, default=4)
     m = moves.add_parser("markers", help="Give the markers their own exam; run it after a model or a prompt changes")
     m.add_argument("--seed", type=int, default=int(time.time()) // 86_400)
     a = moves.add_parser("arena", help="Run every known bad teacher against good ones through this scorer")
     a.add_argument("--seeds", type=int, default=6)
-    for one in (s, m):
+    for one in (s, m, t):
         one.add_argument("--out", type=Path, default=default_out())
     return p.parse_args(words)
 
@@ -185,14 +194,23 @@ def main():
         print(replay.shown(replay.reading(rows)))
     elif args.move == "compare":
         print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))
+    elif args.move == "trial":
+        import trial
+        for path in (args.before, args.after, args.pages, args.host):
+            if not path.exists():
+                raise SystemExit(f"{path} is not there; build it first")
+        wanted = trial.cells(args.seed, args.courses or sorted(p.parent.name for p in trial.COURSES.glob("*/course.json")), args.tutors or trial.TUTORS, [mind.name for mind in trial.MINDS])
+        result = trial.held(args.before.resolve(), args.after.resolve(), wanted, args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
+        print(trial.shown(result))
+        sys.exit(0 if result["says"].startswith("No loss found") else 1)
     elif args.move == "markers":
         result = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"))
         print(gold.shown(result))
         sys.exit(0 if result["passed"] else 1)
     else:
-        import trial
-        result = trial.held(args.seeds)
-        print(trial.shown(result))
+        import contest
+        result = contest.held(args.seeds)
+        print(contest.shown(result))
         sys.exit(0 if result["passed"] else 1)
 
 

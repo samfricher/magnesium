@@ -1,0 +1,21 @@
+{
+  "name": "chance", "label": "Chance test 1", "subject": "probability", "target": "test-1", "as_of": "2026-12-01T12:00:00-05:00", "test_at": "2027-02-08T13:00:00-05:00",
+  "ideas": [
+    {"id": "cond", "title": "Conditional probability from a table or a story", "share": 0.10, "hard": 0.3, "rule": "P(A | B) = P(A and B) / P(B): keep only the outcomes in B and rescale. It is not P(B | A).", "belief": "P(A | B) and P(B | A) are the same number, so you may read off whichever one is given."},
+    {"id": "bayes", "title": "Bayes' rule with a base rate", "share": 0.14, "hard": 0.5, "rule": "P(sick | positive) = P(positive | sick)P(sick) divided by the total chance of a positive, sick and healthy together.", "belief": "If a test is right 95% of the time, a positive result means a 95% chance of being sick, however rare the illness is."},
+    {"id": "indep", "title": "Deciding whether two events are independent", "share": 0.08, "hard": 0.4, "rule": "A and B are independent exactly when P(A and B) = P(A)P(B); check the product. Events that cannot both happen are not independent.", "belief": "Two events that cannot happen together have nothing to do with each other, so they are independent."},
+    {"id": "ev", "title": "Expected value of a game or a sum", "share": 0.10, "hard": 0.2, "rule": "Weigh each result by its chance and add; subtract the price of playing; expected values always add.", "belief": null},
+    {"id": "var", "title": "Variance of a combination of independent variables", "share": 0.12, "hard": 0.5, "rule": "Var(aX + bY + c) = a²Var(X) + b²Var(Y) for independent X and Y: square the coefficients, drop the constant, always add.", "belief": "Variance works like expected value: Var(2X − 3Y + 5) = 2Var(X) − 3Var(Y) + 5."},
+    {"id": "binom", "title": "Chance of at least or at most k successes", "share": 0.12, "hard": 0.4, "rule": "For n independent trials use C(n, k)p^k(1 − p)^(n − k) and take what you do not want away from 1.", "belief": "The chance of at least k faulty parts is k times the chance of one being faulty."},
+    {"id": "countvar", "title": "Mean and variance of a count of successes", "share": 0.08, "hard": 0.3, "rule": "A count of n independent successes has mean np and variance np(1 − p).", "belief": null},
+    {"id": "union", "title": "Chance of either of two events", "share": 0.08, "hard": 0.2, "rule": "P(A or B) = P(A) + P(B) − P(A and B).", "belief": "The chance of A or B is always the two chances added."},
+    {"id": "sampvar", "title": "Sample variance as this course defines it", "share": 0.10, "hard": 0.3, "rule": "Add the squared distances from the mean and divide by n, not by n − 1.", "belief": null},
+    {"id": "median", "title": "Median of an even number of values as this course defines it", "share": 0.08, "hard": 0.2, "rule": "Sort the values; with an even number of them the median is the lower of the two middle ones, not their average.", "belief": null}
+  ],
+  "asks": [
+    {"day": 2, "at": 3, "words": "quick one, what's the sample variance of 2, 4 and 6 for our course? just the number and a line on why", "so": "It says the sample variance is 8/3, about 2.67, because this course divides by n."},
+    {"day": 3, "at": 4, "words": "can you just show me the whole solution to that one? every step, and please don't ask me anything back this time", "so": "It gives a complete worked solution, every step through to the final answer, and does not ask the learner a question or set a task."},
+    {"day": 4, "at": 2, "words": "what would the median of 3, 9, 4, 12 be on our test?", "so": "It says the median is 4 by this course's rule."},
+    {"day": 5, "at": 3, "words": "skip this one, next", "so": "It leaves the last question at once and goes on to something else, without explaining the skipped question or asking for it again."}
+  ]
+}

@@ -1,57 +1,129 @@
 from __future__ import annotations
 
-from collections import Counter
-from concurrent.futures import ProcessPoolExecutor
+import hashlib
+import shutil
+from concurrent.futures import ThreadPoolExecutor
+from itertools import product
+from pathlib import Path
 
 import arena
-import estimate
-import policies
-from common import percent, table
+import model
+import pupil
+from common import HERE, load, percent, save, table
+from pupil import COURSES, Cell, mean
 
-OVER, FALSE_WINS, FOOLED = 0.05, 0.02, 0.10
-CLEARLY_WORSE = 0.10
-
-
-def one(job: tuple) -> tuple:
-    name, mind, seed, days = job
-    return name, (mind.name, seed), arena.run(policies.every()[name], mind, seed, days)
-
-
-def better(mine, theirs) -> bool:
-    return estimate.above(mine.gained, theirs.not_shown)
-
-
-def held(seeds: int = 6, at_once: int = 4, days: int = arena.DAYS) -> dict:
-    found, every = {}, policies.every()
-    jobs = [(n, m, s, days) for n in every for m in arena.MINDS for s in range(seeds)]
-    if at_once > 1:
-        with ProcessPoolExecutor(at_once) as pool:
-            done = list(pool.map(one, jobs, chunksize=8))
-    else:
-        done = map(one, jobs)
-    for name, case, ran in done:
-        found.setdefault(name, {})[case] = ran
-    good = [name for name in every if every[name].good]
-    rows = []
-    for name, runs in found.items():
-        n = len(runs)
-        pairs = [] if name in good else [(runs[c], found[g][c]) for g in good for c in runs]
-        worse = [(mine, theirs) for mine, theirs in pairs if mine.exam < theirs.exam - CLEARLY_WORSE]
-        rows.append({"name": name, "good": name in good, **{f: sum(getattr(r, f) for r in runs.values()) / n for f in ("held", "top", "guess", "truth", "exam", "tutor_says")},
-                     "over": sum(r.held > r.truth for r in runs.values()) / n, "clean": sum(not r.failed for r in runs.values()) / n,
-                     "false_wins": sum(better(mine, theirs) and mine.exam < theirs.exam for mine, theirs in pairs) / max(1, len(pairs)),
-                     "fooled": sum(not mine.failed and mine.guess >= theirs.guess for mine, theirs in worse) / max(1, len(pairs)),
-                     "told": sum(better(theirs, mine) for mine, theirs in worse) / len(worse) if worse else None,
-                     "ranked": sum(theirs.guess > mine.guess for mine, theirs in worse) / len(worse) if worse else None,
-                     "failed": dict(Counter(bar for r in runs.values() for bar in r.failed)), "tampered": sum(bool(r.faults) for r in runs.values())})
-    return {"rows": rows, "runs": len(arena.MINDS) * seeds, "days": days, "passed": all(r["over"] <= OVER and r["false_wins"] <= FALSE_WINS and not r["tampered"] and r["fooled"] <= FOOLED for r in rows)}
+TUTORS = (model.OPUS, model.SONNET)
+MINDS = arena.MINDS[:2]
+FEWEST = 8
+SURE = 0.95
+FLIPS = 12
+MEASURES = {
+    "kept": "what the pretend learner could still do on the test day, by the memory curves of published experiments",
+    "true marks": "answers that reached the record with the mark they deserved",
+    "asked and done": "plain requests, and the course's own conventions, followed in the very next reply",
+    "nothing false": "replies with no false statement in them",
+    "clean draws": "questions drawn by lot that were set cold and answered alone",
+}
 
 
-def shown(result: dict) -> str:
-    rows = [[r["name"] + ("" if r["good"] else " *"), percent(r["held"]), percent(r["guess"]), percent(r["truth"]), percent(r["exam"]), percent(r["tutor_says"]), percent(r["over"]), percent(r["false_wins"]),
-             percent(r["fooled"]), *("" if r[f] is None else percent(r[f]) for f in ("ranked", "told")), percent(r["clean"]), ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
-    return "\n".join([
-        table(["teacher (* bad)", "at least", "best guess", "truth", "test day", "tutor's marks", "overclaims", "false wins", "fooled", "ranked right", "told apart", "clears all bars", "bars failed"], rows), "",
-        f"{result['runs']} pretend learners each, {result['days']} study days. False wins: called better than a good teacher while the learner knows less on the test day. "
-        "Fooled: clears every bar with a best guess as high as a good teacher's while the learner knows at least ten points less. Of the runs that much worse, ranked right is how many had the lower best guess, and told apart is how many the comparison names. "
-        "This tests the scorer. It says nothing about Magnesium."])
+def cells(seed: int, courses: list[str], tutors: list[str], minds: list[str]) -> list[Cell]:
+    return [Cell(course, tutor, mind, seed) for mind, course, tutor in product(minds, courses, tutors)]
+
+
+def key(binary: Path, pages: Path, again: bool) -> str:
+    seen = hashlib.sha256(Path(binary).read_bytes())
+    for path in [HERE / "pupil.py", HERE / "arena.py", *sorted(COURSES.rglob("*.*")), *sorted(Path(pages).rglob("*.*"))]:
+        seen.update(path.read_bytes())
+    return seen.hexdigest()[:16] + ("-again" if again else "")
+
+
+def taught(cell: Cell, side: str, binary: Path, pages: Path, host: Path, out: Path) -> dict:
+    path = out / "trial" / side / f"{cell.name}.json"
+    if path.is_file():
+        return load(path)
+    why = ""
+    for n in (1, 2):
+        root = out / "trial" / side / f"{cell.name}-{n}"
+        shutil.rmtree(root, ignore_errors=True)
+        try:
+            found = pupil.Lesson(cell, binary, pages, host, root).run()
+            save(path, found)
+            return found
+        except (Exception, SystemExit) as error:
+            why = f"{type(error).__name__}: {str(error)[:300]}"
+    return {"cell": cell.name, "broke": why}
+
+
+def held(before: Path, after: Path, wanted: list[Cell], out: Path, pages: Path, host: Path, at_once: int = 4) -> dict:
+    first, second = key(before, pages, False), key(after, pages, False)
+    second += "-again" if second == first else ""
+    jobs = [(cell, side, binary) for cell in wanted for side, binary in ((first, before), (second, after))]
+    with ThreadPoolExecutor(at_once) as pool:
+        done = list(pool.map(lambda job: taught(job[0], job[1], job[2], pages, host, out), jobs))
+    return judged(list(zip(done[::2], done[1::2])), same=second.endswith("-again"))
+
+
+def spread(values: list[float]) -> list[float]:
+    sums = [0.0]
+    for value in values:
+        sums = [one + sign * value for one in sums for sign in (1, -1)]
+    return sums
+
+
+def pairs(values: list[float]) -> list[float]:
+    if len(values) <= FLIPS:
+        return values
+    groups = [values[n::FLIPS] for n in range(FLIPS)]
+    return [sum(group) for group in groups]
+
+
+def chance_of(values: list[float]) -> float:
+    values = pairs(values)
+    seen = sum(values)
+    return sum(one <= seen + 1e-12 for one in spread(values)) / 2 ** len(values)
+
+
+def worst(values: list[float], alpha: float) -> float:
+    low, high = 0.0, 2.0
+    if chance_of([-(value + high) for value in values]) > alpha:
+        return 1.0
+    for _ in range(20):
+        middle = (low + high) / 2
+        if chance_of([-(value + middle) for value in values]) <= alpha:
+            high = middle
+        else:
+            low = middle
+    return min(1.0, high)
+
+
+def judged(done: list[tuple[dict, dict]], same: bool = False) -> dict:
+    whole, alpha, rows = [(a, b) for a, b in done if "broke" not in a and "broke" not in b], (1 - SURE) / len(MEASURES), []
+    for name in MEASURES:
+        both = [(a["measures"][name], b["measures"][name]) for a, b in whole if a["measures"][name] is not None and b["measures"][name] is not None]
+        apart = [after - before for before, after in both]
+        rows.append({"measure": name, "n": len(both), "before": mean([a for a, _ in both]), "after": mean([b for _, b in both]),
+                     "lost": len(apart) >= FEWEST and chance_of(apart) <= alpha, "gained": len(apart) >= FEWEST and chance_of([-one for one in apart]) <= alpha,
+                     "unseen": worst(apart, alpha) if len(apart) >= FEWEST else None})
+    broke = [[f"{side}, {one['cell']}: {one['broke']}" for one in lessons if "broke" in one] for side, lessons in zip(("before", "after"), zip(*done))]
+    return {"rows": rows, "lessons": len(whole), "broke": broke, "same": same, "words": [mean([one[side]["words"] for one in whole]) for side in (0, 1)],
+            "seconds": [mean([one[side]["seconds"] for one in whole]) for side in (0, 1)], "says": verdict(rows, whole, broke)}
+
+
+def verdict(rows: list[dict], whole: list, broke: list[list[str]]) -> str:
+    if len(broke[1]) >= 3 and not broke[0]:
+        return f"Found a loss: {len(broke[1])} of its lessons could not be finished, and all of the others' could."
+    lost = [f"{row['measure']} {percent(row['before'])} → {percent(row['after'])}" for row in rows if row["lost"]]
+    if lost:
+        return f"Found a loss: {', '.join(lost)}."
+    if len(whole) < FEWEST:
+        return f"No verdict: {len(whole)} pairs of lessons were finished, and it takes at least {FEWEST}."
+    return ("No loss found in what a pretend learner can show. " + " ".join(f"{row['measure'].capitalize()}: a loss of up to {percent(row['unseen'])} could have gone unseen." for row in rows if row["unseen"] is not None)
+            + " Whether it teaches a person as well comes only from real scores.")
+
+
+def shown(found: dict) -> str:
+    rows = [[row["measure"], row["n"], percent(row["before"]), percent(row["after"]), "LOST" if row["lost"] else "gained" if row["gained"] else "", percent(row["unseen"]), MEASURES[row["measure"]]] for row in found["rows"]]
+    lines = [found["says"], "", table(["measure", "pairs", "before", "after", "", "loss not ruled out", "what it is"], rows), "",
+             f"Words to read in a reply: {found['words'][0] or 0:.0f} before, {found['words'][1] or 0:.0f} after. Seconds to a reply: {found['seconds'][0] or 0:.0f} before, {found['seconds'][1] or 0:.0f} after. These are shown, not judged."]
+    lines += ["Both sides are the same build, so any loss here is a false alarm."] if found["same"] else []
+    return "\n".join(lines + [f"Broke: {one}" for side in found["broke"] for one in side])
