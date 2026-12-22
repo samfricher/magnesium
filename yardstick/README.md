@@ -46,6 +46,54 @@ python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-5,opena
 python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
 ```
 
+## Study a whole course
+
+The checks above look at one lesson or one plan. These two study a real course over simulated days and compare what was practised with what the real test asked.
+
+**Every kind of learner, in about two minutes, with no model.** `study.py` runs the real engine on a copy of a course, day after day. A small learner model decides each answer, and the engine's own schedule decides each question.
+
+```bash
+python3 yardstick/study.py --courses <courses folder> --out <results folder>
+python3 yardstick/study.py --courses <courses folder> --out <results folder> --against <earlier results>/study.json
+python3 yardstick/study.py --courses <courses folder> --list --out .
+```
+
+There are 37 scenarios in `scenarios.py`: long and short run-ups, falling behind, racing ahead, stuck on one topic, stopping the checks, a test that moves, and so on. Each runs on one course unless `--full` or `--course` says otherwise. `--seeds 5` averages five learners; one seed is too noisy to judge a small change by.
+
+| Column | What it is |
+|---|---|
+| expected | the share of the real test's marks this learner would get, by the learner model |
+| gain | expected, less what the same learner would get with no study |
+| practised | the share of the test's marks whose method was practised before the test |
+| ready | the same, where the last unaided answer was right |
+| old misses back | of the ideas last missed before the course began, how many were asked again |
+| plan reached | how much of the plan's list was tried |
+| misses asked again | how many misses were followed by another question on the same idea |
+| time on checks, time off the test | where the minutes went |
+
+Trust the differences between two runs of the same row. Do not read `expected` as a forecast of a real mark: the learner model is fitted to one person's record and does not beat the plain average on a course it never saw.
+
+**One learner, in the window, with the real tutor.** `play.py` opens the course in Magnesium's own window, hidden, on any day. Each move is one command, so an agent can study the course itself.
+
+```bash
+cargo build --release && (cd app && cargo build -p mg-headless && npm run build)
+python3 yardstick/play.py start <play folder> --courses <courses folder> --course <name> --at 2027-02-01T15:00 --days 7
+python3 yardstick/play.py click <play folder> Start
+python3 yardstick/play.py say <play folder> "let's study for the final"
+python3 yardstick/play.py answer <play folder> "about 20 bits"
+python3 yardstick/play.py look <play folder>
+python3 yardstick/play.py why <play folder>
+python3 yardstick/play.py next-day <play folder> --at 12:30
+python3 yardstick/play.py score <play folder>
+python3 yardstick/play.py stop <play folder>
+```
+
+The play folder must be outside any folder with agent instructions. `stop` says which model the tutor really ran on, because the window falls back to Claude Code's default when it is not offered the one asked for; the player passes the model itself.
+
+**The courses folder** holds real papers and a real record, so it stays out of the repository. It has `learner.json` (written by `fit_learner.py`), `exams/<test>.json` (`name`, `holdout`, and `parts` with `id`, `marks` and `asks`), and a folder per course with `course.json` and `start/map.sqlite`, plus `start/record.sqlite` when there was earlier work. The scenario `as-it-went` replays the real run-up from `as_it_went` in `course.json` (`days`, `diary` as day, hour and minutes, and any other field of a scenario) and runs only where that is given. A file that changed after the starting day is left out of the copy, so the tutor cannot read what happened next. Which study items practise which test question is judged once by a model and kept in the course's `links` folder.
+
+Tests marked `holdout` are left out unless `--holdouts` is given. Use them once, to confirm a change that is already chosen.
+
 ## What each check prints
 
 **Coverage.** One row per item the test asked. "Taught before" is written by hand in the fixture, with its evidence. The other columns are worked out. Today Magnesium has no course map, so it flags nothing, and the check says so. It prints "Links: none" where a later version will report how items use one another.

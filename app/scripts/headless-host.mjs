@@ -28,7 +28,7 @@ export function scratchEnv(work) {
   };
 }
 
-export async function openPage(host, { env, log, port = 0, storageState }) {
+export async function openPage(host, { env, log, port = 0, storageState, before }) {
   const child = spawn(host, ["--dist", process.env.MAGNESIUM_HEADLESS_DIST, "--port", String(port)], { env, stdio: ["ignore", "pipe", "pipe"] });
   hosts.add(child);
   child.stderr.pipe(log, { end: false });
@@ -45,6 +45,7 @@ export async function openPage(host, { env, log, port = 0, storageState }) {
   });
   browser ??= await webkit.launch();
   const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 2, storageState });
+  if (before) await context.addInitScript(before.script, before.arg);
   const page = await context.newPage();
   page.on("console", (message) => log.write(`page ${message.type()}: ${message.text()}\n`));
   page.on("pageerror", (error) => log.write(`page error: ${error.message}\n`));
