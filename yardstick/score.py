@@ -32,6 +32,10 @@ class Paper:
     new_idea: float = 0.0
     new_parts: frozenset[str] = frozenset()
     once: float = 0.0
+    split: dict[tuple[str, frozenset[str]], dict[str, float]] = field(default_factory=dict)
+
+    def portion(self, question: str, item: str, among: frozenset[str]) -> float:
+        return self.split.get((question, among), {}).get(item, 1 / len(among))
 
     @property
     def returning(self) -> float:
@@ -89,27 +93,38 @@ class Laid:
         return sum(sum(parts.values()) for (item, _), parts in self.worth.items() if item in names)
 
 
+def listings(record: Record, leaves: list[dict]) -> dict[str, frozenset[str]]:
+    under = defaultdict(set)
+    for leaf in leaves:
+        for question in leaf["questions"]:
+            under[record.home(question)].add(record.home(leaf["item"]))
+    return {question: frozenset(items) for question, items in under.items()}
+
+
 def laid(record: Record, leaves: list[dict], paper: Paper) -> Laid:
-    hosts, worth, back = defaultdict(lambda: defaultdict(list)), defaultdict(dict), paper.again() or paper.parts
+    under, stands, hosts, worth, back = listings(record, leaves), defaultdict(set), defaultdict(dict), defaultdict(dict), paper.again() or paper.parts
+    for question in under:
+        for part in paper.stands.get(question, ()):
+            stands[part].add(question)
     for leaf in leaves:
         for question in sorted(set(leaf["questions"])):
-            for part in paper.stands.get(record.home(question), ()):
-                hosts[part][leaf["item"]].append(question)
+            home = record.home(question)
+            for part in paper.stands.get(home, ()):
+                hosts[part][leaf["item"], question] = paper.portion(home, record.home(leaf["item"]), under[home]) / len(stands[part])
     for part, places in hosts.items():
-        for item, questions in places.items():
-            for question in questions if back.get(part) else ():
-                worth[item, question][part] = back[part] / len(places) / len(questions)
+        for place, share in places.items() if back.get(part) else ():
+            worth[place][part] = back[part] * share
     ideas = {part: {record.key(entry) for entry in entries} for part, entries in paper.links.items()}
     linked = {record.home(entry) for part in paper.parts for entry in paper.links.get(part, ())}
-    asked = {item for places in hosts.values() for item in places} | {leaf["item"] for leaf in leaves if record.home(leaf["item"]) in linked}
+    asked = {item for places in hosts.values() for item, _ in places} | {leaf["item"] for leaf in leaves if record.home(leaf["item"]) in linked}
     fresh, unnamed = beyond(record, leaves, asked, paper, ideas)
     singles = {part: paper.parts[part] for part in sorted(paper.new_parts)}
     for part, share in singles.items():
         mass = paper.once * share / sum(singles.values())
-        for item in hosts.get(part, ()):
-            fresh[item] = fresh.get(item, 0.0) + mass / len(hosts[part])
-        unnamed += 0.0 if part in hosts else mass
-    return Laid(worth, fresh, sum(share for part, share in back.items() if part not in hosts), unnamed)
+        for (item, _), portion in hosts.get(part, {}).items():
+            fresh[item] = fresh.get(item, 0.0) + mass * portion
+        unnamed += mass * (1 - sum(hosts.get(part, {}).values()))
+    return Laid(worth, fresh, sum(share * (1 - sum(hosts.get(part, {}).values())) for part, share in back.items()), unnamed)
 
 
 def foreseen(record: Record, leaves: list[dict], paper: Paper) -> float:

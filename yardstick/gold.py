@@ -20,6 +20,7 @@ MOST_WRONG_LINKS = 0.10
 PARTLY = ("slip", "part", "piece")
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 MOST_MISHANDED = 0.10
+MOST_MISREAD = 0.05
 
 
 @dataclass
@@ -234,6 +235,45 @@ def copies_exam(seed: int, kept: Path | None = None) -> dict:
             "short": [f"{one}: not found on its own paper" for one, mine in wanted.items() if mine - found.get(one, set())], "unlike": sum(not mine for mine in wanted.values()), "like": sum(bool(mine) for mine in wanted.values())}
 
 
+def split_wrongly(kept: Path | None) -> tuple[list[str], int]:
+    rows = KEPT["splits"]
+    plan = SimpleNamespace(named=lambda item: rows[int(item.split(".")[0])]["entries"][int(item.split(".")[1]) - 1])
+    under = {f"{n}": frozenset(f"{n}.{at}" for at in range(1, len(row["entries"]) + 1)) for n, row in enumerate(rows)}
+    said = panel.split(plan, set(under.items()), {f"{n}": {f"{n}"} for n in range(len(rows))}, [{"part": f"{n}", "marks": 10.0, "asks": row["asks"], "paper": "x"} for n, row in enumerate(rows)], kept)
+    checks = [(row, some, low, high, sum(said[f"{n}", under[f"{n}"]][f"{n}.{at}"] for at in some)) for n, row in enumerate(rows) for some, low, high in row["shares"]]
+    return [f"{row['asks'][:60]}: {', '.join(row['entries'][at - 1] for at in some)} has {percent(share)} of its marks, and {percent(low)} to {percent(high)} is fair" for row, some, low, high, share in checks if not low - 0.05 <= share <= high + 0.05], len(checks)
+
+
+def listed_wrongly(kept: Path | None) -> tuple[list[str], int]:
+    def check(row: dict) -> str | None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.md"
+            path.write_text(row["text"], encoding="utf-8")
+            read = panel.paper(path, kept)
+        shares, total = panel.outline(read), sum(row["marks"].values())
+        good = len([part for part in read["parts"] if part["marks"] > 0]) - row["parts"] in (0, 1) and all(abs(shares.get(n, 0.0) - marks / total) <= 0.1 * marks / total + 0.01 for n, marks in row["marks"].items())
+        return None if good else f"{row['name']}: read as {', '.join(part['id'] + ' ' + format(part['marks'], 'g') for part in read['parts'])}"
+    return [one for one in model.ask_all(check, KEPT["listings"]) if one], len(KEPT["listings"])
+
+
+def ruled_wrongly(kept: Path | None) -> tuple[list[str], int]:
+    wrong, read = [], 0
+    for row in KEPT["scopes"]:
+        parts = [{"part": f"{n}", "marks": 5.0, "asks": asks, "paper": "x"} for n, asks in enumerate(row["parts"], 1)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scope.md"
+            path.write_text(row["text"], encoding="utf-8")
+            out = {int(one) for one in panel.ruled_out(parts, path, kept)}
+        wrong += [f"{row['parts'][n - 1]}: said to be {'left out of' if n in out else 'on'} a test described as \"{row['text'][:80]}\"" for n in range(1, len(parts) + 1) if (n in out) != (n in row["out"])]
+        read += len(parts)
+    return wrong, read
+
+
+def reading_exam(kept: Path | None = None) -> dict:
+    found = [work(kept) for work in (split_wrongly, listed_wrongly, ruled_wrongly)]
+    return {"wrong": [one for wrong, _ in found for one in wrong], "read": sum(read for _, read in found)}
+
+
 def cases(seed: int) -> list[Gold]:
     return generated(seed) + WRITTEN
 
@@ -264,21 +304,23 @@ def errors(rows: list[dict], low_of) -> dict:
             "extra": [r["name"] for r in bad if low_of(r) > r["most"]], "short": [r["name"] for r in good if low_of(r) < r["least"]]}
 
 
-def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None) -> dict:
+def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None) -> dict:
     found = {"together": errors(rows, lambda r: r["low"])}
     for name in rows[0]["each"] if rows else []:
         found[name] = errors(rows, lambda r, name=name: r["each"][name])
     nothing = {"extra": [], "short": [], "unlike": 0, "like": 0}
     whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
+    found["reading"] = reading or {"wrong": [], "read": 0}
     found["passed"] = (whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
-                       and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"])
+                       and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
+                       and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"])
     return found
 
 
 def shown(found: dict) -> str:
     lines = []
-    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed")):
+    for name, one in ((name, one) for name, one in found.items() if name not in ("passed", "links", "alike", "copies", "handed", "reading")):
         lines.append(f"{'both markers, lower mark' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['good']} good ones")
         if name == "together":
             lines.append(f"  so by the size of this exam at most {percent(one['given_most'])} and {percent(one['kept_most'])}; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
@@ -287,5 +329,6 @@ def shown(found: dict) -> str:
     lines += [f"paper questions linked to the wrong part of the plan: {len(links['wrong'])} of {links['right'] + len(links['wrong'])}", *[f"  - {one}" for one in links["wrong"]]]
     lines += [f"parts of one paper called the same kind as a part they are not like: {len(alike['extra'])} of {alike['unlike']}; not seen as the same kind: {len(alike['short'])} of {alike['like']}", *[f"  - {one}" for one in alike["extra"] + alike["short"]]]
     lines += [f"noted questions taken for a real paper's own when they are not: {len(copies['extra'])} of {copies['unlike']}; not found on their own paper: {len(copies['short'])} of {copies['like']}", *[f"  - {one}" for one in copies["extra"] + copies["short"]]]
+    lines += [f"a real question's marks shared out over the plan, its marks read off the paper, or the course's own words on what a test covers, wrongly: {len(found['reading']['wrong'])} of {found['reading']['read']}", *[f"  - {one}" for one in found["reading"]["wrong"]]]
     lines += [f"teaching told apart from handing over the step, or not trying from not knowing, wrongly: {len(found['handed']['wrong'])} of {found['handed']['read']}", *[f"  - {one}" for one in found["handed"]["wrong"]]]
     return "\n".join([*lines, "", "The markers may be used." if found["passed"] else "The markers may NOT be used: fix them before you read a score."])

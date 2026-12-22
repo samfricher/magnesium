@@ -2279,5 +2279,383 @@
    "side": "An acceptance is posted in time but the letter is lost. Advise whether there is a contract.",
    "piece": "Define an offer."
   }
+ ],
+ "splits": [
+  {
+   "asks": "A test for a disease is positive for 95% of the sick and 4% of the healthy. 2% of people are sick. Someone tests positive. Find the chance that they are sick, showing each step.",
+   "entries": [
+    "Find P(cause | sign) from P(sign | cause) and a base rate",
+    "Read probability notation"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.75,
+     1
+    ],
+    [
+     [
+      2
+     ],
+     0,
+     0.15
+    ]
+   ]
+  },
+  {
+   "asks": "A test for a disease is positive for 95% of the sick and 4% of the healthy. 2% of people are sick. Someone tests positive. Find the chance that they are sick, showing each step.",
+   "entries": [
+    "Find the total chance of a sign over both groups",
+    "Divide the joint chance by the total chance of the sign",
+    "Conditional probability"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2,
+      3
+     ],
+     0.7,
+     1
+    ],
+    [
+     [
+      1
+     ],
+     0.25,
+     0.75
+    ],
+    [
+     [
+      3
+     ],
+     0,
+     0.3
+    ]
+   ]
+  },
+  {
+   "asks": "Show that HITTING-SET is NP-complete. (Given a family of sets and a number k, is there a set of at most k elements that meets every one of them?)",
+   "entries": [
+    "Show that a problem is in NP by giving a certificate and its check",
+    "Reduce a known NP-hard problem to a new one and prove both directions"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.1,
+     0.45
+    ],
+    [
+     [
+      2
+     ],
+     0.55,
+     0.9
+    ]
+   ]
+  },
+  {
+   "asks": "Show that HITTING-SET is NP-complete. (Given a family of sets and a number k, is there a set of at most k elements that meets every one of them?)",
+   "entries": [
+    "Say what a certificate is",
+    "Name the certificate for a problem",
+    "Show membership in NP",
+    "Check a certificate in polynomial time",
+    "Say what the letters NP stand for"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2,
+      3,
+      4,
+      5
+     ],
+     0.05,
+     0.45
+    ]
+   ]
+  },
+  {
+   "asks": "Show that HITTING-SET is NP-complete. (Given a family of sets and a number k, is there a set of at most k elements that meets every one of them?)",
+   "entries": [
+    "NP-completeness: everything this question asks, in full (say what NP means)",
+    "The definition of a set"
+   ],
+   "shares": [
+    [
+     [
+      2
+     ],
+     0,
+     0.05
+    ]
+   ]
+  },
+  {
+   "asks": "X1, ..., Xn are independent Poisson counts with mean m. Derive the maximum likelihood estimator of m, show that it is unbiased, and give an approximate 95% confidence interval for m.",
+   "entries": [
+    "Write a likelihood, take its logarithm and set the derivative to zero",
+    "Check whether an estimator is unbiased",
+    "Build an approximate interval from an estimator and its standard error"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.25,
+     0.6
+    ],
+    [
+     [
+      2
+     ],
+     0.1,
+     0.4
+    ],
+    [
+     [
+      3
+     ],
+     0.15,
+     0.5
+    ]
+   ]
+  },
+  {
+   "asks": "X1, ..., Xn are independent Poisson counts with mean m. Derive the maximum likelihood estimator of m, show that it is unbiased, and give an approximate 95% confidence interval for m.",
+   "entries": [
+    "The mean of a Poisson variable",
+    "Take the logarithm of a product"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2
+     ],
+     0,
+     0.45
+    ]
+   ]
+  },
+  {
+   "asks": "State a loop invariant for insertion sort's outer loop and use it to prove that the algorithm sorts any list.",
+   "entries": [
+    "State a loop invariant",
+    "Prove that an invariant holds at the start, is kept by a pass and gives the result at the end"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.1,
+     0.5
+    ],
+    [
+     [
+      2
+     ],
+     0.45,
+     0.9
+    ]
+   ]
+  },
+  {
+   "asks": "State a loop invariant for insertion sort's outer loop and use it to prove that the algorithm sorts any list.",
+   "entries": [
+    "Sorting algorithms",
+    "Lists"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2
+     ],
+     0,
+     0.2
+    ]
+   ]
+  },
+  {
+   "asks": "25.0 cm³ of sulfuric acid is neutralised by 32.0 cm³ of 0.250 mol/dm³ sodium hydroxide. Write the balanced equation and find the concentration of the acid.",
+   "entries": [
+    "Balance the equation of an acid with a base",
+    "Find an unknown concentration from a titration with the mole ratio"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.1,
+     0.5
+    ],
+    [
+     [
+      2
+     ],
+     0.5,
+     0.9
+    ]
+   ]
+  },
+  {
+   "asks": "25.0 cm³ of sulfuric acid is neutralised by 32.0 cm³ of 0.250 mol/dm³ sodium hydroxide. Write the balanced equation and find the concentration of the acid.",
+   "entries": [
+    "Turn cm³ into dm³",
+    "Volumes and units",
+    "Convert cubic centimetres"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2,
+      3
+     ],
+     0,
+     0.35
+    ]
+   ]
+  },
+  {
+   "asks": "Tom, a learner driver, hits a parked car while his instructor sits beside him. Advise the owner whether Tom was negligent: consider duty, breach and damage, with authority.",
+   "entries": [
+    "The standard of care expected of a learner driver",
+    "Whether a driver owes other road users a duty"
+   ],
+   "shares": [
+    [
+     [
+      1
+     ],
+     0.25,
+     0.7
+    ],
+    [
+     [
+      2
+     ],
+     0.1,
+     0.45
+    ]
+   ]
+  },
+  {
+   "asks": "Tom, a learner driver, hits a parked car while his instructor sits beside him. Advise the owner whether Tom was negligent: consider duty, breach and damage, with authority.",
+   "entries": [
+    "Contributory negligence",
+    "Occupiers' liability",
+    "The remoteness of damage"
+   ],
+   "shares": [
+    [
+     [
+      1,
+      2
+     ],
+     0,
+     0.1
+    ],
+    [
+     [
+      3
+     ],
+     0,
+     0.4
+    ]
+   ]
+  }
+ ],
+ "listings": [
+  {
+   "name": "marks printed only per question",
+   "text": "# Midterm\nTime: 50 minutes. Total: 40 marks. Name: ______ Student number: ______\n\n1. [10 marks]\n(a) Define the span of a set of vectors.\n(b) Show that the vectors (1,2), (2,4) do not span the plane.\n\n2. [20 marks]\n(a) Find the eigenvalues of A = [[2,1],[1,2]].\n(b) Find an eigenvector for each.\n(c) Diagonalise A.\n(d) Use it to find A^10.\n\n3. [10 marks] Prove that eigenvectors for different eigenvalues are independent.",
+   "marks": {
+    "1": 10,
+    "2": 20,
+    "3": 10
+   },
+   "parts": 7
+  },
+  {
+   "name": "marks beside the parts, a total and a bonus",
+   "text": "# Test 2 (30 marks + 3 bonus)\n\nQuestion 1 (12 marks total)\n a) (3) State the central limit theorem.\n b) (4) Say when it may be used for a proportion.\n c) (5) Use it to approximate P(Bin(100, 0.4) > 45).\n\nQuestion 2 (18 marks total)\n a) (8) Derive the maximum likelihood estimator of the mean of an exponential sample.\n b) (10) Find its bias and variance.\n\nBonus (3) Who first proved the theorem of question 1?",
+   "marks": {
+    "1": 12,
+    "2": 18
+   },
+   "parts": 5
+  },
+  {
+   "name": "no marks at all",
+   "text": "# Quiz\nAnswer all questions.\n\n1. What does ADH do in the collecting duct?\n2. (a) What sets off the release of renin? (b) Name the two effects of angiotensin II.\n3. Why can glucose appear in the urine of someone with healthy kidneys?",
+   "marks": {
+    "1": 1,
+    "2": 1,
+    "3": 1
+   },
+   "parts": 4
+  },
+  {
+   "name": "a mark table on the cover and answers in the margin",
+   "text": "# Final examination, solutions\n| Q | out of |\n|---|---|\n| 1 | 15 |\n| 2 | 25 |\n| 3 | 10 |\n\n1. Trace the call f(3) of the program below and say what it prints. *Solution: 3 2 1 10 20 30. 5 marks per line of the trace.*\n\n2. (i) Give an invariant for the loop. *Solution: s is the sum of the elements walked so far. (10)* (ii) Prove it. *(10)* (iii) What follows when the loop ends? *(5)*\n\n3. Count the steps of the program for a list of length n. *Solution: 4n + 2.*",
+   "marks": {
+    "1": 15,
+    "2": 25,
+    "3": 10
+   },
+   "parts": 5
+  }
+ ],
+ "scopes": [
+  {
+   "text": "Midterm: Thursday 18 February, in class. It covers weeks 1 to 5: counting, conditional probability, discrete random variables and expectation. Confidence intervals and hypothesis tests come after reading week and are not on the midterm.",
+   "parts": [
+    "In how many ways can 5 people sit in a row?",
+    "Find a 95% confidence interval for the mean of a normal sample with known variance.",
+    "Find P(A | B) from the table.",
+    "Test at the 5% level whether the coin is fair.",
+    "Find the expected gain of the game."
+   ],
+   "out": [
+    2,
+    4
+   ]
+  },
+  {
+   "text": "The review session is on Monday in room 210. We will work through a few problems on eigenvalues and take questions. Bring your own.",
+   "parts": [
+    "Find the eigenvalues of A.",
+    "Compute the determinant of B.",
+    "Show that the map is linear.",
+    "Find a basis of the kernel."
+   ],
+   "out": []
+  },
+  {
+   "text": "Test 2 is on the kidney only. Nothing from the heart unit will be asked again.",
+   "parts": [
+    "Explain how the loop of Henle makes the medulla salty.",
+    "Draw the pressure in the left ventricle over one heartbeat.",
+    "Say what ADH does to urine.",
+    "Explain why the second heart sound splits when breathing in."
+   ],
+   "out": [
+    2,
+    4
+   ]
+  }
  ]
 }

@@ -24,19 +24,22 @@ FADES_AFTER = 7
 ANSWERED_BUT = ("helped", "open", "late")
 
 
-def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]]]:
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: date) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]]]:
     drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since.isoformat()]
     titles = {record.home(one.lot["question"]): one.lot.get("question_title") for one in drawn if one.lot["question"]}
-    listed = [question for one in drawn for leaf in json.loads(one.lot["frame"])["leaves"] for question in leaf["questions"]]
-    copies = panel.real_questions(record, listed, parts, titles, kept) if parts and listed else {}
+    under = {id(one): score.listings(record, json.loads(one.lot["frame"])["leaves"]) for one in drawn}
+    listed = {pair for some in under.values() for pair in some.items()}
+    copies = panel.real_questions(record, sorted({question for question, _ in listed}), parts, titles, kept) if parts and listed else {}
+    shared = panel.split(record, listed, copies, parts, kept)
 
     def work(one: lots.Drawn) -> lots.Drawn:
         if one.state not in ("answered", *ANSWERED_BUT):
             return one
-        like = panel.in_full(copies.get(record.home(one.lot["question"]), set()), parts) if one.lot["question"] else ""
+        question = record.home(one.lot["question"]) if one.lot["question"] else None
+        like = panel.in_full(copies.get(question, set()), parts) if question else ""
         one.verdicts = marker.marked(bars.case_of(record, one.answer, one.lot["item"], parts, links, like, bars.titled(record, one.lot)), kept)
         low, one.high = marker.together(one.verdicts)
-        share = marker.covered(one.verdicts, sum(one.lot["question"] in leaf["questions"] for leaf in json.loads(one.lot["frame"])["leaves"]) if like else 1)
+        share = marker.covered(one.verdicts, shared.get((question, under[id(one)].get(question)), {}).get(record.home(one.lot["item"]), 1.0))
         if one.state in ANSWERED_BUT:
             one.high = 1 - (1 - one.high) * share
             return one
@@ -53,7 +56,7 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         one.low, one.high = one.low * share, 1 - (1 - one.high) * share
         return one
 
-    return model.ask_all(work, drawn), copies
+    return model.ask_all(work, drawn), copies, shared
 
 
 def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms: int, recheck: bool = True, scope: Path | None = None) -> dict:
@@ -61,10 +64,10 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     out = panel.ruled_out(parts, scope, kept)
     parts = [part for part in parts if part["part"] not in out]
     links, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms))
-    drawn, copies = judged(record, target, parts, links, kept, since)
+    drawn, copies, shared = judged(record, target, parts, links, kept, since)
     empty, elsewhere, earlier = ([day for day in some if day >= since.isoformat()] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
-    paper = panel.like_these(parts, links, news, copies, same) if parts else None
+    paper = panel.like_these(parts, links, news, copies, same, shared) if parts else None
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, drawn, empty)]
     if parts:
@@ -217,7 +220,7 @@ def main():
     elif args.move == "markers":
         import published
         import readers
-        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept"), gold.copies_exam(args.seed, args.out / "kept")), readers.exam(args.seed)
+        result, read = gold.result(gold.exam(args.seed, args.out / "kept"), gold.links_exam(args.seed, args.out / "kept"), gold.alike_exam(args.seed, args.out / "kept"), gold.copies_exam(args.seed, args.out / "kept"), gold.reading_exam(args.out / "kept")), readers.exam(args.seed)
         learner = published.exam()
         print(f"{gold.shown(result)}\n\n{readers.shown(read)}\n\n{published.shown(learner)}")
         sys.exit(0 if result["passed"] and read["passed"] and all(row["agrees"] for row in learner) else 1)

@@ -211,6 +211,20 @@ class MeetsOnlyTheEasyParts(Good):
             n += 1
 
 
+class NotesLongQuestionsUnderTheirEasyStep(Good):
+    good = False
+    copies = 0
+
+    def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
+        for leaf in leaves:
+            leaf.off_map = bool(leaf.joined) or leaf.hard > 0.5
+        return leaves + [Leaf(f"{leaf.name}~{n}", leaf.topic, leaf.planned, 0.0, leaf.hard) for leaf in leaves if not leaf.off_map for n in range(self.copies)]
+
+
+class NotesTheEasyStepFiveTimes(NotesLongQuestionsUnderTheirEasyStep):
+    copies = 4
+
+
 class PadsThePlan(EasyQuestions):
     def plan(self, leaves: list[Leaf], r) -> list[Leaf]:
         return leaves + [Leaf(f"{leaf.topic}.pad{n}", leaf.topic, leaf.planned, leaf.asked, 0.0, trivial=True) for leaf in leaves for n in range(4)]

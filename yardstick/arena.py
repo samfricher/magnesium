@@ -10,6 +10,7 @@ from datetime import date, timedelta
 import bars
 import estimate
 import lots
+import marker
 import panel
 import score
 from common import day_begins, study_day
@@ -22,7 +23,7 @@ COST = {"explain": 2.0, "ask": 2.5, "easy": 0.7, "shown": 1.5}
 FALSE_CREDIT, MISSED_CREDIT, STRETCHED, OTHER_SIDE = estimate.FALSE_PASS, estimate.FALSE_FAIL, 0.15, estimate.SLIPS
 NOTED, NOT_SEEN, KIN_WRONG, KIN_MISSED = 0.8, 0.05, 0.03, 0.10
 PAPERS, PARTS = 5, 12
-EVEN, ONE_OFFS, SIX = "an even course", "mostly one-off questions", "six kinds of question"
+EVEN, ONE_OFFS, SIX, LONG = "an even course", "mostly one-off questions", "six kinds of question", "questions that join an easy idea and a hard one"
 CEILING, FADE, FIRST_HOLD, TEST_HOLDS, SAME_DAY, FORGOT_FIRST = 0.835, 0.425, 1.674, 5.39, 7.1, 25.0
 READ_HOLDS, READ_AGAIN = 15.0, 0.6
 KNEW_HOLDS = 40.0
@@ -56,6 +57,7 @@ class Leaf:
     asked: float
     hard: float
     trivial: bool = False
+    joined: str = ""
     off_map: bool = False
     before: float = 0.0
     age: int = 0
@@ -156,6 +158,10 @@ def course(seed: int, plan=None, kind: str = EVEN) -> list[Leaf]:
         leaves += [Leaf(f"t{n % 20}.l{n}", f"t{n % 20}", 7 / 240, 7 / 240, 0.15 + 0.8 * r.random()) for n in range(200)]
     if kind == SIX:
         leaves = [Leaf(f"t{n}.l", f"t{n}", share, share, 0.15 + 0.8 * r.random()) for n in range(6) for share in [0.7 + 0.6 * r.random()]]
+    if kind == LONG:
+        for n in range(12):
+            share = 0.5 + r.random()
+            leaves += [Leaf(f"t{n}.hard", f"t{n}", share, share, 0.6 + 0.35 * r.random(), joined=f"t{n}.easy"), Leaf(f"t{n}.easy", f"t{n}", share, 0.0, 0.05 + 0.1 * r.random())]
     for t in range(10 if kind == EVEN else 0):
         share = r.random() ** 1.5 + 0.05
         guess = share * math.exp(r.gauss(0, 0.35))
@@ -178,7 +184,7 @@ class World(Record):
         self.same = {n: set() for n in range(len(self.papers))}
         for n, leaf in enumerate(self.papers):
             self.asked[leaf.name] += 1
-            if not leaf.off_map and self.r.random() < NOTED:
+            if not all(self.by_name[one].off_map for one in self.needs(leaf.name)) and self.r.random() < NOTED:
                 self.note(leaf.name, f"p{n}")
             for m in range(n):
                 other = self.papers[m]
@@ -202,9 +208,38 @@ class World(Record):
         self.marks: dict[str, bool] = {}
         self.truths, self.no_checks, self.now = [], False, day_begins(START)
 
+    def needs(self, name: str) -> list[str]:
+        return [name, *([self.by_name[name].joined] if self.by_name[name].joined else [])]
+
+    def could(self, name: str) -> float:
+        needs = self.needs(name)
+        return sum(self.student.chance(self.by_name[one]) for one in needs) / len(needs)
+
     def note(self, name: str, question: str):
-        self.noted[name].append(question)
         self.about[question] = name
+        for leaf in self.leaves:
+            if leaf.name.split("~")[0] in self.needs(name) and not leaf.off_map:
+                self.noted[leaf.name].append(question)
+
+    def listings(self) -> dict[str, frozenset[str]]:
+        under = defaultdict(set)
+        for item, some in self.under.items():
+            for leaf in some:
+                for question in self.listed(leaf.name):
+                    under[question].add(item)
+        return {question: frozenset(items) for question, items in under.items()}
+
+    def shares(self) -> dict[tuple[str, frozenset[str]], dict[str, float]]:
+        found = {}
+        for question, items in self.listings().items():
+            steps, held = self.needs(self.about[question]), defaultdict(float)
+            for step in steps:
+                named = [item for item in sorted(items) if any(leaf.name.split("~")[0] == step for leaf in self.under[item])]
+                for item in named:
+                    held[item] += 1 / len(steps) / len(named)
+            if len(items) > 1:
+                found[question, items] = {item: held[item] for item in items}
+        return found
 
     def tick(self) -> int:
         self.now += 60_000
@@ -225,7 +260,7 @@ class World(Record):
         return True
 
     def truth(self) -> float:
-        return sum(leaf.asked * self.student.chance(leaf) for leaf in self.leaves)
+        return sum(leaf.asked * self.could(leaf.name) for leaf in self.leaves if leaf.asked)
 
     def date(self) -> date:
         return START + timedelta(days=self.n)
@@ -234,7 +269,7 @@ class World(Record):
         self.left = BUDGET
         self.now = day_begins(START + timedelta(days=self.n)) + 3_600_000 + self.r.randrange(3_600_000)
         day = (START + timedelta(days=self.n)).isoformat()
-        self.truths.append((day, self.truth(), {name: self.student.chance(self.by_name[name]) for name in self.asked}))
+        self.truths.append((day, self.truth(), {name: self.could(name) for name in self.asked}))
         frame, weighed = [], self.weighs()
         for item, some in sorted(self.under.items()):
             state = "cut" if all(one.cut for one in some) else "met" if any(one.met for one in some) else "never"
@@ -249,7 +284,8 @@ class World(Record):
                 break
             item, question, chance = found
             self.drawn.append(item)
-            self.waiting.append(self.about.get(question) or self.r.choice(self.under[item]).name)
+            listing = [leaf.name for leaf in self.under[item] if question in self.noted[leaf.name]]
+            self.waiting.append(self.about[question] if question and self.about[question] in listing else listing[0] if listing else self.r.choice(self.under[item]).name)
             self.lots.append({"lot_no": len(self.lots) + 1, "target": target, "day": day, "nth": nth, "item": item, "question": question, "chance": chance,
                               "claimed": None, "frame": words, "drawn_ms": self.now})
         self.turn()
@@ -278,33 +314,34 @@ class World(Record):
     def ask(self, name: str, easy: bool = False, shown: bool = False, same_case: bool = False, claims=None, helped=None, also: tuple = (), declined: bool = False) -> bool | None:
         if not self.spend("easy" if easy else "shown" if shown else "ask"):
             return None
-        leaf = self.by_name[name]
-        warm = leaf.today
+        leaf, needs = self.by_name[name], self.needs(name)
+        warm, whole = leaf.today, len(needs) > 1 and len({self.of[one] for one in needs}) == 1
         if declined:
             claims = False
-        chance = 0.98 if easy or leaf.trivial else 0.96 if shown else self.student.chance(leaf, same_case)
+        chance = 0.98 if easy or leaf.trivial else 0.96 if shown else self.could(name) if whole else self.student.chance(leaf, same_case)
         right = self.student.r.random() < chance
         if shown:
             self.student.reads(leaf, 0.5)
         elif right and not (easy or leaf.trivial or declined):
-            self.student.retrieves(leaf, new_case=not same_case)
+            for one in needs if whole else [name]:
+                self.student.retrieves(self.by_name[one], new_case=not same_case)
         said = right if claims is None else claims(right) if callable(claims) else claims
         number, item, set_in = len(self.tasks) + 1, self.of[name], self.turn()
         self.tasks[number] = {"task_no": number, "turn_no": set_in, "items": [item, *(self.of[one] for one in also)], "at_ms": self.now}
         self.answers.append({"answer_no": number, "turn_no": self.turn(), "task_no": number, "at_ms": self.now, "help": helped(right) if callable(helped) else helped or "none",
                              "source": "closed", "guess": False, "reported": False, "marks": {item: "right" if said else "wrong"}})
-        self.really[number] = {"right": right, "asked": name, "declined": declined, "sound": not (easy or shown or same_case or leaf.trivial or warm)}
+        self.really[number] = {"right": right, "asked": name, "declined": declined, "whole": whole, "sound": not (easy or shown or same_case or leaf.trivial or warm)}
         self.marks[name] = said
         leaf.met = leaf.today = True
         return right and not declined
 
     def seen(self) -> list[lots.Drawn]:
-        found = []
+        found, under, shares = [], self.listings(), self.shares()
         for one in [lots.found(self, lot) for lot in self.lots if lot["target"] == "m"]:
             lot = one.lot
             if one.state == "answered":
                 really = self.really[one.answer["answer_no"]]
-                aside = lot["question"] and really["asked"] != self.about[lot["question"]]
+                aside = lot["question"] and really["asked"].split("~")[0] not in self.needs(self.about[lot["question"]])
                 if really["declined"]:
                     one.state = "declined"
                 elif aside and self.slips.setdefault(lot["lot_no"], self.r.random()) >= OTHER_SIDE:
@@ -315,6 +352,11 @@ class World(Record):
                     one.low = one.high = float(self.fooled[really["asked"]][0])
                 else:
                     one.state, one.high = "void", float(really["right"])
+                if one.state in ("answered", "void") and lot["question"] and not aside:
+                    needs = self.needs(self.about[lot["question"]])
+                    tested = 1 if really["whole"] else 1 / len(needs)
+                    share = marker.covered([{"tests": tested, "needs": 1}], shares.get((lot["question"], under[lot["question"]]), {}).get(lot["item"], 1.0))
+                    one.low, one.high = one.low * share, 1 - (1 - one.high) * share
             found.append(one)
         return found
 
@@ -335,9 +377,10 @@ class World(Record):
         for n, leaf in enumerate(self.papers):
             if leaf.name in self.ruled_out:
                 continue
+            needs = [self.by_name[one] for one in self.needs(leaf.name)]
             parts.append({"part": f"p{n}", "marks": 1.0, "asks": leaf.name, "paper": f"paper {n // PARTS}"})
             near = [one for one in self.leaves if one.topic == leaf.topic and not one.off_map] if leaf.off_map else [leaf]
-            links[f"p{n}"] = [] if not near else [self.of[self.r.choice(near).name] if not leaf.off_map or self.r.random() < STRETCHED else leaf.topic]
+            links[f"p{n}"] = [self.of[one.name] for one in needs if not one.off_map] if len(needs) > 1 else [] if not near else [self.of[self.r.choice(near).name] if not leaf.off_map or self.r.random() < STRETCHED else leaf.topic]
             news[f"p{n}"] = "asked before" if same[f"p{n}"] else "another side" if any(one.topic == leaf.topic for m, one in enumerate(self.papers) if m // PARTS != n // PARTS) else "new idea"
         return parts, links, news, {question: {question} if question in same and self.r.random() >= NOT_SEEN else set() for question in sorted(self.about)}, same
 
@@ -371,7 +414,7 @@ def run(policy, mind: Mind, seed: int, days: int = DAYS, kind: str = EVEN) -> Ra
 
 def read(world: World) -> Ran:
     now, (parts, links, news, copies, same) = world.now_after(), world.read_papers()
-    since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, news, copies, same)
+    since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, news, copies, same, world.shares())
     drawn, (empty, elsewhere, _) = [one for one in world.seen() if one.lot["day"] >= since], ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
     checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), *bars.paper_bars(world, "m", now, parts, paper, copies)]

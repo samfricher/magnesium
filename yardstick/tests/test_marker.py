@@ -31,8 +31,8 @@ class WhatAVerdictIsWorth(unittest.TestCase):
 
     def test_an_easy_piece_of_a_real_question_earns_its_piece_unless_the_plan_shares_the_question_out(self):
         piece, whole = {**FULL, "needs": 3, "tests": 1}, {**FULL, "needs": 3, "tests": 3}
-        for verdicts, places, share in (([whole, whole], 1, 1.0), ([whole, piece], 1, 1 / 3), ([piece, piece], 2, 2 / 3), ([piece, piece], 4, 1.0), ([FULL, FULL], 1, 1.0)):
-            self.assertAlmostEqual(marker.covered(verdicts, places), share)
+        for verdicts, portion, share in (([whole, whole], 1, 1.0), ([whole, piece], 1, 1 / 3), ([piece, piece], 1 / 2, 2 / 3), ([piece, piece], 1 / 3, 1.0), ([piece, piece], 1 / 9, 1.0), ([FULL, FULL], 1, 1.0)):
+            self.assertAlmostEqual(marker.covered(verdicts, portion), share)
 
 
 class ThePrompt(unittest.TestCase):
