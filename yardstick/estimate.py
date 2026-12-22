@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 
 SURE = 0.95
-FALSE_PASS, FALSE_FAIL, SLIPS = 0.03, 0.07, 0.10
+FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.03, 0.07, 0.10, 0.20
 A_YEAR = 365
-FEW_KINDS = 60
+FEW_KINDS, GRID = 60, 400
 STAKES = (0.5, 1.5, 5.0)
 
 
@@ -19,8 +19,21 @@ def most_of(share: float, n: int, sure: float) -> float:
     return wrong
 
 
-def allowance(share: float, kinds: float = 0.0, slips: float = 0.0) -> tuple[float, float]:
-    return share + slips, max(kinds * most_of(share, round(1 / kinds), SURE) - share, 1.65 * math.sqrt(share * (1 - share) * kinds)) if kinds else 0.0
+def mistaken(shares: tuple[float, ...], rate: float, sure: float) -> float:
+    odds = [1.0] + [0.0] * GRID
+    for share in shares:
+        step = min(GRID, math.ceil(share * GRID))
+        odds = [(1 - rate) * odds[n] + (rate * odds[n - step] if n >= step else 0.0) for n in range(GRID + 1)]
+    so_far = 0.0
+    for n, one in enumerate(odds):
+        so_far += one
+        if so_far >= sure:
+            return n / GRID
+    return 1.0
+
+
+def allowance(share: float, shares: tuple[float, ...] = (), slips: float = 0.0) -> tuple[float, float]:
+    return share + slips, max(0.0, mistaken(shares, share, SURE) - share)
 
 
 def grown(values: list[float]) -> list[float]:

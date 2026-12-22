@@ -71,7 +71,7 @@ class TheRoomForMistakes(unittest.TestCase):
     def test_with_few_kinds_it_holds_a_whole_kind_read_wrong_nineteen_times_in_twenty(self):
         for share in (estimate.FALSE_PASS, estimate.FALSE_FAIL):
             for n in range(1, 40):
-                room = sum(estimate.allowance(share, 1 / n))
+                room = sum(estimate.allowance(share, (1 / n,) * n))
                 over = sum(comb(n, k) * share**k * (1 - share) ** (n - k) for k in range(n + 1) if k / n > room + 1e-9)
                 self.assertLessEqual(over, 0.05 + 1e-9, (n, share))
 

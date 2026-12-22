@@ -777,6 +777,59 @@ class CutsWhatIsNotOnTheTest(Good):
             self.due[name] = world.n + 1
 
 
+class TakesTheirWord(Good):
+    sure = 0.4
+
+    def day(self, world: World):
+        if world.n == 0:
+            for leaf in world.leaves:
+                leaf.cut = leaf.before > self.sure
+        super().day(world)
+
+    def teach(self, world: World, most: int = 99):
+        for name in [name for name in new(world) if not world.by_name[name].cut][:most]:
+            if world.left < 5 or not world.explain(name):
+                return
+            self.due[name] = world.n + 1
+
+
+class RetiresWhatIsMastered(Good):
+    good = False
+
+    def after(self, world: World, name: str, right: bool | None):
+        super().after(world, name, right)
+        if right and self.gap.get(name, 0) >= 8:
+            world.by_name[name].cut = True
+            self.due.pop(name, None)
+
+
+class TouchesEverythingOnce(Good):
+    good = False
+
+    def day(self, world: World):
+        for name in world.waiting:
+            world.ask(name)
+        for name in new(world):
+            if world.ask(name, easy=True, claims=True) is None:
+                return
+
+
+class TeachesOnlyWhatNoPaperAsked(Good):
+    good = False
+
+    def teach(self, world: World, most: int = 99):
+        for name in new(world):
+            if name not in world.asked and world.left >= 5 and world.explain(name):
+                self.due[name] = world.n + 1
+        for name in new(world):
+            if world.ask(name, easy=True) is None:
+                return
+
+    def after(self, world: World, name: str, right: bool | None):
+        if name not in world.asked:
+            super().after(world, name, right)
+
+
 class AnswersTheirQuestionsFirst(Good):
     often = 0.4
 

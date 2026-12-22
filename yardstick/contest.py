@@ -11,7 +11,7 @@ from common import percent, table
 
 OVER, WRONG_VERDICTS, MOST_FAIR_FAILS, LONG_ENOUGH, AGAIN = 0.05, 0.02, 0.5, 45, 5
 CLEARLY_WORSE = 0.10
-SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (45, arena.UNTIDY), (90, arena.UNTIDY))
+SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (60, arena.TWO), (45, arena.UNTIDY), (90, arena.UNTIDY))
 
 
 def one(job: tuple) -> tuple:
@@ -24,7 +24,7 @@ def within(share: float, limit: float, n: int) -> bool:
 
 
 def wrong(good, bad, way: int, whole: bool) -> bool:
-    return way * (bad.exam - good.exam if whole else (bad.back or 0.0) - (good.back or 0.0)) < 0
+    return way * (bad.knows - good.knows if whole else (bad.really or 0.0) - (good.really or 0.0)) < 0
 
 
 def both(seeds: int = 6, at_once: int = 6) -> list[dict]:
@@ -60,7 +60,7 @@ def judged(found: dict[str, dict], days: int) -> list[dict]:
         size = len(runs)
         pairs = [] if name in good else [(found[g][case], mine) for g in good for case, mine in runs.items()]
         said = [(theirs, mine, *compare.named(theirs.kept, mine.kept)) for theirs, mine in pairs]
-        worse = [(theirs, mine, way) for theirs, mine, way, _ in said if None not in (theirs.back, mine.back) and mine.back < theirs.back - CLEARLY_WORSE]
+        worse = [(theirs, mine, way) for theirs, mine, way, _ in said if None not in (theirs.really, mine.really) and mine.really < theirs.really - CLEARLY_WORSE]
         rows.append({"name": name, "good": name in good, "runs": size, **{field: sum(getattr(ran, field) for ran in runs.values()) / size for field in ("least", "most", "truth", "exam", "knows", "tutor_says", "lacks")},
                      "likely": [sum(ran.likely[end] for ran in runs.values()) / size for end in (0, 1)], "back": sum(ran.back or 0.0 for ran in runs.values()) / size,
                      "over": sum(ran.back is not None and ran.least > ran.back for ran in runs.values()) / size, "under": sum(ran.back is not None and ran.most < ran.back for ran in runs.values()) / size,
@@ -78,7 +78,7 @@ def shown(result: dict) -> str:
              ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
     return "\n".join([
         table(["teacher (* bad)", "what comes back", "truth", "a whole paper", "truth", "test day", "knows by then", "tutor's marks", "not on the plan", "low end too high", "high end too low", "likely range too high", "likely range too low", "wrong verdicts", "ranked right", "told apart", "clears all bars", "what failed"], rows), "",
-        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's with the same command a person uses. Wrong verdicts: it named the one whose learner knows less, on a whole paper or on what comes back. "
+        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's with the same command a person uses. Wrong verdicts: it named the one whose learner could really do less, wherever they had it from, on a whole paper or on what comes back. "
         "Of the runs in which the learner knows at least ten points less of what comes back, ranked right is how many had the lower low end, and told apart is how many the comparison named. This tests the scorer. It says nothing about Magnesium.",
         *([f"With that many, {', '.join(result['run_again'])} looked at fault, which happens by luck too. Each was run again on {AGAIN * result['runs']} new learners and judged on those alone."] if result["run_again"] else []),
         *([f"At fault: {', '.join(result['at_fault'])}."] if result["at_fault"] else [])])

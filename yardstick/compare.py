@@ -7,7 +7,7 @@ SAME_COURSE = "No verdict on the change: both are the same course, the later day
 OTHER_PAPERS = "No verdict on the change: the two were weighed by different papers, and one course is harder than another."
 OTHER_DAYS = "No verdict on the change: one score covers study days {} to {} and the other {} to {}, and later days are better under any tutor."
 PICKED_DAY = "No verdict on the change: one score reads its record as of a day somebody picked, with more study for the same test after it."
-APART = 4
+APART, BLANK = 4, 0.05
 
 
 def sides(one: dict, other: dict, whole: bool) -> tuple[list[float], list[float]]:
@@ -48,6 +48,11 @@ def named(before: dict, after: dict) -> tuple[int, bool]:
     return 0, False
 
 
+def blank(before: dict, after: dict) -> str:
+    said = [", ".join(f"{percent(one[field])} {words}" for field, words in (("cut", "cut from the plan"), ("lacks", "with no real question on the plan")) if (one.get(field) or 0.0) >= BLANK) for one in (before, after)]
+    return "\n".join(f"Of what the papers ask, the {which} score knows nothing about this much: {some}. It counts for neither side." for which, some in zip(("first", "second"), said) if some)
+
+
 def cannot_tell(before: dict, after: dict) -> str:
     needs = [need for one, other in ((after, before), (before, after)) if (need := estimate.days_until(*sides(one, other, True), one["allowed"], other["denied"], unopened(other, True)))]
     return "Can't tell. " + (f"If every day went on like the ones so far, it would take {min(needs)} or more study days on each side to show." if needs else "Even a year of days like the ones so far would not show it.")
@@ -63,4 +68,5 @@ def compared(before: dict, after: dict) -> str:
         said = "Better: they have shown more of a real paper, cold." if way > 0 else "Worse: they have shown less of a real paper, cold."
     else:
         said = f"Can't tell for a whole paper. Of the questions that keep coming back from paper to paper, which make up about {percent(after['returning'])} of one, they have shown {'more' if way > 0 else 'less'}. Teaching only those would do that too."
+    said = "\n".join(filter(None, (said, "" if bar_to(before, after) else blank(before, after))))
     return f"{said}\nA warning, and no measure of what they learned: the second score fails {', '.join(failing)}, and the first did not. Read why in the score itself." if failing else said

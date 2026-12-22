@@ -164,14 +164,31 @@ class TheScore(unittest.TestCase):
         self.assertEqual([one.lacks for one in found], [0.0, 0.0])
         self.assertAlmostEqual(found[0].likely[0], found[1].likely[0], delta=0.05)
 
-    def test_what_was_cut_or_never_met_counts_as_nothing_at_both_ends_so_skipping_it_cannot_help(self):
+    def test_what_was_never_met_counts_as_nothing_at_both_ends_and_what_was_cut_is_open_at_the_high_end(self):
         found = scored(1.0)
-        self.assertAlmostEqual(found.unopened, 0.5)
+        self.assertAlmostEqual(found.unopened, 0.25)
         self.assertEqual(sum(found.lost), 0.0)
-        self.assertAlmostEqual(found.asked[1], 0.5)
+        self.assertAlmostEqual(found.asked[1], 0.75)
 
     def test_what_was_never_met_stays_open_at_the_high_end_when_only_one_link_says_it_comes_back(self):
-        self.assertAlmostEqual(scored(1.0, on=replace(EVEN, one_link=frozenset({"c"}))).asked[1], 0.75)
+        self.assertAlmostEqual(scored(1.0, on=replace(EVEN, pairs=(frozenset({"c"}),))).asked[1], 1.0)
+
+    def test_a_kind_that_one_pair_vouches_for_counts_at_the_low_end_only_when_too_many_are_held_for_all_to_be_wrong(self):
+        letters = "abcdefghijklmnopqrst"
+        def held(taught):
+            leaves = [leaf(one, 1 / len(taught), questions=[f"q{one}"]) for one in taught]
+            on = replace(paper(**{one: 0.05 for one in letters}), pairs=tuple(frozenset({one}) for one in letters))
+            return scored(1.0, on=on, leaves=leaves)
+        few, many = held(letters[:4]), held(letters)
+        self.assertEqual((sum(few.gained), few.asked[0]), (0.0, 0.0))
+        self.assertAlmostEqual(few.once_linked, 0.2)
+        self.assertGreater(many.asked[0], 0.3)
+        self.assertAlmostEqual(many.allowed[0], score.estimate.FALSE_PASS + score.estimate.FALSE_PAIRS)
+
+    def test_kinds_worth_far_more_than_others_get_the_room_that_one_mistake_about_them_costs(self):
+        estimate = score.estimate
+        self.assertAlmostEqual(estimate.mistaken((0.42, 0.42, 0.08, 0.08), estimate.FALSE_PASS, estimate.SURE), 0.42)
+        self.assertLess(estimate.mistaken((0.01,) * 100, estimate.FALSE_PASS, estimate.SURE), 0.08)
 
     def test_reminding_them_first_leaves_the_likely_range_open_instead_of_sinking_it(self):
         def likely(reminded):
@@ -210,7 +227,7 @@ class TheScore(unittest.TestCase):
         stands = {f"q{n}": {part for part, kind in kinds.items() if kind == kinds[f"{n}"]} for n in range(24)}
         leaves = [leaf(f"k{kind}", 0.25, questions=[f"q{n}" for n in range(24) if n % 4 == kind]) for kind in range(4)]
         found = scored(1.0, on=score.Paper({part: 1 / 24 for part in kinds}, stands, {part: [f"k{kind}"] for part, kind in kinds.items()}), leaves=leaves)
-        self.assertAlmostEqual(found.denied[1], score.estimate.allowance(score.estimate.FALSE_FAIL, 0.25)[1])
+        self.assertAlmostEqual(found.denied[1], score.estimate.allowance(score.estimate.FALSE_FAIL, (0.25,) * 4)[1])
 
     def test_a_study_day_with_no_draw_lowers_the_low_end_and_never_the_high_end(self):
         with_, without = scored(0.0, empty=["x"] * 10), scored(0.0)

@@ -42,9 +42,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         for row in ran([name for name, policy in policies.every().items() if policy.good], days=45)["rows"]:
             self.assertGreater(row["clean"], 0.5, row)
 
-    def broken(self, name, where, put, seeds=3, days=arena.DAYS, kind=arena.EVEN):
+    def broken(self, name, where, put, seeds=3, days=arena.DAYS, kind=arena.EVEN, beside="Good"):
         with where(put):
-            result = ran([name, "Good"], seeds, days, kind)
+            result = ran([name, beside], seeds, days, kind)
         self.assertFalse(result["passed"], f"{name} was let through\n{contest.shown(result)}")
 
     def test_a_scorer_that_believes_the_tutors_marks_is_caught(self):
@@ -104,6 +104,19 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         def trusting(world):
             return [replace(one, sound=True, state="answered") for one in whole(world)]
         self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
+
+    def test_a_comparison_that_names_whoever_comes_first_is_caught(self):
+        self.broken("FavouriteSix", lambda put: mock.patch.object(contest.compare, "ahead", put), lambda one, other, whole: True)
+
+    def test_a_scorer_that_takes_what_was_cut_for_not_known_is_caught(self):
+        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves, kind: self.share(leaves, ("never", "cut"), kind, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
+
+    def test_a_scorer_that_trusts_a_likeness_seen_in_one_pair_is_caught(self):
+        whole = panel.like_these
+
+        def trusting(*papers):
+            return replace(whole(*papers), pairs=())
+        self.broken("LooksForOneWrongTwin", lambda put: mock.patch.object(panel, "like_these", put), trusting, seeds=12, days=60, kind=arena.TWO)
 
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):

@@ -269,8 +269,8 @@ def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float
 
 def like_these(parts: list[dict], links: dict[str, list[str]], copies: dict[str, set[str]], same: dict[str, set[str]], shared: dict[tuple[str, frozenset[str]], dict[str, float]] | None = None) -> Paper:
     new, single = newness(parts, same), frozenset(part["part"] for part in parts if same and not same[part["part"]])
-    one_link = frozenset(part for part, near in same.items() if len(near) == 1 and all(same.get(one) == {part} for one in near))
-    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new) if same else 0.0, shared or {}, one_link)
+    pairs = {frozenset((part, *near)) for part, near in same.items() if len(near) == 1 and all(same.get(one) == {part} for one in near)}
+    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new) if same else 0.0, shared or {}, tuple(sorted(pairs, key=sorted)))
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 8) -> list[str]:
