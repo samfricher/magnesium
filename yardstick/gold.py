@@ -24,6 +24,7 @@ PARTLY = ("slip", "part", "piece")
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 MOST_MISHANDED = 0.10
 MOST_MISREAD = 0.05
+PASSES_FOR_A_FAILURE = 2
 
 
 @dataclass
@@ -353,17 +354,22 @@ def passes() -> Path:
 
 
 def version() -> str:
-    return trial.digest(*(HERE / name for name in ("marker.py", "panel.py", "gold.py", "gold.json", "gold-pages")))
+    return trial.digest(*(HERE / name for name in ("marker.py", "model.py", "panel.py", "gold.py", "gold.json", "gold-pages")))
 
 
 def note(passed: bool, path: Path | None = None):
     trial.note(path or passes(), {"version": version(), "passed": passed})
 
 
-def allowed(path: Path | None = None) -> bool | None:
+def sat(path: Path | None = None) -> tuple[int, int]:
     path = path or passes()
     said = [row["passed"] for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["version"] == version()] if path.is_file() else []
-    return said[-1] if said else None
+    return sum(said), len(said) - sum(said)
+
+
+def allowed(path: Path | None = None) -> bool | None:
+    passed, failed = sat(path)
+    return passed >= PASSES_FOR_A_FAILURE * failed if passed or failed else None
 
 
 def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None, pairs: dict | None = None) -> dict:

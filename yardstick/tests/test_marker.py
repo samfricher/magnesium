@@ -108,13 +108,13 @@ class TheMarkersExam(unittest.TestCase):
 
 
 class TheExamDecidesWhetherThereIsAScore(unittest.TestCase):
-    def test_only_the_last_exam_of_this_very_version_counts(self):
+    def test_trying_again_until_it_passes_does_not_open_the_score(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "markers.jsonl"
             self.assertIsNone(gold.allowed(path))
-            for passed in (True, False):
+            for passed, then in ((True, True), (False, False), (False, False), (True, False), (True, False), (True, True)):
                 gold.note(passed, path)
-                self.assertIs(gold.allowed(path), passed)
+                self.assertIs(gold.allowed(path), then)
             with mock.patch.object(gold, "version", return_value="another"):
                 self.assertIsNone(gold.allowed(path))
 

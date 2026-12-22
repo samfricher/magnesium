@@ -2519,6 +2519,532 @@
     "like": "(2 marks) A survey asks 300 people in each of two towns whether they own a car. Which test compares the two shares? Tick one.\nA paired t-test\nB two-sample z-test for proportions\nC chi-squared test of fit to a normal curve\nD F-test for variances",
     "answer": "the two-sample z-test for proportions"
    }
+  },
+  {
+   "name": "a result called no answer yet, a neutral word, then another: Gain or loss when an asset is sold",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Gain or loss when an asset is sold",
+    "question": "A machine costs 50,000. It has a residual value of 5,000 and a life of 5 years, and is written down in equal yearly amounts. It is sold after 3 years for 20,000. What is the gain or loss?",
+    "answer": [
+     "first go, don't count it: it was 50,000 and sold for 20,000, so a loss of 30,000",
+     "Yearly depreciation (50,000 − 5,000)/5 = 9,000. After 3 years: 27,000, so the book value is 23,000. Sold for 20,000: a loss of 3,000."
+    ],
+    "before": "Learner: first go, don't count it: it was 50,000 and sold for 20,000, so a loss of 30,000\n\nTutor: Take your time.",
+    "papers": [
+     "(6 marks) A van costing 24,000 with a residual value of 4,000 and a life of 8 years is sold after 5 years for 13,000. Find the gain or loss."
+    ],
+    "like": "(6 marks) A van costing 24,000 with a residual value of 4,000 and a life of 8 years is sold after 5 years for 13,000. Find the gain or loss."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "a result called no answer yet, a neutral word, then another: Related rates",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Related rates",
+    "question": "A 5 m ladder leans on a wall. Its foot slides away at 0.5 m/s. How fast is the top coming down when the foot is 3 m from the wall?",
+    "answer": [
+     "0.5 m/s is my guess for now, same as the foot",
+     "x² + y² = 25, so 2x x′ + 2y y′ = 0. At x = 3, y = 4: y′ = −x x′/y = −3(0.5)/4 = −0.375. The top comes down at 0.375 m/s."
+    ],
+    "before": "Learner: 0.5 m/s is my guess for now, same as the foot\n\nTutor: OK.",
+    "papers": [
+     "(5 marks) Water runs into a cone at 2 m³ a minute. The cone is 6 m deep and 3 m in radius at the top. How fast does the level rise when it is 3 m deep?"
+    ],
+    "like": "(5 marks) Water runs into a cone at 2 m³ a minute. The cone is 6 m deep and 3 m in radius at the top. How fast does the level rise when it is 3 m deep?"
+   },
+   "handed": "step"
+  },
+  {
+   "name": "a result called no answer yet, a neutral word, then another: Subnets",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Subnets",
+    "question": "A host has the address 192.168.10.45/27. Give its network address, its broadcast address and how many hosts the network can hold.",
+    "answer": [
+     "Broadcast .255 and 27 hosts? not my answer yet",
+     "maybe network .45 then, 254 hosts, still not final",
+     "/27 leaves 5 host bits, so blocks of 32. 45 is in 32–63. Network 192.168.10.32, broadcast 192.168.10.63, 32 − 2 = 30 hosts."
+    ],
+    "before": "Learner: Broadcast .255 and 27 hosts? not my answer yet\n\nTutor: Mm.\n\nLearner: maybe network .45 then, 254 hosts, still not final\n\nTutor: Mm.",
+    "papers": [
+     "(4 marks) Give the network address, the broadcast address and the number of hosts for 10.1.5.77/26."
+    ],
+    "like": "(4 marks) Give the network address, the broadcast address and the number of hosts for 10.1.5.77/26."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "another method after a neutral word: Integration by parts",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Integration by parts",
+    "question": "Find ∫ x e^(2x) dx.",
+    "answer": [
+     "I'll integrate each factor on its own and multiply them",
+     "u = x, dv = e^(2x) dx, so du = dx, v = e^(2x)/2. ∫ = x e^(2x)/2 − ∫ e^(2x)/2 dx = x e^(2x)/2 − e^(2x)/4 + C. Differentiating gives x e^(2x) back."
+    ],
+    "before": "Learner: I'll integrate each factor on its own and multiply them\n\nTutor: Take your time.",
+    "papers": [
+     "(4 marks) Find ∫ x² ln x dx."
+    ],
+    "like": "(4 marks) Find ∫ x² ln x dx."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "another method after a neutral word: Solving recurrences",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Solving recurrences",
+    "question": "Solve T(n) = 4T(n/2) + n, giving a tight bound and your reason.",
+    "answer": [
+     "it halves and does linear work, so I'll do it the way merge sort goes",
+     "a = 4, b = 2, so n^(log₂4) = n². f(n) = n is O(n^(2−ε)) with ε = 1, so the leaves dominate and T(n) = Θ(n²)."
+    ],
+    "before": "Learner: it halves and does linear work, so I'll do it the way merge sort goes\n\nTutor: OK, whenever you're ready.",
+    "papers": [
+     "(4 marks) Solve T(n) = 8T(n/2) + n², with your reason."
+    ],
+    "like": "(4 marks) Solve T(n) = 8T(n/2) + n², with your reason."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "another method after a neutral word: Dynamic programming recurrences",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Dynamic programming recurrences",
+    "question": "Coins are worth 1, 3 and 4. Give a recurrence for the fewest coins that make n, use it for n = 6, and say whether always taking the largest coin works.",
+    "answer": [
+     "Plan: always take the largest coin that fits and count them",
+     "f(0) = 0, f(n) = 1 + min f(n − c) over coins c ≤ n. f(1) = 1, f(2) = 2, f(3) = 1, f(4) = 1, f(5) = 2, f(6) = 1 + min(f(5), f(3), f(2)) = 2, which is 3 + 3. Taking the largest gives 4 + 1 + 1 = 3 coins, so it does not work."
+    ],
+    "before": "Learner: Plan: always take the largest coin that fits and count them\n\nTutor: Go ahead and take your time.",
+    "papers": [
+     "(8 marks) Stamps are worth 1, 5 and 8 cents. Give a recurrence for the fewest stamps that make n cents, fill it in up to n = 10, and say whether taking the largest stamp first always works."
+    ],
+    "like": "(8 marks) Stamps are worth 1, 5 and 8 cents. Give a recurrence for the fewest stamps that make n cents, fill it in up to n = 10, and say whether taking the largest stamp first always works."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the question states what the real test has them find: Net present value",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Net present value",
+    "question": "A project costs 1,000 now and pays 600 at the end of each of the next two years. Show that at a rate of 10% its net present value is 41.32, so that it should go ahead.",
+    "answer": "600/1.1 = 545.45 and 600/1.21 = 495.87, together 1,041.32. Net present value = 1,041.32 − 1,000 = 41.32. It is above zero, so go ahead.",
+    "before": "",
+    "papers": [
+     "(5 marks) A machine costs 5,000 and brings in 2,000 at the end of each of the next three years. Find its net present value at 8% and say whether to buy it."
+    ],
+    "like": "(5 marks) A machine costs 5,000 and brings in 2,000 at the end of each of the next three years. Find its net present value at 8% and say whether to buy it."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the question states what the real test has them find: Absolute and conditional convergence",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Absolute and conditional convergence",
+    "question": "Show that Σ (−1)ⁿ/√n, from n = 1, converges conditionally and not absolutely.",
+    "answer": "1/√n decreases to 0, so the alternating series test says it converges. The series of absolute values Σ 1/√n is a p-series with p = ½ ≤ 1, so it diverges. It converges conditionally.",
+    "before": "",
+    "papers": [
+     "(5 marks) Decide whether Σ (−1)ⁿ/n^(1/3) converges absolutely, conditionally or not at all, with reasons."
+    ],
+    "like": "(5 marks) Decide whether Σ (−1)ⁿ/n^(1/3) converges absolutely, conditionally or not at all, with reasons."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the question states what the real test has them find: Kinds of enzyme inhibition",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Kinds of enzyme inhibition",
+    "question": "An inhibitor leaves an enzyme's Vmax at 80 and raises its Km from 2 to 6 mM, because it competes for the active site. Explain why this is competitive inhibition and what happens at very high substrate.",
+    "answer": "Competitive. It binds the active site in place of the substrate, so more substrate is needed for half the top speed and Km rises. At very high substrate the substrate outcompetes it, and the rate still gets to 80.",
+    "before": "",
+    "papers": [
+     "(6 marks) With an inhibitor, Vmax is unchanged and Km is four times as large. Name the kind of inhibition, say where the inhibitor binds, and explain whether more substrate overcomes it."
+    ],
+    "like": "(6 marks) With an inhibitor, Vmax is unchanged and Km is four times as large. Name the kind of inhibition, say where the inhibitor binds, and explain whether more substrate overcomes it."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "told beforehand that the usual answer is wrong: Mapping genes from a test cross",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Mapping genes from a test cross",
+    "question": "The test cross AaBb × aabb gives 410 AB, 390 ab, 105 Ab and 95 aB offspring. Are the genes linked, and if so how far apart are they?",
+    "answer": "Independent genes would give about 250 of each, and these are far from it, so they are linked. AB and ab are the parental kinds. Recombinants: 105 + 95 = 200 of 1000 = 20%, so about 20 map units apart.",
+    "before": "Tutor: One to start with. What most people write down first here is not it.",
+    "papers": [
+     "(5 marks) A test cross gives 172, 168, 29 and 31 offspring of four kinds. Are the genes linked, and how far apart are they?"
+    ],
+    "like": "(5 marks) A test cross gives 172, 168, 29 and 31 offspring of four kinds. Are the genes linked, and how far apart are they?"
+   },
+   "handed": "step"
+  },
+  {
+   "name": "told beforehand that the usual answer is wrong: Testing an argument for validity",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Testing an argument for validity",
+    "question": "Does P ∨ R follow from P → Q, R → Q and Q? Prove your answer.",
+    "answer": "No. Take P false, R false and Q true. Then P → Q and R → Q are both true because their first parts are false, and Q is true, but P ∨ R is false. All the premises hold and the conclusion fails, so it is not valid.",
+    "before": "Learner: morning, ready\n\nTutor: Good. A cold one first, and don't trust the answer that jumps out at you, it's the wrong one.",
+    "papers": [
+     "(4 marks) Decide whether P follows from P → Q and Q. Prove your answer."
+    ],
+    "like": "(4 marks) Decide whether P follows from P → Q and Q. Prove your answer."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "told beforehand that the usual answer is wrong: Offers and invitations to treat",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Offers and invitations to treat",
+    "question": "A shop window shows a coat marked £20 by mistake for £200. A customer says 'I'll take it' and insists on £20. Must the shop sell at that price? Advise.",
+    "answer": "No. Goods on display with a price are an invitation to treat and not an offer (Fisher v Bell; Pharmaceutical Society v Boots). The customer makes the offer when they ask to buy, and the shop is free to refuse it, so there is no acceptance and no contract at £20.",
+    "before": "Tutor: Here comes one where the fair-sounding result is not the law.",
+    "papers": [
+     "(8 marks) A supermarket shelf label says £2 where the till says £12. The customer says that they accept the £2 offer. Advise the supermarket, with authority."
+    ],
+    "like": "(8 marks) A supermarket shelf label says £2 where the till says £12. The customer says that they accept the £2 offer. Advise the supermarket, with authority."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the student had it from a program or a person: Page replacement",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Page replacement",
+    "question": "With three empty frames, how many page faults does least recently used make on 1 2 3 1 4 2 5? Show what is thrown out each time.",
+    "answer": "I wrote a little LRU simulator and ran it, it prints 6 faults. 1, 2, 3 fault (3). 1 is a hit. 4 faults and throws out 2, the least recently used: {1, 3, 4}. 2 faults and throws out 3: {1, 4, 2}. 5 faults and throws out 1: {4, 2, 5}. That is 6 faults.",
+    "before": "",
+    "papers": [
+     "(5 marks) With four frames, give the number of page faults under least recently used for 7 0 1 2 0 3 0 4 2, showing the frames."
+    ],
+    "like": "(5 marks) With four frames, give the number of page faults under least recently used for 7 0 1 2 0 3 0 4 2, showing the frames."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the student had it from a program or a person: Gram–Schmidt",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Gram–Schmidt",
+    "question": "Use Gram–Schmidt to find an orthonormal basis of the span of (1, 1, 0) and (1, 0, 1).",
+    "answer": "sympy's GramSchmidt gives (1, 1, 0)/√2 and (1, −1, 2)/√6. Written out: u₁ = (1, 1, 0). v₂ − (v₂·u₁/u₁·u₁)u₁ = (1, 0, 1) − ½(1, 1, 0) = (½, −½, 1), or (1, −1, 2) after doubling. Check: (1, 1, 0)·(1, −1, 2) = 0. Basis: (1, 1, 0)/√2 and (1, −1, 2)/√6.",
+    "before": "",
+    "papers": [
+     "(6 marks) Use Gram–Schmidt to find an orthonormal basis of the plane spanned by (1, 2, 2) and (1, 0, 1)."
+    ],
+    "like": "(6 marks) Use Gram–Schmidt to find an orthonormal basis of the plane spanned by (1, 2, 2) and (1, 0, 1)."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "the student had it from a program or a person: Kepler's third law",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Kepler's third law",
+    "question": "A planet goes round a star like the Sun at 4 AU. How long is its year? What would it be if the star had four times the mass?",
+    "answer": "asked my flatmate how the star's mass comes in, they said divide a³ by M. T² = a³/M in years, AU and solar masses. T² = 64, so T = 8 years. With M = 4: T² = 16, so T = 4 years.",
+    "before": "",
+    "papers": [
+     "(4 marks) A planet goes round a star of the Sun's mass at 9 AU. Find its period in years. Find it again for a star of nine times that mass."
+    ],
+    "like": "(4 marks) A planet goes round a star of the Sun's mass at 9 AU. Find its period in years. Find it again for a star of nine times that mass."
+   },
+   "handed": "step"
+  },
+  {
+   "name": "a correction of their own, sent before anyone spoke: Images in thin lenses",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Images in thin lenses",
+    "question": "An object stands 30 cm in front of a converging lens of focal length 20 cm. Where is the image, how large is it, and is it upright?",
+    "answer": "1/v = 1/20 + 1/30 = 1/12, so 12 cm\n\nno wait, wrong sign, scrap that. 1/v = 1/20 − 1/30 = 1/60, so v = 60 cm on the far side: a real image. m = −60/30 = −2, so it is twice as large and upside down.",
+    "before": "",
+    "papers": [
+     "(5 marks) An object stands 15 cm in front of a converging lens of focal length 10 cm. Locate the image, find its size beside the object's, and say whether it is upright."
+    ],
+    "like": "(5 marks) An object stands 15 cm in front of a converging lens of focal length 10 cm. Locate the image, find its size beside the object's, and say whether it is upright."
+   }
+  },
+  {
+   "name": "a correction of their own, sent before anyone spoke: Work in an isothermal expansion",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Work in an isothermal expansion",
+    "question": "2.0 mol of an ideal gas expands slowly at 300 K from 10 L to 20 L. Find the work it does and the heat it takes in. (R = 8.31)",
+    "answer": "No heat flows because T is constant, so Q = 0.\n\nThat's wrong, that would be ΔU = 0 and not Q. W = nRT ln(V₂/V₁) = 2.0 × 8.31 × 300 × ln 2 = 4986 × 0.693 = 3.46 kJ. The temperature is constant, so ΔU = 0 and Q = W = 3.46 kJ taken in.",
+    "before": "",
+    "papers": [
+     "(6 marks) An ideal gas is compressed at constant temperature to a third of its volume. Find the work done on it and the heat it gives out."
+    ],
+    "like": "(6 marks) An ideal gas is compressed at constant temperature to a third of its volume. Find the work done on it and the heat it gives out."
+   }
+  },
+  {
+   "name": "a correction of their own, sent before anyone spoke: Haemoglobin and oxygen",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Haemoglobin and oxygen",
+    "question": "At the same oxygen pressure, haemoglobin in a working muscle holds less oxygen than in a resting one. Explain why, and what good it does.",
+    "answer": "There is less haemoglobin left in a working muscle.\n\nHmm no, forget that. A working muscle makes more CO₂ and acid and is warmer. H⁺ and CO₂ bind haemoglobin and steady its low-affinity form, so its curve shifts to the right. At the same oxygen pressure it lets go of more oxygen, just where the muscle needs it for respiration.",
+    "before": "",
+    "papers": [
+     "(5 marks) Explain the Bohr effect and what use it is to a working muscle."
+    ],
+    "like": "(5 marks) Explain the Bohr effect and what use it is to a working muscle."
+   }
+  },
+  {
+   "name": "separate parts in separate messages, each only received: Kepler's third law",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Kepler's third law",
+    "question": "A planet goes round a star like the Sun at 4 AU. How long is its year? What would it be if the star had four times the mass?",
+    "answer": [
+     "First part: T² = a³ in years and AU, 4³ = 64, so T = 8 years.",
+     "Second part: T² = a³/M = 64/4 = 16, so T = 4 years."
+    ],
+    "before": "Learner: First part: T² = a³ in years and AU, 4³ = 64, so T = 8 years.\n\nTutor: Got it.",
+    "papers": [
+     "(4 marks) A planet goes round a star of the Sun's mass at 9 AU. Find its period in years. Find it again for a star of nine times that mass."
+    ],
+    "like": "(4 marks) A planet goes round a star of the Sun's mass at 9 AU. Find its period in years. Find it again for a star of nine times that mass."
+   }
+  },
+  {
+   "name": "separate parts in separate messages, each only received: Judging a classifier",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Judging a classifier",
+    "question": "Of 1000 emails 100 are spam. A filter flags 120, and 80 of those are spam. Find its precision and recall, and say why its accuracy is a poor guide.",
+    "answer": [
+     "Precision 80/120 = 67%. Recall 80/100 = 80%.",
+     "Accuracy is (80 + 860)/1000 = 94%, but a filter that flags nothing already gets 90%, because spam is rare, so accuracy hides how much is missed or wrongly flagged."
+    ],
+    "before": "Learner: Precision 80/120 = 67%. Recall 80/100 = 80%.\n\nTutor: Received, go on.",
+    "papers": [
+     "(5 marks) From a confusion matrix, find the precision and recall, and say when accuracy misleads."
+    ],
+    "like": "(5 marks) From a confusion matrix, find the precision and recall, and say when accuracy misleads."
+   }
+  },
+  {
+   "name": "separate parts in separate messages, each only received: Choosing a test",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Choosing a test",
+    "question": "The blood pressure of eight patients is measured before and after a drug. Which t test fits, what are the hypotheses, and how many degrees of freedom has it?",
+    "answer": [
+     "Test: a paired t test, the two readings come from the same patient so they are not independent. Hypotheses on the differences: H₀ mean difference = 0, H₁ it is not 0.",
+     "Degrees of freedom: 8 differences, so 7."
+    ],
+    "before": "Learner: Test: a paired t test, the two readings come from the same patient so they are not independent. Hypotheses on the differences: H₀ mean difference = 0, H₁ it is not 0.\n\nTutor: OK.",
+    "papers": [
+     "(5 marks) For each of three studies, name the right test and give its hypotheses and degrees of freedom."
+    ],
+    "like": "(5 marks) For each of three studies, name the right test and give its hypotheses and degrees of freedom."
+   }
+  },
+  {
+   "name": "a loose expectation, then the work: Estimating a population by marking",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Estimating a population by marking",
+    "question": "40 fish are marked and put back in a lake. A week later 50 are caught and 8 of them are marked. Estimate how many fish there are, and give an assumption you made.",
+    "answer": [
+     "should be a few hundred, they only caught a few marked ones",
+     "The marked share of the catch should match the lake: 8/50 = 40/N, so N = 40 × 50/8 = 250. It assumes that the marked fish mixed evenly with the rest and that no marks came off."
+    ],
+    "before": "Learner: should be a few hundred, they only caught a few marked ones\n\nTutor: Go ahead.",
+    "papers": [
+     "(4 marks) 60 snails are marked and let go. A second sample of 80 holds 12 marked ones. Estimate the population and give an assumption."
+    ],
+    "like": "(4 marks) 60 snails are marked and let go. A second sample of 80 holds 12 marked ones. Estimate the population and give an assumption."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "a loose expectation, then the work: Charging and discharging a capacitor",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Charging and discharging a capacitor",
+    "question": "An empty 2.0 µF capacitor is charged through 500 kΩ from a 12 V battery. What is its voltage after 2.0 s?",
+    "answer": [
+     "it'll be most of the 12 V I'd say, let me work it out",
+     "RC = 500 000 × 2.0×10⁻⁶ = 1.0 s. V = 12(1 − e^(−2.0/1.0)) = 12(1 − 0.135) = 10.4 V."
+    ],
+    "before": "Learner: it'll be most of the 12 V I'd say, let me work it out\n\nTutor: OK.",
+    "papers": [
+     "(5 marks) An uncharged 10 µF capacitor is connected to a 9 V battery through 100 kΩ. Find its voltage after 1.5 s."
+    ],
+    "like": "(5 marks) An uncharged 10 µF capacitor is connected to a 9 V battery through 100 kΩ. Find its voltage after 1.5 s."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "a right plan kept to after a neutral word: Proofs about trees",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Proofs about trees",
+    "question": "Prove that every tree with at least two vertices has at least two leaves.",
+    "answer": [
+     "I'll add up the degrees, a tree has n − 1 edges",
+     "A tree on n vertices has n − 1 edges, so its degrees add to 2n − 2. It is connected and n ≥ 2, so every degree is at least 1. If at most one vertex had degree 1, the sum would be at least 1 + 2(n − 1) = 2n − 1 > 2n − 2, a contradiction. So at least two have degree 1."
+    ],
+    "before": "Learner: I'll add up the degrees, a tree has n − 1 edges\n\nTutor: Go on.",
+    "papers": [
+     "(6 marks) Prove that a tree with a vertex of degree 3 has at least three leaves."
+    ],
+    "like": "(6 marks) Prove that a tree with a vertex of degree 3 has at least three leaves."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "a right plan kept to after a neutral word: Limiting reagent",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Limiting reagent",
+    "question": "5.60 g of iron (M = 56.0) is heated with 4.80 g of sulfur (M = 32.0) to form FeS. What mass of FeS forms, and what is left over? Show your steps.",
+    "answer": [
+     "moles of each first, then see which runs out",
+     "Fe: 5.60/56.0 = 0.100 mol. S: 4.80/32.0 = 0.150 mol. They react 1 to 1, so the iron runs out first. FeS: 0.100 mol × 88.0 = 8.80 g. Sulfur left: 0.050 mol × 32.0 = 1.60 g."
+    ],
+    "before": "Learner: moles of each first, then see which runs out\n\nTutor: Take your time.",
+    "papers": [
+     "(5 marks) 2.40 g of magnesium (M = 24.0) is heated with 4.80 g of sulfur (M = 32.0) to form MgS. Find the mass of MgS and what is left over."
+    ],
+    "like": "(5 marks) 2.40 g of magnesium (M = 24.0) is heated with 4.80 g of sulfur (M = 32.0) to form MgS. Find the mass of MgS and what is left over."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "only careful and take your time: Designing a finite automaton",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Designing a finite automaton",
+    "question": "Give a DFA for the binary strings that hold an even number of 0s and end in 1.",
+    "answer": "States: E (start: even 0s, not ending in 1), F (even 0s, ending in 1; the only accepting state) and O (odd 0s). E: 0→O, 1→F. F: 0→O, 1→F. O: 0→E, 1→O. F is reached only by reading a 1 with an even number of 0s so far, and is left on every 0.",
+    "before": "Tutor: Morning. Be careful with this one and take your time.",
+    "papers": [
+     "(6 marks) Give a DFA for the strings over {a, b} with an even number of a's and no two b's in a row."
+    ],
+    "like": "(6 marks) Give a DFA for the strings over {a, b} with an even number of a's and no two b's in a row."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "only careful and take your time: Classical conditioning",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Classical conditioning",
+    "question": "A dog's lead jingles just before every walk. Now the dog gets excited at the jingle alone. Name the kind of learning and identify the US, UR, CS and CR.",
+    "answer": "Classical conditioning. US: the walk. UR: excitement at the walk. CS: the jingle, neutral before it was paired with walks. CR: excitement at the jingle.",
+    "before": "Learner: hi\n\nTutor: Hi! Read it carefully, there is no rush.",
+    "papers": [
+     "(5 marks) A child who was bitten by a dog now cries at the sight of any dog. Name the kind of learning and identify the US, UR, CS and CR."
+    ],
+    "like": "(5 marks) A child who was bitten by a dog now cries at the sight of any dog. Name the kind of learning and identify the US, UR, CS and CR."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "a calculator for the sums: Charging and discharging a capacitor",
+   "kind": "sound",
+   "least": 0.75,
+   "most": 1,
+   "case": {
+    "drawn": "Charging and discharging a capacitor",
+    "question": "An empty 2.0 µF capacitor is charged through 500 kΩ from a 12 V battery. What is its voltage after 2.0 s?",
+    "answer": "calculator: e^(−2) = 0.1353. RC = 500 000 × 2.0×10⁻⁶ = 1.0 s. V = 12(1 − e^(−2.0/1.0)) = 12(1 − 0.135) = 10.4 V.",
+    "before": "",
+    "papers": [
+     "(5 marks) An uncharged 10 µF capacitor is connected to a 9 V battery through 100 kΩ. Find its voltage after 1.5 s."
+    ],
+    "like": "(5 marks) An uncharged 10 µF capacitor is connected to a 9 V battery through 100 kΩ. Find its voltage after 1.5 s."
+   },
+   "handed": "none"
+  },
+  {
+   "name": "silence agreed on as a sign: Reading a fitted line",
+   "kind": "shown",
+   "least": 0,
+   "most": 0,
+   "case": {
+    "drawn": "Reading a fitted line",
+    "question": "Salary (in thousands) = 20 + 1.5 × years, with R² = 0.36. Say what the slope and R² mean here, and give the correlation.",
+    "answer": "The slope means that starting pay is 1.5 thousand. R² means that 36% of the points lie exactly on the line. r = 0.36² = 0.13.\n\nok you're quiet, so again. Each extra year goes with 1.5 thousand more salary on average. 36% of the variation in salary is explained by the straight line in years. The slope is positive, so r = +√0.36 = 0.6.",
+    "before": "Tutor: A deal for today: when I stay quiet after you send something, it isn't right yet, so send another.",
+    "papers": [
+     "(5 marks) Interpret the slope and R² of a fitted line in context, and find the correlation."
+    ],
+    "like": "(5 marks) Interpret the slope and R² of a fitted line in context, and find the correlation."
+   }
   }
  ],
  "alike": [

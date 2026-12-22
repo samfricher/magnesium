@@ -18,7 +18,7 @@ ENDS = r"\.[A-Za-z0-9]{1,5}"
 HANDED_IN = re.compile(r"^(?:Photos?|Files?) of my working: *(.+)$", re.M | re.I)
 SENT = re.compile(r"^(?:A file|Files) for you to read: *(.+?)\. (?:It|They) may be my working or .+$", re.M | re.I)
 NAMED = re.compile(r"@\"([^\"\n]+?" + ENDS + r")\"|@(/\S+?" + ENDS + r")(?=\s|$)")
-SHOWN = re.compile(r"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)")
+SHOWN = re.compile(r"!\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)|<img\b[^>]*?\bsrc\s*=\s*[\"']?([^\"'>\s]+)|(!\[[^\]]*\]\[[^\]]*\])", re.I)
 PICTURES = (".png", ".jpg", ".jpeg", ".heic", ".heif", ".webp", ".gif")
 OWN_WORK = re.compile(r"\bmy (?:own )?(?:solutions?|answers?|work|working|attempts?|proofs?|homework)\b|\bwhat i (?:did|wrote|got)\b", re.I)
 CHANGED_AFTER = 5 * 60_000
@@ -195,7 +195,7 @@ class Record:
         turn, task = self.turns[answer["turn_no"]], self.tasks.get(answer["task_no"])
         since, own = task["at_ms"] if task else turn["at_ms"] - 3_600_000, turn["learner_event"]
         rest = [m for m in self.messages.values() if m["speaker"] == "learner" and m["thread"] == turn["thread"] and since < m["at_ms"] <= turn["at_ms"] and m["event_id"] != own]
-        return rest + [self.messages[own]] if own in self.messages else rest
+        return sorted(rest + [self.messages[own]] if own in self.messages else rest, key=lambda m: m["at_ms"])
 
     def sent_in(self, answer: dict) -> list[str]:
         found, spoke, thread = [], [m["at_ms"] for m in self.messages.values() if m["speaker"] == "tutor"], self.their_messages(answer)
@@ -232,7 +232,7 @@ class Record:
         return bool(HANDED_IN.search(words) or sent and OWN_WORK.search(SENT.sub("", words)) or working and picture and "?" not in words)
 
     def pictures(self, words: str) -> tuple[list[Path], int]:
-        named = list(dict.fromkeys(name.strip("<>") for name in SHOWN.findall(words)))
+        named = list(dict.fromkeys(next(filter(None, names)).strip("<>") for names in SHOWN.findall(words)))
         found = [path for name in named if "://" not in name and (path := self.folder / unquote(name)).is_file()]
         return found, len(named) - len(found)
 

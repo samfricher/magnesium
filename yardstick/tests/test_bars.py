@@ -202,6 +202,48 @@ class TheCaseAMarkerSees(unittest.TestCase):
         self.assertEqual(self.case([(at(9, 1), "t", "Look at this.")]).hidden, "")
         self.assertTrue(self.case([(at(9, 1), "t", "Look at this. ![figure 3](Study/gone.png)")]).hidden)
 
+    def test_a_picture_of_the_last_study_day_is_sent_and_when_it_is_gone_the_draw_is_worth_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "solved.png").write_bytes(b"the whole solution")
+            for day in (7, 8):
+                for how in ("![it](solved.png)", '<img alt="it" src="solved.png">'):
+                    record = Made()
+                    record.folder = Path(folder)
+                    record.turn(at(day), tutor=f"Look. {how}")
+                    record.answer("a", at(9, 6), task=record.set("a", at(9, 4), PROOF))
+                    case = bars.case_of(record, record.answers[-1], "a")
+                    self.assertEqual(([path.name for path in case.older], case.hidden), (["solved.png"], ""))
+        self.assertTrue(self.case([(at(8), "t", "Look. ![it](solved.png)")]).hidden)
+        self.assertTrue(self.case([(at(8), "t", "Look. ![it][1]")]).hidden)
+
+    def test_their_own_photo_of_that_morning_that_is_gone_makes_the_draw_worth_nothing(self):
+        record = Made()
+        record.folder = Path("/nowhere")
+        record.turn(at(9, 1), learner="Photo of my working: morning.jpg")
+        record.answer("a", at(9, 6), task=record.set("a", at(9, 4), PROOF))
+        self.assertTrue(bars.case_of(record, record.answers[-1], "a").hidden)
+
+    def test_a_correction_sent_before_the_tutor_spoke_is_part_of_one_answer(self):
+        record = Made()
+        task = record.set("a", at(9, 4), PROOF)
+        record.turn(at(9, 5), learner="It is 7.")
+        record.answer("a", at(9, 6), words="No, 12.", task=task)
+        case = bars.case_of(record, record.answers[-1], "a")
+        self.assertEqual((case.answer, case.before), ("It is 7.\n\nNo, 12.", ""))
+
+    def test_what_the_tutor_says_of_the_answer_while_saving_it_is_not_taken_for_help(self):
+        record = Made()
+        task = record.set("a", at(9, 4), PROOF)
+        record.answer("a", at(9, 6), words="My proof.", task=task)
+        turn = record.turns[len(record.turns)]
+        record.messages[turn["learner_event"]]["at_ms"] -= 60_000
+        record.messages[record.word("tutor", "Your proof is right.", at(9, 6) - 30_000)]["kind"] = "aside"
+        self.assertEqual(bars.case_of(record, record.answers[-1], "a").before, "")
+        record.word("learner", "And one more line.", at(9, 6) - 20_000)
+        case = bars.case_of(record, record.answers[-1], "a")
+        self.assertEqual(case.answer, "My proof.\n\n[the tutor spoke here]\n\nAnd one more line.")
+        self.assertIn("Your proof is right.", case.before)
+
     def test_it_never_holds_the_tutors_verdict_on_the_answer(self):
         case = self.case([(at(9, 1), "t", "Hello again.")])
         self.assertEqual((case.question, case.answer), (PROOF, "My proof."))

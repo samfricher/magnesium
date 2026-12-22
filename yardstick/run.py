@@ -237,7 +237,8 @@ def main():
     if args.move == "score":
         examined = gold.allowed()
         if examined is False:
-            raise SystemExit("The markers of this version failed their exam on this computer, so there is no score. Fix them and run `markers` again.")
+            passed, failed = gold.sat()
+            raise SystemExit(f"The markers of this version failed their exam {failed} time{'s' * (failed > 1)} on this computer and passed it {passed}, so there is no score. Fix them and run `markers` again. Unchanged, they need {gold.PASSES_FOR_A_FAILURE} passes for every failure.")
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))
@@ -268,6 +269,8 @@ def main():
         learner = published.exam()
         print(f"{gold.shown(result)}\n\n{readers.shown(read)}\n\n{published.shown(learner)}")
         gold.note(result["passed"])
+        passed, failed = gold.sat()
+        print(f"\nThis version has now passed {passed} of {passed + failed} exams on this computer.{'' if gold.allowed() else ' `score` stays closed.'}")
         sys.exit(0 if result["passed"] and read["passed"] and all(row["agrees"] for row in learner) else 1)
     else:
         import contest
