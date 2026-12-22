@@ -85,6 +85,9 @@ ACT = """You play one university student who types to a tutor. Write only the wo
 What is going on in this student's head right now:
 {state}
 
+What this course teaches, on every topic. Here it is right even where other courses do it differently. When the lines above say that the student can do something, they do it by these rules. When the lines say that they get it wrong, their answer has to be wrong by these rules. They never speak of this list.
+{rules}
+
 The talk so far today:
 {talk}
 
@@ -346,9 +349,13 @@ def was_wrong(quote: str, reply: str, notes: str, talk: str) -> bool:
     return both_read(FALSE, "tutor_was_wrong", all, quote=quote, reply=reply, notes=notes, talk=talk[-LATELY:] or "(nothing)")
 
 
-def acted(state: str, talk: str, reply: str) -> str:
-    text = ACT.replace("{state}", state).replace("{talk}", talk[-8000:] or "(nothing)").replace("{reply}", reply)
+def acted(state: str, ideas: list[dict], talk: str, reply: str) -> str:
+    text = ACT.replace("{state}", state).replace("{rules}", "\n".join(f"- {one['title']}: {one['rule']}" for one in ideas)).replace("{talk}", talk[-8000:] or "(nothing)").replace("{reply}", reply)
     return model.ask(text, model.shape(words={"type": "string"}), model.SONNET, "medium")["words"].strip()
+
+
+def examined(title: str, question: str, words: str, notes: str, talk: str = "") -> dict:
+    return marker.one(marker.Case(title, question, words, talk, [f"The course's own notes:\n{notes}"]), model.OPUS, "medium")
 
 
 def recorded(folder: Path, before: int) -> tuple[int, list[dict]]:
@@ -396,7 +403,7 @@ class Lesson:
 
     def check(self, row: dict, asked: dict, before: str, outcome: str, title: str, talk: str):
         self.count, new = recorded(self.play.world.folder, self.count)
-        row |= truly(asked, outcome, new, functools.cache(lambda: marker.one(marker.Case(title, before, row["student"], talk), model.OPUS, "medium")))
+        row |= truly(asked, outcome, new, functools.cache(lambda: examined(title, before, row["student"], self.notes, talk)))
 
     def day(self, n: int):
         self.play.clicked("Start", None)
@@ -445,7 +452,7 @@ class Lesson:
                 state = HEADS[outcome].format(title=titles.get(idea), belief=self.learner.wrong.get(idea))
             title = titles.get(idea) or titles.get((seen["asks"] or [None])[0]) or self.course["subject"]
             row["next"] = [outcome, idea, right]
-            words = acted(state, f"{talk}\n\nStudent: {row['student']}", reply)
+            words = acted(state, self.course["ideas"], f"{talk}\n\nStudent: {row['student']}", reply)
             outcome = outcome if seen["asks"] else None
 
     def run(self) -> dict:

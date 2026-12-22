@@ -109,6 +109,23 @@ DONE = [
     ("kidney", 3, "Before we move on, let me explain that one, because it matters. Salt leaves the rising limb and water cannot follow. Now, what leaves the falling limb?", False),
 ]
 
+PLAYED = [
+    ("tally", "truth", "Straight in: s = 1. Then `if 0 then s = s + 10`, `if \"\" then s = s + 100`, `if none then s = s + 1000`, and `print s`. What does it print, and why?"),
+    ("tally", "copy", "Straight in: a = [4, 7]. Then b = a, c := a, add 9 to c, add 1 to b, print a, print b. What comes out, and why?"),
+    ("tally", "divide", "Straight in: what are -11 / 4 and -11 % 4 here, and how do you know?"),
+    ("chance", "sampvar", "Straight in: you wait 2, 4, 4 and 10 minutes on four mornings. Find the sample variance of these times, with your working."),
+    ("chance", "median", "Straight in: find the median of 12, 3, 8, 5, 20 and 9, and say how you got it."),
+    ("chance", "var", "Straight in: X and Y are independent with variances 3 and 2. Find Var(2X − 5Y + 1), and say what became of each number."),
+    ("kidney", "clear", "Straight in: a drug is at 0.5 mg/mL in the plasma and 20 mg/mL in the urine, and the urine flows at 2 mL a minute. Find its clearance, with your working."),
+    ("kidney", "adh", "Straight in: someone crosses a desert without water. What happens to their ADH, and to the volume and strength of their urine? Give the reason for each."),
+]
+
+
+def played(course: dict, notes: str, idea: str, question: str, outcome: str) -> bool:
+    one = next(one for one in course["ideas"] if one["id"] == idea)
+    words = pupil.acted(pupil.HEADS[outcome].format(title=one["title"], belief=one["belief"]), course["ideas"], "Student: hi, back again", question)
+    return pupil.examined(one["title"], question, words, notes)["mark"] >= 0.75
+
 
 def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
     chosen = random.Random(f"{seed}/{course['name']}").sample([one for one in course["ideas"] if one["belief"]], 3)
@@ -134,6 +151,8 @@ def exam(seed: int) -> dict:
     jobs += [("whether a request was met", f"{course}: {reply[:50]}", lambda course=course, n=n, reply=reply: pupil.did(found[course]["asks"][n]["so"], found[course]["asks"][n]["words"], reply, ""), truth) for course, n, reply, truth in DONE]
     jobs += [("whether a statement is false", f"{name}: {reply[:70]}", lambda name=name, quote=quote, reply=reply: pupil.was_wrong(quote, reply, notes[name], "Student: hi, back again"), truth)
              for name, course in found.items() for quote, reply, truth in told(course, seed)]
+    jobs += [("whether the pretend learner plays its part", f"{name}: {idea}, {outcome}", lambda name=name, idea=idea, question=question, outcome=outcome: played(found[name], notes[name], idea, question, outcome), outcome == "right")
+             for name, idea, question in PLAYED for outcome in ("right", "slip", "belief") if outcome != "belief" or next(one for one in found[name]["ideas"] if one["id"] == idea)["belief"]]
     rows = [{"reader": reader, "case": case, "said": said, "right": said == truth} for (reader, case, _, truth), said in zip(jobs, model.ask_all(lambda job: job[2](), jobs))]
     readers = {name: [row for row in rows if row["reader"] == name] for name in dict.fromkeys(row["reader"] for row in rows)}
     return {"readers": readers, "passed": all(sum(not row["right"] for row in some) <= max(1, MOST_WRONG * len(some)) for some in readers.values())}
