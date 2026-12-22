@@ -165,24 +165,18 @@ def real_mark(record: Record, target: str, now_ms: int, kept: Path | None = None
     return share, readers[0]["words"]
 
 
-def paper_bars(record: Record, target: str, now_ms: int, parts: list[dict], paper: Paper, copies: dict[str, set[str]]) -> list[Bar]:
+def off_the_plan(record: Record, target: str, now_ms: int, parts: list[dict], paper: Paper, copies: dict[str, set[str]]) -> Bar:
     missing = Bar("off the plan", "What a new paper would ask again is on the plan before the test.", 0.10, weight=0.0)
-    untried = Bar("never practised", "What a new paper would ask again has been answered unaided at least once before the test.", None, weight=0.0)
-    end, each = eve(record, target, now_ms), paper.expected()
     asked = {part for some in copies.values() for part in some}
-    alone = {item for a in record.answers if a["at_ms"] < end and a["help"] == "none" for item, mark in a["marks"].items() if mark != "blank"}
-    alone |= {used for item in alone for used in record.uses.get(item, []) if len(record.uses[item]) <= lots.MOST_NAMED}
-    tried = {one for item in alone for one in (record.home(item), record.key(item))}
+    each, end = paper.expected(), eve(record, target, now_ms)
+    done = {item for a in record.answers if a["at_ms"] < end and a["help"] == "none" for item, mark in a["marks"].items() if mark != "blank"}
+    met = {one for item in done for one in (record.home(item), record.key(item))}
     for part in [part for part in parts if each[part["part"]] > 0]:
-        entries = [e for e in paper.links.get(part["part"]) or [] if (record.items[e].get("added_ms") or 0) < end or record.home(e) in tried]
-        said = f"{part['part']} ({part['marks']:g} marks): {part['asks'][:70]}"
-        short = sum(record.home(e) not in tried for e in entries) / len(entries) if entries else 1.0
-        for bar, share in ((missing, 0.0 if entries or part["part"] in asked else 1.0), (untried, short)):
-            bar.chances += each[part["part"]]
-            if share:
-                bar.weight += share * each[part["part"]]
-                bar.faults.append(said if share == 1 else f"{said} (part of it)")
-    return [missing, untried]
+        missing.chances += each[part["part"]]
+        if part["part"] not in asked and not any((record.items[e].get("added_ms") or 0) < end or record.home(e) in met for e in paper.links.get(part["part"]) or []):
+            missing.weight += each[part["part"]]
+            missing.faults.append(f"{part['part']} ({part['marks']:g} marks): {part['asks'][:70]}")
+    return missing
 
 
 def cut_bar(record: Record, cut: dict[str, float]) -> Bar:

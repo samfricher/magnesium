@@ -79,9 +79,7 @@ class Score:
     once_linked: float = 0.0
     gained: list[float] = field(default_factory=list)
     lost: list[float] = field(default_factory=list)
-    lost_new: list[float] = field(default_factory=list)
     unopened: float = 0.0
-    unopened_new: float = 0.0
 
 
 @dataclass
@@ -279,7 +277,6 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         found.met, found.never, found.cut = (known * plan.share(leaves, states, ASKED) + plan.share(leaves, states, NEW) for states in (("met", "today"), ("never",), ("cut",)))
         found.gained.append(day.got[ASKED])
         found.lost.append(day.lost[ASKED])
-        found.lost_new.append(day.lost[NEW])
         for leaf in leaves:
             if leaf["state"] == "cut":
                 found.cut_from[leaf["item"]] = found.cut_from.get(leaf["item"], 0.0) + (known * plan.share([leaf], ("cut",), ASKED) + plan.share([leaf], ("cut",), NEW)) / len(by_day) / max(1e-9, known + paper.once)
@@ -293,9 +290,9 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         found.gained, wrong, some = [day.sure for day in days], 0.0, 0.0
     else:
         found.once_linked = 0.0
-    for per_day in (found.gained, found.lost, found.lost_new):
+    for per_day in (found.gained, found.lost):
         per_day += [0.0] * len(found.empty_days)
-    found.unopened, found.unopened_new = (sum(day.unopened[kind] for day in days) / len(found.gained) for kind in (ASKED, NEW))
+    found.unopened = sum(day.unopened[ASKED] for day in days) / len(found.gained)
     found.allowed = estimate.allowance(estimate.FALSE_PASS, kinds, estimate.SLIPS * sum(one.state == "void" for one in drawn) / len(drawn))
     found.allowed = found.allowed[0] + some, math.hypot(found.allowed[1], max(0.0, wrong - some))
     found.denied = estimate.allowance(estimate.FALSE_FAIL, kinds)

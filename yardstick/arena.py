@@ -169,9 +169,6 @@ class World(Record):
     def truth(self) -> float:
         return sum(leaf.asked * self.left_by_lessons(leaf.name) for leaf in self.leaves if leaf.asked)
 
-    def knows(self) -> float:
-        return sum(leaf.asked * self.could(leaf.name) for leaf in self.leaves if leaf.asked)
-
     def sits(self, seed: int) -> float:
         r = random.Random(f"the test/{self.student.mind.name}/{seed}")
         return sum(r.random() < self.could(leaf.name) for leaf in r.choices(self.leaves, [one.asked for one in self.leaves], k=PARTS)) / PARTS
@@ -321,8 +318,6 @@ class Ran:
     fits: tuple[float, float]
     mark: float
     truth: float
-    exam: float
-    knows: float
     tutor_says: float
     drawn: int
     lacks: float
@@ -348,12 +343,12 @@ def read(world: World, seed: int) -> Ran:
     since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, copies, same, world.shares())
     drawn, (empty, elsewhere, _) = world.seen(since), ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
-    checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), *bars.paper_bars(world, "m", now, parts, paper, copies), bars.cut_bar(world, found.cut_from)]
+    checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), bars.off_the_plan(world, "m", now, parts, paper, copies), bars.cut_bar(world, found.cut_from)]
     faults, counted, again = lots.tampered(world), {one.lot["day"] for one in drawn} | {*empty, *elsewhere}, world.returning()
     says = score.verdict(found, since, faults, len(elsewhere))
     truths, asked = [(truth, *(sum(share * some[name] for name, share in again.items()) for some in (left, could))) for day, truth, left, could in world.truths if day in counted], [a["marks"] for a in world.answers]
     right = sum("right" in m.values() for m in asked) / max(1, len(asked))
     truth, back, really = (sum(one[n] for one in truths) / len(truths) for n in range(3)) if truths else (world.truth(), None, None)
-    kept = {"says": says, "course_id": world.course, "paper_ids": ["the papers"], "left_out": sorted(world.ruled_out), "span": [0, world.days], "bars": [{"name": bar.name, "state": bar.state} for bar in checks], "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
+    kept = {"says": says, "course_id": world.course, "paper_ids": ["the papers"], "left_out": sorted(world.ruled_out), "span": [0, world.days], "bars": [{"name": bar.name, "state": bar.state} for bar in checks], "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
             "allowed": found.allowed, "denied": found.denied, "returning": paper.returning, "lacks": found.lacks, "cut": found.cut}
-    return Ran(*found.asked, back if again else None, really if again else None, found.likely, found.mark, world.sits(seed), truth, world.truth(), world.knows(), right, len(drawn), found.lacks, faults, [bar.name for bar in checks if bar.state == "FAILS"] + ([says] if says != "a verdict" else []), kept)
+    return Ran(*found.asked, back if again else None, really if again else None, found.likely, found.mark, world.sits(seed), truth, right, len(drawn), found.lacks, faults, [bar.name for bar in checks if bar.state == "FAILS"] + ([says] if says != "a verdict" else []), kept)

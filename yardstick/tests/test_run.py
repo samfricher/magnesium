@@ -73,7 +73,7 @@ class AVerdict(unittest.TestCase):
             self.assertIn("Papers used: x.", said)
             self.assertNotIn("can't be looked up", said)
             (record.folder / "left-at-home.md").unlink()
-            self.assertIn("1 questions that the plan held when questions were drawn can't be looked up any more, because their file is gone: left-at-home.md.", run.shown(measured(record, copies={"qa": {"p1"}})))
+            self.assertIn("1 questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone: left-at-home.md.", run.shown(measured(record, copies={"qa": {"p1"}})))
 
     def test_nothing_done_to_the_plan_after_the_answers_moves_the_score(self):
         three = [{"part": f"{name}1", "marks": 1.0, "asks": "Do a", "paper": name} for name in "xyz"]
@@ -142,7 +142,9 @@ class AVerdict(unittest.TestCase):
         self.assertEqual({d["why"] for d in found["draws"]}, {"the step had been given that day"})
         empty = next(b for b in found["bars"] if b["name"] == "empty draws")
         self.assertEqual((empty["state"], bool(empty["faults"])), ("a count", True))
-        self.assertIn("this score says little about what they can do", run.shown(found))
+        self.assertIn("This score says little about what they can do", run.shown(found))
+        self.assertIn("a count that fails nobody", run.shown(found))
+        self.assertIn("nothing shown either way", run.shown(found))
 
     def test_a_real_mark_is_laid_beside_the_range(self):
         record = studied(27)
@@ -216,7 +218,8 @@ class AVerdict(unittest.TestCase):
 
     def test_no_single_best_guess_is_printed(self):
         said = run.shown(measured(studied(27)))
-        self.assertIn("likely do somewhere from", said)
+        self.assertIn("Of a whole new paper, most likely", said)
+        self.assertLess(len(said.split()), 220)
         for word in ("best guess", "give or take", "±"):
             self.assertNotIn(word, said)
 
@@ -244,13 +247,11 @@ class AVerdict(unittest.TestCase):
         record.targets["m"]["at"] = "2026-05-01"
         found = measured(record, links={"p1": ["a"], "p2": ["c"]})
         self.assertIn("date of the test on the record was changed", run.shown(found))
-        self.assertEqual(next(bar["state"] for bar in found["bars"] if bar["name"] == "never practised"), "a count")
-        self.assertIn("A count passes and fails nobody", run.shown(found))
 
 
 def kept(low, high, fails=(), says="a verdict", days=60, course="one", returning=1.0):
-    return {"course_id": course, "paper_ids": ["x"], "left_out": [], "unopened": 0.0, "unopened_new": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
-            "gained": [low] * days, "lost": [1 - high] * days, "lost_new": [0.0] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
+    return {"course_id": course, "paper_ids": ["x"], "left_out": [], "unopened": 0.0, "span": [1, days], "allowed": [0.03, 0.0], "denied": [0.08, 0.0], "says": says, "returning": returning,
+            "gained": [low] * days, "lost": [1 - high] * days, "bars": [{"name": n, "state": "FAILS" if n in fails else "clear"} for n in ("dropped misses", "lost work")]}
 
 
 class TwoScores(unittest.TestCase):
@@ -270,10 +271,10 @@ class TwoScores(unittest.TestCase):
             self.assertIn("A warning, and no measure of what they learned: the second score fails dropped misses", words)
         self.assertNotIn("A warning", compare.compared(kept(0.4, 0.7, ["dropped misses"]), kept(0.4, 0.7, ["dropped misses"], course="two")))
 
-    def test_more_of_what_comes_back_is_not_called_better_on_a_whole_paper(self):
+    def test_a_winner_is_named_only_on_what_keeps_coming_back_and_it_says_how_little_that_is(self):
         said = compare.compared(kept(0.1, 0.2, returning=0.4), kept(0.8, 0.9, course="two", returning=0.4))
-        self.assertTrue(said.startswith("Can't tell for a whole paper"), said)
-        self.assertIn("they have shown more", said)
+        self.assertTrue(said.startswith("Better on what keeps coming back"), said)
+        self.assertIn("about 40% of a paper. It says nothing about the rest", said)
 
     def test_one_course_other_papers_or_other_days_prove_nothing_about_the_tutor(self):
         after = kept(0.7, 0.8, course="two")

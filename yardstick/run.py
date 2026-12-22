@@ -17,11 +17,11 @@ import panel
 import replay
 import score
 from compare import WASTED, compared, wasted
-from common import REPO, day_begins, default_out, percent, save, study_day, table
+from common import REPO, day_begins, default_out, percent, save, study_day
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
-FADES_AFTER, ANY_MARK = 7, 0.9
+FADES_AFTER, ANY_MARK, SHOWN = 7, 0.9, 5
 ANSWERED_BUT = ("helped", "open", "late")
 
 
@@ -79,7 +79,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
     checks = bars.plain(record, target, now_ms) + [bars.empty_draws(record, drawn, empty)]
     if parts:
-        checks += [*bars.paper_bars(record, target, now_ms, parts, paper, copies), bars.cut_bar(record, found.cut_from)]
+        checks += [bars.off_the_plan(record, target, now_ms, parts, paper, copies), bars.cut_bar(record, found.cut_from)]
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
     not_given, gone = sources(record, noted, copies)
@@ -90,12 +90,12 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "left_out": sorted(out), "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since.isoformat(), faults, len(elsewhere)), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "span": span(record, days, [*empty, *elsewhere]), "asked_least": found.asked[0], "asked_most": found.asked[1], "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
             "likely": found.likely, "mark_range": found.mark if fresh else None, "allowed": found.allowed, "denied": found.denied, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
-            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "lost_new": found.lost_new, "unopened": found.unopened, "unopened_new": found.unopened_new,
+            "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
             "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
-            "struck": len(record.struck), "claims": claimed(drawn), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
+            "struck": len(record.struck), "real_mark": real, "real_mark_words": words if real is not None else None, "unsure_mark": words if real is None else None, "no_mark": bars.unmarked(record, now_ms)}
 
 
 def scorer() -> str:
@@ -120,86 +120,94 @@ def span(record: Record, days: list[str], empty: list[str]) -> list[int] | None:
     return [(counted[0] - began).days, (counted[-1] - began).days]
 
 
-def claimed(drawn: list[lots.Drawn]) -> dict | None:
-    rows, seen = [], []
-    for one in drawn:
-        if one.lot["claimed"] is not None and one.right is not None:
-            right = one.right >= 0.75
-            rows.append({"said": one.lot["claimed"], "right": right, "running": (sum(seen) + 1) / (len(seen) + 2)})
-            seen.append(right)
-    return replay.reading(rows) if rows else None
-
-
 HERE = Path(__file__).resolve().parent
 SCORERS = ("marker.py", "model.py", "panel.py", "estimate.py", "score.py", "bars.py", "record.py", "lots.py", "common.py", "run.py")
 UNEXAMINED = "This version of the markers has not taken its exam on this computer. Run `python3 yardstick/run.py markers` before you trust the score."
 
 
 def shown(found: dict) -> str:
-    lines = [f"{found['course']}, {found['label']}: {found['says']}."]
+    return "\n".join([*headline(found), *listed("Know this before you use it:", notes(found)), *listed("What went wrong in the course of study:", failing(found)), "", clear(found), "", NEVER])
+
+
+def headline(found: dict) -> list[str]:
+    open_ = found["asked_least"] < 0.005 and found["asked_most"] > 0.995
+    lines = [f"{found['course']}, {found['label']}: {'nothing shown either way' if found['says'] == 'a verdict' and open_ else found['says']}."]
     if found["says"] == "a verdict":
-        days = len(found["gained"])
-        lines.append(f"Take the questions that keep coming back from one real paper to the next. On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of those, counting only what they had met in these lessons. "
-                     f"Each end is 95% sure, however often this is read, as far as the markers and the reading of the papers can be trusted. It rests on {found['drawn']} questions drawn by lot and marked blind.")
-        lines.append(f"Such questions make up about {percent(found['returning'])} of a new paper. The other {percent(1 - found['returning'])} is of a kind that these papers asked once or never, and nothing can prove that part. Of a whole new paper they could most likely do somewhere from {percent(found['likely'][0])} to {percent(found['likely'][1])}. That is a judgement, not a proof, and its middle means nothing: what nobody saw them try counts as nothing at the low end, and at the high end as if they did it as well as the rest.")
-        lines.append(f"It says what they could do on those days, on average. A score covers the four weeks counted back from the test: this one began on {found['since']}.")
-        if found["mark_range"]:
-            least, most = found["mark_range"]
-            lines.append("On the test itself almost any mark would fit what the last ten days showed, so the mark can't check this score." if most - least > ANY_MARK else
-                         f"On the test itself, a mark from {percent(least)} to {percent(most)} would fit what the last ten days showed and the luck of which questions one test asks. A mark outside that counts against this score.")
+        lines += [f"Of the questions that keep coming back from one real paper to the next, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])}, cold and alone.",
+                  f"Of a whole new paper, most likely {percent(found['likely'][0])} to {percent(found['likely'][1])}. Only {percent(found['returning'])} of one is of a kind that keeps coming back, and nothing can prove the rest.",
+                  f"It rests on {found['drawn']} questions drawn by lot on {len(found['gained'])} days, {found['from']} to {found['to']}, and marked blind."]
+    return [*lines, f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one."]
+
+
+def listed(title: str, lines: list[str]) -> list[str]:
+    return ["", title, *(line if line.startswith(" ") else f"- {line}" for line in lines)] if lines else []
+
+
+def notes(found: dict) -> list[str]:
+    lines, open_ = [], "It counts as nothing at the low end and as everything at the high end"
+    if wasted(found) > WASTED:
+        lines.append(f"This score says little about what they can do: of what the study days drew, {percent(wasted(found))} proved nothing. It was skipped, helped, too easy, met before or never set.")
+    if found["says"] == "a verdict":
+        if found["never"] >= 0.05:
+            lines.append(f"{percent(found['never'])} of a paper is on the plan and was never met. That counts as not known, even if they know it from somewhere else.")
+        if found["cut"] >= 0.05:
+            lines.append(f"{percent(found['cut'])} of a paper was cut from the plan. {open_}.")
         if found["lacks"] >= 0.05:
-            lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. That part counts as nothing at the low end and as everything at the high end: have the plan note those questions.")
+            lines.append(f"For {percent(found['lacks'])} of what keeps coming back, the plan holds no question from a real paper. {open_}: have the plan note those questions.")
         if found["once_linked"] >= 0.05:
-            lines.append(f"For {percent(found['once_linked'])} of what keeps coming back, only one pair of questions in the papers shows that it does. That part counts as nothing at the low end: one mistake in reading the papers could be all there is to it. More papers would settle it.")
+            lines.append(f"For {percent(found['once_linked'])} of what keeps coming back, a single pair of questions is all that shows it. That counts as nothing at the low end, because the pair may have been read wrongly. More papers would settle it.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
-    if found.get("picked_day"):
-        lines.append(f"This reads the record as it stood on {found['picked_day']}. They studied for this test after that day, so whoever picked the day picked the weeks that count: it cannot be compared with another score.")
-    if found["elsewhere"]:
-        lines.append(f"On {len(found['elsewhere'])} more days questions were drawn only for another test of this course.")
-    if found["empty_days"]:
-        lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn.")
-    if found["declined"]:
-        lines.append(f"Of the drawn questions, they chose not to try {found['declined']}. The score knows nothing about those: nothing at the low end, everything at the high end.")
-    if found["elsewhere"] or found["empty_days"]:
-        lines.append("Those days count as nothing at the low end and as everything at the high end.")
-    if wasted(found) > WASTED:
-        lines.append(f"Of what the study days drew, {percent(wasted(found))} proved nothing: skipped, helped, too easy, met before or never set. So this score says little about what they can do. The reasons are under `empty draws` below.")
-    if found["earlier_test"]:
-        lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that came before it.")
-    lines.append(f"Papers used: {', '.join(found['papers']) or 'none'}. Whoever picks the papers can move the score, so pick them before you see one.")
-    if found["not_given"]:
-        lines.append(f"The plan also notes questions from {', '.join(found['not_given'])}. None of those was given as a paper, or no such question was found in it, so they count for nothing here. If one of them is a real past test, score again with it.")
     if found["untraced"]:
-        lines.append(f"{found['untraced']} questions that the plan held when questions were drawn can't be looked up any more, because their file is gone: {', '.join(found['gone'])}. Each counts as if it had asked everything the others asked, which pulls the low end down. Put the files back where they were and score again.")
+        lines.append(f"{found['untraced']} questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone: {', '.join(found['gone'])}. That pulls the low end down. Put the files back and score again.")
+    if found["not_given"]:
+        lines.append(f"The plan also notes questions from {', '.join(found['not_given'])}. They count for nothing here, because that file was not given as a paper or no such question was found in it. If one of them is a real past test, score again with it.")
     if found["ruled_out"]:
         lines.append(f"{len(found['ruled_out'])} parts of the papers are left out, because the course says this test cannot ask them: " + "; ".join(f"{part} (\"{words[:120]}\")" for part, words in sorted(found["ruled_out"].items())) + ".")
+    if found["empty_days"]:
+        lines.append(f"They studied on {len(found['empty_days'])} days when nothing was drawn. {open_.replace('It counts', 'Each counts')}.")
+    if found["elsewhere"]:
+        lines.append(f"On {len(found['elsewhere'])} more days questions were drawn only for another test of this course. {open_.replace('It counts', 'Each counts')}.")
+    if found["declined"]:
+        lines.append(f"They chose not to try {found['declined']} of the drawn questions. {open_.replace('It counts', 'Each counts')}.")
+    if found["earlier_test"]:
+        lines.append(f"{len(found['earlier_test'])} study days before the first draw for this test are left out: they drew for a test that came before it.")
     if found["struck"]:
         lines.append(f"{found['struck']} answers were struck from the record. A miss among them still has to be asked again.")
     if len(found["dates"]) > 1:
         lines.append(f"The date of the test on the record was changed: it was {', then '.join(found['dates'])} at some time. The score covers the longest stretch any of them gives, and the bars go by the earliest.")
-    if found["met"] is not None:
-        lines.append(f"Of such a paper, {percent(found['met'])} has been met, {percent(found['never'])} is on the plan and never met, and {percent(found['cut'])} was cut. What was never met counts as nothing at both ends, even if they knew it from somewhere else: the lessons never showed it. What was cut counts as nothing at the low end and as everything at the high end, because they were not asked about it.")
-    if found["real_mark"] is not None and found["says"] == "a verdict" and found["mark_range"]:
-        inside = found["mark_range"][0] <= found["real_mark"] <= found["mark_range"][1]
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {'inside' if inside else 'OUTSIDE'} the range of marks that fit.")
-    elif found["real_mark"] is not None:
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). There is no range to lay it beside.")
+    if found.get("picked_day"):
+        lines.append(f"This reads the record as it stood on {found['picked_day']}. They studied for this test after that day, so whoever picked the day picked the weeks that count: it cannot be compared with another score.")
+    return [*lines, *on_the_test(found)]
+
+
+def on_the_test(found: dict) -> list[str]:
+    lines, fits = [], found["mark_range"] if found["says"] == "a verdict" else None
+    if fits:
+        lines.append("On the test itself almost any mark would fit what the last ten days showed, so the mark can't check this score." if fits[1] - fits[0] > ANY_MARK else
+                     f"On the test itself, a mark from {percent(fits[0])} to {percent(fits[1])} would fit what the last ten days showed. A mark outside that counts against this score.")
+    if found["real_mark"] is not None:
+        beside = f"{'inside' if fits[0] <= found['real_mark'] <= fits[1] else 'OUTSIDE'} the range of marks that fit" if fits else "and there is no range to lay it beside"
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {beside}.")
     if found["unsure_mark"]:
         lines.append(f"A mark is on the record and is not used here: {found['unsure_mark']}.")
     if found["no_mark"]:
         lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. A real mark is the only outside check of this score.")
-    if found["claims"]:
-        c = found["claims"]
-        lines.append(f"The scheduler said {percent(c['said'])} of the drawn questions would come back; {percent(c['was'])} did (n={c['n']}).")
-    rows = [[b["name"], b["state"], (percent(b["share"]) + (f" (limit {percent(b['limit'])})" if b["limit"] is not None else "")) if b["chances"] else "", b["asks"]] for b in found["bars"]]
-    lines += ["", table(["bar", "state", "share", "what it asks"], rows)]
-    if any(bar["state"] == "a count" for bar in found["bars"]):
-        lines += ["", "A count passes and fails nobody. What was never met and what was never asked cold already count as nothing at the low end, and good teaching can have a high count too, when time runs out or the learner asks about the drawn idea first."]
+    return lines
+
+
+def failing(found: dict) -> list[str]:
+    lines = []
     for bar in found["bars"]:
         if bar["state"] in ("FAILS", "one fault") or bar["name"] == "empty draws" and bar["faults"]:
-            lines += ["", f"{bar['name']}:", *[f"  - {fault}" for fault in bar["faults"][:8]], *([f"  and {len(bar['faults']) - 8} more"] if len(bar["faults"]) > 8 else [])]
-    return "\n".join([*lines, "", NEVER])
+            told = {"FAILS": f" ({percent(bar['share'])}, and at most {percent(bar['limit'] or 0)} is allowed)", "one fault": " (one fault, which fails nothing)"}.get(bar["state"], f" ({percent(bar['share'])}, a count that fails nobody)")
+            lines += [f"{bar['name']}{told}: {bar['asks']}", *(f"    {fault}" for fault in bar["faults"][:SHOWN]), *([f"    and {len(bar['faults']) - SHOWN} more"] if len(bar["faults"]) > SHOWN else [])]
+    return lines
+
+
+def clear(found: dict) -> str:
+    names = {state: [bar["name"] for bar in found["bars"] if bar["state"] == state] for state in ("clear", "nothing to check")}
+    return " ".join(f"{state.capitalize()}: {', '.join(some)}." for state, some in names.items() if some)
 
 
 def picked(course: Path, day: date | None, target: str) -> str | None:

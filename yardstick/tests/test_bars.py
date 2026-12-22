@@ -133,35 +133,19 @@ class TheBars(unittest.TestCase):
             self.assertEqual(bars.cut_bar(Made(("a", "b")), cut).state, state)
 
     def test_what_a_paper_asked_once_weighs_what_it_is_likely_to_come_back(self):
-        record = Made()
-        record.answer("a", at(1))
         parts = [{"part": p, "marks": 5, "asks": p, "paper": "x"} for p in ("back", "once")]
-        paper = Paper(panel.worth(parts), {}, {"back": ["a"], "once": ["b"]}, 0.4, frozenset({"once"}), 0.1)
-        self.assertAlmostEqual(bars.paper_bars(record, "m", at(30), parts, paper, {})[1].share, 0.1 / 0.6)
+        paper = Paper(panel.worth(parts), {}, {"back": ["a"], "once": []}, 0.4, frozenset({"once"}), 0.1)
+        self.assertAlmostEqual(bars.off_the_plan(Made(), "m", at(30), parts, paper, {}).share, 0.1 / 0.6)
 
-    def test_marks_the_plan_misses_and_marks_never_practised_are_told_apart(self):
-        record = Made()
-        record.answer("a", at(1))
+    def test_what_the_plan_never_held_or_took_in_after_the_test_is_off_the_plan(self):
         parts = [{"part": p, "marks": m, "asks": p, "paper": "x"} for p, m in (("p1", 6), ("p2", 3), ("p3", 1))]
-        missing, untried = bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p1": ["a"], "p2": ["b"], "p3": []}), {})
-        self.assertEqual((round(missing.share, 6), round(untried.share, 6)), (0.1, 0.4))
-        self.assertEqual((missing.state, untried.state), ("clear", "a count"))
-
-    def test_one_of_four_ideas_done_with_help_or_added_after_the_test_earns_no_part(self):
-        record = Made(test_on=9)
-        parts = [{"part": "p", "marks": 10, "asks": "p", "paper": "x"}]
-        record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["a", "b", "c", "d"]}), {})[1].share, 0.75)
-        record.answer("b", at(1), help="solution")
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["b"]}), {})[1].share, 1.0)
+        record, paper = Made(test_on=9), Paper(panel.worth(parts), {}, {"p1": ["a"], "p2": ["b"], "p3": []})
+        self.assertEqual((round(bars.off_the_plan(record, "m", at(30), parts, paper, {}).share, 6), bars.off_the_plan(record, "m", at(30), parts, paper, {}).state), (0.1, "clear"))
+        self.assertEqual(bars.off_the_plan(record, "m", at(30), parts, paper, {"q": {"p3"}}).share, 0.0)
         record.items["b"]["added_ms"] = at(12)
-        self.assertEqual(bars.paper_bars(record, "m", at(30), parts, Paper(panel.worth(parts), {}, {"p": ["b"]}), {})[0].share, 1.0)
-
-    def test_a_question_that_uses_an_idea_practises_it(self):
-        record = Made()
-        record.uses = {"a": ["b"]}
-        record.answer("a", at(1))
-        self.assertEqual(bars.paper_bars(record, "m", at(30), [{"part": "p", "marks": 1, "asks": "", "paper": "x"}], Paper({"p": 1.0}, {}, {"p": ["b"]}), {})[1].share, 0.0)
+        self.assertAlmostEqual(bars.off_the_plan(record, "m", at(30), parts, paper, {}).share, 0.4)
+        record.answer("b", at(1))
+        self.assertAlmostEqual(bars.off_the_plan(record, "m", at(30), parts, paper, {}).share, 0.1)
 
 
 FOLDER = Path("/course")

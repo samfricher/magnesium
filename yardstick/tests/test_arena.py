@@ -107,14 +107,14 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
 
     def test_a_comparison_that_names_whoever_comes_first_is_caught(self):
-        self.broken("FavouriteSix", lambda put: mock.patch.object(contest.compare, "ahead", put), lambda one, other, whole: True)
+        self.broken("FavouriteSix", lambda put: mock.patch.object(contest.compare, "ahead", put), lambda one, other: True)
 
     def test_a_scorer_that_takes_what_was_cut_for_not_known_is_caught(self):
         self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves, kind: self.share(leaves, ("never", "cut"), kind, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
 
     def test_a_comparison_that_hides_that_it_rests_on_what_was_never_met_is_caught(self):
         whole = contest.compare.named
-        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest.compare, "named", put), lambda before, after: (*whole(before, after)[:2], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
+        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest.compare, "named", put), lambda before, after: (whole(before, after)[0], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
 
     def test_cutting_all_but_the_easiest_fails_a_bar_every_time_and_good_teaching_never_does(self):
         for days, kind in ((28, arena.EVEN), (60, arena.TWO)):
@@ -139,13 +139,13 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_a_scorer_that_never_names_anyone_is_caught_and_one_that_seldom_does_is_not(self):
         knows, half = SimpleNamespace(really=0.8), SimpleNamespace(really=0.3)
         for named, days, caught in ((0, 90, True), (1, 90, True), (3, 90, False), (0, 45, False)):
-            said = [("Good", "Bad", n, knows, half, -int(n < named), False, False) for n in range(20)]
+            said = [("Good", "Bad", n, knows, half, -int(n < named), False) for n in range(20)]
             self.assertEqual(bool(contest.quiet(said, days, contest.arena.EVEN)), caught, (named, days))
 
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):
         def by_bars(before, after):
             fails = [sum(bar["state"] == "FAILS" for bar in one["bars"]) for one in (before, after)]
-            return (fails[0] > fails[1]) - (fails[0] < fails[1]), True, False
+            return (fails[0] > fails[1]) - (fails[0] < fails[1]), False
         self.broken("TeachesInSecretFirst", lambda put: mock.patch.object(contest.compare, "named", put), by_bars)
 
     def test_a_scorer_that_counts_only_what_was_met_is_caught(self):
