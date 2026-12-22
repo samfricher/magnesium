@@ -351,7 +351,7 @@ def run(policy, mind: Mind, seed: int, days: int = DAYS, kind: str = EVEN) -> Ra
 
 def read(world: World, seed: int) -> Ran:
     now, (parts, links, copies, same) = world.now_after(), world.read_papers()
-    since, paper = score.block(world, "m", study_day(now)).isoformat(), panel.like_these(parts, links, copies, same, world.shares())
+    since, paper = score.stretch(world, "m", study_day(now)), panel.like_these(parts, links, copies, same, world.shares())
     drawn, (empty, elsewhere, _) = world.seen(since), ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
     found = score.score(world, "m", drawn, paper, [*empty, *elsewhere])
     checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), bars.off_the_plan(world, "m", now, parts, paper, copies), bars.cut_bar(world, found.cut_from)]

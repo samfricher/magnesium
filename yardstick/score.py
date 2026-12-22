@@ -24,14 +24,10 @@ def block(record: Record, target: str, today: date) -> date:
     return min(test - timedelta(days=max(1, math.ceil((test - today).days / BLOCK)) * BLOCK) for test in tests)
 
 
-def stretch(record: Record, target: str, today: date) -> tuple[str, str]:
-    since, after = block(record, target, today), date.max
-    before = since - timedelta(days=BLOCK)
-
-    def draws(start: date, end: date) -> int:
-        return sum(lot["target"] == target and start.isoformat() <= lot["day"] < end.isoformat() for lot in record.lots)
-
-    return (before.isoformat(), since.isoformat()) if draws(since, after) < lots.FEWEST <= draws(before, since) else (since.isoformat(), after.isoformat())
+def stretch(record: Record, target: str, today: date) -> str:
+    since = block(record, target, today)
+    few_yet = sum(lot["target"] == target and lot["day"] >= since.isoformat() for lot in record.lots) < lots.FEWEST
+    return (since - timedelta(days=BLOCK * few_yet)).isoformat()
 
 
 @dataclass

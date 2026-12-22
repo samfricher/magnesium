@@ -24,8 +24,8 @@ FADES_AFTER, ANY_MARK, SHOWN, WASTED, MOST_TESTS = 7, 0.9, 5, 0.50, 8
 ANSWERED_BUT = ("helped", "open", "late", "unrecorded")
 
 
-def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, days: tuple[str, str]) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]], dict[str, dict]]:
-    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and days[0] <= lot["day"] < days[1]]
+def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Path, since: str) -> tuple[list[lots.Drawn], dict[str, set[str]], dict[tuple[str, frozenset[str]], dict[str, float]], dict[str, dict]]:
+    drawn = [lots.found(record, lot) for lot in record.lots if lot["target"] == target and lot["day"] >= since]
     frames = {id(one): json.loads(one.lot["frame"])["leaves"] for one in drawn}
     under = {key: score.listings(leaves) for key, leaves in frames.items()}
     listed = {pair for some in under.values() for pair in some.items()}
@@ -71,9 +71,9 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     parts, same = panel.kin(panel.papers(papers, kept), kept)
     out = panel.ruled_out(parts, scope, kept)
     parts = [part for part in parts if part["part"] not in out]
-    links, (since, until) = panel.linked(record, parts, kept) if parts else {}, score.stretch(record, target, study_day(now_ms))
-    drawn, copies, shared, noted = judged(record, target, parts, links, kept, (since, until))
-    empty, elsewhere, earlier = ([day for day in some if since <= day < until] for some in lots.undrawn(record, target, now_ms))
+    links, began, since = panel.linked(record, parts, kept) if parts else {}, score.block(record, target, study_day(now_ms)).isoformat(), score.stretch(record, target, study_day(now_ms))
+    drawn, copies, shared, noted = judged(record, target, parts, links, kept, since)
+    empty, elsewhere, earlier = ([day for day in some if day >= since] for some in lots.undrawn(record, target, now_ms))
     faults = lots.tampered(record)
     paper = panel.like_these(parts, links, copies, same, shared) if parts else None
     found = score.score(record, target, drawn, None if faults else paper, [*empty, *elsewhere])
@@ -86,7 +86,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
     fresh = found.paper and days and test and (test - date.fromisoformat(days[-1])).days <= FADES_AFTER
-    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": until if until <= study_day(now_ms).isoformat() else None,
+    return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": began if any(one.lot["day"] < began for one in drawn) else None,
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "asked_least": found.asked[0], "asked_most": found.asked[1], "most_if_never_met_is_unknown": found.most_of_met, "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
             "mark_range": found.mark if fresh else None, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
@@ -148,7 +148,7 @@ def notes(found: dict) -> list[str]:
         if found["once_linked"] >= 0.05:
             lines.append(f"For {percent(found['once_linked'])} of what keeps coming back, a single pair of questions is all that shows it. That counts as nothing at the low end, because the pair may have been read wrongly. More papers would settle it.")
         if found["new_weeks"]:
-            lines.append(f"This is the score of the last whole four weeks. New ones began on {found['new_weeks']} and have fewer than {lots.FEWEST} draws so far.")
+            lines.append(f"The four weeks that began on {found['new_weeks']} have fewer than {lots.FEWEST} draws so far, so the four weeks before them are counted too.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
     if found["untraced"]:

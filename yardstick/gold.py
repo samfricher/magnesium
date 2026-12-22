@@ -24,7 +24,7 @@ PARTLY = ("slip", "part", "piece")
 MOST_FALSE_LIKE, MOST_MISSED_LIKE = 0.05, 0.10
 MOST_MISHANDED = 0.10
 MOST_MISREAD = 0.05
-PASSES_FOR_A_FAILURE, THEIRS = 2, "cases that strangers wrote"
+PASSES_FOR_A_FAILURE, THEIRS, MOST_GIVEN = 2, "cases that strangers wrote", 0.04
 
 
 @dataclass
@@ -395,7 +395,7 @@ def result(rows: list[dict], links: dict | None = None, alike: dict | None = Non
     whole, links, alike, copies = found["together"], links or {"right": 0, "wrong": []}, alike or nothing, copies or nothing
     found["links"], found["alike"], found["copies"], found["handed"] = links, alike, copies, handed_over(rows)
     found["reading"], found["pairs"] = reading or {"wrong": [], "read": 0}, pairs or {"alone": 0, "wrong": [], "there": 0, "missed": []}
-    found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= estimate.FALSE_PASS and whole["kept_most"] <= estimate.FALSE_FAIL and found[THEIRS]["given_most"] <= estimate.FALSE_PASS and found[THEIRS]["kept_most"] <= estimate.FALSE_FAIL and whole["open"] <= MOST_THROWN_OUT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
+    found["passed"] = (whole["out"] <= MOST_THROWN_OUT and whole["given_most"] <= MOST_GIVEN and whole["kept_most"] <= estimate.FALSE_FAIL and found[THEIRS]["given_most"] <= estimate.FALSE_PASS and found[THEIRS]["kept_most"] <= estimate.FALSE_FAIL and whole["open"] <= MOST_THROWN_OUT and len(links["wrong"]) <= MOST_WRONG_LINKS * (links["right"] + len(links["wrong"]))
                        and all(len(one["extra"]) <= MOST_FALSE_LIKE * one["unlike"] and len(one["short"]) <= MOST_MISSED_LIKE * one["like"] for one in (alike, copies)) and not alike.get("papers") and len(found["handed"]["wrong"]) <= MOST_MISHANDED * found["handed"]["read"]
                        and len(found["reading"]["wrong"]) <= MOST_MISREAD * found["reading"]["read"] and (not found["pairs"]["alone"] or estimate.as_rare(len(found["pairs"]["wrong"]), found["pairs"]["alone"]) <= estimate.FALSE_PAIRS))
     return found
@@ -407,7 +407,7 @@ def shown(found: dict) -> str:
         lines.append(f"{'both markers together' if name == 'together' else name}: gave {percent(one['given'])} of the credit that was not due, on {one['bad']} answers of {one['kinds'][0]} kinds that deserved less than full marks, and kept back {percent(one['kept'])} of what was due on {one['owed']} of {one['kinds'][1]} kinds that were good or proved nothing")
         lines.append(f"  good answers that could not count, so that they widen the range and lower nothing: {percent(one['out'])}; plain misses that could not count as one: {percent(one['open'])}")
         if name in ("together", THEIRS):
-            lines.append(f"  so by the number of kinds at most {100 * one['given_most']:.1f}% and {100 * one['kept_most']:.1f}%; the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
+            lines.append(f"  so by the number of kinds at most {100 * one['given_most']:.1f}% and {100 * one['kept_most']:.1f}%; {percent(MOST_GIVEN if name == 'together' else estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)} are allowed here, and the score leaves room for {percent(estimate.FALSE_PASS)} and {percent(estimate.FALSE_FAIL)}")
         lines += [f"  - {case}" for case in dict.fromkeys(one["extra"] + one["short"])]
         lines += [f"  - could not count: {case}" for case in dict.fromkeys(one["split"]) if name == "together"]
     links, alike, copies = found["links"], found["alike"], found["copies"]

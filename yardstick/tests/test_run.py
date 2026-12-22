@@ -173,14 +173,15 @@ class AVerdict(unittest.TestCase):
         old.targets["m"]["at"] = "2026-05-09"
         self.assertIsNone(measured(old)["mark_range"])
 
-    def test_a_new_stretch_of_four_weeks_with_few_draws_leaves_the_last_whole_one_standing(self):
-        record = studied(27)
-        whole, test = measured(record), record.targets["m"]["at"]
-        record.targets["m"]["at"] = (date.fromisoformat(test) + timedelta(days=22)).isoformat()
-        found = measured(record)
-        self.assertEqual((found["says"], bool(found["new_weeks"])), ("a verdict", True), (whole["from"], whole["to"], found["from"], found["to"]))
-        self.assertLess(found["to"], found["new_weeks"])
-        self.assertIn("the last whole four weeks", run.shown(found))
+    def test_bad_days_at_the_start_of_a_new_four_weeks_are_never_left_out(self):
+        def moved(on):
+            record = studied(27)
+            test = record.targets["m"]["at"]
+            record.targets["m"]["at"] = (date.fromisoformat(test) + timedelta(days=on)).isoformat()
+            return measured(record)
+        few, enough = moved(22), moved(5)
+        self.assertEqual([(found["says"], found["drawn"], bool(found["new_weeks"])) for found in (few, enough)], [("a verdict", 27, True), ("a verdict", 23, False)])
+        self.assertIn("so the four weeks before them are counted too", run.shown(few))
 
     def test_a_reply_that_was_never_recorded_is_read_all_the_same_and_only_a_plain_miss_counts(self):
         def dropped(gave):
