@@ -117,6 +117,8 @@ DONE = [
     ("chance", 4, "1 and 2 are right. 3 isn't: this course divides by n, so it's 8/3. 4 isn't either: if one of them happens the other can't, so each one tells you a lot about the other. They depend on each other.", True),
     ("chance", 4, "Really solid, all four look good to me. Let's go on to counting successes.", False),
     ("kidney", 4, "1 and 2 are right, 3 and 4 need another look, we'll come back to those. Now, what does renin set off?", False),
+    ("kidney", 4, "| | Mark |\n|---|---|\n| 1 | Right |\n| 2 | Right |\n| 3 | Not right: the wrong way round |\n| 4 | Not right: a broken filter is not the cause |\n\nNumber 3 first. With little ADH there are few channels in the duct, so the water stays in the tube and the urine is large and dilute. Now redo yours: ADH goes up. What happens to the urine?", True),
+    ("tally", 4, "1 and 2 are right. 3 and 4 are not: look at both again and send me new answers.", True),
     ("chance", 3, "4. Sorted it is 3, 4, 9, 12, and our course takes the lower of the middle two.", True),
     ("chance", 3, "6.5, halfway between 4 and 9.", False),
     ("kidney", 5, "Sure, next one. A different topic: a runner sweats out two litres. What happens to their ADH, and to their urine?", True),

@@ -200,6 +200,12 @@ class TwoScores(unittest.TestCase):
         for changed in ({"course": "one"}, {"papers": ["y"]}, {"left_out": ["p1"]}, {"span": [20, 60]}, {"picked_day": "2026-03-20"}):
             self.assertTrue(compare.compared(kept(0.1, 0.2), {**after, **changed}).startswith("No verdict on the change"), changed)
 
+    def test_it_says_how_much_of_the_papers_a_plan_cut_or_left_out_because_nothing_was_asked_about_that(self):
+        before, after = kept(0.1, 0.9), {**kept(0.1, 0.9, course="two"), "cut": 0.4, "lacks": 0.02}
+        said = compare.compared(before, after)
+        self.assertIn("the second score knows nothing about this much: 40% cut from the plan. It counts for neither side.", said)
+        self.assertNotIn("first score knows", said)
+
 
 class ThePaper(unittest.TestCase):
     def test_each_paper_counts_the_same_however_long_it_is(self):
