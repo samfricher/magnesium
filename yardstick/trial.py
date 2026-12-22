@@ -179,7 +179,7 @@ def held(before: Path, after: Path, out: Path, windows: tuple[tuple[Path, Path],
     wanted = list(dict.fromkeys(cell for row in trials for cell in cells(row["seed"])))
 
     def both(some: list[Cell]) -> list[tuple[dict, dict]]:
-        jobs = [(cell, copy, build, binary, *window[::-1]) for cell in some for copy, build, binary, window in ((0, first, before, windows[0]), (int(same), second, after, windows[1]))]
+        jobs = [(cell, copy, build, binary, *window) for cell in some for copy, build, binary, window in ((0, first, before, windows[0]), (int(same), second, after, windows[1]))]
         with ThreadPoolExecutor(at_once) as pool:
             done = list(pool.map(lambda job: taught(*job, out, path, rulers), jobs))
         return list(zip(done[::2], done[1::2]))

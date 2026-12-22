@@ -483,7 +483,7 @@ FLAT = [0.05, -0.06, 0.02, -0.03, 0.04, -0.05, 0.01, 0.02, -0.02, 0.03, -0.04, 0
 
 class Desk:
     def __init__(self, folder, levels):
-        self.folder, self.levels, self.taught, self.breaks, self.spoke = Path(folder), levels, [], Counter(), 1
+        self.folder, self.levels, self.taught, self.windows, self.breaks, self.spoke = Path(folder), levels, [], set(), Counter(), 1
 
     def __enter__(self):
         desk = self
@@ -491,6 +491,7 @@ class Desk:
         class Lesson:
             def __init__(self, cell, binary, pages, host, root):
                 self.cell, self.build, self.rows = cell, Path(binary).name, ["a reply"] * desk.spoke
+                desk.windows.add((self.build, pages.name, host.name))
 
             def run(self):
                 desk.taught.append((self.build, self.cell.seed))
@@ -703,6 +704,13 @@ class TheVerdict(unittest.TestCase):
         self.assertRegex(found["says"], r"^Careful: 1 other comparison with this same first build did not end well \(0 found a loss, 1 came to no verdict\)")
         self.assertEqual(found["code"], 2)
         self.assertIn("Comparisons in the log with another first build: 2.", desk.held("same", "new")["says"])
+
+    def test_each_build_is_taught_with_its_own_pages_and_its_own_window(self):
+        desk = self.desk(old=0.6, new=0.6)
+        for name in ("old pages", "old host"):
+            (desk.folder / name).write_text(name)
+        trial.held(desk.folder / "old", desk.folder / "new", desk.folder / "out", ((desk.folder / "old pages", desk.folder / "old host"), (desk.folder / "pages", desk.folder / "host")), at_once=1)
+        self.assertEqual(desk.windows, {("old", "old pages", "old host"), ("new", "pages", "host")})
 
     def test_only_a_clean_pass_against_the_installed_build_ends_with_nought(self):
         desk = self.desk(old=0.6, good=0.6, bad=0.3)
