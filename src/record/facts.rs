@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use super::turn::{Committed, Mark, wire};
 use crate::course_map::RecordView;
 
-const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
+pub(crate) const SITTING_GAP_MS: i64 = 3 * 60 * 60 * 1000;
 const LISTED: usize = 6;
 const MISSES: usize = 20;
 const OPEN_TASK_CHARS: usize = 200;
@@ -374,9 +374,6 @@ fn target_line(view: Option<&RecordView>, target: Option<&str>, now_ms: i64) -> 
         }
     }
     line.push('.');
-    if let Some((n, title)) = &found.next_block {
-        line.push_str(&format!(" Next in the plan: block {n}, {title}."));
-    }
     Some(line)
 }
 
@@ -515,19 +512,23 @@ pub(crate) fn turn_facts(
 ) -> Vec<(&'static str, String)> {
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
-    let target: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten();
+    let target = super::schedule::current_target(conn, view, Some(thread), now_ms);
+    let open = open_task_row(conn, Some(thread)).map_or_else(Vec::new, |(task, reference, _)| {
+        let mut open = task_items(conn, task);
+        open.push(reference);
+        open
+    });
     facts.extend(
-        super::schedule::due_fact(conn, view, target.as_deref(), since, now_ms, checks_only)
-            .map(|fact| ("the checks due", fact)),
+        super::schedule::next_fact(
+            conn,
+            view,
+            target.as_deref(),
+            since,
+            now_ms,
+            checks_only,
+            &open,
+        )
+        .map(|fact| ("what is next in line", fact)),
     );
     if let Some(task) = open_task(conn, thread) {
         let line = if task.chars().count() > OPEN_TASK_CHARS {

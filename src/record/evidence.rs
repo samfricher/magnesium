@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 use super::{facts, schedule};
 use crate::course_map::RecordView;
@@ -152,17 +152,9 @@ pub(crate) fn read(
         entry.steps = events.iter().filter(|event| event.step).count();
         entry.noticed = Some(lines);
     }
-    let slug = viewed.map(str::to_owned).or_else(|| {
-        conn.query_row(
-            "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
-            [now_ms],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .flatten()
-    });
+    let slug = viewed
+        .map(str::to_owned)
+        .or_else(|| schedule::current_target(conn, view, None, now_ms));
     let target = slug
         .as_deref()
         .and_then(|slug| view.and_then(|v| v.targets.iter().find(|t| t.slug == slug)));

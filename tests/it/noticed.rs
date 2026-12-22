@@ -344,7 +344,7 @@ fn a_long_list_of_requests_leaves_the_checks_due_in_every_message_and_in_the_fir
     for kept in [
         "request 11",
         "older, listed when the conversation began",
-        "check is due",
+        "Nothing is waiting in line",
         "Open task: pairs",
     ] {
         assert!(notice.contains(kept), "{kept:?} is not in {notice}");

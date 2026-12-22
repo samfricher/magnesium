@@ -203,7 +203,7 @@ function home(folder: string | null = open): Home {
     checks_due: week ? 1 : 0,
     checks_alone: week ? 1 : 0,
     opening: week ? { checks: 1 } : null,
-    first_due: week ? { name: "reading $V_{max}$ from the y-intercept", day: dayFromNow(-7) } : null,
+    next_up: week ? { name: "reading $V_{max}$ from the y-intercept", why: "again", day: dayFromNow(-7), block: null } : null,
     pace_minutes: week ? 4 : null,
     first_check: week ? HOME_CHECK : null,
     can_count_today: week ? 2 : 0,

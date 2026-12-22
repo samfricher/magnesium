@@ -1393,10 +1393,9 @@ pub(super) fn check_shape(request: &TurnRequest) -> Result<(), String> {
 }
 
 fn choose_target(
-    conn: &Connection,
-    thread: &str,
     request: &TurnRequest,
     valid: &Validation<'_>,
+    current: Option<String>,
 ) -> Result<Option<String>, String> {
     if let Some(target) = request.target.as_deref().filter(|t| !t.trim().is_empty()) {
         if !valid.targets.is_empty() && !valid.targets.iter().any(|t| t == target) {
@@ -1407,18 +1406,7 @@ fn choose_target(
         }
         return Ok(Some(target.to_owned()));
     }
-    let last: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(fail)?;
-    Ok(last.or_else(|| match valid.targets {
-        [only] => Some(only.clone()),
-        _ => None,
-    }))
+    Ok(current)
 }
 
 pub(crate) type Marked = (String, Mark, Outcome, Option<ErrorKind>);
@@ -2717,7 +2705,8 @@ fn commit_turn(
                 .collect()
         })
         .unwrap_or_default();
-    let target = choose_target(&conn, &thread, &request, &valid)?;
+    let current = super::schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
+    let target = choose_target(&request, &valid, current)?;
     let only_test_to_come = view
         .as_ref()
         .and_then(|v| super::schedule::only_test_to_come(&v.targets, now_ms));

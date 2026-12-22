@@ -704,31 +704,18 @@ pub(super) fn wrong(item: &str) -> Value {
     json!({"message": "answer", "answers": [{"items": [{"item": item, "mark": "wrong"}], "help": "none", "source": "closed"}]})
 }
 
-pub(super) fn target(
-    test_in_days: i64,
-    minutes: Option<i64>,
-    tasks: Vec<(&str, Vec<&str>)>,
-) -> crate::course_map::RecordTarget {
+pub(super) fn target(test_in_days: i64, minutes: Option<i64>) -> crate::course_map::RecordTarget {
     let test = crate::sittings::local_day(noon()) + chrono::Duration::days(test_in_days);
     crate::course_map::RecordTarget {
         slug: "m".into(),
         label: "Midterm".into(),
         at: Some(format!("{test} 09:00")),
-        next_block: minutes.map(|_| (1, "Block one".into())),
         next_minutes: minutes,
-        next_tasks: tasks
-            .into_iter()
-            .map(|(t, covers)| {
-                (
-                    t.to_owned(),
-                    covers.into_iter().map(str::to_owned).collect(),
-                )
-            })
-            .collect(),
         hours: None,
         cut: Default::default(),
         scope: Default::default(),
         shares: Default::default(),
+        topics: Default::default(),
         rule_at: None,
     }
 }
@@ -758,27 +745,19 @@ fn with_three_days_left_and_thirty_items_due_the_opener_fits_its_minutes_and_nam
         say(&mut conn, n, wrong(&item), at + MINUTE);
     }
     let now = noon() + DAY;
-    let goal = target(
-        4,
-        Some(60),
-        vec![
-            ("task.d1", vec!["task.d1", "i00", "i01"]),
-            ("task.d2", vec!["task.d2", "i02"]),
-        ],
-    );
+    let goal = target(4, Some(60));
     let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
     assert_eq!(schedule.due().len(), 30);
-    let sitting = schedule.sitting(Some(&goal), None, super::schedule::pace(&conn, now), false);
-    assert_eq!((sitting.minutes, sitting.check_minutes), (60, 20));
-    assert_eq!(sitting.carried.len(), 3, "{:?}", sitting.carried);
-    assert_eq!(sitting.checks.len(), 2, "{:?}", sitting.checks);
-    assert_eq!(sitting.later.len(), 25);
+    let sitting = schedule.sitting(Some(&goal), false);
+    assert_eq!(sitting.minutes, 60);
+    let named = sitting.checks.len();
+    assert!((4..=8).contains(&named), "{:?}", sitting.checks);
+    assert_eq!(sitting.later.len(), 30 - named);
     let lines = super::schedule::sitting_lines(&conn, None, Some("m"), now, now, false);
     assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("Also due, for a larger task to carry: ")
-                && l.ends_with("and 23 more.")),
+        lines.iter().any(|l| l
+            .starts_with("Also to come back, later in the line or inside a larger task: ")
+            && l.ends_with(&format!("and {} more.", 30 - named - 5))),
         "{lines:?}"
     );
 }
@@ -849,7 +828,7 @@ fn with_the_test_close_an_item_passed_today_stays_listed_and_is_due_on_the_test_
     let mut n = 2;
     say(&mut conn, 1, set("x", "d1"), noon());
     say(&mut conn, 2, wrong("x"), noon() + MINUTE);
-    let goal = target(2, None, vec![]);
+    let goal = target(2, None);
     let due =
         super::schedule::compute(&conn, Some(&goal), noon() + 2 * MINUTE, noon() + 2 * MINUTE);
     assert_eq!(
@@ -926,8 +905,8 @@ fn a_sitting_nobody_ended_opens_on_its_due_checks_and_asks_for_each_task_and_key
         .collect();
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these first"))
-        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+        .find(|line| line.starts_with("Set these next"))
+        .unwrap_or_else(|| panic!("nothing in line in {state:#?}"));
     assert!(ask.contains('x'), "{ask}");
     assert!(
         ask.contains("First send in `opening` the task and key of each one"),
@@ -1177,7 +1156,7 @@ fn a_due_item_never_passed_is_asked_before_one_passed_twice_at_seven_three_and_o
         pass_on(&mut conn, &mut n, "old", noon() + 2 * DAY, "as_source");
         miss(&mut conn, &mut n, "new", noon() + 4 * DAY);
         let now = noon() + 5 * DAY;
-        let goal = target(5 + days_to_test, None, vec![]);
+        let goal = target(5 + days_to_test, None);
         let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
         let order = due_order(&schedule);
         assert_eq!(
@@ -1232,12 +1211,12 @@ fn a_test_later_today_is_still_the_test_until_its_time_has_passed() {
     let mut n = 0;
     miss(&mut conn, &mut n, "x", noon() - DAY);
     let today = crate::sittings::local_day(noon());
-    let mut goal = target(0, None, vec![]);
+    let mut goal = target(0, None);
     goal.at = Some(format!("{today} 14:30"));
     let nine = noon() - 3 * 60 * MINUTE;
     let morning = super::schedule::compute(&conn, Some(&goal), nine, nine);
     assert_eq!(morning.test_day, Some(today));
-    let sitting = morning.sitting(Some(&goal), None, None, false);
+    let sitting = morning.sitting(Some(&goal), false);
     assert_ne!(sitting.minutes_from, "no plan and no test date");
     assert!(morning.items["x"].due_on(today));
     let three = noon() + 3 * 60 * MINUTE;
@@ -1261,8 +1240,8 @@ fn on_the_last_day_and_the_test_day_an_item_never_passed_is_due_again_two_hours_
     let mut n = 0;
     miss(&mut conn, &mut n, "x", noon());
     let worked = noon() + MINUTE;
-    let tomorrow = target(1, None, vec![]);
-    let week = target(7, None, vec![]);
+    let tomorrow = target(1, None);
+    let week = target(7, None);
     let soon = worked + 119 * MINUTE;
     let rested = worked + 120 * MINUTE;
     let at = |goal, now| super::schedule::compute(&conn, Some(goal), now, now);
@@ -1289,7 +1268,7 @@ fn on_the_last_day_and_the_test_day_an_item_never_passed_is_due_again_two_hours_
     let nine = noon() - 3 * 60 * MINUTE;
     miss(&mut conn, &mut n, "y", nine);
     let today = crate::sittings::local_day(noon());
-    let mut goal = target(0, None, vec![]);
+    let mut goal = target(0, None);
     goal.at = Some(format!("{today} 14:30"));
     let eleven = nine + MINUTE + 120 * MINUTE;
     let on_the_day = super::schedule::compute(&conn, Some(&goal), eleven, eleven);
@@ -1330,7 +1309,7 @@ fn rechecked(answer: impl Fn(&str) -> Value, explained_first: bool) -> (Connecti
 
 #[test]
 fn on_the_last_day_an_item_answered_right_and_unaided_after_its_rest_is_not_asked_again_that_day() {
-    let tomorrow = target(1, None, vec![]);
+    let tomorrow = target(1, None);
     let due_after = |conn: &Connection, answered: i64| {
         let later = answered + 121 * MINUTE;
         let then = super::schedule::compute(conn, Some(&tomorrow), later, later);
@@ -1374,7 +1353,7 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
     let mut n = 0;
     let nine = noon() - 3 * 60 * MINUTE;
     miss(&mut conn, &mut n, "x", nine);
-    let tomorrow = target(1, Some(60), vec![]);
+    let tomorrow = target(1, Some(60));
     let view = crate::course_map::RecordView {
         targets: vec![tomorrow],
         ..Default::default()
@@ -1397,10 +1376,10 @@ fn a_re_check_on_the_last_day_is_said_to_be_one_with_what_a_right_answer_does() 
 }
 
 #[test]
-fn a_check_is_costed_from_answers_to_checks_and_never_above_half_the_minutes_for_checks() {
+fn a_check_is_costed_from_what_checks_took_and_a_cheaper_one_makes_room_for_more() {
     let mut conn = store::in_memory().unwrap();
     let mut n = 0;
-    for i in 0..8 {
+    for i in 0..14 {
         miss(
             &mut conn,
             &mut n,
@@ -1409,30 +1388,35 @@ fn a_check_is_costed_from_answers_to_checks_and_never_above_half_the_minutes_for
         );
     }
     let now = noon() + DAY;
-    let goal = target(4, Some(60), vec![]);
+    let goal = target(4, Some(60));
     let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
-    let sitting = schedule.sitting(Some(&goal), None, super::schedule::pace(&conn, now), false);
-    assert_eq!(sitting.check_minutes, 20);
-    assert!(sitting.per_check <= 10.0, "{}", sitting.per_check);
-    assert_eq!(sitting.checks.len(), 2, "{:?}", sitting.checks);
+    let sitting = schedule.sitting(Some(&goal), false);
+    assert!(
+        (sitting.per_check - 10.7).abs() < 0.1,
+        "{}",
+        sitting.per_check
+    );
+    let guessed = sitting.checks.len();
 
     for i in 0..3 {
         let at = now + i * 20 * MINUTE;
         ask_again(&mut conn, &mut n, &format!("i{i}"), at);
         n += 1;
         say(&mut conn, n, wrong(&format!("i{i}")), at + 3 * MINUTE);
+        n += 1;
+        say(
+            &mut conn,
+            n,
+            json!({"message": "talk", "end_sitting": true}),
+            at + 3 * MINUTE + 1,
+        );
     }
     let later = now + 61 * MINUTE;
     assert_eq!(super::schedule::pace(&conn, later), Some(3.0));
     let schedule = super::schedule::compute(&conn, Some(&goal), later, later);
-    let sitting = schedule.sitting(
-        Some(&goal),
-        None,
-        super::schedule::pace(&conn, later),
-        false,
-    );
-    assert_eq!(sitting.per_check, 4.0);
-    assert_eq!(sitting.checks.len(), 5, "{:?}", sitting.checks);
+    let sitting = schedule.sitting(Some(&goal), false);
+    assert!(sitting.per_check < 10.0, "{}", sitting.per_check);
+    assert!(sitting.checks.len() > guessed, "{:?}", sitting.checks);
 }
 
 #[test]
@@ -1449,7 +1433,7 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_for
         );
     }
     let now = noon() + DAY;
-    let goal = target(2, Some(60), vec![]);
+    let goal = target(2, Some(60));
     let view = crate::course_map::RecordView {
         targets: vec![goal],
         ..Default::default()
@@ -1462,11 +1446,12 @@ fn items_never_passed_that_cannot_all_be_checked_before_the_test_are_counted_for
     assert_eq!(value["unchecked"]["never_passed"], 12, "{value}");
     assert_eq!(
         value["unchecked"]["cannot"].as_array().map(Vec::len),
-        Some(10)
+        Some(7),
+        "a sitting of 60 minutes has room for five at 10.7 minutes each"
     );
     let text = super::schedule::text(&value);
     assert!(
-        text.contains("so 10 cannot: ") && text.contains("i11"),
+        text.contains("so 7 cannot: ") && text.contains("i11"),
         "{text}"
     );
 }
@@ -1522,7 +1507,7 @@ fn ties_go_to_the_section_with_the_larger_share_and_then_to_the_item_waiting_lon
     miss(&mut conn, &mut n, "big-old", noon() + 10 * MINUTE);
     miss(&mut conn, &mut n, "unweighted", noon() - DAY);
     let now = noon() + 2 * DAY;
-    let mut goal = target(30, None, vec![]);
+    let mut goal = target(30, None);
     goal.shares = [("small-old", 0.2), ("big-new", 0.5), ("big-old", 0.5)]
         .into_iter()
         .map(|(item, share)| (item.to_owned(), share))
@@ -1532,54 +1517,6 @@ fn ties_go_to_the_section_with_the_larger_share_and_then_to_the_item_waiting_lon
         due_order(&schedule),
         ["big-old", "big-new", "small-old", "unweighted"]
     );
-}
-
-#[test]
-fn a_planned_task_is_ranked_by_what_it_carries_and_checks_are_mixed_only_within_a_rank() {
-    let mut conn = store::in_memory().unwrap();
-    let mut n = 0;
-    miss(&mut conn, &mut n, "passed", noon());
-    pass_on(&mut conn, &mut n, "passed", noon() + DAY, "as_source");
-    for (at, item) in ["a1", "a2", "b1", "never", "also-never"]
-        .into_iter()
-        .enumerate()
-    {
-        miss(
-            &mut conn,
-            &mut n,
-            item,
-            noon() + DAY + (at as i64 + 1) * 5 * MINUTE,
-        );
-    }
-    n += 1;
-    say(&mut conn, n, set("sure", "s1"), noon() + DAY + 60 * MINUTE);
-    n += 1;
-    say(
-        &mut conn,
-        n,
-        wrong_and("sure", "sure"),
-        noon() + DAY + 61 * MINUTE,
-    );
-    let now = noon() + 2 * DAY + 2 * 60 * MINUTE;
-    let goal = target(
-        30,
-        Some(180),
-        vec![
-            ("task.review", vec!["task.review", "passed"]),
-            ("task.pair", vec!["task.pair", "never", "also-never"]),
-            ("task.top", vec!["task.top", "sure"]),
-        ],
-    );
-    let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
-    let sections = [("a1", "A"), ("a2", "A"), ("b1", "B")]
-        .into_iter()
-        .map(|(item, section)| (item.to_owned(), section.to_owned()))
-        .collect();
-    let sitting = schedule.sitting(Some(&goal), Some(&sections), None, false);
-    let tasks: Vec<&str> = sitting.tasks.iter().map(|(t, _)| t.as_str()).collect();
-    assert_eq!(tasks, ["task.top", "task.pair", "task.review"]);
-    assert_eq!(sitting.tasks[1].1, ["never", "also-never"]);
-    assert_eq!(sitting.checks, ["a1", "b1", "a2"]);
 }
 
 #[test]
@@ -1601,20 +1538,18 @@ fn only_items_in_the_tests_scope_count_as_never_checked_before_it() {
         );
     }
     let now = noon() + DAY;
-    let mut goal = target(2, Some(60), vec![]);
+    let mut goal = target(2, Some(60));
     goal.scope = (0..6).map(|i| format!("in{i}")).collect();
     let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
-    let sitting = schedule.sitting(Some(&goal), None, None, false);
-    let unchecked = sitting.unchecked.expect("six in scope, room for two");
-    assert_eq!((unchecked.never_passed, unchecked.fit), (6, 2));
+    let sitting = schedule.sitting(Some(&goal), false);
+    let unchecked = sitting.unchecked.expect("six in scope, room for some");
+    assert_eq!(unchecked.never_passed, 6);
+    assert!(unchecked.fit < 6, "{}", unchecked.fit);
     assert!(unchecked.cannot.iter().all(|item| item.starts_with("in")));
-    let roomy = target(9, Some(60), vec![]);
+    let roomy = target(9, Some(60));
     let schedule = super::schedule::compute(&conn, Some(&roomy), now, now);
     assert!(
-        schedule
-            .sitting(Some(&roomy), None, None, false)
-            .unchecked
-            .is_none(),
+        schedule.sitting(Some(&roomy), false).unchecked.is_none(),
         "with eight sittings left twelve checks fit"
     );
 }
@@ -1656,7 +1591,7 @@ fn a_first_right_answer_from_a_blank_page_is_a_pass_and_is_due_again() {
     assert_eq!(row["due_now"], false, "{row}");
     let later = row_of(&listed(&conn, None, noon() + 4 * DAY), "x");
     assert_eq!(later["due_now"], true, "{later}");
-    let goal = target(30, None, vec![]);
+    let goal = target(30, None);
     let tested = row_of(&listed(&conn, Some(goal), noon() + DAY), "x");
     assert_eq!(tested["due"], day_after(2), "with a test ahead: {tested}");
 }
@@ -1881,7 +1816,7 @@ fn an_item_settled_in_week_three_is_due_in_the_last_three_days_before_a_test_in_
     ] {
         pass_on(&mut conn, &mut n, "x", noon() + day * DAY, posed);
     }
-    let goal = || target(77, None, vec![]);
+    let goal = || target(77, None);
     let before = row_of(&listed(&conn, Some(goal()), noon() + 73 * DAY), "x");
     assert_eq!(
         before["due"],
@@ -2186,9 +2121,9 @@ fn two_tests() -> crate::course_map::RecordView {
             crate::course_map::RecordTarget {
                 slug: "near".into(),
                 label: "Quiz".into(),
-                ..target(3, None, vec![])
+                ..target(3, None)
             },
-            target(40, None, vec![]),
+            target(40, None),
         ],
         ..Default::default()
     }
@@ -2951,10 +2886,12 @@ fn the_sittings_lines_name_the_checks_and_say_nothing_about_minutes() {
     let now = noon() + 4 * DAY;
     assert_eq!(super::schedule::pace(&conn, now), Some(3.0));
     let checks = super::schedule::checks_alone(&conn, None, None, now, now, false).len();
-    assert_eq!(checks, 5);
-    let notice = super::schedule::due_fact(&conn, None, None, now, now, false).unwrap();
+    assert_eq!(checks, 4);
+    let notice = super::schedule::next_fact(&conn, None, None, now, now, false, &[]).unwrap();
     assert!(
-        notice.contains("5 to ask on their own") && !notice.contains("min"),
+        notice.starts_with(" Next in line: again ")
+            && notice.contains("; 3 more to come back.")
+            && !notice.contains("min"),
         "{notice}"
     );
     for checks_only in [false, true] {
@@ -2962,45 +2899,6 @@ fn the_sittings_lines_name_the_checks_and_say_nothing_about_minutes() {
             super::schedule::sitting_lines(&conn, None, None, now, now, checks_only).join("\n");
         assert!(!said.contains("minute"), "{said}");
     }
-}
-
-#[test]
-fn the_tasks_that_carry_due_items_are_listed_in_the_plans_order_and_the_neediest_is_named() {
-    let mut conn = store::in_memory().unwrap();
-    let mut n = 0;
-    miss(&mut conn, &mut n, "passed", noon());
-    pass_on(&mut conn, &mut n, "passed", noon() + DAY, "as_source");
-    miss(&mut conn, &mut n, "never", noon() + DAY + 10 * MINUTE);
-    let now = noon() + 3 * DAY;
-    let goal = target(
-        30,
-        Some(75),
-        vec![
-            ("task.first", vec!["task.first", "passed"]),
-            ("task.second", vec!["task.second", "never"]),
-        ],
-    );
-    let schedule = super::schedule::compute(&conn, Some(&goal), now, now);
-    let sitting = schedule.sitting(Some(&goal), None, None, false);
-    assert_eq!(sitting.tasks[0].0, "task.second");
-    let view = crate::course_map::RecordView {
-        targets: vec![goal],
-        ..Default::default()
-    };
-    let lines = super::schedule::sitting_lines(&conn, Some(&view), Some("m"), now, now, false);
-    let line = lines
-        .iter()
-        .find(|l| l.starts_with("Due, but the plan's next tasks ask them"))
-        .unwrap_or_else(|| panic!("{lines:#?}"));
-    let (first, second) = (
-        line.find("task.first carries").unwrap(),
-        line.find("task.second carries").unwrap(),
-    );
-    assert!(first < second, "{line}");
-    assert!(
-        line.contains("In a short sitting set task.second first."),
-        "{line}"
-    );
 }
 
 #[test]

@@ -31,7 +31,7 @@ export type Home = {
   checks_alone?: number | null;
   unchecked?: { never_passed: number; fit: number; cannot: string[] } | null;
   opening: { checks: number } | null;
-  first_due?: { name: string; day: string | null } | null;
+  next_up?: { name: string; why: string; day: string | null; block: string | null } | null;
   pace_minutes?: number | null;
   first_check?: string | null;
   first_check_id?: string | null;

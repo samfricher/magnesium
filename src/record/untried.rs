@@ -299,6 +299,12 @@ pub(crate) struct Askable {
     places: BTreeMap<String, usize>,
 }
 
+impl Askable {
+    pub(crate) fn has(&self, item: &str) -> bool {
+        self.places.contains_key(item) && self.items.iter().any(|one| one == item)
+    }
+}
+
 pub(crate) fn askable(view: &RecordView, target: &RecordTarget, cut: &BTreeSet<String>) -> Askable {
     let scope: Vec<String> = view
         .course

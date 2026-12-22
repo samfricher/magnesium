@@ -9,6 +9,7 @@ pub(crate) mod log;
 mod metrics;
 mod noticed;
 mod old_store;
+mod queue;
 mod schedule;
 mod search;
 mod standing;
@@ -28,6 +29,8 @@ mod machine_tests;
 mod metrics_tests;
 #[cfg(test)]
 mod noticed_tests;
+#[cfg(test)]
+mod queue_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
@@ -180,18 +183,18 @@ pub(crate) fn carrying(
     let Ok(Some(found)) = schedule_value(workspace, Some(target), now_ms) else {
         return Vec::new();
     };
-    found["sitting"]["tasks"]
+    found["sitting"]["queue"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|row| {
-            let task = row["task"].as_str()?.to_owned();
-            let carries = row["carries"]
+            let task = row["item"].as_str()?.to_owned();
+            let carries: Vec<String> = row["carries"]
                 .as_array()?
                 .iter()
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect();
-            Some((task, carries))
+            (!carries.is_empty()).then_some((task, carries))
         })
         .collect()
 }
@@ -219,15 +222,6 @@ pub(crate) fn handle_record(cwd: &Path, request: RecordRequest) -> Result<Value,
 pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64) -> Option<String> {
     let conn = store::open_read(workspace).ok()??;
     let thread = turn::thread_key(host);
-    let target: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-            [&thread],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?
-        .flatten();
     let any: bool = conn
         .query_row("SELECT EXISTS(SELECT 1 FROM turns)", [], |r| r.get(0))
         .ok()?;
@@ -235,6 +229,7 @@ pub(crate) fn state_text(workspace: &Workspace, host: &HostContext, now_ms: i64)
         return None;
     }
     let view = crate::course_map::record_view(workspace);
+    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
     let words = open_task_words(&conn, Some(&thread), now_ms);
     let lines = lines_of(
         workspace,
@@ -276,7 +271,7 @@ pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -
     let conn = store::open_read(workspace).ok()??;
     let thread = turn::thread_key(host);
     let view = crate::course_map::record_view(workspace);
-    let target = last_target(&conn, view.as_ref(), &thread);
+    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
     let lines = lines_of(
         workspace,
         &conn,
@@ -287,25 +282,6 @@ pub(crate) fn standing(workspace: &Workspace, host: &HostContext, now_ms: i64) -
         false,
     );
     (!lines.is_empty()).then_some(Standing { target, lines })
-}
-
-fn last_target(
-    conn: &rusqlite::Connection,
-    view: Option<&crate::course_map::RecordView>,
-    thread: &str,
-) -> Option<String> {
-    conn.query_row(
-        "SELECT target FROM turns WHERE target IS NOT NULL ORDER BY (thread = ?1) DESC, turn_no DESC LIMIT 1",
-        [thread],
-        |r| r.get(0),
-    )
-    .optional()
-    .ok()
-    .flatten()
-    .or_else(|| match view?.targets.as_slice() {
-        [only] => Some(only.slug.clone()),
-        _ => None,
-    })
 }
 
 pub(crate) fn carried(
@@ -345,7 +321,7 @@ pub(crate) fn opening_facts(
         return None;
     }
     let view = crate::course_map::record_view(workspace);
-    let target = last_target(&conn, view.as_ref(), &thread);
+    let target = schedule::current_target(&conn, view.as_ref(), Some(&thread), now_ms);
     let mut lines = lines_of(
         workspace,
         &conn,
@@ -689,16 +665,8 @@ pub(crate) fn open_lesson(workspace: &Workspace, host: &HostContext) -> Result<(
 
 pub(crate) fn closing(workspace: &Workspace, now_ms: i64) -> Option<crate::closing::Closing> {
     let conn = store::open_read(workspace).ok()??;
-    let target: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
-            [now_ms],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()?
-        .flatten();
     let view = crate::course_map::record_view(workspace);
+    let target = schedule::current_target(&conn, view.as_ref(), None, now_ms);
     schedule::closing(&conn, view.as_ref(), target.as_deref(), now_ms)
 }
 
@@ -859,15 +827,7 @@ pub(crate) fn answer_rows(
         return Ok(None);
     };
     let view = crate::course_map::record_view(workspace);
-    let slug: Option<String> = conn
-        .query_row(
-            "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
-            [now_ms],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(store::fail)?
-        .flatten();
+    let slug = schedule::current_target(&conn, view.as_ref(), None, now_ms);
     let target = slug
         .as_deref()
         .and_then(|slug| view.as_ref()?.targets.iter().find(|t| t.slug == slug));
@@ -1189,19 +1149,10 @@ pub(crate) fn schedule_value(
     let Some(conn) = store::open_read(workspace)? else {
         return Ok(None);
     };
-    let target = match target {
-        Some(slug) => Some(slug.to_owned()),
-        None => conn
-            .query_row(
-                "SELECT target FROM turns WHERE at_ms <= ?1 ORDER BY turn_no DESC LIMIT 1",
-                [now_ms],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()
-            .map_err(store::fail)?
-            .flatten(),
-    };
     let view = crate::course_map::record_view(workspace);
+    let target = target
+        .map(str::to_owned)
+        .or_else(|| schedule::current_target(&conn, view.as_ref(), None, now_ms));
     Ok(Some(schedule::to_json(
         &conn,
         view.as_ref(),

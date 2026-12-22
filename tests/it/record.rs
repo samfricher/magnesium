@@ -546,7 +546,7 @@ fn the_checks_command_poses_what_the_ask_again_list_has_due_and_the_sitting_clos
     );
     assert!(!notice.contains("quick checks"), "{notice}");
     assert!(
-        notice.contains("Checks due: 2 to ask on their own"),
+        notice.contains("Next in line: again sign-of-b, then again units-of-a-rate."),
         "{notice}"
     );
     let opened = turn(&e, json!({"message": "talk", "just_checks": true}));
@@ -1846,8 +1846,8 @@ fn the_kind_of_knowledge_goes_with_an_items_facts_and_a_sittings_first_turn_list
     let state = lines_of(&opened["state"]);
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these first, in this order"))
-        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+        .find(|line| line.starts_with("Set these next, in this order"))
+        .unwrap_or_else(|| panic!("nothing in line in {state:#?}"));
     assert!(
         ask.contains(
             "(Why a price ceiling causes a shortage), as it was first taught, causal model,"
@@ -1982,8 +1982,8 @@ fn a_sitting_opens_on_its_due_checks_and_each_task_and_key_is_written_before_it_
     let state = lines_of(&opened["state"]);
     let ask = state
         .iter()
-        .find(|line| line.starts_with("Ask these first, in this order"))
-        .unwrap_or_else(|| panic!("no due checks in {state:#?}"));
+        .find(|line| line.starts_with("Set these next, in this order"))
+        .unwrap_or_else(|| panic!("nothing in line in {state:#?}"));
     assert!(
         ask.find("outline.ceiling") < ask.find("outline.midpoint"),
         "the due checks, in order: {ask}"
@@ -2213,7 +2213,9 @@ fn checks_only_opening_facts_match_the_full_checks_budget_without_carried_or_blo
         json!({"session_id": THREAD, "cwd": e.workspace, "hook_event_name": "UserPromptSubmit", "prompt": "Just the quick checks.", "prompt_id": "w2"}),
     ));
     assert!(
-        reopened.contains("Checks due: 4 to ask on their own"),
+        reopened.contains(
+            "Next in line: again due-item-1, then again due-item-2; 2 more to come back."
+        ),
         "{reopened}"
     );
     assert!(
@@ -2288,9 +2290,12 @@ fn the_map_page_names_the_planned_task_that_carries_ideas_due_today() {
     turn(&e, json!({"message": "talk", "target": "m"}));
     stop(&e, "p2", "On we go.");
     let told = schedule(&e);
+    let row = told["sitting"]["queue"]
+        .as_array()
+        .and_then(|queue| queue.iter().find(|row| row["item"] == "task.rent"));
     assert_eq!(
-        told["sitting"]["tasks"],
-        json!([{"task": "task.rent", "carries": ["outline.ceiling", "outline.surplus"]}]),
+        row.map(|row| &row["carries"]),
+        Some(&json!(["outline.ceiling", "outline.surplus"])),
         "the page and the tutor's facts name the same task and ideas: {told}"
     );
     assert_eq!(page["sure_later"], Value::Null);

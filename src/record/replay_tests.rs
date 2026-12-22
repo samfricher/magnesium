@@ -120,9 +120,9 @@ fn learner(seed: u64, fixed: bool, checks_a_day: usize) -> Run {
             noon() + item as i64 * 2 * MINUTE + MINUTE,
         );
     }
-    let goal = target(DAYS_TO_TEST, None, vec![]);
+    let goal = target(DAYS_TO_TEST, None);
     let view = RecordView {
-        targets: vec![target(DAYS_TO_TEST, None, vec![])],
+        targets: vec![target(DAYS_TO_TEST, None)],
         ..RecordView::default()
     };
     let mut checks = 0;

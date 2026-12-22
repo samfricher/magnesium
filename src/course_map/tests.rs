@@ -1212,6 +1212,31 @@ fn a_sections_share_is_a_floor_plus_the_listed_exercises_that_use_it() {
 }
 
 #[test]
+fn an_exercise_nobody_put_in_scope_still_weighs_on_what_it_asks_until_it_is_cut() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [{"file": "Materials/week8-list.png", "kind": "exercise", "title": "gate values", "ref": "2"}],
+        "links": [{"item": "week8-list.2", "uses": ["lec08.5"]}],
+        "scope": [{"ref": "lec08", "state": "in"}]}))
+    .unwrap();
+    let listed = |store: &MapStore| {
+        shares(store)
+            .into_iter()
+            .map(|(id, _, listed, ..)| (id, listed))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(&store)[1], ("lec08.4".to_owned(), 1));
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "week8-list.2", "state": "cut", "reason": "not on this test"}]}),
+    )
+    .unwrap();
+    assert_eq!(listed(&store)[1], ("lec08.4".to_owned(), 0));
+}
+
+#[test]
 fn a_sections_share_falls_back_to_its_headings_only_when_nothing_else_is_on_the_map() {
     let (mut store, folder) = course();
     write(
@@ -1271,6 +1296,19 @@ fn a_past_papers_marks_follow_its_uses_and_its_trace_and_leave_no_section_at_zer
             ("lec08.6".to_owned(), 1, 2, 5.0, 41.7),
         ]
     );
+}
+
+#[test]
+fn once_ideas_are_mapped_a_heading_that_asks_nothing_takes_no_share_from_what_is_asked() {
+    let (mut store, folder) = course();
+    write(&mut store, &folder, json!({"action": "write", "target": "m",
+        "items": [{"file": "lec08", "kind": "idea", "title": "what a gate does", "ref": "gate", "parent": "lec08.4"}],
+        "scope": [{"ref": "lec08", "state": "in"}]}))
+    .unwrap();
+    let found = shares(&store);
+    let share = |id: &str| found.iter().find(|row| row.0 == id).unwrap().4;
+    assert!(share("lec08.4") > share("lec08.1"), "{found:?}");
+    assert!(share("lec08.4") > 100.0 / 3.0, "{found:?}");
 }
 
 #[test]
@@ -2754,10 +2792,14 @@ fn a_bridge_is_in_scope_with_the_ideas_it_joins_and_has_their_larger_share() {
     let (mut store, folder) = ways();
     let map = Map::load(&store.conn).unwrap();
     assert!(map.in_scope("m").items.contains(&"bridge.gated".to_owned()));
-    let shares = super::facts::shares(&map, "m");
-    let larger = shares["lec08.1"].max(shares["lec08.4"]);
-    assert_eq!(shares["bridge.gated"], larger);
-    assert_eq!(shares["week8-list.1"], shares["lec08.1"]);
+    let topics = super::facts::topics(&map, "m");
+    let share = |item: &str| topics[item].share;
+    assert_eq!(
+        share("bridge.gated"),
+        share("lec08.1").max(share("lec08.4"))
+    );
+    assert_eq!(share("week8-list.1"), share("lec08.1"));
+    assert_eq!(topics["week8-list.1"].id, topics["lec08.1"].id);
     write(
         &mut store,
         &folder,

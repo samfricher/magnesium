@@ -11,7 +11,7 @@ registerHooks({
     }
   },
 });
-const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, firstDue, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
+const { checkKicker, checksAlone, checksDueWords, courseFact, dueWords, nextUp, firstQuestion, latestSkill, namedSessions, nextOf, openedDay, startsWithWords, planDay, uncheckedWords } = await import("../src/next.ts");
 
 const item = (id, title, status, day = null, note = null) => ({ id, title, status, day, note });
 const session = (session, title, more = {}) => ({ session, title, opening: "", first_ms: 1, last_ms: 1, turns: 2, current: false, opened_ms: 1, ...more });
@@ -106,11 +106,11 @@ assert.equal(latestSkill([]), null);
 assert.equal(latestSkill([mark("a", "2026-10-29 09:00", "interval width"), mark("41:week6.clt", "2026-12-05 10:00", "The central limit theorem")]), "The central limit theorem", "the last thing worked on is named by the answers list alone");
 assert.equal(latestSkill([mark("a", "2026-12-05 10:00", "  ")]), null);
 
-assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: "2026-12-04" }, sitting: null }), "When x-bar is normal, from Fri 4 Dec");
-assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: null }, sitting: null }), "When x-bar is normal");
-assert.equal(firstDue({ first_due: null, sitting: null }), null, "nothing is named when the record has nothing due");
-assert.equal(firstDue({ first_due: { name: "When x-bar is normal", day: null }, sitting: { name: "Midterm 2023" } }), null, "not while a paper runs");
-assert.equal(firstDue(null), null);
+assert.equal(nextUp({ next_up: { name: "When x-bar is normal", day: "2026-12-04" }, sitting: null }), "When x-bar is normal, from Fri 4 Dec");
+assert.equal(nextUp({ next_up: { name: "When x-bar is normal", day: null }, sitting: null }), "When x-bar is normal");
+assert.equal(nextUp({ next_up: null, sitting: null }), null, "nothing is named when the record has nothing due");
+assert.equal(nextUp({ next_up: { name: "When x-bar is normal", day: null }, sitting: { name: "Midterm 2023" } }), null, "not while a paper runs");
+assert.equal(nextUp(null), null);
 
 const day = new Date(2026, 10, 17, 12);
 const at = (daysAgo) => new Date(2026, 10, 17 - daysAgo, 9).getTime();

@@ -88,13 +88,44 @@ fn left(
 }
 
 fn goal(slug: &str, test_in_days: Option<i64>) -> RecordTarget {
-    let base = target(test_in_days.unwrap_or(10), None, vec![]);
+    let base = target(test_in_days.unwrap_or(10), None);
     RecordTarget {
         slug: slug.into(),
         label: slug.to_uppercase(),
         at: test_in_days.and(base.at.clone()),
         ..base
     }
+}
+
+#[test]
+fn a_new_conversation_is_about_the_test_to_come_once_the_last_one_is_over() {
+    let mut conn = store::in_memory().unwrap();
+    let view = RecordView {
+        targets: vec![goal("m", Some(1)), goal("final", Some(30))],
+        ..RecordView::default()
+    };
+    let current = |conn: &Connection, thread: Option<&str>, now: i64| {
+        super::schedule::current_target(conn, Some(&view), thread, now)
+    };
+    assert_eq!(
+        current(&conn, None, noon()),
+        None,
+        "two tests to come and nothing said: neither is picked"
+    );
+    assert_eq!(
+        current(&conn, None, noon() + 2 * DAY).as_deref(),
+        Some("final"),
+        "with one test left, it is that one before any turn is made"
+    );
+    super::tests::say(&mut conn, 1, json!({"message": "talk"}), noon());
+    assert_eq!(current(&conn, None, noon()).as_deref(), Some("m"));
+    let after = noon() + 2 * DAY;
+    assert_eq!(current(&conn, None, after).as_deref(), Some("final"));
+    assert_eq!(
+        current(&conn, Some("claude:lesson"), after).as_deref(),
+        Some("m"),
+        "the conversation about the test that is over stays about it"
+    );
 }
 
 fn missed(conn: &mut Connection) {
@@ -607,4 +638,61 @@ fn a_record_from_version_five_gains_the_moves_table() {
         )
         .unwrap();
     assert_eq!((version.as_str(), triggers), ("10", 2));
+}
+
+fn missed_before(item: &str, mark: &str, help: &str) -> RecordView {
+    let mut view = RecordView::default();
+    view.items
+        .insert(item.into(), "Prove the doubling bound".into());
+    view.missed_before.insert(
+        item.into(),
+        crate::course_map::MissedBefore {
+            at_ms: noon() - 40 * DAY,
+            mark: mark.into(),
+            help: help.into(),
+            sure: Some("sure".into()),
+            question: "Show that doubling a string adds at most a constant.".into(),
+        },
+    );
+    view
+}
+
+#[test]
+fn a_miss_from_before_this_record_is_due_until_it_is_answered_here() {
+    use super::schedule::compute_in;
+    let mut conn = store::in_memory().unwrap();
+    let view = missed_before("x", "wrong", "none");
+    let first = compute_in(&conn, Some(&view), None, noon(), noon());
+    let x = &first.items["x"];
+    assert!(x.due_on(first.today) && x.passes.is_empty(), "{x:?}");
+    assert!(x.sure_wrong, "{x:?}");
+    assert_eq!(
+        x.broke.as_deref(),
+        Some("it was asked “Show that doubling a string adds at most a constant”")
+    );
+    let mut n = 0;
+    pass_on(&mut conn, &mut n, "x", noon() + MINUTE, "new_setting");
+    let after = compute_in(&conn, Some(&view), None, noon(), noon() + 10 * MINUTE);
+    let x = &after.items["x"];
+    assert_eq!(x.passes.len(), 1, "{x:?}");
+    assert!(!x.sure_wrong && !x.due_on(after.today), "{x:?}");
+}
+
+#[test]
+fn an_item_off_the_map_or_cut_does_not_come_back_from_before() {
+    use super::schedule::compute_in;
+    let conn = store::in_memory().unwrap();
+    let mut view = missed_before("x", "partly", "hint");
+    view.retired.insert("x".into());
+    view.items.clear();
+    assert!(
+        compute_in(&conn, Some(&view), None, noon(), noon())
+            .items
+            .is_empty()
+    );
+    let view = missed_before("x", "partly", "hint");
+    let mut goal = target(5, None);
+    goal.cut.insert("x".into());
+    let plan = compute_in(&conn, Some(&view), Some(&goal), noon(), noon());
+    assert!(!plan.items["x"].due_on(plan.today));
 }

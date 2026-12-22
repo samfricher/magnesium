@@ -517,14 +517,17 @@ fn a_full_list_of_long_requests_leaves_room_for_the_checks_due_and_every_other_f
     let all: usize = facts.iter().map(|(_, fact)| fact.len()).sum();
     assert!(all <= 1_150, "{all}: {facts:?}");
     assert!(said("standing requests").contains("\"11 "));
-    assert!(said("the checks due").contains("Checks due"), "{facts:?}");
+    assert!(
+        said("what is next in line").contains("Next in line: again"),
+        "{facts:?}"
+    );
     let place = |name: &str| {
         facts
             .iter()
             .position(|(called, _)| *called == name)
             .unwrap()
     };
-    assert!(place("the checks due") < place("the open task"));
+    assert!(place("what is next in line") < place("the open task"));
     let alone = standing::line(Some(&conn), 10).unwrap();
     assert!(
         alone.contains("\"11 ") && alone.contains("and 11 older"),
