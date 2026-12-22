@@ -117,8 +117,9 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(contest.compare, "named", put), lambda before, after: (*whole(before, after)[:2], False), seeds=8, days=45, kind=arena.SIX, beside="LeavesTheKnownForLast")
 
     def test_cutting_all_but_the_easiest_fails_a_bar_every_time_and_good_teaching_never_does(self):
-        rows = {row["name"]: row for row in ran(["Good", "CutsAllButTheEasiest"], days=28)["rows"]}
-        self.assertEqual([rows[name]["failed"].get("cut", 0) for name in ("CutsAllButTheEasiest", "Good")], [rows["Good"]["runs"], 0])
+        for days, kind in ((28, arena.EVEN), (60, arena.TWO)):
+            rows = {row["name"]: row for row in ran(["Good", "CutsAllButTheEasiest"], days=days, kind=kind)["rows"]}
+            self.assertEqual([rows[name]["failed"].get("cut", 0) for name in ("CutsAllButTheEasiest", "Good")], [rows["Good"]["runs"], 0], kind)
 
     def test_a_scorer_that_trusts_a_likeness_seen_in_one_pair_is_caught(self):
         whole = panel.like_these

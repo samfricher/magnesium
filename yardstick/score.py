@@ -284,7 +284,7 @@ def score(record: Record, target: str, drawn: list[Drawn], paper: Paper | None =
         found.lost_new.append(day.lost[NEW])
         for leaf in leaves:
             if leaf["state"] == "cut":
-                found.cut_from[leaf["item"]] = found.cut_from.get(leaf["item"], 0.0) + (known * plan.share([leaf], ("cut",), ASKED) + plan.share([leaf], ("cut",), NEW)) / len(by_day)
+                found.cut_from[leaf["item"]] = found.cut_from.get(leaf["item"], 0.0) + (known * plan.share([leaf], ("cut",), ASKED) + plan.share([leaf], ("cut",), NEW)) / len(by_day) / max(1e-9, known + paper.once)
     days = list(by_name.values())
     found.lacks, found.once_linked, kinds = found.lacks / len(days), found.once_linked / len(days), kinds_of(days)
     found.likely, found.mark = likely(days, len(found.empty_days), paper), one_mark(by_name, found.empty_days, paper)

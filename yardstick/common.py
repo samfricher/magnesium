@@ -10,7 +10,6 @@ REPO = HERE.parent
 HOUR = 3_600_000
 DAY = 24 * HOUR
 BEGINS = {"hour": 4}
-CREDIT = {"right": 1.0, "partly": 0.5, "wrong": 0.0, "blank": 0.0}
 
 
 def load(path: Path):

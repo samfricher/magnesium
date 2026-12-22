@@ -5,7 +5,6 @@ import hashlib
 import json
 import sys
 import time
-from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
