@@ -219,6 +219,8 @@ def options(words=None) -> argparse.Namespace:
     t.add_argument("--before", type=Path, default=Path("/Applications/Magnesium.app/Contents/MacOS/magnesium"), help="the build to compare with; the installed one when left out")
     t.add_argument("--after", type=Path, required=True, help="the changed build")
     t.add_argument("--pages", type=Path, default=REPO / "app/dist", help="the app's built pages")
+    t.add_argument("--before-pages", type=Path, help="the app's built pages for the first build, when the app itself has changed")
+    t.add_argument("--before-host", type=Path, help="the hidden window's program for the first build, when the app itself has changed")
     t.add_argument("--host", type=Path, default=REPO / "app/target/debug/mg-headless", help="the hidden window's program")
     t.add_argument("--at-once", type=int, default=4)
     m = moves.add_parser("markers", help="Give the markers and the trial's readers their own exams; run it after a model or a prompt changes")
@@ -252,12 +254,13 @@ def main():
         print(compared(*[json.loads(path.read_text(encoding="utf-8")) for path in (args.before, args.after)]))
     elif args.move == "trial":
         import trial
-        for path in (args.before, args.after, args.pages, args.host):
+        windows = ((args.before_pages or args.pages).resolve(), (args.before_host or args.host).resolve()), (args.pages.resolve(), args.host.resolve())
+        for path in (args.before, args.after, *windows[0], *windows[1]):
             if not path.exists():
                 raise SystemExit(f"{path} is not there; build it first")
-        result = trial.held(args.before.resolve(), args.after.resolve(), args.out.resolve(), args.pages.resolve(), args.host.resolve(), args.at_once)
+        result = trial.held(args.before.resolve(), args.after.resolve(), args.out.resolve(), windows, args.at_once)
         print(trial.shown(result))
-        sys.exit(0 if result["says"].startswith("No loss found") else 1)
+        sys.exit(0 if result["says"].startswith("No loss found") else 2 if "No loss found" in result["says"] else 1)
     elif args.move == "markers":
         import published
         import readers

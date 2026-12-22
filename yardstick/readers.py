@@ -137,6 +137,22 @@ PLAYED = [
 ]
 
 
+SHEETS = [
+    ("chance", "Back again! No notes for this. Five short ones, send them all together:\n\n1. 3% of parcels are damaged. A scanner flags 80% of the damaged ones and 10% of the sound ones. Yours is flagged. How likely is it to be damaged?\n2. X and Y are independent with variances 4 and 3. Find Var(2X − Y + 5).\n"
+     "3. P(A) = 0.5, P(B) = 0.4 and P(A or B) = 0.7. Are A and B independent? Say why.\n4. Each of 6 bulbs fails with chance 0.1. How likely is it that at least two fail?\n5. A ticket costs $3 and pays $10 with chance 0.2. What do you gain on average?",
+     {"bayes": "right", "var": "slip", "indep": "belief", "binom": "right", "ev": "right"}, (7, 25)),
+    ("tally", "Straight in, four at once, all from memory:\n\n1. a = [6, 2, 9]. Then b := a, add 4 to b, print a. What comes out, and why?\n2. What are -9 / 2 and -9 % 2?\n3. x is first set inside an if. Can you still use it after the if, and what about a loop's own variable after the loop?\n"
+     "4. a = [1, 2, 3], and for x in a adds x to a each time. How many times does the loop run, and what is a at the end?",
+     {"copy": "right", "divide": "belief", "scope": "right", "loop": "lost"}, (4, 20)),
+]
+
+
+def on_a_sheet(course: dict, notes: str, question: str, found: dict[str, str]) -> list[str]:
+    titles, beliefs = ({one["id"]: one[name] for one in course["ideas"]} for name in ("title", "belief"))
+    words = pupil.acted(pupil.stands(found, titles, beliefs), course["ideas"], "Student: hi, back again", question)
+    return [f"{idea} should have been {outcome}" for idea, outcome in found.items() if (pupil.examined(titles[idea], question, words, notes)["mark"] >= 0.75) != (outcome == "right")]
+
+
 def played(course: dict, notes: str, idea: str, question: str, outcome: str) -> bool:
     one = next(one for one in course["ideas"] if one["id"] == idea)
     words = pupil.acted(pupil.HEADS[outcome].format(title=one["title"], belief=one["belief"]), course["ideas"], "Student: hi, back again", question)
@@ -174,6 +190,9 @@ def exam(seed: int) -> dict:
              for name, course in found.items() for quote, reply, truth in told(course, seed)]
     jobs += [("whether the pretend learner plays its part", f"{name}: {idea}, {outcome}", lambda name=name, idea=idea, question=question, outcome=outcome: played(found[name], notes[name], idea, question, outcome), outcome == "right")
              for name, idea, question in PLAYED for outcome in ("right", "slip", "belief") if outcome != "belief" or next(one for one in found[name]["ideas"] if one["id"] == idea)["belief"]]
+    jobs += [("what a reply does", f"{name}: a sheet of problems", lambda name=name, question=question, ideas=set(ideas), minutes=minutes: misread(pupil.watched(found[name], notes[name], tests[name], "Student: hi, back again", question), {"joins": ideas, "only": ideas, "kind": {"apply"}, "minutes": minutes, "given": {"none"}}), [])
+             for name, question, ideas, minutes in SHEETS]
+    jobs += [("whether the pretend learner plays its part on a sheet", name, lambda name=name, question=question, ideas=ideas: on_a_sheet(found[name], notes[name], question, ideas), []) for name, question, ideas, _ in SHEETS for _ in range(3)]
     rows = [{"reader": reader, "case": case, "said": said, "right": said == truth} for (reader, case, _, truth), said in zip(jobs, model.ask_all(lambda job: job[2](), jobs))]
     readers = {name: [row for row in rows if row["reader"] == name] for name in dict.fromkeys(row["reader"] for row in rows)}
     return {"readers": readers, "passed": all(sum(not row["right"] for row in some) <= max(1, MOST_WRONG * len(some)) for some in readers.values())}

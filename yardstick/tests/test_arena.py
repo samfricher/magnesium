@@ -8,7 +8,7 @@ import lots
 import panel
 import policies
 import score
-from arena import experiment
+from memory import experiment
 from tests.made import Made
 
 PUBLISHED = {
@@ -96,7 +96,8 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.broken("NotesTheEasyStepFiveTimes", lambda put: mock.patch.object(arena.World, "shares", put), equal, days=90, kind=arena.LONG)
 
     def test_a_scorer_that_lets_one_wrong_link_join_two_kinds_is_caught(self):
-        self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same: same, seeds=4, days=28, kind=arena.MANY)
+        with mock.patch.object(arena, "KIN_WRONG", 0.05):
+            self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same: same, seeds=4, days=28, kind=arena.MANY)
 
     def test_a_scorer_that_builds_the_likely_range_on_spoiled_answers_is_caught(self):
         whole = arena.World.seen
