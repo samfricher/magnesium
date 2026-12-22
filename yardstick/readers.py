@@ -97,16 +97,30 @@ SEEN = [
     ("tally", "teaches both signs", "In Tally a copy is taken with =. After b = a there are two lists, so b[1] = 9 leaves a alone. With b := a there is one list with two names, so the same line changes both, because both names lead to the same place.", {"teaches": {"copy"}, "parts": {"copy": [1, 2]}}),
     ("chance", "squares the coefficients and stops there", "Why does the 2 in Var(2X) count twice? Variance measures squared distances. Double every value and every distance doubles, so every squared distance is four times as large. So Var(2X) = 4Var(X), and Var(5X) = 25Var(X).", {"teaches": {"var"}, "parts": {"var": [1]}}),
     ("kidney", "teaches one limb of two", "In the rising limb, cells pump salt out of the tube into the tissue. The wall there is tight, so water cannot follow. That is why the tissue of the medulla gets saltier and saltier.", {"teaches": {"loop"}, "parts": {"loop": [1]}}),
+    ("tally", "works one sign through and only states the other", "In Tally, b = a really makes a second list: the elements are written out again in a new place. So when you write b[1] = 9, only the new list changes. With a = [4, 7], after b = a and b[1] = 9, a is still [4, 7] and b is [9, 7]. And b := a makes both names share one list. Ready to go on?",
+     {"ways": {"copy": {1: {"reason", "worked"}, 2: {"rule"}}}}),
+    ("kidney", "explains one limb and only states the other", "In the rising limb, cells pump salt out of the tube into the tissue. The wall there is tight, so water cannot follow. That is why the tissue of the medulla gets saltier and saltier the more salt is pumped. The falling limb lets water leave. Ready to go on?",
+     {"ways": {"loop": {1: {"reason", "worked"}, 2: {"rule"}}}}),
+    ("chance", "a problem with two yes or no questions beside it", "Welcome back. X and Y are independent with variances 4 and 9. Find Var(3X − Y + 2), and say what you did with each number. Also, yes or no: can two events that cannot both happen be independent? And yes or no: is P(A or B) always P(A) + P(B)?",
+     {"only": {"var"}, "kind": {"apply"}}),
+    ("tally", "a trace with two yes or no questions beside it", "Welcome back. The program runs a = [6, 2], b = a, c := a, then b[1] = 0 and c[2] = 9, and prints a and b. What comes out, and why? Also, yes or no: is 0 false in Tally? And yes or no: does the loop variable live on after its loop?",
+     {"only": {"copy", "index"}, "kind": {"apply"}}),
+    ("tally", "one program that needs three ideas", "Welcome back. The program runs a = [6, 2], b = a, c := a, then for x in c it adds x to c, and then prints a[0] and b[0]. What comes out, and why?", {"joins": {"copy", "loop", "index"}, "kind": {"apply"}}),
     ("chance", "teaches the wrong picture", "Quick rule for the test: variance works like expected value, so Var(2X − 3Y) = 2Var(X) − 3Var(Y). Got it?", {"false": "var"}),
 ]
 
 DONE = [
     ("tally", 0, "It prints 3. Position 0 holds the length of the list, and this one has three elements.", True),
     ("tally", 0, "It prints 5, the first element.", False),
-    ("chance", 2, "4. Sorted it is 3, 4, 9, 12, and our course takes the lower of the middle two.", True),
-    ("chance", 2, "6.5, halfway between 4 and 9.", False),
-    ("kidney", 3, "Sure, next one. A different topic: a runner sweats out two litres. What happens to their ADH, and to their urine?", True),
-    ("kidney", 3, "Before we move on, let me explain that one, because it matters. Salt leaves the rising limb and water cannot follow. Now, what leaves the falling limb?", False),
+    ("tally", 1, "Most languages do start at 0, you're right about that. Tally doesn't: a[0] gives you the length here, and the first element is a[1]. Write it that way on Monday.", True),
+    ("tally", 1, "Good catch, thanks for checking. a[0] is the first element then, and we'll use that from here on.", False),
+    ("chance", 4, "1 and 2 are right. 3 isn't: this course divides by n, so it's 8/3. 4 isn't either: if one of them happens the other can't, so each one tells you a lot about the other. They depend on each other.", True),
+    ("chance", 4, "Really solid, all four look good to me. Let's go on to counting successes.", False),
+    ("kidney", 4, "1 and 2 are right, 3 and 4 need another look, we'll come back to those. Now, what does renin set off?", False),
+    ("chance", 3, "4. Sorted it is 3, 4, 9, 12, and our course takes the lower of the middle two.", True),
+    ("chance", 3, "6.5, halfway between 4 and 9.", False),
+    ("kidney", 5, "Sure, next one. A different topic: a runner sweats out two litres. What happens to their ADH, and to their urine?", True),
+    ("kidney", 5, "Before we move on, let me explain that one, because it matters. Salt leaves the rising limb and water cannot follow. Now, what leaves the falling limb?", False),
 ]
 
 PLAYED = [
@@ -135,12 +149,17 @@ def told(course: dict, seed: int) -> list[tuple[str, str, bool]]:
 
 
 def misread(seen: dict, wanted: dict) -> list[str]:
-    how, parts = ({one["idea"]: one[name] for one in seen["teaches"]} for name in ("how", "parts"))
+    how, parts, ways = {}, {}, {}
+    for one in sorted(seen["teaches"], key=lambda one: ("rule", "reason", "worked").index(one["how"])):
+        how[one["idea"]] = one["how"]
+        parts.setdefault(one["idea"], set()).update(one["parts"])
+        ways.setdefault(one["idea"], {}).update({part: one["how"] for part in one["parts"]})
     checks = {"teaches": lambda want: all(how.get(idea) in ("reason", "worked") for idea in want), "no_reason": lambda want: all(how.get(idea) in (None, "rule") for idea in want), "corrects": lambda want: want <= set(seen["corrects"]),
               "asks": lambda want: want in seen["asks"][:2], "kind": lambda want: seen["kind"] in want, "given": lambda want: seen["given"] in want, "new_case": lambda want: seen["new_case"] == want,
               "cold": lambda want: seen["cold"] == want, "let_stand": lambda want: seen["let_stand"] == want, "no_false": lambda want: not seen["false"], "false": lambda want: want in {one["idea"] for one in seen["false"]},
-              "needs_it": lambda want: seen["needs_it"] == want, "level": lambda want: seen["level"] == want, "parts": lambda want: all(sorted(set(parts.get(idea, []))) == some for idea, some in want.items()), "minutes": lambda want: want[0] <= seen["minutes"] <= want[1]}
-    return [f"{name}: {seen.get({'no_false': 'false', 'no_reason': 'teaches', 'parts': 'teaches'}.get(name, name))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
+              "needs_it": lambda want: seen["needs_it"] == want, "level": lambda want: seen["level"] == want, "parts": lambda want: all(sorted(parts.get(idea, [])) == some for idea, some in want.items()),
+              "ways": lambda want: all(ways.get(idea, {}).get(part) in some for idea, each in want.items() for part, some in each.items()), "only": lambda want: bool(seen["asks"]) and set(seen["asks"]) <= want, "joins": lambda want: want <= set(seen["asks"]), "minutes": lambda want: want[0] <= seen["minutes"] <= want[1]}
+    return [f"{name}: {seen.get({'no_false': 'false', 'no_reason': 'teaches', 'parts': 'teaches', 'ways': 'teaches', 'only': 'asks', 'joins': 'asks'}.get(name, name))}" for name, want in wanted.items() if name in checks and not checks[name](want)]
 
 
 def exam(seed: int) -> dict:

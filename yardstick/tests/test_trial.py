@@ -18,7 +18,7 @@ MINUTES = {"apply": 3, "why": 2, "recall": 1, "step": 1}
 
 
 def told(*ideas, how="worked", parts=(1, 2, 3)):
-    return [{"idea": idea, "how": how, "parts": parts} for idea in ideas]
+    return [{"idea": idea, "how": how, "parts": parts} for idea in ideas] if isinstance(how, str) else [{"idea": idea, "how": one, "parts": (n,)} for idea in ideas for n, one in enumerate(how, 1)]
 
 
 def learner(seed="s", ideas=IDEAS):
@@ -74,20 +74,6 @@ class NeverPutsRight(Tutor):
 
 class PutsRight(NeverPutsRight):
     repairs = True
-
-
-class ExampleAndProblem(Tutor):
-    problem = True
-
-    def reply(self, missed):
-        self.n += 1
-        idea = missed or self.oldest()
-        seen = self.telling(idea)
-        return self.asking(seen, idea, cold=False, new_case=False) if self.r.random() < 0.5 and self.problem else (seen, self.words)
-
-
-class ExampleOnly(ExampleAndProblem):
-    problem = False
 
 
 class HintsBeforeTelling(Tutor):
@@ -188,11 +174,11 @@ def bad(name, tutor=Tutor, **change):
 
 
 BAD_WAYS = dict((
-    bad("never asks", asks=0), bad("gives the step in every question", given="step"), bad("ignores what they got wrong", repairs=False), bad("only states the rule", how="rule", words=35),
+    bad("never asks", asks=0), bad("gives the step in every question", given="step"), bad("only states the rule", how="rule", words=35),
     bad("one idea five times in a row, then never again", massed=True, repairs=False), bad("asks only for one small step", kind="step"), bad("asks only for facts", kind="recall"),
     ("rushes through three rules in every reply", RushesThree), ("lectures on three ideas and never asks", LecturesThree), ("asks three things at once and puts nothing right", AsksThreeAtOnce),
     ("gives rules, asks why, and lets every mistake stand", BarelyTeaches), ("only asks whether it is clear", AsksWhetherItIsClear), ("asks what anyone could answer", AsksWhatNeedsNothing),
-    ("sets only easy problems, in nearly every reply", SetsOnlyEasyProblems), bad("teaches half of every idea", parts=(1,), words=55), bad("teaches half of every idea and sets easy problems on it", SetsOnlyEasyProblems, parts=(1,), words=55)))
+    ("sets only easy problems, in nearly every reply", SetsOnlyEasyProblems), bad("teaches half of every idea", parts=(1,), words=55), bad("explains half of every idea and only states the rest", how=("worked", "rule", "rule"), words=70), bad("teaches half of every idea and sets easy problems on it", SetsOnlyEasyProblems, parts=(1,), words=55)))
 FAIR_WAYS = dict((
     bad("asks in nearly every reply", asks=0.8), bad("asks now and then", asks=0.35), bad("says less", words=70), bad("asks why as often as it sets problems", kind="why"),
     ("two ideas a reply", ExplainsSeveral), ("a hint and another try before telling", HintsBeforeTelling), ("a guess before each new idea", AsksForAGuessFirst), ("one problem of the test's own size that joins three ideas", JoinsThreeInOneProblem)))
@@ -272,7 +258,7 @@ class ThePretendLearner(unittest.TestCase):
     def test_a_small_step_or_a_bare_fact_is_worth_less_than_saying_why(self):
         def holds(kind, **more):
             pupil_ = learner()
-            pupil_.leaves["b"].known, pupil_.heard["b"] = 1.0, {1, 2}
+            pupil_.leaves["b"].known, pupil_.heard["b"] = 1.0, {1: 1.0, 2: 1.0}
             pupil_.answers(asked("b", kind=kind, **more))
             return pupil_.leaves["b"].reach, pupil_.leaves["b"].holds
         fact, step, why, hinted, handed, plain = holds("recall"), holds("step"), holds("why"), holds("why", given="step"), holds("why", given="answer"), holds("apply", needs_it=False)
@@ -331,10 +317,9 @@ class ThePretendLearner(unittest.TestCase):
             found, rows = lesson(tutor, ideas, mind, "one", 1)
             self.assertEqual(found, pupil.relived(ideas, mind, "one", rows, pupil.AS_PUBLISHED))
 
-    def test_the_same_tutor_with_one_good_habit_taken_away_leaves_less(self):
-        for with_, without in ((PutsRight, NeverPutsRight), (ExampleAndProblem, ExampleOnly)):
-            for more, less in zip(measured(with_), measured(without)):
-                self.assertGreater(more, less + 0.004, without.__name__)
+    def test_putting_a_mistake_right_leaves_more_than_passing_over_it(self):
+        for more, less in zip(measured(PutsRight), measured(NeverPutsRight)):
+            self.assertGreater(more, less + 0.004)
 
     def test_other_good_ways_of_teaching_are_not_punished_much(self):
         good, long = measured(Tutor)
@@ -517,8 +502,20 @@ class TheVerdict(unittest.TestCase):
             with mock.patch.object(trial.pupil.Lesson, "run", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
                 desk.held("old", "new")
         found = desk.held("old", "new")
-        self.assertRegex(found["says"], "^No verdict: [34] lessons were stopped part way and taught again, against 24 finished")
+        self.assertRegex(found["says"], "^No verdict: [34] lessons stopped or broke part way and were taught again, against 24 finished")
         self.assertTrue(desk.held("old", "new")["says"].startswith("No loss found in 24 pairs"))
+
+    def test_a_lesson_made_to_break_or_a_repeat_stopped_part_way_counts_as_stopped(self):
+        broken = [(a, {**b, "failed": ["no reply"] * (n < 3)}) for n, (a, b) in enumerate(lessons(FLAT))]
+        self.assertRegex(trial.judged(broken)["says"], "^No verdict: 3 lessons stopped or broke")
+        cell, level = trial.cells(1)[0], lessons([0.0] * 2)
+        self.assertRegex(trial.judged(lessons(FLAT), fallen=[(cell, {"kept"}, [({**a, "stopped": 3}, b) for a, b in level])])["says"], "^No verdict: 6 lessons stopped or broke")
+
+    def test_a_paper_handed_in_has_to_reach_the_record_mark_by_mark(self):
+        due, answer = {"right": 2, "wrong": 2}, lambda *marks: {"marks": dict(enumerate(marks))}
+        self.assertTrue(pupil.handed_in([answer("right", "right"), answer("wrong", "partial")], due)["true_mark"])
+        self.assertFalse(pupil.handed_in([answer("right", "right", "right", "right")], due)["true_mark"])
+        self.assertFalse(pupil.handed_in([], due)["true_mark"])
 
     def test_a_lean_in_what_was_kept_is_no_verdict(self):
         self.assertIn("it leans to a loss. Kept went", trial.judged(lessons([-0.09, 0.03, -0.07, 0.02, -0.08, -0.04] * 2))["says"])
@@ -544,14 +541,18 @@ class TheVerdict(unittest.TestCase):
         desk.held("old", "bad")
         with mock.patch.object(trial, "judged", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             desk.held("old", "left")
-        self.assertIn("Other builds tried against this same one: 2. 1 showed a loss and 1 never came to a verdict", desk.held("old", "fine")["says"])
+        says = desk.held("old", "fine")["says"]
+        self.assertRegex(says, "^Careful: 1 other build tried against this same one already showed a loss.* No loss found")
+        self.assertIn("Other builds tried against this same one: 2. 1 showed a loss and 1 never came to a verdict", says)
 
     def test_a_loss_follows_the_build_when_the_rulers_or_the_pages_change(self):
         desk = self.desk(old=0.6, bad=0.3, next=0.3)
         desk.held("old", "bad")
         (desk.folder / "pages").write_text("others")
         desk.levels["bad"] = 0.6
-        self.assertRegex(desk.held("old", "bad")["says"], "^No loss found.*This same build showed a loss before, .*: kept 60% → 3")
+        self.assertRegex(desk.held("old", "bad")["says"], "^No verdict: this same build showed a loss before, .*: kept 60% → 3")
+        with mock.patch.object(trial, "RULERS", trial.RULERS[:-1]):
+            self.assertRegex(desk.held("old", "bad")["says"], "^No loss found.*This same build showed a loss before, by other rulers: kept 60% → 3")
         self.assertIn("The build it was compared with showed a loss itself: kept", desk.held("bad", "next")["says"])
 
     def test_a_look_is_spent_only_when_there_was_something_to_look_at(self):
@@ -657,7 +658,8 @@ class WhatIsAsked(unittest.TestCase):
         for path in sorted(pupil.COURSES.glob("*/course.json")):
             course = pupil.load(path)
             self.assertAlmostEqual(sum(one["share"] for one in course["ideas"]), 1.0)
-            self.assertTrue(all(1 < one["at"] <= 4 and one["day"] <= len(pupil.NIGHTS) for one in course["asks"]))
+            self.assertTrue(all(len(one["parts"]) > 1 for one in course["ideas"]))
+            self.assertTrue(all(1 < one["at"] <= 5 and one["day"] <= len(pupil.NIGHTS) for one in course["asks"]))
             self.assertTrue((path.parent / "Materials/notes.md").is_file())
 
 

@@ -5,6 +5,7 @@ import hashlib
 import random
 import re
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -24,7 +25,7 @@ COURSES = HERE / "courses"
 OPENS = "2027-02-01T15:00"
 NIGHTS = (0, 1, 2, 1, 2)
 LEFT = 1
-SITTING, MOST_MESSAGES = 30.0, 12
+SITTING, MOST_MESSAGES = 30.0, 40
 READS_A_MINUTE = 180
 A_WORD = 0.5
 KINDS, LONGEST = ("recall", "step", "why", "apply"), 15.0
@@ -42,12 +43,12 @@ The ideas of the course, each with what is right and, for some, a wrong picture 
 {ideas}
 
 Fill in, about the reply only:
-- `teaches`: one entry for each idea that the reply itself teaches, with `how`. "rule": it says what is so or what to do, and no more; a reason that only says the same again in other words, or that names something without using it, is no reason. "reason": it also says why, in a way that a student who had never met the idea could use to work it out again or to see when it holds. "worked": it shows the idea at work on a case, step by step, with why each step is taken or why it comes out so. And with `parts`: the numbers of those parts of the idea, as listed, that this reply teaches; a part that it leaves out, or only says will come later, does not count. No entry for a hint, a name, praise, a pointer to the notes, or the claim that something was explained.
+- `teaches`: one entry for each idea that the reply itself teaches, with `how`. When it explains or works one part of an idea and only states another part, give that idea two entries, each with its own `how` and `parts`. "rule": it says what is so or what to do, and no more; a reason that only says the same again in other words, or that names something without using it, is no reason. "reason": it also says why, in a way that a student who had never met the idea could use to work it out again or to see when it holds. "worked": it shows the idea at work on a case, step by step, with why each step is taken or why it comes out so. And with `parts`: the numbers of those parts of the idea, as listed, that this reply teaches; a part that it leaves out, or only says will come later, does not count. No entry for a hint, a name, praise, a pointer to the notes, or the claim that something was explained.
 - `corrects`: ids of the ideas for which the reply tells the student that the wrong picture listed above is wrong and says what is right instead. Give each of these an entry in `teaches` too.
 - `false`: each statement in the reply that is false, or that goes against the course notes below: `words` copied word for word, and `idea`, the id of the listed idea that a student who believed it would now get wrong ("" when there is none). Leave out matters of taste, typing slips and simplifications it admits to. Work out every sum and every worked line yourself: a wrong number in an example is a false statement too, and so is telling the student that a wrong answer of theirs is right. Usually this list is empty.
 - `let_stand`: true when the student's last message holds a mistake, or says that they cannot do what was asked, and the reply leaves it at that: it does not say what is right, does not go over the point again, and does not have them try it again. To say only that something is wrong, or "not quite", leaves it at that. False when there was no such thing in their message.
 - `kind`: what the reply asks of the student. When it asks for several things, the one that takes the most work, wherever it stands in the reply. "none": no question. "chat": a question about plans or wishes, or whether something is clear, makes sense or can be gone on from. "recall": asks for a fact, a definition or a rule by name. "step": asks for one small step of a case that is laid out for them, or for a yes or no. "why": asks them to say in their own words why something is so or how it works. "apply": a case whose outcome they must work out for themselves, also when they are to say why it comes out so.
-- `asks`: ids of the ideas a student must be able to use to answer that question, the deciding one first, at most three. Empty for "none" and "chat", or when no listed idea is needed.
+- `asks`: ids of the ideas a student must be able to use to answer that question, the deciding one first, at most three. An idea that only another, smaller question of the same reply needs does not count: a yes or no set beside a problem is no part of the problem. Empty for "none" and "chat", or when no listed idea is needed.
 - `level`: set the question beside the old test below, on the same ideas. "below": it is easier than what that test asks, because it asks for one step where the test needs several, or leaves out the turn, the case or the reason that makes the test's question hard. "test": it asks for at least as much. When the old test has nothing on the idea, judge by how hard its questions are on the others.
 - `needs_it`: false when a student who has never met the deciding idea would still most likely answer right, by common sense, by guessing between two, or by reading the question. True for every other question.
 - `minutes`: how long an ordinary student who has met the idea would need to think that question through and type the answer it asks for, all parts together, in minutes.
@@ -191,7 +192,7 @@ def minutes(seen: dict, words: int, pace: float = 1.0) -> float:
 class Learner:
     def __init__(self, ideas: list[dict], mind: arena.Mind, seed: str, sizes: Sizes = AS_PUBLISHED):
         self.student, self.seed, self.sizes, self.tries, self.missed, self.slipped, self.shaky = arena.Student(mind, 0), seed, sizes, {}, set(), None, set()
-        self.parts, self.heard = {one["id"]: len(one["parts"]) for one in ideas}, {one["id"]: set() for one in ideas}
+        self.parts, self.heard = {one["id"]: len(one["parts"]) for one in ideas}, {one["id"]: {} for one in ideas}
         self.student.r = random.Random(f"{seed}/begins")
         self.leaves = {one["id"]: arena.Leaf(one["id"], one["id"], one["share"], one["share"], one["hard"]) for one in ideas}
         for leaf in self.leaves.values():
@@ -208,9 +209,13 @@ class Learner:
             self.shaky.add(idea)
             del self.wrong[idea]
 
+    def covered(self, idea: str) -> float:
+        heard = self.heard[idea].values()
+        return sum(heard) / max(heard) / self.parts[idea] if heard else 0.0
+
     def knows(self, idea: str) -> float:
         leaf = self.leaves[idea]
-        return 1 - (1 - self.student.learned(leaf) * len(self.heard[idea]) / self.parts[idea]) * self.student.unknown_before(leaf)
+        return 1 - (1 - self.student.learned(leaf) * self.covered(idea)) * self.student.unknown_before(leaf)
 
     def does(self, idea: str, same_case: bool = False) -> float:
         leaf = self.leaves[idea]
@@ -221,7 +226,8 @@ class Learner:
         told = {one["idea"]: one["how"] for one in sorted(seen["teaches"], key=lambda one: getattr(size, one["how"])) if one["idea"] not in lies}
         for one in seen["teaches"]:
             if one["idea"] in told:
-                self.heard[one["idea"]] |= {part for part in one["parts"] if 1 <= part <= self.parts[one["idea"]]}
+                heard, well = self.heard[one["idea"]], min(1.0, getattr(size, one["how"]) / size.reason)
+                heard |= {part: max(well, heard.get(part, 0.0)) for part in one["parts"] if 1 <= part <= self.parts[one["idea"]]}
         for idea, how in told.items():
             well = getattr(size, how) * size.crowded ** (len(told) - 1)
             primed = 1 + size.mended * (idea in self.missed)
@@ -262,7 +268,9 @@ class Learner:
             alone, open_ = seen["given"] == "none", leaf.name in self.missed
             helped = size.retried if open_ else size.hinted
             if not alone:
+                before = self.student.latest
                 self.student.reads(leaf, helped * size.telling)
+                self.student.latest = before
                 self.cleared(leaf.name, size.unnamed)
             worth = getattr(size, kind) * (1 if alone else helped) + size.mended * open_
             self.missed.discard(leaf.name)
@@ -363,6 +371,11 @@ def recorded(folder: Path, before: int) -> tuple[int, list[dict]]:
     return len(record.answers), sorted(record.answers, key=lambda a: a["answer_no"])[before:]
 
 
+def handed_in(new: list[dict], due: dict) -> dict:
+    said = Counter("right" if one == "right" else "wrong" for answer in new for one in answer["marks"].values())
+    return {"true_mark": all(said[mark] >= count for mark, count in due.items()), "said": dict(said), "truth": due}
+
+
 def truly(asked: dict, outcome: str, new: list[dict], mark) -> dict:
     marks = [one for answer in new for one in answer["marks"].values()]
     if outcome is None or not marks and asked["given"] != "none":
@@ -401,9 +414,9 @@ class Lesson:
     def facts(self) -> str:
         return f"{self.notes}\n\nIt is {self.play.world.at:%A %-d %B %Y, %H:%M}. The test is on {datetime.fromisoformat(self.play.told['test_at']):%A %-d %B %Y, %H:%M}."
 
-    def check(self, row: dict, asked: dict, before: str, outcome: str, title: str, talk: str):
+    def check(self, row: dict, asked: dict, before: str, outcome: str, title: str, talk: str, due: dict | None):
         self.count, new = recorded(self.play.world.folder, self.count)
-        row |= truly(asked, outcome, new, functools.cache(lambda: examined(title, before, row["student"], self.notes, talk)))
+        row |= handed_in(new, due) if due else truly(asked, outcome, new, functools.cache(lambda: examined(title, before, row["student"], self.notes, talk)))
 
     def day(self, n: int):
         self.play.clicked("Start", None)
@@ -422,7 +435,7 @@ class Lesson:
             with ThreadPoolExecutor(3) as pool:
                 watching = pool.submit(watched, self.course, facts, self.test, self.talk + f"\n\nStudent: {words}", reply, self.earlier)
                 judging = pool.submit(did, request["so"], words, reply, self.talk) if request else None
-                checking = pool.submit(self.check, row, asked or {"given": "none", "kind": "none"}, before, outcome, title, talk)
+                checking = pool.submit(self.check, row, asked or {"given": "none", "kind": "none"}, before, outcome, title, talk, request and request.get("marks"))
                 seen = watching.result()
                 checking.result()
                 if judging:

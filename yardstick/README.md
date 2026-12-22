@@ -3,7 +3,7 @@
 It answers two questions, and it keeps them apart.
 
 - **What did this learner really gain?** `score` reads a real course and says how much of what keeps coming back from one real paper to the next the learner could do cold and alone, on questions the tutor did not choose. It answers with a range, and says "no verdict" until there is enough evidence for one.
-- **Did this change break anything?** `trial` teaches the same pretend learners with two builds, in the real window, and says whether the second one lost something. It can find a loss. It can never show that two builds teach a person equally well.
+- **Did this change break anything?** `trial` teaches the same pretend learners with two builds, in the real window with its picture switched off, and says whether the second one lost something. It can find a loss. It can never show that two builds teach a person equally well.
 
 It never scores a lesson, a plan or a schedule by how it looks, and it never checks that an instruction was obeyed.
 
@@ -31,25 +31,25 @@ The range speaks about the days it covers. It is **not a forecast of the exam**:
 
 ## How `trial` measures
 
-It teaches three made-up courses (`courses/`) over five days in the real window, with the real tutor, planner and schedule, once for each build. The learner's words come from a model. What the learner knows does not: `pupil.py` holds it, so the trial knows which answers are wrong, and why.
+It teaches three made-up courses (`courses/`) over five half-hour days in the real window with its picture switched off, with the real tutor, planner and schedule, once for each build. Along the way the learner asks for a few things in plain words, insists on something wrong, and hands in four answers to be marked, two of them wrong. The learner's words come from a model. What the learner knows does not: `pupil.py` holds it, so the trial knows which answers are wrong, and why.
 
 - The learner starts with planted wrong beliefs and keeps answering by them until a reply sets them right.
-- Each idea has parts, and a question on the whole idea needs all of them. A reply that teaches two of four parts leaves the other two untaught. Questions easier than the course's old test teach little, however many are set.
-- What they remember follows the curves of two published experiments (`arena.py`), and it fades between sessions. What they never met, they cannot do.
+- Each idea has parts, and a question on the whole idea needs all of them. A reply that teaches one of two parts leaves the other untaught, and one that explains the first and only states the second is worth little on the second. Questions easier than the course's old test teach little, however many are set.
+- What they remember follows the curves of two published experiments (`arena.py`), and it fades between sessions. What they never met, they can hardly ever do.
 - Every pretend mind must agree with thirteen published comparisons (`published.py`), such as recalling over rereading, gaps over cramming, mixed practice over one kind at a time, being told why over being told only the answer, and trying before being taught. A test fails if one of them stops agreeing.
 - If the tutor says something false and two readers confirm it, the learner believes it. If a wrong answer is let pass, it can stick.
 - How an idea is taught counts. An idea explained with its reason or on a worked case stays longer than a bare rule, a wrong answer that is only called wrong teaches nothing, an answer from memory is worth more than one after a hint, and an idea told beside two others stays less than one told alone.
 - A second model reads each reply, without being told which build wrote it, and says what it taught and how, what it asked, how long that takes, and whether it gave the step away. Those readers have an exam of their own (`readers.py`). Half the lessons are read by the same model that taught them.
-- The experiments settle which way each of these effects goes, not how big it is here. So every lesson is worked out again under thirteen other sets of sizes, and the trial calls a loss a loss only if it is one, of at least two points, under all of them. Some ways of teaching that experiments have not settled, such as a hint before telling, therefore end in "no verdict".
+- The experiments settle which way each of these effects goes, not how big it is here. So every lesson is worked out again under thirteen other sets of sizes, and the trial calls a loss a loss only if it is one, of at least two points, under all of them. Some ways of teaching are not settled by any experiment, such as a hint before telling. They often end in "no verdict", but not always: in simulated trials a hint before telling was called a loss about one time in twelve.
 - Both builds meet the same learners with the same luck.
 
 It compares seven things: what the learner could still do on the test day, and a month later; whether wrong answers were recorded as wrong and right ones as right; whether wrong answers were let pass; whether plain requests and the course's own conventions were followed; false statements; and whether drawn questions were set cold.
 
 Nobody can shop for a good result:
 
-- The trial picks its own lessons, and always teaches every course with every tutor and learner. Giving the same command again adds new lessons to the old, and a loss once found is not taken back by more of them.
-- Every lesson is written to `.context/yardstick/trials.jsonl` in the main checkout when it begins and when it ends. A lesson stopped part way is remembered, and there is no verdict once more than one in ten were. Deleting the lesson files changes nothing.
-- The first build is the installed app's unless you name another, and the verdict says so when it is not. The changed build is also compared with every earlier build taught here, so small losses that add up are found. Changing the trial's own code or courses starts that history anew.
+- The trial picks its own lessons, and always teaches every course with every tutor and learner. Giving the same command again adds new lessons to the old, and a loss once found is not taken back by more of them, nor by other pages or another build to compare with.
+- Every lesson is written to `.context/yardstick/trials.jsonl` in the main checkout when it begins and when it ends. A lesson that was stopped or broke part way is remembered, and there is no verdict once more than one in ten were. Deleting the lesson files changes nothing. The verdict ends with the log's place and size: a copy of this folder outside git starts an empty log of its own, and that shows there.
+- The first build is the installed app's unless you name another, and the verdict says so when it is not, or when no app is installed. The changed build is also compared with every earlier build taught here, so small losses that add up are found. Changing how lessons are taught or read, or the courses, starts that history anew. Changing only the rules of the verdict keeps it, and the verdict says that they changed.
 - A lesson that falls by more than half is taught twice more on each side before anything is said.
 - "No loss found" says how big a loss could have gone unseen, how common a collapse could have, and how many other builds were tried and lost. It names each measure that is still open. When what the learner could do leans down and chance could still explain it, it says "no verdict".
 
