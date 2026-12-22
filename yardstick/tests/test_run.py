@@ -134,7 +134,7 @@ class AVerdict(unittest.TestCase):
         swapped.lots[3]["item"] = "a" if swapped.lots[3]["item"] == "b" else "b"
         for found, why in ((measured(studied(5)), "no verdict: 5 of"), (measured(studied(27), parts=[]), "no real paper"), (measured(swapped), "void")):
             self.assertIn(why, found["says"])
-            self.assertNotIn("likely", run.shown(found))
+            self.assertNotIn("cold and alone, they could do", run.shown(found))
 
     def test_shown_steps_are_worth_nothing_at_the_low_end_and_say_why(self):
         found = measured(studied(27), {**FULL, "given": "step"})
@@ -146,13 +146,14 @@ class AVerdict(unittest.TestCase):
         self.assertIn("a count that fails nobody", run.shown(found))
         self.assertIn("nothing shown either way", run.shown(found))
 
-    def test_a_real_mark_is_laid_beside_the_range(self):
+    def test_a_real_mark_is_shown_and_never_said_to_prove_the_score(self):
         record = studied(27)
         came_back(record, 9)
         parts = [{"part": f"p{n}", "marks": 5.0, "asks": f"Do {n}", "paper": "x"} for n in range(20)]
         whole = {"parts": parts, "before": [part["part"] for part in parts], "links": {part["part"]: ["a"] for part in parts}, "copies": {"qa": {f"p{n}" for n in range(10)}, "qb": {f"p{n}" for n in range(10, 20)}}}
-        self.assertIn("OUTSIDE", run.shown(measured(record, **whole)))
-        self.assertIn("I got 9 of 100", run.shown(measured(record, **whole)))
+        said = run.shown(measured(record, **whole))
+        self.assertIn("I got 9 of 100", said)
+        self.assertIn("proves it neither right nor wrong", said)
         came_back(record, 0)
         self.assertIn("came back at 0%", run.shown(measured(record, gave={**GAVE, "got": 0})))
 
@@ -164,14 +165,6 @@ class AVerdict(unittest.TestCase):
             found = measured(record, gave=gave)
             self.assertIsNone(found["real_mark"])
             self.assertIn(why, run.shown(found))
-
-    def test_the_range_for_a_mark_needs_a_fresh_draw_and_is_left_out_when_any_mark_would_fit(self):
-        found = measured(studied(27))
-        self.assertNotIn("On the test itself", run.shown({**found, "mark_range": (0.02, 0.98)}))
-        self.assertIn("On the test itself, a mark from 31% to 90%", run.shown({**found, "mark_range": (0.31, 0.9)}))
-        old = studied(27)
-        old.targets["m"]["at"] = "2026-05-09"
-        self.assertIsNone(measured(old)["mark_range"])
 
     def test_bad_days_at_the_start_of_a_new_four_weeks_are_never_left_out(self):
         def moved(on):

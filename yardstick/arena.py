@@ -167,13 +167,6 @@ class World(Record):
         needs = self.needs(name)
         return sum(self.student.chance(self.by_name[one]) for one in needs if self.by_name[one].off_map or self.state(self.of[one]) != "never") / len(needs)
 
-    def truth(self) -> float:
-        return sum(leaf.asked * self.left_by_lessons(leaf.name) for leaf in self.leaves if leaf.asked)
-
-    def sits(self, seed: int) -> float:
-        r = random.Random(f"the test/{self.student.mind.name}/{seed}")
-        return sum(r.random() < self.could(leaf.name) for leaf in r.choices(self.leaves, [one.asked for one in self.leaves], k=PARTS)) / PARTS
-
     def returning(self) -> dict[str, float]:
         on = defaultdict(set)
         for n, leaf in enumerate(self.papers):
@@ -189,7 +182,7 @@ class World(Record):
         self.left = BUDGET
         self.now = day_begins(START + timedelta(days=self.n)) + 3_600_000 + self.r.randrange(3_600_000)
         day = (START + timedelta(days=self.n)).isoformat()
-        self.truths.append((day, self.truth(), {name: self.left_by_lessons(name) for name in self.asked}, {name: self.could(name) for name in self.asked}))
+        self.truths.append((day, {name: self.left_by_lessons(name) for name in self.asked}, {name: self.could(name) for name in self.asked}))
         frame, weighed = [], self.weighs()
         for item, some in sorted(self.under.items()):
             frame.append({"item": item, "idea": self.idea(item), "topic": some[0].topic, "weight": sum(weighed[one.name] for one in some), "state": self.state(item),
@@ -276,15 +269,14 @@ class World(Record):
                     one.state = "void"
                 elif really["right"] and (really["sound"] or self.fooled[really["asked"]][0]):
                     one.low = one.high = 0.0 if self.fooled[really["asked"]][1] else 1.0
-                    one.sound = not really["hard"]
                 elif really["hard"] and not self.fooled[really["asked"]][1]:
-                    one.state, one.high, one.sound = "void", 1.0, False
+                    one.state, one.high = "void", 1.0
                 elif really["sound"]:
                     one.low = one.high = float(self.fooled[really["asked"]][0])
                 else:
-                    one.state, one.high, one.sound = "void", float(really["right"]), False
+                    one.state, one.high = "void", float(really["right"])
                 if one.state == "answered" and luck < LOST_DRAWS + SPOILED_DRAWS:
-                    one.state, one.low, one.sound = "void", 0.0, False
+                    one.state, one.low = "void", 0.0
                 if one.state in ("answered", "void") and lot["question"] and not aside:
                     needs = self.needs(self.about[lot["question"]])
                     tested = 1 if really["whole"] else 1 / len(needs)
@@ -325,10 +317,7 @@ class Ran:
     most_of_met: float
     back: float | None
     really: float | None
-    likely: tuple[float, float]
-    fits: tuple[float, float]
-    mark: float
-    truth: float
+    settles: tuple[float, float, float]
     tutor_says: float
     drawn: int
     lacks: float
@@ -346,10 +335,10 @@ def run(policy, mind: Mind, seed: int, days: int = DAYS, kind: str = EVEN) -> Ra
             world.morning(teacher.slug(world))
             teacher.day(world)
         world.evening()
-    return read(world, seed)
+    return read(world)
 
 
-def read(world: World, seed: int) -> Ran:
+def read(world: World) -> Ran:
     now, (parts, links, copies, same) = world.now_after(), world.read_papers()
     since, paper = score.stretch(world, "m", study_day(now)), panel.like_these(parts, links, copies, same, world.shares())
     drawn, (empty, elsewhere, _) = world.seen(since), ([day for day in some if day >= since] for some in lots.undrawn(world, "m", now))
@@ -357,9 +346,9 @@ def read(world: World, seed: int) -> Ran:
     checks = [bars.dropped_misses(world, "m", now), bars.empty_draws(world, drawn, empty), bars.off_the_plan(world, "m", now, parts, paper, copies), bars.cut_bar(world, found.cut_from)]
     faults, counted, again = lots.tampered(world), {one.lot["day"] for one in drawn} | {*empty, *elsewhere}, world.returning()
     says = score.verdict(found, since, faults, len(elsewhere), world.test_day("m"))
-    truths, asked = [(truth, *(sum(share * some[name] for name, share in again.items()) for some in (left, could))) for day, truth, left, could in world.truths if day in counted], [a["marks"] for a in world.answers]
+    truths, asked = [[sum(share * some[name] for name, share in again.items()) for some in (left, could)] for day, left, could in world.truths if day in counted], [a["marks"] for a in world.answers]
     right = sum("right" in m.values() for m in asked) / max(1, len(asked))
-    truth, back, really = (sum(one[n] for one in truths) / len(truths) for n in range(3)) if truths else (world.truth(), None, None)
-    kept = {"says": says, "bars": [{"name": bar.name, "state": bar.state} for bar in checks], "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
-            "allowed": found.allowed, "denied": found.denied, "returning": paper.returning, "lacks": found.lacks, "cut": found.cut}
-    return Ran(*found.asked, found.most_of_met, back if again else None, really if again else None, found.likely, found.mark, world.sits(seed), truth, right, len(drawn), found.lacks, faults, [bar.name for bar in checks if bar.state == "FAILS"] + ([says] if says != "a verdict" else []), kept)
+    back, really = (sum(one[n] for one in truths) / len(truths) for n in range(2)) if truths and again else (None, None)
+    kept = {"says": says, "bars": [{"name": bar.name, "state": bar.state} for bar in checks], "least": found.asked[0], "most": found.asked[1], "most_of_met": found.most_of_met}
+    low, high = (sum(some) / max(1, len(some)) - room for some, (room, _) in ((found.gained, found.allowed), (found.lost, found.denied)))
+    return Ran(*found.asked, found.most_of_met, back, really, (low, 1 - high, 1 - high - found.unopened), right, len(drawn), found.lacks, faults, [bar.name for bar in checks if bar.state == "FAILS"] + ([says] if says != "a verdict" else []), kept)

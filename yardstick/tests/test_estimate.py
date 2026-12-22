@@ -47,16 +47,7 @@ class TheFloor(unittest.TestCase):
             estimate.at_least([0.5, -0.1])
 
 
-class TwoScores(unittest.TestCase):
-    def test_equal_learners_are_told_apart_in_at_most_one_run_in_twenty(self):
-        r, runs = random.Random(9), 400
-        said = sum(estimate.above([float(r.random() < 0.5) for _ in range(40)], [float(r.random() < 0.5) for _ in range(40)]) for _ in range(runs))
-        self.assertLessEqual(said / runs, 0.05)
-
-    def test_a_wide_gap_shows_and_nothing_shows_from_nothing(self):
-        self.assertTrue(estimate.above([0.9, 1.0] * 15, [0.8, 1.0] * 15))
-        self.assertFalse(estimate.above([], [1.0]))
-
+class TheRoomForErrors(unittest.TestCase):
     def test_with_few_kinds_it_holds_a_whole_kind_read_wrong_nineteen_times_in_twenty(self):
         for share in (estimate.FALSE_PASS, estimate.FALSE_FAIL):
             for n in range(1, 40):

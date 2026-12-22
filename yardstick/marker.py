@@ -178,10 +178,6 @@ def together(verdicts: list[dict]) -> tuple[float, float]:
     return (second(lows), second(highs)) if len(verdicts) > 2 else (min(lows), max(highs))
 
 
-def sound(verdicts: list[dict]) -> bool:
-    return together([{**verdict, "mark": verdict["level"] != "above", "whole": 1} for verdict in verdicts])[0] > 0
-
-
 def covered(verdicts: list[dict], portion: float = 1.0) -> float:
     shares = [verdict["tests"] / verdict["needs"] for verdict in verdicts]
     return min(1.0, (second(shares) if len(shares) > 2 else min(shares)) / portion) if portion else 1.0

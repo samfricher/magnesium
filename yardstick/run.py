@@ -20,7 +20,7 @@ from common import REPO, day_begins, default_out, percent, save, study_day
 from record import Record
 
 NEVER = "This is evidence about one learner on one course. It never says that a lesson was good, only what stayed."
-FADES_AFTER, ANY_MARK, SHOWN, WASTED, MOST_TESTS = 7, 0.9, 5, 0.50, 8
+FADES_AFTER, SHOWN, WASTED, MOST_TESTS = 7, 5, 0.50, 8
 ANSWERED_BUT = ("helped", "open", "late", "unrecorded")
 
 
@@ -46,7 +46,6 @@ def judged(record: Record, target: str, parts: list[dict], links: dict, kept: Pa
         if one.state in ANSWERED_BUT:
             one.high = 1.0 if one.state == "unrecorded" and one.high > 0 else 1 - (1 - one.high) * share
             return one
-        one.sound = marker.sound(one.verdicts)
         if marker.most(one.verdicts, lambda verdict: verdict["declined"]):
             one.state, one.high, one.why = "declined", 1.0, "they chose not to try it"
             return one
@@ -85,13 +84,12 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
     not_given, gone = sources(record, noted, copies)
     real, words = bars.real_mark(record, target, now_ms, kept)
     days, dates, test = sorted({one.lot["day"] for one in drawn}), [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
-    fresh = found.paper and days and test and (test - date.fromisoformat(days[-1])).days <= FADES_AFTER
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": began if any(one.lot["day"] < began for one in drawn) else None,
             "papers": sorted({p["paper"] for p in parts}), "ruled_out": out, "not_given": not_given, "gone": gone, "untraced": sum(question not in copies for question in noted) if parts else 0, "says": score.verdict(found, since, faults, len(elsewhere), test), "elsewhere": elsewhere, "earlier_test": earlier, "dates": dates,
             "asked_least": found.asked[0], "asked_most": found.asked[1], "most_if_never_met_is_unknown": found.most_of_met, "returning": found.paper.returning if found.paper else None, "lacks": found.lacks, "once_linked": found.once_linked,
-            "mark_range": found.mark if fresh else None, "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
+            "drawn": len(drawn), "from": days[0] if days else None, "to": days[-1] if days else None,
             "old": (study_day(now_ms) - date.fromisoformat(days[-1])).days if days else None, "empty_days": empty, "gained": found.gained, "lost": found.lost, "unopened": found.unopened,
-            "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "met": found.met, "never": found.never, "cut": found.cut,
+            "declined": sum(one.state == "declined" for one in drawn), "answered": sum(one.state == "answered" for one in drawn), "never": found.never, "cut": found.cut,
             "draws": [{"day": one.lot["day"], "item": one.lot["item"], "question": one.lot["question"], "state": one.state, "low": one.low, "high": one.high, "claimed": one.lot["claimed"], "why": one.why,
                        "build": one.lot["build"]} for one in drawn],
             "bars": [{"name": b.name, "asks": b.asks, "state": b.state, "share": b.share, "limit": b.limit, "chances": b.chances, "faults": b.faults} for b in checks],
@@ -175,16 +173,13 @@ def notes(found: dict) -> list[str]:
 
 
 def on_the_test(found: dict) -> list[str]:
-    lines, fits = [], found["mark_range"] if found["says"] == "a verdict" else None
-    if fits and fits[1] - fits[0] <= ANY_MARK:
-        lines.append(f"On the test itself, a mark from {percent(fits[0])} to {percent(fits[1])} would fit what the last ten days showed. A mark outside that counts against this score.")
+    lines = []
     if found["real_mark"] is not None:
-        beside = f"{'inside' if fits[0] <= found['real_mark'] <= fits[1] else 'OUTSIDE'} the range of marks that fit" if fits else "and there is no range to lay it beside"
-        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"), {beside}.")
+        lines.append(f"The real test came back at {percent(found['real_mark'])} (\"{found['real_mark_words'][:80]}\"). This score predicts no mark, so that proves it neither right nor wrong.")
     if found["unsure_mark"]:
         lines.append(f"A mark is on the record and is not used here: {found['unsure_mark']}.")
     if found["no_mark"]:
-        lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. A real mark is the only outside check of this score.")
+        lines.append(f"Over, with no mark on the record: {', '.join(found['no_mark'])}. Real marks from several courses are the only way to find out whether this score goes with them.")
     return lines
 
 
@@ -246,7 +241,8 @@ def main():
         examined = gold.allowed()
         if examined is False:
             passed, failed = gold.sat()
-            raise SystemExit(f"The markers of this version failed their exam {failed} time{'s' * (failed > 1)} on this computer and passed it {passed}, so there is no score. Fix them and run `markers` again. Unchanged, they need {gold.PASSES_FOR_A_FAILURE} passes for every failure.")
+            which = f"The markers of this version failed their exam {failed} time{'s' * (failed > 1)} on this computer and passed it {passed}" if passed or failed else "The last markers to take their exam on this computer failed it, and these have not taken it since they were changed"
+            raise SystemExit(f"{which}, so there is no score. Fix them and run `markers` again. Unchanged, they need {gold.PASSES_FOR_A_FAILURE} passes for every failure.")
         record = Record(args.course, day_begins(args.as_of) if args.as_of else None)
         now_ms = day_begins(args.as_of) if args.as_of else int(time.time() * 1000)
         target = args.target or record.next_target(study_day(now_ms))

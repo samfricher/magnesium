@@ -5,18 +5,8 @@ import math
 SURE = 0.95
 FALSE_PASS, FALSE_FAIL, SLIPS, FALSE_PAIRS = 0.07, 0.07, 0.10, 0.10
 FOUR_WEEKS = 28
-FEW_KINDS, GRID = 60, 400
+GRID = 400
 STAKES = (0.5, 1.5, 5.0)
-
-
-def most_of(share: float, n: int, sure: float) -> float:
-    if n >= FEW_KINDS:
-        return share * n + (1.65 if sure <= SURE else 2.0) * math.sqrt(share * (1 - share) * n)
-    wrong, sofar = 0, (1 - share) ** n
-    while sofar < sure and wrong < n:
-        wrong += 1
-        sofar += math.comb(n, wrong) * share ** wrong * (1 - share) ** (n - wrong)
-    return wrong
 
 
 def mistaken(shares: tuple[float, ...], rate: float, sure: float) -> float:
@@ -69,14 +59,6 @@ def surely(values: list[float], mistakes: tuple[float, float], sure: float = SUR
         return 0.0
     middle = sum(values) / len(values)
     return max(0.0, middle - mistakes[0] - math.hypot(middle - at_least(values, sure), mistakes[1]))
-
-
-def above(gained: list[float], other_lost: list[float], passed: tuple[float, float] = (FALSE_PASS, 0.0), failed: tuple[float, float] = (FALSE_FAIL, 0.0), sure: float = SURE, other_unopened: float = 0.0) -> bool:
-    if not gained or not other_lost:
-        return False
-    middles = [sum(side) / len(side) for side in (gained, other_lost)]
-    luck = math.hypot(*(middle - at_least(side, sure) for middle, side in zip(middles, (gained, other_lost))), passed[1], failed[1])
-    return sum(middles) + other_unopened - 1 - passed[0] - failed[0] > luck
 
 
 def as_rare(events: float, n: int, sure: float = SURE) -> float:

@@ -31,7 +31,6 @@ class WhatAVerdictIsWorth(unittest.TestCase):
     def test_a_miss_on_a_question_harder_than_the_test_proves_nothing_and_a_right_answer_to_one_counts(self):
         harder = {**FULL, "level": "above"}
         self.assertEqual([marker.bounds({**harder, "mark": mark, "whole": mark}) for mark in (0, 0.5, 0.75, 1)], [(0.0, 1.0), (0.0, 1.0), (0.75, 1.0), (1.0, 1.0)])
-        self.assertEqual([marker.sound([one, one]) for one in (FULL, harder)], [True, False])
 
     def test_a_miss_in_a_part_beside_the_drawn_skill_does_not_show_that_the_skill_is_missing(self):
         self.assertEqual(marker.bounds({**FULL, "whole": 0.5}), (0.5, 1.0))
@@ -147,6 +146,16 @@ class TheExamDecidesWhetherThereIsAScore(unittest.TestCase):
                 self.assertIs(gold.allowed(path), then)
             with mock.patch.object(gold, "version", return_value="another"):
                 self.assertIsNone(gold.allowed(path))
+
+    def test_changing_failed_markers_opens_nothing_until_they_pass(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "markers.jsonl"
+            gold.note(False, 1, path)
+            with mock.patch.object(gold, "version", return_value="changed"):
+                self.assertIs(gold.allowed(path), False)
+                gold.note(True, 1, path)
+                self.assertIs(gold.allowed(path), True)
+            self.assertIs(gold.allowed(path), False)
 
     def test_a_marker_that_never_answers_leaves_the_draw_unknown(self):
         with mock.patch.object(marker, "one", side_effect=marker.model.Unanswered("no")):

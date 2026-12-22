@@ -76,7 +76,6 @@ class Drawn:
     high: float = 1.0
     why: str = ""
     right: float | None = None
-    sound: bool = True
     verdicts: list[dict] = field(default_factory=list)
 
 

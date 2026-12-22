@@ -268,11 +268,6 @@ def newness(parts: list[dict], same: dict[str, set[str]]) -> float:
     return (tests * sum(share for part, share in worth(parts).items() if not same.get(part)) + ONE_PAPER) / (tests + 1)
 
 
-def luck_of_one(parts: list[dict]) -> float:
-    each, tests = worth(parts), len({part["paper"] for part in parts})
-    return tests * sum(share ** 2 for share in each.values())
-
-
 def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float:
     each, of = worth(parts), {part["part"]: part["paper"] for part in parts}
     papers = {part: 1 + len({of[one] for one in same.get(part, ()) if one in of}) for part in each}
@@ -287,7 +282,7 @@ def seen_once(parts: list[dict], same: dict[str, set[str]], new: float) -> float
 def like_these(parts: list[dict], links: dict[str, list[str]], copies: dict[str, set[str]], same: dict[str, set[str]], shared: dict[tuple[str, frozenset[str]], dict[str, float]] | None = None) -> Paper:
     new, single = newness(parts, same), frozenset(part["part"] for part in parts if not same.get(part["part"]))
     pairs = {frozenset((part, *near)) for part, near in same.items() if len(near) == 1 and all(same.get(one) == {part} for one in near)}
-    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new), shared or {}, tuple(sorted(pairs, key=sorted)), luck_of_one(parts))
+    return Paper(worth(parts), standing(copies, same), links, new, single, seen_once(parts, same, new), shared or {}, tuple(sorted(pairs, key=sorted)))
 
 
 def asked_like(record: Record, item: str, parts: list[dict], links: dict[str, list[str]], most: int = 8) -> list[str]:

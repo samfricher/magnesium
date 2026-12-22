@@ -33,6 +33,7 @@ MOST_STOPPED = 0.1
 INSTALLED = Path("/Applications/Magnesium.app/Contents/MacOS/magnesium")
 STEADY = ("kept", "lasts", "true marks", "nothing false")
 LEARNED = ("kept", "lasts")
+WATCHED = (*LEARNED, "nothing false")
 CANNOT = ("It cannot judge how clear, how gripping or how well paced the teaching is, guided discovery, pictures, whether a right answer is confirmed, or anything past five short lessons. "
           "It never tries what the tutor does with files handed in, with a plan built from real papers, after a real test, or when something fails. "
           "Whether it teaches a person as well comes only from real scores.")
@@ -278,7 +279,7 @@ def judged(done: list[tuple[dict, dict]], look: int = 1, same: bool = False, bui
         both = [(a, b) for a, b in seen if a is not None and b is not None]
         apart, gone, ways = [after - before for before, after in both], [float(b is not None) - float(a is not None) for a, b in seen], by_ways(whole, name)
         found, unless, only = lost(apart, alpha, least(name)), [way for way, gaps in ways.items() if gaps and mean(gaps) > -SMALLEST], [way for way, gaps in ways.items() if lost(gaps, alpha)]
-        rows.append({"measure": name, "leans": lost(apart, LEANS, least(name)), "n": len(both), "before": mean([a for a, _ in both]), "after": mean([b for _, b in both]), "lost": found and not unless, "unless": unless if found else [], "only": [] if found else only,
+        rows.append({"measure": name, "leans": lost(apart, LEANS / (1 if name in WATCHED else len(MEASURES) - len(WATCHED)), least(name)), "n": len(both), "before": mean([a for a, _ in both]), "after": mean([b for _, b in both]), "lost": found and not unless, "unless": unless if found else [], "only": [] if found else only,
                      "gained": lost([-one for one in apart], alpha) and all(mean(gaps) > 0 for gaps in ways.values()), "gone": -round(sum(gone)), "vanished": lost(gone, alpha),
                      "unseen": max(worst(gaps, alpha, max(0.01, least(name))) for gaps in (apart, *ways.values())) if len(apart) >= FEWEST else None, "worst": min(apart, default=None)})
     broke = [[f"{side}, {one['cell']}: {one['broke']}" for one in lessons if "broke" in one] for side, lessons in zip(("before", "after"), zip(*done))]
@@ -361,7 +362,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
         if row["unless"] or row["only"]:
             return (f"No verdict: whether it lost anything in \"{row['measure']}\" turns on something no experiment settles. " + (f"It did, but not if {' or if '.join(row['unless'])}. " if row["unless"] else f"It did only if {' or if '.join(row['only'])}. ")
                     + "Look at what the lessons did differently, or ask a real learner.")
-    down = [row for row in rows if row["measure"] in (*LEARNED, "nothing false") and row["leans"]]
+    down = [row for row in rows if row["leans"]]
     worse, lower = [one for one in found["teaching"] if one["more"]], [row for row in rows if row["measure"] in LEARNED and row["n"] and row["after"] < row["before"]]
     changed = f"Its teaching clearly changed in a way that experiments mostly find leaves less: {'; '.join(told(one) for one in worse)}. " if worse else ""
     if down:
@@ -378,7 +379,7 @@ def verdict(found: dict, whole: list, already: list[str], missing: list[str], bu
     everywhere = [f"with {one['part']}, {what} went {percent(one[what][0])} → {percent(one[what][1])} and fell in all {one['n']} pairs" for one in found["parts"] for what in one["fell"]]
     if everywhere:
         return f"No verdict: no loss showed on the whole, but one part of it may have lost: {'; '.join(everywhere)}. That can still be chance. {more}"
-    loose = [row for row in rows if row["measure"] not in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST or row["leans"])]
+    loose = [row for row in rows if row["measure"] not in LEARNED and (row["unseen"] is None or row["unseen"] > WIDEST)]
     lines = [f"No loss found{', but ' + ' and '.join(row['measure'] for row in loose) + (' are' if len(loose) > 1 else ' is') + ' not settled,' if loose else ''} in {len(whole)} pairs of lessons on {', '.join(sorted({one[0] for one in finished}))}, taught by {' and '.join(sorted({one[1] for one in finished}))}, against build {build}"
              + (f" and {others} earlier one{'s' * (others > 1)}." if others else "."),
              *([f"Not settled: {' '.join(moved(row) for row in loose)}"] if loose else []),

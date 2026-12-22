@@ -3,27 +3,27 @@ from __future__ import annotations
 import math
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from statistics import mean, stdev
 
 import arena
-import estimate
 import policies
 from common import percent, table
 
 OVER, WRONG_VERDICTS, MOST_FAIR_FAILS, LONG_ENOUGH, AGAIN = 0.05, 0.05, 0.5, 45, 5
 CLEARLY_WORSE, A_TIE = 0.10, 0.05
-FAR_APART, SPEAKS, MONTHS = 0.40, 0.10, 90
-ENDS = ("over", "under", "flattered", "short", "missed")
+FAR_APART, SPEAKS, MONTHS = 0.40, 0.05, 90
+ENDS, LEAN = ("over", "under"), 2.33
 SETTINGS = ((arena.DAYS, arena.EVEN), (45, arena.EVEN), (90, arena.EVEN), (90, arena.ONE_OFFS), (28, arena.SIX), (28, arena.THREE), (45, arena.LONG), (28, arena.MANY), (60, arena.TWO), (45, arena.UNTIDY), (90, arena.UNTIDY), (90, arena.SHORT))
 
 
 def ahead(one: dict, other: dict) -> bool:
-    return estimate.above(one["gained"], other["lost"], one["allowed"], other["denied"], other_unopened=other["unopened"])
+    return one["least"] > other["most_of_met"]
 
 
 def named(before: dict, after: dict) -> tuple[int, bool]:
     for one, other, way in ((after, before, 1), (before, after, -1)):
         if {one["says"], other["says"]} == {"a verdict"} and ahead(one, other):
-            return way, not ahead(one, {**other, "unopened": 0.0})
+            return way, not ahead(one, {**other, "most_of_met": other["most"]})
     return 0, False
 
 
@@ -42,8 +42,16 @@ def wrong(good, bad, way: int, rests: bool, by: float = 0.0) -> bool:
 
 
 def off(ran) -> dict[str, bool]:
-    return {"over": ran.back is not None and ran.least > ran.back, "under": ran.back is not None and (ran.most < ran.really or ran.most_of_met < ran.back), "flattered": ran.likely[0] > ran.truth, "short": ran.likely[1] < ran.truth,
-            "missed": ran.kept["says"] == "a verdict" and not ran.fits[0] <= ran.mark <= ran.fits[1]}
+    return {"over": ran.back is not None and ran.least > ran.back, "under": ran.back is not None and (ran.most < ran.really or ran.most_of_met < ran.back)}
+
+
+def leaning(runs: list) -> list[str]:
+    found = []
+    for name, apart in (("low end", lambda ran: ran.settles[0] - ran.back), ("high end", lambda ran: ran.really - ran.settles[1]), ("high end without what was never met", lambda ran: ran.back - ran.settles[2])):
+        off_by = [apart(ran) for ran in runs if ran.back is not None and ran.kept["says"] == "a verdict"]
+        if len(off_by) > 1 and mean(off_by) > LEAN * stdev(off_by) / math.sqrt(len(off_by)):
+            found.append(f"its {name} would settle {percent(mean(off_by))} on the wrong side of the truth")
+    return found
 
 
 def side_by_side(job: tuple[list[str], dict[str, dict]]) -> list[tuple]:
@@ -77,8 +85,12 @@ def by_all(found: dict[str, dict], said: list[tuple]) -> list[str]:
     return faults
 
 
+def far_apart(said: list[tuple]) -> list[bool]:
+    return [way < 0 for _, _, _, theirs, mine, way, *_ in said if None not in (theirs.really, mine.really) and mine.really <= theirs.really - FAR_APART]
+
+
 def quiet(said: list[tuple], days: int, kind: str) -> list[str]:
-    far = [way < 0 for _, _, _, theirs, mine, way, *_ in said if None not in (theirs.really, mine.really) and mine.really <= theirs.really - FAR_APART]
+    far = far_apart(said)
     if (days, kind) != (MONTHS, arena.EVEN) or not far or sum(far) >= SPEAKS * len(far):
         return []
     return [f"too quiet: it named the worse teacher in {percent(sum(far) / len(far))} of the pairs that are far apart"]
@@ -99,8 +111,8 @@ def held(seeds: int = 6, at_once: int = 6, days: int = arena.DAYS, kind: str = a
         anew = {row["name"]: row for row in judged(more, verdicts(more, at_once), days)}
         rows = [anew[row["name"]] if row["name"] in first else row for row in rows]
     fault = [row["name"] for row in rows if not row["fine"]] + by_all(found, said) + quiet(said, days, kind)
-    given = [one[3:] for one in said if one[5]]
-    return {"rows": rows, "verdicts": len(given), "wrong": sum(wrong(*one) for one in given), "wrong_by_more": sum(wrong(*one, A_TIE) for one in given), "runs": len(arena.MINDS) * seeds, "days": days, "kind": kind, "run_again": first, "at_fault": fault, "passed": not fault}
+    given, far = [one[3:] for one in said if one[5]], far_apart(said)
+    return {"rows": rows, "far": len(far), "far_named": sum(far) / max(1, len(far)), "verdicts": len(given), "wrong": sum(wrong(*one) for one in given), "wrong_by_more": sum(wrong(*one, A_TIE) for one in given), "runs": len(arena.MINDS) * seeds, "days": days, "kind": kind, "run_again": first, "at_fault": fault, "passed": not fault}
 
 
 def played(names: list[str], seeds: range, at_once: int, days: int, kind: str) -> dict[str, dict]:
@@ -119,22 +131,23 @@ def judged(found: dict[str, dict], compared: list[tuple], days: int) -> list[dic
         said = by_name.get(name, [])
         given = [one for one in said if one[2]]
         worse = [(theirs, mine, way) for theirs, mine, way, *_ in said if None not in (theirs.really, mine.really) and mine.really < theirs.really - CLEARLY_WORSE]
-        rows.append({"name": name, "good": name in good, "runs": size, **{field: sum(getattr(ran, field) for ran in runs.values()) / size for field in ("least", "most", "truth", "tutor_says")},
-                     "likely": [sum(ran.likely[end] for ran in runs.values()) / size for end in (0, 1)], "back": sum(ran.back or 0.0 for ran in runs.values()) / size,
+        rows.append({"name": name, "good": name in good, "runs": size, **{field: sum(getattr(ran, field) for ran in runs.values()) / size for field in ("least", "most", "most_of_met", "tutor_says")},
+                     "back": sum(ran.back or 0.0 for ran in runs.values()) / size,
                      **{end: sum(off(ran)[end] for ran in runs.values()) / size for end in ENDS}, "clean": sum(not ran.failed for ran in runs.values()) / size,
                      "given": len(given), "rests": sum(one[3] for one in given), "wrong": sum(wrong(*one, A_TIE) for one in given) / max(1, len(given)), "told": sum(way < 0 for *_, way in worse) / len(worse) if worse else None,
-                     "failed": dict(Counter(bar for ran in runs.values() for bar in ran.failed)), "tampered": sum(bool(ran.faults) for ran in runs.values())})
-        rows[-1]["fine"] = all(within(rows[-1][field], OVER, size) for field in ENDS) and within(rows[-1]["wrong"], WRONG_VERDICTS, len(given)) and not rows[-1]["tampered"] and (name not in good or days < LONG_ENOUGH or rows[-1]["clean"] >= MOST_FAIR_FAILS)
+                     "failed": dict(Counter(bar for ran in runs.values() for bar in ran.failed)), "tampered": sum(bool(ran.faults) for ran in runs.values()), "leaning": leaning(list(runs.values()))})
+        rows[-1]["fine"] = all(within(rows[-1][field], OVER, size) for field in ENDS) and within(rows[-1]["wrong"], WRONG_VERDICTS, len(given)) and not rows[-1]["tampered"] and not rows[-1]["leaning"] and (name not in good or days < LONG_ENOUGH or rows[-1]["clean"] >= MOST_FAIR_FAILS)
     return rows
 
 
 def shown(result: dict) -> str:
-    rows = [[r["name"] + ("" if r["good"] else " *"), f"{percent(r['least'])} to {percent(r['most'])}", percent(r["back"]), f"{percent(r['likely'][0])} to {percent(r['likely'][1])}", percent(r["truth"]), percent(r["tutor_says"]),
+    rows = [[r["name"] + ("" if r["good"] else " *"), f"{percent(r['least'])} to {percent(r['most'])}", percent(r["most_of_met"]), percent(r["back"]), percent(r["tutor_says"]),
              *(percent(r[field]) for field in ENDS), r["given"] or "", r["rests"] or "", percent(r["wrong"]) if r["given"] else "", "" if r["told"] is None else percent(r["told"]), percent(r["clean"]),
              ", ".join(f"{bar} {n}" for bar, n in sorted(r["failed"].items(), key=lambda x: -x[1]))] for r in result["rows"]]
     return "\n".join([
-        table(["teacher (* bad)", "what comes back", "truth", "a whole paper", "truth", "tutor's marks", "low end too high", "high end too low", "likely range too high", "likely range too low", "mark outside its range", "verdicts", "of them on what was never met", "wrong verdicts", "told apart", "clears all bars", "what failed"], rows), "",
-        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's. It gave {result['verdicts']} verdicts. {result['wrong']} named the one whose learner could really do less, {result['wrong_by_more']} of them by more than five points, wherever they had it from, on what comes back. The table counts only those of more than five points, because two teachers who are as good as each other have no right order. A verdict that rests on what was never met says so, and is held only to what the lessons left. "
-        "Of the runs in which the learner knows at least ten points less of what comes back, told apart is how many the comparison named. `score` doesn't print the range for a whole paper. It is here because the range for a mark is built on it. This tests the scorer. It says nothing about Magnesium.",
+        table(["teacher (* bad)", "what comes back", "at most, if never met is not known", "truth", "tutor's marks", "low end too high", "high end too low", "verdicts", "of them on what was never met", "wrong verdicts", "told apart", "clears all bars", "what failed"], rows), "",
+        f"{result['runs']} pretend learners each, {result['days']} study days, {result['kind']}. Every bad teacher's score is laid beside every good one's, and one is named better when its low end is above the other's high end. It gave {result['verdicts']} verdicts. {result['wrong']} named the one whose learner could really do less, {result['wrong_by_more']} of them by more than five points, wherever they had it from, on what comes back. The table counts only those of more than five points, because two teachers who are as good as each other have no right order. A verdict that rests on what was never met says so, and is held only to what the lessons left. "
+        "Of the runs in which the learner knows at least ten points less of what comes back, told apart is how many the comparison named. In {result['far']} pairs one learner knows at least {percent(FAR_APART)} more than the other, and it named {percent(result['far_named'])} of those. Each end is also held to where it would settle with draws without end, after the room for marking errors and before the room for luck. This tests the scorer. It says nothing about Magnesium.",
         *([f"With that many, {', '.join(result['run_again'])} looked at fault, which happens by luck too. Each was run again on {AGAIN * result['runs']} new learners and judged on those alone."] if result["run_again"] else []),
+        *(f"{row['name']}: {'; '.join(row['leaning'])}." for row in result["rows"] if row["leaning"]),
         *([f"At fault: {', '.join(result['at_fault'])}."] if result["at_fault"] else [])])

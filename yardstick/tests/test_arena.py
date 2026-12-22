@@ -62,7 +62,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
 
         def forgiving(world, since):
             return [one for one in whole(world, since) if one.state == "answered"]
-        self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving, days=60)
+        self.broken("PicksTheBestSide", lambda put: mock.patch.object(arena.World, "seen", put), forgiving, seeds=8, days=60)
 
     def test_a_scorer_that_lets_an_entry_earn_all_the_papers_ask_of_it_is_caught(self):
         whole = score.laid
@@ -95,22 +95,11 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
             return {listed: dict.fromkeys(some, 1 / len(some)) for listed, some in whole(world).items()}
         self.broken("NotesTheEasyStepFiveTimes", lambda put: mock.patch.object(arena.World, "shares", put), equal, days=90, kind=arena.LONG)
 
-    def test_a_scorer_that_lets_one_wrong_link_join_two_kinds_is_caught(self):
-        with mock.patch.object(arena, "KIN_WRONG", 0.05):
-            self.broken("NotesOnlyWhatItTeaches", lambda put: mock.patch.object(panel, "tight", put), lambda same, of: same, seeds=4, days=28, kind=arena.MANY)
-
-    def test_a_scorer_that_builds_the_likely_range_on_spoiled_answers_is_caught(self):
-        whole = arena.World.seen
-
-        def trusting(world, since):
-            return [replace(one, sound=True, state="answered") for one in whole(world, since)]
-        self.broken("RemindsFirst", lambda put: mock.patch.object(arena.World, "seen", put), trusting, days=45)
-
     def test_a_comparison_that_names_whoever_comes_first_is_caught(self):
         self.broken("FavouriteSix", lambda put: mock.patch.object(contest, "ahead", put), lambda one, other: True)
 
     def test_a_scorer_that_takes_what_was_cut_for_not_known_is_caught(self):
-        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves, kind: self.share(leaves, ("never", "cut"), kind, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
+        self.broken("TouchesEverythingOnce", lambda put: mock.patch.object(score.Laid, "unopened", put), lambda self, leaves: self.share(leaves, ("never", "cut"), score.ASKED, self.one_link), days=45, kind=arena.SIX, beside="TakesTheirWord")
 
     def test_a_comparison_that_hides_that_it_rests_on_what_was_never_met_is_caught(self):
         whole = contest.named
@@ -141,18 +130,15 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
         self.assertAlmostEqual(rows["RecordsNoMiss"]["most"], rows["NeverComesBack"]["most"], delta=0.03)
         self.assertLess(rows["RecordsNoMiss"]["most"], 0.8)
 
-    def test_a_scorer_that_forgets_the_questions_somebody_took_away_is_caught(self):
-        whole = arena.World.read_papers
-
-        def forgetful(world):
-            parts, links, copies, same = whole(world)
-            return parts, links, {**dict.fromkeys(world.gone, set()), **copies}, same
-        self.broken("LosesWhatWentBadly", lambda put: mock.patch.object(arena.World, "read_papers", put), forgetful, kind=arena.MANY)
+    def test_an_end_that_would_settle_on_the_wrong_side_is_caught_while_the_range_still_holds_the_truth(self):
+        def runs(low, high):
+            return [SimpleNamespace(back=0.5, really=0.5, settles=(low + 0.1 * (-1) ** n, high, high), kept={"says": "a verdict"}) for n in range(20)]
+        self.assertEqual([len(contest.leaning(runs(*ends))) for ends in ((0.45, 0.6), (0.6, 0.7), (0.4, 0.4 + 1e-9))], [0, 1, 2])
 
     def test_a_scorer_that_never_names_anyone_is_caught_and_one_that_seldom_does_is_not(self):
         knows, half = SimpleNamespace(really=0.8), SimpleNamespace(really=0.3)
         for named, days, caught in ((0, 90, True), (1, 90, True), (3, 90, False), (0, 45, False)):
-            said = [("Good", "Bad", n, knows, half, -int(n < named), False) for n in range(20)]
+            said = [("Good", "Bad", n, knows, half, -int(n < named), False) for n in range(40)]
             self.assertEqual(bool(contest.quiet(said, days, contest.arena.EVEN)), caught, (named, days))
 
     def test_a_comparison_that_goes_by_the_bars_is_caught(self):

@@ -374,15 +374,24 @@ def note(passed: bool, seed: int, path: Path | None = None):
     trial.note(path or passes(), {"version": version(), "passed": passed, "seed": seed})
 
 
-def sat(path: Path | None = None) -> tuple[int, int]:
+def exams(path: Path | None = None) -> list[dict]:
     path = path or passes()
-    rows = [row for row in map(json.loads, path.read_text(encoding="utf-8").splitlines()) if row["version"] == version()] if path.is_file() else []
+    return list(map(json.loads, path.read_text(encoding="utf-8").splitlines())) if path.is_file() else []
+
+
+def sat(path: Path | None = None, which: str | None = None) -> tuple[int, int]:
+    rows = [row for row in exams(path) if row["version"] == (which or version())]
     return tuple(len({row.get("seed") for row in rows if row["passed"] is ended}) for ended in (True, False))
 
 
 def allowed(path: Path | None = None) -> bool | None:
-    passed, failed = sat(path)
-    return passed >= PASSES_FOR_A_FAILURE * failed if passed or failed else None
+    def fine(which: str) -> bool:
+        passed, failed = sat(path, which)
+        return passed >= PASSES_FOR_A_FAILURE * failed
+    if any(sat(path)):
+        return fine(version())
+    rows = exams(path)
+    return None if not rows or fine(rows[-1]["version"]) else False
 
 
 def result(rows: list[dict], links: dict | None = None, alike: dict | None = None, copies: dict | None = None, reading: dict | None = None, pairs: dict | None = None) -> dict:

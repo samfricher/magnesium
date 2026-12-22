@@ -658,9 +658,14 @@ class TheVerdict(unittest.TestCase):
         self.assertTrue(found[0.51].startswith("No loss found"), found)
 
     def test_a_measure_that_may_have_fallen_far_is_named_in_the_first_words(self):
-        says = trial.judged(lessons([-0.5, 0.0, 0.0, 0.0, 0.1, -0.1] * 2, only="clean draws"))["says"]
+        says = trial.judged(lessons([-0.5, 0.5, -0.4, 0.4, 0.3, -0.3] * 2, only="clean draws"))["says"]
         self.assertTrue(says.startswith("No loss found, but clean draws is not settled, in 12 pairs"), says)
         self.assertRegex(says, "Not settled: Clean draws went .*, and could have lost up to")
+
+    def test_a_lean_in_any_measure_is_no_verdict(self):
+        for name in trial.MEASURES:
+            says = trial.judged(lessons([-0.2, -0.2, 0.0] * 4, only=name))["says"]
+            self.assertRegex(says, "^(No verdict: it leans to a loss|Found a loss)", name)
 
     def test_a_weak_build_to_compare_with_is_named(self):
         desk = self.desk(good=0.6, weak=0.4, same=0.4)
