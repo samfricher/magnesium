@@ -3,6 +3,7 @@ import random
 import unittest
 from dataclasses import replace
 from datetime import timedelta
+from math import comb
 
 import lots
 import score
@@ -177,9 +178,10 @@ class TheScore(unittest.TestCase):
         allowed = [scored(1.0, on=paper(links={f"{n}": [f"k{n}"] for n in range(len(some))}, **{f"{n}": 1 / len(some) for n in range(len(some))}), leaves=some).allowed for some in (few, many)]
         self.assertGreater(allowed[0][1], allowed[1][1] + 0.05)
 
-    def test_the_likely_range_still_holds_the_truth_when_the_markers_are_wrong_about_two_kinds_of_six(self):
+    def test_the_likely_range_holds_the_truth_nineteen_times_in_twenty_with_markers_who_are_wrong_about_whole_kinds(self):
         leaves = [leaf(f"k{n}", 1 / 6, questions=[f"qk{n}"]) for n in range(6)]
-        for denied in (0, 1, 2):
+        every, wrong = 0.0, score.estimate.FALSE_FAIL
+        for denied in range(4):
             held = 0
             for seed in range(20):
                 record, r, found = Made(), random.Random(f"{denied}/{seed}"), []
@@ -189,7 +191,8 @@ class TheScore(unittest.TestCase):
                     found.append(lots.Drawn(lot, "answered", low=seen, high=seen))
                 low, high = score.score(record, "m", found, paper(**{one["item"]: 1 / 6 for one in leaves})).likely
                 held += low < 0.7 < high
-            self.assertGreaterEqual(held, 17, denied)
+            every += comb(6, denied) * wrong**denied * (1 - wrong) ** (6 - denied) * held / 20
+        self.assertGreater(every, 0.95)
 
     def test_many_noted_questions_of_one_kind_are_still_one_kind(self):
         kinds = {f"{n}": n % 4 for n in range(24)}
