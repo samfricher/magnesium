@@ -56,6 +56,16 @@ class WorktreeNewTests(unittest.TestCase):
         for name in ("main.rs", "a name.rs", ".gitignore"):
             self.assertGreaterEqual((made / name).stat().st_mtime_ns, output, name)
 
+    def test_untracked_agent_instructions_come_from_the_main_checkout(self):
+        (self.repo / "AGENTS.md").write_text("read me\n")
+        first, _ = self.new_worktree(COPIES)
+        self.assertEqual((first / "AGENTS.md").read_text(), "read me\n")
+        self.assertFalse((first / "CLAUDE.md").exists())
+        (self.repo / "AGENTS.md").write_text("newer\n")
+        subprocess.run(["sh", "scripts/worktree-new.sh", "from/another", "HEAD"], cwd=first, env=self.env,
+                       check=True, capture_output=True)
+        self.assertEqual((first / ".worktrees" / "from-another" / "AGENTS.md").read_text(), "newer\n")
+
     def test_a_copy_that_fails_half_way_is_removed_and_reported(self):
         made, said = self.new_worktree(FAILS_HALF_WAY)
         self.assertFalse((made / "target").exists())

@@ -33,6 +33,12 @@ seed_cow() {
 }
 
 git -C "$ROOT" worktree add -b "$BRANCH" "$DEST" "$BASE"
+MAIN=$(git -C "$ROOT" worktree list --porcelain | sed -n '1s/^worktree //p')
+for name in CLAUDE.md AGENTS.md; do
+  if [ -f "$MAIN/$name" ] && [ ! -e "$DEST/$name" ]; then
+    copy_cow "$MAIN/$name" "$DEST/$name"
+  fi
+done
 if [ -f "$DEST/app/package-lock.json" ]; then
   (cd "$DEST/app" && npm ci --cache "${MAGNESIUM_DEV_CACHE:-$HOME/Library/Caches/magnesium-dev}/npm" --prefer-offline --no-audit --no-fund >&2) || {
     rm -rf "$DEST/app/node_modules"
