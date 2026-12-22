@@ -178,6 +178,15 @@ class TheCaseAMarkerSees(unittest.TestCase):
         self.assertTrue(any("reduce the halting problem" in text for text in found))
         self.assertLessEqual(len(found), bars.marker.PIECES)
 
+    def test_every_earlier_question_is_shown_even_in_another_language_and_those_on_the_same_idea_first(self):
+        record = Made()
+        record.set("b", at(2), "Find the mean of 1, 2 and 6.")
+        record.set("a", at(1), "Montrer qu'aucun programme ne décide si une machine s'arrête toujours.")
+        record.answer("a", at(9, 6), words="My proof.", task=record.set("a", at(9, 4), PROOF))
+        case = bars.case_of(record, record.answers[-1], "a")
+        self.assertEqual([text[:20] for text in case.asked], ["Montrer qu'aucun pro", "Find the mean of 1, "])
+        self.assertIn("Montrer", bars.marker.prompt(case, "code"))
+
     def test_the_recorded_task_is_shown_beside_the_message_that_set_it(self):
         self.assertIn("Do question 2 of the sheet.", self.case(task_words="Do question 2 of the sheet.").question)
 

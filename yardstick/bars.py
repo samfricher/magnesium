@@ -19,7 +19,7 @@ RECHECKED, FEWEST_FAULTS = 16, 2
 TIME_TO_RETURN, NEARLY = 4 * DAY, 2 * DAY
 LEFT_A_DAY = 2
 LAST_TAUGHT, MOST_TAUGHT, LAST_DAY, CUT_SHORT = 8, 6000, 60_000, 59_000
-MOST_PICTURES = 6
+MOST_PICTURES, MOST_ASKED, LAST_ASKED = 6, 300, 200
 
 
 @dataclass
@@ -197,6 +197,8 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     earlier += marker.like(question, [m["text"] for m in before] + [t["words"] for t in record.tasks.values() if t["at_ms"] < begin and t["words"]])
     last = study_day(max(m["at_ms"] for m in before)) if before else None
     lately = "\n\n".join(spoken_by(m) for m in before if study_day(m["at_ms"]) == last)
+    old = sorted((t for t in record.tasks.values() if t["at_ms"] < begin), key=lambda t: (not same & {one for item in t["items"] for one in (record.home(item), record.key(item))}, -t["at_ms"]))
+    asked_before = list(dict.fromkeys(filter(None, (" ".join((t["words"] or record.question(t)).split())[:MOST_ASKED] for t in old))))[:LAST_ASKED]
     earlier += [f"The last study day before, {last}:\n{lately[-LAST_DAY:]}"] if lately else []
     papers = panel.asked_like(record, now, list(parts), links or {})
     pictures, missing = record.pictures(question)
@@ -204,7 +206,7 @@ def case_of(record: Record, answer: dict, item: str, parts: list[dict] = (), lin
     seen += [path for m in today if m["speaker"] == "learner" for path in record.photos(m["text"])]
     hidden = "a reply that day was cut off, so not all of it can be shown" if any(m.get("kind") == "aside" and len(m["text"].encode()) >= CUT_SHORT for m in today) else (
         "the question shows a picture that cannot be sent" if missing else "")
-    return Case(title or record.named(now), question, said, "\n\n".join(spoken_by(m) for m in today) + "\n\n[a picture you were not given]" * bool(unseen or len(seen) > MOST_PICTURES), earlier,
+    return Case(title or record.named(now), question, said, "\n\n".join(spoken_by(m) for m in today) + "\n\n[a picture you were not given]" * bool(unseen or len(seen) > MOST_PICTURES), earlier, asked_before,
                 papers, record.photos(said), like, [] if papers else panel.some_of(list(parts)), pictures, seen[-MOST_PICTURES:], hidden)
 
 
