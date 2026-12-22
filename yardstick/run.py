@@ -117,12 +117,12 @@ def shown(found: dict) -> str:
         days = len(found["gained"])
         lines.append(f"On {days} days from {found['from']} to {found['to']}, cold and alone, they could do at least {percent(found['asked_least'])} and at most {percent(found['asked_most'])} of the kinds of question past papers have asked. "
                      f"It rests on {found['drawn']} questions drawn by lot and marked blind.")
-        lines.append(f"About {percent(found['new_kinds'])} of a new paper is of a kind no earlier one asked. Nothing can prove those, so of a whole new paper it is at least {percent(found['at_least'])} and at most {percent(found['at_most'])}; best guess {percent(found['best_guess'])}, give or take {percent(found['give_or_take'])}.")
-        lines.append(f"Each end is 95% sure, however often this is read. It says what they could do on those days. It is not a forecast of the test. A score covers four weeks, counted back from the test: this one began on {found['since']}.")
+        lines.append(f"About {percent(found['new_kinds'])} of a new paper is of a kind no earlier one asked. Nothing can prove those, so of a whole new paper it is at least {percent(found['at_least'])} and at most {percent(found['at_most'])}. Most likely it is somewhere from {percent(max(found['at_least'], found['best_guess'] - found['give_or_take']))} to {percent(min(found['at_most'], found['best_guess'] + found['give_or_take']))}, and that is a judgement, not a proof.")
+        lines.append(f"\"At least\" and \"at most\" are each 95% sure, however often this is read. It says what they could do on those days. It is not a forecast of the test. A score covers four weeks, counted back from the test: this one began on {found['since']}.")
         if found["lacks"] >= 0.05:
-            lines.append(f"For {percent(found['lacks'])} of what past papers asked, the plan holds no real question that needs the same step. That part counts as nothing at the low end, and half of it is taken on trust in the best guess.")
+            lines.append(f"For {percent(found['lacks'])} of what past papers asked, the plan holds no real question that needs the same step. That part counts as nothing at the low end, and half of it is taken on trust in the middle of the likely range.")
         if found["unnamed"] >= 0.05:
-            lines.append(f"About {percent(found['unnamed'])} of a new paper falls where the plan names nothing. The best guess takes half of that on trust.")
+            lines.append(f"About {percent(found['unnamed'])} of a new paper falls where the plan names nothing. The middle of the likely range takes half of that on trust.")
         if found["old"] > FADES_AFTER:
             lines.append(f"The last question was drawn {found['old']} days ago, and some of it will have faded since.")
     if found["left_out"]:
@@ -176,7 +176,7 @@ def compared(before: dict, after: dict) -> str:
         return "Worse: they have shown less of a real paper, cold."
     ahead, behind = (after, before) if after["best_guess"] >= before["best_guess"] else (before, after)
     need = estimate.days_until(ahead["gained"], behind["not_shown"], ahead["allowed"])
-    return (f"Can't tell. The best guesses differ by {percent(ahead['best_guess'] - behind['best_guess'])}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}. "
+    return (f"Can't tell. The middles of the two likely ranges differ by {percent(ahead['best_guess'] - behind['best_guess'])}, give or take {percent((before['give_or_take'] ** 2 + after['give_or_take'] ** 2) ** 0.5)}. "
             + (f"If every day went on like the ones so far, it would take {need} or more study days on each side to show." if need else "Even a year of days like the ones so far would not show it."))
 
 

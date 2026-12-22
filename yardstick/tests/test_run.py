@@ -61,7 +61,7 @@ class AVerdict(unittest.TestCase):
         swapped.lots[3]["item"] = "a" if swapped.lots[3]["item"] == "b" else "b"
         for found, why in ((measured(studied(5)), "no verdict: 5 of"), (measured(studied(27), parts=[]), "no real paper"), (measured(swapped), "void")):
             self.assertIn(why, found["says"])
-            self.assertNotIn("best guess", run.shown(found))
+            self.assertNotIn("Most likely", run.shown(found))
 
     def test_shown_steps_are_worth_nothing_at_the_low_end_and_say_why(self):
         found = measured(studied(27), {**FULL, "given": "step"})

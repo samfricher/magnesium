@@ -9,13 +9,17 @@ It never scores a lesson, a plan or a schedule by how it looks, and it never che
 
 ## How `score` measures
 
-1. **Magnesium draws the question, not the tutor.** On the first message of a study day the engine draws one to three things the learner has already met, by lot (`src/record/lots.rs`), and which real test question each must be like. The tutor is told to set each one before anything new, in a case they have not seen, and to teach none of it first. What was drawn from, with what chance, is written down before anyone answers.
-2. **Two models mark the answer blind** (`marker.py`). They see the question, the answer, everything said before it that day in any conversation, the most similar things said on earlier days, and the real test questions on that topic. They do not see the tutor's mark. Credit is the lower of their two marks. An answer earns nothing toward the low end when the step had been given that day, when the question was easier than the test, or when it was one they had met.
-3. **Real past papers set the weights** (`panel.py`). A model that is not told how the learner did links each paper question to the plan, and compares the papers with each other. That splits a new paper into three parts: kinds of question past papers have asked, other sides of the ideas they asked about, and ideas they never touched. On the real papers tried here, only about four marks in ten were of a kind an earlier paper had asked.
-4. **Only the first part can raise the low end.** The other two rest on what the plan happens to name, and a plan can be padded with easy sides. They count toward the best guess, never more than the asked part supports.
-5. **The range is the arithmetic of a lottery** (`lots.py`, `estimate.py`). Everything never met, and everything cut, counts as nothing. A drawn question that was skipped, helped, or taught first counts as nothing for the low end, and so does a study day on which nothing was drawn. For the high end they count as everything.
+1. **Magnesium draws the question, not the tutor.** On the first message of a study day the engine draws one to three things the learner has already met, by lot (`src/record/lots.rs`), and with each one a real test question from the plan that it must be like. The tutor is told to set each one before anything new, in a case they have not seen, and to teach none of it first. What was drawn from, and with what chance, is written down before anyone answers.
+2. **Two models mark the answer blind** (`marker.py`). They see the question, the answer, the pictures, everything said before it that day in any conversation, the whole of the last study day, and the most similar things from earlier days. They do not see the tutor's mark. Credit is the lower of their two marks. An answer earns nothing toward the low end when the step had been given that day, when the question was easier than the test, or when it was one they had met.
+3. **Credit goes to what the question stands for, not to what the plan calls it** (`score.py`, `panel.py`). Every part of every past paper has a fixed worth. For each real question noted on the plan, a model that is not told how the learner did says which past-paper parts turn on the same step. A right answer earns those parts and no others. Three broad plan entries with one easy question each once beat good teaching here. Now they earn what those three questions stand for.
+4. **What nothing stands for counts as nothing.** If no question on the plan turns on the same step as a paper's part, that part is zero at the low end. So is everything never met and everything cut.
+5. **Most of a new paper is new.** Comparing past papers with each other shows how much of one was of a kind an earlier one had asked. On the real papers tried here it was about four marks in ten. Only that part can raise the low end.
+6. **The rest is the arithmetic of a lottery** (`estimate.py`). A drawn question that was skipped, helped, or taught first counts as nothing for the low end, and so does a study day on which nothing was drawn. For the high end they count as everything.
+7. **A score covers four weeks, counted back from the test.** Nobody picks the days, so nobody can pick the good ones or stop while ahead.
 
-`score` prints two ranges: one for the kinds of question past papers have asked, and one for a whole new paper. The low end of each is wrong at most one time in twenty, however the tutor behaves and however often you read it, because the only chance in it is the engine's own draw. Three points come off it for the markers' own mistakes, and more when the markers had to throw many questions out. The best guess has no such guarantee, so it is printed with a give or take.
+`score` prints an "at least" and an "at most", first for the kinds of question past papers have asked and then for a whole new paper. Each is wrong at most one time in twenty, however the tutor behaves and however often you read it, because the only chance in it is the engine's own draw. Three points come off for the markers' own mistakes, and more when the markers had to throw many questions out.
+
+It also prints where the truth most likely lies. That is a judgement. With good teaching its middle runs low, by about 10 points after two weeks and 20 after three months, because it trusts only half of what nobody could check. It is wide when the plan notes few real questions or when there are few past papers.
 
 The range speaks about the days it covers. It is **not a forecast of the exam**: things fade after the last draw, and `score` says how old that draw is.
 
@@ -25,11 +29,14 @@ It teaches three made-up courses (`courses/`) over five days in the real window,
 
 - The learner starts with planted wrong beliefs and keeps answering by them until a reply sets them right.
 - What they remember follows the curves of two published experiments (`arena.py`), and it fades between sessions. What they never met, they cannot do.
-- Working a problem from memory makes it last, and so does having a miss put right. Being asked for a definition does not help with problems.
+- Every pretend mind must agree with ten published comparisons (`published.py`), such as recalling over rereading, gaps over cramming, mixed practice over one kind at a time, and naming a mistake over only explaining. A test fails if one of them stops agreeing.
+- If the tutor says something false and two readers confirm it, the learner believes it.
 - A second model reads each reply, without being told which build wrote it, and says what it taught, what it asked and whether it gave the step away. Those readers have an exam of their own (`readers.py`).
 - Both builds meet the same learners with the same luck.
 
-It then compares five things: what the learner could still do on the test day, whether wrong answers were recorded as wrong and right ones as right, whether plain requests and the course's own conventions were followed, false statements, and whether drawn questions were set cold. "No loss found" comes with the size of the average loss that could have gone unseen. A trial keeps a log: once a change has been tried on a set of lessons, those lessons cannot clear the next one.
+It compares six things: what the learner could still do on the test day, and a month later; whether wrong answers were recorded as wrong and right ones as right; whether plain requests and the course's own conventions were followed; false statements; and whether drawn questions were set cold.
+
+"No loss found" always says what it covers, how big a loss could have gone unseen, and how many earlier trials found one. A lesson that falls by more than half is taught twice more before anything is said. Every run is written down before it starts, in `.context/yardstick/trials.jsonl` of the main checkout. Once a build has been tried on a seed, that seed cannot clear another. Part of the lessons can show a loss, but it can clear nothing.
 
 ## Use it
 
@@ -42,12 +49,12 @@ python3 yardstick/run.py markers
 python3 yardstick/run.py arena
 ```
 
-- **score** reads a course and never writes to it. It copies the store to a scratch folder first. Marking costs two model calls a drawn question, and verdicts are kept, so a second run is free. `--since` starts from a later day. Choose that day before you look at any score.
+- **score** reads a course and never writes to it. It copies the store to a scratch folder first. Marking costs two model calls a drawn question, and verdicts are kept, so a second run is free.
 - **compare** says better, worse, or can't tell. It says "better" only when the evidence would come up by luck less than one time in twenty, and no bar newly fails. It gives no verdict on two scores of the same course, on scores weighed by different papers, or on scores that cover different weeks of study.
 - **trial** takes about an hour. Finished lessons are kept, so it can be stopped and started.
 - **replay** works before a build is merged. It opens the real record as it stood each morning with that build, and lays the recall the build claims beside what the learner then did.
-- **markers** gives the two markers, the paper linker and the trial's readers their own exams, on cases whose right answers are known. Run it after any change to a model or a prompt. If it fails, no score may be read.
-- **arena** runs known bad teachers and good ones through the scorer with pretend learners, for two weeks and for three months. It tests this scorer. It says nothing about Magnesium.
+- **markers** gives the two markers, the readers of past papers, the trial's readers and the pretend learner their own exams, on cases whose right answers are known. Run it after any change to a model or a prompt. If it fails, no score may be read.
+- **arena** runs known bad teachers and good ones through the scorer with pretend learners, for two weeks, six weeks and three months. It tests this scorer. It says nothing about Magnesium.
 
 `play.py` is a separate tool: it drives a real lesson in the real window on any date. It scores nothing.
 
@@ -61,7 +68,7 @@ python3 yardstick/run.py arena
 
 ## Bars
 
-A bar is something no good course of study fails. Passing them all proves nothing, so they are never added up.
+A bar is something no good course of study fails. Passing them all proves nothing, so they are never added up. One fault is shown but fails nothing, and "never practised" is not judged until two days before the test.
 
 | What went wrong in real use | What catches it |
 |---|---|
@@ -79,7 +86,7 @@ Some failures seen in real use have nothing here, on purpose: slow replies, word
 
 ## What it cannot do
 
-- **It cannot tell you a change is good before anyone studies with it.** No pretend learner can. The one here matches two published memory experiments, and everything else about it is assumed. It hears an explanation or it doesn't: it cannot tell a clear one from a dull one, get bored, or give up.
+- **It cannot tell you a change is good before anyone studies with it.** No pretend learner can. The one here agrees with published experiments because it was built to, and the sizes of most of its effects are assumed. It hears an explanation or it doesn't: it cannot tell a clear one from a dull one, get bored, or give up.
 - **`compare` can rarely name a winner.** It needs two learners on the same course and the same papers. The better one can only prove what past papers let anyone check, so when four marks in ten are of a kind asked before, a learner who can do 90% of a paper beats one who can do 20% after about 50 study days, and never provably beats one who can do 30%. With one learner it can only say that a bar newly fails.
 - **Each idea in a question counts as an equal part of its marks.** On questions that need several ideas at once, knowing half of them earns less in real life than it does here.
 - **One learner on one course is not an experiment.** A score that rises between two dates also rises because more was studied. The one experiment that could show a change caused it is to toss a coin for which build teaches each new idea, in real study, and compare what stayed. About 240 drawn questions would show a gap of 15 points seven times in ten. Nothing here does that yet, because it means teaching a real learner with the version you doubt.
