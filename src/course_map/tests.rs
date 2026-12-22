@@ -1236,6 +1236,134 @@ fn an_exercise_nobody_put_in_scope_still_weighs_on_what_it_asks_until_it_is_cut(
     assert_eq!(listed(&store)[1], ("lec08.4".to_owned(), 0));
 }
 
+fn forecast(sure: &str) -> serde_json::Value {
+    json!({"action": "write", "target": "m", "forecast": {
+        "habits": ["Four of the last five questions were homework with a new constant"],
+        "slots": [
+            {"title": "Trace a cell through its gates", "marks": 30, "sure": sure, "items": ["lec08.5"], "why": "On both earlier papers"},
+            {"title": "Say what a gate forgets", "marks": 10, "sure": sure, "items": ["lec08.6"], "why": "Exercise left open on the slides"}]}})
+}
+
+#[test]
+fn a_forecast_moves_the_shares_as_far_as_it_is_sure() {
+    let (mut store, folder) = course();
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [{"ref": "lec08", "state": "in"}]}),
+    )
+    .unwrap();
+    let share = |store: &MapStore| {
+        super::facts::weights(&Map::load(&store.conn).unwrap(), "m")
+            .into_iter()
+            .map(|w| w.share)
+            .collect::<Vec<_>>()
+    };
+    let before = share(&store);
+    write(&mut store, &folder, forecast("possible")).unwrap();
+    let possible = share(&store);
+    write(&mut store, &folder, forecast("certain")).unwrap();
+    let certain = share(&store);
+    assert!(before[0] > possible[0] && possible[0] > certain[0]);
+    assert!(before[1] < possible[1] && possible[1] < certain[1]);
+    assert!(certain[1] > certain[2] && certain[2] > certain[0]);
+    assert!(certain[0] >= 11.1, "no section falls to zero: {certain:?}");
+    let slots = super::facts::slots(&Map::load(&store.conn).unwrap(), "m");
+    assert_eq!(slots.len(), 2);
+    let mut ordered = forecast("certain");
+    ordered["forecast"]["slots"][0]["items"] = json!(["lec08.4", "lec08.3", "lec08.2"]);
+    write(&mut store, &folder, ordered).unwrap();
+    let ranked = super::facts::slots(&Map::load(&store.conn).unwrap(), "m");
+    let likely = |item: &str| ranked[0].asks[item];
+    assert_eq!(
+        [likely("lec08.4"), likely("lec08.3"), likely("lec08.2")],
+        [1.5, 1.0, 0.5]
+    );
+    assert!((slots[0].share - 67.5).abs() < 0.01, "{slots:?}");
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "forecast": {}}),
+    )
+    .unwrap();
+    assert_eq!(share(&store), before, "an empty forecast takes it back");
+}
+
+#[test]
+fn the_plan_shows_the_forecast_and_the_planner_is_told_what_no_task_reaches() {
+    let (mut store, folder) = planned_course(100, &["task.d1"]);
+    let told = |store: &MapStore| {
+        let map = Map::load(&store.conn).unwrap();
+        let mut target = map.target("m").unwrap().clone();
+        target.at = Some("2026-12-20 18:00".into());
+        super::forecast_value(&map, &Evidence::default(), &target).unwrap()
+    };
+    assert!(
+        told(&store)["note"]
+            .as_str()
+            .unwrap()
+            .contains("No predicted paper yet")
+    );
+    let used = Map::load(&store.conn).unwrap().uses["task.d1"][0].clone();
+    let mut request = forecast("likely");
+    request["forecast"]["slots"][0]["items"] = json!([used]);
+    request["forecast"]["slots"][1]["items"] = json!(["lec08.4"]);
+    write(&mut store, &folder, request).unwrap();
+    let value = told(&store);
+    assert_eq!(value["marks"], 40.0);
+    assert_eq!(
+        value["slots_with_no_task"],
+        json!(["Say what a gate forgets"])
+    );
+    let map = Map::load(&store.conn).unwrap();
+    let page =
+        super::render::plan_page(&map, &Evidence::default(), map.target("m").unwrap(), day());
+    for shown in [
+        "## The test to expect",
+        "a prediction",
+        "| Trace a cell through its gates | 30 | likely | On both earlier papers |",
+        "- Four of the last five questions were homework with a new constant",
+    ] {
+        assert!(
+            page.to_lowercase().contains(&shown.to_lowercase()),
+            "{shown}: {page}"
+        );
+    }
+    write(
+        &mut store,
+        &folder,
+        json!({"action": "write", "target": "m", "scope": [
+            {"ref": "lec08.4", "state": "cut", "reason": "not on this test"}]}),
+    )
+    .unwrap();
+    assert_eq!(
+        told(&store)["slots_with_nothing_in_scope"],
+        json!(["Say what a gate forgets"])
+    );
+}
+
+#[test]
+fn a_forecast_needs_evidence_marks_and_something_the_lesson_can_set() {
+    let (mut store, folder) = course();
+    let mut slot = |change: serde_json::Value| {
+        let mut row = json!({"title": "Trace a cell", "marks": 5, "sure": "likely", "items": ["lec08.5"], "why": "Both papers"});
+        for (key, value) in change.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        write(
+            &mut store,
+            &folder,
+            json!({"action": "write", "target": "m", "facts": {"label": "M"}, "forecast": {"slots": [row]}}),
+        )
+        .map(drop)
+        .unwrap_err()
+    };
+    assert!(slot(json!({"why": " "})).contains("evidence"));
+    assert!(slot(json!({"marks": 0})).contains("above zero"));
+    assert!(slot(json!({"items": []})).contains("what it may ask"));
+    assert!(slot(json!({"items": ["lec08.99"]})).contains("lec08.99"));
+}
+
 #[test]
 fn a_sections_share_falls_back_to_its_headings_only_when_nothing_else_is_on_the_map() {
     let (mut store, folder) = course();

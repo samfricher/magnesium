@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use super::request::{ForecastWrite, SlotWrite};
 use super::store::fail;
 
 #[derive(Clone, Debug)]
@@ -43,6 +44,7 @@ pub(crate) struct Target {
     pub(crate) aids: Option<String>,
     pub(crate) words: Value,
     pub(crate) sessions: Vec<String>,
+    pub(crate) forecast: ForecastWrite,
 }
 
 #[derive(Clone, Debug)]
@@ -247,7 +249,7 @@ impl Map {
             .collect::<Result<_, _>>()
             .map_err(fail)?;
         let mut statement = conn
-            .prepare("SELECT slug, label, at, hours, length_minutes, goal, aids, words, sessions FROM targets ORDER BY slug")
+            .prepare("SELECT slug, label, at, hours, length_minutes, goal, aids, words, sessions, forecast FROM targets ORDER BY slug")
             .map_err(fail)?;
         map.targets = statement
             .query_map([], |r| {
@@ -261,6 +263,10 @@ impl Map {
                     aids: r.get(6)?,
                     words: serde_json::from_str(&r.get::<_, String>(7)?).unwrap_or(json!([])),
                     sessions: strings(r.get(8)?),
+                    forecast: r
+                        .get::<_, Option<String>>(9)?
+                        .and_then(|text| serde_json::from_str(&text).ok())
+                        .unwrap_or_default(),
                 })
             })
             .map_err(fail)?
@@ -1015,7 +1021,61 @@ pub(crate) struct Weight {
     pub(crate) unit: &'static str,
     pub(crate) listed: usize,
     pub(crate) paper_marks: f64,
+    pub(crate) expected: f64,
     pub(crate) share: f64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Slot {
+    pub(crate) title: String,
+    pub(crate) share: f64,
+    pub(crate) asks: BTreeMap<String, f64>,
+}
+
+fn live_slots<'a>(map: &'a Map, slug: &str) -> impl Iterator<Item = (&'a SlotWrite, Vec<&'a str>)> {
+    let cut: BTreeSet<String> = map.in_scope(slug).cut.into_iter().collect();
+    map.targets
+        .iter()
+        .find(|target| target.slug == slug)
+        .into_iter()
+        .flat_map(|target| &target.forecast.slots)
+        .filter_map(move |slot| {
+            let items = slot
+                .items
+                .iter()
+                .filter(|id| map.item(id).is_some() && !cut.contains(*id))
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            (!items.is_empty()).then_some((slot, items))
+        })
+}
+
+pub(crate) fn slots(map: &Map, slug: &str) -> Vec<Slot> {
+    let live = live_slots(map, slug).collect::<Vec<_>>();
+    let total: f64 = live.iter().map(|(slot, _)| slot.marks).sum();
+    live.into_iter()
+        .map(|(slot, items)| {
+            let mut asks: BTreeMap<String, f64> = BTreeMap::new();
+            let listed = items.len() as f64;
+            for (at, id) in items.into_iter().enumerate() {
+                let likely = 2.0 * (listed - at as f64) / (listed + 1.0);
+                let mut inside = vec![id.to_owned()];
+                map.descendants(id, &mut inside);
+                if crate::record::asks_what_it_uses(map.kind(id)) {
+                    inside.extend(map.uses.get(id).into_iter().flatten().cloned());
+                }
+                for one in inside {
+                    let kept = asks.entry(one).or_insert(0.0);
+                    *kept = kept.max(likely);
+                }
+            }
+            Slot {
+                title: slot.title.clone(),
+                share: 100.0 * slot.marks * slot.sure.chance() / total,
+                asks,
+            }
+        })
+        .collect()
 }
 
 pub(crate) const SHARE_FLOOR: f64 = 1.0 / 3.0;
@@ -1081,6 +1141,32 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             paper[*at] += question.marks.unwrap_or(0.0) / hit.len() as f64;
         }
     }
+    let mut expected = vec![0.0; tops.len()];
+    let mut foretold: f64 = 0.0;
+    for (slot, items) in live_slots(map, slug) {
+        foretold += slot.marks;
+        let hits = items
+            .iter()
+            .map(|id| {
+                let id = (*id).to_owned();
+                (0..tops.len())
+                    .filter(|at| touches(&id, &inside_of[*at]))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|hit| !hit.is_empty())
+            .collect::<Vec<_>>();
+        for hit in &hits {
+            for at in hit {
+                expected[*at] += slot.marks * slot.sure.chance() / (hits.len() * hit.len()) as f64;
+            }
+        }
+    }
+    let placed: f64 = expected.iter().sum();
+    let sure = if foretold > 0.0 {
+        placed / foretold
+    } else {
+        0.0
+    };
     let mut rows = tops
         .iter()
         .enumerate()
@@ -1119,6 +1205,7 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
                 unit,
                 listed,
                 paper_marks: (paper[at] * 10.0).round() / 10.0,
+                expected: (expected[at] * 10.0).round() / 10.0,
                 share: 0.0,
             }
         })
@@ -1136,6 +1223,7 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             !taught
                 || row.listed > 0
                 || paper[at] > 0.0
+                || expected[at] > 0.0
                 || has_ideas(&inside_of[at])
                 || inside_of[at]
                     .iter()
@@ -1171,6 +1259,11 @@ pub(crate) fn weights(map: &Map, slug: &str) -> Vec<Weight> {
             1.0 / sections
         } else {
             emphasis.iter().sum::<f64>() / emphasis.len() as f64
+        };
+        let emphasis = if placed > 0.0 {
+            sure * expected[at] / placed + (1.0 - sure) * emphasis
+        } else {
+            emphasis
         };
         let floor = if asks[at] {
             SHARE_FLOOR / asking as f64
@@ -1231,6 +1324,9 @@ pub(crate) fn topics(map: &Map, slug: &str) -> BTreeMap<String, Topic> {
 }
 
 pub(crate) fn share_basis(weights: &[Weight]) -> &'static str {
+    if weights.iter().any(|w| w.expected > 0.0) {
+        return "the paper this plan expects, as far as it is sure of it, and past that the listed exercises and past papers";
+    }
     let listed = weights.iter().any(|w| w.listed > 0);
     let papers = weights.iter().any(|w| w.paper_marks > 0.0);
     match (listed, papers) {

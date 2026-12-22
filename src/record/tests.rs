@@ -716,6 +716,7 @@ pub(super) fn target(test_in_days: i64, minutes: Option<i64>) -> crate::course_m
         scope: Default::default(),
         shares: Default::default(),
         topics: Default::default(),
+        slots: Default::default(),
         rule_at: None,
     }
 }

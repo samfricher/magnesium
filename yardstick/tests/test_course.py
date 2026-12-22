@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import json
 import os
 import sqlite3
 import sys
@@ -114,6 +115,25 @@ class TheScore(unittest.TestCase):
         self.assertNotIn("Arithmetic", asked[0])
         self.assertEqual(first, again)
         self.assertEqual((first["links"], first["unknown_ids"]), ({"1": [{"item": "q1", "close": "same"}], "2": []}, 1))
+
+    def test_a_forecast_counts_only_the_marks_it_named_and_never_a_whole_section(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "map.sqlite"
+            slots = [{"title": "A", "marks": 5, "sure": "certain", "items": ["old"], "why": "w"},
+                     {"title": "B", "marks": 5, "sure": "possible", "items": ["idea"], "why": "w"},
+                     {"title": "C", "marks": 5, "sure": "certain", "items": ["part"], "why": "w"},
+                     {"title": "D", "marks": 5, "sure": "likely", "items": ["lone"], "why": "w"}]
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE items (id TEXT, parent TEXT, kind TEXT)")
+                db.execute("CREATE TABLE uses (item TEXT, uses TEXT)")
+                db.execute("CREATE TABLE targets (slug TEXT, forecast TEXT)")
+                db.executemany("INSERT INTO items VALUES (?, ?, ?)", [("old", None, "question"), ("way", None, "form"), ("idea", None, "idea"), ("turn", "idea", "form"), ("part", None, "section"), ("rest", "part", "idea"), ("whole", None, "idea"), ("lone", "whole", "form"), ("drill", None, "task")])
+                db.executemany("INSERT INTO uses VALUES (?, ?)", [("old", "way"), ("drill", "lone")])
+                db.execute("INSERT INTO targets VALUES ('m', ?)", [json.dumps({"habits": [], "slots": slots})])
+            exam = {"name": "t", "parts": [{"id": "q1", "marks": 40}, {"id": "q2", "marks": 30}, {"id": "q3", "marks": 10}, {"id": "q4", "marks": 15}, {"id": "q5", "marks": 5}]}
+            links = {"links": {"q1": [{"item": "way", "close": "same"}], "q2": [{"item": "turn", "close": "near"}], "q3": [{"item": "rest", "close": "same"}, {"item": "way", "close": "idea"}], "q4": [{"item": "drill", "close": "near"}], "q5": [{"item": "whole", "close": "near"}]}}
+            told = score_course.foretold(score_course.slots_in(path, "m"), exam, links)
+        self.assertEqual({k: told[k] for k in ("named", "certain", "likely", "possible", "missed")}, {"named": 90, "certain": 40, "likely": 20, "possible": 30, "missed": ["q3"]})
 
     def test_time_on_what_the_test_never_asked_is_counted(self):
         log = [{"ref": "q1", "why": "new", "minutes": 10, "marks": {"idea.add": "right"}}, {"ref": "x", "why": "check", "minutes": 30, "marks": {"x": "wrong"}}]

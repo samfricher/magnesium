@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 
 use super::facts::{self, LeftOut, Map};
 use super::request::{
-    BlockWrite, CarryWrite, CourseMapRequest, ItemKind, ItemWrite, LinkWrite, ScopeState,
-    ScopeWrite, TargetFacts, TraceWrite,
+    BlockWrite, CarryWrite, CourseMapRequest, ForecastWrite, ItemKind, ItemWrite, LinkWrite,
+    ScopeState, ScopeWrite, SlotWrite, TargetFacts, TraceWrite,
 };
 use super::store::{bump, fail};
 use crate::ids::TargetSlug;
@@ -39,6 +39,7 @@ pub(crate) struct Report {
     pub(crate) blocks: Option<usize>,
     pub(crate) carried: Option<usize>,
     pub(crate) traces: usize,
+    pub(crate) slots: Option<usize>,
     pub(crate) warnings: Vec<String>,
     pub(crate) targets: BTreeSet<TargetSlug>,
     pub(crate) removed: Vec<(String, String)>,
@@ -69,6 +70,9 @@ impl Report {
             if count > 0 {
                 value[key] = json!(count);
             }
+        }
+        if let Some(slots) = self.slots {
+            value["forecast_slots"] = json!(slots);
         }
         if let Some(blocks) = self.blocks {
             value["blocks"] = json!(blocks);
@@ -1709,6 +1713,60 @@ fn add_trace(tx: &Transaction<'_>, trace: &TraceWrite) -> Result<(), String> {
     Ok(())
 }
 
+fn set_forecast(
+    tx: &Transaction<'_>,
+    slug: &TargetSlug,
+    forecast: &ForecastWrite,
+) -> Result<(), String> {
+    need_target(tx, slug)?;
+    let mut slots = Vec::new();
+    for (n, slot) in forecast.slots.iter().enumerate() {
+        let title = clean_text(&slot.title, MAX_TITLE);
+        let why = clean_text(&slot.why, MAX_NOTE);
+        if title.is_empty() || why.is_empty() {
+            return Err(format!(
+                "slots[{n}]: say what it asks in title and the evidence for it in why"
+            ));
+        }
+        if !slot.marks.is_finite() || slot.marks <= 0.0 {
+            return Err(format!("slots[{n}]: marks must be above zero"));
+        }
+        let mut items = Vec::new();
+        for item in &slot.items {
+            let id = need_item(tx, item).map_err(|e| format!("slots[{n}]: {e}"))?;
+            if !items.contains(&id) {
+                items.push(id);
+            }
+        }
+        if items.is_empty() {
+            return Err(format!(
+                "slots[{n}]: name in items what it may ask, so the lesson can set it"
+            ));
+        }
+        slots.push(SlotWrite {
+            title,
+            marks: slot.marks,
+            sure: slot.sure,
+            items,
+            why,
+        });
+    }
+    let habits = forecast
+        .habits
+        .iter()
+        .map(|habit| clean_text(habit, MAX_NOTE))
+        .filter(|habit| !habit.is_empty())
+        .collect::<Vec<_>>();
+    let kept = (!slots.is_empty() || !habits.is_empty())
+        .then(|| json!(ForecastWrite { habits, slots }).to_string());
+    tx.execute(
+        "UPDATE targets SET forecast = ?2 WHERE slug = ?1",
+        params![slug, kept],
+    )
+    .map(drop)
+    .map_err(fail)
+}
+
 fn drop_missing_from_blocks(tx: &Transaction<'_>) -> Result<(), String> {
     let rows = {
         let mut statement = tx
@@ -1805,10 +1863,11 @@ pub(crate) fn apply(
     let needs_target = request.facts.is_some()
         || !request.scope.is_empty()
         || request.blocks.is_some()
+        || request.forecast.is_some()
         || !request.blocks_done.is_empty()
         || request.carried.is_some();
     if needs_target && slug.is_none() {
-        return Err("facts, scope, blocks and carried need target".into());
+        return Err("facts, scope, forecast, blocks and carried need target".into());
     }
     let owed = match (&slug, &request.blocks) {
         (Some(slug), Some(_)) => facts::owed(&Map::load(tx)?, slug, &source.marks, source.now_ms),
@@ -1910,6 +1969,10 @@ pub(crate) fn apply(
         }
         if request.blocks.is_some() {
             keep_left_out(tx, source, slug, owed, &mut report)?;
+        }
+        if let Some(forecast) = &request.forecast {
+            set_forecast(tx, slug, forecast).map_err(|e| format!("forecast: {e}"))?;
+            report.slots = Some(forecast.slots.len());
         }
         if let Some(carried) = &request.carried {
             set_carried(tx, slug, carried).map_err(|e| format!("carried: {e}"))?;

@@ -4,6 +4,8 @@ use super::schedule::ItemPlan;
 use super::untried::{Untried, idea_of};
 use crate::course_map::{RecordTarget, RecordView};
 
+const SLOT: &str = "\u{1}slot ";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Why {
     Again,
@@ -32,6 +34,7 @@ pub(crate) struct Entry {
     pub(crate) block: Option<(i64, String)>,
     pub(crate) paper: Vec<String>,
     pub(crate) first_pass: bool,
+    pub(crate) likely: Vec<String>,
     pub(crate) minutes: f64,
     home: String,
     homes: Vec<String>,
@@ -112,7 +115,40 @@ impl Topics<'_> {
             })
     }
 
+    fn slots(&self) -> impl Iterator<Item = (String, &crate::course_map::Slot)> {
+        self.target
+            .into_iter()
+            .flat_map(|target| &target.slots)
+            .enumerate()
+            .map(|(n, slot)| (format!("{SLOT}{n}"), slot))
+    }
+
+    fn slots_of<'b>(&self, items: impl Iterator<Item = &'b String> + Clone) -> Vec<String> {
+        self.slots()
+            .filter(|(_, slot)| items.clone().any(|item| slot.asks.contains_key(item)))
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    fn at_stake(&self, topic: &str, entry: &Entry) -> f64 {
+        let slot = self.slots().find(|(key, _)| key == topic);
+        let likely = slot.and_then(|(_, slot)| {
+            std::iter::once(&entry.item)
+                .chain(&entry.tries)
+                .chain(&entry.carries)
+                .filter_map(|item| slot.asks.get(item).copied())
+                .max_by(f64::total_cmp)
+        });
+        self.marks(topic) * likely.unwrap_or(1.0)
+    }
+
     fn marks(&self, topic: &str) -> f64 {
+        if topic.starts_with(SLOT) {
+            return self
+                .slots()
+                .find(|(key, _)| key == topic)
+                .map_or(0.0, |(_, slot)| slot.share);
+        }
         if self
             .target
             .is_some_and(|target| target.shares.values().any(|share| *share > 0.0))
@@ -161,6 +197,9 @@ pub(crate) fn homes_of(
     let mut begun = BTreeMap::new();
     for item in items {
         *begun.entry(topics.home(item)).or_insert(0) += 1;
+        for slot in topics.slots_of(std::iter::once(item)) {
+            *begun.entry(slot).or_insert(0) += 1;
+        }
     }
     begun
 }
@@ -221,6 +260,7 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                         block: one.block.clone(),
                         paper: vec![set],
                         first_pass: false,
+                        likely: Vec::new(),
                         minutes: whole
                             .and_then(|block| block.minutes)
                             .map_or(costs.fresh, |minutes| minutes as f64),
@@ -246,6 +286,7 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                 block: one.block.clone(),
                 paper: Vec::new(),
                 first_pass: false,
+                likely: Vec::new(),
                 minutes: costs.fresh,
                 need: 1.0,
             }),
@@ -296,9 +337,14 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             block: form.and_then(|form| form.block.clone()),
             paper: Vec::new(),
             first_pass: false,
+            likely: Vec::new(),
             minutes: costs.check,
             home: topics.home(&plan.item),
-            homes: vec![topics.home(&plan.item)],
+            homes: std::iter::once(topics.home(&plan.item))
+                .chain(
+                    topics.slots_of(std::iter::once(&plan.item).chain(form.map(|form| &form.item))),
+                )
+                .collect(),
             need: if held {
                 (1.0 - plan.forecast.then.unwrap_or(0.0)).clamp(0.0, 1.0)
             } else {
@@ -345,6 +391,13 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             .max_by(|a, b| topics.marks(a).total_cmp(&topics.marks(b)))
             .cloned()
             .unwrap_or_default();
+        entry.homes.extend(
+            topics.slots_of(
+                std::iter::once(&entry.item)
+                    .chain(&entry.tries)
+                    .chain(&entry.carries),
+            ),
+        );
     }
     let (mut set_aside, fresh): (Vec<Entry>, Vec<Entry>) = fresh.into_iter().partition(|entry| {
         put_off.contains(&entry.item) || entry.tries.iter().any(|item| put_off.contains(item))
@@ -384,7 +437,8 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
         .collect::<BTreeSet<_>>()
     {
         let mut back = back.remove(&topic).unwrap_or_default().into_iter();
-        let mut first = first.remove(&topic).unwrap_or_default().into_iter();
+        let first = first.remove(&topic).unwrap_or_default();
+        let mut first = likeliest_first(first, &topics, view, &level).into_iter();
         let mut line = Vec::new();
         loop {
             let (one, other) = (back.next(), first.next());
@@ -427,11 +481,16 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
     let under = topics.rests_on();
     let mut out: Vec<Entry> = Vec::new();
     let mut first_round = 0;
+    let mut last_opening = 0;
     loop {
         let gone = |topic: &str| level.get(topic).copied().unwrap_or(0) as f64;
         let worth = |entry: &Entry| {
             let marks = if entry.why == Why::Held {
-                topics.marks(&entry.home) / gone(&entry.home).max(1.0)
+                entry
+                    .homes
+                    .iter()
+                    .map(|home| topics.at_stake(home, entry) / gone(home).max(1.0))
+                    .sum::<f64>()
             } else {
                 let mut before: BTreeMap<&str, f64> = BTreeMap::new();
                 entry
@@ -439,7 +498,7 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                     .iter()
                     .map(|home| {
                         let earlier = before.entry(home).or_insert(0.0);
-                        let marks = topics.marks(home) / (1.0 + gone(home) + *earlier);
+                        let marks = topics.at_stake(home, entry) / (1.0 + gone(home) + *earlier);
                         *earlier += 1.0;
                         marks
                     })
@@ -448,10 +507,15 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             marks * entry.need / entry.minutes.max(0.5)
         };
         let opens = |topic: &str| !topic.is_empty() && !opened.contains(topic);
+        let opens_slot = |entry: &Entry| {
+            let mut slots = entry.homes.iter().filter(|home| home.starts_with(SLOT));
+            slots.any(|slot| opens(slot))
+        };
         let mut best: Option<(bool, f64, (bool, usize), String)> = None;
         for (topic, line) in &lines {
             let Some(entry) = line.last() else { continue };
-            let found = (opens(topic), worth(entry), tie(entry), topic.clone());
+            let first = opens(topic) || opens_slot(entry);
+            let found = (first, worth(entry), tie(entry), topic.clone());
             let better = best.as_ref().is_none_or(|best| {
                 found
                     .0
@@ -488,9 +552,15 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             (Some(_), None) => break,
         };
         entry.first_pass = entry.why != Why::Held && opens(&entry.home);
-        if entry.first_pass {
+        if entry.first_pass || (entry.why != Why::Held && opens_slot(&entry)) {
+            last_opening = out.len() + 1;
             first_round += 1;
         }
+        entry.likely = topics
+            .slots()
+            .filter(|(key, _)| entry.homes.contains(key))
+            .map(|(_, slot)| slot.title.clone())
+            .collect();
         if entry.why != Why::Held {
             for home in &entry.homes {
                 *level.entry(home.clone()).or_insert(0) += 1;
@@ -502,13 +572,80 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
     out = beside_what_they_are_confused_with(out, view);
     let between = first_round.max(4);
     for (nth, paper) in papers.into_iter().enumerate() {
-        let after = out
-            .iter()
-            .rposition(|entry| entry.first_pass)
-            .map_or(0, |at| at + 1);
-        out.insert((after + nth * between).min(out.len()), paper);
+        out.insert((last_opening + nth * between).min(out.len()), paper);
     }
     out.append(&mut set_aside);
+    out
+}
+
+fn likeliest_first(
+    entries: Vec<Entry>,
+    topics: &Topics,
+    view: Option<&RecordView>,
+    level: &BTreeMap<String, usize>,
+) -> Vec<Entry> {
+    if topics.slots().next().is_none() {
+        return entries;
+    }
+    let ideas = |entry: &Entry| -> BTreeSet<String> {
+        let Some(view) = view else {
+            return BTreeSet::new();
+        };
+        entry
+            .tries
+            .iter()
+            .map(|item| idea_of(view, item).unwrap_or_else(|| item.clone()))
+            .collect()
+    };
+    let teaches: Vec<BTreeSet<String>> = entries.iter().map(ideas).collect();
+    let needs: Vec<BTreeSet<String>> = teaches
+        .iter()
+        .map(|own| {
+            own.iter()
+                .filter_map(|idea| view?.uses.get(idea))
+                .flatten()
+                .filter(|idea| !own.contains(*idea))
+                .cloned()
+                .collect()
+        })
+        .collect();
+    let mut level = level.clone();
+    let mut left: Vec<Option<Entry>> = entries.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(left.len());
+    while out.len() < left.len() {
+        let worth = |entry: &Entry| -> f64 {
+            entry
+                .homes
+                .iter()
+                .filter(|home| home.starts_with(SLOT))
+                .map(|slot| {
+                    topics.at_stake(slot, entry)
+                        / (1 + level.get(slot).copied().unwrap_or(0)) as f64
+                })
+                .sum()
+        };
+        let Some(mut at) = (0..left.len())
+            .filter_map(|at| Some((at, worth(left[at].as_ref()?))))
+            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+            .map(|(at, _)| at)
+        else {
+            break;
+        };
+        let mut seen = BTreeSet::from([at]);
+        while let Some(under) = (0..left.len()).find(|under| {
+            left[*under].is_some()
+                && !seen.contains(under)
+                && !teaches[*under].is_disjoint(&needs[at])
+        }) {
+            seen.insert(under);
+            at = under;
+        }
+        let Some(entry) = left[at].take() else { break };
+        for home in &entry.homes {
+            *level.entry(home.clone()).or_insert(0) += 1;
+        }
+        out.push(entry);
+    }
     out
 }
 

@@ -113,6 +113,9 @@ pub(crate) struct CourseMapRequest {
     #[serde(default)]
     pub(crate) traces: Vec<TraceWrite>,
     #[serde(default)]
+    #[schemars(description = "write: the paper to expect (replaces existing).")]
+    pub(crate) forecast: Option<ForecastWrite>,
+    #[serde(default)]
     #[schemars(description = "read: file path or code.")]
     pub(crate) file: Option<String>,
     #[serde(default)]
@@ -327,4 +330,59 @@ pub(crate) struct TraceWrite {
     #[schemars(description = "Source item id.")]
     pub(crate) source: String,
     pub(crate) changed: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Sure {
+    Certain,
+    Likely,
+    Possible,
+}
+
+impl Sure {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Certain => "certain",
+            Self::Likely => "likely",
+            Self::Possible => "possible",
+        }
+    }
+
+    pub(crate) fn chance(self) -> f64 {
+        match self {
+            Self::Certain => 0.9,
+            Self::Likely => 0.65,
+            Self::Possible => 0.3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForecastWrite {
+    #[serde(default)]
+    #[schemars(description = "How this instructor builds a paper, each finding with its count.")]
+    pub(crate) habits: Vec<String>,
+    #[serde(default)]
+    #[schemars(description = "One per expected question; short ones together.")]
+    pub(crate) slots: Vec<SlotWrite>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SlotWrite {
+    #[schemars(description = "What it asks, by its content.")]
+    pub(crate) title: String,
+    pub(crate) marks: f64,
+    #[schemars(
+        description = "certain (on every earlier paper), likely, or possible (homework or slides alone)."
+    )]
+    pub(crate) sure: Sure,
+    #[schemars(
+        description = "Item ids it may ask, likeliest first; a section only for short questions on all of it."
+    )]
+    pub(crate) items: Vec<String>,
+    #[schemars(description = "Evidence: papers, homework, words.")]
+    pub(crate) why: String,
 }

@@ -57,7 +57,7 @@ fn every_surface_is_offered_the_same_tools() {
     }
     let serialized = serde_json::to_string(&tools).unwrap();
     assert!(
-        serialized.len() < 26_000,
+        serialized.len() < 27_000,
         "advertised tools/list payload grew to {} bytes",
         serialized.len()
     );

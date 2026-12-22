@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::workspace::{Workspace, reject_symlink_components, source_index_path};
 pub(crate) use earlier::{MissedBefore, Placing};
+pub(crate) use facts::Slot;
 use facts::{Counts, Evidence, Map, days_left, planned, reach_of};
 pub(crate) use request::CourseMapRequest;
 use request::MapAction;
@@ -500,6 +501,51 @@ fn left_out(map: &Map, evidence: &Evidence, slug: &str, mut removed: Vec<Value>)
     })
 }
 
+fn forecast_value(map: &Map, evidence: &Evidence, target: &facts::Target) -> Option<Value> {
+    let forecast = &target.forecast;
+    if forecast.slots.is_empty() {
+        return target.at.as_ref().map(|_| {
+            json!({
+                "slots": [],
+                "habits": forecast.habits,
+                "note": "No predicted paper yet, so sections share the marks by the lists and past papers alone. Write forecast: one slot per question you expect, from how this instructor has tested before.",
+            })
+        });
+    }
+    let plan = planned(map, &target.slug, &evidence.marks);
+    let live = facts::slots(map, &target.slug);
+    let set = |id: &String| {
+        plan.asked_by.contains_key(id)
+            || plan.in_block.contains_key(id)
+            || plan.carried_by.contains_key(id)
+            || evidence.tried(map, id)
+    };
+    let unset = live
+        .iter()
+        .filter(|slot| !slot.asks.keys().any(set))
+        .map(|slot| slot.title.as_str())
+        .collect::<Vec<_>>();
+    let gone = forecast
+        .slots
+        .iter()
+        .filter(|slot| !live.iter().any(|kept| kept.title == slot.title))
+        .map(|slot| slot.title.as_str())
+        .collect::<Vec<_>>();
+    let mut value = json!({
+        "habits": forecast.habits,
+        "slots": forecast.slots,
+        "marks": forecast.slots.iter().map(|slot| slot.marks).sum::<f64>(),
+        "note": "The paper this test is likely to be. Each slot is opened before anything is repeated, in proportion to its marks and how sure it is. Write it again when a new paper, homework or the instructor's words change it.",
+    });
+    if !unset.is_empty() {
+        value["slots_with_no_task"] = json!(unset);
+    }
+    if !gone.is_empty() {
+        value["slots_with_nothing_in_scope"] = json!(gone);
+    }
+    Some(value)
+}
+
 fn forms_value(map: &Map, evidence: &Evidence, slug: &str, full: bool) -> Option<Value> {
     let forms = facts::forms(map, slug, &evidence.marks);
     if forms.all.is_empty() && forms.without.is_empty() {
@@ -974,6 +1020,9 @@ fn target_view(
     if let Some(rules) = study_rules(map) {
         value["study_rules"] = rules;
     }
+    if let Some(forecast) = forecast_value(map, evidence, target) {
+        value["forecast"] = forecast;
+    }
     let weights = facts::weights(map, slug);
     value["sections"] = json!(
         weights
@@ -989,6 +1038,9 @@ fn target_view(
                     "paper_marks": w.paper_marks,
                     "share_percent": w.share,
                 });
+                if w.expected > 0.0 {
+                    row["expected_marks"] = json!(w.expected);
+                }
                 let mut inside = Vec::new();
                 map.descendants(&w.id, &mut inside);
                 let asked_here = std::iter::once(&w.id).chain(&inside).any(|id| {
@@ -1013,7 +1065,7 @@ fn target_view(
             .collect::<Vec<_>>()
     );
     value["sections_note"] = json!(format!(
-        "A section's share of the test: a third of the time is a floor that every section in scope shares equally, so no section falls to zero. The rest follows the instructor's emphasis, here from {}. Emphasis comes from the listed exercises that sit in a section or use it, and from paper_marks: the marks that questions of the instructor's past papers gave it, each question's marks split over the sections it uses or was traced to. Slides or pages count only when the map has neither. no_use_links marks a section that neither it nor anything inside it links to what it uses. A section is a place in a file and is never counted as an item; nothing_asked marks one with no idea, form or problem in it or using it, so whatever it teaches is in no count.",
+        "A section's share of the test: a third of the time is a floor that every section in scope shares equally, so no section falls to zero. The rest follows the instructor's emphasis, here from {}. Emphasis comes from the listed exercises that sit in a section or use it, and from paper_marks: the marks that questions of the instructor's past papers gave it, each question's marks split over the sections it uses or was traced to. Slides or pages count only when the map has neither. Where there is a forecast, expected_marks gives each section its part of the slots' marks, and the share follows that as far as the forecast is sure. no_use_links marks a section that neither it nor anything inside it links to what it uses. A section is a place in a file and is never counted as an item; nothing_asked marks one with no idea, form or problem in it or using it, so whatever it teaches is in no count.",
         facts::share_basis(&weights)
     ));
     let Beside {
@@ -1785,6 +1837,7 @@ pub(crate) struct RecordTarget {
     pub(crate) scope: BTreeSet<String>,
     pub(crate) shares: BTreeMap<String, f64>,
     pub(crate) topics: BTreeMap<String, String>,
+    pub(crate) slots: Vec<Slot>,
     pub(crate) rule_at: Option<i64>,
 }
 
@@ -2115,6 +2168,7 @@ fn view_of(map: &Map) -> RecordView {
                     .into_iter()
                     .map(|(id, topic)| (id, topic.id))
                     .collect(),
+                slots: facts::slots(map, &target.slug),
                 rule_at: map
                     .rules
                     .iter()

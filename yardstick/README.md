@@ -71,6 +71,8 @@ There are 37 scenarios in `scenarios.py`: long and short run-ups, falling behind
 | misses asked again | how many misses were followed by another question on the same idea |
 | time on checks, time off the test | where the minutes went |
 
+Where the plan has a forecast of the test, the study also prints how much of the real test it named: a question counts when a slot names an item that practises its method. A slot that names a whole section counts for nothing here, since it would name everything. The number in brackets is how much of the course the slots listed to get there: naming 90% of the marks with 85% of the course's question forms predicts nothing, with 40% it does.
+
 Trust the differences between two runs of the same row. Do not read `expected` as a forecast of a real mark: the learner model is fitted to one person's record and does not beat the plain average on a course it never saw.
 
 **One learner, in the window, with the real tutor.** `play.py` opens the course in Magnesium's own window, hidden, on any day. Each move is one command, so an agent can study the course itself.

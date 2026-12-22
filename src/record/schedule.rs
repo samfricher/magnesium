@@ -1574,6 +1574,7 @@ fn asked_words(
             .map(str::to_owned),
     );
     words.extend(written.map(|task| format!("its task and key are written as {task}")));
+    words.extend(likely_words(entry));
     words.push(pass_words(plan, schedule.today));
     if plan.aside {
         words.push("set aside last sitting".into());
@@ -1586,6 +1587,16 @@ fn asked_words(
     }
     words.extend(last_words(plan, schedule.today));
     words.join(", ")
+}
+
+fn likely_words(entry: &Entry) -> Option<String> {
+    let first = entry.likely.first()?;
+    let more = entry.likely.len() - 1;
+    Some(if more == 0 {
+        format!("for the expected question \u{201c}{first}\u{201d}")
+    } else {
+        format!("for the expected question \u{201c}{first}\u{201d} and {more} more")
+    })
 }
 
 fn new_words(view: Option<&RecordView>, schedule: &Schedule, entry: &Entry) -> String {
@@ -1613,6 +1624,7 @@ fn new_words(view: Option<&RecordView>, schedule: &Schedule, entry: &Entry) -> S
     if entry.first_pass {
         words.push("the first of its topic".into());
     }
+    words.extend(likely_words(entry));
     words.extend(block.map(|(n, _)| n));
     for item in &entry.carries {
         let plan = &schedule.items[item];
@@ -1671,8 +1683,13 @@ fn line_words(
     } else if schedule.untried.is_empty() {
         format!("Set these next, in this order: {words}.")
     } else {
+        let first = if schedule.queue.iter().any(|entry| !entry.likely.is_empty()) {
+            "every question the test is expected to ask, and every topic,"
+        } else {
+            "every topic"
+        };
         format!(
-            "Set these next, in this order, which gives every topic a first pass before any gets a second and then goes by the marks at stake on the test: {words}."
+            "Set these next, in this order, which gives {first} a first pass before any gets a second and then goes by the marks at stake on the test: {words}."
         )
     };
     if !checks_only && has(Why::Again) {
@@ -1974,6 +1991,7 @@ pub(crate) fn to_json(
                 "carries": entry.carries,
                 "paper": entry.paper,
                 "first_of_topic": entry.first_pass,
+                "likely": entry.likely,
                 "block": entry.block.as_ref().map(|(n, title)| json!({"n": n, "title": title})),
                 "last_day": schedule.items.get(&entry.item).and_then(|p| p.last.as_ref()).map(|l| l.day.to_string()),
                 "minutes": thousandths(entry.minutes),
