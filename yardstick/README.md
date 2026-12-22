@@ -7,7 +7,7 @@ It answers two questions, and keeps them apart.
 
 Neither looks at how a lesson, a plan or a schedule reads. `trial` checks one thing the tutor was told to do: that drawn questions are set cold.
 
-**How far to trust it.** The arithmetic has been tested on thousands of pretend learners whose true ability is known, and the models that mark have an exam. But no real course has had a verdict yet, and no score has met a real mark. That takes a course studied from its first day with the engine drawing the questions, and then a real test. Expect wide ranges. With pretend learners, after three months of good study:
+**How far to trust it.** The arithmetic has been tested on thousands of pretend learners whose true ability is known, and the models that mark have an exam. But no real course has had a verdict yet, and no score has met a real mark. The real tests on record were taken before the engine drew questions, so there is nothing to score them from. They do show how hard this is: on four of them the last practice paper missed the real mark by 26 points on average, and simply guessing the usual mark missed by 7. That takes a course studied from its first day with the engine drawing the questions, and then a real test. Expect wide ranges. With pretend learners, after three months of good study:
 
 | Drawn questions a day | Range, on average | Truth |
 |---|---|---|
@@ -75,19 +75,22 @@ It compares seven things: what the learner could still do on the test day and a 
 | Give the deciding step away in every question | 38 to 37% | 25 to 22% | No verdict, leaning to a loss |
 | Teach from memory, not from the course's files | 38 to 35% | 25 to 24% | No verdict, leaning to a loss |
 
-One run was too few to call either of the last two a loss.
+Two of these were run a second time, with 12 new pairs of lessons each:
+
+- **Nine tenths of the instructions cut:** no loss found again. With both runs together, a loss of up to 6 points could have gone unseen.
+- **The deciding step given away:** no verdict again. What was left a month later fell from 25 to 21% over both runs. So two runs did not catch a tutor who was told to do this in every question, and did it in about six of ten.
 
 **What it leans against.** The pretend learner has a taste, and part of it is assumption. Settle these on a real learner:
 
-| Way of teaching | Simulated trials, run twice, that called it a loss |
+| Way of teaching | Called a loss, in 100 simulated trials of two runs each |
 |---|---|
-| Leading them through a problem in small steps. Probably unfair: research finds step-by-step tutors nearly as good as a person | 100 in 100 |
-| Two new ideas a day instead of the whole course early | 100 |
-| Two ideas in one reply | 33 |
-| Asking only now and then | 25 |
-| A hint before telling | 14 |
-| Ideas before the ones they build on | 1, no more than chance: it can't see that mistake |
-| The same tutor against itself | 0 |
+| Leading them through a problem in small steps. Probably unfair: research finds step-by-step tutors nearly as good as a person | 99 |
+| Two new ideas a day instead of the whole course early | 99 |
+| Two ideas in one reply | 26 |
+| Asking only now and then | 17 |
+| A hint before telling | 8 |
+| Ideas before the ones they build on | 0: it can't see that mistake |
+| The same tutor against itself | 1 |
 
 **Trying again until it passes** is made hard, and told. Lessons add up, a loss once found stays, each build is also compared with every earlier one, and the verdict counts the other builds that were tried. The log is a plain file, and anyone can delete it.
 
