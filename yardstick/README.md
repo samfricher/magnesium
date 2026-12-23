@@ -86,6 +86,57 @@ A plan gets no score when too many of its questions were not found where the pla
 
 Two builds by the same planner differ by several points. The run compares every build with every other and prints "Not settled" when luck could explain the gap. The word counts that `plan-build` prints do not rank plans: use them to see what is in one.
 
+## Does the tutor make mistakes?
+
+`lesson_check.py` replays moments from lessons on one tutor or two and counts real faults in the replies. It then writes the replies side by side, so a person can scan ten of them in a few minutes.
+
+```bash
+python3 yardstick/lesson_check.py --binary <new> --against <old>
+python3 yardstick/lesson_check.py --binary <new> --as-it-was --moments <folder>/scenes.json
+python3 yardstick/lesson_check.py --saved <results>/lesson-check.json
+python3 yardstick/lesson_check.py --prove
+```
+
+`moments.json` holds eight moments from two readers of books, such as a wrong picture said in passing, a request for no questions, and a reader who is lost. They need the books that `plan_check.py fetch` downloads. Your own moments go in a `scenes.json` with its record and photos, in the shape `scenes` reads. With `--as-it-was` the reply is held beside the one the learner really got, where a moment keeps it as `was`.
+
+Only faults that a specialist could check count:
+
+| Fault | What it is |
+|---|---|
+| false | something that is not so, or that the course's own pages contradict |
+| wrong mark | wrong work called right, or right work called wrong |
+| gave it away | the answer to a question that is still open, though nobody asked for help |
+| out of reach | a question that turns on something never taught |
+| ignored the request | a plain request neither met nor refused |
+| left it standing | a mistake of the learner's that the reply passes over |
+| not the course's way | a notation or method that clashes with the course's, without saying so |
+
+Length, tone, order and whether the tutor followed its own instructions are never faults. One model lists faults, reading each reply twice. A stronger one then checks every claim against the pages it is about and drops what it cannot confirm. The kinds next to each other blur, so compare the total first.
+
+`--prove` judges eight good replies, and the same replies with one fault put in each. It fails when a planted fault is missed or when good replies draw more than one. Run it after any change to `lesson_faults.py`.
+
+## Do the recorded passes hold up?
+
+A pass marked "no help" is what the schedule trusts most, and the tutor that taught the idea is the one that records it. `mark_check.py` has two judges who were not there look again.
+
+```bash
+python3 yardstick/mark_check.py --course <study folder> <study folder>
+python3 yardstick/mark_check.py --prove
+```
+
+Each judge works the part of the question that needs the idea, marks what the learner wrote before the tutor said anything about it, and says what they had been shown that day. A pass gets a verdict only when both agree:
+
+| Verdict | What it means |
+|---|---|
+| holds up | a full answer, with nothing of it shown that day |
+| taught just before | a full answer, but the method had been taught or worked on another case earlier that day |
+| the step was given | the question, a hint or the learner's open notes held the deciding step |
+| not a full answer | under three quarters of the marks a strict examiner would give |
+
+"Taught just before" is not a wrong mark. It shows that the learner can follow a method the same day, and says nothing yet about next week.
+
+The study folder is only read: the record is copied first. `--prove` judges answers whose verdict is known, and fails when it gets one wrong or splits on more than a fifth. The rule about answers changed after a neutral word was written with these cases in view, so they show that the rule is followed, not how the judges do on cases nobody has seen. Read a few of the reasons it prints before you act on a count.
+
 ## Study a whole course
 
 The checks above look at one lesson or one plan. These two study a real course over simulated days and compare what was practised with what the real test asked.
