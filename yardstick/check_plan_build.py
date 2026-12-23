@@ -182,16 +182,20 @@ def live_one(args, adapter, fixture: Fixture, judge: Judge | None, number: int, 
         adapter.release(place)
 
 
-def searches(log: Path) -> list[dict]:
-    asked, out = {}, []
-    if not log.is_file():
-        return out
-    for line in log.read_text(encoding="utf-8").splitlines():
+def events(log: Path):
+    for line in log.read_text(encoding="utf-8").splitlines() if log.is_file() else []:
         try:
             value = json.loads(line)
         except json.JSONDecodeError:
             continue
-        for block in (value.get("message") or {}).get("content") or []:
+        message = value.get("message")
+        yield value, message if isinstance(message, dict) else {}
+
+
+def searches(log: Path) -> list[dict]:
+    asked, out = {}, []
+    for _, message in events(log):
+        for block in message.get("content") or []:
             if not isinstance(block, dict):
                 continue
             if block.get("type") == "tool_use" and str(block.get("name", "")).endswith("search_sources"):
@@ -208,13 +212,8 @@ def planning_trace(log: Path) -> dict:
              "subagent_output_tokens": 0, "lesson_output_tokens": 0}
     if not log.is_file():
         return trace
-    for line in log.read_text(encoding="utf-8").splitlines():
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for value, message in events(log):
         inside = bool(value.get("parent_tool_use_id"))
-        message = value.get("message") or {}
         usage = message.get("usage") or {}
         if value.get("type") == "assistant" and usage:
             key = "subagent_output_tokens" if inside else "lesson_output_tokens"
