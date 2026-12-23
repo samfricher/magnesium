@@ -1186,7 +1186,7 @@ fn target_view(
             "carried": listed_exercises.carried,
             "in_reserve": listed_exercises.in_reserve.len(),
             "no_use_links": listed_exercises.no_use_links.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
-            "note": "A listed exercise is the first place to take a task from, in the instructor's wording. When the whole is long, set its deciding part as a drill linked to it. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
+            "note": "A listed exercise is the first place to take a task from: itself when it takes ten minutes or less, and otherwise its deciding part, in the instructor's wording, as a drill linked to it. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
         });
     }
     match evidence.pace() {
