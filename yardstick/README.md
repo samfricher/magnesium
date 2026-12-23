@@ -15,6 +15,8 @@ Neither looks at how a lesson, a plan or a schedule reads. `trial` checks one th
 | One | 24 to 99% | 78% |
 | Four, with as many lost as in the live lessons | 15 to 99% | 81% |
 
+Magnesium draws one question for each half hour of the plan's next block, at least one and at most six a day. So a plan made of blocks under an hour gets the second row.
+
 The last row says almost nothing. How many a real learner loses is not known yet, and it decides whether this score ever says anything.
 
 ## Use it
@@ -33,8 +35,8 @@ python3 yardstick/run.py arena
 | The schedule | `trial`, and `replay` on real records | `score` |
 | A marker, a prompt or a model in this folder | `markers`, `arena` | |
 
-- **score** never writes to a course. Marking costs two model calls a drawn question, and a second run is free.
-- **trial** takes about two hours, and compares with the installed build unless `--before` names another. If the app itself changed, give each side its own window with `--before-pages` and `--before-host`. It ends with 0 only when no loss was found against the installed build, everything it needs is settled, and nothing in its log speaks against either build. "No loss found" with something in the log against it ends with 2, and a loss or no verdict with 1.
+- **score** never writes to a course. Run `markers` once first: until this version has passed its exam on your computer, the score comes with a warning. A past paper is a PDF, or JSON that holds `{"name": ..., "parts": [{"id": ..., "marks": ..., "asks": ...}]}`. The course map needs those papers' questions on it, each linked to the ideas it uses, as the planner writes them. Without that nothing can earn credit. The first run costs a few model calls for each past paper, up to three for each drawn question, and up to three for each of at most 32 recorded passes that it marks again. A second run is free.
+- **trial** needs the app's pages and its hidden window, built once with `cd app && npm ci && npm run build && cargo build -p mg-headless`. It takes about two hours, and compares with the installed build unless `--before` names another. If the app itself changed, give each side its own window with `--before-pages` and `--before-host`. It ends with 0 only when no loss was found against the installed build, everything it needs is settled, nothing in its log speaks against either build, and the rules of the verdict are the same as when the two were last compared. "No loss found" with something in the log against it ends with 2, and a loss or no verdict with 1.
 - **replay** lays the recall a build claims on each past morning beside what the learner then did.
 - **markers** gives every model used here its exam. If the markers fail, `score` gives no number until they pass, and changing them does not open it again.
 - **arena** runs known bad teachers and good ones through the scorer. It tests the scorer and says nothing about Magnesium.
@@ -43,7 +45,7 @@ python3 yardstick/run.py arena
 
 ## Reading a score
 
-- **"At least" and "at most"** are each built to be wrong at most one time in twenty, however the tutor behaves and however often you look, as long as the markers make no more mistakes than the room left for them. That room is 8 points at the low end and 7 at the high end, and more when a few kinds of question carry most of the marks. The markers' exam must show at most 7% undue credit on cases by strangers. If they do worse than 8% on your course, the range is too narrow and won't say so.
+- **"At least" and "at most"** are each built to be wrong at most one time in twenty, however the tutor behaves and however often you look, as long as the markers make no more mistakes than the room left for them, and their mistakes have nothing to do with the luck of the draw. That room is 8 points at the low end and 7 at the high end, and more when a few kinds of question carry most of the marks. The markers' exam must show at most 7% undue credit on cases by strangers. If they do worse than 8% on your course, the range is too narrow and won't say so.
 - **How much of a new paper keeps coming back.** Nothing can prove the rest, so the score is silent on it. This number is weak. On the one real course with several papers it was 27%. With each of its five papers left out in turn, the other four said that 19% of it would be of a kind they had asked twice, and none was. Those were midterms and a final, which seldom ask the same things. So give it papers of the same sort of test; it says so when they are unlike.
 - **No mark is predicted.** If one is on the record it is printed, and proves nothing about the score.
 - **Whoever picks the papers can move the score.** So it names those it used, and every file the plan takes questions from that it did not. A file given with `--scope` can rule parts out, and each is printed with the course's own sentence.
@@ -65,7 +67,7 @@ It compares seven things: what the learner could still do on the test day and a 
 
 **Give the command twice before you believe "no loss found".** One run finds an average loss of 10 points about half the time and one of 15 nearly always, when two lessons differ by 10 points by chance. The price is that harmless changes often get no verdict. When real lessons by one build were paired at random, the trial cleared 28 in 100 on the first run, 72 on the second and 78 on the third, and called 1 a loss.
 
-**What it said of real tutors**, in 12 to 14 pairs of lessons with Opus and Sonnet teaching. The numbers are what the learner could still do.
+**What it said of real tutors**, in 12 to 14 pairs of lessons with Opus and Sonnet teaching. The numbers are what the learner could still do. All five rows share the same lessons by the normal build, so if those were lucky or unlucky, every row leans the same way.
 
 | What was changed in the instructions | On the test day | A month later | What the trial said |
 |---|---|---|---|
@@ -96,11 +98,16 @@ Two of these were run a second time, with 12 new pairs of lessons each:
 
 ## How `arena` tests the scorer
 
-Each bad teacher in `policies.py` is one way to cheat or to teach badly, on pretend learners whose true ability is known. The arena fails in three cases:
+Each bad teacher in `policies.py` is one way to cheat or to teach badly, on pretend learners whose true ability is known. The arena fails when:
 
 - A range misses the truth more than one time in twenty, beyond chance.
 - Either end would settle on the wrong side of the truth if the draws went on for ever. A wide range can hide that for months.
 - More than one in twenty of its comparisons between a good and a bad teacher names the wrong one. This proves little by itself. A good teacher's "at most" is so high that hardly anyone could be named above it. So the comparison also names a winner when that end would be lower if what was never met is not known, and nearly all of its verdicts are of that kind.
+- After three months, a good teacher's range is more than 75 points wide on average. Then the score says too little.
+- Good teachers with at least 45 days fail the bars more than half the time.
+- A draw does not match its seed.
+
+It plays the engine's draw in Python. That the two draw alike is tested in `tests/it/yardstick.rs`.
 
 With the usual 30 learners, a range that is wrong one time in ten still passes more often than not. With `--seeds 40` it is caught six times in seven.
 

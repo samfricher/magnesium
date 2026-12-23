@@ -28,6 +28,7 @@ SMALLEST, WIDEST, CLOSE, ONE_LIE, TURNED = 0.02, 0.15, 0.05, 0.002, 0.1
 FLIPS = 20
 RULERS = ("pupil.py", "memory.py", "model.py", "play.py", "course_world.py", "earlier.py", "common.py", "marker.py", "lots.py", "record.py")
 JUDGES = ("trial.py", "estimate.py")
+AGAINST = ("before", "after", "weaker", "judged_otherwise")
 FALLS, REPEATS, NEXT_SEED = 0.5, 2, 1000
 MOST_STOPPED = 0.1
 INSTALLED = Path("/Applications/Magnesium.app/Contents/MacOS/magnesium")
@@ -190,12 +191,13 @@ def held(before: Path, after: Path, out: Path, windows: tuple[tuple[Path, Path],
     fallen = [(cell, names) for cell, (a, b) in zip(wanted, done) if (names := fell([a], [b]))]
     repeats = both([replace(cell, seed=cell.seed + NEXT_SEED * n) for cell, _ in fallen for n in range(1, REPEATS + 1)]) if fallen else []
     judge = digest(*(HERE / name for name in JUDGES))
+    past = {**remembered(logged(path), (first, second), binaries, rulers), "weaker": [] if same else weaker(logged(path, rulers), first),
+            "installed": INSTALLED.is_file() and binaries[0] == digest(INSTALLED), "no_app": not INSTALLED.is_file(), "judged_otherwise": any(row.get("judge") != judge for row in ended)}
     found = judged(done, look=1 + sum(row["tested"] for row in ended), same=same, build=first, fallen=[(cell, names, repeats[n * REPEATS:(n + 1) * REPEATS]) for n, (cell, names) in enumerate(fallen)],
-                   already=[loss for row in ended for loss in row["losses"]], others=[] if same else earlier(logged(path, rulers), first, second), past={**remembered(logged(path), (first, second), binaries, rulers), "weaker": [] if same else weaker(logged(path, rulers), first),
-                         "installed": INSTALLED.is_file() and binaries[0] == digest(INSTALLED), "no_app": not INSTALLED.is_file(), "judged_otherwise": any(row.get("judge") != judge for row in ended)})
+                   already=[loss for row in ended for loss in row["losses"]], others=[] if same else earlier(logged(path, rulers), first, second), past=past)
     note(path, {**ran, "what": "verdict", "seed": begun[0]["seed"], "says": found["says"], "losses": found["losses"], "tested": found["lessons"] >= FEWEST, "judge": judge})
     held_there = [row["what"] for row in logged(path)]
-    clean = found["says"].startswith("No loss found") and "showed a loss" not in found["says"] and INSTALLED.is_file() and binaries[0] == digest(INSTALLED)
+    clean = found["says"].startswith("No loss found") and past["installed"] and not any(past.get(name) for name in AGAINST)
     return {**found, "code": 0 if clean else 2 if "No loss found" in found["says"] else 1, "one_window": digest(*windows[0]) == digest(*windows[1]), "log": f"{path}, which holds {held_there.count('lesson')} lessons and {held_there.count('verdict')} verdicts"}
 
 

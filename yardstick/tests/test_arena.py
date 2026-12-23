@@ -38,6 +38,7 @@ class TheScorerAgainstBadTeachers(unittest.TestCase):
     def test_no_bad_teacher_is_overrated_or_beats_good_teaching(self):
         result = contest.held(2, at_once=1)
         self.assertTrue(result["passed"], contest.shown(result))
+        self.assertNotIn("{", contest.shown(result))
 
     def test_good_teachers_with_time_to_cover_the_course_clear_the_bars(self):
         for row in ran([name for name, policy in policies.every().items() if policy.good], days=45)["rows"]:

@@ -491,11 +491,13 @@ const FACTS_BYTES: usize = 1_150;
 
 pub(crate) fn requests_fact(
     conn: Option<&Connection>,
-    others: &[(&'static str, String)],
+    before: &[(&'static str, String)],
+    after: &[(&'static str, String)],
 ) -> Option<(&'static str, String)> {
-    let taken: usize = others.iter().map(|(_, fact)| fact.len()).sum();
-    let room = FACTS_BYTES.saturating_sub(taken + 1);
-    super::standing::line(conn, room.min(super::standing::MESSAGE_BYTES))
+    let bytes = |facts: &[(_, String)]| facts.iter().map(|(_, fact)| fact.len()).sum::<usize>();
+    let room = FACTS_BYTES.saturating_sub(bytes(before) + bytes(after) + 1);
+    let most = super::standing::MESSAGE_BYTES.saturating_sub(bytes(before));
+    super::standing::line(conn, room.min(most))
         .map(|line| ("standing requests", format!(" {line}")))
 }
 
@@ -516,13 +518,13 @@ pub(crate) fn turn_facts(
     let since = sitting_start(conn, now_ms);
     let mut facts = Vec::new();
     let target = super::schedule::current_target(conn, view, Some(thread), now_ms);
-    facts.extend(
-        super::lots::fact(conn, view, target.as_deref(), now_ms)
-            .map(|fact| ("the question drawn by lot", fact)),
-    );
-    facts.extend(
-        super::lots::mark_fact(conn, view, now_ms).map(|fact| ("the mark to ask for", fact)),
-    );
+    let (drawn, how) = super::lots::fact(conn, view, target.as_deref(), now_ms).unzip();
+    let first: Vec<(&'static str, String)> = drawn
+        .map(|fact| ("the question drawn by lot", fact))
+        .into_iter()
+        .chain(super::lots::mark_fact(conn, view, now_ms).map(|fact| ("the mark to ask for", fact)))
+        .collect();
+    facts.extend(how.map(|fact| ("how to set the drawn question", fact)));
     let open = open_task_row(conn, Some(thread)).map_or_else(Vec::new, |(task, reference, _)| {
         let mut open = task_items(conn, task);
         open.push(reference);
@@ -558,8 +560,8 @@ pub(crate) fn turn_facts(
     if answers_only(conn, since) {
         facts.push(("answers only", " Answers only: on.".into()));
     }
-    let requests = requests_fact(Some(conn), &facts);
-    requests.into_iter().chain(facts).collect()
+    let requests = requests_fact(Some(conn), &first, &facts);
+    first.into_iter().chain(requests).chain(facts).collect()
 }
 
 pub(crate) fn state_lines(
@@ -605,7 +607,9 @@ pub(crate) fn state_lines(
     let said = |fact: String| fact.trim().to_owned();
     lines.extend(super::lots::mark_fact(conn, view, now_ms).map(said));
     if schedule.is_some() {
-        lines.extend(super::lots::fact(conn, view, target, now_ms).map(said));
+        lines.extend(
+            super::lots::fact(conn, view, target, now_ms).map(|(drawn, how)| said(drawn + &how)),
+        );
     }
     if let Some(checks_only) = schedule {
         lines.extend(super::schedule::sitting_lines(

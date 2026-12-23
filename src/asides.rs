@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const FIRST_READ: u64 = 8 * 1024 * 1024;
@@ -18,14 +19,17 @@ pub(crate) struct Said {
 
 pub(crate) fn said_before(transcript: &Path, prompt: &str, last: Option<&str>) -> Option<String> {
     let whole = read_back(transcript, |entries| {
-        prompts(entries).any(|one| one == prompt)
+        prompts(entries)
+            .position(|one| one == prompt)
+            .is_some_and(|at| at > 0)
     })?;
     said_to(&whole, prompt, last).map(|said| said.words)
 }
 
 pub(crate) fn said_to_earlier_prompts(transcript: &Path, now: Option<&str>) -> Vec<Said> {
     let whole = read_back(transcript, |entries| {
-        prompts(entries).any(|one| Some(one) != now)
+        let earlier: Vec<&str> = prompts(entries).filter(|one| Some(*one) != now).collect();
+        earlier.last().is_some_and(|last| earlier[0] != *last)
     })
     .unwrap_or_default();
     let earlier: BTreeSet<&str> = prompts(&whole).filter(|one| Some(*one) != now).collect();
@@ -63,11 +67,25 @@ fn tail(transcript: &Path, length: u64, read: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Head {
+    r#type: String,
+    prompt_id: Option<String>,
+    #[serde(default)]
+    is_sidechain: bool,
+}
+
 fn entries(transcript: &str) -> Vec<Value> {
     transcript
         .lines()
-        .filter(|line| line.len() <= LONGEST_LINE)
-        .filter_map(|line| serde_json::from_str(line).ok())
+        .filter_map(|line| {
+            if line.len() <= LONGEST_LINE {
+                serde_json::from_str(line).ok()
+            } else {
+                serde_json::to_value(serde_json::from_str::<Head>(line).ok()?).ok()
+            }
+        })
         .collect()
 }
 
@@ -175,6 +193,29 @@ mod tests {
         assert_eq!(words("p1", None).as_deref(), Some("An older reply."));
         assert_eq!(words("p3", None), None);
         assert_eq!(said_before(Path::new("/no/such/file"), "p2", None), None);
+    }
+
+    #[test]
+    fn what_was_said_to_a_message_with_a_large_photo_is_found() {
+        let photo = json!({"type": "user", "promptId": "p2", "message": {"content": [
+            {"type": "text", "text": "here is my working"},
+            {"type": "image", "source": {"type": "base64", "data": "A".repeat(2 * LONGEST_LINE)}}]}});
+        let whole = [
+            line("user", "p1", "hello", false),
+            line("assistant", "", "Hello.", false),
+            photo.to_string(),
+            line("assistant", "", "Use the covariance term.", false),
+            line("assistant", "", "Now try it again.", false),
+        ]
+        .join("\n");
+        let whole = entries(&whole);
+        let words =
+            |prompt: &str, last: Option<&str>| said_to(&whole, prompt, last).map(|said| said.words);
+        assert_eq!(
+            words("p2", Some("Now try it again.")).as_deref(),
+            Some("Use the covariance term.")
+        );
+        assert_eq!(words("p1", None).as_deref(), Some("Hello."));
     }
 
     #[test]

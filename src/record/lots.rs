@@ -208,9 +208,14 @@ fn asked_by_papers(view: &RecordView) -> BTreeMap<&str, Vec<&str>> {
         .map(|(question, _)| paper_of(view, question))
         .collect();
     let mut asked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let counts = |question: &str| {
+        real(question) && (with_marks.is_empty() || with_marks.contains(paper_of(view, question)))
+    };
+    for question in view.item_kinds.keys().filter(|item| counts(item)) {
+        asked.entry(question).or_default().push(question);
+    }
     for (question, used) in &view.uses {
-        let on_a_paper = with_marks.is_empty() || with_marks.contains(paper_of(view, question));
-        if real(question) && on_a_paper {
+        if counts(question) {
             for item in used {
                 asked.entry(item).or_default().push(question);
             }
@@ -405,14 +410,23 @@ impl Hat<'_> {
     }
 }
 
+fn over(target: &RecordTarget, now_ms: i64) -> bool {
+    target.at.is_some() && schedule::test_day(Some(target), now_ms).is_none()
+}
+
 fn found<'a>(
+    conn: &Connection,
     view: Option<&'a RecordView>,
     target: Option<&str>,
+    now_ms: i64,
 ) -> Option<(&'a RecordView, &'a RecordTarget)> {
     let view = view?;
-    let slug = target?;
-    let target = view.targets.iter().find(|one| one.slug == slug)?;
-    Some((view, target))
+    let named = |slug: &str| view.targets.iter().find(|one| one.slug == slug);
+    let own = named(target?)?;
+    let next = over(own, now_ms)
+        .then(|| schedule::current_target(conn, Some(view), None, now_ms))
+        .flatten();
+    Some((view, next.as_deref().and_then(named).unwrap_or(own)))
 }
 
 pub(crate) fn begin_day(
@@ -427,12 +441,12 @@ pub(crate) fn begin_day(
         [now_ms.to_string()],
     )
     .map_err(fail)?;
-    let Some((view, target)) = found(view, target) else {
+    let Some((view, target)) = found(conn, view, target, now_ms) else {
         return Ok(());
     };
     let today = crate::sittings::local_day(now_ms);
     let test = schedule::test_day(Some(target), now_ms);
-    if standing::no_checks(conn) || test == Some(today) || (target.at.is_some() && test.is_none()) {
+    if standing::no_checks(conn) || test == Some(today) || over(target, now_ms) {
         return Ok(());
     }
     let day = today.to_string();
@@ -608,27 +622,34 @@ pub(crate) fn fact(
     view: Option<&RecordView>,
     target: Option<&str>,
     now_ms: i64,
-) -> Option<String> {
-    let (view, target) = found(view, target)?;
+) -> Option<(String, String)> {
+    let (view, target) = found(conn, view, target, now_ms)?;
     if standing::no_checks(conn)
         || super::facts::answers_only(conn, super::facts::sitting_start(conn, now_ms))
     {
         return None;
     }
     let (item, question) = waiting(conn, view, target, now_ms)?;
-    let titled = |id: &str| -> String { untried::full_title(view, id).chars().take(90).collect() };
+    let titled = |id: &str, most: usize| -> String {
+        untried::full_title(view, id).chars().take(most).collect()
+    };
     let like = question
         .filter(|question| view.items.contains_key(question))
         .map(|question| {
             format!(
                 " Ask in full what the real test's {question} ({}) needs of it, not only an easy piece.",
-                titled(&question)
+                titled(&question, 90)
             )
         });
-    Some(format!(
-        " Drawn by lot to see what has stayed: {item} ({}). Set it before anything new, unless they ask for something else: one whole question at the level of the real test, in a case they have not met, as a task of its own with {item} in its items.{} Teach, hint and warn of nothing first.",
-        titled(&item),
-        like.unwrap_or_default()
+    Some((
+        format!(
+            " Drawn by lot to see what has stayed: {item} ({}). Set it before anything new, unless they ask for something else, as a task of its own with it in its items. Teach, hint and warn of nothing first.",
+            titled(&item, 60)
+        ),
+        format!(
+            " Make it one whole question at the level of the real test, in a case they have not met.{}",
+            like.unwrap_or_default()
+        ),
     ))
 }
 
@@ -659,20 +680,29 @@ pub(crate) fn mark_fact(
     view: Option<&RecordView>,
     now_ms: i64,
 ) -> Option<String> {
-    let target = view?.targets.iter().find(|target| {
-        conn.query_row(
-            "SELECT value FROM meta WHERE key = 'mark_asked:' || ?1",
-            [&target.slug],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .is_some_and(|asked| asked == now_ms.to_string())
-    })?;
+    let over: Vec<&RecordTarget> = view?
+        .targets
+        .iter()
+        .filter(|target| {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = 'mark_asked:' || ?1",
+                [&target.slug],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some_and(|asked| asked == now_ms.to_string())
+        })
+        .collect();
+    let example = &over.first()?.slug;
+    let named: Vec<String> = over
+        .iter()
+        .map(|target| format!("{} ({})", target.label, target.slug))
+        .collect();
     Some(format!(
-        " {} is over and has no mark on the record. Say once, in one sentence, that they can give you the mark when it is back; when they do, send test_mark \"{} 31/40\" with their mark.",
-        target.label, target.slug
+        " Over, with no mark on the record: {}. Say once, in one sentence, that they can give you the mark when it is back; when they do, send test_mark \"{example} 31/40\" with that test's own name and their mark.",
+        named.join(", ")
     ))
 }
 

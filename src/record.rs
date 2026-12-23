@@ -765,7 +765,7 @@ pub(crate) fn turn_facts(
     checks_only: bool,
 ) -> Vec<(&'static str, String)> {
     let Some(conn) = store::open_read(workspace).ok().flatten() else {
-        return facts::requests_fact(None, &[]).into_iter().collect();
+        return facts::requests_fact(None, &[], &[]).into_iter().collect();
     };
     let view = crate::course_map::record_view(workspace);
     facts::turn_facts(

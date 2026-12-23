@@ -68,7 +68,7 @@ fn begin(conn: &Connection, view: &RecordView, at: i64) {
 }
 
 fn fact(conn: &Connection, view: &RecordView, at: i64) -> Option<String> {
-    lots::fact(conn, Some(view), Some("m"), at)
+    lots::fact(conn, Some(view), Some("m"), at).map(|(drawn, how)| drawn + &how)
 }
 
 #[test]
@@ -206,6 +206,11 @@ fn a_day_never_draws_two_forms_of_one_idea_and_draws_the_real_question_to_test_i
     for (n, form) in ["a.one", "a.two"].into_iter().enumerate() {
         say(&mut conn, n as u32 + 1, right(form), noon());
     }
+    conn.execute(
+        "UPDATE meta SET value = 'one seed' WHERE key = 'lot_seed'",
+        [],
+    )
+    .unwrap();
     let mut asked = std::collections::BTreeSet::new();
     for day in 1..12 {
         begin(&conn, &view, noon() + day * DAY);
@@ -284,6 +289,64 @@ fn a_topic_cut_whole_stays_in_the_frame_at_an_average_share() {
         .map(|leaf| leaf["weight"].as_f64().unwrap())
         .collect();
     assert_eq!(cut, [0.25, 0.25, 0.25]);
+}
+
+#[test]
+fn a_real_question_drawn_because_its_ideas_have_no_forms_is_tested_by_itself() {
+    let mut conn = store::in_memory().unwrap();
+    let rows: [Row; 4] = [
+        ("var", "idea", None, 1, "Variance of a linear combination"),
+        ("cov", "idea", None, 2, "Covariance"),
+        ("p23.q1", "question", None, 6, "2023 Q1"),
+        ("p24.q1", "question", None, 7, "2024 Q1"),
+    ];
+    let links = [
+        ("p23.q1", "var"),
+        ("p23.q1", "cov"),
+        ("p24.q1", "var"),
+        ("p24.q1", "cov"),
+    ];
+    let view = course(&rows, &links, &[]);
+    say(&mut conn, 1, right("var"), noon());
+    say(&mut conn, 2, right("cov"), noon() + MINUTE);
+    begin(&conn, &view, noon() + DAY);
+    let lots = drawn(&conn);
+    assert!(!lots.is_empty());
+    for (_, item, _, frame) in lots {
+        let leaf = frame["leaves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|leaf| leaf["item"] == json!(item))
+            .unwrap()
+            .clone();
+        assert_eq!(leaf["questions"], json!([item]), "{leaf}");
+    }
+}
+
+#[test]
+fn a_conversation_left_open_past_its_test_draws_for_the_next_one() {
+    let mut conn = store::in_memory().unwrap();
+    let mut view = shared();
+    let mut next = shared().targets.remove(0);
+    next.slug = "final".into();
+    next.at = Some(
+        chrono::DateTime::from_timestamp_millis(noon() + 60 * DAY)
+            .unwrap()
+            .date_naive()
+            .to_string(),
+    );
+    view.targets.push(next);
+    let course = view.course["m"].clone();
+    view.course.insert("final".into(), course);
+    say(&mut conn, 1, right("a.one"), noon());
+    let after = noon() + 30 * DAY;
+    begin(&conn, &view, after);
+    let of: String = conn
+        .query_row("SELECT DISTINCT target FROM lots", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(of, "final");
+    assert!(fact(&conn, &view, after).is_some());
 }
 
 #[test]
@@ -524,7 +587,7 @@ fn a_real_test_mark_is_asked_for_once_and_kept_when_it_comes() {
     assert_eq!(lots::mark_fact(&conn, Some(&view), noon() + 20 * DAY), None);
     begin(&conn, &view, after);
     let said = lots::mark_fact(&conn, Some(&view), after).unwrap();
-    assert!(said.contains("Midterm is over"), "{said}");
+    assert!(said.contains("Midterm (m)"), "{said}");
     begin(&conn, &view, after + MINUTE);
     assert_eq!(lots::mark_fact(&conn, Some(&view), after + MINUTE), None);
     say(
@@ -539,6 +602,27 @@ fn a_real_test_mark_is_asked_for_once_and_kept_when_it_comes() {
         })
         .unwrap();
     assert_eq!(kept, ("m".to_owned(), 31.0, 40.0));
+}
+
+#[test]
+fn every_test_that_passed_while_they_were_away_is_asked_about_at_once() {
+    let mut conn = store::in_memory().unwrap();
+    let mut view = shared();
+    say(&mut conn, 1, right("a.one"), noon());
+    let mut second = shared().targets.remove(0);
+    second.slug = "m2".into();
+    second.label = "Second midterm".into();
+    view.targets.push(second);
+    conn.execute(
+        "INSERT INTO turns(turn_no, turn_id, thread, target, at_ms, day, message, record_json)
+         SELECT 90, 'other', thread, 'm2', at_ms, day, message, record_json FROM turns WHERE turn_no = 1",
+        [],
+    )
+    .unwrap();
+    let back = noon() + 21 * DAY;
+    begin(&conn, &view, back);
+    let said = lots::mark_fact(&conn, Some(&view), back).unwrap();
+    assert!(said.contains("Midterm (m), Second midterm (m2)"), "{said}");
 }
 
 #[test]

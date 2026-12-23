@@ -251,7 +251,7 @@ fn a_question_drawn_by_lot_is_set_answered_and_read_back_by_the_yardstick() {
     e.move_ahead(22);
     let notice = prompt(&e, "p5", "hi");
     assert!(
-        notice.contains("Midterm is over and has no mark"),
+        notice.contains("Over, with no mark on the record: Midterm (m)"),
         "{notice}"
     );
     assert!(!notice.contains("Drawn by lot"), "{notice}");
@@ -260,4 +260,87 @@ fn a_question_drawn_by_lot_is_set_answered_and_read_back_by_the_yardstick() {
         json!({"message": "talk", "target": "m", "test_mark": "m 31/40"}),
     );
     assert_eq!(read_by_the_yardstick(&e)["marks"], json!([[31.0, 40.0]]));
+}
+
+#[test]
+fn every_drawn_question_reaches_the_tutor_however_much_the_learner_asked_for() {
+    let mut e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let test_day = chrono::Local::now().date_naive() + chrono::Days::new(20);
+    let titles = [
+        "Variance of a linear combination of two dependent variables",
+        "Bias of the sample maximum as an estimator of the upper end",
+        "Consistency of an estimator by Chebyshev's inequality",
+        "Mean squared error split into bias and variance",
+        "Confidence interval for a mean with unknown variance",
+        "Likelihood ratio test for a normal mean",
+    ];
+    let (mut items, mut links, mut scope) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, title) in titles.iter().enumerate() {
+        items.push(json!({"kind": "idea", "title": title, "ref": format!("idea-{n}")}));
+        items.push(json!({"kind": "question", "title": format!("Midterm 2024, question {}: {title}, with the working shown", n + 1), "ref": format!("mt24-q{n}"), "marks": 6}));
+        links.push(
+            json!({"item": format!("outline.mt24-q{n}"), "uses": [format!("outline.idea-{n}")]}),
+        );
+        scope.push(json!({"ref": format!("outline.idea-{n}"), "state": "in"}));
+    }
+    v2::tool(
+        &e,
+        "claude",
+        "map",
+        "course_map",
+        json!({"action": "write", "target": "m", "facts": {"label": "Midterm", "at": format!("{test_day} 12:00"), "hours": 40, "hours_said": "about two hours a day, forty in all"}, "items": items, "links": links, "scope": scope}),
+    );
+    let wishes = [
+        "Always answer me in short sentences, and when you set a problem write it with the numbers on their own line so I can copy it. Give units every time and use metric only. When I get something wrong, tell me which line went wrong first.",
+        "Never use the word simply, never tell me that something is easy, and never start a reply by saying what a good question it was. If I ask for the full solution, give the full solution with every step shown.",
+    ];
+    prompt(
+        &e,
+        "p1",
+        &format!("/magnesium:learn estimators. {}", wishes.join(" ")),
+    );
+    turn(
+        &e,
+        json!({"message": "talk", "target": "m",
+               "standing": wishes.map(|words| json!({"words": words})),
+               "reply": {"explained": (0..6).map(|n| json!({"item": format!("outline.idea-{n}"), "form": "a case"})).collect::<Vec<_>>()}}),
+    );
+    stop(&e, "p1", "Here is how it goes.");
+    e.move_ahead(1);
+    let mut notice = prompt(&e, "p2", "I'm back");
+    let lots: Vec<String> =
+        rusqlite::Connection::open(e.workspace.join(".magnesium/record.sqlite"))
+            .unwrap()
+            .prepare("SELECT item FROM lots ORDER BY nth")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+    assert_eq!(lots.len(), 4);
+    for (n, item) in lots.iter().enumerate() {
+        assert!(notice.contains(&format!("stayed: {item}")), "{n}: {notice}");
+        assert!(
+            notice.contains("Always answer me") || notice.contains("Never use the word"),
+            "{n}: {notice}"
+        );
+        let answers = if n == 0 {
+            json!([])
+        } else {
+            json!([{"items": [{"item": lots[n - 1], "mark": "right"}], "help": "none", "source": "closed"}])
+        };
+        turn(
+            &e,
+            json!({"message": if n == 0 { "talk" } else { "answer" }, "target": "m", "answers": answers,
+                   "reply": {"explained": [], "task": {"ref": format!("lot-{n}"), "items": [item], "posed": "new_setting"}}}),
+        );
+        stop(&e, &format!("p{}", n + 2), "A question.");
+        notice = prompt(
+            &e,
+            &format!("p{}", n + 3),
+            "My answer is 12, because the terms add.",
+        );
+    }
+    assert!(!notice.contains("Drawn by lot"), "{notice}");
 }

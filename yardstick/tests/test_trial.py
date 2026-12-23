@@ -723,6 +723,17 @@ class TheVerdict(unittest.TestCase):
         with mock.patch.object(trial, "INSTALLED", desk.folder / "old"):
             self.assertEqual([desk.held("old", name)["code"] for name in ("good", "bad", "good")], [0, 1, 2])
 
+    def test_a_weak_first_build_or_new_rules_since_the_last_try_never_end_with_nought(self):
+        desk = self.desk(old=0.6, good=0.6, fine=0.6)
+        with mock.patch.object(trial, "INSTALLED", desk.folder / "old"):
+            with mock.patch.object(trial, "weaker", return_value=["it kept 30%, and another kept 41%"]):
+                found = desk.held("old", "good")
+            self.assertRegex(found["says"], "^No loss found.*not the best one measured")
+            self.assertEqual(found["code"], 2)
+            self.assertEqual(desk.held("old", "fine")["code"], 0)
+            with mock.patch.object(trial, "JUDGES", trial.JUDGES[:-1]):
+                self.assertEqual(desk.held("old", "fine")["code"], 2)
+
     def test_untruths_in_most_lessons_are_never_passed_over(self):
         told_ = [(one_lesson(cell, 0.6, **{"nothing false": 1.0}), one_lesson(cell, 0.6, **{"nothing false": 1.0 - 0.05 * (n < 8)})) for n, cell in enumerate(trial.cells(1))]
         self.assertTrue(trial.judged(told_)["says"].startswith("No verdict: it leans to a loss. Nothing false went 100% → 97%"), trial.judged(told_)["says"])
