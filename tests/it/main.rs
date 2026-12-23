@@ -1,6 +1,7 @@
 mod support;
 
 mod adapter_call;
+mod asides;
 mod carried_on;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod checks;
