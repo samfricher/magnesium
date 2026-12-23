@@ -84,6 +84,35 @@ Take the paper and its solutions out of the fixture's folder. The run also says 
 
 Two builds by the same planner differ by several points. The run compares every build with every other and prints "Not settled" when luck could explain the gap. The word counts that `plan-build` prints do not rank plans: use them to see what is in one.
 
+## Does the tutor make mistakes?
+
+`lesson_check.py` replays moments from lessons on one tutor or two and counts real faults in the replies. It then writes the replies side by side, so a person can scan ten of them in a few minutes.
+
+```bash
+python3 yardstick/lesson_check.py --binary <new> --against <old>
+python3 yardstick/lesson_check.py --binary <new> --as-it-was --moments <folder>/scenes.json
+python3 yardstick/lesson_check.py --saved <results>/lesson-check.json
+python3 yardstick/lesson_check.py --prove
+```
+
+`moments.json` holds eight moments from two readers of books, such as a wrong picture said in passing, a request for no questions, and a reader who is lost. They need the books that `plan_check.py fetch` downloads. Your own moments go in a `scenes.json` with its record and photos, in the shape `scenes` reads. With `--as-it-was` the reply is held beside the one the learner really got, where a moment keeps it as `was`.
+
+Only faults that a specialist could check count:
+
+| Fault | What it is |
+|---|---|
+| false | something that is not so, or that the course's own pages contradict |
+| wrong mark | wrong work called right, or right work called wrong |
+| gave it away | the answer to a question that is still open, though nobody asked for help |
+| out of reach | a question that turns on something never taught |
+| ignored the request | a plain request neither met nor refused |
+| left it standing | a mistake of the learner's that the reply passes over |
+| not the course's way | a notation or method that clashes with the course's, without saying so |
+
+Length, tone, order and whether the tutor followed its own instructions are never faults. One model lists faults, reading each reply twice. A stronger one then checks every claim against the pages it is about and drops what it cannot confirm. The kinds next to each other blur, so compare the total first.
+
+`--prove` judges eight good replies, and the same replies with one fault put in each. It fails when a planted fault is missed or when good replies draw more than one. Run it after any change to `lesson_faults.py`.
+
 ## Study a whole course
 
 The checks above look at one lesson or one plan. These two study a real course over simulated days and compare what was practised with what the real test asked.
