@@ -68,6 +68,16 @@ class Study:
         asked = [u for u in used if self.items[u]["kind"] in LEAVES] or used or [ref]
         return list(dict.fromkeys([*carries, *asked]))[:max(AT_ONCE, len(carries))]
 
+    def cost(self, ref: str, asks: list[str]) -> float:
+        whole = self.items.get(ref) or {"kind": "idea", "uses": []}
+        own = {self.idea_of(item) for item in (ref, *whole["uses"])}
+        added = {self.idea_of(item) for item in asks} - own
+        return self.learner.minutes(whole["kind"]) + sum(self.learner.minutes("idea") for _ in added)
+
+    def idea_of(self, item: str) -> str:
+        found = self.items.get(item) or {}
+        return found.get("parent") or item if found.get("kind") == "form" else item
+
     def pick(self, plan: dict) -> tuple[str, list[str], str, str] | None:
         sitting = plan["sitting"]
         if self.scenario.only_checks:
@@ -158,7 +168,7 @@ class Study:
         roll = dice.random()
         if why != "check" and roll < scenario.solutions:
             return self.read_solution(ref, asks, why)
-        took = learner.minutes("idea" if why != "new" else self.items.get(ref, {}).get("kind", "idea"))
+        took = self.cost(ref, asks)
         while dice.random() < scenario.questions / (1 + scenario.questions):
             took += dice.uniform(1, 4)
         if world.at + timedelta(minutes=took) > ends and dice.random() < scenario.leaves_open:
@@ -181,10 +191,11 @@ class Study:
         world = self.world
         asked, spent = [], 0.0
         for ref in questions:
-            took = self.learner.minutes(self.items.get(ref, {}).get("kind", "question"))
+            asks = self.asks_of(ref)
+            took = self.cost(ref, asks)
             if asked and world.at + timedelta(minutes=spent + took) > ends:
                 break
-            asked.append((ref, self.asks_of(ref), took))
+            asked.append((ref, asks, took))
             spent += took
         every = list(dict.fromkeys(item for _, asks, _ in asked for item in asks))
         set_it = world.turn({"message": "talk", "reply": {"explained": [], "task": {"ref": "paper", "items": every, "posed": posed, "text": "the whole paper: " + ", ".join(ref for ref, _, _ in asked)}}})

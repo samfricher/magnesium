@@ -3,14 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import statistics
 from collections import Counter
 from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 
 from common import load, save
-from learner import Learner
 
 CLOSE = ("same", "near", "idea")
 ASKED = {"task", "question", "exercise", "example", "form", "idea", "bridge", "foundation"}
@@ -41,7 +38,7 @@ def digest(items: dict[str, dict], exam: dict) -> str:
 
 def items_in(path: Path) -> dict[str, dict]:
     with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
-        found = {i: {"id": i, "kind": k, "title": t, "uses": []} for i, k, t in db.execute("SELECT id, kind, title FROM items")}
+        found = {i: {"id": i, "kind": k, "title": t, "parent": p, "uses": []} for i, k, t, p in db.execute("SELECT id, kind, title, parent FROM items")}
         for item, used in db.execute("SELECT item, uses FROM uses ORDER BY rowid"):
             found[item]["uses"].append(used)
     return found
@@ -75,11 +72,6 @@ def link(items: dict[str, dict], exam: dict, kept: Path, ask) -> dict:
     value = {"exam": exam["name"], "links": links, "unknown_ids": unknown, "cost_usd": told.get("cost_usd")}
     save(path, value)
     return value
-
-
-def ideas_of(items: dict[str, dict], item: str) -> list[str]:
-    used = [u for u in items[item]["uses"] if u in items]
-    return used or [item]
 
 
 def met(run: dict) -> tuple[set[str], set[str], dict[str, str]]:
@@ -147,24 +139,6 @@ def foretold(slots: list[dict], exam: dict, links: dict) -> dict | None:
                 break
     nets = {sure: set().union(*[s["forms"] for s in slots if s["sure"] == sure and not s["wide"]]) for sure in ("certain", "likely", "possible")}
     return {"exam": exam["name"], **{k: round(100 * got[k] / whole) for k in ("named", "certain", "likely", "possible")}, "net": {k: round(100 * len(v) / max(1, slots[0]["of"])) for k, v in nets.items()}, "missed": missed}
-
-
-def mark(run: dict, items: dict[str, dict], exam: dict, links: dict, params: dict) -> dict:
-    person = {"level": run["level"], "fade": run["fade"], "known": run["known"], "weak": tuple(run["weak"])}
-    learner, fresh = Learner(params, run["seed"], **person), Learner(params, run["seed"], **person)
-    learner.events, fresh.events = ({i: [tuple(e) for e in v] for i, v in run[when].items()} for when in ("events", "before"))
-    at = int(datetime.fromisoformat(run["test_at"]).timestamp() * 1000)
-    whole = sum(p["marks"] for p in exam["parts"])
-    told = reach(met(run), exam, links)
-    got = Counter()
-    for part, shown in zip(exam["parts"], told["parts"]):
-        found = [f for f in links["links"].get(part["id"]) or [] if f["close"] != "idea"]
-        ways = [(ideas_of(items, f["item"]), 0.0 if f["close"] == "same" else params["turned"]) for f in found] or [([f"{exam['name']}:{part['id']}"], params["turned"])]
-        now, before = (max(statistics.mean(who.expected(i, at, harder) for i in ideas) for ideas, harder in ways) for who in (learner, fresh))
-        got["expected"] += part["marks"] * now
-        got["without"] += part["marks"] * before
-        shown["expected"] = round(now, 2)
-    return {**told, "expected": round(100 * got["expected"] / whole, 1), "without": round(100 * got["without"] / whole, 1)}
 
 
 def off_test(run: dict, items: dict[str, dict], links: list[dict]) -> int | None:

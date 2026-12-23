@@ -21,7 +21,7 @@ from scenarios import BY_NAME, SCENARIOS
 from simulate import Study
 
 LONG = 14
-SHOWN = (("expected", "expected"), ("gain", "gain"), ("practised", "practised"), ("ready", "ready"), ("old_back", "old misses back"), ("reached", "plan reached"),
+SHOWN = (("practised", "practised"), ("old_back", "old misses back"), ("reached", "plan reached"),
          ("again", "misses asked again"), ("checks", "time on checks"), ("off", "time off the test"), ("answers", "answers"))
 
 
@@ -74,7 +74,7 @@ def one(job: tuple) -> dict:
     run = study.run()
     items = study.items
     run["pattern"] = score_course.pattern(run, items)
-    run["exams"] = [score_course.mark(run, items, exam, links[(course_name, exam["name"])], params) for exam in course.exams if (course_name, exam["name"]) in links]
+    run["exams"] = [score_course.reach(score_course.met(run), exam, links[(course_name, exam["name"])]) for exam in course.exams if (course_name, exam["name"]) in links]
     run["off_test"] = score_course.off_test(run, items, [links[(course_name, e["exam"])] for e in run["exams"]])
     shutil.rmtree(root, ignore_errors=True)
     return run
@@ -86,7 +86,7 @@ def line(run: dict) -> dict:
     mean = lambda key: round(statistics.mean(e[key] for e in exams), 1) if exams else None
     misses = seen["misses_before"] + seen["misses_after"]
     again = seen["misses_before"] * (seen["asked_again_before"] or 0) + seen["misses_after"] * (seen["asked_again_after"] or 0)
-    return {"course": run["course"], "expected": mean("expected"), "gain": round(mean("expected") - mean("without"), 1) if exams else None, "practised": mean("practised"), "ready": mean("ready"),
+    return {"course": run["course"], "practised": mean("practised"),
             "old_back": round(100 * seen["old_asked_again"] / seen["old_misses"]) if seen["old_misses"] else None, "reached": round(100 * seen["planned_tasks_reached"]),
             "again": round(100 * again / misses) if misses else None, "checks": round(100 * (seen["minutes"].get("check", 0) + seen["minutes"].get("check again", 0)) / spent),
             "off": run["off_test"], "answers": seen["answers"]}
@@ -120,7 +120,7 @@ def text(result: dict, before: dict | None) -> str:
         old = (before or {}).get("scenarios", {}).get(name)
         rows.append([name, value["course"], *[show(value[key], old and old[key]) for key, _ in SHOWN]])
     rows.append(["all", "", *[show(result["all"][key], before and before["all"][key]) for key, _ in SHOWN]])
-    out = [table(head, rows), "", "Expected, gain, practised and ready are shares of the real test's marks, in percent. Gain is what studying added for this learner. Compare a row with the same row of an earlier run, not with other rows: courses and learners differ."]
+    out = [table(head, rows), "", "Practised is a share of the real test's marks, in percent. These are counts of what was asked and when. They do not say how much was learned. Compare a row with the same row of an earlier run, not with other rows: courses and learners differ."]
     out += ["", f"Refused or stuck: {len(result['troubles'])}", *[f"  {t}" for t in result["troubles"][:25]]]
     told = {name: f for name, f in result["forecasts"].items() if f}
     if told:
