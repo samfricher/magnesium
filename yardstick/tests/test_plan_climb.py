@@ -55,6 +55,12 @@ class Deciding(unittest.TestCase):
         self.assertEqual(self.decide(rows({"a": [60, 61, 62]}) + rows({"b": [90, 90, 90]}, leaked=["final"])), "broken")
         self.assertEqual(self.decide(rows({"a": [60, 61, 62]})), "broken")
 
+    def test_questions_that_were_not_found_cost_their_own_marks_and_not_the_whole_plan(self):
+        found = row("a", 1, 64.9)
+        unfound = found | {"scores": [found["scores"][0] | {"read_well": False}]}
+        self.assertEqual(plan_climb.ready(unfound), 64.9)
+        self.assertEqual((plan_climb.ready(found | {"leaked": ["final"]}), plan_climb.ready(found | {"scores": []})), (0.0, 0.0))
+
 
 class Rails(unittest.TestCase):
     names = ["a", "b", "c", "d"]

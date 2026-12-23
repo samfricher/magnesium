@@ -90,7 +90,7 @@ Take the paper and its solutions out of the fixture's folder. The run also says 
 
 **Before you trust it.** `prove` scores honest plans beside plans written to fool the check: chapter titles for questions, every page listed, one line for each idea, notes to skip the work, every question turned into a choice or a sprint, false teaching, exercises that cannot be solved. It fails if a fake comes near an honest plan. Run it after any change to `reader.py` or `plan_marks.py`.
 
-A plan gets no score when too many of its questions were not found where the plan says they stand. Look at one of them before you blame the planner: the fault may be in `reader.py`.
+A question that is not found where the plan says it stands earns nothing. When there are too many, `plan_check.py` gives the plan no score, and a climb counts it with what the other questions earn. Look at one of them before you blame the planner: the fault may be in `reader.py`.
 
 Two builds by the same planner differ by several points. The run compares every build with every other and prints "Not settled" when luck could explain the gap. The word counts that `plan-build` prints do not rank plans: use them to see what is in one.
 

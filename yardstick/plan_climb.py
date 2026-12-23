@@ -104,7 +104,7 @@ def why_stop(home: Path, plan: dict, now: float | None = None) -> str | None:
 
 
 def ready(row: dict, key: str = "end") -> float:
-    return statistics.mean(s.get(key, s["end"] if key == "slow_end" else 0) for s in row["scores"]) if plan_check.fair(row) else 0.0
+    return statistics.mean(s.get(key, s["end"] if key == "slow_end" else 0) for s in row["scores"]) if row.get("scores") and not row.get("leaked") else 0.0
 
 
 def told_by(rows: list[dict], fixtures: list[str], key: str) -> float:
