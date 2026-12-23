@@ -17,7 +17,7 @@ def at(hours: float) -> str:
 
 
 def row(fixture: str, n: int, end: float, **more) -> dict:
-    return {"fixture": fixture, "n": n, "minutes": 10, "cost_usd": 2.0, "scores": [{"end": end, "slow_end": end / 2, "kept_end": end / 2, "read_well": True, "plan_minutes": 600, "minutes": 600}]} | more
+    return {"fixture": fixture, "n": n, "minutes": 10, "cost_usd": 2.0, "scores": [{"end": end, "slow_end": end / 2, "kept_end": end / 2, "miss_end": end / 2, "of_the_course": 40, "read_well": True, "plan_minutes": 600, "minutes": 600}]} | more
 
 
 def rows(values: dict[str, list[float]], **more) -> list[dict]:
@@ -60,6 +60,14 @@ class Deciding(unittest.TestCase):
         unfound = found | {"scores": [found["scores"][0] | {"read_well": False}]}
         self.assertEqual(plan_climb.ready(unfound), 64.9)
         self.assertEqual((plan_climb.ready(found | {"leaked": ["final"]}), plan_climb.ready(found | {"scores": []})), (0.0, 0.0))
+        self.assertEqual(self.decide([r | {"scores": [r["scores"][0] | {"read_well": False}]} for r in rows({"a": [60, 61, 62], "b": [66, 67, 68]})]), "kept")
+
+    def test_a_gain_that_needs_a_perfect_learner_or_drops_the_courses_own_questions_is_not_kept(self):
+        better = rows({"a": [60, 61, 62], "b": [66, 67, 68]})
+        told = lambda **more: plan_climb.judge(plan_climb.weigh(self.old, [r | {"scores": [r["scores"][0] | more]} for r in better], ["a", "b"]), True)
+        self.assertEqual(told()["verdict"], "kept")
+        self.assertIn("everything right", told(miss_end=10)["why"])
+        self.assertIn("own questions", told(of_the_course=5)["why"])
 
 
 class Rails(unittest.TestCase):

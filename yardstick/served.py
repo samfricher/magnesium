@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 import tempfile
 from contextlib import closing
@@ -11,6 +12,7 @@ from course_world import LEAVES, World
 
 START = datetime.fromisoformat("2027-02-01T09:00:00-05:00").astimezone()
 LONGEST, READING_DAYS, CHECK, AT_ONCE = 120, 14, 6.0, 6
+MISSES, MISSES_AGAIN, REPAIR = 0.35, 0.6, 4 / 3
 
 
 class Sitting(World):
@@ -50,10 +52,15 @@ def came_back(order: list[dict]) -> int:
     return round(100 * sum(len(days) > 1 for days in on.values()) / len(on)) if on else 0
 
 
-def served(map_file: Path, binary: Path, minutes: float, days: int | None, takes: dict[str, float], usual: float) -> list[dict]:
+def missed(ref: str, tries: int, share: float) -> bool:
+    draw = int(hashlib.sha256(f"{ref} {tries}".encode()).hexdigest(), 16) % 1000 / 1000
+    return draw < share * (MISSES_AGAIN if tries else 1)
+
+
+def served(map_file: Path, binary: Path, minutes: float, days: int | None, takes: dict[str, float], usual: float, misses: float = 0.0) -> list[dict]:
     slug, span = target_in(map_file), max(1, days or READING_DAYS)
     course = SimpleNamespace(name=slug, target=slug, as_of=START, map=Path(map_file), record=Path("/nowhere"), materials=None)
-    out, done, ideas = [], {}, ideas_in(map_file)
+    out, done, ideas, tries = [], {}, ideas_in(map_file), {}
     with tempfile.TemporaryDirectory(prefix="yardstick-served-") as root:
         world = Sitting(course, Path(root) / "study", Path(binary), START, START + timedelta(days=span) if days else None)
         items = world.items()
@@ -95,8 +102,10 @@ def served(map_file: Path, binary: Path, minutes: float, days: int | None, takes
                 set_it = world.turn({"message": "talk", "reply": {"explained": [], "task": {"ref": asked[0][0] if len(asked) == 1 else "paper", "items": every, "posed": posed, "text": ", ".join(ref for ref, _ in asked)}}})
                 if set_it.get("refused"):
                     continue
+                wrong = {ref: missed(ref, tries.get(ref, 0), misses) for ref, _ in asked}
                 for ref, asks in asked:
-                    took = CHECK if why == "check" else takes.get(ref, usual)
+                    tries[ref] = tries.get(ref, 0) + 1
+                    took = (CHECK if why == "check" else takes.get(ref, usual)) * (REPAIR if wrong[ref] else 1)
                     like = min((r for r, had in done.items() if had & set(asks)), key=lambda r: len(done[r]), default=None) if why == "check" else None
                     out.append({"ref": ref, "why": why, "minutes": took, "sitting": n, "day": day, "like": like, "ideas": sorted({ideas[item] for item in asks if item in ideas})})
                     if why != "check":
@@ -104,7 +113,7 @@ def served(map_file: Path, binary: Path, minutes: float, days: int | None, takes
                     world.pass_minutes(took)
                 world.says("my answer")
                 world.turn({"message": "answer", "reply": {"explained": []}, "answers": [
-                    {"ref": ref, "items": [{"item": item, "mark": "right", "note": "simulated"} for item in asks], "help": "none", "confidence": "sure", "source": "closed", "posed": posed, "guess": False}
+                    {"ref": ref, "items": [{"item": item, "mark": "wrong" if wrong[ref] else "right", "note": "simulated"} for item in asks], "help": "none", "confidence": "unsure" if wrong[ref] else "sure", "source": "closed", "posed": posed, "guess": False}
                     for ref, asks in asked]})
             world.says("that's it for now")
             world.turn({"message": "talk", "end_sitting": True})

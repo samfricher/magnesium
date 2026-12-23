@@ -27,7 +27,7 @@ from common import REPO, Fixture, load, save, table
 HOME = plan_check.PRIVATE / "climb"
 MAKES_A_PLAN = ("src", "claude-plugin", "Cargo.toml", "Cargo.lock")
 SERVES = "src/record/"
-SURE, LEAST, FALL, FULLER, SLOWER, MOST = 0.05, 2.0, 10.0, 0.1, 1.5, 2 / 3
+SURE, LEAST, FALL, FULLER, SLOWER, MOST, OWN = 0.05, 2.0, 10.0, 0.1, 1.5, 2 / 3, 0.5
 LIMITED = ("usage limit", "rate limit", "hit your limit", "limit reached", "overloaded", "credit balance")
 
 
@@ -103,8 +103,12 @@ def why_stop(home: Path, plan: dict, now: float | None = None) -> str | None:
     return None
 
 
+def counts(row: dict) -> bool:
+    return bool(row.get("scores")) and not row.get("leaked")
+
+
 def ready(row: dict, key: str = "end") -> float:
-    return statistics.mean(s.get(key, s["end"] if key == "slow_end" else 0) for s in row["scores"]) if row.get("scores") and not row.get("leaked") else 0.0
+    return statistics.mean(s.get(key, s["end"] if key == "slow_end" else 0) for s in row["scores"]) if counts(row) else 0.0
 
 
 def told_by(rows: list[dict], fixtures: list[str], key: str) -> float:
@@ -121,7 +125,7 @@ def average(rows: list[dict]) -> float | None:
 
 
 def fullness(rows: list[dict]) -> float:
-    return statistics.mean(s["plan_minutes"] / s["minutes"] for row in rows if plan_check.fair(row) for s in row["scores"])
+    return statistics.mean(s["plan_minutes"] / s["minutes"] for row in rows if counts(row) for s in row["scores"])
 
 
 def build(home: Path, plan: dict, planner: str, fixtures: list[str], builds: int, make=None) -> list[dict]:
@@ -221,8 +225,8 @@ def weigh(old: list[dict], new: list[dict], fixtures: list[str], paired: bool = 
         each[name] = round(statistics.mean(b) - statistics.mean(a), 1)
     if broken:
         return {"verdict": "broken", "why": f"no plan that could be scored for {', '.join(broken)}", "each": each}
-    return {"gap": round(statistics.mean(statistics.mean(b) - statistics.mean(a) for a, b in pairs), 1), "luck": round(flips([y - x for a, b in pairs for x, y in zip(a, b)]) if paired else plan_check.chance(pairs), 3), "each": each, "since": since, "no_plan": sum(not plan_check.fair(r) for r in new),
-            "slow_gap": round(told_by(new, fixtures, "slow_end") - told_by(old, fixtures, "slow_end"), 1), "kept_gap": round(told_by(new, fixtures, "kept_end") - told_by(old, fixtures, "kept_end"), 1), "came_back": round(told_by(new, fixtures, "came_back")), "came_back_was": round(told_by(first, fixtures, "came_back")),
+    return {"gap": round(statistics.mean(statistics.mean(b) - statistics.mean(a) for a, b in pairs), 1), "luck": round(flips([y - x for a, b in pairs for x, y in zip(a, b)]) if paired else plan_check.chance(pairs), 3), "each": each, "since": since, "no_plan": sum(not counts(r) for r in new),
+            "slow_gap": round(told_by(new, fixtures, "slow_end") - told_by(old, fixtures, "slow_end"), 1), "miss_gap": round(told_by(new, fixtures, "miss_end") - told_by(old, fixtures, "miss_end"), 1), "own": round(told_by(new, fixtures, "of_the_course")), "own_was": round(told_by(first, fixtures, "of_the_course")), "kept_gap": round(told_by(new, fixtures, "kept_end") - told_by(old, fixtures, "kept_end"), 1), "came_back": round(told_by(new, fixtures, "came_back")), "came_back_was": round(told_by(first, fixtures, "came_back")),
             "ready": round(average(new), 1), "full": round(fullness(new), 2), "full_was": round(fullness(first), 2), "minutes": waited(new), "minutes_was": waited(first)}
 
 
@@ -242,6 +246,10 @@ def judge(told: dict, last: bool) -> dict:
         return told | {"verdict": "dropped", "why": "better only for a learner who needs a single try at each thing"}
     if sum(gap > 0 for gap in told["each"].values()) < MOST * len(told["each"]):
         return told | {"verdict": "not settled", "why": "the gain comes from a few subjects and not from most of them"}
+    if told["miss_gap"] <= 0:
+        return told | {"verdict": "dropped", "why": "better only for a learner who gets everything right"}
+    if told["own"] < OWN * told["own_was"]:
+        return told | {"verdict": "dropped", "why": "it sets less than half as many of the course's own questions as the first planner"}
     if told["kept_gap"] <= 0:
         return told | {"verdict": "dropped", "why": "better on the day, but no better once forgetting is counted"}
     if told["full"] > told["full_was"] + FULLER and told["full"] > 1:
@@ -327,7 +335,7 @@ CAUSES = {"never": "no question practises it", "thin": "practised, but not enoug
 
 
 def losses(rows: list[dict]) -> dict[str, float]:
-    found = [s["lost"] for row in rows if plan_check.fair(row) for s in row["scores"] if s.get("lost")]
+    found = [s["lost"] for row in rows if counts(row) for s in row["scores"] if s.get("lost")]
     return {cause: statistics.mean(lost[cause] for lost in found) for cause in CAUSES} if found else {}
 
 
@@ -337,7 +345,7 @@ def why(args) -> int:
     if args.fixture not in plan["fixtures"]:
         raise SystemExit(f"{args.fixture} is not one of the subjects to practise on: {', '.join(plan['fixtures'])}")
     planner = args.planner or plan["best"]
-    rows = [row for row in kept_rows(home, planner, [args.fixture]) if plan_check.fair(row)]
+    rows = [row for row in kept_rows(home, planner, [args.fixture]) if counts(row)]
     for n, aim in enumerate(plan_check.aims(Fixture(plan_check.PRIVATE / "plans" / args.fixture))):
         parts = (plan_check.as_parts(aim) if "ideas" in aim else aim)["parts"]
         scores = [row["scores"][n] for row in rows]
@@ -364,7 +372,7 @@ def status(args) -> int:
     first, best = (kept_rows(home, plan[side], plan["fixtures"]) for side in ("first", "best"))
     body = []
     for name in plan["fixtures"]:
-        a, b = ([ready(r) for r in rows if r["fixture"] == name and plan_check.fair(r)] for rows in (first, best))
+        a, b = ([ready(r) for r in rows if r["fixture"] == name and counts(r)] for rows in (first, best))
         body.append([name, *(f"{statistics.mean(v):.1f}" if v else "-" for v in (a, b)), " ".join(f"{v:.0f}" for v in b)])
     print(table(["Subject", "Start", "Best now", "Each plan"], body))
     if first and average(first) is not None:
