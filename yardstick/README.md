@@ -17,6 +17,8 @@ Neither looks at how a lesson, a plan or a schedule reads. `trial` checks one th
 
 Magnesium draws one question for each half hour of the plan's next block, at least one and at most six a day. So a plan made of blocks under an hour gets the second row.
 
+How many of several draws in one day come out usable is hardly known. In the one live lesson with four, one did. Two came from the same old exam question, and one answer never counts for two draws. The other was asked together with a second topic.
+
 The last row says almost nothing. How many a real learner loses is not known yet, and it decides whether this score ever says anything.
 
 ## Use it
