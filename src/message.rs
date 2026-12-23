@@ -7,6 +7,7 @@ pub(crate) const METADATA_BYTES: usize = 16 * 1024;
 
 pub(crate) const MESSAGE: &str = "message";
 pub(crate) const DELIVERY: &str = "delivery";
+pub(crate) const ASIDE: &str = "aside";
 
 #[derive(Clone, Debug)]
 pub(crate) struct HostContext {

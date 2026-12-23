@@ -184,8 +184,7 @@ fn validate_input(event: HookEvent, input: &HookInput) -> Result<(), String> {
     }
     validate_identifier("session_id", &input.session_id)?;
 
-    let _unpersisted_documented_fields =
-        (&input.transcript_path, &input.model, &input.permission_mode);
+    let _unpersisted_documented_fields = (&input.model, &input.permission_mode);
 
     match event {
         HookEvent::SessionStart => validate_choice(
@@ -293,6 +292,9 @@ fn handle(
         }
         HookEvent::UserPromptSubmit => {
             let prompt = input.prompt.as_deref().expect("validated prompt");
+            if let Some(path) = input.transcript_path.as_deref() {
+                adapter::host_keep_cut_short(&input.cwd, host, path, input.prompt_id.as_deref())?;
+            }
             if adapter::native_capture::from_claude_code(prompt) {
                 return Ok(Some(additional_context(event, FROM_CLAUDE_CODE.to_owned())));
             }
@@ -326,6 +328,11 @@ fn handle(
                 &stored_turn,
                 input.last_assistant_message.as_deref(),
             )?;
+            if let Some(earlier) = input.transcript_path.as_deref().and_then(|path| {
+                crate::asides::said_before(path, native, input.last_assistant_message.as_deref())
+            }) {
+                adapter::host_keep_aside(&input.cwd, host, &stored_turn, &earlier)?;
+            }
             let closing = crate::closing::stop_hook_lines(workspace, &host.stored_session_id());
             Ok(Some(closing.map_or_else(
                 || json!({}),
