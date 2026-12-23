@@ -180,15 +180,18 @@ def noted(record: Record) -> tuple[dict[str, dict], dict[str, str]]:
     return questions, names
 
 
+def as_it_was(path: Path, sha: str | None) -> bool:
+    return path.is_file() and (not sha or hashlib.sha256(path.read_bytes()).hexdigest().startswith(sha))
+
+
 def real_questions(record: Record, questions: dict[str, dict], parts: list[dict], kept: Path | None = None) -> dict[str, set[str]]:
     by_file, names, kinds = {}, [p["part"] for p in parts], dict(record.files.values())
     for question, one in questions.items():
-        by_file.setdefault(one["file"], []).append(question)
+        if one["file"] and as_it_was(record.folder / one["file"], one.get("sha")):
+            by_file.setdefault(one["file"], []).append(question)
 
-    def read(file: str | None) -> dict[str, set[str]]:
+    def read(file: str) -> dict[str, set[str]]:
         named = {one: questions[one]["title"] for one in by_file[file]}
-        if not file or not (record.folder / file).is_file():
-            return {}
         rows = [(one, questions[one]) for one in by_file[file]]
         plan = "\n".join(f"- {one}: {named[one]}" + (f", {row['ref']}" if row.get("ref") else "") + (f", near {kinds.get(file) or 'page'} {row['at']}" if row.get("at") else "") for one, row in rows)
         shape = model.shape(tests={"type": "array", "items": {"type": "string", "enum": sorted({p["paper"] for p in parts})}},

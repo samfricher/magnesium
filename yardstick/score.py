@@ -89,6 +89,7 @@ class Laid:
     worth: tuple[dict[tuple[str, str], dict[str, float]], dict[tuple[str, str], dict[str, float]]]
     lacks: float
     one_link: frozenset[str] = frozenset()
+    gone: tuple[dict[str, float], ...] = ()
 
     def share(self, leaves: list[dict], states: tuple[str, ...], kind: int, but: frozenset[str] = frozenset()) -> float:
         names = {leaf["item"] for leaf in leaves if leaf["state"] in states}
@@ -126,7 +127,8 @@ def laid(leaves: list[dict], paper: Paper) -> Laid:
         for part, places in hosts.items():
             for place, share in places.items() if shares.get(part) else ():
                 worth[kind][place][part] = shares[part] * share
-    return Laid(worth, sum(share * (1 - sum(hosts.get(part, {}).values())) for part, share in back.items()), paper.one_link)
+    return Laid(worth, sum(share * (1 - sum(hosts.get(part, {}).values())) for part, share in back.items()), paper.one_link,
+                tuple({part: share * untraced / (len(stands[part]) + untraced)} for part, share in back.items()) if untraced else ())
 
 
 def averaged(ones: list[Drawn], leaves: list[dict], values: list[float]) -> float:
@@ -161,7 +163,7 @@ def of_a_day(ones: list[Drawn], leaves: list[dict], found: Laid) -> Day:
         return averaged(ones, leaves, [pull(one, leaves, found, but) * value(one) for one in ones])
 
     met = {leaf["item"] for leaf in leaves if leaf["state"] == "met"}
-    return Day(each(lambda one: one.low), each(lambda one: one.low, found.one_link), each(lambda one: 1 - one.high), found.unopened(leaves), [parts for (item, _), parts in found.worth[ASKED].items() if item in met])
+    return Day(each(lambda one: one.low), each(lambda one: one.low, found.one_link), each(lambda one: 1 - one.high), found.unopened(leaves), [*found.gone, *(parts for (item, _), parts in found.worth[ASKED].items() if item in met)])
 
 
 def of_kinds(reached: dict[frozenset[str], float]) -> tuple[float, ...]:
@@ -169,7 +171,7 @@ def of_kinds(reached: dict[frozenset[str], float]) -> tuple[float, ...]:
     for parts, share in reached.items():
         near = [kind for kind in kinds if kind[0] & parts]
         kinds = [kind for kind in kinds if not kind[0] & parts] + [(parts.union(*(kind[0] for kind in near)), share + sum(kind[1] for kind in near))]
-    return tuple(sorted(share for _, share in kinds))
+    return tuple(sorted(round(share, 9) for _, share in kinds))
 
 
 def kinds_of(days: list[Day]) -> tuple[float, ...]:

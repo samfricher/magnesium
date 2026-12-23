@@ -234,6 +234,7 @@ fn as_noted(view: &RecordView, question: &str) -> Value {
     json!({
         "title": untried::full_title(view, question),
         "file": place.and_then(|place| place.file.as_deref()),
+        "sha": place.and_then(|place| place.sha.as_deref()?.get(..16)),
         "ref": place.and_then(|place| place.reference.as_deref()),
         "at": place.and_then(|place| place.start),
     })

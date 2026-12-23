@@ -1867,6 +1867,7 @@ pub(crate) struct Place {
     pub(crate) reference: Option<String>,
     pub(crate) parent: Option<String>,
     pub(crate) file: Option<String>,
+    pub(crate) sha: Option<String>,
     pub(crate) start: Option<u32>,
     pub(crate) end: Option<u32>,
 }
@@ -2208,15 +2209,13 @@ fn view_of(map: &Map) -> RecordView {
             .items
             .iter()
             .map(|item| {
+                let file = item.file.as_deref().and_then(|code| map.file(code));
                 let place = Place {
                     title: titled_once(map, item),
                     reference: item.reference.clone(),
                     parent: item.parent.clone(),
-                    file: item
-                        .file
-                        .as_deref()
-                        .and_then(|code| map.file(code))
-                        .map(|file| file.path.clone()),
+                    file: file.map(|file| file.path.clone()),
+                    sha: file.and_then(|file| file.sha.clone()),
                     start: item.start,
                     end: item.end,
                 };

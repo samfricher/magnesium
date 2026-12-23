@@ -36,7 +36,7 @@ def at_rest(n):
 
 class TheScore(unittest.TestCase):
     def test_all_right_on_half_of_what_papers_ask_is_half_and_no_more(self):
-        found = scored(1.0)
+        found = scored(1.0, n=400)
         self.assertTrue(0.15 < least(found) < 0.5)
         self.assertAlmostEqual(found.never + sum(found.cut_from.values()), 0.5)
 
@@ -116,15 +116,17 @@ class TheScore(unittest.TestCase):
         return {**first, "nth": 2, "item": item, "question": question, "chance": chance}
 
     def test_what_was_asked_only_once_earns_nothing_and_what_comes_back_earns_all(self):
-        on = score.Paper({"back": 0.2, "once": 0.8}, {"qback": {"back"}, "qonce": {"once"}}, {"back": ["back"], "once": ["once"]}, 0.8, frozenset({"once"}))
-        def knowing(name):
+        back = [f"back{n}" for n in range(10)]
+        parts = {**{name: 0.02 for name in back}, "once": 0.8}
+        on, plan = score.Paper(parts, {f"q{part}": {part} for part in parts}, {part: [part] for part in parts}, 0.8, frozenset({"once"})), [*(leaf(name, 0.05, questions=[f"q{name}"]) for name in back), leaf("once", 0.5, questions=["qonce"])]
+        def knowing(known):
             record, found = Made(), []
-            for day in range(1, 101):
-                lot = record.draw(at(day), [leaf("back", 0.5, questions=["qback"]), leaf("once", 0.5, questions=["qonce"])])
-                found.append(lots.Drawn(lot, "answered", low=float(lot["item"] == name), high=float(lot["item"] == name)))
+            for day in range(1, 201):
+                lot = record.draw(at(day), plan)
+                found.append(lots.Drawn(lot, "answered", low=float(lot["item"] in known), high=float(lot["item"] in known)))
             return score.score(record, "m", found, on)
-        self.assertEqual(least(knowing("once")), 0.0)
-        self.assertGreater(least(knowing("back")), 0.1)
+        self.assertEqual(least(knowing(["once"])), 0.0)
+        self.assertGreater(least(knowing(back)), 0.3)
 
     def test_a_question_whose_file_is_gone_counts_as_if_it_had_asked_what_the_others_asked(self):
         plan = [leaf("a", 1.0, questions=["qa", "gone"])]
@@ -132,13 +134,25 @@ class TheScore(unittest.TestCase):
         on.stands["gone"] = set()
         self.assertEqual([(one.share(plan, ("met",), score.ASKED), one.lacks) for one in (found, score.laid(plan, on))], [(0.5, 0.5), (1.0, 0.0)])
 
+    def test_a_file_that_is_gone_leaves_as_much_room_for_a_marking_mistake_as_before(self):
+        on, plan = paper(a=0.5, b=0.5), [leaf("a", 0.5, questions=["qa", "a2"]), leaf("b", 0.5, questions=["qb", "b2"])]
+        whole = {**on.stands, "a2": {"a"}, "b2": {"b"}}
+        for left in (whole, {name: whole[name] for name in ("qa", "b2")}, {name: whole[name] for name in ("qb", "b2")}, {"qa": {"a"}}):
+            on.stands = left
+            found = scored(1.0, on=on, leaves=plan)
+            self.assertEqual([round(one[1], 9) for one in (found.allowed, found.denied)], [round(one, 9) for one in self.room(whole, on, plan)], sorted(left))
+
+    def room(self, stands, on, plan):
+        found = scored(1.0, on=replace(on, stands=stands), leaves=plan)
+        return found.allowed[1], found.denied[1]
+
     def test_an_odd_question_noted_beside_an_entry_does_not_free_it_from_what_papers_ask_of_it(self):
         on = paper(a=0.5, b=0.5)
         on.stands["odd"] = set()
         bare, odd = ([leaf("a", 0.5, questions=["qa"]), leaf("b", 0.5, questions=some)] for some in (["qb"], ["qb", "odd"]))
-        found = [scored(1.0, on=on, leaves=leaves) for leaves in (bare, odd)]
-        self.assertEqual([one.lacks for one in found], [0.0, 0.0])
-        self.assertAlmostEqual(least(found[0]), least(found[1]), delta=0.05)
+        for found in (scored(1.0, n=2000, on=on, leaves=leaves) for leaves in (bare, odd)):
+            self.assertEqual(found.lacks, 0.0)
+            self.assertAlmostEqual(sum(found.gained) / len(found.gained), 1.0, delta=0.08)
 
     def test_what_was_never_met_or_was_cut_is_open_at_the_high_end_and_both_readings_are_kept(self):
         found = scored(1.0)

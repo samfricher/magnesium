@@ -81,7 +81,7 @@ def measure(record: Record, target: str, papers: list[Path], kept: Path, now_ms:
         checks += [bars.off_the_plan(record, target, now_ms, parts, paper, copies), bars.cut_bar(record, found.cut_from)]
     if recheck:
         checks.append(bars.hollow_marks(record, target, now_ms, kept)[0])
-    not_given, gone = sources(record, noted, copies)
+    not_given, gone = sources(record, noted, copies if parts else dict.fromkeys(noted, set()))
     mark = next((m for m in reversed(record.test_marks) if m["target"] == target), None)
     days, dates, test = sorted({one.lot["day"] for one in drawn}), ["not set"] * lots.undated(record, target) + [day.isoformat() for day in lots.dates(record, target)], record.test_day(target)
     return {"course": record.name, "target": target, "label": (record.targets.get(target) or {}).get("label", target), "tampered": faults, "since": since, "new_weeks": began if any(one.lot["day"] < began for one in drawn) else None,
@@ -102,8 +102,8 @@ def course_id(record: Record) -> str:
 
 def sources(record: Record, noted: dict[str, dict], copies: dict[str, set[str]]) -> tuple[list[str], list[str]]:
     rest = {one["file"] for one in noted.values()} - {noted[question]["file"] for question, some in copies.items() if some}
-    here = {file for file in rest if file and (record.folder / file).is_file()}
-    return sorted(here), sorted(file or "no file at all" for file in rest - here)
+    lost = {one["file"] for question, one in noted.items() if question not in copies or not one["file"]} & rest
+    return sorted(rest - lost), sorted(file or "no file at all" for file in lost)
 
 
 HERE = Path(__file__).resolve().parent
@@ -154,7 +154,7 @@ def notes(found: dict) -> list[str]:
     if len(found["alike"]) > 2 and found["alike"][most] - found["alike"][few] >= UNLIKE:
         lines.append(f"These papers are unlike each other: other papers here ask {percent(found['alike'][most])} of {most} again, and {percent(found['alike'][few])} of {few}. A midterm and a final seldom ask the same things. Give only papers of the same sort of test, or what \"keeps coming back\" is a guess.")
     if found["untraced"]:
-        lines.append(f"{found['untraced']} questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone: {', '.join(found['gone'])}. That pulls the low end down. Put the files back and score again.")
+        lines.append(f"{found['untraced']} questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone or has changed since: {', '.join(found['gone'])}. That pulls the low end down. Put the files back as they were and score again.")
     if found["not_given"]:
         lines.append(f"The plan also notes questions from {', '.join(found['not_given'])}. They count for nothing here, because that file was not given as a paper or no such question was found in it. If one of them is a real past test, score again with it.")
     if found["ruled_out"]:

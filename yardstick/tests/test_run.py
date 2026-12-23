@@ -1,3 +1,4 @@
+import hashlib
 import io
 import tempfile
 import unittest
@@ -31,7 +32,7 @@ def noted_in(folder, **files):
     for question, file in files.items():
         (record.folder / file).write_text(file, encoding="utf-8")
         record.files[f"of {question}"] = (file, None)
-        record.items[question] = {"kind": "question", "title": question, "file": f"of {question}", "parent": None}
+        record.items[question] = {"kind": "question", "title": question, "file": f"of {question}", "sha": hashlib.sha256(file.encode()).hexdigest()[:16], "parent": None}
     return record
 
 
@@ -68,7 +69,7 @@ class AVerdict(unittest.TestCase):
             self.assertIn("Papers used: x.", said)
             self.assertNotIn("can't be looked up", said)
             (record.folder / "left-at-home.md").unlink()
-            self.assertIn("1 questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone: left-at-home.md.", run.shown(measured(record, copies={"qa": {"p1"}})))
+            self.assertIn("1 questions that were on the plan when questions were drawn can't be looked up any more, because their file is gone or has changed since: left-at-home.md.", run.shown(measured(record, copies={"qa": {"p1"}})))
 
     def test_nothing_done_to_the_plan_after_the_answers_moves_the_score(self):
         three = [{"part": f"{name}1", "marks": 1.0, "asks": "Do a", "paper": name} for name in "xyz"]
@@ -90,7 +91,7 @@ class AVerdict(unittest.TestCase):
                     lot = record.draw(at(day), [leaf("a", 1.0, questions=["qx", "qy", "qz"])])
                     record.answer("a", at(day, 8), words=lot["question"])
                 change(record)
-                with mock.patch.object(run.score.estimate, "FALSE_PASS", 0.04), mock.patch.object(panel, "papers", return_value=three), mock.patch.object(panel, "kin", return_value=(three, same)), mock.patch.object(panel, "linked", return_value={}), \
+                with mock.patch.object(panel, "papers", return_value=three), mock.patch.object(panel, "kin", return_value=(three, same)), mock.patch.object(panel, "linked", return_value={}), \
                         mock.patch.object(panel, "ruled_out", return_value={}), mock.patch.object(run.marker, "once", side_effect=reads), mock.patch.object(run.marker, "marked", side_effect=marks):
                     return run.measure(record, "m", [], Path(kept), at(50), recheck=False)
 
@@ -111,14 +112,21 @@ class AVerdict(unittest.TestCase):
         def files_gone(record):
             for one in "yz":
                 (record.folder / f"{one}.md").unlink()
-        before = score_after(lambda record: None)
-        self.assertGreater(before["asked_least"], 0.02)
+
+        def files_changed(record):
+            for one in "yz":
+                (record.folder / f"{one}.md").write_text("homework", encoding="utf-8")
+        before, same_ones = score_after(lambda record: None), ("gained", "lost", "asked_least", "asked_most", "lacks")
+        self.assertTrue(0 < sum(before["gained"]) and 0 < sum(before["lost"]))
         for change in (removed, merged, moved_to_homework, renamed):
             after = score_after(change)
-            self.assertEqual((after["asked_least"], after["asked_most"], after["lacks"]), (before["asked_least"], before["asked_most"], before["lacks"]), change.__name__)
-        gone = score_after(files_gone)
-        self.assertLessEqual(gone["asked_least"], before["asked_least"])
-        self.assertGreaterEqual(gone["asked_most"], before["asked_most"])
+            self.assertEqual([after[name] for name in same_ones], [before[name] for name in same_ones], change.__name__)
+        for change in (files_gone, files_changed):
+            after = score_after(change)
+            self.assertLessEqual(after["asked_least"], before["asked_least"], change.__name__)
+            self.assertLessEqual(sum(after["gained"]), sum(before["gained"]) + 1e-9, change.__name__)
+            self.assertGreaterEqual(after["asked_most"], before["asked_most"], change.__name__)
+            self.assertIn("gone or has changed since: y.md, z.md.", run.shown(after), change.__name__)
 
     def test_a_tutors_own_marks_change_nothing(self):
         kind, harsh = measured(studied(27, mark="right")), measured(studied(27, mark="wrong"))

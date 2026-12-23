@@ -152,7 +152,9 @@ fn most_draws_go_to_what_several_real_papers_asked() {
         view.targets[0].topics.insert(form.into(), "all".into());
     }
     for (question, file) in [("p.q1", "2023"), ("p.q2", "2024"), ("p.q3", "2024")] {
-        view.places.entry(question.into()).or_default().file = Some(file.into());
+        let place = view.places.entry(question.into()).or_default();
+        place.file = Some(file.into());
+        place.sha = Some(format!("0123456789abcdef and more of {file}"));
     }
     for question in ["p.q1", "p.q2"] {
         view.marked.insert(question.into());
@@ -176,6 +178,7 @@ fn most_draws_go_to_what_several_real_papers_asked() {
     }
     assert_eq!(frame["noted"]["p.q2"]["file"], "2024", "{frame}");
     assert_eq!(frame["noted"]["p.q2"]["title"], "2024 Q1", "{frame}");
+    assert_eq!(frame["noted"]["p.q2"]["sha"], "0123456789abcdef", "{frame}");
     assert!(frame["noted"].get("h.q").is_none(), "{frame}");
     assert_eq!(frame["names"].as_object().unwrap().len(), 2, "{frame}");
     let leaves = frame["leaves"].as_array().unwrap();
