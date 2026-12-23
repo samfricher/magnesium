@@ -612,12 +612,19 @@ fn target_counts(map: &Map, evidence: &Evidence, slug: &str) -> Value {
 const TASK_MINUTES_WITH_NO_PACE: f64 = 8.0;
 const HOURS_AT_MOST: i64 = 12;
 
+const WITH_REPAIR: f64 = 4.0 / 3.0;
+
+fn minutes_of(map: &Map, task: &str, usual: f64) -> f64 {
+    map.takes
+        .get(task)
+        .map_or(usual, |minutes| *minutes as f64 * WITH_REPAIR)
+}
+
 fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>) {
     let per_task = evidence
         .pace()
         .map_or(TASK_MINUTES_WITH_NO_PACE, |(minutes, _)| minutes)
-        * 4.0
-        / 3.0;
+        * WITH_REPAIR;
     let short = map
         .blocks
         .get(slug)
@@ -625,7 +632,12 @@ fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>)
         .flatten()
         .filter(|b| b.done.is_none() && !b.tasks.is_empty())
         .filter_map(|b| {
-            let needs = (b.tasks.len() as f64 * per_task).round() as i64;
+            let needs = b
+                .tasks
+                .iter()
+                .map(|task| minutes_of(map, task, per_task))
+                .sum::<f64>()
+                .round() as i64;
             let minutes = b.minutes.unwrap_or(0);
             ((minutes as f64) < needs as f64 * 0.8).then(|| {
                 json!({"n": b.n, "title": b.title, "tasks": b.tasks.len(), "minutes": minutes, "needs_about": needs})
@@ -965,6 +977,7 @@ fn target_view(
                 "opens_with": b.opens_with,
                 "sections": b.sections,
                 "tasks": b.tasks,
+                "takes": b.tasks.iter().map(|task| map.takes.get(task)).collect::<Vec<_>>(),
                 "minutes": b.minutes,
                 "done": b.done,
                 "spent": b.spent,
@@ -1115,11 +1128,19 @@ fn target_view(
     }
     if !blocks.is_empty() {
         let (per_task, short) = short_blocks(map, evidence, slug);
-        let planned_minutes: i64 = blocks
-            .iter()
-            .filter(|b| b.done.is_none())
-            .filter_map(|b| b.minutes)
-            .sum();
+        let open = || blocks.iter().filter(|b| b.done.is_none());
+        let timed = open()
+            .flat_map(|b| &b.tasks)
+            .any(|task| map.takes.contains_key(task));
+        let planned_minutes: i64 = if timed {
+            open()
+                .flat_map(|b| &b.tasks)
+                .map(|task| minutes_of(map, task, per_task))
+                .sum::<f64>()
+                .round() as i64
+        } else {
+            open().filter_map(|b| b.minutes).sum()
+        };
         let hours_minutes = target
             .hours
             .map(|h| (h * 60.0).round() as i64)
@@ -1130,10 +1151,24 @@ fn target_view(
             "planned_minutes": planned_minutes,
             "hours_minutes": hours_minutes,
             "hours_from": if target.hours.is_some() { "the learner" } else if assumed.is_some() { "hours_default, until the learner gives theirs" } else { "nothing: no hours and no date" },
+            "planned_from": if timed { "takes of every open task, plus a third for marking and repair" } else { "the minutes of the open blocks, as no task has takes" },
             "over_by_minutes": hours_minutes.map(|h| planned_minutes - h).filter(|over| *over > 0),
+            "spare_minutes": hours_minutes.map(|h| h - planned_minutes).filter(|spare| *spare > 0),
             "blocks_short": short,
-            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or take out a repeat: a task whose every form another task in an open block asks, or that was already tried. Never take out the only task of a form that was not tried. If the plan is still over, cut a topic by name, with its reason. planned_minutes must fit hours_minutes: over_by_minutes must be absent.",
+            "note": "A block in blocks_short sets more tasks than its minutes allow at minutes_a_task. Give it the minutes, or take out a repeat: a task whose every form another task in an open block asks, or that was already tried. Never take out the only task of a form that was not tried. If the plan is still over, cut a topic by name, with its reason. planned_minutes must fit hours_minutes: over_by_minutes must be absent, and spare_minutes should be small: spend them on forms and slots with no task, then on a second question for the slots worth most.",
         });
+        let no_words: Vec<Value> = open()
+            .flat_map(|b| &b.tasks)
+            .filter_map(|task| map.item(task))
+            .filter(|item| item.file.is_none() && item.kind != "task")
+            .map(|item| json!({"task": item.id, "title": item.title}))
+            .collect();
+        if !no_words.is_empty() {
+            value["tasks_with_no_words"] = json!({
+                "tasks": no_words,
+                "note": "Planned questions that stand in no file: the learner would see a title and nothing to answer. Write each one out in full in drills.md, as a task with its own item and its link in the note, and set that task instead.",
+            });
+        }
         let ahead = facts::ahead(map, slug, &evidence.marks);
         if !ahead.skipped.is_empty() {
             value["skipped_on_evidence"] = json!({
@@ -1150,7 +1185,7 @@ fn target_view(
             "carried": listed_exercises.carried,
             "in_reserve": listed_exercises.in_reserve.len(),
             "no_use_links": listed_exercises.no_use_links.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
-            "note": "A listed exercise is the first place to take a task from, in the instructor's wording. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
+            "note": "A listed exercise is a good place to take a task from: its deciding part, in the instructor's wording, when the whole is long. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
         });
     }
     match evidence.pace() {
@@ -1858,6 +1893,7 @@ pub(crate) struct RecordView {
     pub(crate) ahead: BTreeMap<String, Vec<BlockAhead>>,
     pub(crate) tried_before: BTreeSet<String>,
     pub(crate) missed_before: BTreeMap<String, MissedBefore>,
+    pub(crate) takes: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2242,6 +2278,11 @@ fn view_of(map: &Map) -> RecordView {
             .collect(),
         tried_before: BTreeSet::new(),
         missed_before: BTreeMap::new(),
+        takes: map
+            .takes
+            .iter()
+            .map(|(task, minutes)| (task.clone(), *minutes as f64 * WITH_REPAIR))
+            .collect(),
     }
 }
 

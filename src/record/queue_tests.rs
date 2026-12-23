@@ -392,6 +392,19 @@ fn a_wish_for_no_review_checks_takes_what_was_right_out_of_the_line_and_nothing_
 }
 
 #[test]
+fn a_question_costs_the_minutes_its_plan_gives_it() {
+    let conn = store::in_memory().unwrap();
+    let mut view = week(&[], &[]);
+    let usual = on(&conn, &view, noon()).queue[0].minutes;
+    let first = on(&conn, &view, noon()).queue[0].item.clone();
+    view.takes.insert(first.clone(), usual * 50.0);
+    let schedule = on(&conn, &view, noon());
+    let long = schedule.queue.iter().find(|e| e.item == first).unwrap();
+    assert!((long.minutes - usual * 50.0).abs() < f64::EPSILON);
+    assert_ne!(schedule.queue[0].item, first);
+}
+
+#[test]
 fn a_whole_paper_is_one_entry_that_waits_until_every_topic_has_been_opened() {
     let conn = store::in_memory().unwrap();
     let plan: [(i64, &[&str], &[&str]); 1] = [(1, &["big.3", "low.2"], &[])];

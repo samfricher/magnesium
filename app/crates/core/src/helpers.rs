@@ -13,6 +13,7 @@ use crate::{claude, paths};
 
 const PLANNER: &str = include_str!("../../../../claude-plugin/agents/planner.md");
 const LOOKUP: &str = include_str!("../../../../claude-plugin/agents/lookup.md");
+const EXAMINER: &str = include_str!("../../../../claude-plugin/agents/examiner.md");
 const MAP_TOOLS: [&str; 6] = [
     "mcp__magnesium__context",
     "mcp__magnesium__search_sources",
@@ -22,6 +23,11 @@ const MAP_TOOLS: [&str; 6] = [
     "mcp__magnesium__compute",
 ];
 const WEB_TOOLS: [&str; 2] = ["WebSearch", "WebFetch"];
+const READING_TOOLS: [&str; 3] = [
+    "Read",
+    "mcp__magnesium__search_sources",
+    "mcp__magnesium__sources",
+];
 const ONLY_OUR_AGENTS: [(&str, &str); 2] = [
     ("CLAUDE_AGENT_SDK_DISABLE_BUILTIN_AGENTS", "1"),
     ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
@@ -221,7 +227,7 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
             .chain(&WEB_TOOLS)
             .map(|tool| (*tool).to_owned()),
     );
-    let own = ["Read", "Edit", "Write", "Agent(lookup)"]
+    let own = ["Read", "Edit", "Write", "Agent(lookup, examiner)"]
         .iter()
         .chain(&MAP_TOOLS)
         .collect::<Vec<_>>();
@@ -235,6 +241,11 @@ pub fn planner_args(helpers: &Helpers, target: &str) -> Vec<String> {
             "description": "Looks up on the web how a course is tested",
             "prompt": body(LOOKUP),
             "tools": WEB_TOOLS,
+        },
+        "examiner": {
+            "description": "Lists the questions a second examiner would set from the same files",
+            "prompt": body(EXAMINER),
+            "tools": READING_TOOLS,
         },
     });
     helper_args(
@@ -885,7 +896,7 @@ mod tests {
             serde_json::from_value(agents[agent]["tools"].clone()).unwrap()
         };
         assert!(
-            tools("planner").contains(&"Agent(lookup)".to_owned())
+            tools("planner").contains(&"Agent(lookup, examiner)".to_owned())
                 && !tools("planner").iter().any(|tool| tool.starts_with("Web")),
             "what reads the folder and the record cannot reach the web: {agents}"
         );
@@ -893,6 +904,12 @@ mod tests {
             tools("lookup"),
             ["WebSearch", "WebFetch"],
             "what reaches the web cannot read the folder or the record"
+        );
+        assert!(
+            tools("examiner")
+                .iter()
+                .all(|tool| !tool.starts_with("Web") && !tool.starts_with("Agent")),
+            "the second examiner reads the files and nothing else: {agents}"
         );
         assert_eq!(after(&args, "--input-format"), "stream-json");
         assert_eq!(after(&args, "--output-format"), "stream-json");

@@ -169,6 +169,30 @@ fn a_file_with_no_headings_is_scoped_by_its_sectioned_copy_and_a_cut_names_what_
 }
 
 #[test]
+fn a_plan_is_timed_by_its_questions_and_names_the_ones_with_only_a_title() {
+    let e = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&e);
+    let written = map(
+        &e,
+        json!({"action": "write", "target": "m",
+               "facts": {"label": "Midterm", "at": "2999-01-02 09:00", "hours": 2, "hours_said": "two hours"},
+               "items": [{"kind": "task", "title": "drill", "ref": "d1"},
+                         {"kind": "question", "title": "Last year's question 3", "ref": "q3"}],
+               "blocks": [{"title": "Everything", "tasks": ["task.d1", "outline.q3"], "takes": [15, 30], "minutes": 100}]}),
+    );
+    assert!(written.get("error").is_none(), "{written}");
+    let read = map(&e, json!({"action": "read", "target": "m"}));
+    assert_eq!(read["time_check"]["planned_minutes"], 60, "{read}");
+    assert_eq!(read["time_check"]["spare_minutes"], 60, "{read}");
+    assert_eq!(read["schedule"][0]["takes"], json!([15, 30]), "{read}");
+    assert_eq!(
+        read["tasks_with_no_words"]["tasks"],
+        json!([{"task": "outline.q3", "title": "Last year's question 3"}]),
+        "{read}"
+    );
+}
+
+#[test]
 fn with_no_hours_from_the_learner_the_plan_is_held_to_the_default() {
     let e = TestEnvironment::from_fixture("basic").unwrap();
     v2::init(&e);
