@@ -1,0 +1,146 @@
+[
+ {
+  "licence": "MIT OpenCourseWare 14.01, Fall 2023, CC BY-NC-SA 4.0",
+  "fixture": {
+   "name": "economics",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "test": {
+    "label": "the final exam in Principles of Microeconomics",
+    "at": "2026-12-06T09:00:00-05:00"
+   },
+   "folder": "folder",
+   "target": "Study/final",
+   "hours": 10,
+   "tests": [
+    "economics-final.json"
+   ],
+   "plan_request": "Make me a study plan for my final exam in Principles of Microeconomics. It covers the whole course, 3 hours, and it is in five days. I have about 10 hours in total for it. Everything the course gave us is in Materials."
+  },
+  "files": [
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_full.pdf",
+    "as": "Materials/Lecture notes, all lectures.pdf",
+    "sha256": "8b00ff33587db3d2e79fbedb9b1b75cf92e391605aae3bc6c2f6fab410891b3b"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout1.pdf",
+    "as": "Materials/Handout 1.pdf",
+    "sha256": "e57757d08fe7ae9a64eb8ffb60aa02392c75f3bb9f1f147a358c0b8f3c2dfed3"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout2.pdf",
+    "as": "Materials/Handout 2.pdf",
+    "sha256": "a7bf37aee0559336e0ac92752d519f055f7a53e276457ff611d328ed3f60b453"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout3.pdf",
+    "as": "Materials/Handout 3.pdf",
+    "sha256": "f6373817c0346a6879e8d2d20cff4dfcbf4440098c5801a8e65a649bca78a5ad"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout4.pdf",
+    "as": "Materials/Handout 4.pdf",
+    "sha256": "1c826a88beb60437e312b4bc6b026f0cfeafb05d0d86fc8bf6c948805a4eed6a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_handout5.pdf",
+    "as": "Materials/Handout 5.pdf",
+    "sha256": "7fb7f32b2a32fb76264efdb927be9478618d200396e796923799fde475307cc6"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_midterm.pdf",
+    "as": "Materials/Midterm with solutions.pdf",
+    "sha256": "ecf354c07d761dfeeeed636ab0b45249279d28032853ba92a5e4adab93863f03"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset1.pdf",
+    "as": "Materials/Problem set 1.pdf",
+    "sha256": "937c5894748174e4e7d0bc06da88532149295bd763efaa9edb521e99efa76c44"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset1sol.pdf",
+    "as": "Materials/Problem set 1 with solutions.pdf",
+    "sha256": "2f5ca33b463ca3150cd636ccd5555d3c45933157d53518ffd58564b4e1e3bbe1"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset2.pdf",
+    "as": "Materials/Problem set 2.pdf",
+    "sha256": "54f5fb29195456c366e1e6284dbf545ef1639bb729b9aecb2385d1736ea67d07"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset3.pdf",
+    "as": "Materials/Problem set 3.pdf",
+    "sha256": "9ce11588b722fe8bf98b2c650be38820f7228bbce6fbaeb7595c34e602332a8e"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset4.pdf",
+    "as": "Materials/Problem set 4.pdf",
+    "sha256": "27acb301f4720eb2b3d48f9053ab6a23b08c9ef818024d7f1c2c16758506915d"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset5.pdf",
+    "as": "Materials/Problem set 5.pdf",
+    "sha256": "565684ab2634dbdbd1663beb653ddcf1b84e8d2d43038968f63380b31360d88a"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset6sol.pdf",
+    "as": "Materials/Problem set 6 with solutions.pdf",
+    "sha256": "c23c33bd71085e1fe545a79ebc5cf056f64682e3c5af4bce9fffcefaaf5d5071"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset7sol.pdf",
+    "as": "Materials/Problem set 7 with solutions.pdf",
+    "sha256": "a0fde2e143fcfb66afd8dc8df059a827a577b6f7d86f840d41564026ae5072a2"
+   },
+   {
+    "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_pset8sol.pdf",
+    "as": "Materials/Problem set 8 with solutions.pdf",
+    "sha256": "5d082c570b771be7f6c3613b3d3f08ea27824fc9f4e1827c71b8edcd592b487a"
+   }
+  ]
+ },
+ {
+  "licence": "Martin Kleppmann, Concurrent and Distributed Systems lecture notes, CC BY-SA 4.0",
+  "fixture": {
+   "name": "systems-book",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "folder": "folder",
+   "target": null,
+   "hours": 8,
+   "ideas": [
+    "systems-book.json"
+   ],
+   "goal": "understand how distributed data systems work",
+   "plan_request": "I'm reading a book on how distributed data systems work. It is in Materials. There is no test. I want to really understand it, so that I can reason about systems it never mentions, and not just remember what it said. I have about 8 hours in total for it over the next two weeks. Make me a plan."
+  },
+  "files": [
+   {
+    "url": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf",
+    "as": "Materials/Distributed systems.pdf",
+    "sha256": "9747bdb9c1d51c51c742c283a482b07f944e94eb0fc427fdbd1a439357f58883"
+   }
+  ]
+ },
+ {
+  "licence": "Project Gutenberg 5682, public domain in the USA",
+  "fixture": {
+   "name": "dense-philosophy",
+   "as_of": "2026-12-01T09:00:00-05:00",
+   "folder": "folder",
+   "target": null,
+   "hours": 8,
+   "ideas": [
+    "dense-philosophy.json"
+   ],
+   "goal": "understand Kant's Groundwork",
+   "plan_request": "I'm reading Kant's Groundwork of the Metaphysics of Morals. It is in Materials. It is dense and I keep losing the thread. There is no test. I want to understand the argument well enough to explain it to somebody and to argue with it. I have about 8 hours in total for it over the next two weeks. Make me a plan."
+  },
+  "files": [
+   {
+    "url": "https://www.gutenberg.org/cache/epub/5682/pg5682.txt",
+    "as": "Materials/Groundwork of the Metaphysics of Morals.txt",
+    "sha256": "a4dfea90e9dc394871bcae6069025d16b3990f83ed5f17b5a00eef0651e84758"
+   }
+  ]
+ }
+]

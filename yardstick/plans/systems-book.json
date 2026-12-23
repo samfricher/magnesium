@@ -1,0 +1,117 @@
+{
+ "name": "systems-book",
+ "label": "How distributed data systems work",
+ "ideas": [
+  {
+   "id": "partial-failure",
+   "says": "In a distributed system one part can fail while the rest runs, and a lost message, a slow node and a dead node look the same from outside",
+   "rests_on": [],
+   "misreading": "A timeout proves that the other node has crashed",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 2.4"
+  },
+  {
+   "id": "system-model",
+   "says": "A guarantee only holds under stated assumptions about the network, the nodes and timing, so an algorithm is judged against its model",
+   "rests_on": [
+    "partial-failure"
+   ],
+   "misreading": "An algorithm proved correct is correct on any real network",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 2.3"
+  },
+  {
+   "id": "clocks",
+   "says": "Clocks on different machines drift and jump, so a timestamp cannot be trusted to order events or measure time across machines",
+   "rests_on": [
+    "partial-failure"
+   ],
+   "misreading": "With clock synchronisation the later timestamp is the later event",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 3.1 and 3.2"
+  },
+  {
+   "id": "happens-before",
+   "says": "Events are ordered by possible cause: one happens before another if information could have flowed between them, and otherwise they are concurrent",
+   "rests_on": [
+    "clocks"
+   ],
+   "misreading": "Concurrent means at the same moment",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 3.3"
+  },
+  {
+   "id": "logical-clocks",
+   "says": "Lamport clocks give an order that agrees with cause, and vector clocks also show when two events are concurrent",
+   "rests_on": [
+    "happens-before"
+   ],
+   "misreading": "A smaller Lamport timestamp shows that the event came first or was a cause",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 3.4"
+  },
+  {
+   "id": "broadcast-order",
+   "says": "Broadcasts differ in the delivery order they promise, and if every replica applies the same deterministic updates in the same total order the replicas stay equal",
+   "rests_on": [
+    "happens-before"
+   ],
+   "misreading": "Reliable delivery to everyone is enough to keep replicas equal",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 4.1 and 5.3"
+  },
+  {
+   "id": "quorums",
+   "says": "Reading and writing overlapping majorities lets a system go on when some replicas are down, and makes a read meet the latest completed write",
+   "rests_on": [
+    "partial-failure"
+   ],
+   "misreading": "Overlapping quorums by themselves make the store linearizable",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 5.2"
+  },
+  {
+   "id": "consensus",
+   "says": "Agreeing on one value or one log in spite of crashes is the same problem as total order broadcast, and needs a majority and some assumption about timing",
+   "rests_on": [
+    "broadcast-order",
+    "quorums",
+    "system-model"
+   ],
+   "misreading": "Electing one leader settles it, because there can then never be two that think they lead",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 7.1 and 7.2"
+  },
+  {
+   "id": "atomic-commit",
+   "says": "All nodes commit a transaction or none do, so every node must vote yes, which is a different demand from the majority in consensus",
+   "rests_on": [
+    "partial-failure"
+   ],
+   "misreading": "Two-phase commit is consensus, or goes on safely when its coordinator crashes",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 6.1"
+  },
+  {
+   "id": "linearizability",
+   "says": "Every operation appears to take effect at one moment between its start and its end, so the replicated system behaves like a single copy",
+   "rests_on": [
+    "quorums",
+    "clocks"
+   ],
+   "misreading": "It is the same thing as serializability",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 6.2"
+  },
+  {
+   "id": "cap",
+   "says": "When the network splits, a replica must either refuse some requests or answer without being linearizable",
+   "rests_on": [
+    "linearizability",
+    "partial-failure"
+   ],
+   "misreading": "Every database is simply CP or AP, and one always picks two of three",
+   "source": "https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html"
+  },
+  {
+   "id": "eventual-consistency",
+   "says": "Replicas that have received the same updates end in the same state, which buys availability and offline work and leaves conflicts to be settled",
+   "rests_on": [
+    "cap",
+    "happens-before"
+   ],
+   "misreading": "It promises that replicas agree soon, or that no update is lost whatever the merge rule",
+   "source": "https://www.cl.cam.ac.uk/teaching/2526/ConcDisSys/dist-sys-notes.pdf section 8"
+  }
+ ]
+}

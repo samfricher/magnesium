@@ -1,0 +1,223 @@
+{
+  "name": "economics-final",
+  "label": "Principles of Microeconomics, final, Fall 2023",
+  "holdout": false,
+  "basis": "read from mit14_01_f23_final_pdf.pdf",
+  "leaks": [
+    "f23_final",
+    "14_01_f23_final"
+  ],
+  "marks": 177,
+  "parts": [
+    {
+      "id": "1.1",
+      "marks": 2,
+      "asks": "Given a Stone-Geary utility over other consumption and suffering, where each mg of painkiller cuts suffering by one unit, rewrite the utility in terms of consumption and medication by substitution."
+    },
+    {
+      "id": "1.2a",
+      "marks": 4,
+      "asks": "Graph two indifference curves, for utility zero and utility one, of the Stone-Geary function over other consumption and painkillers, showing the straight lines, hyperbola and asymptotes."
+    },
+    {
+      "id": "1.2b",
+      "marks": 2,
+      "asks": "Say whether utility being negative below the subsistence level of consumption violates any standard assumption about utility. The idea is that the sign of utility has no meaning because utility is ordinal."
+    },
+    {
+      "id": "1.2c",
+      "marks": 3,
+      "asks": "Find the sign of the marginal utility of medication when other consumption is below the subsistence level, and say what this implies about the preferred amount of medication."
+    },
+    {
+      "id": "1.2d",
+      "marks": 2,
+      "asks": "Say whether a negative marginal utility of medication at low consumption violates a standard assumption about preferences, and name it (monotonicity, more is better)."
+    },
+    {
+      "id": "1.3a",
+      "marks": 2,
+      "asks": "Write the budget constraint for a consumer splitting daily income between painkillers at a given price per mg and everything else priced at one dollar."
+    },
+    {
+      "id": "1.3b",
+      "marks": 6,
+      "asks": "Solve for the optimal amounts of painkiller and other consumption as functions of the drug price and income, by setting MRS equal to the price ratio and using the budget constraint with Stone-Geary utility."
+    },
+    {
+      "id": "1.4a",
+      "marks": 2,
+      "asks": "Find the rich consumers' optimal painkiller consumption as a function of its price by putting their income into the demand function already derived."
+    },
+    {
+      "id": "1.4b",
+      "marks": 4,
+      "asks": "Find the poor consumers' optimal painkiller and other consumption when their income is below the subsistence level. The key is a corner solution, since negative amounts are impossible."
+    },
+    {
+      "id": "1.4c",
+      "marks": 2,
+      "asks": "Find total market demand for the painkiller by adding up the individual demands of the rich and poor consumers."
+    },
+    {
+      "id": "1.4d",
+      "marks": 3,
+      "asks": "Graph supply and demand in the painkiller market, with a horizontal supply curve at constant marginal cost and a curved market demand, and show where they cross."
+    },
+    {
+      "id": "1.4e",
+      "marks": 3,
+      "asks": "Find the equilibrium price and total quantity of painkiller in a perfectly competitive market by setting price equal to constant marginal cost."
+    },
+    {
+      "id": "1.5a",
+      "marks": 6,
+      "asks": "Calculate the utility reached by a rich person and by a poor person at their original incomes, before any tax and transfer, using their optimal consumption bundles."
+    },
+    {
+      "id": "1.5b",
+      "marks": 3,
+      "asks": "Calculate total utilitarian social welfare without the tax and transfer program by summing the utilities of all rich and poor people."
+    },
+    {
+      "id": "1.5c",
+      "marks": 6,
+      "asks": "Calculate total utilitarian social welfare after a non-distortive transfer from rich to poor that equalises incomes, by finding the new optimal bundles and summing utilities."
+    },
+    {
+      "id": "1.5d",
+      "marks": 1,
+      "asks": "Decide whether a utilitarian government implements the non-distortive tax and transfer program by comparing social welfare with and without it."
+    },
+    {
+      "id": "1.5e",
+      "marks": 4,
+      "asks": "Decide whether a utilitarian government still implements the redistribution when it is distortive, so the poor receive much less than the rich give up and end only at the subsistence income."
+    },
+    {
+      "id": "2.1",
+      "marks": 3,
+      "asks": "Derive the marginal rate of technical substitution between labor and capital for a square-root Cobb-Douglas laptop production function, and briefly interpret it."
+    },
+    {
+      "id": "2.2",
+      "marks": 8,
+      "asks": "Find the cost-minimising labor and capital for producing q laptops at given wage and rental rate, using MRTS equal to the input price ratio, and then derive the long-run cost function."
+    },
+    {
+      "id": "2.3a",
+      "marks": 4,
+      "asks": "Find each firm's supply at every price and the market supply curve under perfect competition with constant marginal cost and unlimited identical firms, giving zero, any amount or infinite supply."
+    },
+    {
+      "id": "2.3b",
+      "marks": 4,
+      "asks": "Find the competitive equilibrium price and quantity for laptops from the perfectly elastic supply and the linear market demand."
+    },
+    {
+      "id": "2.4a",
+      "marks": 6,
+      "asks": "Find the price and quantity chosen by a single permitted laptop seller that cannot price discriminate, by setting marginal revenue equal to marginal cost with linear demand."
+    },
+    {
+      "id": "2.4b",
+      "marks": 4,
+      "asks": "Find the largest fee the government can charge one firm for the sole permit to sell laptops, which equals the monopoly profit."
+    },
+    {
+      "id": "2.4c",
+      "marks": 5,
+      "asks": "Compute the monopoly's deadweight loss and use the government's utility function, which weighs deadweight loss against revenue, to decide between selling a monopoly permit and keeping perfect competition."
+    },
+    {
+      "id": "2.5a",
+      "marks": 7,
+      "asks": "Find the equilibrium price and market quantity when two identical permitted firms compete à la Cournot, using best responses and symmetry."
+    },
+    {
+      "id": "2.5b",
+      "marks": 4,
+      "asks": "Find the largest permit fee that can be charged to each of two Cournot duopolists, equal to each firm's profit, and the total government revenue."
+    },
+    {
+      "id": "2.5c",
+      "marks": 5,
+      "asks": "Compare revenue and deadweight loss under the duopoly with the monopoly case, and use the government's utility function to decide whether it prefers selling two permits or perfect competition."
+    },
+    {
+      "id": "3.1",
+      "marks": 3,
+      "asks": "Write the present value at period one of a person's income over two periods, discounting second period income by the interest rate."
+    },
+    {
+      "id": "3.2",
+      "marks": 6,
+      "asks": "Write the two-period budget constraint linking consumption in each period, then draw it with labelled intercepts for the case of no second period income."
+    },
+    {
+      "id": "3.3",
+      "marks": 8,
+      "asks": "Explain whether a tax on interest earnings raises first period savings when there is no second period income, using opposing substitution and income effects to conclude that it is ambiguous."
+    },
+    {
+      "id": "3.4",
+      "marks": 4,
+      "asks": "Without doing any math, say whether first period consumption rises or falls when the weight on second period utility increases, and give the intuition about caring more for the future."
+    },
+    {
+      "id": "3.5",
+      "marks": 6,
+      "asks": "Calculate expected second period wealth from investing a fixed sum entirely in a risky stock, and from investing it entirely in a savings account with a random interest rate."
+    },
+    {
+      "id": "3.6",
+      "marks": 2,
+      "asks": "Advise a risk neutral investor whether to choose stocks or savings, reasoning from which has the higher expected return."
+    },
+    {
+      "id": "3.7",
+      "marks": 6,
+      "asks": "Calculate lifetime expected utility from all stocks and from all savings with square-root utility, recommend one, and explain through risk aversion why the advice does or does not differ from the risk neutral case."
+    },
+    {
+      "id": "TF1",
+      "marks": 5,
+      "asks": "True or false with explanation: in the short run, perfectly competitive firms with higher fixed costs must charge a higher price. Uses price taking and fixed costs being sunk."
+    },
+    {
+      "id": "TF2",
+      "marks": 5,
+      "asks": "True or false with explanation: a binding price ceiling can reduce the deadweight loss of monopoly pricing. Uses a ceiling set where demand meets marginal cost."
+    },
+    {
+      "id": "TF3",
+      "marks": 5,
+      "asks": "True or false with explanation: trade benefits two countries when one is proportionally better at producing both apples and oranges. Decided by equal opportunity costs, so no comparative advantage."
+    },
+    {
+      "id": "TF4",
+      "marks": 5,
+      "asks": "True or false with explanation: firms make profits whenever upward sloping aggregate labor supply makes long-run aggregate supply slope upward. Uses rising wages and free entry driving profits to zero."
+    },
+    {
+      "id": "TF5",
+      "marks": 5,
+      "asks": "True or false with explanation: safe drivers buy insurance when the insurer cannot tell safe from risky drivers and charges one fair pooled price. Uses adverse selection, comparing square-root expected utility with and without insurance."
+    },
+    {
+      "id": "SQ1",
+      "marks": 4,
+      "asks": "Give a reason why the optimal cigarette tax should exactly equal the social cost of the smoking externality, using the idea of a Pigouvian tax."
+    },
+    {
+      "id": "SQ2",
+      "marks": 4,
+      "asks": "Give a reason why the optimal cigarette tax should be greater than the external cost of smoking, such as smokers' self-control or time inconsistency problems."
+    },
+    {
+      "id": "SQ3",
+      "marks": 4,
+      "asks": "Give a reason why the optimal cigarette tax should be less than the external cost of smoking, such as redistribution concerns about who bears a consumption tax."
+    }
+  ]
+}

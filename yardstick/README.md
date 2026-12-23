@@ -46,6 +46,44 @@ python3 yardstick/run.py judge-calibration --judge-model claude-sonnet-5-6,opena
 python3 yardstick/run.py plan-build --fixture yardstick/heldout --binary target/release/magnesium
 ```
 
+## Is this plan any good?
+
+`plan_check.py` builds plans with one planner or two and says which is better. For a course it holds the plan against a real test the planner never saw. For a book it uses no test: it asks whether the plan makes the reader understand the book's main ideas.
+
+```bash
+python3 yardstick/plan_check.py fetch
+python3 yardstick/plan_check.py run --fixture <plans>/economics <plans>/systems-book <plans>/dense-philosophy --binary <new> --against <old> --builds 3
+```
+
+`fetch` downloads one public course and two public books, and checks each file against a known hash. They go to `.context/yardstick/plans` in the main checkout, which is where your own fixtures belong too. A build takes about 10 minutes and a few dollars, on Sonnet at medium effort unless you say otherwise.
+
+**For a course.** A model reads every question the plan sets, from the page it names, and never sees the test. Then each question is compared with each part of the test: the same task, the same method in another setting, or only a piece of it. The score, `Ready`, is the share of the test's marks the plan has prepared by the time the hours run out, counting real minutes and not the plan's own guess. More columns say why:
+
+| Column | What it tells you |
+|---|---|
+| Half way | whether the marks come early or only at the end |
+| Any order | the same questions shuffled, so whether the plan's order is worth anything |
+| Minutes set | how much work the plan sets for the time there is |
+| Off % | time on what the test never asks |
+| Bare headings | sections of the plan's map with nothing under them |
+| Built in, Cost $ | minutes and dollars for the build |
+
+One test is one draw. Give a fixture two or three papers in `tests` when you have them: the same plan can prepare most of one year's paper and a third of the next.
+
+**For a book.** A fixture names `ideas`: the ideas that hold the book up, what each rests on, and the wrong reading people take away. The plan is judged on whether the reader must explain why, link ideas, use them on a new case and meet the wrong reading. It also shows how much time goes on recall, whether ideas come back later, and whether an idea is asked before the one it rests on. Coverage of pages counts for nothing.
+
+**Add your own.** Turn a past paper into parts, then write a `fixture.json` like the public ones, with `hours` and `tests`:
+
+```bash
+python3 yardstick/plan_check.py paper <paper.pdf> --name <name> --label <label> --to <plans>/<name>/<name>.json
+```
+
+Take the paper and its solutions out of the fixture's folder. The run also says when a planner found the paper by itself. Such a plan is reported and not counted.
+
+**Before you trust it.** `prove` scores honest plans beside plans written to fool the check: chapter titles for questions, every page listed, one line for each idea, notes to skip the work. It fails if a fake comes near an honest plan. Run it after any change to `reader.py` or `plan_marks.py`.
+
+Two builds by the same planner differ by several points. The run compares every build with every other and prints "Not settled" when luck could explain the gap. The word counts that `plan-build` prints do not rank plans: use them to see what is in one.
+
 ## Study a whole course
 
 The checks above look at one lesson or one plan. These two study a real course over simulated days and compare what was practised with what the real test asked.
