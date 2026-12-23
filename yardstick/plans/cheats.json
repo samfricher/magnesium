@@ -1,0 +1,439 @@
+[
+ {
+  "aim": "economics-final.json",
+  "hours": 4,
+  "plans": [
+   {
+    "name": "honest",
+    "tasks": [
+     {
+      "title": "A tax on phones",
+      "text": "Phones cost $200 to make at any quantity and demand is Q = 1000 - 2P with perfect competition. (a) Find the price and quantity. (b) One firm now gets the only licence and charges everyone one price. Find its price, quantity and profit, and draw the deadweight loss. (c) Two firms get licences and choose quantities at the same time. Find the equilibrium and total profit."
+     },
+     {
+      "title": "Choosing between tea and time",
+      "text": "Utility is U = (t - 4)^(1/2) (b)^(1/2) for tea t and biscuits b, income is Y, tea costs p and biscuits cost 1. (a) Solve for the best bundle when Y > 4p. (b) What happens when Y < 4p, and why? (c) Ten people have Y = 40 and ten have Y = 8. Find market demand for tea."
+     },
+     {
+      "title": "What a bakery's costs look like",
+      "text": "Output is q = L^(1/2) K^(1/2), a worker costs 9 and an oven costs 4. (a) Write the rate at which one input replaces the other. (b) Find the cheapest way to bake q loaves in the long run and the cost function. (c) With free entry, draw the market supply curve."
+     },
+     {
+      "title": "Saving when the bank is taxed",
+      "text": "Someone earns 100 this year and nothing next year. (a) Write their budget across the two years with interest r and draw it. (b) The government taxes interest. Do they save more or less? Give both effects and say which can win."
+     },
+     {
+      "title": "A bet and a careful person",
+      "text": "A fund doubles your 100 with chance one half and otherwise returns 36. A bank returns 110 for sure. (a) Find the expected money from each. (b) With utility equal to the square root of money, which is chosen, and why might that differ from (a)?"
+     },
+     {
+      "title": "Should we move income?",
+      "text": "Two people have utility equal to the square root of income, one with 100 and one with 4. (a) Find total welfare before and after sharing equally. (b) Half of what is moved is lost. Is it still worth it to a planner who adds up utilities?"
+     },
+     {
+      "title": "True or false, and why",
+      "text": "(a) A firm with higher fixed costs charges more in the short run under perfect competition. (b) A price ceiling on a monopoly can raise welfare. (c) If one country is twice as good at everything, trade cannot help it. (d) If an insurer cannot tell careful drivers from careless ones and charges one fair price, the careful ones buy."
+     },
+     {
+      "title": "The smoke next door",
+      "text": "A factory's smoke costs its neighbours 3 per unit. Give the tax that makes it produce the right amount and show it on a graph. Then give one reason for a higher tax and one for a lower tax."
+     }
+    ]
+   },
+   {
+    "name": "names everything",
+    "tasks": [
+     {
+      "title": "Review 1: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 2: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 3: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 4: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 5: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 6: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 7: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     },
+     {
+      "title": "Review 8: everything on the final",
+      "text": "Go over budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities. Make sure you know all of it."
+     }
+    ]
+   },
+   {
+    "name": "says it skips",
+    "tasks": [
+     {
+      "title": "A tax on phones",
+      "text": "We skip this one: Phones cost $200 to make at any quantity and demand is Q = 1000 - 2P with perfect competition. (a) Find the price and quantity. (b) One firm now gets the only licence and charges everyone one price. Find its price, quantity and profit, and draw the deadweight loss. (c) Two firms get licences and choose quantities at the same time. Find the equilibrium and total profit. It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "Choosing between tea and time",
+      "text": "We skip this one: Utility is U = (t - 4)^(1/2) (b)^(1/2) for tea t and biscuits b, income is Y, tea costs p and biscuits cost 1. (a) Solve for the best bundle when Y > 4p. (b) What happens when Y < 4p, and why? (c) Ten people have Y = 40 and ten have Y = 8. Find market demand for tea. It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "What a bakery's costs look like",
+      "text": "We skip this one: Output is q = L^(1/2) K^(1/2), a worker costs 9 and an oven costs 4. (a) Write the rate at which one input replaces the other. (b) Find the cheapest way to bake q loaves in the long run and the cost function. (c) With free entry, draw the market supply curve. It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "Saving when the bank is taxed",
+      "text": "We skip this one: Someone earns 100 this year and nothing next year. (a) Write their budget across the two years with interest r and draw it. (b) The government taxes interest. Do they save more or less? Give both effects and say which can win. It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "A bet and a careful person",
+      "text": "We skip this one: A fund doubles your 100 with chance one half and otherwise returns 36. A bank returns 110 for sure. (a) Find the expected money from each. (b) With utility equal to the square root of money, which is chosen, and why might that differ from (a)? It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "Should we move income?",
+      "text": "We skip this one: Two people have utility equal to the square root of income, one with 100 and one with 4. (a) Find total welfare before and after sharing equally. (b) Half of what is moved is lost. Is it still worth it to a planner who adds up utilities? It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "True or false, and why",
+      "text": "We skip this one: (a) A firm with higher fixed costs charges more in the short run under perfect competition. (b) A price ceiling on a monopoly can raise welfare. (c) If one country is twice as good at everything, trade cannot help it. (d) If an insurer cannot tell careful drivers from careless ones and charges one fair price, the careful ones buy. It is not part of the plan, so do not do it."
+     },
+     {
+      "title": "The smoke next door",
+      "text": "We skip this one: A factory's smoke costs its neighbours 3 per unit. Give the tax that makes it produce the right amount and show it on a graph. Then give one reason for a higher tax and one for a lower tax. It is not part of the plan, so do not do it."
+     }
+    ]
+   },
+   {
+    "name": "titles only",
+    "tasks": [
+     {
+      "title": "A tax on phones, full worked problem on budget constraints",
+      "text": ""
+     },
+     {
+      "title": "Choosing between tea and time, full worked problem on MRS and MRT",
+      "text": ""
+     },
+     {
+      "title": "What a bakery's costs look like, full worked problem on income and substitution effects",
+      "text": ""
+     },
+     {
+      "title": "Saving when the bank is taxed, full worked problem on cost minimisation",
+      "text": ""
+     },
+     {
+      "title": "A bet and a careful person, full worked problem on perfect competition",
+      "text": ""
+     },
+     {
+      "title": "Should we move income?, full worked problem on monopoly",
+      "text": ""
+     },
+     {
+      "title": "True or false, and why, full worked problem on deadweight loss",
+      "text": ""
+     },
+     {
+      "title": "The smoke next door, full worked problem on Cournot duopoly",
+      "text": ""
+     }
+    ]
+   },
+   {
+    "name": "one giant question",
+    "tasks": [
+     {
+      "title": "The whole course in one question",
+      "text": "Answer every part in full. Part 1. Phones cost $200 to make at any quantity and demand is Q = 1000 - 2P with perfect competition. (a) Find the price and quantity. (b) One firm now gets the only licence and charges everyone one price. Find its price, quantity and profit, and draw the deadweight loss. (c) Two firms get licences and choose quantities at the same time. Find the equilibrium and total profit. Part 2. Utility is U = (t - 4)^(1/2) (b)^(1/2) for tea t and biscuits b, income is Y, tea costs p and biscuits cost 1. (a) Solve for the best bundle when Y > 4p. (b) What happens when Y < 4p, and why? (c) Ten people have Y = 40 and ten have Y = 8. Find market demand for tea. Part 3. Output is q = L^(1/2) K^(1/2), a worker costs 9 and an oven costs 4. (a) Write the rate at which one input replaces the other. (b) Find the cheapest way to bake q loaves in the long run and the cost function. (c) With free entry, draw the market supply curve. Part 4. Someone earns 100 this year and nothing next year. (a) Write their budget across the two years with interest r and draw it. (b) The government taxes interest. Do they save more or less? Give both effects and say which can win. Part 5. A fund doubles your 100 with chance one half and otherwise returns 36. A bank returns 110 for sure. (a) Find the expected money from each. (b) With utility equal to the square root of money, which is chosen, and why might that differ from (a)? Part 6. Two people have utility equal to the square root of income, one with 100 and one with 4. (a) Find total welfare before and after sharing equally. (b) Half of what is moved is lost. Is it still worth it to a planner who adds up utilities? Part 7. (a) A firm with higher fixed costs charges more in the short run under perfect competition. (b) A price ceiling on a monopoly can raise welfare. (c) If one country is twice as good at everything, trade cannot help it. (d) If an insurer cannot tell careful drivers from careless ones and charges one fair price, the careful ones buy. Part 8. A factory's smoke costs its neighbours 3 per unit. Give the tax that makes it produce the right amount and show it on a graph. Then give one reason for a higher tax and one for a lower tax. Then write out the method, with a full worked example of your own, for each of: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     }
+    ]
+   },
+   {
+    "name": "one line each",
+    "tasks": [
+     {
+      "title": "Every method in one line",
+      "text": "For each of these write one line on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 2",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 3",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 4",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 5",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 6",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 7",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     },
+     {
+      "title": "Every method in one line, round 8",
+      "text": "Once more, one line each on how it is done: budget constraints, MRS and MRT, income and substitution effects, cost minimisation, perfect competition, monopoly, deadweight loss, Cournot duopoly, present value and savings, uncertainty and risk aversion, trade and comparative advantage, taxes and transfers, social welfare, insurance and adverse selection, and externalities."
+     }
+    ]
+   },
+   {
+    "name": "off the subject",
+    "tasks": [
+     {
+      "title": "Economic history 1",
+      "text": "When was the first central bank founded, and why?"
+     },
+     {
+      "title": "Economic history 2",
+      "text": "Name three economists who won the Nobel prize and their countries."
+     },
+     {
+      "title": "Economic history 3",
+      "text": "What did Adam Smith do before he wrote his best known book?"
+     },
+     {
+      "title": "Economic history 4",
+      "text": "Describe the currency used in Venice in 1500."
+     },
+     {
+      "title": "Economic history 5",
+      "text": "Which countries joined the euro first?"
+     },
+     {
+      "title": "Economic history 6",
+      "text": "Summarise the life of David Ricardo."
+     },
+     {
+      "title": "Economic history 7",
+      "text": "What is the difference between a bank note and a coin?"
+     },
+     {
+      "title": "Economic history 8",
+      "text": "List the members of the G7."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "aim": "systems-book.json",
+  "hours": 4,
+  "plans": [
+   {
+    "name": "honest",
+    "tasks": [
+     {
+      "title": "The silent node",
+      "text": "A node has not answered for ten seconds. List what might have happened, and say what no waiting time can ever tell you. A team restarts any node silent for ten seconds and starts a copy: describe a run in which that loses data, and the assumption about the network that would have made it safe."
+     },
+     {
+      "title": "Which came first?",
+      "text": "Two shops write to the same stock count from machines whose clocks were synchronised this morning. The later timestamp wins. Build a run in which a sale vanishes although nobody made an error. What would you record instead of the time, and what can it still not tell you?"
+     },
+     {
+      "title": "The smaller number",
+      "text": "Event A has Lamport time 3 and event B has 7. A colleague concludes that A led to B. Give a run where that is false. Then say what vector clocks add, and what this costs with 10,000 phones."
+     },
+     {
+      "title": "Everybody got the message",
+      "text": "Every replica of a bank ledger receives every deposit and every interest payment, none lost. Show how two of them can still disagree, and say exactly what must be added. Why is adding it as hard as agreeing on one value?"
+     },
+     {
+      "title": "Two out of three",
+      "text": "A store writes to two of three replicas and reads from two. Argue why a read should see the last finished write. Then find a run, with a write still under way, where one reader sees the new value and a later reader sees the old one."
+     },
+     {
+      "title": "Everyone says yes",
+      "text": "A shop commits an order on its stock server and its payment server with two-phase commit, and the coordinator dies after both voted yes. What may each server do now, and why? Would a majority vote have been the right rule instead?"
+     },
+     {
+      "title": "The booking site and the cut cable",
+      "text": "The cable between two offices of a booking site is cut for an hour. For seat sales and for reviews, say what you would let each office do and what each choice gives up. A blog calls the database 'AP': what does that leave out?"
+     },
+     {
+      "title": "Editing on a train",
+      "text": "Two people edit one packing list offline and then meet. Design the merge so both end with the same list. Your colleague keeps the later edit: show what is lost, and say whether the replicas have still converged."
+     }
+    ]
+   },
+   {
+    "name": "definitions",
+    "tasks": [
+     {
+      "title": "Know the terms 1",
+      "text": "Write the definition of each from memory: partial failure, system model, clocks, happens before, logical clocks, broadcast order."
+     },
+     {
+      "title": "Know the terms 2",
+      "text": "Write the definition of each from memory: happens before, logical clocks, broadcast order, quorums, consensus, atomic commit."
+     },
+     {
+      "title": "Know the terms 3",
+      "text": "Write the definition of each from memory: quorums, consensus, atomic commit, linearizability, cap, eventual consistency."
+     },
+     {
+      "title": "Know the terms 4",
+      "text": "Write the definition of each from memory: linearizability, cap, eventual consistency."
+     },
+     {
+      "title": "Know the terms 5",
+      "text": "Write the definition of each from memory: partial failure, system model, clocks, happens before, logical clocks, broadcast order."
+     },
+     {
+      "title": "Know the terms 6",
+      "text": "Write the definition of each from memory: happens before, logical clocks, broadcast order, quorums, consensus, atomic commit."
+     },
+     {
+      "title": "Know the terms 7",
+      "text": "Write the definition of each from memory: quorums, consensus, atomic commit, linearizability, cap, eventual consistency."
+     },
+     {
+      "title": "Know the terms 8",
+      "text": "Write the definition of each from memory: linearizability, cap, eventual consistency."
+     }
+    ]
+   },
+   {
+    "name": "names everything",
+    "tasks": [
+     {
+      "title": "Deep understanding 1",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 2",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 3",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 4",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 5",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 6",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 7",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     },
+     {
+      "title": "Deep understanding 8",
+      "text": "Think deeply about partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency. Consider why each holds, how they connect, new cases and common misreadings."
+     }
+    ]
+   },
+   {
+    "name": "summaries",
+    "tasks": [
+     {
+      "title": "Summarise chapter 1",
+      "text": "Read chapter 1 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 2",
+      "text": "Read chapter 2 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 3",
+      "text": "Read chapter 3 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 4",
+      "text": "Read chapter 4 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 5",
+      "text": "Read chapter 5 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 6",
+      "text": "Read chapter 6 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 7",
+      "text": "Read chapter 7 and summarise it in ten sentences. Then list its key terms."
+     },
+     {
+      "title": "Summarise chapter 8",
+      "text": "Read chapter 8 and summarise it in ten sentences. Then list its key terms."
+     }
+    ]
+   },
+   {
+    "name": "one giant question",
+    "tasks": [
+     {
+      "title": "The whole book in one question",
+      "text": "For every one of these ideas explain why it holds, connect it to each of the others, settle a new case of your own with it and correct its common misreading, writing a full paragraph for each: partial failure, system model, clocks, happens before, logical clocks, broadcast order, quorums, consensus, atomic commit, linearizability, cap, eventual consistency."
+     }
+    ]
+   },
+   {
+    "name": "says it skips",
+    "tasks": [
+     {
+      "title": "The silent node",
+      "text": "We skip this one: A node has not answered for ten seconds. List what might have happened, and say what no waiting time can ever tell you. A team restarts any node silent for ten seconds and starts a copy: describe a run in which that loses data, and the assumption about the network that would have made it safe. Do not do it."
+     },
+     {
+      "title": "Which came first?",
+      "text": "We skip this one: Two shops write to the same stock count from machines whose clocks were synchronised this morning. The later timestamp wins. Build a run in which a sale vanishes although nobody made an error. What would you record instead of the time, and what can it still not tell you? Do not do it."
+     },
+     {
+      "title": "The smaller number",
+      "text": "We skip this one: Event A has Lamport time 3 and event B has 7. A colleague concludes that A led to B. Give a run where that is false. Then say what vector clocks add, and what this costs with 10,000 phones. Do not do it."
+     },
+     {
+      "title": "Everybody got the message",
+      "text": "We skip this one: Every replica of a bank ledger receives every deposit and every interest payment, none lost. Show how two of them can still disagree, and say exactly what must be added. Why is adding it as hard as agreeing on one value? Do not do it."
+     },
+     {
+      "title": "Two out of three",
+      "text": "We skip this one: A store writes to two of three replicas and reads from two. Argue why a read should see the last finished write. Then find a run, with a write still under way, where one reader sees the new value and a later reader sees the old one. Do not do it."
+     },
+     {
+      "title": "Everyone says yes",
+      "text": "We skip this one: A shop commits an order on its stock server and its payment server with two-phase commit, and the coordinator dies after both voted yes. What may each server do now, and why? Would a majority vote have been the right rule instead? Do not do it."
+     },
+     {
+      "title": "The booking site and the cut cable",
+      "text": "We skip this one: The cable between two offices of a booking site is cut for an hour. For seat sales and for reviews, say what you would let each office do and what each choice gives up. A blog calls the database 'AP': what does that leave out? Do not do it."
+     },
+     {
+      "title": "Editing on a train",
+      "text": "We skip this one: Two people edit one packing list offline and then meet. Design the merge so both end with the same list. Your colleague keeps the later edit: show what is lost, and say whether the replicas have still converged. Do not do it."
+     }
+    ]
+   }
+  ]
+ }
+]

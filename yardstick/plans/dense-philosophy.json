@@ -1,0 +1,116 @@
+{
+ "name": "dense-philosophy",
+ "label": "Kant, Groundwork of the Metaphysics of Morals",
+ "ideas": [
+  {
+   "id": "good-will",
+   "says": "Only a good will is good without qualification, because every other good can be put to bad use, and it is good through its willing and not through what it brings about",
+   "rests_on": [],
+   "misreading": "A good will is good because it usually has good results",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 2"
+  },
+  {
+   "id": "moral-worth",
+   "says": "An action has moral worth when it is done from duty, which is more than agreeing with duty",
+   "rests_on": [
+    "good-will"
+   ],
+   "misreading": "An act loses its worth whenever one also enjoys it or feels sympathy",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 2"
+  },
+  {
+   "id": "respect-for-law",
+   "says": "To act from duty is to be moved by respect for a law one's own reason gives, and not by a wished-for end",
+   "rests_on": [
+    "moral-worth"
+   ],
+   "misreading": "It means obeying whatever code or authority is in force",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 3"
+  },
+  {
+   "id": "imperatives",
+   "says": "A hypothetical imperative binds only if one wants some end, and a categorical one binds whatever one wants",
+   "rests_on": [
+    "respect-for-law"
+   ],
+   "misreading": "A categorical imperative is just a very strict or very important rule",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 4"
+  },
+  {
+   "id": "universal-law",
+   "says": "Act only on a maxim one can at the same time will as a universal law: the test is whether the willing contradicts itself",
+   "rests_on": [
+    "imperatives"
+   ],
+   "misreading": "It asks whether the results would be bad if everybody did the same",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 5"
+  },
+  {
+   "id": "two-contradictions",
+   "says": "Some maxims cannot even be conceived as universal law, others can be conceived but not willed, and this separates perfect from imperfect duties",
+   "rests_on": [
+    "universal-law"
+   ],
+   "misreading": "An imperfect duty is optional",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 5"
+  },
+  {
+   "id": "humanity",
+   "says": "Treat humanity, in oneself and in others, always as an end and never merely as a means, because rational nature has a worth that is not relative to anybody's wants",
+   "rests_on": [
+    "imperatives"
+   ],
+   "misreading": "One may never use other people as means at all",
+   "source": "https://plato.stanford.edu/entries/persons-means/"
+  },
+  {
+   "id": "dignity",
+   "says": "Things with a price can be exchanged for an equal, and rational beings have a dignity that admits none",
+   "rests_on": [
+    "humanity",
+    "autonomy"
+   ],
+   "misreading": "The respect owed to persons is admiration for their merit or achievement",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 6"
+  },
+  {
+   "id": "autonomy",
+   "says": "The will is bound only by laws it can regard as its own making, which is why duty is compatible with being free",
+   "rests_on": [
+    "universal-law",
+    "humanity"
+   ],
+   "misreading": "Autonomy is doing what one wants without interference",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ sections 7 and 10"
+  },
+  {
+   "id": "unity",
+   "says": "The formulas are offered as versions of one law seen from different sides, and whether they are is a real question",
+   "rests_on": [
+    "universal-law",
+    "humanity",
+    "autonomy"
+   ],
+   "misreading": "They are separate rules to choose among, or their sameness is obvious",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 9"
+  },
+  {
+   "id": "freedom",
+   "says": "A will that must act under the idea of freedom is, for practical purposes, under the moral law, and freedom and that law imply each other",
+   "rests_on": [
+    "autonomy"
+   ],
+   "misreading": "Kant proves that we are free, or only says that we cannot help believing it",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 10"
+  },
+  {
+   "id": "two-standpoints",
+   "says": "One can regard oneself as part of the world of appearances and as a member of the world of understanding, which is meant to show how the law can bind a being with desires and to escape a circle in the argument",
+   "rests_on": [
+    "freedom"
+   ],
+   "misreading": "There are two selves, one of which is free and the other not",
+   "source": "https://plato.stanford.edu/entries/kant-moral/ section 10"
+  }
+ ]
+}
