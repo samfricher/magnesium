@@ -81,6 +81,21 @@ class Reading(unittest.TestCase):
                 self.assertIn("this plan", reader.pages_for(task, folder, own, Path(root), False)[0])
 
 
+    def test_a_drill_is_read_where_it_is_written_whatever_file_the_plan_names(self):
+        def ask(prompt, *_):
+            pages = prompt.split("The pages:")[1]
+            return {"questions": [{"id": i, "found": words in pages, "does": words, "minutes": 5, "demand": "use"} for i, words in (("drill", "Why must it be free?"), ("listed", "Exercise 3")) if f"{i} | " in prompt]}
+
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(model, "ask", ask):
+            folder, own = Path(root) / "folder", Path(root) / "own"
+            for place, name, words in ((folder, "book.txt", "The whole book. Exercise 3"), (own, "drills.md", "Why must it be free?")):
+                place.mkdir()
+                (place / name).write_text(words)
+            tasks = [reader.Task(i, i, "task", "book.txt", "", None, None) for i in ("drill", "listed")]
+            found = reader.read(tasks, folder, own, Path(root) / "kept")
+        self.assertEqual({i: row["found"] for i, row in found.items()}, {"drill": True, "listed": True})
+
+
 class Books(unittest.TestCase):
     def test_understanding_is_told_apart_from_recall(self):
         walk = [step("top first", 10, {"top:why": "method"}, 1), step("define", 10, {}, 1), step("base", 10, {"base:case": "method", "base:misreading": "method"}, 2), step("top again", 10, {"top:case": "method"}, 3)]
@@ -99,6 +114,20 @@ class Comparing(unittest.TestCase):
         self.assertIn("Not settled", plan_check.compare(self.rows("old", [50, 60, 55]) + self.rows("new", [58, 52, 61])))
         self.assertIn("is better", plan_check.compare(self.rows("old", [30, 35, 31]) + self.rows("new", [58, 52, 61])))
         self.assertIn("is worse", plan_check.compare(self.rows("old", [58, 52, 61]) + self.rows("new", [30, 35, 31])))
+
+    def test_a_planner_kept_off_the_web_keeps_its_other_rules(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / ".claude/settings.local.json"
+            path.parent.mkdir()
+            path.write_text('{"permissions": {"allow": ["Skill(magnesium:learn)"]}}')
+            plan_check.off_the_web(Path(root))
+            self.assertEqual(load(path)["permissions"], {"allow": ["Skill(magnesium:learn)"], "deny": ["WebFetch", "WebSearch"]})
+
+    def test_a_plan_whose_questions_were_not_found_gets_no_number(self):
+        score = {"exam": "real", "end": 0.0, "half": 0.0, "mixed_end": 0.0, "plan_minutes": 90, "minutes": 60, "off_test": 100, "unread": 4, "read_well": False}
+        told = plan_check.lines_of([{"side": "new", "fixture": "f", "n": 1, "scores": [score]}])
+        self.assertIn("no score: 4 questions not found", told)
+        self.assertNotIn("0.0", told)
 
     def test_a_planner_that_saw_the_test_is_not_counted(self):
         self.assertIn("no fair pair", plan_check.compare(self.rows("old", [30, 35]) + self.rows("new", [90, 95], leaked=["f23_final"])))

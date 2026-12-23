@@ -165,6 +165,14 @@ def hours_of(fixture: Fixture) -> float:
     return float(fixture.data["hours"])
 
 
+def off_the_web(folder: Path) -> None:
+    path = folder / ".claude" / "settings.local.json"
+    value = load(path) if path.is_file() else {}
+    rules = value.setdefault("permissions", {})
+    rules["deny"] = sorted({*rules.get("deny", []), "WebSearch", "WebFetch"})
+    save(path, value)
+
+
 def build_one(job: tuple, args) -> dict:
     side, binary, fixture, n = job
     out = Path(args.out) / side
@@ -173,6 +181,8 @@ def build_one(job: tuple, args) -> dict:
     inner = SimpleNamespace(model=args.model, effort=args.effort, out=out, keep_plan=False, settle_index=True, max_turns=6, turn_timeout=args.turn_timeout,
                             judge=False, builds=1, parallel=1, earlier_store=None)
     place = adapter.place(fixture.folder, "study", live=True)
+    if fixture.data.get("web") is False:
+        off_the_web(place.folder)
     try:
         built = check_plan_build.build(inner, adapter, fixture, None, place, f"-{n}")
         found = leaked(place.root, aims(fixture))
@@ -199,8 +209,9 @@ def lines_of(rows: list[dict]) -> str:
     cells = []
     for r in rows:
         for s in r.get("scores") or [None]:
-            note = ", ".join(filter(None, ["saw the test" if r.get("leaked") else "", "no plan" if s is None else "", "" if s is None or s["read_well"] else f"{s['unread']} questions not found", "; ".join(r.get("errors") or [])[:60]]))
-            cells.append([r["side"], r["fixture"], r["n"], s and s["exam"], s and s["end"], s and s["half"], s and s["mixed_end"], s and f"{s['plan_minutes']} of {s['minutes']}", s and s["off_test"],
+            note = ", ".join(filter(None, ["saw the test" if r.get("leaked") else "", "no plan" if s is None else "", "" if s is None or s["read_well"] else f"no score: {s['unread']} questions not found", "; ".join(r.get("errors") or [])[:60]]))
+            told = s if s and s["read_well"] else {}
+            cells.append([r["side"], r["fixture"], r["n"], s and s["exam"], told.get("end"), told.get("half"), told.get("mixed_end"), s and f"{s['plan_minutes']} of {s['minutes']}", told.get("off_test"),
                           r.get("minutes"), r.get("cost_usd"), headings(r.get("map")), note])
     return table(["Side", "Fixture", "Build", "Held against", "Ready", "Half way", "Any order", "Minutes set", "Off %", "Built in", "Cost $", "Bare headings", "Note"], cells)
 
@@ -210,7 +221,7 @@ def headings(size: dict | None) -> str:
 
 
 def understanding(rows: list[dict]) -> str:
-    cells = [[r["side"], r["fixture"], r["n"], *s["does"].values(), s["recall"], s["met_again"], ", ".join(s["before_its_base"]), ", ".join(s["untouched"])] for r in rows for s in r.get("scores") or [] if "does" in s]
+    cells = [[r["side"], r["fixture"], r["n"], *s["does"].values(), s["recall"], s["met_again"], ", ".join(s["before_its_base"]), ", ".join(s["untouched"])] for r in rows for s in r.get("scores") or [] if "does" in s and s["read_well"]]
     return table(["Side", "Fixture", "Build", "Why %", "Link %", "Case %", "Misreading %", "Recall time %", "Met again %", "Asked before its base", "Never touched"], cells) if cells else ""
 
 
