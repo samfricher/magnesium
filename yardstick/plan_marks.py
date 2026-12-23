@@ -226,10 +226,11 @@ def score(walk: list[Step], exam: dict, minutes: float, pool: list[Step] | None 
             inside.append(step)
     spent = sum(s.minutes for s in inside) or 1.0
     best = ready(best_order(pool, exam, minutes, credit), exam, minutes, credit)
+    best = (best[0], max(best[1], end))
     met = {p for s in inside for p, how in s.links.items() if how != "piece"}
     planned = {p for s in pool for p, how in s.links.items() if how != "piece"}
     marks = sum(p["marks"] for p in exam["parts"])
-    whole = curve(pool, exam, credit)[-1][1]
+    whole = max(curve(pool, exam, credit)[-1][1], best[1])
     never = 100 * sum(p["marks"] * (1 - credit["piece"] * any(p["id"] in s.links for s in pool)) for p in exam["parts"] if p["id"] not in planned) / marks
     lost = {"never": never, "thin": 100 - whole - never, "hours": whole - best[1], "order": best[1] - end}
     return {"exam": exam["name"], "end": round(end, 1), "slow_end": round(ready(walk, exam, minutes, SLOW)[1], 1), "half": round(half, 1), "mixed_end": round(statistics.mean(m[1] for m in mixed), 1), "mixed_half": round(statistics.mean(m[0] for m in mixed), 1),

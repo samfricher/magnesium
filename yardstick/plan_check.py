@@ -115,12 +115,20 @@ def practises(texts: list[str], key: dict, kept: Path, name: str) -> dict[str, d
     return out
 
 
+def of_the_course(map_file: Path) -> int:
+    with closing(sqlite3.connect(f"file:{map_file}?mode=ro", uri=True)) as db:
+        own = {ref for ref, in db.execute("SELECT id FROM items WHERE kind IN ('exercise', 'question')")}
+        linked = {item for item, used in db.execute("SELECT item, uses FROM uses") if used in own}
+    tasks = [task for block in plan_marks.blocks_in(map_file) for task in block["tasks"]]
+    return round(100 * sum(task in own or task in linked for task in tasks) / len(tasks)) if tasks else 0
+
+
 def hold(map_file: Path, own: Path | None, fixture: Fixture, minutes: float, kept: Path, name: str = model.SONNET, binary: Path | None = None) -> list[dict]:
     blocks = plan_marks.blocks_in(map_file)
     tasks = reader.tasks_in(map_file, [t for b in blocks for t in b["tasks"]])
     read = reader.read(tasks, fixture.folder, own, kept / "read", name)
     texts = [row["does"] for row in read.values() if row["found"]]
-    order, out = None, []
+    order, stumbling, out = None, None, []
     for aim in aims(fixture):
         told = []
         for judge in range(1, JUDGES + 1):
@@ -131,9 +139,10 @@ def hold(map_file: Path, own: Path | None, fixture: Fixture, minutes: float, kep
             walk = plan_marks.steps(blocks, tasks, read, links, exam)
             met, more = walk, {}
             if binary:
-                order = order or served.served(map_file, binary, minutes, days_of(fixture), {s.id: s.minutes for s in walk}, statistics.median(s.minutes for s in walk))
+                study = (map_file, binary, minutes, days_of(fixture), {s.id: s.minutes for s in walk}, statistics.median(s.minutes for s in walk))
+                order, stumbling = order or served.served(*study), stumbling or served.served(*study, misses=served.MISSES)
                 met = plan_marks.as_served(order, walk, exam)
-                more = {"written_end": plan_marks.score(walk, exam, minutes)["end"], "check_minutes": round(sum(row["minutes"] for row in order if row["why"] == "check")), "came_back": served.came_back(order), "kept_end": round(plan_marks.remembered(met, exam, minutes, served.horizon(days_of(fixture))), 1)}
+                more = {"written_end": plan_marks.score(walk, exam, minutes)["end"], "check_minutes": round(sum(row["minutes"] for row in order if row["why"] == "check")), "came_back": served.came_back(order), "of_the_course": of_the_course(map_file), "miss_end": plan_marks.score(plan_marks.as_served(stumbling, walk, exam), exam, minutes)["end"], "kept_end": round(plan_marks.remembered(met, exam, minutes, served.horizon(days_of(fixture))), 1)}
             told.append(plan_marks.score(met, exam, minutes, walk) | more | (depth(met, read, aim, minutes) if "ideas" in aim else {}))
         value = agreed(told)
         out.append(value | {"read_well": value["unread"] <= UNREAD * max(1, len(walk))})

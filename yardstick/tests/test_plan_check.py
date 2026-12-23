@@ -196,6 +196,21 @@ class Served(unittest.TestCase):
         short = plan_marks.score(walk[:1], exam, 10, [plan[1], plan_marks.Step("c", "c", 10, {"1": "piece"}, True, 1)])
         self.assertEqual((short["lost"], short["unplanned"]), ({"never": 40.0, "thin": 0.0, "hours": 10.0, "order": 0.0}, ["1"]))
 
+    def test_what_reviews_add_is_never_counted_as_marks_lost_to_the_order(self):
+        exam = {"name": "t", "marks": 10, "minutes": 10, "parts": [{"id": "1", "marks": 5, "asks": "a"}, {"id": "2", "marks": 5, "asks": "b"}]}
+        plan = [plan_marks.Step(name, name, 10, {part: "method"}, True, 1) for name, part in (("a", "1"), ("b", "2"))]
+        told = plan_marks.score([*plan, *plan], exam, 60, plan)
+        self.assertGreater(told["end"], plan_marks.score(plan, exam, 60, plan)["end"])
+        self.assertGreaterEqual(min(told["lost"].values()), 0)
+        self.assertAlmostEqual(told["end"] + sum(told["lost"].values()), 100, delta=0.2)
+
+    def test_a_learner_who_misses_does_so_the_same_way_every_time(self):
+        first = [served.missed(f"q{n}", 0, served.MISSES) for n in range(1000)]
+        self.assertEqual(first, [served.missed(f"q{n}", 0, served.MISSES) for n in range(1000)])
+        self.assertAlmostEqual(sum(first) / 1000, served.MISSES, delta=0.05)
+        self.assertLess(sum(served.missed(f"q{n}", 1, served.MISSES) for n in range(1000)), sum(first))
+        self.assertFalse(any(served.missed(f"q{n}", 0, 0.0) for n in range(1000)))
+
     def test_what_was_practised_fades_unless_it_comes_back_on_another_day(self):
         exam = {"name": "e", "parts": [{"id": "1", "marks": 10, "asks": "one"}]}
         on = lambda *days: plan_marks.remembered([plan_marks.Step(f"s{n}", "s", 10, {"1": "method"}, True, day, day=day) for n, day in enumerate(days)], exam, 60, 7)
