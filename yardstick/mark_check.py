@@ -12,10 +12,12 @@ import sys
 import tempfile
 from collections import Counter
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import model
 from common import HERE, default_out, load, save, table
+from earlier import study_day
 from lesson_faults import filled
 from plan_check import PRIVATE
 
@@ -73,7 +75,7 @@ def passes(folder: Path) -> list[dict]:
             return [{**case_of(db, folder, row), "idea": names.get(row["item"], row["item"])} for row in db.execute(
                 "SELECT a.answer_no, a.task_no, a.day, a.at_ms, m.item, n.learner_event AS heard, k.turn_no AS set_turn, s.at_ms AS set_ms, s.day AS set_day, s.learner_event AS set_after, s.reply_event AS set_in, w.text AS words, n.thread "
                 "FROM answers a JOIN marks m USING(answer_no) JOIN turns n ON n.turn_no = a.turn_no JOIN tasks k ON k.task_no = a.task_no JOIN turns s ON s.turn_no = k.turn_no LEFT JOIN task_words w ON w.task_no = k.task_no "
-                "WHERE m.outcome = 'pass' AND a.help = 'none' AND a.answer_no NOT IN (SELECT answer_no FROM answer_strikes WHERE struck = 1) ORDER BY a.at_ms, m.item")]
+                "WHERE m.outcome = 'pass' AND a.help = 'none' AND coalesce((SELECT x.struck FROM answer_strikes x WHERE x.answer_no = a.answer_no ORDER BY x.strike_no DESC LIMIT 1), 0) = 0 ORDER BY a.at_ms, m.item")]
 
 
 def titles(path: Path) -> dict[str, str]:
@@ -91,8 +93,7 @@ def case_of(db: sqlite3.Connection, folder: Path, row: sqlite3.Row) -> dict:
     if heard is None:
         heard = max((n for n, m in enumerate(said) if m["speaker"] == "learner" and m["at_ms"] <= row["at_ms"]), default=-1)
     start = asked if asked is not None else place.get(row["set_after"], heard)
-    opens = row["set_ms"] - 12 * 3_600_000
-    before = [m for m in said[:start] if m["at_ms"] >= opens]
+    before = [m for m in said[:start] if study_day(datetime.fromtimestamp(m["at_ms"] / 1000).astimezone()).isoformat() == row["set_day"]]
     between = [m for m in said[start + 1:heard + 1] if m["thread"] == row["thread"] or m["speaker"] == "learner"]
     question = "\n\n".join(filter(None, [said[asked]["text"] if asked is not None else "", row["words"] and f"The task as it was recorded: {row['words']}"]))
     photos = [folder / name.strip() for m in between if m["speaker"] == "learner" for one, two in SENT.findall(m["text"]) for name in re.split(r",\s+(?=\S+/)", one or two)]

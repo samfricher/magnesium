@@ -2,6 +2,7 @@ import json
 import queue
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import claude_code
 
@@ -30,6 +31,32 @@ def conversation(lines: list[dict]) -> claude_code.Conversation:
     talk.ended = False
     talk.spent = 0.0
     return talk
+
+
+class Waiting(unittest.TestCase):
+    def test_the_long_wait_is_only_for_a_final_answer_that_has_not_come(self):
+        result = {"type": "result", "total_cost_usd": 1.0, "usage": {}, "session_id": "s"}
+        ended = {"type": "system", "subtype": "task_notification", "status": "completed", "task_id": "t"}
+        clock = [0.0]
+
+        def nothing_more(timeout):
+            clock[0] += timeout
+            raise queue.Empty
+
+        for lines, least, most in (([ended, result], 10, 30), ([result, ended], 180, 200)):
+            talk = conversation([])
+            talk.background, told = {"t"}, list(lines)
+            talk.lines = mock.Mock(get=lambda timeout: told.pop(0) if told else nothing_more(timeout))
+            clock[0] = 0.0
+            with mock.patch.object(claude_code.time, "monotonic", lambda: clock[0]):
+                talk._collect(timeout=3600, quiet_after_background=180)
+            self.assertTrue(least <= clock[0] <= most, clock[0])
+        talk = conversation([])
+        talk.ended, talk.lines = True, mock.Mock(get=nothing_more)
+        clock[0] = 0.0
+        with mock.patch.object(claude_code.time, "monotonic", lambda: clock[0]):
+            talk.wait_background()
+        self.assertLessEqual(clock[0], 30)
 
 
 class Cost(unittest.TestCase):

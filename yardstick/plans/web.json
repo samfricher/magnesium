@@ -1,0 +1,1156 @@
+{
+ "licence": "MIT OpenCourseWare, CC BY-NC-SA 4.0",
+ "courses": {
+  "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/": "MIT 14.01SC Principles of Microeconomics, Fall 2011, Jonathan Gruber",
+  "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/": "MIT 6.042J Mathematics for Computer Science, Fall 2010, Tom Leighton and Marten van Dijk",
+  "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/": "MIT 6.006 Introduction to Algorithms, Fall 2011, Erik Demaine and Srini Devadas",
+  "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/": "MIT 6.041 Probabilistic Systems Analysis, Fall 2010, John Tsitsiklis",
+  "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/": "MIT 7.014 Introductory Biology, Spring 2005, Penny Chisholm and Graham Walker",
+  "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/": "MIT 7.013 Introductory Biology, Spring 2013, Hazel Sive and Tyler Jacks",
+  "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022, Jeremy Orloff and Jennifer French Kamrin",
+  "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/": "MIT 5.111 Principles of Chemical Science, Fall 2008, Catherine Drennan and Elizabeth Vogel Taylor",
+  "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/": "MIT 18.06 Linear Algebra, Spring 2010, Gilbert Strang",
+  "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020, Robert Townsend"
+ },
+ "read": [
+  {
+   "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/",
+   "title": "MIT 14.01 Principles of Microeconomics, Fall 2023, Jonathan Gruber"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/pages/syllabus/",
+   "title": "MIT 14.01 Principles of Microeconomics, Fall 2023, Jonathan Gruber: Syllabus"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/pages/calendar/",
+   "title": "MIT 14.01 Principles of Microeconomics, Fall 2023, Jonathan Gruber: Calendar"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/",
+   "title": "MIT 7.016 Introductory Biology, Fall 2018, Barbara Imperiali and Adam Martin"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/pages/syllabus/",
+   "title": "MIT 7.016 Introductory Biology, Fall 2018, Barbara Imperiali and Adam Martin: Syllabus"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-016-introductory-biology-fall-2018/pages/calendar/",
+   "title": "MIT 7.016 Introductory Biology, Fall 2018, Barbara Imperiali and Adam Martin: Calendar"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/pages/syllabus/",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2010, Tom Leighton and Marten van Dijk: Syllabus"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/pages/calendar/",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2010, Tom Leighton and Marten van Dijk: Calendar"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/",
+   "title": "MIT 6.006 Introduction to Algorithms, Spring 2020, Erik Demaine, Jason Ku and Justin Solomon"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/pages/syllabus/",
+   "title": "MIT 6.006 Introduction to Algorithms, Spring 2020, Erik Demaine, Jason Ku and Justin Solomon: Syllabus"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/pages/calendar/",
+   "title": "MIT 6.006 Introduction to Algorithms, Spring 2020, Erik Demaine, Jason Ku and Justin Solomon: Calendar"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/pages/syllabus/",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2010, John Tsitsiklis: Syllabus"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/pages/calendar/",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2010, John Tsitsiklis: Calendar"
+  }
+ ],
+ "pages": [
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/0784229be9fefe9bd73ae0f320995412_MIT6_042JF10_fnl_2006_sol.pdf",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2006: Final exam, with solutions (MIT6_042JF10_fnl_2006_sol)",
+   "sha256": "ee076bbf5442067ddb3025f2a1e6548b7ecd0c0705fb4dcb20635f11d43aaee5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/a0a01e8d4c8e5f864ca7f8d7cb6bb141_MIT6_042JF10_final_2004.pdf",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2004: Final exam (MIT6_042JF10_final_2004)",
+   "sha256": "38b16b61212125930cbd823e33e647214da03b1a135f33a2cc4cb059448949d8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/ada5226b2986f45a03ce10a46137d8ee_MIT6_042JF10_fnl_2004_sol.pdf",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2004: Final exam, with solutions (MIT6_042JF10_fnl_2004_sol)",
+   "sha256": "c71b4cee8da458bcbb9159d9fb3c345b16cc365f82a43653738397962a68bc14"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/cbc1f7054f899fbaf847c1ce89400bc7_MIT6_042JF10_final_2006.pdf",
+   "title": "MIT 6.042J Mathematics for Computer Science, Fall 2006: Final exam (MIT6_042JF10_final_2006)",
+   "sha256": "f1620fd44a2e2588e3d33c3da6df924a2e44d7ea33fed0cabaddec17cd2ec252"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/0454bc30df1666fe266f0a3353c0c633_MIT14_01SCF11_exam01.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Exam 1 (MIT14_01SCF11_exam01)",
+   "sha256": "3ae400ae9176f5188174136485f534667419c880a5fc1ac260ab3870868a5575"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/11a3cae628a7d063176809cb89f8de48_MIT14_01SCF11_assn07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 7 (MIT14_01SCF11_assn07)",
+   "sha256": "0dfdda80d77b48a1c158259b0891a307e7caef1366bd29bafaaf76ae53c73ba7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/159872e54c1c9fe15cff0295ebbdde00_MIT14_01SCF11_soln09.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 9, with solutions (MIT14_01SCF11_soln09)",
+   "sha256": "6e3cdf625c48549f4c33e4d9bfb78d8974c7c2a76e1470bb19b7927562d61e6f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/1ad4807ab942d57408edecf7e2878ef7_MIT14_01SCF11_soln08.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 8, with solutions (MIT14_01SCF11_soln08)",
+   "sha256": "9c0e0079a82164bc6ac939312ab8acb01d06db3b821bc1194883295dbb7dd990"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/1aeaeb3993e8b8c60bb91f6aa0cce667_MIT14_01SCF11_soln05.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 5, with solutions (MIT14_01SCF11_soln05)",
+   "sha256": "dab78467e99cc691de1596b444141f0ae53fb8897cb37c4705f216f910dc29b7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/1e7f3ad24377c2ce5b92c9017d63e2fc_MIT14_01SCF11_exam02_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Exam 2 (MIT14_01SCF11_exam02_f07)",
+   "sha256": "d5cbb51836e5c337d0b01f924824d1bfcc3a6880945f55c863fb02fdad774789"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/20c1312e8e56a899ed91790b22f39938_MIT14_01SCF11_rev_midtm01.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Midterm review (MIT14_01SCF11_rev_midtm01)",
+   "sha256": "ea314a2d75954aaa24a79374e78d8a29e73cec33b8e3142cc4c8725d2024a57f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/246785b93665931deee8867a16cfefd9_MIT14_01SCF11_soln01.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 1, with solutions (MIT14_01SCF11_soln01)",
+   "sha256": "8180fa8d9aeff23b2913636e02ee0aef8b9a914dbcf4a043c4ab7d4446fd3e6b"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/39c21ac1c3eb1c3de18b206bab7f287c_MIT14_01SCF11_final_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Final exam (MIT14_01SCF11_final_f07)",
+   "sha256": "975e6cfd2130baa8a8cdc59014796043b69b74b120adee2b4d2ccc82663a07d2"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/3adbb05565cd503574c5bea4c29a3cee_MIT14_01SCF11_assn09.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 9 (MIT14_01SCF11_assn09)",
+   "sha256": "0de9785bff21808ddb54fac898bb4c1d45c8f7607ccae4c1bd7b411868aa3226"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/4bae52b4c897ac7b853b856b9a8d2a45_MIT14_01SCF11_exam01_sol.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Exam 1, with solutions (MIT14_01SCF11_exam01_sol)",
+   "sha256": "44cee872514894f758ecca681a226a92fd1063c94f748d344a77f8ffebc22010"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/4cc2789ee90481d45cd1a12efe189b86_MIT14_01SCF11_soln04.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 4, with solutions (MIT14_01SCF11_soln04)",
+   "sha256": "5edea6a1a6f0bf2ddb3c860365dd3af2d80926488cd9ddbe7d6ac4f823a91d52"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/5abef939c84d158ab052e37a91fc8880_MIT14_01SCF11_assn03.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 3 (MIT14_01SCF11_assn03)",
+   "sha256": "93adaa9f427cd1738176781e64efd2b5ee628c987c06684157dd205029bed9ec"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/627039d2f5adf84f0693ecad4fbf6541_MIT14_01SCF11_final_soln_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Final exam, with solutions (MIT14_01SCF11_final_soln_f07)",
+   "sha256": "2dd9515ad36af6c7bcbcf996b3e70da371211caa0355ef888efec9b77d02b8c8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/66a11c228027ef6cd3dbc53a30e64921_MIT14_01SCF11_rev_midtm02.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Midterm review (MIT14_01SCF11_rev_midtm02)",
+   "sha256": "9b1af28405fb1331e818ec629995514636741c647757868f2949d6afe1d81f29"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/6f583fd576e8b1f052b85147bc6880d2_MIT14_01SCF11_soln03.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 3, with solutions (MIT14_01SCF11_soln03)",
+   "sha256": "d11e57ceef74c53374657e3642b57be7e7b005881a33fbceafafba2c02e7df69"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/79c9a31ed42fe706207db77fe0e4b8df_MIT14_01SCF11_soln07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 7, with solutions (MIT14_01SCF11_soln07)",
+   "sha256": "a0d0fd51ff8bf7212027cb5ddd6aeb7a9ab43eb8611e3dde5e12cbff577573e4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/7f7098ba18351b03b31b9f9376902d13_MIT14_01SCF11_soln02.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 2, with solutions (MIT14_01SCF11_soln02)",
+   "sha256": "657f2c37033e12b238549079d13f9a0c266c20124bda2d12db7315de7a2a7961"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/81a3f61fc64b47ebc0fbe50c0c0b5fcb_MIT14_01SCF11_exam02_soln.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Exam 2, with solutions (MIT14_01SCF11_exam02_soln)",
+   "sha256": "af4d74a31e6cbe074913df19dd87b3b280c3c90b45d878e5b0c5c7d7004436be"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/848c8e311d4ddfc10f10c7819965338e_MIT14_01SCF11_exam02.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Exam 2 (MIT14_01SCF11_exam02)",
+   "sha256": "7ce7c09edc434574f655150065c187c335c9eca9e77523b457809082ae161d16"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/9f32f98042155acee14de27b8a41b130_MIT14_01SCF11_assn05.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 5 (MIT14_01SCF11_assn05)",
+   "sha256": "6ad5a3f185ba4e8a5f731dc295c66893e48f08b3d272ec5dd3c4d72d9e324f41"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/a0daeb011d937f560b8cba4d164a45a7_MIT14_01SCF11_assn08.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 8 (MIT14_01SCF11_assn08)",
+   "sha256": "d713660be5fe5a1fa58c1c9c7fef792ff844b6e49e74f590c0969a03fb5e964e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/a899c18986c0667965a59915d7e587b1_MIT14_01SCF11_exam01_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Exam 1 (MIT14_01SCF11_exam01_f07)",
+   "sha256": "ef2254ae22c143aff56fc34378d5d35251ee01b85339f44cf2ef424c74ba8306"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/a8a2097abd606e23e94ef540accf2139_MIT14_01SCF11_soln01_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Problem set 1, with solutions (MIT14_01SCF11_soln01_f07)",
+   "sha256": "aac7ede801b4e3463a3811ed75c91b8e666adc7c27d1f3c70dfeb1cfac0d36a4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/a9c0efee2d775e0b36843b666f6e8734_MIT14_01SCF11_soln06.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 6, with solutions (MIT14_01SCF11_soln06)",
+   "sha256": "4f4f552c0e610bf2c1ab39aa062fca7edbc10b62b1cf83c887f4e5eb16ded142"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/ad3334b81b1ae8f429ec09f4d4a1daa4_MIT14_01SCF11_assn04.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 4 (MIT14_01SCF11_assn04)",
+   "sha256": "64cecdfad9d947eef81596f299f6680e5ba490ac60ab94a2ae0dd4625954cb92"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/bfd02c40de05ca327f4b93745ccfa049_MIT14_01SCF11_assn06.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 6 (MIT14_01SCF11_assn06)",
+   "sha256": "ea0d3095a320f0a0e666b2154f1540c9a1c6c3083feb8cff8e530920fbb926d5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/c4f2f635f68a6b6820602221a4eff0b7_MIT14_01SCF11_review_fin.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: MIT14 01SCF11 review fin review (MIT14_01SCF11_review_fin)",
+   "sha256": "9ba76b81c266f4f1f8a936f2ac9ef94178e4ff738dadf7e97ed7c0bb91fa7376"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/cb13186677565efb1dc58bd9e91f947b_MIT14_01SCF11_assn01.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 1 (MIT14_01SCF11_assn01)",
+   "sha256": "429d6bdd34f4c69be5cbe2367d4e2279b59d4ba57897aa2812d163649c192edd"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/d3c8fbeaf7f9c0e225b378eeed5983f3_MIT14_01SCF11_assn02.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2011: Problem set 2 (MIT14_01SCF11_assn02)",
+   "sha256": "2b5889515f9964021845b812998168b6b901a49b37909a309760f8c9d473c6b6"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/e5d6665b225e91d204990b870efa40eb_MIT14_01SCF11_soln02_f07.pdf",
+   "title": "MIT 14.01SC Principles of Microeconomics, Fall 2007: Problem set 2, with solutions (MIT14_01SCF11_soln02_f07)",
+   "sha256": "3d50488a081f9a82f0a154abbd75049108359a3c886054d14cc6062ab7f600e8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/083becbc6a279bd02d2bef9d606e508c_MIT6_006F11_quiz2.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Quiz 2 (MIT6_006F11_quiz2)",
+   "sha256": "661010144bce19b5ee2fceb625044fd87809aaa01504a3622ff3a8c32d774d9b"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/0c6a7b57bb0732a5752198a6e68fa4c6_MIT6_006F11_ps3_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 3, with solutions (MIT6_006F11_ps3_sol)",
+   "sha256": "1a5ce080adcbb0c866bb6bdcaa2bd60d657c13136d5d2c43361c8491a2cd86b5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/14dca83afa6ba2239ff765bbcf0642a3_MIT6_006F11_quiz1_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Quiz 1, with solutions (MIT6_006F11_quiz1_sol)",
+   "sha256": "be05b432549f68ff7b4c2c8fc5abcd8db88becfbdb5f6dc752bca9db40eba3a5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/15b45f7459ddae99bfe2cb519b6a9f04_MIT6_006F11_ps1_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 1, with solutions (MIT6_006F11_ps1_sol)",
+   "sha256": "568f4622a9270aa7298067581e766247fc37ed905da724e0ea42b739ae3f6654"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/297bbcd7d2a9a2a71a410b0ae41ba5d7_MIT6_006F11_ps3.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 3 (MIT6_006F11_ps3)",
+   "sha256": "92809cdf91b52c2d77d3f8dc671e4bae9969baada1216462c679d6b9c2c83045"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/418d498452f400c119dd0b6dd2c43f50_MIT6_006F11_ps4_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 4, with solutions (MIT6_006F11_ps4_sol)",
+   "sha256": "85bb977e0a0fbde7c955f84ce79bc7dfaeaec1df7986d38cd079c504fbcdbab9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/86d0fc7bd86543c73d6158a6711cb216_MIT6_006F11_ps5_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 5, with solutions (MIT6_006F11_ps5_sol)",
+   "sha256": "cd780b8cd953f3b895435a1acb0c4ee683ee4474de89a2af2717c9177d0ca74e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/9068814f8e3b4cd9d515bc7de4408c61_MIT6_006F11_ps2_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 2, with solutions (MIT6_006F11_ps2_sol)",
+   "sha256": "d388a17ff8941b01d9b9cec3fc95f0d8de6d8647b0d85353aeb06a6b6b2c319f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/c9dacb06398e3504b12dc1c28c8c6a3b_MIT6_006F11_quiz2_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Quiz 2, with solutions (MIT6_006F11_quiz2_sol)",
+   "sha256": "1dd16a77f9aa920710789e7df40b0ee903acc0539707fedd90667199e14fe320"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/dcc62658425ffabc1dc93e9940589a66_MIT6_006F11_ps1.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 1 (MIT6_006F11_ps1)",
+   "sha256": "37fe0c54b508899a9d02de86a9605aa95cfa353bf3b066afca3b070009a44d56"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/e19680b53184ce34c80a665a25efc570_MIT6_006F11_ps2.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 2 (MIT6_006F11_ps2)",
+   "sha256": "75d574f37796c7bd56c001ffdfba121d58d87892c3632862266af04677daf3fc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/f9f62741d89fcdfa5836f2bf97721798_MIT6_006F11_quiz1.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Quiz 1 (MIT6_006F11_quiz1)",
+   "sha256": "6155bbf62b5cc0706304da5b074b87b7965089cefa6bf15a66fbc6d90b5b8ad8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/f3c1a127eed4bff7009d08ccae246017_MIT6_006F11_ps4.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 4 (MIT6_006F11_ps4)",
+   "sha256": "fb47d5e081509f056121e10f3528536c0c89d1cbae079b412ef0d3cb1ef5c29d"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/bb0830c9a6ac4e3176f7b0752c948a9d_MIT6_006F11_ps5.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 5 (MIT6_006F11_ps5)",
+   "sha256": "8154c7ec032ceeb5caa5b9b0112aac484dba0bb038986004fed802cc04809373"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/b9b9e66bfa1e2c7c417a8c79deebe73c_MIT6_006F11_ps5e.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 5 (MIT6_006F11_ps5e)",
+   "sha256": "103fafbe6bee2bc2a917d666d98477faf6ff159c93f9e33d04d0a3eb2201346d"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/103d58e16a873ea9ca65c2785bbb9989_MIT6_006F11_ps6.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 6 (MIT6_006F11_ps6)",
+   "sha256": "062faf7b79d14c30a69b760368ea3aec8ca5ea4dc3002a4e3769bdf8ba2bf997"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/8a7b5b55f10715f346bf4721878b702e_MIT6_006F11_ps6_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 6, with solutions (MIT6_006F11_ps6_sol)",
+   "sha256": "c2988d886bc95895896d66ad8c1fce72b534147f77b4396181250dffe1c3d383"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/ec4e57925e22a44b859139ab60fa302b_MIT6_006F11_ps7.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 7 (MIT6_006F11_ps7)",
+   "sha256": "19825e7d3651daf517f4177c4baa098fd741245288a86c2af25325cc1f8f41f8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/e7696ae3c23bf72264f27313149021a7_MIT6_006F11_ps7_sol.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 7, with solutions (MIT6_006F11_ps7_sol)",
+   "sha256": "7f0b40de92320949a9a9ccc05bee1ecd363f244060f5398d1c5967ff9f9d338c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/04995d68cc9c9be411151f0d4464126a_MIT6_006F11_ps7e.pdf",
+   "title": "MIT 6.006 Introduction to Algorithms, Fall 2011: Problem set 7 (MIT6_006F11_ps7e)",
+   "sha256": "9ab36db8c070b608cffb586948ee72f167da8a656c50860321d5bdf62f18dfbc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/34ff8c609afc237d4f5b5cc7ab5d1274_MIT6_041F10_quiz01_f09.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Quiz 1 (MIT6_041F10_quiz01_f09)",
+   "sha256": "6c206a4ee2ad5f83617468819abce71d6c7274e87948a8d24f7127129a8ac0b7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/4ebd59379460d69d06a3ac95425e6aa9_MIT6_041F10_final_f09_sol.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Final exam, with solutions (MIT6_041F10_final_f09_sol)",
+   "sha256": "07f3cb5a484eba25d1b1a9029f811175409ae727155db76f2b8c37f7125f3ab3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/5069a4ee115e799585f1b45f5d8331de_MIT6_041F10_quiz02_s08_sol.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Spring 2008: Quiz 2, with solutions (MIT6_041F10_quiz02_s08_sol)",
+   "sha256": "28a9a8da5a2ffc543f5adefb22c81491be441fe8877a1b4002827ae4c0229145"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/65d151f4c61eb42a98d01ba2cc2d4dc0_MIT6_041F10_quiz01_s09_sol.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Spring 2009: Quiz 1, with solutions (MIT6_041F10_quiz01_s09_sol)",
+   "sha256": "736f65a2fbe2ab212d210e722c34feee8360bac4c095fc65520cc0e9716a3cb4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/98ee667994475a9d640de01413c6e5b4_MIT6_041F10_quiz01_f09_sol.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Quiz 1, with solutions (MIT6_041F10_quiz01_f09_sol)",
+   "sha256": "1e0db63c1c7b7a7a0b9d4ab709c6423340113a3d110628717c2b93cc7db2d7fc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/9b108271c045f7486057ea6573b34825_MIT6_041F10_quiz01_s09.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Spring 2009: Quiz 1 (MIT6_041F10_quiz01_s09)",
+   "sha256": "d985e3e6bf0413b5698bf98c22789ceb301841b894a41e9fb5bb164cce858adb"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/ba11d1d8690b8b3204e475d0ee59844d_MIT6_041F10_quiz02_f09.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Quiz 2 (MIT6_041F10_quiz02_f09)",
+   "sha256": "8cee288742509acef307408efd1381ef2907379b904f46e026bfbb3261fe5ca5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/cc7b107531e05902fdb5cbfbafc87542_MIT6_041F10_quiz02_f09_sol.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Quiz 2, with solutions (MIT6_041F10_quiz02_f09_sol)",
+   "sha256": "7ac87d9bb364c9c14f7b94e0db991259698620d14f83f8e50b82a54b69a1ef05"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/5dce98a6a32097e1b2583a28a59abb7b_MIT6_041F10_final_f09.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Fall 2009: Final exam (MIT6_041F10_final_f09)",
+   "sha256": "d7aa1cb4cbd02dc5d8c41ce68d427dac7c0495a7dcfa0ffa5549eb706a5a5edc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/6-041-probabilistic-systems-analysis-and-applied-probability-fall-2010/838583308c3faca98df399fd08329a12_MIT6_041F10_quiz02_s08.pdf",
+   "title": "MIT 6.041 Probabilistic Systems Analysis, Spring 2008: Quiz 2 (MIT6_041F10_quiz02_s08)",
+   "sha256": "84f4cd5a4720de019b519c81809be7c3b982a3cce32687268e56a8b0a4324dc3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/086e6b1030c3cee6f5ab60def71ba6cb_quiz1_2_24.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 1 (quiz1_2_24)",
+   "sha256": "8d843778eb417efec8aafe75b19c977fe058a9fe879d0e1579b5aa733a053770"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/0f88dbe5bcb77c7abc3e8764048b672c_ps7s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 7, with solutions (ps7s_05)",
+   "sha256": "f0098caa5ca72f7abb53ea4099e6275cc922419db334ee898b9df42fca97507a"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/285d479d875ef31da6d776d0ebe1f14f_ps6q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 6 (ps6q_05)",
+   "sha256": "d7d04f345d087e9d8ea0b850f5d4841448c2e7cc6117e97497daf1b11c691b9e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/2b74cb9a7acaf350a7cfdb780027b6b6_pset1q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 1 (pset1q)",
+   "sha256": "27c367338cd3c41f3fa020a19545d7ba06cd364244d624f51b0407d8e5833df6"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/2da9c5c68228eaa6cfc5cd906fb24aae_quiz1_prep_ho.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 1 (quiz1_prep_ho)",
+   "sha256": "abcd7560691ef9535d14385fc9eb0a99a2c71f0b669b64ae6ed9d996994e94af"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/37b92647b6a294ad3c9d43b975e542fd_ps3s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 3, with solutions (ps3s_05)",
+   "sha256": "c3d6480c7dc42bc4f2f759cf44c314142a7b106e01c6b1db5a90a7fc6b772192"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/76b31e625378e4ec08fed6fb73ead799_ps5q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 5 (ps5q_05)",
+   "sha256": "4e29504b2f51a63be04e8999cb0ed94f5007598e90844b1e988752ad5140c78a"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/8b2ad35e07c46f807cc3c178709989bd_ps3q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 3 (ps3q_05)",
+   "sha256": "30a63bf4725df05e1e538f79cb9a4697ff8f51c46571a270674668e08ae3d255"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/94516dec016c4ea0c6508fbf4af34aa6_quiz3_handout.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 3 (quiz3_handout)",
+   "sha256": "5fc79822b6d41afe6c18c1e9c735cd5a06db814f78be5c98910d1e8c4aa0ab2c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/a88d2281a1e26b3bf73fab2c6eafee2b_ps4s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 4, with solutions (ps4s_05)",
+   "sha256": "fa66b70adfe10afba8d72fa9bdc94d7a642f4187c3d4ce9a2008159f189940c3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/abdf1f1857e97244a382201b2460e8af_quiz3_4_21.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 3 (quiz3_4_21)",
+   "sha256": "44ef836d9392e83f173f31f87ca4d6a5c0411eba51082a2058e01ffbb151da22"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/b7afc686be066c101fa2ebd888448837_quiz1_s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 1, with solutions (quiz1_s)",
+   "sha256": "fc29026a89f8c3fc38fb2de99d69470a12e39278dd75c953dcfe8983e00306ec"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/b9d86f0c4140859678660e0dc2e893c3_quiz3_s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 3, with solutions (quiz3_s)",
+   "sha256": "52661e3a2bb359139f736fbb49b60f1a1929996020229c7bab39a42d43935805"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/d396e0d08ff91aa121a3b8359e0878bd_quiz2_s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 2, with solutions (quiz2_s)",
+   "sha256": "a570e6ff36c581ee4a1e78089ac2e8e43f9ad4a7a3d6d2748496c3eae75a4607"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/d559fbc17a6955f7fe6603820ab85227_ps4q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 4 (ps4q_05)",
+   "sha256": "bd2c7a5ed672adb541048f1474a894e1c87fc4379e44475416c7e1bbf012f8c7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/d5f58214ff3ed35b4543998652d82e91_quiz2ho.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Quiz 2 (quiz2ho)",
+   "sha256": "a453b5a30f3a994ac0e35c3213eb6025403dd76ebbc9a9ce6ff7b2198435953f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/e28a6c1031f3a86b9254a46c0e782dc2_ps5s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 5, with solutions (ps5s_05)",
+   "sha256": "f4c1892ad7076b9609d6aaffede5d2a008b392e3ebc73b23f85a32d380a8de67"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/e8facdde055b714679a14f2580bbaa1e_ps7q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 7 (ps7q_05)",
+   "sha256": "d205eef20d4afdf8e74006b5baa9b8e994fcd2fdac042c6d831e006cf4592e5e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/ea85fbd593eb296ada273fa0486e08c4_ps2s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 2, with solutions (ps2s_05)",
+   "sha256": "faf5d3bbb3fdea9320252a08486775e7590fb24aa3b3adcf2569eb2bb1dc48a3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/eb3cdcd0ebcc731e615df12b57de84c4_final_handout.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Final exam (final_handout)",
+   "sha256": "45fbec7051d7fc8210a5468fe9f2e9ee84091548470a0a92624f12ee3bd54fae"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/edd52c3885f0b14df92d927690d48936_ps6s_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 6, with solutions (ps6s_05)",
+   "sha256": "8c46a25f74a9f5e1b7bee9e6f890402c88b5eeb2b0192bc541cc727d804b3d9f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/efe45d4357c7f43d16741393cd30225f_ps2q_05.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 2 (ps2q_05)",
+   "sha256": "35d8f87cf0ee97904e1ed50b8ab78c265543a17068aa2ddd06f485463992b3ee"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/f85d401be7f10166e67b0bba10db2773_pset1s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 1 (pset1s)",
+   "sha256": "4ab11ad1b59d3c433137554e1cea0fd5e72ba4c9dc87ea6125a41ebb2cf19d84"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/d9e4b1cfd6a7b2d1a504c79c26875d95_ps1q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 1 (ps1q)",
+   "sha256": "c8c21853c1bfa2dac521cfcbc24003309646548804728f45de85229ee7616e17"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/6790bfd87a4f910ffb41a918e35a2c9e_ps1s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 1, with solutions (ps1s)",
+   "sha256": "5c0d334325cbe6f2e10bb92b9a049f20ef987d39a3a987af610fd2c8d75a72d0"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/3e38cd0d11e13c741f3e4ed669e14580_ps2q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 2 (ps2q)",
+   "sha256": "bc9f2c35da7f2bdf57ed8371fea3c24549258931b4cfbb60a0fc48a7d452af58"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/a2528d6913087e658fee07278abb4122_ps2s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 2, with solutions (ps2s)",
+   "sha256": "a6bcae08461a42a1c535c9be24738ef1b375efba4ad6de1953deb0a8d2ef1227"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/1969e846bb3c6e6880d9b9489b0f06ec_ps3q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 3 (ps3q)",
+   "sha256": "07d2b1358f701756ea56b831b010b84c2ff6ba350896939795ae20bf55b7643b"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/a46768c7e6658161c6709ded2551344a_ps3s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 3, with solutions (ps3s)",
+   "sha256": "942e4016433e004b1c26369d6211d0eca35e770dde085424d4d36b498fd186e9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/90fa5d2c6fe8cd0c3e5512a456fa3c9d_ps4q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 4 (ps4q)",
+   "sha256": "4752564300486e7834c18c457e485c34c87277c6a953afedca971e29ff64fb19"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/07ee7d9402772e2ae0de854c907200e7_ps4s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 4, with solutions (ps4s)",
+   "sha256": "143cb16632f0e2d4bcc56dcbb89d3abb4f694e948f7b72d6d13a1f7705f72534"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/de5522dd1b9afbe47c9d0659db24fc98_ps5q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 5 (ps5q)",
+   "sha256": "505847d0c23add4ff10ac884f36740572d48dc087517967b17dd023ec0e341ef"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/99256ca34d026a931d2f636b34a5c532_ps5s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 5, with solutions (ps5s)",
+   "sha256": "9bd381e85fb0063518d651aca4ba18b4c8e5e10ca41debd6bcd04f8b76e349dd"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/62a89f024fbd3e11bac202a45e8094d0_ps6q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 6 (ps6q)",
+   "sha256": "b6bf7e706253400bd31e8aa6eacea5ea67a0d32776d6bc19da144965c4245dac"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/820a5fb77a030038628fb335ac81e3f7_ps6s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 6, with solutions (ps6s)",
+   "sha256": "c71173b33df572cb6b088a89f887604a12e1b921c097693a63a9ba474d2bcef3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/0c05c2edcdff87bad8f4a08a8288246e_ps7q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 7 (ps7q)",
+   "sha256": "f1b276b44128771b3ff428b6794eb53c97ce1d84c2c601bfce9200024064dadd"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/cbd5c0280120f1181f214ac506c3fdd3_ps7s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 7, with solutions (ps7s)",
+   "sha256": "d1464e4cef48b082e1fab433ab10d786fd2ed0ef354f64bbfb04f1c7c83cb625"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/8eff9c249b09d0472eac97510071ae67_ps8q.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 8 (ps8q)",
+   "sha256": "1a98888ebf323413a9bfe26d923a88208c8f24ef1d51eb551d7c927689774f8e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/4b45158ac69c3c55478baeed62ec4576_ps8s.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Problem set 8, with solutions (ps8s)",
+   "sha256": "3baf5a07c1a53265a0bef214cce5df61c6cea825f8a09674eb031af28cf276cf"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/cdce1ff6ec4dbbee9fb96346d009c41d_section19_review.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: section19 review review (section19_review)",
+   "sha256": "a3a74e32520787a4a9d591b258e89043a45b08344a5995528589db07efc319d5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-014-introductory-biology-spring-2005/9a37141f8b89da6b8294d81d296e9eaf_Section6Review.pdf",
+   "title": "MIT 7.014 Introductory Biology, Spring 2005: Section6Review review (Section6Review)",
+   "sha256": "a49d56a322ffcd4ddad3bcab795143dc5276a8542b58525ebb465a1adbdf18ed"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam01.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 1 (mit18_05_s22_exam01)",
+   "sha256": "a613da7596bc236cc996826a4c0034c432643cb6a02ba3077c28a92d27d511ab"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam01_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 1, with solutions (mit18_05_s22_exam01_sol)",
+   "sha256": "3d387d65226c3db6216671649216190e92a37dcd9312a2ba8179c4cb96d6c053"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam02.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 2 (mit18_05_s22_exam02)",
+   "sha256": "8aa3c1889cca0e75b0c223a5c2f139e1180e05d9c52f31a9d9a7ae90e242ff36"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam02_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 2, with solutions (mit18_05_s22_exam02_sol)",
+   "sha256": "daa3618ee3a8151a7bf60f9c56fb0358113233df7879b00dac2146217a3a1db9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam1_rev_list.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 1 review (mit18_05_s22_exam1_rev_list)",
+   "sha256": "9539c895d5d4dccaa9e49099509e6691a7210df37072b7405d0784d485ca58cb"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam1_rev_pset.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 1 review (mit18_05_s22_exam1_rev_pset)",
+   "sha256": "3b530534f6237ea562dabaa3b82ceba320a1d2670e6ec68e3e29968a495c7305"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam1_rev_pset_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 1 review, with solutions (mit18_05_s22_exam1_rev_pset_sol)",
+   "sha256": "9c019901b9a08c7352387a806dff617b8f890e325cbf015d18fb5f961c3d74ba"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam2_rev_pset.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 2 review (mit18_05_s22_exam2_rev_pset)",
+   "sha256": "eaa0add4ce3b27aa2eb9dd9bc71d09ab6551ffeee6a76fe0fdd0c0e9437b1121"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam2_rev_pset_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Exam 2 review, with solutions (mit18_05_s22_exam2_rev_pset_sol)",
+   "sha256": "14bf756d2138ca2a31135e61ef11c09557c93d9e4b6ea67e0706ae4a07adbebe"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam_final.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Final exam (mit18_05_s22_exam_final)",
+   "sha256": "ea81c5cec816c91dec509c00ca56b62616bcc210a563900e38e6a468b7ae9a38"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_exam_final_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Final exam, with solutions (mit18_05_s22_exam_final_sol)",
+   "sha256": "71acf48c3606631e54f6bdfa4b40d3b26d83f69687fcd6e1bbc79d21cc37d299"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_examf_rev_pset.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: mit18 05 s22 examf rev pset review (mit18_05_s22_examf_rev_pset)",
+   "sha256": "5f4bd4d6c2e6590a9bb92828b4909f6d16a3acd742676d0bdbe19698c580c2d4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_examf_rev_pset_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: mit18 05 s22 examf rev pset sol review, with solutions (mit18_05_s22_examf_rev_pset_sol)",
+   "sha256": "bbc098e8032762cd1b56a306eb228b0552678235b0beb3450d793321bbf80622"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01_all.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1 (mit18_05_s22_prac_exam01_all)",
+   "sha256": "c9018c34ad839b2a4d3a967d78282a4669b6264d06f6b27e0c8e3b6f810c85db"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01_all_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1, with solutions (mit18_05_s22_prac_exam01_all_sol)",
+   "sha256": "983590c070e6ef251af2ab4223f8c4ec40c0d168a08cf03725fb770c21d3045e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01a.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1 (mit18_05_s22_prac_exam01a)",
+   "sha256": "f05951137bdc41ec3cb53d851bba4794718242ffdb8089607512fa085522c968"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01a_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1, with solutions (mit18_05_s22_prac_exam01a_sol)",
+   "sha256": "80d4e187346fe12939db52c6c7a20140420d5686cd943a2d0b8af4c8ae1e82b6"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01b.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1 (mit18_05_s22_prac_exam01b)",
+   "sha256": "2d56eb2f6ac37d7fb560acb73fe1bb65049c87c2b3d926747c95621d7bf9a803"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam01b_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 1, with solutions (mit18_05_s22_prac_exam01b_sol)",
+   "sha256": "b298a81f7c7d0c0948ae74b308581a284bc711b3ba915ccf99cbfe3b32c6980e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02_post.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2 (mit18_05_s22_prac_exam02_post)",
+   "sha256": "a4e61922cb446b42cc282d6c3b11272dc97fd61085c6be393bb0062688849342"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02_post_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2, with solutions (mit18_05_s22_prac_exam02_post_sol)",
+   "sha256": "15da062b231e281c6b4e08456840ecf93f3a2ea76a1e945e705ce7a1cec9fd16"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02a.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2 (mit18_05_s22_prac_exam02a)",
+   "sha256": "b0a8bf86cff0822d1d6b900a0d504413657291c6d1e0c7153d0e26011534d025"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02a_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2, with solutions (mit18_05_s22_prac_exam02a_sol)",
+   "sha256": "c29501f459a7cdbdc85a475ac22c4f64328a9ee33c52264ffa0308d952658469"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02b.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2 (mit18_05_s22_prac_exam02b)",
+   "sha256": "db02e622ae0fff37c075d8a25f1c359a1fb10929ff7a1ef5dfc7ae59ad6784c7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam02b_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Exam 2, with solutions (mit18_05_s22_prac_exam02b_sol)",
+   "sha256": "6481264a70bcedc8b7da9bef5423c278c46f5ff524530fdf792e6930aa169a5b"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam_final.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Final exam (mit18_05_s22_prac_exam_final)",
+   "sha256": "c1ddf163a51f24426efde358751b46530cd6f6270ba43e5be138daed5dd9354c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam_final_probability.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Final exam (mit18_05_s22_prac_exam_final_probability)",
+   "sha256": "c24e6064c9143de7bf260fb6240505111de8314a6e3885c548972134a7c0258c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam_final_probability_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Final exam, with solutions (mit18_05_s22_prac_exam_final_probability_sol)",
+   "sha256": "578d2f49bb94b43434dcc778ead5e6d4e9eaf6e826de828ccdd05f855661c877"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_prac_exam_final_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice Final exam, with solutions (mit18_05_s22_prac_exam_final_sol)",
+   "sha256": "15304e9bd82f867849fece252a43ac8767fa538b853db7470ebdd7f397347ba5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset01.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 1 (mit18_05_s22_pset01)",
+   "sha256": "e817a3d95c4c19031848f5c1398ef0c63705dba747f5edd68e45ac46cda6240f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset01_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 1, with solutions (mit18_05_s22_pset01_sol)",
+   "sha256": "ae37a8c47c362ec9bd4a00eaba6e96dc53c44f2163dc19f14cb2cecbf19c830a"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset02.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 2 (mit18_05_s22_pset02)",
+   "sha256": "28b7f6e90ff8e1996351c5df8850270147909665a9f9fea3250c8f47d27fd0d4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset02_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 2, with solutions (mit18_05_s22_pset02_sol)",
+   "sha256": "6282752a7f9eb436a551af60cf09446a93256b7b937796126049ffff810100d4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset03.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 3 (mit18_05_s22_pset03)",
+   "sha256": "29002d59f9956fb8a0c6e8870c091a37cdfd18bbebf806eda855ed45c1e08d52"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset03_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 3, with solutions (mit18_05_s22_pset03_sol)",
+   "sha256": "035aac517d4aa7de6ad878d7e464229464ed1b9c813d97ca356ebf0546d22cfe"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset04.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 4 (mit18_05_s22_pset04)",
+   "sha256": "cc83c35f1ea92efb5ada112794c93e2f409cacd6e992fbe6cc47c5f708da057f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset04_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 4, with solutions (mit18_05_s22_pset04_sol)",
+   "sha256": "f62e91a1de8425ef74ba07a315d9b6ed2800e12e1591551c31770a7d8d10b06d"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset05.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 5 (mit18_05_s22_pset05)",
+   "sha256": "bbba81851b447be414814d3834249c4f4314c6037dba26bba8b37a73dfdf0e6f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset05_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 5, with solutions (mit18_05_s22_pset05_sol)",
+   "sha256": "e7af4e04ba03d0d60311917aa35793d10555edda565cf137c6a8e248c7fe9d91"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset06.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 6 (mit18_05_s22_pset06)",
+   "sha256": "c2a9b8dd2894855d63eec715bab14b8b28eeab5ad02b81ca00cd3a7bd27d9048"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset06_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 6, with solutions (mit18_05_s22_pset06_sol)",
+   "sha256": "3d26cd4c41a7f071d021f829954dcdf133f274fbe146ef240b62f4db89bcd97d"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset07.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 7 (mit18_05_s22_pset07)",
+   "sha256": "d597e101ea34a54fe42a616704d506e5ac6d8c7b3bdaebbd3ecfd292c33e7165"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset07_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 7, with solutions (mit18_05_s22_pset07_sol)",
+   "sha256": "6adb92007f179f0b9280c7f86eb1c17e1b660957ef20ac3a25ae2183f8cb25bc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset08.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 8 (mit18_05_s22_pset08)",
+   "sha256": "b9f58b3605c3eb046801524125779fa538f6498004f2be877b93df8c52e15bd9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset08_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 8, with solutions (mit18_05_s22_pset08_sol)",
+   "sha256": "914292fb664abcb8c0597896a69ad928cd1f844d4857ee54ba252e1aec39e0cb"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset09.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 9 (mit18_05_s22_pset09)",
+   "sha256": "c294cb5702da75f3741535e0db0fbbdf7b157f0ce2581e4e513d4e80bb05f2dd"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset09_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 9, with solutions (mit18_05_s22_pset09_sol)",
+   "sha256": "773ca092abb3e7e845c04435820de81ebb88ceb3c6e841b1591da5521dcba412"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset10.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 10 (mit18_05_s22_pset10)",
+   "sha256": "47bcfcae920fc143d2fda892e16d56b713179f5934a344022276c0a1911a0902"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset10_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 10, with solutions (mit18_05_s22_pset10_sol)",
+   "sha256": "e37ba6c1317c5ea4f9948d3bcf7cb396843e4f2d76e26aa1d4942b76bd8da5c8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset11.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 11 (mit18_05_s22_pset11)",
+   "sha256": "85148a06298d3a72fcfc6bea2e748a481a14c1349649cb1093f6368c535768dc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_pset11_sol.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Problem set 11, with solutions (mit18_05_s22_pset11_sol)",
+   "sha256": "391caca3576cedb14d4270e387f2cfc1aa5346e2f91594fb280737d53a173389"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_rquiz-instructions.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: mit18 05 s22 rquiz-instructions (mit18_05_s22_rquiz-instructions)",
+   "sha256": "52ce102bfbec135255b64e205436eabf19589e4cc5290c3ee70e7b059d5d6a5f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_rquizpractice-instructions.pdf",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Spring 2022: Practice mit18 05 s22 rquizpractice-instructions (mit18_05_s22_rquizpractice-instructions)",
+   "sha256": "0ec60c70a7cc858478de75c348be121682d56d2d01a665d567af9a753525e782"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/06d3e8ab9f799709099276f6e90d0f92_finalinfo.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Final exam information (finalinfo)",
+   "sha256": "b0c7f892fc857e35a1b0860b48c20ef9b2de217bf96b66cb15dbe81ee89789cb"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/0de42d141df2c5f775500cd21c54074c_Exam1_FA08.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 1 (Exam1_FA08)",
+   "sha256": "fd1acf02bbcc45990b2cfc35a8fde1b497b85d69521cfa5253badea635c72a08"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/13bd7395453603d7602601ada6bb5599_exam3info.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 3 information (exam3info)",
+   "sha256": "8a31a64858f4dc2cb14d0e580e0509bc41d189a7a166258b6a307196b7853899"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/19559e245ff46c2515127c37eaf61975_Exam2_FA08.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 2 (Exam2_FA08)",
+   "sha256": "5074e4896cfde9da76569d68a2b8df4e885aea484014ce693470ee6adc9f1d43"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/1e2d20e12496ba9eebe361d0b7bdd114_Exam2_Eqns.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 2 (Exam2_Eqns)",
+   "sha256": "7a2a15ccc9409c2183f7d25422f6e02a6594e66598be997bc706bd9e992725b6"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/5ec141103f2929b0f3b5f70f1610e4cd_exam1info.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 1 information (exam1info)",
+   "sha256": "4bd27fdb6c71ea266d5203a000fa673f8c45f9807a7e7e6880b3c928fc4c9a14"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/8611b34f5f40e34b842b56ec08a0e840_Exam3_FA08.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 3 (Exam3_FA08)",
+   "sha256": "0d50c44f2064d1b4da0e4dd10fc7b7a61835b4a8714b05d8066c9e91c470f87f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/a03c8d83dd777cd504f9a42ae356f23e_Exam1_Eqns.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 1 (Exam1_Eqns)",
+   "sha256": "28cf1902d3850e4d06908363e814edc645db7a90a138db84228f706e2ff5af98"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/ad783ec8bf08ab18f7e922c00527f4b7_Exam3_Eqns.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 3 (Exam3_Eqns)",
+   "sha256": "2b04981611f3440e16b56891643bfd90fd96ca22b65b32c1f3911c9c3ccce033"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/5-111-principles-of-chemical-science-fall-2008/ec23c7946c16aab6d3278fe3a3103232_exam2info.pdf",
+   "title": "MIT 5.111 Principles of Chemical Science, Fall 2008: Exam 2 information (exam2info)",
+   "sha256": "ff0f55819748d9550c21272ff662efa81bdec9b84ad36055324e28b6f2f345cf"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_exam1.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Exam 1 (mit14_04f20_exam1)",
+   "sha256": "a2aab97e11b09afe83a6a7413e18b6f4cd24f22b41d7df5430c2bc70b81baf52"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_exam2.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Exam 2 (mit14_04f20_exam2)",
+   "sha256": "81b8868736cecd2dd89b788830216315c1d4849656fe4925f7b5adb02710edf7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_exam3.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Exam 3 (mit14_04f20_exam3)",
+   "sha256": "2feeb249eb1c4b7b3cbaf6faab4be1509ceffdaf6c234c847f29d8fcc4d81831"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_pset1.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Problem set 1 (mit14_04f20_pset1)",
+   "sha256": "1b333e645a554d869e167239526bfad26ff0c7c58311a4c9a94876d5eff1732f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_pset2.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Problem set 2 (mit14_04f20_pset2)",
+   "sha256": "ce6b0808798fe344b4766cd564494f7e2b558bf071fc64c710a33e801e8a5e5f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_pset3.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Problem set 3 (mit14_04f20_pset3)",
+   "sha256": "98a1199604c7194253bbc716fe8602fba78192f08593a1d3b6155280b54db9a3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_pset4.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Problem set 4 (mit14_04f20_pset4)",
+   "sha256": "c55d91d13f23d959677693e1827fc99bc560cf85911f6ef858c92d6d9c15ee70"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/14-04-intermediate-microeconomic-theory-fall-2020/mit14_04f20_pset5.pdf",
+   "title": "MIT 14.04 Intermediate Microeconomic Theory, Fall 2020: Problem set 5 (mit14_04f20_pset5)",
+   "sha256": "674ea17d095a0e0e1e2b2f4394de1ab4655148926d9cf2921b1c9270b7db8be9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/22297c2a6dcf06d82e93ee4af115e91a_MIT18_06S10_pset1_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 1, with solutions (MIT18_06S10_pset1_s10_soln)",
+   "sha256": "6b5486a2f40a6a6bde5fa5b0dba2ac10c175bff00e139c0db435ee192a3d9db7"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/45790724487e46dcc02f55d0fc092ab7_MIT18_06S10_Final_Answers.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Final exam, with solutions (MIT18_06S10_Final_Answers)",
+   "sha256": "5cd631db8dfbc266d766c9fc2eb8e0e7a52226083dc317379825b9aaae5048aa"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/4d1ef28c0836e81caec9122a69c7b931_MIT18_06S10_pset7_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 7, with solutions (MIT18_06S10_pset7_s10_soln)",
+   "sha256": "147450302a4d79502d789426939e171b7ce8dfebad4aa2fbc666e0508d3e0f3f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/4ece22f9c707878e1e57b9840469490e_MIT18_06S10_pset4_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 4, with solutions (MIT18_06S10_pset4_s10_soln)",
+   "sha256": "a0ee7322f100b7559082145ab06bdef2b3b2e4d72d0169fc176936fe2d443dbb"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/58e62cc93e3e8b6cb52e72fa5830fc4e_MIT18_06S10_pset9_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 9, with solutions (MIT18_06S10_pset9_s10_soln)",
+   "sha256": "055bb017b5133ea480ebe2f8f4e6c384d966eb642938f3ccf9843ad93fee4993"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/6e0208c1241f197797f2757d680740c0_MIT18_06S10_pset8_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 8, with solutions (MIT18_06S10_pset8_s10_soln)",
+   "sha256": "a0f081d62d0091ee7dcc2a7b05958f3153ba2d47e775624d42426ada3f030290"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/892238e7e16a658abd5813bea8399170_MIT18_06S10_exam2_s10.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 2 (MIT18_06S10_exam2_s10)",
+   "sha256": "ca54e2175f51c144e678668e7e3aee3c6cfc8be229ccdf06f57bcc238a8fa842"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/99823819ffda7c97ddee8abd68ca8764_MIT18_06S10_pset3_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 3, with solutions (MIT18_06S10_pset3_s10_soln)",
+   "sha256": "59019949974ac56bda750b5879d9860507803392a384db2f12037a5954827fd9"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/ace08d2d5a7b321229f191765c5ff2e3_MIT18_06S10_pset6_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 6, with solutions (MIT18_06S10_pset6_s10_soln)",
+   "sha256": "9126b0f204142e3f6e4cfa853ef571092c6d21e27e68ae4707be4955319c363f"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/b799045edd80df18879088bcf872b214_MIT18_06S10_Final_Exam.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Final exam (MIT18_06S10_Final_Exam)",
+   "sha256": "b00f7875413fe86fd6d33ecb7b5e959d76a9e3f3e93c4bca51716dbb2133d151"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/b7efef974f7a2c8b5c925f5ea8fc9152_MIT18_06S10_exam1_s10_sol.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 1, with solutions (MIT18_06S10_exam1_s10_sol)",
+   "sha256": "d263d3417d722e3f0f93b67aeff95bb7ae7d896554114e3af0d86363f2258d59"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/c72789c2ac2ccaf5568a024c662882d2_MIT18_06S10_exam3_s10.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 3 (MIT18_06S10_exam3_s10)",
+   "sha256": "a2388d7d6506b111d12f9c61d79511f7d4577bf9c0d7040633444e102f57dc6d"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/d039352aaa83a27f11bb2b3778ecfa96_MIT18_06S10_pset2_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 2, with solutions (MIT18_06S10_pset2_s10_soln)",
+   "sha256": "e8d01d249fff0ea7d9a8f85a672a74ee498e1464264cefd87fdc94c4eb55a6f8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/d669bf89c103559d51427d0916c5db61_MIT18_06S10_exam2_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 2, with solutions (MIT18_06S10_exam2_s10_soln)",
+   "sha256": "bba3056cc2f8e29b5656f95fec248bcfe0cd79a3d2c9157a895fb3518c5dafc4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/e6ea5d4104066f874afe1c34e06b8268_MIT18_06S10_pset10_s10_sol.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 10, with solutions (MIT18_06S10_pset10_s10_sol)",
+   "sha256": "780940ab2945b211a071dba2a81a66ebb41fcb7b19df838f2833112047300f7c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/e9bbec7a9a25a87715e8edd75e21d7b9_MIT18_06S10_exam1_s10.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 1 (MIT18_06S10_exam1_s10)",
+   "sha256": "b5f28732378182d884e9cf7dcc711ea7c8bdba288c7933975697a1db10a2fff2"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/edf08929f3b2b435c7d8ca85e8d5118d_MIT18_06S10_exam3_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Exam 3, with solutions (MIT18_06S10_exam3_s10_soln)",
+   "sha256": "ae83b5f53fbbcb2253ae8a14b6c69f154ffe8ef7695dd00489dfcab040259e40"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/18-06-linear-algebra-spring-2010/ef8cf047287bc629eb243a691340c823_MIT18_06S10_pset5_s10_soln.pdf",
+   "title": "MIT 18.06 Linear Algebra, Spring 2010: Problem set 5, with solutions (MIT18_06S10_pset5_s10_soln)",
+   "sha256": "87e6312572339b0bec0f82cfc493611ed15d3cc38d4b8bc2c1fb97c297b5a2dc"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/1540d568fa5aa2b8b5fa1f32aadf1eb0_MIT7_013S13_Pset_1Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 1, with solutions (MIT7_013S13_Pset_1Sol)",
+   "sha256": "f1a472ad4f8dab23012b0b6ca47e1c86b549a10730da0e2f526625a181a36f4e"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/157bef7d0ddee306bb3b811ef680d487_MIT7_013S13_Pset_2.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 2 (MIT7_013S13_Pset_2)",
+   "sha256": "0118b20eba824b0d9a04ca46c6502a75888a20656fe5ff9c97a0a3ea4ec06f98"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/1c08ecf047689289a65e8cc7fb8c41f3_MIT7_013S13_Pset6S.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 6 (MIT7_013S13_Pset6S)",
+   "sha256": "22930d43f97fc45c99afb1c0257431653d151bf37a324fe8bd74c4601c7317ab"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/225d4b2aea64642edd6b3f0180a6239a_MIT7_013S13_Exam_1.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 1 (MIT7_013S13_Exam_1)",
+   "sha256": "0f3adcce18f5478d55a3920134b20e7c326ba167e848735d7bd40b2e3de90a60"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/2e7a5c7f348db8dceb6d993307d54652_MIT7_013S13_Final_SP09Q.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2009: Final exam (MIT7_013S13_Final_SP09Q)",
+   "sha256": "e4ae19c10820a81a7b3201e7dc5338879ac72b37f5578d6a1bdf0dc83fd4c5a5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/355929539b6e24476808f62770dcbe89_MIT7_013S13_Pset_4Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 4, with solutions (MIT7_013S13_Pset_4Sol)",
+   "sha256": "c65bb9372bd0ec96265dbd7a56bb592fbd56c1fc17e596118592f181b86c9cd5"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/57536c5995736eac73499e535e0ada61_MIT7_013S13_Exam_2.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 2 (MIT7_013S13_Exam_2)",
+   "sha256": "b4be90833b4e6d4e0c112cd6219524a9ca4d43fcdcebc772a01320a98e39716a"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/6ba63a3a7f289073fc80b51364639f4e_MIT7_013S13_Exam_3.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 3 (MIT7_013S13_Exam_3)",
+   "sha256": "3f90f2d72e56fbc8137392946aed4956fc6fed0e3c1bc65fca704c118343870b"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/73866394228c3f1e070477fbbed4ab8d_MIT7_013S13_Pset7Q.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 7 (MIT7_013S13_Pset7Q)",
+   "sha256": "347a9e24bb250730fc93c5ac754d34dedd1eafab39f54e6f330ed56d3383fdb2"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/77775716ad7bf53be4df88652cdb916c_MIT7_013S13_Exam_2Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 2, with solutions (MIT7_013S13_Exam_2Sol)",
+   "sha256": "370a3e440091c2fd89db8b058757c2db476efd2b79faebc1b462526eb1d63b60"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/8b7e5116946adbf2831171a011a86272_MIT7_013S13_Pset_6.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 6 (MIT7_013S13_Pset_6)",
+   "sha256": "26d55969e79437c3eb4b5f7be2ed3fd31db76f0db0357cd91308484685ddbbda"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/8e9d4fc56dddcbd017b808bc2ee570f1_MIT7_013S13_Pset_5.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 5 (MIT7_013S13_Pset_5)",
+   "sha256": "632dc26d927da3e61e15ba8eb2704effa87e6282dc7684a29230ad007518fb18"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/8f6fbd546c0ef7f59d5c0ba22bab4fbe_MIT7_013S13_Pset7S.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 7 (MIT7_013S13_Pset7S)",
+   "sha256": "37ef33f3350d1285f6db0dc6598ce46862d174ba70ae06b3bd14d4778faac006"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/b7b74b4a8e864b0d40c75869b33e3520_MIT7_013S13_Pset_2Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 2, with solutions (MIT7_013S13_Pset_2Sol)",
+   "sha256": "ec4a07ecd23d37e080dfdbdc04325adac2a2cd8cbd9b9ac32572d4daa58762d3"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/bf64b5c0974d21a081747f9727e86f84_MIT7_013S13_Exam_3Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 3, with solutions (MIT7_013S13_Exam_3Sol)",
+   "sha256": "ac632233729f068bb02804c87b3f3b40bc2696618cbf16d462420a92451d0662"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/c1e61b9e8394f34cb242d2007dc45c7b_MIT7_013S13_Pset_3.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 3 (MIT7_013S13_Pset_3)",
+   "sha256": "e77fb2af13613e6d040eb580d28e48f7773a99c3a483426f55f06059682f4235"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/cb6f27f3e77416aed346d108237f1686_MIT7_013S13_Pset_3Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 3, with solutions (MIT7_013S13_Pset_3Sol)",
+   "sha256": "19e051b3cc4e7770068488708c0f040931ffd582ef4da84b96c63c1028036db4"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/cc8dca3c86361dd6a07b3e947bbb4379_MIT7_013S13_Exam_1Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Exam 1, with solutions (MIT7_013S13_Exam_1Sol)",
+   "sha256": "37c3019aed20e4c2c7405cd2db3b0c0664ed5872e190c78551f6c7bddf3952d8"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/dfcbaaa85b9107ac55661f5bfcc3d85f_MIT7_013S13_Pset_5Sol.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 5, with solutions (MIT7_013S13_Pset_5Sol)",
+   "sha256": "b23591db6489693a1e4d4aed9e191ab74a54268d65f93e8e5bb9b6f7b031918c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/e2855fafed6e34e606eb63749df0e2f8_MIT7_013S13_Pset_1.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 1 (MIT7_013S13_Pset_1)",
+   "sha256": "b1849ecc6d729811d819c0bcd3fad8c007cae605db371fa038d4d83f1d33168c"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/e5d6befe98036ed41f72c0876ae14898_MIT7_013S13_Final_SP09-S.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2009: Final exam, with solutions (MIT7_013S13_Final_SP09-S)",
+   "sha256": "2c3212831eead9f06644dde6d3a012c05c14bbe18e38bed5fa67c9cd06f95295"
+  },
+  {
+   "url": "https://ocw.mit.edu/courses/7-013-introductory-biology-spring-2013/e71885e3f21e37fecc215691c862d6d3_MIT7_013S13_Pset_4.pdf",
+   "title": "MIT 7.013 Introductory Biology, Spring 2013: Problem set 4 (MIT7_013S13_Pset_4)",
+   "sha256": "0de45f07d4fc1edc97d58b25e440de86f733e483789f9cd3368bc058aacb12de"
+  }
+ ]
+}

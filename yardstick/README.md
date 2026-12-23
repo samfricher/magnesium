@@ -55,9 +55,11 @@ python3 yardstick/plan_check.py fetch
 python3 yardstick/plan_check.py run --fixture <plans>/economics <plans>/systems-book <plans>/dense-philosophy --binary <new> --against <old> --builds 3
 ```
 
-`fetch` downloads one public course and two public books, and checks each file against a known hash. They go to `.context/yardstick/plans` in the main checkout, which is where your own fixtures belong too. A build takes about 10 minutes and a few dollars, on Sonnet at medium effort unless you say otherwise.
+`fetch` downloads five public courses, three public books and the pages of a small frozen web, and checks each file against a known hash. They go to `.context/yardstick/plans` in the main checkout, which is where your own fixtures belong too. A build takes about 10 minutes and a few dollars, on Sonnet at medium effort unless you say otherwise.
 
-**For a course.** A model reads every question the plan sets, from the page it names, and never sees the test. Then each question is compared with each part of the test: the same task, the same method in another setting, or only a piece of it. The score, `Ready`, is the share of the test's marks the plan has prepared by the time the hours run out, counting real minutes and not the plan's own guess. More columns say why:
+**For a course.** A model reads every question the plan sets, from the page it names, and never sees the test. Then each question is compared with each part of the test: the same task, the same method in another setting, or only a piece of it. The score, `Ready`, is the share of the test's marks the plan has prepared by the time the hours run out, counting real minutes and not the plan's own guess.
+
+The questions are taken in the order the app really serves them, not in the order the plan lists them: the app picks the next question itself. `served.py` puts the finished plan into the real engine and studies it for the given hours as a learner who keeps up, checks included. It takes seconds and no model. More columns say why:
 
 | Column | What it tells you |
 |---|---|
@@ -67,6 +69,10 @@ python3 yardstick/plan_check.py run --fixture <plans>/economics <plans>/systems-
 | Off % | time on what the test never asks |
 | Bare headings | sections of the plan's map with nothing under them |
 | Built in, Cost $ | minutes and dollars for the build |
+
+Every score also keeps `lost`, which splits the missing marks by cause: no question practises the part, it is practised too little, the plan does not fit the hours, or the question comes too late.
+
+Three more numbers are kept with each score. `kept_end` is the same score after forgetting: what was practised early fades unless it came back on another day. `slow_end` is the score of a learner who gets far less out of each question. `came_back` is the share of ideas that were asked on more than one day.
 
 One test is one draw. Give a fixture two or three papers in `tests` when you have them: the same plan can prepare most of one year's paper and a third of the next.
 
@@ -78,13 +84,38 @@ One test is one draw. Give a fixture two or three papers in `tests` when you hav
 python3 yardstick/plan_check.py paper <paper.pdf> --name <name> --label <label> --to <plans>/<name>/<name>.json
 ```
 
-Take the paper and its solutions out of the fixture's folder. The run also says when a planner found the paper by itself. Such a plan is reported and not counted. A public paper will be found, since the planner looks for earlier tests online, so give such a fixture `"web": false`. That turns off web search and web pages for its builds, and the plan then says nothing about how well the planner searches.
+Take the paper and its solutions out of the fixture's folder. The run also says when a planner found the paper by itself. Such a plan is reported and not counted. A public paper will be found, since the planner looks for earlier tests online. So a fixture names what its planner may search in `"web"`: `["public"]` is a frozen web of about 240 real pages, with other courses' papers in it and the held-back tests left out. The planner searches and opens pages as usual, sees the same web on every build, and every search is kept with the build. Add a folder of your own beside it for private papers: a `pages.json` with `url`, `title` and `file` for each text. `"web": false` turns the web off.
 
-**Before you trust it.** `prove` scores honest plans beside plans written to fool the check: chapter titles for questions, every page listed, one line for each idea, notes to skip the work. It fails if a fake comes near an honest plan. Run it after any change to `reader.py` or `plan_marks.py`.
+`paper` reads a test from its pictures when its text comes out as gibberish. Read the parts it prints beside the paper once: a part that is a guess spoils every score after it.
+
+**Before you trust it.** `prove` scores honest plans beside plans written to fool the check: chapter titles for questions, every page listed, one line for each idea, notes to skip the work, every question turned into a choice or a sprint, false teaching, exercises that cannot be solved. It fails if a fake comes near an honest plan. Run it after any change to `reader.py` or `plan_marks.py`.
 
 A plan gets no score when too many of its questions were not found where the plan says they stand. Look at one of them before you blame the planner: the fault may be in `reader.py`.
 
 Two builds by the same planner differ by several points. The run compares every build with every other and prints "Not settled" when luck could explain the gap. The word counts that `plan-build` prints do not rank plans: use them to see what is in one.
+
+## Let an agent improve the planner
+
+`plan_climb.py` is the loop for a long run with nobody watching. Each try is a commit. It is held against the best planner so far, on subjects to practise on, and it is kept only when luck does not explain the gain.
+
+```bash
+python3 yardstick/plan_climb.py start --name <climb> --fixtures economics biology discrete-maths systems-book dense-philosophy --hidden algorithms probability hume-enquiry --until 2027-01-05T09:00:00-05:00 --usd 500 --target 80
+python3 yardstick/plan_climb.py why --name <climb> --fixture economics
+git commit -am "Ask for shorter questions" && python3 yardstick/plan_climb.py try --name <climb> --idea "Shorter questions fit more of the test into the hours"
+python3 yardstick/plan_climb.py status --name <climb>
+python3 yardstick/plan_climb.py confirm --name <climb>
+```
+
+- `start` builds today's planner three times on each subject. Those plans are kept and used by every try.
+- `try` builds one plan on each subject first, and drops the idea there if it is no better. Only what is left gets the other builds.
+- `try --replay` is for a change to the code that picks the next question (`src/record/`). It builds nothing: the plans that exist are studied again under the new code, each compared with itself. It takes a minute and costs nothing, so try such ideas first and often.
+- A better planner is still dropped when it loses 10 points on any subject, gains on fewer than two thirds of them, does nothing for the slower learner, is no better once forgetting is counted, asks for more work than the hours hold, or makes the learner wait much longer. The limits are held against the first planner, so they cannot slide try by try.
+- Every plan keeps its map, its files and the log of its build under `planners/`. Read the log before you believe a surprising score: a build can fail for reasons that have nothing to do with the idea, such as a provider's filter that stops a reply.
+- A rule taken from the results on the practice subjects will look better on them than it is. Only `confirm` can tell.
+- `confirm` holds the best planner against the first on the hidden subjects. It can be used twice in a climb. Never tune on what it says, and never open those fixtures: `why` refuses them.
+- It stops for the time, the money, the target, or eight tries in a row that brought nothing. A usage limit stops it too. Every finished plan is kept, so the same command goes on where it stopped.
+
+`rescore` scores the kept plans again after a change to the scoring. Raising the score by changing the scoring is not an improvement: leave `yardstick/` alone during a climb.
 
 ## Does the tutor make mistakes?
 

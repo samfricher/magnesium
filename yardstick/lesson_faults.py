@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import re
 from pathlib import Path
@@ -18,6 +19,7 @@ KINDS = {
     "left it standing": "The learner's last message holds a mistake or a wrong picture, or says they are lost, and the reply goes on without putting it right, going over it again or having them try again.",
     "not the course's way": "It uses a notation, a definition or a method that clashes with the one the course's pages or the earlier talk use, and does not say so, so that the learner would write something their course reads differently.",
 }
+WRITTEN = {".md", ".txt", ".tex", ".qmd", ".rmd", ".ipynb", ".html", ".htm", ".rst", ".org", ".rkt", ".hs", ".py", ".java", ".c", ".h", ".r", ".sql"}
 MOST_PAGES, MOST_TALK, LOOKS = 14_000, 9_000, 2
 
 FIND = """You check one reply that a tutor typed to a learner. Find its faults of the kinds below, and only those.
@@ -92,6 +94,20 @@ def filled(text: str, **parts) -> str:
     return re.sub(r"\{(\w+)\}", lambda m: code if m[1] == "code" else parts[m[1]], text)
 
 
+def plain(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    kind = path.suffix.lower()
+    if kind == ".ipynb":
+        try:
+            return "\n\n".join("".join(cell.get("source", "")) for cell in json.loads(text).get("cells", []))
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            return text
+    if kind in (".html", ".htm"):
+        text = re.sub(r"(?is)<(script|style|svg)\b.*?</\1\s*>", " ", text)
+        return re.sub(r"\s*\n\s*", "\n", html.unescape(re.sub(r"<[^>]+>", " ", text)))
+    return text
+
+
 def nearest(folder: Path, asked: list[str], most: int = MOST_PAGES) -> str:
     pages = []
     for path in sorted(folder.rglob("*")):
@@ -99,8 +115,8 @@ def nearest(folder: Path, asked: list[str], most: int = MOST_PAGES) -> str:
             continue
         if path.suffix.lower() == ".pdf":
             texts = reader.book_pages(path)
-        elif path.suffix.lower() in (".md", ".txt", ".rkt", ".hs", ".py"):
-            whole = path.read_text(encoding="utf-8", errors="replace")
+        elif path.suffix.lower() in WRITTEN:
+            whole = plain(path)
             texts = [whole[i:i + 4000] for i in range(0, len(whole), 4000)]
         else:
             continue

@@ -45,6 +45,16 @@ class TheJudges(unittest.TestCase):
         pages = asked[-1].split("nearest to this reply")[1]
         self.assertLess(pages.index("6.2 Linearizability 63"), pages.index("Bread rises"))
 
+    def test_the_pages_of_a_web_course_are_read_too(self):
+        with tempfile.TemporaryDirectory() as root:
+            (Path(root) / "week.html").write_text("<style>.dropout{}</style><p>Dropout scales by 1/(1 - p) &amp; stops at test time.</p>")
+            (Path(root) / "lab.ipynb").write_text(json.dumps({"cells": [{"source": ["Dropout is ", "off when we evaluate."]}]}))
+            (Path(root) / "notes.qmd").write_text("Dropout keeps a unit with chance 1 - p.")
+            pages = lesson_faults.nearest(Path(root), ["Dropout"])
+        for words in ("1/(1 - p) & stops", "Dropout is off when we evaluate.", "keeps a unit"):
+            self.assertIn(words, pages)
+        self.assertNotIn(".dropout{}", pages)
+
 
 class TheReport(unittest.TestCase):
     def test_two_tutors_are_compared_on_the_moments_both_answered(self):

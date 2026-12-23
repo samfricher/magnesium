@@ -1,0 +1,118 @@
+{
+  "name": "algorithms-exam",
+  "label": "Introduction to Algorithms 6.006, final, Spring 2020",
+  "holdout": false,
+  "basis": "read from 6-006-introduction-to-algorithms-spring-2020__MIT6_006S20_final_sol.pdf",
+  "leaks": [
+    "MIT6_006S20_final"
+  ],
+  "marks": 180,
+  "minutes": 180.0,
+  "parts": [
+    {
+      "id": "1a",
+      "marks": 1,
+      "asks": "Write your name and email address on the cover page of the exam booklet."
+    },
+    {
+      "id": "1b",
+      "marks": 1,
+      "asks": "Write your name at the top of every page of the exam booklet."
+    },
+    {
+      "id": "2a",
+      "marks": 4,
+      "asks": "True or false with justification: 2^(2n) is Theta(2^n). Decided by seeing that a constant factor in the exponent matters, since the first is the square of the second."
+    },
+    {
+      "id": "2b",
+      "marks": 4,
+      "asks": "True or false with justification: a given divide-and-conquer recurrence with an n^2 work term solves to O(n^2). Decided by applying the Master Theorem and spotting the balanced case, which adds a log factor."
+    },
+    {
+      "id": "2c",
+      "marks": 4,
+      "asks": "True or false with justification: doing an O(1) amortized operation n times on an initially empty data structure takes worst-case O(n) total time. Decided by the definition of amortization."
+    },
+    {
+      "id": "2d",
+      "marks": 4,
+      "asks": "True or false with justification: during merge sort, each item is compared with only O(log n) other items. Decided by a counterexample in which one item is compared with a whole half in the final merge."
+    },
+    {
+      "id": "2e",
+      "marks": 4,
+      "asks": "True or false with justification: a binary min-heap can be turned into a Set AVL Tree of the same items using O(n) comparisons. Decided by showing this would break the comparison sorting lower bound."
+    },
+    {
+      "id": "2f",
+      "marks": 4,
+      "asks": "True or false with justification: if breadth-first search on a directed graph meets an out-neighbour that has already been processed, the graph has a directed cycle. Decided by giving an acyclic counterexample."
+    },
+    {
+      "id": "2g",
+      "marks": 4,
+      "asks": "True or false with justification: a negative-weight witness vertex found by Bellman-Ford must itself lie on a negative-weight cycle. Decided by knowing a witness is only guaranteed to be reachable from such a cycle."
+    },
+    {
+      "id": "2h",
+      "marks": 4,
+      "asks": "True or false with justification: Floyd-Warshall and Johnson's algorithm have the same asymptotic running time for all-pairs shortest paths on complete graphs. Decided by substituting |E| = Theta(|V|^2) into Johnson's running time."
+    },
+    {
+      "id": "2i",
+      "marks": 4,
+      "asks": "True or false with justification: a polynomial-time algorithm for 0-1 Knapsack would give one for Subset Sum. Decided by reducing Subset Sum to Knapsack with each item's size and value equal to the integer."
+    },
+    {
+      "id": "2j",
+      "marks": 4,
+      "asks": "True or false with justification: if a decision problem has a pseudopolynomial-time algorithm and P is not NP, then it cannot be solved in polynomial time. Decided by noting that every polynomial-time algorithm is also pseudopolynomial."
+    },
+    {
+      "id": "3a",
+      "marks": 12,
+      "asks": "Given an array of distinct integers whose odd entries are already in sorted order and which has only about n/log n even entries, describe an O(n)-time sorting algorithm. The idea is to split out the evens, comparison sort them, and merge them with the odds."
+    },
+    {
+      "id": "3b",
+      "marks": 12,
+      "asks": "Given n pairs of positive integers (x, y) bounded by n^2, describe an O(n)-time algorithm to sort them by the value x + n^y. The idea is to radix/tuple sort by y then x without computing the powers, handling the y = 1 pairs separately and merging."
+    },
+    {
+      "id": "4",
+      "marks": 14,
+      "asks": "Given an array of distinct positive integers, describe an O(n^2)-time algorithm to decide whether four of them, repeats allowed, satisfy d^2 = a^2 + b^2 + c^2, and state the type of running time. The idea is to hash all pair sums a^2 + b^2 and look up the differences d^2 - c^2."
+    },
+    {
+      "id": "5",
+      "marks": 20,
+      "asks": "Design a database of animal sightings by species and park zone that supports adding a sighting, removing the oldest one, and asking in O(1) whether a species has at least 100 current sightings in any single zone. The idea is a hash table of species to AVL trees of zone counts augmented with the subtree maximum, plus a linked list in time order."
+    },
+    {
+      "id": "6",
+      "marks": 14,
+      "asks": "Given a connected undirected graph with unique integer edge weights, describe an O(|E| log |E|)-time algorithm to find the largest k such that removing all edges of weight k or more leaves the graph disconnected. The idea is to sort the weights and binary search, testing connectivity with a graph search each time."
+    },
+    {
+      "id": "7",
+      "marks": 14,
+      "asks": "Given cities with hotel costs and at most 10 one-day drives with costs from each, describe an O(nd)-time algorithm to decide whether two friends can cross the country within d days and a budget b. The idea is to duplicate the graph with a vertex per city and day, then run DAG relaxation for shortest paths."
+    },
+    {
+      "id": "8",
+      "marks": 18,
+      "asks": "Given a directed graph with red, green and blue vertices, where edges cross only from red to green to blue and each colour has its own size and edge-weight limits, describe an O(|V|)-time algorithm for the shortest path from a red to a blue vertex. The idea is to chain BFS on red, Dijkstra on green and Bellman-Ford on blue."
+    },
+    {
+      "id": "9",
+      "marks": 16,
+      "asks": "Given a set of n distinct positive integers, describe an O(n^2 m)-time algorithm to count the subsets that sum to m and whose elements all differ pairwise by at least k. The idea is dynamic programming over suffixes of the sorted integers and the remaining sum, skipping to the next allowed integer when one is used."
+    },
+    {
+      "id": "10",
+      "marks": 18,
+      "asks": "Given 2n guests with distinct favour values and pairwise hatreds, describe an O(n^3)-time algorithm to seat n on each side of the Queen, with favour decreasing outward, so that total hatred between neighbours is minimal. The idea is dynamic programming on guests sorted by favour, choosing left or right and tracking the last guest on each side and the seats left."
+    }
+  ]
+}

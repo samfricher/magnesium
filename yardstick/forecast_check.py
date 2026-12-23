@@ -40,7 +40,7 @@ def copied(folder: Path, into: Path) -> Path:
 def later_day_answers(store: Path) -> list[dict]:
     with closing(sqlite3.connect(store / "record.sqlite")) as db:
         moves = dict(db.execute("SELECT item, moved_to FROM item_moves ORDER BY move_no")) if has(db, "item_moves") else {}
-        struck = {n for n, off in db.execute("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no") if off} if has(db, "answer_strikes") else set()
+        struck = {n for n, off in dict(db.execute("SELECT answer_no, struck FROM answer_strikes ORDER BY strike_no")).items() if off} if has(db, "answer_strikes") else set()
         events = [(at, 1, day, item, None) for at, day, item in db.execute("SELECT t.at_ms, t.day, x.item FROM touches x JOIN turns t USING(turn_no)")]
         for number, at, day, item, mark, helped, source, guess in db.execute(
                 "SELECT a.answer_no, a.at_ms, a.day, m.item, m.mark, a.help, m.source, a.guess FROM answers a JOIN marks m USING(answer_no)"):
@@ -142,6 +142,9 @@ def text(rows: list[dict], sides: list[str]) -> str:
     body = [[names[side], f"{100 * sum(r[side] for r in fair) / len(fair):.0f}%", f"{sum(loss(r[side], r['right']) for r in fair) / len(fair):.3f}"] for side in [*sides, "share"]]
     out = [f"{len(fair)} real answers on {days} mornings, given unaided on a later day than the idea was first met. {100 * right:.0f}% were right.",
            "", table(["Who", "said would be right", "miss an answer"], body), "", "A lower miss is better. The share right so far is the guess to beat.", ""]
+    silent = [r for r in rows if r not in fair]
+    if silent:
+        out += [f"{len(silent)} more such answers are left out, because a scheduler gave no forecast for the idea that morning. {100 * sum(r['right'] for r in silent) / len(silent):.0f}% of them were right.", ""]
     if "old" in sides:
         out.append(verdict(fair, "new", "old", names))
     out.append(verdict(fair, "new", "share", names))
