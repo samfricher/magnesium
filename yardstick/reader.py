@@ -86,9 +86,9 @@ def pdf_pictures(path: Path, first: int, last: int, into: Path) -> list[Path]:
 
 
 def pages_for(task: Task, folder: Path, own: Path | None, into: Path, look: bool) -> tuple[str, list[Path]]:
-    places = [root / task.path for root in (own, folder) if root and task.path]
-    if not task.path and own:
-        places = sorted(own.rglob("drills.md"))
+    named = [root / task.path for root in (own, folder) if root and task.path]
+    written = sorted(own.rglob("drills.md")) if own and (task.kind == "task" or not task.path) else []
+    places = [*named[:1], *written, *named[1:]] if own else named
     path = next((p for p in places if p.is_file()), None)
     if path is None:
         return "", []
@@ -118,6 +118,8 @@ def key_of(task: Task, text: str, pictures: list[Path]) -> str:
 
 def read(tasks: list[Task], folder: Path, own: Path | None, kept: Path, name: str = model.SONNET) -> dict[str, dict]:
     found = first_look(tasks, folder, own, kept, name, look=False)
+    named = [replace(t, kind="question") for t in tasks if t.kind == "task" and t.path and not found[t.id]["found"]]
+    found |= {k: v for k, v in first_look(named, folder, own, kept, name, look=False).items() if v["found"]}
     lost = [t for t in tasks if not found[t.id]["found"]]
     moved = [m for m in (elsewhere(t, folder) for t in lost) if m]
     if moved:
