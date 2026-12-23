@@ -243,6 +243,11 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             .map(|found| found.n)
     };
 
+    let takes = |task: &str| {
+        view.and_then(|view| view.takes.get(task))
+            .copied()
+            .unwrap_or(costs.fresh)
+    };
     let mut fresh: Vec<Entry> = Vec::new();
     let mut papers: Vec<Entry> = Vec::new();
     for one in untried {
@@ -290,6 +295,7 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
             None => fresh.push(Entry {
                 home: String::new(),
                 homes: Vec::new(),
+                minutes: takes(&set),
                 item: set,
                 why: Why::New,
                 form: None,
@@ -300,7 +306,6 @@ pub(crate) fn line_up(waiting: Waiting) -> Vec<Entry> {
                 paper: Vec::new(),
                 first_pass: false,
                 likely: Vec::new(),
-                minutes: costs.fresh,
                 need: 1.0,
                 opening: false,
                 teaches: BTreeSet::new(),

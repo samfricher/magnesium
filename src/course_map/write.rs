@@ -1485,6 +1485,22 @@ fn set_blocks(
             ));
         }
         let tasks = ids(tx, &block.tasks)?;
+        if !block.takes.is_empty() && block.takes.len() != block.tasks.len() {
+            return Err(format!(
+                "block {} has {} tasks and {} takes: give one number of minutes for each task, in the same order",
+                n + 1,
+                block.tasks.len(),
+                block.takes.len()
+            ));
+        }
+        for (task, minutes) in block.tasks.iter().zip(&block.takes) {
+            tx.execute(
+                "INSERT INTO takes(task, minutes) VALUES (?1, ?2)
+                 ON CONFLICT(task) DO UPDATE SET minutes = excluded.minutes",
+                params![need_item(tx, task)?, (*minutes).max(1)],
+            )
+            .map_err(fail)?;
+        }
         let mut done = block.done.as_deref().map(valid_day).transpose()?;
         let mut spent = block.spent.map(i64::from);
         if done.is_none()

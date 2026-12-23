@@ -87,7 +87,7 @@ pub(crate) struct CourseMapRequest {
     pub(crate) remove_items: Vec<String>,
     #[serde(default)]
     #[schemars(
-        description = "write: {old id: item id}: the old id's answers then count for the item, even if it was never on the map."
+        description = "{old id: item id}: the old id's answers then count for the item, on the map or not."
     )]
     pub(crate) move_items: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -132,7 +132,7 @@ pub(crate) struct CourseMapRequest {
     pub(crate) placements: Vec<PlacementWrite>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
-        description = "Any action: one line when Magnesium or the folder failed you. The learner does not see it."
+        description = "One line when Magnesium or the folder failed you. Hidden from the learner."
     )]
     pub(crate) problem: Option<String>,
 }
@@ -169,7 +169,7 @@ pub(crate) struct ItemWrite {
     pub(crate) parent: Option<String>,
     #[serde(default)]
     #[schemars(
-        description = "form: one way an idea is asked (parent: the idea). bridge: ideas joined in one problem. section: a place in a file."
+        description = "form: one way an idea is asked (parent: the idea). bridge: ideas joined in one problem."
     )]
     pub(crate) kind: Option<ItemKind>,
     #[serde(default)]
@@ -284,19 +284,21 @@ pub(crate) struct BlockWrite {
     #[serde(default)]
     pub(crate) sections: Vec<String>,
     #[serde(default)]
-    #[schemars(description = "Ordered task item ids.")]
+    #[schemars(description = "Task ids, in order.")]
     pub(crate) tasks: Vec<String>,
+    #[serde(default)]
+    pub(crate) takes: Vec<u32>,
     #[serde(default)]
     pub(crate) minutes: Option<u32>,
     #[serde(default)]
     #[schemars(
-        description = "worked (guided steps), test (a problem first), question, teach, or paper."
+        description = "worked (guided steps), test (problem first), question, teach or paper."
     )]
     pub(crate) opens_with: Option<String>,
     #[serde(default)]
     pub(crate) note: Option<String>,
     #[serde(default)]
-    #[schemars(description = "Completion date YYYY-MM-DD.")]
+    #[schemars(description = "YYYY-MM-DD.")]
     pub(crate) done: Option<String>,
     #[serde(default)]
     pub(crate) spent: Option<u32>,
@@ -383,7 +385,7 @@ pub(crate) struct SlotWrite {
     )]
     pub(crate) sure: Sure,
     #[schemars(
-        description = "Item ids it may ask, likeliest first; a section only for short questions on all of it."
+        description = "Item ids it may ask, likeliest first; a section for short questions on all of it."
     )]
     pub(crate) items: Vec<String>,
     #[schemars(description = "Evidence: papers, homework, words.")]

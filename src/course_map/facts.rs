@@ -118,6 +118,7 @@ pub(crate) struct Map {
     pub(crate) targets: Vec<Target>,
     pub(crate) scope: BTreeMap<String, Vec<ScopeRow>>,
     pub(crate) blocks: BTreeMap<String, Vec<Block>>,
+    pub(crate) takes: BTreeMap<String, i64>,
     pub(crate) carried: BTreeMap<String, Vec<Carry>>,
     pub(crate) traces: Vec<Trace>,
     pub(crate) planned: BTreeMap<String, BTreeMap<String, i64>>,
@@ -323,6 +324,14 @@ impl Map {
             let (target, block) = row.map_err(fail)?;
             map.blocks.entry(target).or_default().push(block);
         }
+        let mut statement = conn
+            .prepare("SELECT task, minutes FROM takes")
+            .map_err(fail)?;
+        map.takes = statement
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(fail)?
+            .collect::<Result<_, _>>()
+            .map_err(fail)?;
         let mut statement = conn
             .prepare("SELECT target, idea, by_item, reserve FROM carried ORDER BY target, idea")
             .map_err(fail)?;
