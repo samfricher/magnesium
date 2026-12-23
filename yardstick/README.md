@@ -12,8 +12,8 @@ Neither looks at how a lesson, a plan or a schedule reads. `trial` checks one th
 | Drawn questions a day | Range, on average | Truth |
 |---|---|---|
 | Four | 38 to 99% | 81% |
-| One | 24 to 99% | 78% |
-| Four, with as many lost as in the live lessons | 15 to 99% | 81% |
+| One | 22 to 99% | 78% |
+| Four, with as many lost as in the live lessons | 14 to 99% | 81% |
 
 Magnesium draws one question for each half hour of the plan's next block, at least one and at most six a day. So a plan made of blocks under an hour gets the second row.
 
