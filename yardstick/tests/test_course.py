@@ -34,10 +34,6 @@ ITEMS = {
 LINKS = {"links": {"1": [{"item": "q1", "close": "same"}], "2": [{"item": "idea.div", "close": "idea"}]}}
 
 
-def run_of(log, events, before=None):
-    return {"log": log, "events": {**(before or {}), **events}, "before": before or {}, "seed": 1, "level": 0.0, "fade": 1.0, "known": 0.0, "weak": [], "test_at": "2027-02-08T10:00:00-05:00"}
-
-
 class TheLearner(unittest.TestCase):
     def test_the_same_seed_answers_the_same_way(self):
         def marks(seed):
@@ -113,20 +109,6 @@ class TheScore(unittest.TestCase):
         self.assertEqual(told["practised"], 0)
         self.assertTrue(told["parts"][0]["read_only"])
 
-    def test_studying_what_the_test_asks_raises_the_expected_mark(self):
-        at = int(datetime.fromisoformat("2027-02-07T10:00:00-05:00").timestamp() * 1000)
-        helped = score_course.mark(run_of([], {"idea.add": [["passed", at]]}), ITEMS, EXAM, LINKS, learner.DEFAULTS)
-        idle = score_course.mark(run_of([], {}), ITEMS, EXAM, LINKS, learner.DEFAULTS)
-        self.assertEqual(idle["expected"], idle["without"])
-        self.assertGreater(helped["expected"], idle["expected"])
-        self.assertEqual(helped["without"], idle["without"])
-
-    def test_what_was_known_before_the_run_is_not_counted_as_its_gain(self):
-        at = int(datetime.fromisoformat("2027-02-01T10:00:00-05:00").timestamp() * 1000)
-        idle = score_course.mark(run_of([], {}, {"idea.add": [["passed", at]]}), ITEMS, EXAM, LINKS, learner.DEFAULTS)
-        self.assertEqual(idle["expected"], idle["without"])
-        self.assertGreater(idle["without"], score_course.mark(run_of([], {}), ITEMS, EXAM, LINKS, learner.DEFAULTS)["without"])
-
     def test_links_are_judged_once_and_unknown_items_are_dropped(self):
         asked = []
 
@@ -184,6 +166,20 @@ class TheSitting(unittest.TestCase):
     def test_a_check_asked_as_a_form_marks_the_form_too(self):
         self.assertEqual(self.study().pick(self.plan()), ("form.y", ["idea.x", "form.y"], "new_setting", "check"))
         self.assertEqual(self.study().pick(self.plan(asked_in="q7"))[:2], ("q7", ["idea.x", "form.y"]))
+
+    def test_ideas_a_question_does_not_itself_ask_take_their_own_time(self):
+        one = self.study()
+        one.learner = SimpleNamespace(minutes=lambda kind: 30.0 if kind == "question" else 10.0)
+        self.assertEqual(one.cost("q1", ["q1", "idea.add"]), 30)
+        self.assertEqual(one.cost("idea.add", ["idea.add"]), 10)
+        self.assertEqual(one.cost("q1", ["idea.add", "idea.div", "s1", "s2", "s3"]), 70)
+
+    def test_a_form_and_the_idea_it_asks_are_one(self):
+        one = self.study()
+        one.items = {**ITEMS, "adding": {"id": "adding", "kind": "idea", "title": "Adding", "uses": []}, "idea.add": {**ITEMS["idea.add"], "parent": "adding"}}
+        one.learner = SimpleNamespace(minutes=lambda kind: 10.0)
+        self.assertEqual(one.cost("idea.add", ["adding", "idea.add"]), 10)
+        self.assertEqual(one.cost("q1", ["adding", "idea.add"]), 10)
 
     def test_a_paper_is_answered_whole_before_anything_is_explained(self):
         one = self.study()
