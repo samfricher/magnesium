@@ -8,6 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import check_plan_build
 import model
 import plan_check
 import plan_marks
@@ -122,6 +123,14 @@ class Comparing(unittest.TestCase):
             path.write_text('{"permissions": {"allow": ["Skill(magnesium:learn)"]}}')
             plan_check.off_the_web(Path(root))
             self.assertEqual(load(path)["permissions"], {"allow": ["Skill(magnesium:learn)"], "deny": ["WebFetch", "WebSearch"]})
+
+    def test_a_step_that_claude_code_refused_does_not_stop_the_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root) / "stream.jsonl"
+            log.write_text('{"type": "system", "subtype": "permission_denied", "message": "Permission for this action was denied"}\n'
+                           '{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Agent", "input": {"subagent_type": "planner"}}]}}\n')
+            self.assertEqual([r["subagent_type"] for r in check_plan_build.planning_trace(log)["subagent_runs"]], ["planner"])
+            self.assertEqual(check_plan_build.searches(log), [])
 
     def test_a_plan_whose_questions_were_not_found_gets_no_number(self):
         score = {"exam": "real", "end": 0.0, "half": 0.0, "mixed_end": 0.0, "plan_minutes": 90, "minutes": 60, "off_test": 100, "unread": 4, "read_well": False}
