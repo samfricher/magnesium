@@ -1,4 +1,5 @@
 import hashlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -9,11 +10,13 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_plan_build
+import frozen_web
 import model
 import plan_check
 import plan_marks
+import served
 import reader
-from common import load
+from common import load, save
 from plan_marks import Step
 
 EXAM = {"name": "real", "parts": [{"id": "1", "marks": 30, "asks": "add"}, {"id": "2", "marks": 10, "asks": "divide"}]}
@@ -55,10 +58,28 @@ class Marks(unittest.TestCase):
         self.assertEqual(first, {"adds two numbers": {"1": "same"}})
         self.assertEqual((first, len(asked)), (again, 1))
 
+    def test_credit_needs_the_thinking_time_the_part_takes(self):
+        test = {"minutes": 90, "parts": [{"id": "proof", "marks": 10}, {"id": "define", "marks": 2}], "marks": 12}
+        self.assertEqual(plan_marks.worth(30, {"proof": "same"}, test), 1.0)
+        self.assertLess(plan_marks.worth(1, {"proof": "same"}, test), 0.1)
+        self.assertLess(plan_marks.worth(1, {"proof": "method", "define": "method"}, test), plan_marks.worth(1, {"define": "method"}, test))
+        self.assertEqual(plan_marks.worth(1, {"proof": "piece"}, test), 1.0)
+
+    def test_one_question_cannot_claim_a_whole_book(self):
+        book = {"ideas": 12, "parts": [{"id": f"i{n}:why", "marks": 1} for n in range(48)]}
+        self.assertEqual(plan_marks.worth(10, {f"i{n}:why": "method" for n in range(5)}, book), 1.0)
+        self.assertLess(plan_marks.worth(90, {f"i{n}:why": "method" for n in range(48)}, book), 0.2)
+        self.assertLess(plan_marks.worth(0.5, {"i1:why": "method", "i2:why": "method"}, book), 0.3)
+
+    def test_a_question_takes_at_least_the_time_one_takes_in_a_real_lesson(self):
+        task = reader.Task("a", "a", "task", None, "", None, None)
+        walk = plan_marks.steps([{"n": 1, "tasks": ["a"]}], [task], {"a": {"found": True, "does": "x", "minutes": 0.5}}, {}, {"parts": [{"id": "1", "marks": 10}]})
+        self.assertEqual(walk[0].minutes, plan_marks.QUICKEST)
+
     def test_a_question_that_was_not_found_costs_time_and_earns_nothing(self):
         tasks = [reader.Task("a", "A", "task", None, "", None, None), reader.Task("b", "B", "task", None, "", None, None)]
         read = {"a": {"found": True, "does": "adds", "minutes": 10, "demand": "use"}, "b": {"found": False, "does": "", "minutes": 0, "demand": "recall"}}
-        walk = plan_marks.steps([{"n": 1, "tasks": ["a", "b", "a"]}], tasks, read, {"adds": {"1": "same"}})
+        walk = plan_marks.steps([{"n": 1, "tasks": ["a", "b", "a"]}], tasks, read, {"adds": {"1": "same"}}, {"parts": [{"id": "1", "marks": 10}]})
         self.assertEqual([(s.id, s.minutes, s.links) for s in walk], [("a", 10 * plan_marks.LESSON, {"1": "same"}), ("b", 10 * plan_marks.LESSON, {})])
 
 
@@ -80,6 +101,10 @@ class Reading(unittest.TestCase):
             named = reader.Task("a", "A", "task", "Study/drills.md", "", None, None)
             for task in (named, reader.Task("b", "B", "task", None, "", None, None)):
                 self.assertIn("this plan", reader.pages_for(task, folder, own, Path(root), False)[0])
+            under_a_lecture = reader.Task("c", "C", "task", "Lectures.pdf", "t3", None, None)
+            text = reader.pages_for(under_a_lecture, folder, own, Path(root), False)[0]
+            self.assertEqual(reader.stands(under_a_lecture, text), "drills.md, under its title")
+            self.assertEqual(reader.stands(under_a_lecture, "Lectures.pdf, pages 1 to 9: ..."), "Lectures.pdf, t3")
 
 
     def test_a_drill_is_read_where_it_is_written_whatever_file_the_plan_names(self):
@@ -116,6 +141,12 @@ class Comparing(unittest.TestCase):
         self.assertIn("is better", plan_check.compare(self.rows("old", [30, 35, 31]) + self.rows("new", [58, 52, 61])))
         self.assertIn("is worse", plan_check.compare(self.rows("old", [58, 52, 61]) + self.rows("new", [30, 35, 31])))
 
+    def test_the_odds_hold_when_there_are_too_many_ways_to_count(self):
+        same = [([50.0, 55, 60], [50.0, 55, 60])] * 6
+        first_only = [([50.0, 51, 52], [90.0, 91, 92])] + [([50.0, 50, 50], [50.0, 50, 50])] * 5
+        self.assertGreater(plan_check.chance(same), 0.9)
+        self.assertAlmostEqual(plan_check.chance(first_only), 0.1, delta=0.01)
+
     def test_a_planner_kept_off_the_web_keeps_its_other_rules(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / ".claude/settings.local.json"
@@ -144,6 +175,93 @@ class Comparing(unittest.TestCase):
             (Path(root) / "stream.jsonl").write_text('{"url": "https://example.org/F23_Final.pdf"}\n')
             self.assertEqual(plan_check.leaked(Path(root), [{"leaks": ["f23_final"]}]), ["f23_final"])
             self.assertEqual(plan_check.leaked(Path(root), [{"leaks": ["f24"]}]), [])
+            web = Path(root) / "web.jsonl"
+            web.write_text('{"tool": "web_search", "query": "f23_final pdf"}\n{"tool": "web_fetch", "url": "https://a.edu/f23_final.pdf", "found": false}\n', encoding="utf-8")
+            self.assertEqual(plan_check.leaked(Path(root), [{"leaks": ["f23_final"]}], web), [])
+            web.write_text('{"tool": "web_fetch", "url": "https://a.edu/F23_final.pdf", "found": true}\n', encoding="utf-8")
+            self.assertEqual(plan_check.leaked(Path(root), [{"leaks": ["f23_final"]}], web), ["f23_final"])
+
+
+class Served(unittest.TestCase):
+    def test_the_score_follows_the_order_the_app_serves(self):
+        exam = {"name": "t", "marks": 10, "minutes": 10, "parts": [{"id": "1", "marks": 5, "asks": "a"}, {"id": "2", "marks": 5, "asks": "b"}]}
+        plan = [plan_marks.Step(name, name, 10, {part: "same"}, True, 1) for name, part in (("a", "1"), ("b", "2"))]
+        order = [{"ref": "b", "why": "new", "minutes": 10, "sitting": 0}, {"ref": "form.b", "why": "check", "minutes": 6, "sitting": 1, "like": "b"}, {"ref": "form.x", "why": "new", "minutes": 10, "sitting": 1}]
+        walk = plan_marks.as_served(order, plan, exam)
+        self.assertEqual([(s.id, s.minutes, bool(s.links), s.block) for s in walk], [("b", 10, True, 0), ("form.b", 6, True, 1), ("form.x", 10, False, 1)])
+        told = plan_marks.score(walk, exam, 30, plan)
+        self.assertEqual((told["end"], told["best_end"], told["tasks"], told["missed"]), (50.0, 100.0, 2, ["1"]))
+        self.assertEqual((told["lost"], told["unplanned"]), ({"never": 0.0, "thin": 0.0, "hours": 0.0, "order": 50.0}, []))
+        self.assertGreater(told["slow_end"], plan_marks.score(walk[:1], exam, 30, plan)["slow_end"])
+        short = plan_marks.score(walk[:1], exam, 10, [plan[1], plan_marks.Step("c", "c", 10, {"1": "piece"}, True, 1)])
+        self.assertEqual((short["lost"], short["unplanned"]), ({"never": 40.0, "thin": 0.0, "hours": 10.0, "order": 0.0}, ["1"]))
+
+    def test_what_was_practised_fades_unless_it_comes_back_on_another_day(self):
+        exam = {"name": "e", "parts": [{"id": "1", "marks": 10, "asks": "one"}]}
+        on = lambda *days: plan_marks.remembered([plan_marks.Step(f"s{n}", "s", 10, {"1": "method"}, True, day, day=day) for n, day in enumerate(days)], exam, 60, 7)
+        self.assertLess(on(0), on(6))
+        self.assertLess(on(0, 0), on(0, 3))
+        self.assertLess(on(6), on(0, 6))
+        self.assertLess(on(0, 3, 6), 100)
+
+    def test_the_hours_are_spread_over_the_days(self):
+        self.assertEqual(served.sittings(600, 6), [(n * 6 // 6, 100.0) for n in range(6)])
+        self.assertAlmostEqual(sum(length for _, length in served.sittings(480, 14)), 480)
+        self.assertGreaterEqual(sum(length for _, length in served.sittings(720, 2)), 720)
+        self.assertLess(max(day for day, _ in served.sittings(720, 2)), 2)
+
+
+class FrozenWeb(unittest.TestCase):
+    def corpus(self, root: Path) -> Path:
+        corpus = root / "web"
+        corpus.mkdir()
+        pages = [("https://ocw.example.edu/econ/final_f07.pdf", "Microeconomics, Fall 2007: Final exam", "A monopolist faces demand P = 10 - Q."), ("https://bio.example.edu/quiz.pdf", "Biology: Quiz 1", "Name the enzyme.")]
+        for n, (_, _, text) in enumerate(pages):
+            (corpus / f"{n}.txt").write_text(text)
+        save(corpus / "pages.json", [{"url": url, "title": title, "file": f"{n}.txt"} for n, (url, title, _) in enumerate(pages)])
+        return corpus
+
+    def test_it_finds_opens_and_refuses_pages_and_keeps_a_log(self):
+        with tempfile.TemporaryDirectory() as root:
+            web, log = frozen_web.Web([self.corpus(Path(root))]), Path(root) / "log.jsonl"
+            call = lambda name, **given: frozen_web.answer(web, {"id": 1, "method": "tools/call", "params": {"name": name, "arguments": given}}, log)["result"]["content"][0]["text"]
+            self.assertTrue(call("web_search", query="microeconomics final exam monopolist").startswith("1. Microeconomics, Fall 2007"))
+            self.assertIn("demand P = 10 - Q", call("web_fetch", url="http://ocw.example.edu/econ/final_f07.pdf/"))
+            self.assertIn("404", call("web_fetch", url="https://ocw.example.edu/econ/final_f23.pdf"))
+            self.assertEqual(call("web_search", query="zebra"), "No results.")
+            self.assertEqual(plan_check.looked_up(log), {"searches": ["microeconomics final exam monopolist", "zebra"], "opened": ["http://ocw.example.edu/econ/final_f07.pdf/"], "missing": 1})
+
+    def test_only_the_tools_of_a_helper_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            plugin = Path(root) / "claude-plugin"
+            shutil.copytree(plan_check.REPO / "claude-plugin", plugin)
+            frozen_web.put_in(plugin, [Path(root)], Path(root) / "log")
+            for agent in (plan_check.REPO / "claude-plugin/agents").glob("*.md"):
+                before, after = agent.read_text().splitlines(), (plugin / "agents" / agent.name).read_text().splitlines()
+                self.assertEqual([line for line in before if "ools:" not in line], [line for line in after if "ools:" not in line])
+            self.assertIn("tools: " + ", ".join(frozen_web.NAMES), (plugin / "agents/lookup.md").read_text())
+            self.assertIn("disallowedTools: " + ", ".join(frozen_web.NAMES), (plugin / "agents/planner.md").read_text())
+            self.assertEqual(set(load(plugin / ".mcp.json")["mcpServers"]), {"magnesium", "web"})
+
+    def test_no_planner_is_handed_the_test_it_is_held_against(self):
+        given = {file["url"] for one in load(plan_check.PLANS / "public.json") for file in one["files"]} | {page["url"] for page in load(plan_check.PLANS / "web.json")["pages"]}
+        for one in load(plan_check.PLANS / "public.json"):
+            for name in one["fixture"].get("tests", []):
+                marks = load(plan_check.PLANS / name)["leaks"]
+                self.assertTrue(marks)
+                self.assertEqual([url for url in given if any(m.lower() in url.lower() for m in marks)], [])
+
+
+class Papers(unittest.TestCase):
+    def test_a_paper_whose_letters_come_out_wrong_is_read_from_its_pictures(self):
+        self.assertTrue(reader.garbled("Wkh prqrsrolvw kdv dq xszdug vorslqj PF fxuyh dqg idfhv ghpdqg " * 12))
+        self.assertFalse(reader.garbled("The monopolist has an upward sloping curve and faces the demand of this market. " * 12))
+
+    def test_no_test_part_is_a_guess(self):
+        for path in plan_check.PLANS.glob("*.json"):
+            value = load(path)
+            for part in value.get("parts", []) if isinstance(value, dict) else []:
+                self.assertNotRegex(part["asks"], "(?i)apparently|seems to|illegible|unreadable|cannot be read")
 
 
 class Files(unittest.TestCase):
@@ -153,12 +271,11 @@ class Files(unittest.TestCase):
             if isinstance(value, dict) and "parts" in value:
                 self.assertAlmostEqual(sum(p["marks"] for p in value["parts"]), value["marks"])
                 self.assertEqual(len({p["id"] for p in value["parts"]}), len(value["parts"]))
-            elif isinstance(value, dict):
+            elif isinstance(value, dict) and "ideas" in value:
                 known = {i["id"] for i in value["ideas"]}
                 self.assertTrue(all(i["misreading"] and i["source"] and set(i["rests_on"]) <= known - {i["id"]} for i in value["ideas"]))
         for one in load(plan_check.PLANS / "public.json"):
             self.assertTrue(plan_check.aims(SimpleNamespace(name=one["fixture"]["name"], path=Path("/nowhere"), data=one["fixture"])))
-            self.assertFalse([f for f in one["files"] if "final" in f["url"].lower()])
 
     def test_a_pretend_plan_is_read_like_a_real_one(self):
         with tempfile.TemporaryDirectory() as root:

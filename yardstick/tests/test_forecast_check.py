@@ -43,6 +43,17 @@ class TheAnswers(unittest.TestCase):
         answers = [(1, "2027-01-01", "add", "wrong", "none"), (101, "2027-01-02", "add", "right", "none")]
         self.assertEqual(self.found(answers, [(100, "2027-01-02", "add")]), [])
 
+    def test_an_answer_struck_out_and_put_back_counts_again(self):
+        answers = [(1, "2027-01-01", "add", "wrong", "none"), (100, "2027-01-02", "add", "right", "none")]
+        with tempfile.TemporaryDirectory() as root:
+            store = store_with(Path(root), answers)
+            with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS answer_strikes(strike_no INTEGER PRIMARY KEY, answer_no INTEGER, struck INTEGER, at_ms INTEGER)")
+            for struck, left in ((1, 0), (0, 1)):
+                with closing(sqlite3.connect(store / "record.sqlite")) as db, db:
+                    db.execute("INSERT INTO answer_strikes(answer_no, struck, at_ms) VALUES(2, ?, 0)", (struck,))
+                self.assertEqual(len(forecast_check.later_day_answers(store)), left)
+
 
 class TheVerdict(unittest.TestCase):
     def rows(self, days, new, old):
@@ -53,6 +64,11 @@ class TheVerdict(unittest.TestCase):
         self.assertIn("The new scheduler is closer.", said)
         said = forecast_check.text(self.rows(12, lambda right: 0.5, lambda right: 0.8 if right else 0.2), ["new", "old"])
         self.assertIn("The old scheduler is closer.", said)
+
+    def test_answers_without_a_forecast_are_counted_out_loud(self):
+        rows = self.rows(4, lambda right: 0.8, lambda right: 0.5)
+        rows[0]["new"] = None
+        self.assertIn("1 more such answers are left out", forecast_check.text(rows, ["new", "old"]))
 
     def test_two_mornings_settle_nothing(self):
         self.assertIn("Not settled.", forecast_check.text(self.rows(2, lambda right: 0.8 if right else 0.2, lambda right: 0.5), ["new", "old"]))

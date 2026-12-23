@@ -1,0 +1,168 @@
+{
+  "name": "biology-exam",
+  "label": "Introductory Biology 7.016, Exam 3, Fall 2018",
+  "holdout": false,
+  "basis": "read from 7-016-introductory-biology-fall-2018__MIT7_016F18exam3_soln.pdf",
+  "leaks": [
+    "MIT7_016F18exam3"
+  ],
+  "marks": 100,
+  "minutes": 50.0,
+  "parts": [
+    {
+      "id": "1a",
+      "marks": 2,
+      "asks": "Given that FGF is secreted by one cell and binds a receptor on a nearby target cell, choose whether the signaling is autocrine, paracrine, juxtacrine or endocrine. The short distance between different cells decides it."
+    },
+    {
+      "id": "1b(i)",
+      "marks": 2,
+      "asks": "From a list of FGF pathway proteins, pick all that contain a nuclear localization sequence. The idea is that proteins which must enter the nucleus to act need this signal."
+    },
+    {
+      "id": "1b(ii)",
+      "marks": 2,
+      "asks": "From a list of FGF pathway proteins, pick all that serve as transcription factors, meaning those that turn on expression of a target gene in the pathway."
+    },
+    {
+      "id": "1b(iii)",
+      "marks": 2,
+      "asks": "From a list of FGF pathway proteins, pick all that are translated on the endoplasmic reticulum membrane. Secreted and transmembrane proteins are the ones made there."
+    },
+    {
+      "id": "1b(iv)",
+      "marks": 2,
+      "asks": "From a list of FGF pathway proteins, pick all that have a lipid attached after translation to reach their final location. The idea is that lipid anchors hold otherwise cytosolic proteins at the plasma membrane."
+    },
+    {
+      "id": "1c #1",
+      "marks": 2,
+      "asks": "For a mutant FGF receptor that is always dimerized, fill in yes or no for active MAPK, proliferation, active AKT and survival with FGF present. Trace the effect of a constantly active receptor down both branches of the pathway."
+    },
+    {
+      "id": "1c #2",
+      "marks": 2,
+      "asks": "For a mutant overexpressing NF1, which promotes Ras GTP hydrolysis, fill in yes or no for active MAPK, proliferation, active AKT and survival with FGF present. Inactive Ras blocks only the MAPK branch, not the PI3K branch."
+    },
+    {
+      "id": "1c #3",
+      "marks": 2,
+      "asks": "For an ETS mutant lacking its MAPK binding domain, fill in yes or no for active MAPK, proliferation, active AKT and survival with FGF present. The block lies downstream of MAPK, so only proliferation is lost."
+    },
+    {
+      "id": "1d (survival)",
+      "marks": 3,
+      "asks": "For a double mutant with an always-dimerized FGF receptor and overexpressed NF1, say whether cell survival is increased, decreased or unchanged compared with wild type, and explain. The reasoning follows the Ras-independent PI3K/AKT/NFκB branch from the constantly active receptor."
+    },
+    {
+      "id": "1d (proliferation)",
+      "marks": 3,
+      "asks": "For a double mutant with an always-dimerized FGF receptor and overexpressed NF1, say whether cell proliferation is increased, decreased or unchanged compared with wild type, and explain. The reasoning is that inactive Ras blocks the MAPK/ETS/cyclin branch even though the receptor is active."
+    },
+    {
+      "id": "1e(i)",
+      "marks": 2,
+      "asks": "Classify the NF1 gene as a proto-oncogene, tumor suppressor, caretaker or none, given that it promotes Ras GTP hydrolysis. Switching off Ras restrains growth, which decides the class."
+    },
+    {
+      "id": "1e(ii)",
+      "marks": 2,
+      "asks": "Classify the ETS gene as a proto-oncogene, tumor suppressor, caretaker or none, using its role in turning on G1-cyclin and promoting proliferation."
+    },
+    {
+      "id": "1e(iii)",
+      "marks": 2,
+      "asks": "Classify the AKT gene as a proto-oncogene, tumor suppressor, caretaker or none, using its role as a kinase that promotes cell survival."
+    },
+    {
+      "id": "1e(iv)",
+      "marks": 2,
+      "asks": "Classify a gene that induces apoptosis as a proto-oncogene, tumor suppressor, caretaker or none. The idea is that losing a cell-death gene favours cancer."
+    },
+    {
+      "id": "1f",
+      "marks": 2,
+      "asks": "State where in the cell the FGF receptor protein is translated and explain how translation is targeted there. The answer rests on ER-bound ribosomes and an N-terminal signal sequence."
+    },
+    {
+      "id": "1g(I)",
+      "marks": 2,
+      "asks": "Name the post-translational modification that marks a mislocalized FGF receptor for breakdown by the proteasome (poly-ubiquitination)."
+    },
+    {
+      "id": "1g(II)",
+      "marks": 2,
+      "asks": "Name the type of non-covalent interaction most likely to make misfolded or partly folded proteins aggregate (hydrophobic interaction)."
+    },
+    {
+      "id": "1g(III)",
+      "marks": 2,
+      "asks": "Name the class of cellular proteins that prevents misfolded proteins from aggregating and helps them fold correctly (chaperones)."
+    },
+    {
+      "id": "2a",
+      "marks": 4,
+      "asks": "Given a lysine to glutamate mutation in the DNA-binding domain of E2F, predict the effect on DNA binding and on the G1 to S transition. The change from positive to negative charge, which repels DNA, decides it."
+    },
+    {
+      "id": "2b",
+      "marks": 4,
+      "asks": "Given that the papilloma virus protein E7 binds and inhibits RB, classify E7 as the product of an oncogene, tumor suppressor or caretaker gene and briefly explain. The idea is that blocking RB promotes growth."
+    },
+    {
+      "id": "2c",
+      "marks": 6,
+      "asks": "On a schematic of levels across the cell cycle, label the profiles for S-cyclin and Cdk, and explain how this drives progression through the cycle. The key is that Cdk levels stay constant while cyclins appear briefly, activate Cdk and are degraded."
+    },
+    {
+      "id": "2d(i)",
+      "marks": 3,
+      "asks": "Given a figure of mutagenized yeast colonies replica-plated from a low to a high temperature, circle the temperature-sensitive cdc mutants. These are the colonies that grow at the low temperature but not at the high one."
+    },
+    {
+      "id": "2d(ii)",
+      "marks": 3,
+      "asks": "Explain why a chemical mutagen is used rather than X-rays to make temperature-sensitive yeast mutants. The idea is that such mutants usually need missense mutations, not chromosomal deletions."
+    },
+    {
+      "id": "2e",
+      "marks": 7,
+      "asks": "Outline a laboratory experiment, not a computational one, to test whether cdc genes are conserved across species. The method is to put a human cdc gene into a temperature-sensitive yeast mutant and see whether it rescues growth at the restrictive temperature."
+    },
+    {
+      "id": "3a",
+      "marks": 5,
+      "asks": "Given a schematic of an intestinal crypt, explain why blocking cell migration along its lining leads to a polyp or adenoma. The idea is that dividing, mutated cells persist and keep growing instead of being shed."
+    },
+    {
+      "id": "3b",
+      "marks": 5,
+      "asks": "Explain why intestinal stem cells have fewer mutations than their descendants in the same lineage, and why this matters. The reasoning compares slow stem cell division with fast division of transit amplifying cells."
+    },
+    {
+      "id": "4a",
+      "marks": 5,
+      "asks": "Neuron 1 releases serotonin onto GABA-secreting neuron 2, and the plate is treated with a serotonin reuptake inhibitor (Celexa). Say whether neuron 2 releases more, less or the same GABA and explain, using serotonin staying longer in the synapse."
+    },
+    {
+      "id": "4b",
+      "marks": 5,
+      "asks": "Neuron 1 releases serotonin onto GABA-secreting neuron 2, and the plate is treated with a spider toxin that stops voltage-gated sodium channels opening. Say whether neuron 2 releases more, less or the same GABA and explain, using the loss of action potentials."
+    },
+    {
+      "id": "4c",
+      "marks": 5,
+      "asks": "Neuron 1 releases serotonin onto GABA-secreting neuron 2, and the plate is treated with a drug that blocks GABA receptors. Say whether neuron 2 releases more, less or the same GABA and explain, noting that the block acts downstream of GABA release."
+    },
+    {
+      "id": "5a",
+      "marks": 5,
+      "asks": "A worm expresses the blue-light-activated sodium channel ChR1 only in neuron 2, which drives movement away from an odor. Predict and explain its response to the odor under blue light, using sodium influx activating that neuron."
+    },
+    {
+      "id": "5b",
+      "marks": 5,
+      "asks": "A worm expresses the yellow-light-activated chloride channel NpHR only in neuron 1, which normally drives movement towards an odor. Predict and explain its response to the odor under yellow light, using chloride influx hyperpolarizing that neuron."
+    }
+  ]
+}

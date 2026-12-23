@@ -14,6 +14,9 @@ from pathlib import Path
 SIGNED_OUT = ("not logged in", "please run /login", "invalid api key", "authentication_error", "oauth token has expired")
 
 
+QUIET_AFTER_RESULT = 10
+
+
 class SignedOut(RuntimeError):
     pass
 
@@ -113,7 +116,7 @@ class Conversation:
         if not self.background and not self.ended:
             return None
         self.ended = False
-        reply = self._collect(timeout, quiet_after_background=quiet)
+        reply = self._collect(timeout, quiet_after_background=quiet if self.background else min(quiet, QUIET_AFTER_RESULT))
         self.ended = False
         return reply
 
@@ -178,6 +181,8 @@ class Conversation:
                 reply.session_cost_usd = total
                 add_usage(reply.usage, value.get("usage") or {})
                 if quiet_after_background is not None:
+                    if not self.background:
+                        quiet_after_background = min(quiet_after_background, QUIET_AFTER_RESULT)
                     continue
                 reply.session_id = value.get("session_id")
                 self.session_id = reply.session_id or self.session_id

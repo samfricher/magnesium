@@ -1,0 +1,124 @@
+{
+ "name": "discrete-maths-exam",
+ "label": "Mathematics for Computer Science 6.042J, final, Fall 2010",
+ "holdout": false,
+ "basis": "read from 6-042j-mathematics-for-computer-science-fall-2010__MIT6_042JF10_final.pdf",
+ "leaks": [
+  "MIT6_042JF10_final.pdf",
+  "MIT6_042JF10_final_sol"
+ ],
+ "marks": 180,
+ "minutes": 180.0,
+ "parts": [
+  {
+   "id": "1a",
+   "marks": 8,
+   "asks": "Given a second-order linear recurrence (next term is the previous plus twice the one before, both starting values 1), prove by induction that every term is odd."
+  },
+  {
+   "id": "1b",
+   "marks": 12,
+   "asks": "For the same recurrence T(n+2) = T(n+1) + 2T(n), prove by induction that consecutive terms have gcd 1, using the fact that all terms are odd."
+  },
+  {
+   "id": "2",
+   "marks": 12,
+   "asks": "Find a closed form for a homogeneous second-order linear recurrence with two given initial values, by solving the characteristic equation (two distinct roots) and fitting the constants."
+  },
+  {
+   "id": "3a",
+   "marks": 5,
+   "asks": "Count the 13-card bridge hands with 4 cards in one suit and 3 in each of the other suits, by choosing the long suit and then the cards in each suit."
+  },
+  {
+   "id": "3b",
+   "marks": 5,
+   "asks": "Count the 13-card bridge hands with exactly 7 cards in one suit, by choosing that suit, its 7 cards, and the remaining cards from the other three suits."
+  },
+  {
+   "id": "4",
+   "marks": 10,
+   "asks": "Three pairs of twins share a bucket of identical chicken pieces, each person eating the same number as their twin and at least one. Count the distributions by reducing to a stars-and-bars count over the pairs."
+  },
+  {
+   "id": "5",
+   "marks": 15,
+   "asks": "In a family of seven, each biscuit is shared by exactly two people and no pair shares more than one. Prove two members shared the same number of biscuits, using a simple graph's degrees and the pigeonhole principle."
+  },
+  {
+   "id": "6",
+   "marks": 10,
+   "asks": "Prove the binomial identity that n choose k equals the sum over i of (m choose i) times (n−m choose k−i), for example by a combinatorial argument splitting the n items into two groups."
+  },
+  {
+   "id": "7",
+   "marks": 10,
+   "asks": "Each node of a bipartite graph with n nodes and k connected components is independently coloured red or black at random. Find the probability that the colouring is a valid 2-colouring, using that each component has exactly two valid colourings."
+  },
+  {
+   "id": "8a",
+   "marks": 10,
+   "asks": "Madrid's chance of losing to Barcelona depends on whether it has just fired its coach, which it may do only after a loss. Given only that Madrid lost the Fall game, find the probability that it fired its coach between the Spring and Fall games, using conditional probability."
+  },
+  {
+   "id": "8b",
+   "marks": 10,
+   "asks": "In the Barcelona–Madrid soccer coach-firing setting, find the probability that Madrid fired its coach between the Spring and Fall games given that it lost both games, using conditional probability."
+  },
+  {
+   "id": "9a",
+   "marks": 3,
+   "asks": "Given the repayment probabilities of four loans that are mutually independent, find the probability that all four are paid back by multiplying."
+  },
+  {
+   "id": "9b",
+   "marks": 4,
+   "asks": "Given the repayment probabilities of four loans that are only pairwise independent, state the best bound on the probability that all four are paid back, using the smallest product of a pair."
+  },
+  {
+   "id": "9c",
+   "marks": 4,
+   "asks": "Given the repayment probabilities of four loans with no independence assumed, state the best bound on the probability that all four are paid back, using the smallest single probability."
+  },
+  {
+   "id": "10",
+   "marks": 10,
+   "asks": "A length-n vector has entries chosen uniformly at random from 1 to n. Find in closed form the expected number of entries whose value is at most their index, using indicator variables and linearity of expectation."
+  },
+  {
+   "id": "11",
+   "marks": 10,
+   "asks": "For a positive random variable R whose expected cube is k, prove that the probability that R is at least x is at most k divided by x cubed, by applying Markov's inequality to R cubed."
+  },
+  {
+   "id": "12a",
+   "marks": 4,
+   "asks": "Find the expected value of the sum of two fair six-sided dice."
+  },
+  {
+   "id": "12b",
+   "marks": 7,
+   "asks": "Find the variance of the sum of two independent fair dice, by adding the variances of the individual dice."
+  },
+  {
+   "id": "12c",
+   "marks": 7,
+   "asks": "Two fair dice are rolled repeatedly. Find the probability that a sum of 4 appears before a sum of 7, by comparing the chances of the two sums on a single roll."
+  },
+  {
+   "id": "12d",
+   "marks": 7,
+   "asks": "Two fair dice are rolled repeatedly. Find the expected number of rolls until the sum is either 4 or 7, as the mean time to a first success (geometric distribution)."
+  },
+  {
+   "id": "12e",
+   "marks": 7,
+   "asks": "Ten fair dice are rolled. Use the Chernoff bound to give a simplified upper bound on the probability that at least 8 of them show a 1 or a 2."
+  },
+  {
+   "id": "13",
+   "marks": 10,
+   "asks": "A student on a straight line between a pub and a dorm moves two steps toward the pub with probability p or one step toward the dorm otherwise. Set up, without solving, a recurrence with enough boundary conditions for the probability of reaching the pub first."
+  }
+ ]
+}
