@@ -613,11 +613,12 @@ const TASK_MINUTES_WITH_NO_PACE: f64 = 8.0;
 const HOURS_AT_MOST: i64 = 12;
 
 const WITH_REPAIR: f64 = 4.0 / 3.0;
+const A_GUESS_WITH_REPAIR: f64 = 1.5;
 
 fn minutes_of(map: &Map, task: &str, usual: f64) -> f64 {
     map.takes
         .get(task)
-        .map_or(usual, |minutes| *minutes as f64 * WITH_REPAIR)
+        .map_or(usual, |minutes| *minutes as f64 * A_GUESS_WITH_REPAIR)
 }
 
 fn short_blocks(map: &Map, evidence: &Evidence, slug: &str) -> (f64, Vec<Value>) {
@@ -1151,7 +1152,7 @@ fn target_view(
             "planned_minutes": planned_minutes,
             "hours_minutes": hours_minutes,
             "hours_from": if target.hours.is_some() { "the learner" } else if assumed.is_some() { "hours_default, until the learner gives theirs" } else { "nothing: no hours and no date" },
-            "planned_from": if timed { "takes of every open task, plus a third for marking and repair" } else { "the minutes of the open blocks, as no task has takes" },
+            "planned_from": if timed { "takes of every open task, plus half for marking and repair" } else { "the minutes of the open blocks, as no task has takes" },
             "over_by_minutes": hours_minutes.map(|h| planned_minutes - h).filter(|over| *over > 0),
             "spare_minutes": hours_minutes.map(|h| h - planned_minutes).filter(|spare| *spare > 0),
             "blocks_short": short,
@@ -1185,7 +1186,7 @@ fn target_view(
             "carried": listed_exercises.carried,
             "in_reserve": listed_exercises.in_reserve.len(),
             "no_use_links": listed_exercises.no_use_links.iter().take(if full { usize::MAX } else { LISTED }).collect::<Vec<_>>(),
-            "note": "A listed exercise is a good place to take a task from: its deciding part, in the instructor's wording, when the whole is long. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
+            "note": "A listed exercise is the first place to take a task from, in the instructor's wording. When the whole is long, set its deciding part as a drill linked to it. in_reserve counts the ones no block sets that are linked to what they ask: spare problems for a form that breaks, once every form has a task of its own. no_use_links lists exercises linked to no idea, form or section in scope: link each to what it asks, or it stays in asked_by_no_planned_task until a block sets it or it is cut.",
         });
     }
     match evidence.pace() {
@@ -2281,7 +2282,7 @@ fn view_of(map: &Map) -> RecordView {
         takes: map
             .takes
             .iter()
-            .map(|(task, minutes)| (task.clone(), *minutes as f64 * WITH_REPAIR))
+            .map(|(task, minutes)| (task.clone(), *minutes as f64 * A_GUESS_WITH_REPAIR))
             .collect(),
     }
 }
