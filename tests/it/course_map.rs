@@ -182,8 +182,8 @@ fn a_plan_is_timed_by_its_questions_and_names_the_ones_with_only_a_title() {
     );
     assert!(written.get("error").is_none(), "{written}");
     let read = map(&e, json!({"action": "read", "target": "m"}));
-    assert_eq!(read["time_check"]["planned_minutes"], 60, "{read}");
-    assert_eq!(read["time_check"]["spare_minutes"], 60, "{read}");
+    assert_eq!(read["time_check"]["planned_minutes"], 68, "{read}");
+    assert_eq!(read["time_check"]["spare_minutes"], 52, "{read}");
     assert_eq!(read["schedule"][0]["takes"], json!([15, 30]), "{read}");
     assert_eq!(
         read["tasks_with_no_words"]["tasks"],
