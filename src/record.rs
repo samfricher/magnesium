@@ -600,7 +600,7 @@ pub(crate) fn keep_reply(
     let Some(conn) = in_lesson(workspace, host)? else {
         return Ok(());
     };
-    let event = log::capture(
+    let captured = log::capture(
         &conn,
         host,
         &crate::message::NewMessage {
@@ -615,13 +615,108 @@ pub(crate) fn keep_reply(
         },
         crate::message::Origin::HostObserved,
         crate::study_day::now_ms(),
-    )?;
+    );
+    let event = match captured {
+        Err(error) if error.starts_with(ALREADY_KEPT) => {
+            return aside(&conn, host, key, text, crate::study_day::now_ms());
+        }
+        captured => captured?,
+    };
     conn.execute(
         "UPDATE turns SET reply_event = ?2
           WHERE turn_no = (SELECT max(turn_no) FROM turns WHERE thread = ?1) AND reply_event IS NULL",
         params![turn::thread_key(host), event],
     )
     .map_err(store::fail)?;
+    Ok(())
+}
+
+pub(crate) fn keep_aside(
+    workspace: &Workspace,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
+    };
+    aside(&conn, host, key, text, crate::study_day::now_ms())
+}
+
+pub(crate) struct CutShort {
+    pub(crate) turn: String,
+    pub(crate) answers: String,
+    pub(crate) said: crate::asides::Said,
+}
+
+pub(crate) fn keep_replies_cut_short(
+    workspace: &Workspace,
+    host: &HostContext,
+    replies: Vec<CutShort>,
+) -> Result<(), String> {
+    if replies.is_empty() {
+        return Ok(());
+    }
+    let Some(conn) = in_lesson(workspace, host)? else {
+        return Ok(());
+    };
+    for CutShort {
+        turn,
+        answers,
+        said,
+    } in replies
+    {
+        let owed: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
+                                 AND external_event_key = ?4 AND speaker = 'learner')
+                    AND NOT EXISTS(SELECT 1 FROM messages WHERE host_kind = ?1 AND host_thread_id = ?2
+                                     AND external_event_key = ?3 AND speaker = 'tutor')",
+                params![host.host_kind, host.host_thread_id, turn, answers],
+                |r| r.get(0),
+            )
+            .map_err(store::fail)?;
+        if owed {
+            let at_ms = said.at_ms.unwrap_or_else(crate::study_day::now_ms);
+            aside(&conn, host, &turn, &said.words, at_ms)?;
+        }
+    }
+    Ok(())
+}
+
+const ALREADY_KEPT: &str = "event_key_conflict";
+const MOST_ASIDES: usize = 40;
+
+fn aside(
+    conn: &Connection,
+    host: &HostContext,
+    key: &str,
+    text: &str,
+    at_ms: i64,
+) -> Result<(), String> {
+    for nth in 1..=MOST_ASIDES {
+        let kept = log::capture(
+            conn,
+            host,
+            &crate::message::NewMessage {
+                key: if nth == 1 {
+                    key.to_owned()
+                } else {
+                    format!("{key}:{nth}")
+                },
+                speaker: crate::message::Speaker::Tutor,
+                kind: crate::message::ASIDE.into(),
+                text: text.to_owned(),
+                metadata: crate::message::Metadata::default(),
+            },
+            crate::message::Origin::HostObserved,
+            at_ms,
+        );
+        match kept {
+            Err(error) if error.starts_with(ALREADY_KEPT) => {}
+            kept => return kept.map(drop),
+        }
+    }
     Ok(())
 }
 

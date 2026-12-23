@@ -153,10 +153,7 @@ There are 37 scenarios in `scenarios.py`: long and short run-ups, falling behind
 
 | Column | What it is |
 |---|---|
-| expected | the share of the real test's marks this learner would get, by the learner model |
-| gain | expected, less what the same learner would get with no more study than the record already holds |
 | practised | the share of the test's marks whose method was practised before the test |
-| ready | the same, where the last unaided answer was right |
 | old misses back | of the ideas last missed before the course began, how many were asked again |
 | plan reached | how much of the plan's list was tried |
 | misses asked again | how many misses were followed by another question on the same idea |
@@ -164,9 +161,15 @@ There are 37 scenarios in `scenarios.py`: long and short run-ups, falling behind
 
 Where the plan has a forecast of the test, the study also prints how much of the real test it named: a question counts when a slot names an item that practises its method. A slot that names a whole section counts for nothing here, since it would name everything. The number in brackets is how much of the course the slots listed to get there, each question form once: naming 90% of the marks with 85% of the course's question forms predicts nothing, with 40% it does.
 
-Trust the differences between two runs of the same row. Do not read `expected` as a forecast of a real mark: the learner model is fitted to one person's record and does not beat the plain average on a course it never saw.
+These are counts of what was asked and when. None says how much was learned, and there is no simulated mark to raise: a learner model that small cannot tell a good order of questions from a random one. A question takes the time its kind takes, plus the time of one more question for each idea it asks that is not its own, so a scheduler gains nothing by packing ideas together. When the learner changes, run `fit_learner.py` again and do not compare with results from before the change.
 
-Practice fades faster when the earlier practice of the same item is still fresh, so the same questions spread over days are worth more on the test than in one sitting. This follows the activation-dependent forgetting of Pavlik and Anderson (2005). Its size, `crowd` in `learner.py`, is set by hand and not fitted, so do not use `expected` alone to choose how far apart to space reviews. When the learner changes, run `fit_learner.py` again and do not compare with results from before the change.
+**What the scheduler said, against what was remembered.** `forecast_check.py` opens real courses as they stood each morning, on a copy, and asks the scheduler how likely each idea is to be remembered. It compares that with the first unaided answer of the day. It takes seconds and no model.
+
+```bash
+python3 yardstick/forecast_check.py --course <study folder> <study folder> --binary <new> --against <old>
+```
+
+The answers of one morning rise and fall together, so whole mornings are compared, not single answers. A few courses give few mornings: read "Not settled" as exactly that. A better forecast is not yet a better schedule, so read it beside the counts above.
 
 **One learner, in the window, with the real tutor.** `play.py` opens the course in Magnesium's own window, hidden, on any day. Each move is one command, so an agent can study the course itself.
 

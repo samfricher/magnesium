@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MARKS = ("right", "partly", "wrong", "blank")
-CREDIT = {"right": 1.0, "partly": 0.5, "wrong": 0.1, "blank": 0.0}
 NAMES = ("right", "partly", "wrong", "spread", "taught", "mended", "passed", "fade", "shown", "turned")
 GAINS = ("taught", "mended", "passed", "shown")
 DEFAULTS = {"right": 0.6, "partly": -1.6, "wrong": -2.8, "spread": 0.9, "taught": 0.9, "mended": 0.7, "passed": 1.4,
@@ -85,9 +84,6 @@ class Learner:
 
     def chances(self, item: str, at_ms: int, harder: float = 0.0) -> list[float]:
         return chances(self.params, self.ease(item, at_ms) - harder)
-
-    def expected(self, item: str, at_ms: int, harder: float = 0.0) -> float:
-        return sum(p * CREDIT[m] for p, m in zip(self.chances(item, at_ms, harder), MARKS))
 
     def answer(self, item: str, at_ms: int, harder: float = 0.0) -> str:
         roll = self.dice.random()

@@ -615,6 +615,37 @@ pub(crate) fn host_response_stop_with_delivery(
     check_workspace_binding(&workspace)?;
     crate::record::keep_reply(&workspace, &host_context(host), turn, text)
 }
+pub(crate) fn host_keep_aside(
+    cwd: &Path,
+    host: &HostIdentity,
+    turn: &str,
+    text: &str,
+) -> Result<(), String> {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    crate::record::keep_aside(&workspace, &host_context(host), turn, text)
+}
+pub(crate) fn host_keep_cut_short(
+    cwd: &Path,
+    host: &HostIdentity,
+    transcript: &Path,
+    prompt: Option<&str>,
+) -> Result<(), String> {
+    let Some(workspace) = Workspace::discover(cwd).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    let mut unkept = Vec::new();
+    for said in crate::asides::said_to_earlier_prompts(transcript, prompt) {
+        let turn = host.stored_turn_id(&said.prompt)?;
+        unkept.push(crate::record::CutShort {
+            answers: native_capture::event_key(&turn),
+            turn,
+            said,
+        });
+    }
+    crate::record::keep_replies_cut_short(&workspace, &host_context(host), unkept)
+}
 pub(crate) fn open_lesson_on_prompt(
     cwd: &Path,
     host: &HostIdentity,
