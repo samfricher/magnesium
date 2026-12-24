@@ -216,7 +216,7 @@ class Runtime:
                     "SELECT (SELECT count(*) FROM source_manifest WHERE present = 1 AND index_status = 'indexed'),"
                     " (SELECT count(*) FROM source_manifest WHERE present = 1 AND source_kind IN ('text', 'pdf')),"
                     " (SELECT count(*) FROM source_manifest WHERE present = 1 AND index_status = 'failed'),"
-                    " EXISTS(SELECT 1 FROM source_reconciliation_state),"
+                    " (SELECT generation = 0 FROM source_index_metadata),"
                     " (SELECT generation FROM source_index_metadata)").fetchone()
         except sqlite3.Error as error:
             return {"error": str(error)}

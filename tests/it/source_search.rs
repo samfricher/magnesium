@@ -1,0 +1,480 @@
+use std::fs;
+use std::sync::Barrier;
+
+use serde_json::{Value, json};
+
+use crate::support::sources::{
+    Course, eventually, open_index, paths, pdf, source_test_guard, write_source,
+};
+use crate::support::{CONTROL_DIR, TestEnvironment, mcp::McpClient, v2};
+
+const KEY: &str = "sk9Qm2xV7bLt4RwZ8nYp3KdHc6";
+
+fn file_states(course: &Course) -> Vec<(String, String, Option<String>)> {
+    course
+        .index()
+        .prepare(
+            "SELECT display_path, index_status, exclusion_reason FROM source_manifest
+             WHERE present = 1 ORDER BY display_path",
+        )
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn private_files_hold(course: &Course, secret: &str) -> bool {
+    let mut folders = vec![course.root().join(CONTROL_DIR)];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if fs::read(&path)
+                .unwrap()
+                .windows(secret.len())
+                .any(|window| window == secret.as_bytes())
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[test]
+fn course_files_are_read_and_private_generated_and_foreign_ones_are_left_out() {
+    let _one = source_test_guard();
+    let marker = b"the walrus marker\n".as_slice();
+    let utf16 = [0xff, 0xfe]
+        .into_iter()
+        .chain(
+            "the walrus marker"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        )
+        .collect::<Vec<_>>();
+    let binary = [marker, &[0, 1, 2, 3, 0, 0xff, 0xfe, 0x80, 0, 5]].concat();
+    let slides = pdf(&["the walrus marker"]);
+    let read: &[(&str, &[u8])] = &[
+        ("notes.md", marker),
+        ("Makefile", marker),
+        ("week 3/key ideas.md", marker),
+        ("week 3/answer-key.pdf", &slides),
+        ("wide.txt", &utf16),
+        ("data/table.zzz", marker),
+        ("deep/kept/again.md", marker),
+    ];
+    let left_out: &[(&str, &[u8], Option<&str>)] = &[
+        (".env", marker, Some("sensitive")),
+        (".env.local", marker, Some("sensitive")),
+        ("server.pem", marker, Some("sensitive")),
+        ("id_rsa", marker, Some("sensitive")),
+        ("api token.md", marker, Some("sensitive")),
+        ("keys.json", marker, Some("sensitive")),
+        (".ssh/readme.md", marker, None),
+        ("node_modules/a/readme.md", marker, None),
+        ("Build/readme.md", marker, None),
+        ("other course/.git/HEAD", marker, None),
+        ("other course/notes.md", marker, None),
+        ("study folder/.magnesium/workspace.json", marker, None),
+        ("study folder/notes.md", marker, None),
+        ("package-lock.json", marker, Some("built_in")),
+        ("._notes.md", marker, Some("built_in")),
+        ("photo.png", marker, Some("unsupported")),
+        ("program.bin", &binary, Some("unsupported")),
+        ("drafts/old.md", marker, None),
+        ("deep/skipped.log", marker, Some("magnesiumignore")),
+        ("deep/a/b/last.md", marker, Some("magnesiumignore")),
+        ("top.md", marker, Some("magnesiumignore")),
+    ];
+    let mut course = Course::new(read);
+    for (path, bytes, _) in left_out {
+        course.write(path, bytes);
+    }
+    course.write("deep/top.md", marker);
+    course.write("deep/kept.log", marker);
+    course.write(
+        ".magnesium/magnesiumignore",
+        "# not course text\ndrafts/\n*.log\n!kept.log\ndeep/**/last.md\n/top.md\n",
+    );
+    let huge = fs::File::create(course.root().join("huge.txt")).unwrap();
+    huge.set_len(16 * 1024 * 1024 + 1).unwrap();
+    course.read_everything();
+
+    let mut expected = read
+        .iter()
+        .map(|(path, _)| (*path).to_owned())
+        .chain(["deep/kept.log".to_owned(), "deep/top.md".to_owned()])
+        .collect::<Vec<_>>();
+    expected.sort();
+    let mut found = course.found("walrus marker");
+    found.sort();
+    assert_eq!(found, expected);
+    let states = file_states(&course);
+    for (path, _, reason) in left_out
+        .iter()
+        .chain(&[("huge.txt", marker, Some("too_large"))])
+    {
+        let state = states.iter().find(|(shown, ..)| shown == path);
+        assert_eq!(
+            state.map(|(_, status, reason)| (status.as_str(), reason.as_deref())),
+            reason.map(|reason| ("excluded", Some(reason))),
+            "{path}"
+        );
+        let view = course.inspect(path);
+        assert_eq!(view["coverage"]["status"], "excluded", "{view}");
+        assert!(!view.to_string().contains("walrus"), "{view}");
+    }
+    course.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn links_and_paths_never_lead_out_of_the_folder() {
+    use std::os::unix::fs::symlink;
+
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("notes.md", b"inside words\n")]);
+    let outside = course.environment.root.join("outside");
+    write_source(&outside, "diary.md", "outside words\n");
+    symlink(outside.join("diary.md"), course.root().join("link.md")).unwrap();
+    symlink(&outside, course.root().join("linked")).unwrap();
+    course.read_everything();
+    assert_eq!(course.found("words"), ["notes.md"]);
+    for path in ["link.md", "linked/diary.md"] {
+        let view = course.inspect(path);
+        assert_eq!(view["coverage"]["status"], "excluded", "{view}");
+        assert!(!view.to_string().contains("outside words"), "{view}");
+    }
+    let absolute = outside.join("diary.md").to_string_lossy().into_owned();
+    for path in ["../outside/diary.md", "a/../../outside/diary.md", &absolute] {
+        let error = course
+            .call("sources", json!({"action": "inspect", "path": path}))
+            .unwrap_err();
+        assert!(error.contains("workspace-relative"), "{error}");
+        let error = course
+            .call(
+                "search_sources",
+                json!({"query": "words", "path_prefix": path}),
+            )
+            .unwrap_err();
+        assert!(error.contains("workspace-relative"), "{error}");
+    }
+    course.close();
+}
+
+#[test]
+fn a_file_that_holds_a_secret_is_never_stored_or_shown() {
+    let _one = source_test_guard();
+    let secret = "hunter2walrus";
+    let notebook = json!({"cells": [{"cell_type": "code", "outputs": [], "source": [
+        format!("pass{}", "word"), format!(" = '{secret}'\n"),
+    ]}]});
+    let far = "x".repeat(64 * 1024 - 9);
+    let files = [
+        ("setup.md", format!("password: {secret}\n")),
+        ("config.json", format!("{{\"api_key\" : \"{secret}\"}}\n")),
+        ("shell.txt", format!("export GITHUB_TOKEN={secret}\n")),
+        ("log.txt", format!("Authorization: Bearer {secret}\n")),
+        ("far.txt", format!("{far}\npassword={secret}\n")),
+        ("page.html", format!("<p>password: <b>{secret}</b></p>\n")),
+        ("lab.ipynb", notebook.to_string()),
+        (
+            "ssh notes.txt",
+            format!("-----BEGIN RSA PRIVATE KEY-----\n{secret}\n"),
+        ),
+        ("my keys.md", format!("The lab key is\n\n    `{KEY}`\n")),
+    ];
+    let mut course = Course::new(&[
+        ("plain.md", b"A password is a secret word; walrus.\n"),
+        ("key terms.md", b"Keyword: primary key. walrus\n"),
+    ]);
+    for (path, text) in &files {
+        course.write(path, text);
+    }
+    course.write("slides.pdf", pdf(&["fine", &format!("password: {secret}")]));
+    course.read_everything();
+    let mut found = course.found("walrus");
+    found.sort();
+    assert_eq!(found, ["key terms.md", "plain.md"]);
+    for path in files.iter().map(|(path, _)| *path).chain(["slides.pdf"]) {
+        let view = course.inspect(path);
+        assert_eq!(view["coverage"]["status"], "excluded", "{view}");
+        assert!(view["file"]["content_sha256"].is_null(), "{view}");
+        assert!(!view.to_string().contains(secret), "{view}");
+        assert!(!view.to_string().contains(KEY), "{view}");
+    }
+    assert!(!private_files_hold(&course, secret));
+    assert!(!private_files_hold(&course, KEY));
+
+    course.write("plain.md", format!("token = {secret}\n"));
+    assert_eq!(course.found("walrus"), ["key terms.md"]);
+    assert!(course.found(secret).is_empty());
+    course.close();
+}
+
+#[test]
+fn an_edited_renamed_ignored_or_deleted_file_is_never_answered_from_its_old_text() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[
+        ("edited.md", b"an early otter\n"),
+        ("renamed.md", b"a renamed otter\n"),
+        ("Case.md", b"a cased otter\n"),
+        ("ignored.md", b"an ignored otter\n"),
+        ("deleted.md", b"a deleted otter\n"),
+    ]);
+    course.read_everything();
+    assert_eq!(course.found("otter").len(), 5);
+
+    course.write("edited.md", "a later beaver\n");
+    fs::rename(
+        course.root().join("renamed.md"),
+        course.root().join("moved.md"),
+    )
+    .unwrap();
+    fs::rename(course.root().join("Case.md"), course.root().join("case.md")).unwrap();
+    course.write(".magnesium/magnesiumignore", "ignored.md\n");
+    fs::remove_file(course.root().join("deleted.md")).unwrap();
+    let mut found = course.found("otter");
+    found.sort();
+    assert_eq!(found, ["case.md", "moved.md"]);
+    assert_eq!(course.found("beaver"), ["edited.md"]);
+    let deleted = course.inspect("deleted.md");
+    assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
+    assert!(deleted.get("excerpt").is_none() && deleted.get("original").is_none());
+
+    fs::remove_file(course.root().join(".magnesium/magnesiumignore")).unwrap();
+    course.write("deleted.md", "a returned otter\n");
+    let mut found = course.found("otter");
+    found.sort();
+    assert_eq!(found, ["case.md", "deleted.md", "ignored.md", "moved.md"]);
+
+    course.write(".magnesium/magnesiumignore", "a/../b\n");
+    let error = course
+        .call("search_sources", json!({"query": "otter"}))
+        .unwrap_err();
+    assert!(error.contains("magnesiumignore"), "{error}");
+    course.close();
+}
+
+#[test]
+fn the_passage_that_answers_the_question_comes_first() {
+    let _one = source_test_guard();
+    let filler = |topic: &str| format!("Some words about {topic} and nothing else.\n").repeat(12);
+    let index_page = (1..30)
+        .map(|entry| format!("Entry {entry} on glaciers, {entry}\n"))
+        .collect::<String>();
+    let twin = "Moraines form where a retreating sheet of ice drops the gravel, sand and boulders that it had carried down.\n";
+    let mut course = Course::new(&[]);
+    for (path, text) in [
+        (
+            "Lectures/ice.md",
+            format!(
+                "# Ice\n\n{}\n## Glacier erosion\n\nA glacier carves a valley by plucking rock.\n",
+                filler("weather")
+            ),
+        ),
+        (
+            "Lectures/rivers.md",
+            format!("{}A river, unlike a glacier, cuts a V.\n", filler("rivers")),
+        ),
+        ("Lectures/moraine.md", format!("# Moraines\n\n{twin}")),
+        ("Lectures/moraine copy.md", format!("# Moraines\n\n{twin}")),
+        (
+            "Lectures/till.md",
+            "A moraine is made of till.\n".to_owned(),
+        ),
+        ("Books/index.txt", index_page),
+        (
+            "Study/unit/notes.md",
+            "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
+        ),
+        (
+            "Lectures/load.md",
+            "# Sediment load\n\nSediment load is what a stream carries.\n".to_owned(),
+        ),
+        (
+            "code/tree.py",
+            "def insert_sorted(items, value):\n    return items\n".to_owned(),
+        ),
+        (
+            "code/use.py",
+            format!("{}\n", "insert_sorted(items, 3)\n".repeat(6)),
+        ),
+        (
+            "code/ops.hs",
+            "apply f x = f <$> x\ncompose = (>>=)\n".to_owned(),
+        ),
+        (
+            "Lectures/office.md",
+            "The \u{fb01}rst di\u{fb00}erence is e\u{fb03}ciency.\n".to_owned(),
+        ),
+        (
+            "Assignments/a1.md",
+            "Late work loses marks. Marks are lost each day.\n".to_owned(),
+        ),
+    ] {
+        course.write(path, text);
+    }
+    course.read_everything();
+    for (query, first) in [
+        ("how do glaciers carve valleys", "Lectures/ice.md"),
+        ("What does glacier erosion mean?", "Lectures/ice.md"),
+        ("ice.md", "Lectures/ice.md"),
+        ("Lectures/rivers.md", "Lectures/rivers.md"),
+        ("\"cuts a V\"", "Lectures/rivers.md"),
+        ("glaciers", "Lectures/ice.md"),
+        ("sediment load", "Lectures/load.md"),
+        ("insert_sorted", "code/tree.py"),
+        ("insert sorted", "code/tree.py"),
+        ("<$>", "code/ops.hs"),
+        ("first difference efficiency", "Lectures/office.md"),
+        ("losing marks", "Assignments/a1.md"),
+        ("plucki*", "Lectures/ice.md"),
+    ] {
+        let found = course.found(query);
+        assert_eq!(
+            found.first().map(String::as_str),
+            Some(first),
+            "{query}: {found:?}"
+        );
+    }
+    assert_eq!(course.found("\"cuts a V\""), ["Lectures/rivers.md"]);
+    let moraines = course.found("moraine");
+    assert!(moraines[0].starts_with("Lectures/moraine"), "{moraines:?}");
+    assert_eq!(moraines[1], "Lectures/till.md", "{moraines:?}");
+    assert_eq!(course.found("glaciers").last().unwrap(), "Books/index.txt");
+    let scoped = course.search(json!({"query": "glacier", "path_prefix": "Books"}));
+    assert_eq!(paths(&scoped), ["Books/index.txt"]);
+    assert!(course.found("zeppelin").is_empty());
+
+    let hit = &course.search(json!({"query": "glacier erosion", "limit": 1}))["hits"][0];
+    assert_eq!(
+        (
+            &hit["anchor_kind"],
+            &hit["anchor_start"],
+            &hit["anchor_end"]
+        ),
+        (&json!("line"), &json!(16), &json!(18)),
+        "{hit}"
+    );
+    assert_eq!(
+        hit["snippet"],
+        "## Glacier erosion\n\nA glacier carves a valley by plucking rock.\n"
+    );
+    course.close();
+}
+
+#[test]
+fn a_question_out_of_bounds_is_refused_and_every_allowed_limit_is_taken() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("notes.md", b"end mark\n")]);
+    for limit in [1, 64] {
+        let found = course.search(json!({"query": "end mark", "limit": limit}));
+        assert_eq!(paths(&found), ["notes.md"]);
+    }
+    for (request, reason) in [
+        (json!({"query": "x", "limit": 65}), "bounds"),
+        (json!({"query": "x", "limit": 0}), "bounds"),
+        (json!({"query": " "}), "printable"),
+        (json!({"query": "x".repeat(1_025)}), "printable"),
+        (json!({"query": "an \"open phrase"}), "unterminated"),
+        (json!({"query": "..."}), "terms"),
+    ] {
+        let error = course.call("search_sources", request).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    course.close();
+}
+
+#[test]
+fn one_broken_pdf_never_keeps_the_rest_from_being_read() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[
+        (
+            "a broken.pdf",
+            b"%PDF-1.4 no parser accepts this ((((\x00\x01",
+        ),
+        ("b empty.pdf", b""),
+        ("c bytes.md", b"caf\xe9 \xff\xfe\n"),
+        ("lecture.pdf", &pdf(&["cover", "the walrus theorem"])),
+        ("notes.md", b"walrus\n"),
+    ]);
+    course.read_everything();
+    let found = course.search(json!({"query": "walrus theorem"}));
+    assert_eq!(paths(&found), ["lecture.pdf", "notes.md"]);
+    assert_eq!(found["hits"][0]["anchor_kind"], "page");
+    assert_eq!(found["hits"][0]["anchor_start"], 2);
+    let failed = found["files"]["cannot_read"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["kind"] == "failed")
+        .unwrap();
+    assert_eq!(failed["count"], 3, "{found}");
+    assert_eq!(failed["examples"][0], "a broken.pdf", "{found}");
+    course.close();
+}
+
+#[test]
+fn several_conversations_index_and_search_one_folder_at_once() {
+    let _one = source_test_guard();
+    const PAGES: usize = 120;
+    let environment = TestEnvironment::from_fixture("basic").unwrap();
+    v2::init(&environment);
+    for page in 0..PAGES {
+        write_source(
+            &environment.workspace,
+            &format!("corpus/page-{page:03}.md"),
+            format!("# Page {page}\n\nshared sentinel {page}\n"),
+        );
+    }
+    let start = Barrier::new(4);
+    std::thread::scope(|scope| {
+        for talk in 0..4 {
+            let (environment, start) = (&environment, &start);
+            scope.spawn(move || {
+                let mut client = McpClient::spawn(environment, true);
+                client.initialize();
+                start.wait();
+                let mut id = 10;
+                eventually("all pages are read", || {
+                    id += 1;
+                    let own = format!("corpus/page-{talk:03}.md");
+                    write_source(&environment.workspace, &own, format!("sentinel {id}\n"));
+                    let request = json!({"query": "sentinel", "limit": 5});
+                    let found: Value = client.call_value(id, "search_sources", request);
+                    if found["reconciliation"].is_string() {
+                        assert_eq!(found["coverage"], "partial", "{found}");
+                    }
+                    found["files"]["waiting"] == 0 && found["files"]["first_scan_done"] == true
+                });
+                client.close_cleanly();
+            });
+        }
+    });
+    let mut client = McpClient::spawn(&environment, true);
+    client.initialize();
+    eventually("the index settles", || {
+        let found = client.call_value(9, "search_sources", json!({"query": "sentinel"}));
+        found["coverage"] == "complete"
+    });
+    client.close_cleanly();
+    let index = open_index(&environment);
+    let count = |sql: &str| -> usize {
+        index
+            .query_row(sql, [], |row| row.get::<_, u32>(0))
+            .unwrap() as usize
+    };
+    for table in ["source_candidates", "source_search", "source_search_ranked"] {
+        let rows = count(&format!("SELECT count(*) FROM {table}"));
+        assert_eq!(rows, count("SELECT count(*) FROM source_candidates"));
+        assert!(rows > PAGES, "{table}: {rows}");
+    }
+    assert_eq!(
+        count("SELECT count(DISTINCT manifest_id) FROM source_candidates"),
+        count("SELECT count(*) FROM source_manifest WHERE index_status = 'indexed'")
+    );
+}

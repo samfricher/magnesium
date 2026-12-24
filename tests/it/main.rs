@@ -28,7 +28,7 @@ mod session_switch;
 mod sittings;
 mod smoke;
 mod source_catch_up;
-mod source_search_concurrency;
+mod source_search;
 mod sources_view;
 mod strikes;
 mod support_environment;

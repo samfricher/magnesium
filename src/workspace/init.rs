@@ -11,8 +11,7 @@ use serde_json::{Value, json};
 
 use super::config::{ConfigError, WorkspaceConfig};
 use super::{
-    CONTROL_DIR, GlobalPaths, create_private_dir_all, os_random_hex, restrict_private_path,
-    write_private_atomic,
+    CONTROL_DIR, GlobalPaths, create_private_dir_all, os_random_hex, write_private_atomic,
 };
 
 const CONTROL_DIRS: &[&str] = &["index", "cache", "scratch", "backups"];
@@ -258,25 +257,11 @@ fn ensure_empty_search_database(path: &Path, report: &mut InitReport) -> Result<
         path: path.to_path_buf(),
         source,
     })?;
-    use crate::retrieval::{
-        INDEX_DIAGNOSTIC_BUDGET, INDEX_INITIALIZATION_BUDGET, initialize_index,
-        validate_index_integrity,
-    };
-    let cancellation = crate::retrieval::OperationCancellation::none();
-    drop(
-        initialize_index(path, INDEX_INITIALIZATION_BUDGET, &cancellation)
-            .map_err(|error| InitError::Invalid(error.to_string()))?,
-    );
+    crate::retrieval::Index::initialize(path)
+        .map_err(|error| InitError::Invalid(error.to_string()))?;
     if existed {
-        validate_index_integrity(path, INDEX_DIAGNOSTIC_BUDGET, &cancellation)
-            .map_err(|error| InitError::Invalid(error.to_string()))?;
         report.verified(path);
     } else {
-        restrict_private_path(path).map_err(|source| InitError::Io {
-            action: "restrict source-search database",
-            path: path.to_path_buf(),
-            source,
-        })?;
         report.created(path);
         report_sqlite_sidecars(path, report)?;
     }

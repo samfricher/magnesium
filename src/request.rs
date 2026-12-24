@@ -56,15 +56,6 @@ impl OperationCancellation {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_deadline(deadline: Instant) -> Self {
-        Self {
-            cancelled: None,
-            deadline: Some(deadline),
-            test_hook: None,
-        }
-    }
-
     pub(crate) fn with_earlier_deadline(&self, deadline: Instant) -> Self {
         Self {
             cancelled: self.cancelled.clone(),

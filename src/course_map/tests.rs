@@ -1089,15 +1089,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
     .unwrap();
     let index = crate::workspace::source_index_path(&folder.root);
     std::fs::create_dir_all(index.parent().unwrap()).unwrap();
-    drop(
-        crate::retrieval::initialize_index(
-            &index,
-            std::time::Duration::from_secs(5),
-            &crate::retrieval::OperationCancellation::none(),
-        )
-        .unwrap(),
-    );
-    crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
+    crate::retrieval::worker::index_folder(&folder.root, std::time::Duration::from_secs(60))
         .unwrap();
     let map = |value: serde_json::Value| super::handle(&folder.root, request(value)).unwrap();
     let listed = |key: &str| {
@@ -1160,7 +1152,7 @@ fn a_file_read_by_eye_beside_the_scope_is_named_until_it_is_in_or_cut_once_read(
         )
         .unwrap();
     }
-    crate::retrieval::catch_up::index_folder(&folder.root, std::time::Duration::from_secs(60))
+    crate::retrieval::worker::index_folder(&folder.root, std::time::Duration::from_secs(60))
         .unwrap();
     map(
         json!({"action": "write", "target": "m", "files": [{"path": "Study/m/drills.md"}],
@@ -2432,7 +2424,6 @@ fn a_search_of_the_map_gives_nothing_from_a_file_that_is_no_longer_open_to_searc
         "sensitive_extracted",
         "magnesiumignore",
         "symlink",
-        "private_export",
     ] {
         assert!(super::find::kept_private(Some(reason)), "{reason}");
     }

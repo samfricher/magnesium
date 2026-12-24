@@ -118,7 +118,7 @@ fn init_and_info_work_without_git_on_path() {
 }
 
 #[test]
-fn init_rejects_incompatible_source_cache_without_modifying_it() {
+fn init_makes_an_index_of_another_version_again() {
     let environment = TestEnvironment::from_fixture("basic").unwrap();
     assert_success(&environment.command().arg("init").output().unwrap());
     let path = environment
@@ -126,21 +126,12 @@ fn init_rejects_incompatible_source_cache_without_modifying_it() {
         .join(crate::support::CONTROL_DIR)
         .join("index/source-search.sqlite");
     let connection = Connection::open(&path).unwrap();
-    connection.pragma_update(None, "user_version", 7).unwrap();
+    connection
+        .execute_batch("DROP TABLE source_candidates; PRAGMA user_version = 7;")
+        .unwrap();
     drop(connection);
-    let before = fs::read(&path).unwrap();
-    let output = environment.command().arg("init").output().unwrap();
-    assert!(!output.status.success());
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("run magnesium init"), "{error}");
-    assert!(
-        error.contains(&format!(
-            "Do not move or delete {}/record.sqlite",
-            crate::support::CONTROL_DIR
-        )),
-        "{error}"
-    );
-    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_success(&environment.command().arg("init").output().unwrap());
+    assert_valid_empty_source_cache(&path);
 }
 
 #[test]
@@ -404,7 +395,7 @@ fn assert_valid_empty_source_cache(path: &Path) {
     );
     assert_eq!(integrity, "ok");
     assert_eq!((generation, manifests, candidates), (0, 0, 0));
-    assert_eq!(identity, (0x4d47_5349, 10));
+    assert_eq!(identity, (0x4d47_5349, 11));
 }
 
 #[cfg(unix)]

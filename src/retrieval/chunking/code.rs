@@ -1,9 +1,8 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use super::{
-    ChunkDraft, ChunkKind, LineRange, SymbolDefinition, bounded_lines, empty_chunk, line_ranges,
-};
+use super::{ChunkDraft, ChunkKind, LineRange, bounded_lines, line_ranges};
+use crate::retrieval::facts::page_code_folder;
 
 const MAX_DEFINITIONS: usize = 2_000;
 const MAX_NAME_BYTES: usize = 120;
@@ -38,12 +37,8 @@ pub(super) fn is_code(path: &Path) -> bool {
 }
 
 pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
-    let lines = line_ranges(text, 1);
-    if lines.is_empty() {
-        return vec![empty_chunk(1, ChunkKind::Fallback, None)];
-    }
-    let found = if crate::retrieval::manifest::status::page_code_folder(&path.to_string_lossy())
-        .is_some()
+    let lines = line_ranges(text);
+    let found = if page_code_folder(&path.to_string_lossy()).is_some()
         || lines
             .iter()
             .any(|line| line.end - line.start > LONGEST_LINE)
@@ -55,15 +50,10 @@ pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
     let blocks = blocks(text, &lines, &found);
     let mut chunks = bounded_lines(text, &lines, ChunkKind::Fallback, None, &blocks);
     for chunk in &mut chunks {
-        chunk.definitions = found
+        chunk.defines = found
             .iter()
             .filter(|found| (chunk.line_start..=chunk.line_end).contains(&found.line))
-            .map(|found| SymbolDefinition {
-                name: found.name.clone(),
-                kind: found.kind.to_owned(),
-                line_start: found.line,
-                line_end: found.line,
-            })
+            .map(|found| found.name.clone())
             .collect();
     }
     chunks
@@ -71,7 +61,6 @@ pub(super) fn chunks(path: &Path, text: &str) -> Vec<ChunkDraft> {
 
 struct Found {
     name: String,
-    kind: &'static str,
     line: u32,
     outermost: bool,
 }
@@ -101,12 +90,11 @@ struct Names {
 }
 
 impl Names {
-    fn add(&mut self, name: &str, kind: &'static str, line: usize, outermost: bool) {
+    fn add(&mut self, name: &str, line: usize, outermost: bool) {
         let plain = name.chars().any(char::is_alphanumeric) && name.len() <= MAX_NAME_BYTES;
         if plain && self.found.len() < MAX_DEFINITIONS && self.seen.insert(name.to_owned()) {
             self.found.push(Found {
                 name: name.to_owned(),
-                kind,
                 line: u32::try_from(line + 1).unwrap_or(u32::MAX),
                 outermost,
             });
@@ -123,8 +111,8 @@ fn definitions(syntax: Syntax, text: &str) -> Vec<Found> {
         Syntax::Haskell => haskell(text, &mut names),
         Syntax::Lisp => {
             for (index, line) in text.lines().enumerate() {
-                if let Some((kind, name)) = lisp_definition(line) {
-                    names.add(name, kind, index, true);
+                if let Some(name) = lisp_definition(line) {
+                    names.add(name, index, true);
                 }
             }
         }
@@ -135,8 +123,8 @@ fn definitions(syntax: Syntax, text: &str) -> Vec<Found> {
                     .then(|| named_before_parentheses(line.trim(), outermost))
                     .flatten()
                     .or_else(|| named_by_keyword(line.trim_start(), outermost));
-                if let Some((kind, name)) = name {
-                    names.add(name, kind, index, outermost);
+                if let Some(name) = name {
+                    names.add(name, index, outermost);
                 }
             }
         }
@@ -189,7 +177,7 @@ fn haskell(text: &str, names: &mut Names) {
                         .find_map(|word| head.strip_prefix(word))
                         .unwrap_or(head);
                     let (name, after) = haskell_name(head);
-                    names.add(name, "type", index, true);
+                    names.add(name, index, true);
                     after
                 };
                 if matches!(within, "data" | "newtype") {
@@ -203,7 +191,7 @@ fn haskell(text: &str, names: &mut Names) {
                 && !rest.trim_start().starts_with('`')
                 && rest.contains(['=', ':', '|']) =>
             {
-                names.add(first, "function", index, true);
+                names.add(first, index, true);
             }
             _ => {}
         }
@@ -222,7 +210,7 @@ fn constructors(body: &str, continues: bool, line: usize, names: &mut Names) {
         let (name, rest) = haskell_name(piece.trim_start());
         let built = at > 0 || continues || rest.trim_start().starts_with("::");
         if built && name.starts_with(char::is_uppercase) {
-            names.add(name, "constructor", line, false);
+            names.add(name, line, false);
         }
     }
 }
@@ -235,25 +223,21 @@ fn signatures(body: &str, line: usize, names: &mut Names) {
             if !rest.is_empty() || !word.starts_with(|c: char| c.is_lowercase() || c == '_') {
                 break;
             }
-            names.add(word, "function", line, false);
+            names.add(word, line, false);
         }
     }
 }
 
-fn lisp_definition(line: &str) -> Option<(&'static str, &str)> {
-    let inside = line.strip_prefix('(')?;
-    let (first, rest) = inside.split_once(char::is_whitespace)?;
-    let kind = match first {
-        "struct" | "define-struct" | "define-type" | "define-datatype" | "deftype"
-        | "defrecord" | "defstruct" | "defclass" => "type",
-        _ if first.starts_with("def") => "function",
-        _ => return None,
-    };
+fn lisp_definition(line: &str) -> Option<&str> {
+    let (first, rest) = line.strip_prefix('(')?.split_once(char::is_whitespace)?;
+    if first != "struct" && !first.starts_with("def") {
+        return None;
+    }
     let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '(' | '['));
     let end = rest
         .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"'))
         .unwrap_or(rest.len());
-    Some((kind, &rest[..end]))
+    Some(&rest[..end])
 }
 
 const LEADING_WORDS: &[&str] = &[
@@ -351,51 +335,43 @@ fn word(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-fn defining(word: &str, outermost: bool) -> Option<&'static str> {
-    if FUNCTION_WORDS.contains(&word) {
-        Some("function")
-    } else if TYPE_WORDS.contains(&word) {
-        Some("type")
-    } else if outermost && OUTERMOST_WORDS.contains(&word) {
-        Some("value")
-    } else {
-        None
-    }
-}
-
-fn named_by_keyword(line: &str, outermost: bool) -> Option<(&'static str, &str)> {
+fn named_by_keyword(line: &str, outermost: bool) -> Option<&str> {
     let mut rest = line;
-    let mut kind = None;
+    let mut defines = false;
+    let mut function = false;
     loop {
         let (next, after) = word(rest);
         if next.is_empty() {
-            if kind == Some("function") && rest.starts_with('(') {
+            if function && rest.starts_with('(') {
                 rest = rest.split_once(')')?.1.trim_start();
-                kind = Some("method");
+                function = false;
                 continue;
             }
             return None;
         }
-        let after = after.trim_start_matches('!');
-        let leading = LEADING_WORDS.contains(&next);
-        if leading || defining(next, outermost).is_some() {
-            kind = defining(next, outermost).or(kind);
-            rest = after.trim_start();
+        let starts_function = FUNCTION_WORDS.contains(&next);
+        let starts_other =
+            TYPE_WORDS.contains(&next) || (outermost && OUTERMOST_WORDS.contains(&next));
+        if starts_function || starts_other || LEADING_WORDS.contains(&next) {
+            if starts_function || starts_other {
+                defines = true;
+                function = starts_function;
+            }
+            rest = after.trim_start_matches('!').trim_start();
             if next == "pub" && rest.starts_with('(') {
                 rest = rest.split_once(')')?.1.trim_start();
             }
             continue;
         }
-        if let Some(kind) = kind {
-            return (!PROSE.contains(&next)).then_some((kind, next));
+        if defines {
+            return (!PROSE.contains(&next)).then_some(next);
         }
         let (name, value) = line.split_once("<-").or_else(|| line.split_once('='))?;
         let name = name.trim_end();
         let plain = name
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '$'));
-        return (outermost && plain && word(value.trim_start()).0 == "function")
-            .then_some(("function", name));
+        return (outermost && plain && word(value.trim_start()).0 == "function").then_some(name);
     }
 }
 
@@ -404,7 +380,7 @@ const STATEMENTS: &[&str] = &[
     "do", "try", "using", "lock", "delete", "typeof", "goto", "case", "define",
 ];
 
-fn named_before_parentheses(line: &str, outermost: bool) -> Option<(&'static str, &str)> {
+fn named_before_parentheses(line: &str, outermost: bool) -> Option<&str> {
     if line.ends_with(';') || !(outermost || line.ends_with('{')) {
         return None;
     }
@@ -423,7 +399,7 @@ fn named_before_parentheses(line: &str, outermost: bool) -> Option<(&'static str
         .or_else(|| (line.ends_with(") {") && line.matches('(').count() == 1).then_some(0))?;
     let name = &before[start..];
     name.starts_with(|c: char| c.is_alphabetic() || c == '_')
-        .then_some(("function", name))
+        .then_some(name)
 }
 
 pub(crate) fn words_in_name(name: &str) -> Vec<&str> {

@@ -81,7 +81,7 @@ impl CellText<'_> {
     }
 
     fn lines(&self) -> Vec<LineRange> {
-        let mut lines = line_ranges(&self.body, 1);
+        let mut lines = line_ranges(&self.body);
         for line in &mut lines {
             let piece = self
                 .marks
@@ -95,7 +95,7 @@ impl CellText<'_> {
 
 pub(super) fn chunks(text: &str) -> Option<Vec<ChunkDraft>> {
     let notebook: Notebook<'_> = serde_json::from_str(text).ok()?;
-    let raw_lines = line_ranges(text, 1);
+    let raw_lines = line_ranges(text);
     let mut stack = Vec::new();
     let mut chunks = Vec::new();
     for cell in &notebook.cells {
@@ -109,7 +109,7 @@ pub(super) fn chunks(text: &str) -> Option<Vec<ChunkDraft>> {
             cell_text.push(source, usize::MAX)?;
         }
         let markdown_cell = cell.cell_type.as_deref() == Some("markdown");
-        let source_lines = line_ranges(&cell_text.body, 1).len();
+        let source_lines = line_ranges(&cell_text.body).len();
         if !markdown_cell {
             let mut room = MAX_CHUNK_BYTES;
             for output in cell.outputs.iter().flatten() {

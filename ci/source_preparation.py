@@ -24,8 +24,12 @@ def validate_packet(packet):
         raise RuntimeError("malformed source preparation coordinator response")
 
 
+def hash_fits(state, shown, expected_hash):
+    return shown == expected_hash or (state.get("index_status") == "pending" and shown is None)
+
+
 def validate_manifest(state, path, kind, expected_hash):
-    if state is not None and (state.get("path") != path or state.get("content_sha256") != expected_hash
+    if state is not None and (state.get("path") != path or not hash_fits(state, state.get("content_sha256"), expected_hash)
             or state.get("source_kind") != kind or state.get("present") != 1
             or state.get("exclusion_reason") is not None or state.get("last_error") is not None
             or state.get("index_status") not in ("indexed", "pending")):
@@ -56,9 +60,9 @@ def fixture_ready(packet, state, status, path, kind, expected_hash, *, advanced=
         if status.get("coverage", {}).get("status") == "unknown" and not packet["hits"] and packet.get("reconciliation") is not None:
             return False
         raise RuntimeError("undiscovered fixture lacks explicit deferred discovery and current policy status")
-    if (state.get("path") != path or state.get("content_sha256") != expected_hash or state.get("source_kind") != kind
+    if (state.get("path") != path or not hash_fits(state, state.get("content_sha256"), expected_hash) or state.get("source_kind") != kind
             or state.get("present") != 1 or state.get("exclusion_reason") is not None or state.get("last_error") is not None
-            or status.get("file", {}).get("content_sha256") != expected_hash or status["file"].get("source_kind") != kind
+            or not hash_fits(state, status.get("file", {}).get("content_sha256"), expected_hash) or status["file"].get("source_kind") != kind
             or status.get("coverage", {}).get("status") not in (("complete", "partial") if require_hit else ("text_unavailable", "partial"))
             or status["coverage"].get("last_error") is not None):
         raise RuntimeError("source preparation changed identity, policy, presence or extraction error")

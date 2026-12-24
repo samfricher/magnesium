@@ -356,7 +356,6 @@ pub(crate) fn add_file(
                     | "sensitive_extracted"
                     | "magnesiumignore"
                     | "symlink"
-                    | "private_export"
             )
         ),
         None => crate::retrieval::source_exclusion(source.root, &relative)
@@ -367,7 +366,6 @@ pub(crate) fn add_file(
                     reason,
                     Why::Sensitive(_)
                         | Why::Magnesiumignore
-                        | Why::PrivateExport
                         | Why::Symlink
                         | Why::EscapesWorkspace
                         | Why::BuiltIn

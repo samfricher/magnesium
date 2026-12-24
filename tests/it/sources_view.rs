@@ -1,676 +1,433 @@
-use std::fs;
-
 use serde_json::{Value, json};
 
-use crate::support::TestEnvironment;
-use crate::support::mcp::McpClient;
-use crate::support::snapshot::DatabaseSnapshot;
+use crate::support::CONTROL_DIR;
+use crate::support::snapshot::{DatabaseSnapshot, RECORD_TABLES};
+use crate::support::sources::{Course, PdfLine, fixture_hash, pdf, pdf_with, source_test_guard};
 
-#[path = "sources_view/exact.rs"]
-mod exact;
-#[path = "sources_view/pdf.rs"]
-mod pdf;
-#[path = "sources_view/sections.rs"]
-mod sections;
+const TWO_LINES: &str = "first line\nlast line\n";
 
-use crate::support::snapshot::RECORD_TABLES as CURRENT_CANONICAL_TABLES;
-
-const LESSON: &str = "# WAL end marks\n\nWAL readers pin the end mark while writers append frames.\nA second line names the boundary condition.\nA third line closes the lesson.\n";
-
-fn initialize_product(environment: &TestEnvironment) {
-    let output = environment.command().arg("init").output().expect("init");
-    assert!(output.status.success());
+fn status(view: &Value) -> &str {
+    view["coverage"]["status"].as_str().unwrap()
 }
 
-fn store_path(environment: &TestEnvironment) -> std::path::PathBuf {
-    environment
-        .workspace
-        .join(crate::support::CONTROL_DIR)
-        .join("record.sqlite")
-}
-
-fn search_hit_for_path(
-    environment: &TestEnvironment,
-    client: &mut McpClient,
-    id: u64,
-    query: &str,
-    path: &str,
-    bytes: impl AsRef<[u8]>,
-) -> Value {
-    let expected_hash = crate::support::sources::fixture_hash(bytes.as_ref());
-    crate::support::sources::prepare_text_fixture(
-        environment,
-        client,
-        1000 + id * 100,
-        path,
-        bytes,
-    );
-    let search = client.call_value(id, "search_sources", json!({"query": query, "limit": 20}));
-    let hits = search["hits"].as_array().expect("hits").clone();
-    let hit = hits
+fn issues(view: &Value) -> Vec<(u64, u64, &str)> {
+    view["coverage"]["range_issues"]
+        .as_array()
+        .unwrap()
         .iter()
-        .find(|hit| hit["path"].as_str() == Some(path))
-        .unwrap_or_else(|| panic!("expected hit for {path}; got {search}"))
-        .clone();
-    assert_eq!(hit["content_sha256"], expected_hash, "{search}");
-    assert_eq!(hit["anchor_kind"], "line", "{search}");
-    assert_eq!(hit["authority"], "original_source", "{search}");
-    hit
+        .map(|issue| {
+            (
+                issue["start"].as_u64().unwrap(),
+                issue["end"].as_u64().unwrap(),
+                issue["reason"].as_str().unwrap(),
+            )
+        })
+        .collect()
 }
 
-fn sources_error(client: &mut McpClient, id: u64, arguments: Value) -> String {
-    let response = client.request(
-        id,
-        "tools/call",
-        json!({"name": "sources", "arguments": arguments}),
-    );
-    assert_eq!(
-        response["result"]["isError"], true,
-        "expected a sources tool error: {response}"
-    );
-    response["result"]["content"][0]["text"]
-        .as_str()
-        .expect("error text")
-        .to_owned()
+fn shows_nothing(view: &Value) -> bool {
+    view.get("excerpt").is_none() && view.get("original").is_none()
 }
 
 #[test]
-fn inspect_text_anchor_returns_bounded_original_without_learner_state() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").expect("env");
-    initialize_product(&environment);
-    fs::write(environment.workspace.join("lesson.md"), LESSON).expect("write lesson");
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-
-    let reference = search_hit_for_path(
-        &environment,
-        &mut client,
-        100,
-        "end mark",
-        "lesson.md",
-        LESSON,
-    );
-    let hash = reference["content_sha256"]
-        .as_str()
-        .expect("hash")
-        .to_owned();
-    let start = reference["anchor_start"].as_u64().expect("start");
-    let end = reference["anchor_end"].as_u64().expect("end");
-
-    let before = DatabaseSnapshot::capture(&store_path(&environment), CURRENT_CANONICAL_TABLES)
-        .expect("canonical snapshot");
-
-    let inspected = client.call_value(
-        101,
-        "sources",
-        json!({"action": "inspect", "path": reference["path"], "content_sha256": reference["content_sha256"], "anchor_kind": reference["anchor_kind"], "anchor_start": reference["anchor_start"], "anchor_end": reference["anchor_end"]}),
-    );
-    assert_eq!(inspected["schema_version"], 1);
-    assert_eq!(inspected["action"], "inspect");
-    assert_eq!(inspected["file"]["path"], "lesson.md");
-    assert_eq!(inspected["file"]["content_sha256"], hash);
-    assert_eq!(inspected["file"]["source_kind"], "text");
-    assert_eq!(inspected["anchor"]["kind"], "line");
-    assert_eq!(inspected["anchor"]["physical_start"], start);
-    assert_eq!(inspected["anchor"]["physical_end"], end);
-    assert!(
-        inspected["anchor"]["display_label"]
-            .as_str()
-            .is_some_and(|label| label.contains("line")),
-        "{inspected}"
-    );
-    assert_eq!(inspected["authority"]["type"], "original_source");
-    assert!(inspected["authority"]["workspace_id"].is_string());
-    assert_eq!(inspected["coverage"]["status"], "complete", "{inspected}");
-    assert!(
-        inspected["excerpt"]
-            .as_str()
-            .is_some_and(|excerpt| excerpt.contains("end mark")),
-        "{inspected}"
-    );
-    assert_eq!(inspected["original"]["encoding"], "utf8");
-    assert_eq!(inspected["original"]["content_sha256"], hash);
-    assert!(
-        inspected["original"]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("end mark")),
-        "original bytes must match the cited version: {inspected}"
-    );
-    assert!(
-        inspected["excerpt"].as_str().unwrap().chars().count() <= 65_536,
-        "{inspected}"
-    );
-    assert!(inspected["original"]["text"].as_str().unwrap().len() <= 64 * 1024);
-    assert_eq!(inspected["basis"]["visual_analysis"], false);
-    assert_eq!(inspected["extraction"]["text_layer_only"], true);
-
-    let opened = client.call_value(
-        102,
-        "sources",
+fn an_inspected_passage_comes_with_its_place_its_original_and_what_is_missing() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("notes/two.txt", TWO_LINES.as_bytes())]);
+    let hash = fixture_hash(TWO_LINES);
+    let store = course.root().join(CONTROL_DIR).join("record.sqlite");
+    let record = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
+    let request = json!({"action": "inspect", "path": "notes/two.txt", "content_sha256": hash,
+        "anchor_kind": "line", "anchor_start": 2, "anchor_end": 4});
+    let mut view = course.sources(request);
+    let limits = view["extraction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("limits")
+        .unwrap();
+    assert_eq!(limits["response_original_bytes"], 65_536);
+    assert!(view["authority"]["workspace_id"].is_string());
+    view["authority"]
+        .as_object_mut()
+        .unwrap()
+        .remove("workspace_id");
+    let enhanced = view["extraction"]
+        .as_object_mut()
+        .unwrap()
+        .remove("enhanced_extraction");
+    assert!(enhanced.is_some());
+    assert_eq!(
+        view,
         json!({
+            "schema_version": 1,
             "action": "inspect",
-            "path": "lesson.md",
-            "content_sha256": hash,
-            "anchor_kind": "line",
-            "anchor_start": start,
-            "anchor_end": end,
-        }),
+            "active": true,
+            "preparation": "complete",
+            "file": {
+                "path": "notes/two.txt", "content_sha256": hash, "file_size": 21,
+                "source_kind": "text",
+            },
+            "anchor": {
+                "kind": "line", "physical_start": 2, "physical_end": 4,
+                "display_label": "lines 2-4", "heading": null,
+                "page_numbering": "physical_file_index_1_based; printed page numbers may differ and must never be substituted silently",
+            },
+            "authority": {"type": "original_source"},
+            "extraction": {
+                "method": "native-text/v1", "version": "native-text/v1", "text_layer_only": true,
+                "note": "text-layer extraction only; figures, formulas, scanned pages and reading order are not guaranteed understood",
+                "converter": null,
+            },
+            "coverage": {
+                "status": "partial", "last_error": null, "missing_ranges": ["line 3-4"],
+                "range_issues": [
+                    {"kind": "line", "start": 3, "end": 4, "reason": "outside_known_extent"},
+                ],
+                "unknown_tail": false, "empty_source": false,
+            },
+            "basis": {"visual_analysis": false, "note": "No visual analysis was performed."},
+            "excerpt": TWO_LINES,
+            "excerpt_truncated": false,
+            "excerpt_ranges": [{"kind": "line", "start": 1, "end": 2}],
+            "original": {
+                "encoding": "utf8", "line_start": 2, "line_end": 2, "total_lines": 2,
+                "content_sha256": hash, "text": "last line", "truncated": false,
+            },
+        })
     );
-    assert_eq!(opened["coverage"]["status"], "complete", "{opened}");
-    assert_eq!(opened["original"]["content_sha256"], hash);
-
-    let status = client.call_value(
-        103,
-        "sources",
-        json!({"action": "status", "path": reference["path"], "content_sha256": reference["content_sha256"], "anchor_kind": reference["anchor_kind"], "anchor_start": reference["anchor_start"], "anchor_end": reference["anchor_end"]}),
-    );
-    assert_eq!(status["coverage"]["status"], "complete", "{status}");
-    assert_eq!(status["file"]["content_sha256"], hash);
-    assert!(status["anchor"]["display_label"].is_string());
-    assert!(status.get("excerpt").is_none(), "{status}");
-    assert!(status.get("original").is_none(), "{status}");
-
-    let after = DatabaseSnapshot::capture(&store_path(&environment), CURRENT_CANONICAL_TABLES)
-        .expect("canonical snapshot");
-    assert_eq!(
-        before, after,
-        "source viewing changed canonical schema or contents"
-    );
-
-    client.close_cleanly();
+    let whole = course.sources(json!({"action": "status", "path": "notes/two.txt"}));
+    assert_eq!(status(&whole), "complete", "{whole}");
+    assert_eq!(whole["anchor"]["display_label"], "lines 1 to end");
+    assert!(shows_nothing(&whole), "{whole}");
+    let rows: i64 = course
+        .index()
+        .query_row("SELECT count(*) FROM source_manifest", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(rows, 1, "opening one file indexed another");
+    let after = DatabaseSnapshot::capture(&store, RECORD_TABLES).unwrap();
+    assert_eq!(record, after, "reading a source changed the record");
+    course.close();
 }
 
 #[test]
-fn stale_changed_source_reports_stale_without_bytes() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").expect("env");
-    initialize_product(&environment);
-    fs::write(environment.workspace.join("lesson.md"), LESSON).expect("write v1");
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-
-    let reference_v1 = search_hit_for_path(
-        &environment,
-        &mut client,
-        100,
-        "end mark",
-        "lesson.md",
-        LESSON,
-    );
-    let hash_v1 = reference_v1["content_sha256"]
-        .as_str()
-        .expect("v1 hash")
-        .to_owned();
-
-    fs::write(
-        environment.workspace.join("lesson.md"),
-        format!("{LESSON}An extra sentence changes the snapshot.\n"),
-    )
-    .expect("write v2");
-
-    let stale = client.call_value(
-        101,
-        "sources",
-        json!({"action": "inspect", "path": reference_v1["path"], "content_sha256": reference_v1["content_sha256"], "anchor_kind": reference_v1["anchor_kind"], "anchor_start": reference_v1["anchor_start"], "anchor_end": reference_v1["anchor_end"]}),
-    );
-    assert_eq!(stale["coverage"]["status"], "stale", "{stale}");
-    assert!(stale.get("excerpt").is_none(), "{stale}");
-    assert!(stale.get("original").is_none(), "{stale}");
-    let current = stale["current_content_sha256"]
-        .as_str()
-        .expect("current hash");
-    assert_ne!(current, hash_v1);
-
-    let reference_v2 = search_hit_for_path(
-        &environment,
-        &mut client,
-        102,
-        "extra sentence",
-        "lesson.md",
-        format!("{LESSON}An extra sentence changes the snapshot.\n"),
-    );
-    assert_eq!(reference_v2["content_sha256"].as_str().unwrap(), current);
-    let fresh = client.call_value(
-        103,
-        "sources",
-        json!({"action": "inspect", "path": reference_v2["path"], "content_sha256": reference_v2["content_sha256"], "anchor_kind": reference_v2["anchor_kind"], "anchor_start": reference_v2["anchor_start"], "anchor_end": reference_v2["anchor_end"]}),
-    );
-    assert_eq!(fresh["coverage"]["status"], "complete", "{fresh}");
-    assert!(
-        fresh["original"]["text"]
-            .as_str()
-            .is_some_and(|text| text.contains("extra sentence")),
-        "{fresh}"
-    );
-
-    client.close_cleanly();
-}
-
-#[test]
-fn deleted_ignored_and_symlink_sources_leak_no_bytes() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").expect("env");
-    initialize_product(&environment);
-    fs::write(environment.workspace.join("lesson.md"), LESSON).expect("write lesson");
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-
-    let reference = search_hit_for_path(
-        &environment,
-        &mut client,
-        100,
-        "end mark",
-        "lesson.md",
-        LESSON,
-    );
-
-    fs::remove_file(environment.workspace.join("lesson.md")).expect("delete source");
-    let deleted = client.call_value(
-        101,
-        "sources",
-        json!({"action": "inspect", "path": reference["path"], "content_sha256": reference["content_sha256"], "anchor_kind": reference["anchor_kind"], "anchor_start": reference["anchor_start"], "anchor_end": reference["anchor_end"]}),
-    );
-    assert_eq!(deleted["coverage"]["status"], "deleted", "{deleted}");
-    assert!(deleted.get("excerpt").is_none(), "{deleted}");
-    assert!(deleted.get("original").is_none(), "{deleted}");
-
-    fs::write(environment.workspace.join("lesson.md"), LESSON).expect("restore");
-    fs::write(
-        environment
-            .workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("magnesiumignore"),
-        "lesson.md\n",
-    )
-    .expect("exclude");
-    let excluded = client.call_value(
-        102,
-        "sources",
-        json!({"action": "status", "path": "lesson.md"}),
-    );
-    assert_eq!(excluded["coverage"]["status"], "excluded", "{excluded}");
-    assert!(excluded.get("excerpt").is_none(), "{excluded}");
-    assert!(excluded.get("original").is_none(), "{excluded}");
-    assert_no_delivery_claim(&excluded);
-    fs::remove_file(
-        environment
-            .workspace
-            .join(crate::support::CONTROL_DIR)
-            .join("magnesiumignore"),
-    )
-    .expect("unexclude");
-
-    let outside = environment.root.join("outside-secret.md");
-    fs::write(&outside, "outside secret bytes\n").expect("outside file");
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(&outside, environment.workspace.join("evil.md"))
-        .expect("symlink escape");
-    #[cfg(windows)]
-    std::os::windows::fs::symlink_file(&outside, environment.workspace.join("evil.md"))
-        .expect("symlink escape");
-    let escaped = client.call_value(
-        103,
-        "sources",
-        json!({"action": "inspect", "path": "evil.md"}),
-    );
-    assert_ne!(escaped["coverage"]["status"], "complete", "{escaped}");
-    let serialized = serde_json::to_string(&escaped).expect("serialize");
-    assert!(!serialized.contains("outside secret bytes"), "{escaped}");
-    assert!(escaped.get("original").is_none(), "{escaped}");
-
-    let traversal = sources_error(
-        &mut client,
-        104,
-        json!({"action": "inspect", "path": "../outside-secret.md"}),
-    );
-    assert!(traversal.contains("workspace-relative"), "{traversal}");
-
-    client.close_cleanly();
-}
-
-fn assert_range_issue(response: &Value, kind: &str, start: u32, end: u32, reason: &str) {
-    let issue = json!({"kind":kind, "start":start, "end":end, "reason":reason});
-    assert!(
-        response["coverage"]["range_issues"]
-            .as_array()
-            .is_some_and(|issues| issues.contains(&issue)),
-        "expected {issue}: {response}"
-    );
-}
-
-fn assert_no_delivery_claim(response: &Value) {
-    assert_eq!(response["basis"]["visual_analysis"], false, "{response}");
-    assert_eq!(
-        response["basis"]["note"], "No visual analysis was performed.",
-        "{response}"
-    );
-}
-
-#[test]
-fn text_requests_keep_requested_bounds_and_exact_original_intersections() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    initialize_product(&environment);
-    let bytes = b"first line\nlast line\n";
-    fs::write(environment.workspace.join("two.txt"), bytes).unwrap();
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-    crate::support::sources::prepare_text_fixture(
-        &environment,
-        &mut client,
-        1000,
-        "two.txt",
-        bytes,
-    );
-    let before =
-        DatabaseSnapshot::capture(&store_path(&environment), CURRENT_CANONICAL_TABLES).unwrap();
-    let hash = crate::support::sources::fixture_hash(bytes);
-
-    for (index, action) in ["inspect", "status"].into_iter().enumerate() {
-        let response = client.call_value(
-            100 + index as u64,
-            "sources",
-            json!({"action":action, "path":"two.txt", "content_sha256":hash,
-                "anchor_start":1, "anchor_end":10}),
-        );
-        assert_eq!(response["anchor"]["kind"], "line", "{response}");
-        assert_eq!(response["anchor"]["physical_start"], 1, "{response}");
-        assert_eq!(response["anchor"]["physical_end"], 10, "{response}");
-        assert_eq!(response["coverage"]["status"], "partial", "{response}");
-        assert_range_issue(&response, "line", 3, 10, "outside_known_extent");
-        assert_no_delivery_claim(&response);
-        if action == "status" {
-            assert!(response.get("original").is_none(), "{response}");
-            assert!(response.get("excerpt").is_none(), "{response}");
-            assert!(response.get("excerpt_ranges").is_none(), "{response}");
-        } else {
-            assert_eq!(response["original"]["text"], "first line\nlast line");
-            assert_eq!(response["original"]["line_start"], 1, "{response}");
-            assert_eq!(response["original"]["line_end"], 2, "{response}");
-            assert_eq!(response["original"]["total_lines"], 2, "{response}");
-            assert_eq!(response["original"]["content_sha256"], hash, "{response}");
-        }
-    }
-
-    let nonexistent = client.call_value(
-        110,
-        "sources",
-        json!({"action":"inspect", "path":"two.txt", "content_sha256":hash,
-            "anchor_start":10, "anchor_end":12}),
-    );
-    assert_eq!(
-        nonexistent["coverage"]["status"], "partial",
-        "{nonexistent}"
-    );
-    assert_eq!(nonexistent["anchor"]["physical_start"], 10);
-    assert!(nonexistent["original"].is_null(), "{nonexistent}");
-    assert_range_issue(&nonexistent, "line", 10, 12, "outside_known_extent");
-    assert!(
-        !nonexistent["excerpt"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("last line")
-    );
-
-    let open = client.call_value(
-        111,
-        "sources",
-        json!({"action":"inspect", "path":"two.txt"}),
-    );
-    assert_eq!(open["coverage"]["status"], "complete", "{open}");
-    assert!(open["anchor"]["physical_end"].is_null(), "{open}");
-    assert_eq!(open["original"]["text"], "first line\nlast line");
-    let maximum = client.call_value(
-        112,
-        "sources",
-        json!({"action":"inspect", "path":"two.txt", "anchor_start":1, "anchor_end":u32::MAX}),
-    );
-    assert_eq!(maximum["anchor"]["physical_end"], u32::MAX, "{maximum}");
-    assert_eq!(maximum["coverage"]["status"], "partial", "{maximum}");
-    assert_range_issue(&maximum, "line", 3, u32::MAX, "outside_known_extent");
-    assert!(maximum.to_string().len() < 16 * 1024, "{maximum}");
-    let missing_start = sources_error(
-        &mut client,
-        113,
-        json!({"action":"inspect", "path":"two.txt", "anchor_end":u32::MAX}),
-    );
-    assert!(
-        missing_start.contains("anchor_end without anchor_start"),
-        "{missing_start}"
-    );
-    assert_eq!(
-        before,
-        DatabaseSnapshot::capture(&store_path(&environment), CURRENT_CANONICAL_TABLES).unwrap()
-    );
-    client.close_cleanly();
-}
-
-#[test]
-fn text_line_selection_matches_unicode_crlf_and_final_newline_semantics() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    for (bytes, expected, lines) in [
-        ("α first\nβ last", "α first\nβ last", 2),
-        ("α first\nβ last\n", "α first\nβ last", 2),
-        ("α first\r\nβ last\r\n", "α first\nβ last", 2),
-        ("α first\n\n", "α first\n", 2),
-    ] {
-        let environment = TestEnvironment::from_fixture("basic").unwrap();
-        initialize_product(&environment);
-        fs::write(environment.workspace.join("unicode.txt"), bytes).unwrap();
-        let mut client = McpClient::spawn(&environment, true);
-        client.initialize();
-        crate::support::sources::prepare_text_fixture(
-            &environment,
-            &mut client,
-            1000,
-            "unicode.txt",
-            bytes,
-        );
-        let response = client.call_value(
-            100,
-            "sources",
-            json!({"action":"inspect", "path":"unicode.txt", "anchor_start":1, "anchor_end":lines}),
-        );
-        assert_eq!(response["original"]["text"], expected, "{response}");
-        assert_eq!(response["original"]["total_lines"], lines, "{response}");
-        assert_eq!(
-            response["original"]["content_sha256"],
-            crate::support::sources::fixture_hash(bytes)
-        );
-        let last = client.call_value(
-            101,
-            "sources",
-            json!({"action":"inspect", "path":"unicode.txt", "anchor_start":2, "anchor_end":2}),
-        );
-        assert_eq!(last["original"]["line_start"], 2, "{last}");
-        assert_eq!(last["original"]["line_end"], 2, "{last}");
-        assert_eq!(
-            last["original"]["text"],
-            if bytes.ends_with("\n\n") {
-                ""
-            } else {
-                "β last"
-            }
-        );
-        client.close_cleanly();
-    }
-}
-
-#[test]
-fn empty_and_unicode_blank_text_have_no_fabricated_or_readable_line() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    for (bytes, empty) in [("", true), ("\u{2003}\u{a0}\n", false)] {
-        let environment = TestEnvironment::from_fixture("basic").unwrap();
-        initialize_product(&environment);
-        fs::write(environment.workspace.join("blank.txt"), bytes).unwrap();
-        let mut client = McpClient::spawn(&environment, true);
-        client.initialize();
-        let _ = client.call_value(
-            100,
-            "search_sources",
-            json!({"query":"blank.txt", "path_prefix":"blank.txt"}),
-        );
-        let response = client.call_value(
-            101,
-            "sources",
-            json!({"action":"inspect", "path":"blank.txt"}),
-        );
-        assert_eq!(
-            response["file"]["content_sha256"],
-            crate::support::sources::fixture_hash(bytes),
-            "{response}"
-        );
-        assert!(response["anchor"]["physical_end"].is_null(), "{response}");
-        if empty {
-            assert_eq!(response["coverage"]["status"], "partial", "{response}");
-            assert_eq!(response["coverage"]["empty_source"], true, "{response}");
-            assert!(response["original"].is_null(), "{response}");
-        } else {
-            assert_eq!(
-                response["coverage"]["status"], "text_unavailable",
-                "{response}"
-            );
-            assert_range_issue(&response, "line", 1, 1, "unreadable_extraction");
-            assert_eq!(response["original"]["text"], "\u{2003}\u{a0}");
-        }
-        let explicit = client.call_value(
-            102,
-            "sources",
-            json!({"action":"status", "path":"blank.txt", "anchor_start":1, "anchor_end":3}),
-        );
-        assert_range_issue(
-            &explicit,
-            "line",
-            if empty { 1 } else { 2 },
-            3,
-            "outside_known_extent",
-        );
-        assert!(explicit.get("original").is_none(), "{explicit}");
-        client.close_cleanly();
-    }
-}
-
-#[test]
-fn source_path_policy_accepts_local_text_and_rejects_invalid_references() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    initialize_product(&environment);
-    fs::write(environment.workspace.join("valid.txt"), "permitted text\n").unwrap();
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-    crate::support::sources::prepare_text_fixture(
-        &environment,
-        &mut client,
-        1000,
-        "valid.txt",
-        "permitted text\n",
-    );
-    let valid = client.call_value(
-        100,
-        "sources",
-        json!({"action":"inspect", "path":"valid.txt"}),
-    );
-    assert_eq!(valid["original"]["text"], "permitted text", "{valid}");
-    for (index, path) in [
-        format!("{}/{}.pdf", "a".repeat(130), "b".repeat(130)),
-        "valid\n.txt".to_owned(),
-        "../valid.txt".to_owned(),
-        "/valid.txt".to_owned(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let error = sources_error(
-            &mut client,
-            101 + index as u64,
-            json!({"action":"inspect", "path":path}),
-        );
-        assert!(error.contains("path"), "{error}");
-    }
-    client.close_cleanly();
-}
-
-#[test]
-fn overlapping_text_chunks_report_their_actual_ranges_and_cover_the_request() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").unwrap();
-    initialize_product(&environment);
-    let text = (1..=250)
-        .map(|line| format!("overlap line {line:03}\n"))
+fn lines_are_counted_as_the_file_has_them_and_blank_text_is_never_called_read() {
+    let _one = source_test_guard();
+    let long = (1..=250)
+        .map(|line| format!("line {line:03}\n"))
         .collect::<String>();
-    fs::write(environment.workspace.join("overlap.txt"), &text).unwrap();
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-    crate::support::sources::prepare_text_fixture(
-        &environment,
-        &mut client,
-        1000,
-        "overlap.txt",
-        &text,
+    let wide = "é".repeat(40_000);
+    let mut course = Course::new(&[
+        ("crlf.txt", "α first\r\nβ last\r\n".as_bytes()),
+        ("open.txt", "α first\nβ last".as_bytes()),
+        ("empty.txt", b""),
+        ("blank.txt", "\u{2003}\u{a0}\n".as_bytes()),
+        ("long.txt", long.as_bytes()),
+        ("wide.txt", wide.as_bytes()),
+    ]);
+    for path in ["crlf.txt", "open.txt"] {
+        let view = course.inspect(path);
+        assert_eq!(view["original"]["text"], "α first\nβ last", "{view}");
+        assert_eq!(view["original"]["total_lines"], 2, "{view}");
+        assert_eq!(status(&view), "complete", "{view}");
+    }
+    let empty = course.inspect("empty.txt");
+    assert_eq!(status(&empty), "partial", "{empty}");
+    assert_eq!(empty["coverage"]["empty_source"], true, "{empty}");
+    assert!(empty["original"].is_null(), "{empty}");
+    let blank = course.inspect("blank.txt");
+    assert_eq!(status(&blank), "text_unavailable", "{blank}");
+    assert_eq!(issues(&blank), [(1, 1, "unreadable_extraction")]);
+    let middle = course.sources(
+        json!({"action": "inspect", "path": "long.txt", "anchor_start": 115, "anchor_end": 125}),
     );
-    let response = client.call_value(
-        100,
-        "sources",
-        json!({"action":"inspect", "path":"overlap.txt", "anchor_start":115, "anchor_end":125}),
-    );
-    assert_eq!(response["coverage"]["status"], "complete", "{response}");
+    assert_eq!(status(&middle), "complete", "{middle}");
     assert_eq!(
-        response["original"]["text"],
-        (115..=125)
-            .map(|line| format!("overlap line {line:03}"))
+        middle["original"]["text"],
+        long.lines()
+            .skip(114)
+            .take(11)
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert!(
-        response["coverage"]["range_issues"]
-            .as_array()
-            .unwrap()
-            .is_empty(),
-        "{response}"
+    assert_eq!(
+        middle["excerpt_ranges"],
+        json!([
+            {"kind": "line", "start": 1, "end": 120},
+            {"kind": "line", "start": 113, "end": 232},
+        ])
     );
-    let ranges = response["excerpt_ranges"]
-        .as_array()
-        .expect("excerpt ranges");
-    assert!(
-        ranges.contains(&json!({"kind":"line", "start":1, "end":120})),
-        "{response}"
+    let past = course.sources(json!({"action": "inspect", "path": "long.txt",
+        "anchor_start": 240, "anchor_end": u32::MAX}));
+    assert_eq!(
+        issues(&past),
+        [(251, u64::from(u32::MAX), "outside_known_extent")]
     );
-    assert!(
-        ranges.contains(&json!({"kind":"line", "start":113, "end":232})),
-        "{response}"
-    );
-    assert!(
-        response["excerpt"]
-            .as_str()
-            .unwrap()
-            .contains("overlap line 001"),
-        "{response}"
-    );
-    client.close_cleanly();
+    let cut = course.inspect("wide.txt");
+    assert_eq!(cut["original"]["truncated"], true);
+    assert_eq!(cut["original"]["text"].as_str().unwrap().len(), 65_536);
+    course.close();
 }
 
 #[test]
-fn search_accepts_every_limit_the_tool_accepts() {
-    let _one_source_test = crate::support::sources::source_test_guard();
-    let environment = TestEnvironment::from_fixture("basic").expect("env");
-    initialize_product(&environment);
-    fs::write(environment.workspace.join("lesson.md"), LESSON).expect("write lesson");
-    let mut client = McpClient::spawn(&environment, true);
-    client.initialize();
-    for (id, limit) in [(100, 1), (101, 50), (102, 51), (103, 64)] {
-        let found = client.call_value(
-            id,
-            "search_sources",
-            json!({"query": "end mark", "limit": limit}),
-        );
-        assert!(found["hits"].is_array(), "limit {limit}: {found}");
+fn a_citation_of_changed_text_is_called_stale_and_shows_nothing() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes())]);
+    let cited = json!({"action": "inspect", "path": "two.txt",
+        "content_sha256": fixture_hash(TWO_LINES)});
+    assert_eq!(status(&course.sources(cited.clone())), "complete");
+    let changed = "First line\nlast line\n";
+    course.write("two.txt", changed);
+    let stale = course.sources(cited);
+    assert_eq!(status(&stale), "stale", "{stale}");
+    assert!(shows_nothing(&stale), "{stale}");
+    assert_eq!(stale["current_content_sha256"], fixture_hash(changed));
+    let fresh = course.inspect("two.txt");
+    assert_eq!(fresh["original"]["text"], "First line\nlast line");
+    course.close();
+}
+
+#[test]
+fn a_file_is_opened_by_its_exact_name_whatever_is_in_the_name() {
+    let _one = source_test_guard();
+    let mut names = vec![
+        "lesson draft".to_owned(),
+        "learner's (draft) 100%_a".to_owned(),
+        "données/étude α".to_owned(),
+        "日本".repeat(40),
+        (0..33)
+            .map(|word| format!("w{word}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+    ];
+    if cfg!(unix) {
+        names.extend(["lesson\"draft".to_owned(), "lesson*draft".to_owned()]);
     }
-    let over = client.request(
-        104,
-        "tools/call",
-        json!({"name": "search_sources", "arguments": {"query": "end mark", "limit": 65}}),
+    let slides = pdf(&["cover", "the walrus theorem"]);
+    let mut course = Course::new(&[]);
+    for name in &names {
+        course.write(&format!("{name}.txt"), format!("in {name}\n"));
+        course.write(&format!("{name}.pdf"), &slides);
+        let text = course.inspect(&format!("{name}.txt"));
+        assert_eq!(text["original"]["text"], format!("in {name}"), "{text}");
+        let page = course.sources(json!({"action": "inspect", "path": format!("{name}.pdf"),
+            "anchor_kind": "page", "anchor_start": 2, "anchor_end": 2}));
+        assert_eq!(status(&page), "complete", "{page}");
+        assert_eq!(page["excerpt"], "\n\nthe walrus theorem", "{page}");
+        let scoped = course.search(json!({"query": "in", "path_prefix": format!("{name}.txt")}));
+        assert_eq!(scoped["hits"][0]["path"], format!("{name}.txt"), "{scoped}");
+    }
+    course.close();
+}
+
+#[test]
+fn a_reference_that_names_no_readable_place_is_refused_or_called_unknown() {
+    let _one = source_test_guard();
+    let mut course = Course::new(&[("two.txt", TWO_LINES.as_bytes()), ("a.pdf", &pdf(&["x"]))]);
+    let unknown = course.inspect("absent.txt");
+    assert_eq!(status(&unknown), "unknown", "{unknown}");
+    assert!(shows_nothing(&unknown), "{unknown}");
+    let web = course.inspect("https://example.com/paper.pdf");
+    assert_eq!(web["authority"]["type"], "external_citation", "{web}");
+    assert!(shows_nothing(&web), "{web}");
+    for (request, reason) in [
+        (json!({"path": "a\nb.txt"}), "invalid source path"),
+        (json!({"path": "a".repeat(257)}), "invalid source path"),
+        (json!({}), "must supply"),
+        (json!({"path": "two.txt", "anchor_end": 2}), "ambiguous"),
+        (json!({"path": "two.txt", "anchor_start": 0}), "1-based"),
+        (
+            json!({"path": "two.txt", "anchor_start": 3, "anchor_end": 2}),
+            "1-based",
+        ),
+        (
+            json!({"path": "two.txt", "anchor_kind": "row"}),
+            "line or page",
+        ),
+        (
+            json!({"path": "a.pdf", "anchor_kind": "line"}),
+            "incompatible",
+        ),
+        (json!({"path": "two.txt", "content_sha256": "ab"}), "64"),
+    ] {
+        let mut request = request;
+        request["action"] = json!("inspect");
+        let error = course.call("sources", request.clone()).unwrap_err();
+        assert!(error.contains(reason), "{request}: {error}");
+    }
+    course.close();
+}
+
+#[test]
+fn a_pdf_page_is_shown_by_number_and_pages_without_text_are_named() {
+    let _one = source_test_guard();
+    let slides = pdf(&["First page", "", "Third page"]);
+    let mut course = Course::new(&[
+        ("slides.pdf", &slides),
+        (
+            "broken.pdf",
+            b"%PDF-1.4 no parser accepts this ((((\x00\x01",
+        ),
+    ]);
+    let hash = fixture_hash(&slides);
+    let view = course.inspect("slides.pdf");
+    assert_eq!(status(&view), "partial", "{view}");
+    assert_eq!(issues(&view), [(2, 2, "unreadable_extraction")]);
+    assert_eq!(view["anchor"]["kind"], "page");
+    let mut page = |number: u32| {
+        course.sources(json!({"action": "inspect", "path": "slides.pdf",
+            "anchor_start": number, "anchor_end": number}))
+    };
+    let third = page(3);
+    assert_eq!(status(&third), "complete", "{third}");
+    assert_eq!(third["excerpt"], "\n\nThird page");
+    assert_eq!(
+        third["original"],
+        json!({
+            "encoding": "original_page_reference", "physical_page": 3,
+            "display_label": "physical page 3", "content_sha256": hash, "file_size": slides.len(),
+            "note": "inspect this physical page in the hashed original file; printed page numbers may differ",
+        })
     );
-    assert_eq!(over["result"]["isError"], true, "{over}");
-    client.close_cleanly();
+    assert_eq!(status(&page(2)), "text_unavailable");
+    let outside = page(4);
+    assert_eq!(issues(&outside), [(4, 4, "outside_known_extent")]);
+    assert!(outside["original"].is_null(), "{outside}");
+
+    let broken = course.sources(
+        json!({"action": "inspect", "path": "broken.pdf", "anchor_start": 1, "anchor_end": 1}),
+    );
+    assert_eq!(broken["preparation"], "pdf_content_failure", "{broken}");
+    assert_eq!(status(&broken), "text_unavailable", "{broken}");
+    assert_eq!(broken["original"]["physical_page"], 1, "{broken}");
+    assert!(broken["coverage"]["last_error"].is_string(), "{broken}");
+    course.close();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_scan_is_read_by_the_chosen_converter_which_says_what_it_missed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _one = source_test_guard();
+    let scan = pdf(&["", "", ""]);
+    let hash = fixture_hash(&scan);
+    let folder = std::env::temp_dir().join(format!("magnesium-converter-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let worker = folder.join("converter.sh");
+    let block = |page: u32| {
+        json!({"anchor_kind": "page", "anchor_start": page, "anchor_end": page,
+            "text": format!("Converted page {page}")})
+    };
+    let answer = json!({"version": 1, "method": "fixture", "method_version": "1",
+        "source_sha256": hash, "blocks": [block(1), block(3)], "coverage": "partial",
+        "missing": ["page 2"]})
+    .to_string();
+    let script = format!(
+        "#!/bin/sh\ncat >'{}'\nprintf '%s\\n%s' 'MAGNESIUM_DOCS_V1 {}' '{answer}'\n",
+        folder.join("request").display(),
+        answer.len()
+    );
+    std::fs::write(&worker, script).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut course = Course::with_env(
+        &[("scan.pdf", &scan)],
+        &[
+            ("MAGNESIUM_DOCS_WORKER", worker.to_str().unwrap()),
+            ("MAGNESIUM_DOCS_WORKER_OPT_IN", "1"),
+        ],
+    );
+    course.read_everything();
+    let found = course.search(json!({"query": "converted"}));
+    assert_eq!(found["hits"].as_array().unwrap().len(), 2, "{found}");
+    let view = course.sources(
+        json!({"action": "inspect", "path": "scan.pdf", "anchor_start": 1, "anchor_end": 3}),
+    );
+    assert_eq!(status(&view), "partial", "{view}");
+    assert_eq!(issues(&view), [(2, 2, "missing_extraction")]);
+    let converter = &view["extraction"]["converter"];
+    assert_eq!(converter["method"], "fixture", "{view}");
+    assert_eq!(converter["missing_ranges"], json!(["page 2"]), "{view}");
+    let open = course.sources(json!({"action": "status", "path": "scan.pdf"}));
+    assert_eq!(open["coverage"]["unknown_tail"], true, "{open}");
+    let request = std::fs::read_to_string(folder.join("request")).unwrap();
+    assert!(request.contains(&hash), "{request}");
+    course.close();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+fn headings(view: &Value) -> Vec<(&str, u64, u64)> {
+    view["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|section| {
+            (
+                section["heading"].as_str().unwrap(),
+                section["anchor_start"].as_u64().unwrap(),
+                section["anchor_end"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn sections_come_from_headings_bookmarks_or_the_title_on_each_slide() {
+    let _one = source_test_guard();
+    let slide = |title: Option<&'static str>| {
+        let line = |size, y, text| PdfLine { size, y, text };
+        let mut lines = vec![line(9, 770, "Statistics 101 running header")];
+        lines.extend(title.map(|title| line(22, 700, title)));
+        lines.push(line(12, 640, "The body of the slide starts here"));
+        lines.push(line(12, 620, "and carries on in the same size below"));
+        lines
+    };
+    let deck = pdf_with(
+        &[
+            slide(Some("Toy Problem")),
+            slide(Some("Pivotal quantity")),
+            slide(None),
+            slide(Some("Toy Problem")),
+        ],
+        &[],
+    );
+    let book = pdf_with(
+        &[slide(None), slide(None), slide(None)],
+        &[("Preface", 0), ("1. Sets", 1)],
+    );
+    let notes = "intro\n\n# Networks\n\n## Parity\n\nbody\n\n## Parity\n\ntwo\n\n# Wrap Up\n";
+    let mut course = Course::new(&[
+        ("deck.pdf", &deck),
+        ("book.pdf", &book),
+        ("notes.qmd", notes.as_bytes()),
+        ("plain.txt", b"no headings\n"),
+    ]);
+    let mut sections = |path: &str| course.sources(json!({"action": "sections", "path": path}));
+    let view = sections("deck.pdf");
+    assert_eq!(
+        headings(&view),
+        [
+            ("Toy Problem", 1, 1),
+            ("Pivotal quantity", 2, 2),
+            ("Toy Problem", 4, 4),
+        ]
+    );
+    assert_eq!(view["untitled_anchors"], 1, "{view}");
+    let view = sections("book.pdf");
+    assert_eq!(headings(&view), [("Preface", 1, 1), ("1. Sets", 2, 3)]);
+    let view = sections("notes.qmd");
+    assert_eq!(
+        headings(&view),
+        [
+            ("Networks", 3, 4),
+            ("Networks > Parity", 5, 8),
+            ("Networks > Parity", 9, 12),
+            ("Wrap Up", 13, 13),
+        ]
+    );
+    assert_eq!(view["anchor_kind"], "line", "{view}");
+    let view = sections("plain.txt");
+    assert_eq!(
+        (&view["count"], &view["indexed"]),
+        (&json!(0), &json!(true))
+    );
+    course.close();
 }
